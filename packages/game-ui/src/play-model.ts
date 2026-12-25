@@ -391,6 +391,8 @@ export interface PlayPlayer {
   readonly tone?: number;
   /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
   readonly out?: PlaySeat['out'];
+  /** Transient phrase or nudge shown below this seat's chip; takes no clicks. */
+  readonly bubble?: { readonly id: string; readonly text: string } | undefined;
 }
 
 /** What combat damage will do to a player, in the host's words. */
@@ -461,11 +463,16 @@ export interface PlaySeat {
    * the chip carries an Acting tag in its colour at the end of its
    * counters' line, which moves nothing else on the chip. */
   readonly acting?: boolean;
+  /** Who plays or doesn't play this seat, after its hand count: a tag in the
+   * host's words. `away` dims the seat and its board: nobody plays it now. */
+  readonly note?: { readonly label: string; readonly view: ReactNode; readonly away?: boolean };
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
   /** Cards in this player's hand the viewer sees, such as one revealed
    * while its ability is on the stack: marked on the chip's hand count. */
   readonly revealed?: readonly PlayCard[];
+  /** Transient phrase or nudge shown below this seat's chip; takes no clicks. */
+  readonly bubble?: { readonly id: string; readonly text: string } | undefined;
 }
 
 export interface PlayTableModel {

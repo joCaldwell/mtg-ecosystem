@@ -96,14 +96,8 @@ fn begin_random_choice(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         ChoiceDomain::Value {
             kind: ValueDomain::Die { sides, .. },
         } => RandomPool::Die { sides: *sides },
-        ChoiceDomain::Objects {
-            set: set @ SetExpr::Matching { .. },
-            ..
-        } => {
-            let mut objects = match txn.evaluated_set(&task, set)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => Vec::new(),
-            };
+        ChoiceDomain::Objects { set, .. } => {
+            let mut objects = txn.control_objects(&task, set)?;
             objects.sort();
             objects.dedup();
             RandomPool::Objects(objects)
@@ -236,23 +230,29 @@ fn validate_random_choice(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             RandomPool::Die { sides: held },
         ) if sides == held => txn.validate_die_roll(*player, sampling),
         (ChoiceDomain::Objects { maximum, .. }, RandomPool::Objects(objects)) => {
-            // An id that is still current lies in the zone the pick names.
-            let hand = matches!(
-                domain,
+            // An id that is still current lies in the zone the pick names, or
+            // is one of the cards it reads.
+            let zone = match domain {
                 ChoiceDomain::Objects {
-                    set: SetExpr::Matching {
-                        zone: ZoneExpr::Hand { .. },
-                        ..
-                    },
+                    set: SetExpr::Matching { zone, .. },
                     ..
+                } => Some(matches!(zone, ZoneExpr::Hand { .. })),
+                _ => None,
+            };
+            let read = match domain {
+                ChoiceDomain::Objects { set, .. } if zone.is_none() => {
+                    txn.control_objects(task, set)?
                 }
-            );
+                _ => vec![],
+            };
             let named = objects.iter().all(|id| {
-                txn.current(*id).map_or(true, |object| match object.zone {
-                    Zone::Battlefield | Zone::Graveyard { .. } => !hand,
-                    Zone::Hand { .. } => hand,
-                    _ => false,
-                })
+                txn.current(*id)
+                    .map_or(true, |object| match (zone, object.zone) {
+                        (None, _) => read.contains(id),
+                        (Some(hand), Zone::Battlefield | Zone::Graveyard { .. }) => !hand,
+                        (Some(hand), Zone::Hand { .. }) => hand,
+                        _ => false,
+                    })
             });
             if !named || !objects.windows(2).all(|pair| pair[0] < pair[1]) {
                 return Err("snapshot random pick pool".into());

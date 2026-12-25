@@ -142,7 +142,10 @@ fn cast_prohibitions_turn_based_silence_and_filtered_spell_faces() {
     assert!(
         g.next_test_decision()
             .index(&Candidate::Action {
-                action: Action::PlayLandBackFace { object: g.obj(3) }
+                action: Action::PlayLandBackFace {
+                    object: g.obj(3),
+                    under: None
+                }
             })
             .is_some()
     );

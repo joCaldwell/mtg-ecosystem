@@ -151,6 +151,6 @@ fn separated(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fail
         ast::ObjectRef::All(_) => return pilot_board_set(cx, what, None),
         _ => return Err(reject("whole_reveal")),
     }
-    let (var, _) = crate::references::inspection(what).ok_or_else(|| reject("inspection"))?;
-    Ok(SetExpr::shown(var, Pred::default()))
+    let shown = crate::references::shown(what).ok_or_else(|| reject("inspection"))?;
+    Ok(shown.set())
 }

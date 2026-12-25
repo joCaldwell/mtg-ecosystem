@@ -12,10 +12,11 @@ import { approvePairing, createPairing } from "../../deck-builder/src/servers.ts
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER } from "../../deck-builder/test/actors.ts";
 import { gameApplication } from "../server/index.ts";
+import { createNativeLifecycle } from "../server/native-lifecycle.ts";
 import { runBridge, type BridgeOptions } from "../server/self-hosted-bridge.ts";
 import { parseHello, RELAY_LIMITS, validRemoteSeat, type ServerRelease } from "../server/relay-protocol.ts";
 import { installRelease, payloadDigest, prepareInstall, readArchive, verifyInstall, verifyPackage } from "../server/self-hosted-update.ts";
-import type { GameIdentity, SeatCall, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameIdentity, SeatCall, StoredGame, GameServersView, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "fixture-engine", server_build_id: "fixture-server" };
 const HUMAN = "http://127.0.0.1:8791";
@@ -45,6 +46,7 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
     async admit(_format, d) { calls.push("admit"); return { state: "supported", identity, decks: d }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board(game) { calls.push(`export:${game.id}`); return { before: "pause", started: { turn: 3 }, answer: { state: "ready", export: { board: { turn: 9 }, dropped: [] } } } as never; },
+    async changeSeat({ seat, change }) { calls.push(`seat:${JSON.stringify([seat, change])}`); return { state: "changed", player: change.to, changes: change.changes + 1 }; },
     async lastAnswer(game) { calls.push(`answer:${game.id}`); return 41; },
     async ensure(game, _signal, board) { calls.push(`ensure:${game.id}`); if (board) calls.push(`board:${JSON.stringify([board, game.modes.slice(1)])}`); },
     async status() { return status; },
@@ -341,8 +343,21 @@ test("the owner ends a game with no result and removes it, an away server catchi
     assert.equal((await remove(second)).status, 200);
     await new Promise(r => setTimeout(r, 50));
     assert.equal(jobs(), 1);
-    f.connect();
+    bridge = f.connect();
     await until(() => count("owner_deleted") === 2 && jobs() === 0, "deletion on reconnect");
+
+    // A replacement server with the same identity but no saved match cannot deal again.
+    const third = await launch("self_hosted_end_03");
+    await bridge.stop();
+    const directory = mkdtempSync(join(tmpdir(), "empty-host-"));
+    try {
+      const empty = createNativeLifecycle({ identity, directory, executable: "/missing", humanOrigin: HUMAN });
+      f.connect(f.key, { ...f.local, ensure: empty.ensure });
+      await until(() => f.record(third).state === "interrupted", "missing match");
+      assert.deepEqual([f.record(third).pause, f.record(third).outcome], ["native_unavailable", null]);
+      const { games } = await f.api("/api/games/history").then(r => r.json()) as { games: GameHistoryItem[] };
+      assert.deepEqual(games.filter(item => item.id === third).map(item => item.result), [null]);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   } finally { await f.close(); }
 });
 const sha = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");

@@ -525,7 +525,7 @@ impl Walk<'_, '_> {
                     return unaudited("required defender needs an opponent domain");
                 }
                 let previous = self.player_group.replace(var);
-                let result = if self.direct_sequence_member && node.distributes_tokens() {
+                let result = if self.direct_sequence_member && matches!(body, Node::Do(_)) {
                     self.player_member_body(body, true)
                 } else {
                     self.nested(body, false)

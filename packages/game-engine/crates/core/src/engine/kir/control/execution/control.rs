@@ -11,8 +11,8 @@ use super::super::{
 };
 use super::payment::action_spent;
 use crate::engine::{
-    Answer, Flag, InstructionOutcome, PlayerId, ProposedEvent, Quantity, RuleFault, RulesTxn, Zone,
-    publish,
+    Answer, Flag, InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RuleFault,
+    RulesTxn, Zone, actuals, publish,
 };
 
 pub(super) fn step_action_completion(
@@ -310,7 +310,8 @@ pub(super) fn step_inspect_node(
         InspectSource::Search { of, zones } => Some((of, zones)),
         _ => None,
     };
-    let Some((viewer, cards, found, until)) = txn.inspected_cards(&task, viewer, source)? else {
+    let Some((viewer, mut cards, found, until)) = txn.inspected_cards(&task, viewer, source)?
+    else {
         return txn.return_kernel(task.resume);
     };
     let shown_to = match visibility {
@@ -319,6 +320,12 @@ pub(super) fn step_inspect_node(
         InspectVisibility::Private => Shown::Only(viewer),
         InspectVisibility::Unshown => Shown::Nobody,
     };
+    // CR 401.2, 701.20e: a reveal of what only some players saw names the
+    // cards, not the order they lie in.
+    let hidden = |object: &ObjectId| task.searches_for(*object) || task.looks_among(*object);
+    if shown_to == Shown::All && cards.iter().any(hidden) {
+        cards = actuals::unordered_visibility_order(txn, cards.into_iter())?;
+    }
     let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
     if let Some((of, zones)) = searching {
         let searchers = match shown_to {

@@ -60,8 +60,8 @@ User 1 links only via timing-safe claim code while `auth_id IS NULL`. Handles: u
 
 ### 17.5 Account lifecycle
 
-- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones. A shared game is exported as its owner's `GameView`, never its record.
-- Game titles and round summaries are owner-private and deleted with the game; only host supplies results.
+- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones. A shared game is exported as its owner's `GameView`, never its coordinator record.
+- Each person has a private record of a game they played: seat, title, rounds, replay, and of others only what their recap shows. Nobody else reads it, the game's owner and host included. It outlives the game and the host's account, and goes when its person removes it or closes their account. Results come only from the host. While a game runs, a record says nothing of how it stands, and an upload that claims a result gets one fixed refusal.
 - Reported game data outlives game deletion, not account deletion; browser learns only sent/failed; multi-human games cannot be reported.
 - Never commit personal contact info.
 
@@ -98,12 +98,13 @@ Max 20 members; owner manages, removes members and disables links; seniority inh
 
 ### 18.9 Playing together
 
-Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Other decks reveal only commanders and art. Presence means visiting that lobby within 30 seconds. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
+Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Personal decks reveal only commanders, art and the number of substitutions. Only the owner sees problems and agrees to the exact basic lands for this game. Presence means visiting that lobby within 30 seconds. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
 
 - [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
 - Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.
-- Ready holds for one revision. Any change of people, decks, server or size raises it (`db.ts` triggers).
-- `game_grants` alone says who holds which seat, and views of a game read it. Until guests play, the coordinator admits only a game's owner, as seat 0. A game never stops being shared.
+- Ready holds for one revision. Changing the players, chosen decks, server build, playable list or table size requires fresh consent. Start rechecks the selected deck revisions and substitutions before admission and at commit.
+- `game_grants` determines seat access. Leaving permanently gives up that game's seat but keeps the lobby place. The host can still manage the game on their server. A game never stops being shared.
+- After two minutes away, another player can have the table pass for the absent player until they return. After 30 minutes without an answer a bot takes over until they return. Leaving or losing access is permanent for that game. A bot plays on unless no person remains or the host's account or server is gone. Conceding eliminates the player without a replacement.
 - A block parts two people at one table in the lobby and in unfinished games: the guest goes if the other is its host, otherwise the blocker. A ban removes the person everywhere and closes their lobbies. A deleted account's seat stays as `deleted_account`.
 - The coordinator reserves all players through `ApplicationPorts.lobbies.freeze`, then calls `commit` with the game rows in one transaction or `release` with the frozen revision. After two minutes an abandoned reservation expires. Reopening requires fresh consent.
 

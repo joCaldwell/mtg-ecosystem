@@ -418,17 +418,16 @@ impl<'a> Binder<'a> {
                 },
                 _,
             ) => {
-                let task = self.task.ok_or("a step's object outside its steps")?;
-                let frame = self.frame.ok_or("a step's object outside its steps")?;
                 if stat == Stat::ManaValue
-                    && let Some(taken) = txn.taken_entry(frame, *id)?
+                    && let Some(entry) = self.entry
+                    && let Some(taken) = txn.taken_by(entry, *id)?
                     && let Some(value) = taken.mana_value()
                 {
                     return Ok(Resolved::Present(value.clone()));
                 }
                 // CR 701.17d: when a replacement made one card into several,
                 // the value is the sum of theirs.
-                let members = control::kept_members(txn, task, *id, *side)?;
+                let members = control::kept_members(txn, (self.task, self.entry), *id, *side)?;
                 if members.is_empty() {
                     return Ok(Resolved::Absent(AbsentReason::NoEventMember));
                 }

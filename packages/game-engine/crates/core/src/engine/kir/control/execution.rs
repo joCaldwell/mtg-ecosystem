@@ -261,6 +261,12 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             ..
         } => return Err("a vote is cast only over named words".into()),
         Node::Pay(pay) => return payment::step_pay(txn, task, pay),
+        Node::Read { amount } => {
+            if let mtg_contracts::kir::Resolved::Present(number) = txn.number(&task, amount)? {
+                super::evaluated::record_number(txn, &task, number)?;
+            }
+            return txn.return_kernel(task.resume);
+        }
         Node::Do(Verb::CopyStackObject { .. }) => {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;

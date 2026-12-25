@@ -4,7 +4,7 @@
 //! no module, or whose operands a module does not represent, is rejected
 //! under its own code (`verb:<effect>:<detail>` or `operand:<kind>:<shape>`).
 use super::*;
-use crate::step_shape::{PlainMove, plain_move, reads_x};
+use crate::step_shape::reads_x;
 
 mod add_phases;
 mod add_turns;
@@ -56,7 +56,7 @@ mod move_zone;
 mod moving;
 pub(crate) mod named;
 mod pay;
-pub(crate) use named::{copies_linked, from_your_library, supply as step_supply};
+pub(crate) use named::{copies_linked, library_owner, supply as step_supply};
 mod phasing;
 mod piles;
 mod play_card;
@@ -64,6 +64,7 @@ pub(in crate::rules) use continuous::as_long_as;
 pub(in crate::rules) use named::plural;
 pub(in crate::rules) use play_card::{chosen_count, offered_cards, offered_target, spell_quality};
 pub(in crate::rules) use referent::answer;
+pub(crate) use referent::dealt_this_way;
 mod play_permission;
 pub(in crate::rules) use play_permission::{lasting_cards, permitted_target};
 pub(crate) mod prevention;
@@ -72,21 +73,21 @@ mod pump;
 mod random;
 mod regenerate;
 mod replacement;
-pub(crate) use replacement::{MoveExile, creates_replacement, move_exile, move_replaced};
+pub(crate) use replacement::{MoveExile, move_exile, move_replaced};
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
-mod search_run;
 mod selection;
 mod simultaneous;
 mod tap;
 mod target_group;
-pub(crate) use target_group::{plain_distribution, unqualified_distribution};
+pub(crate) use target_group::plain_distribution;
 mod tokens;
 mod transform;
 mod vote;
 
-use amounts::{Step, board_for_each, contains_x, pilot_each_filter, sentence_x, stable_rereads};
+pub(crate) use amounts::shown_card;
+use amounts::{SentenceX, Step, board_for_each, contains_x, pilot_each_filter};
 pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};
 pub(crate) use choose_object::{ObjectChoice, object_choice};
@@ -122,7 +123,7 @@ pub(crate) struct StepCx<'a> {
     /// CR 107.3, 608.2h: the sentence's bound X ("where X is ..."), offered
     /// only to a step that reads X. Its lowerer must consume it, and every
     /// announced-X site must take `x.is_none()` (one flag covers the step).
-    pub x: Option<kir::Amount>,
+    pub x: Option<&'a SentenceX<'a>>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
@@ -184,13 +185,6 @@ impl<'a> StepCx<'a> {
     pub(crate) fn kept(&self, id: u32) -> Option<&Instruction> {
         (self.program.instructions.iter())
             .find(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-    }
-
-    /// The bound X, marking it consumed. A caller uses it for every X of
-    /// its step.
-    pub(crate) fn bound_x(&mut self) -> Option<kir::Amount> {
-        self.x_consumed |= self.x.is_some();
-        self.x.clone()
     }
 }
 

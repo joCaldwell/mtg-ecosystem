@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, LaunchRequest, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, LaunchRequest, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PassAnswer, PassRequest, PreconPicture, PreconSummary, SayAnswer, SayRequest, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -207,7 +207,7 @@ const accountApi = {
   deckBrackets: () => request<{ id: number; revision: number; bracket: number }[]>("GET", "/api/decks/brackets"),
   playableDecks: () => request<{ sha256: string; deck_ids: number[]; blocked: BlockedDeck[] }>("GET", "/api/games/playable/decks"),
   gameHistory: () => request<{ games: GameHistoryItem[] }>("GET", "/api/games/history"),
-  recap: (id: string) => request<GameRecap>("GET", `/api/games/${id}/recap`),
+  recap: (id: string, signal?: AbortSignal) => request<GameRecap>("GET", `/api/games/${id}/recap`, undefined, signal),
   renameGame: (id: string, title: string) => request<{ title: string | null }>("POST", `/api/games/${id}/title`, { title }),
   recordRounds: (id: string, rounds: GameRound[]) => request<{ saved: true }>("POST", `/api/games/${id}/rounds`, { rounds }),
   getReplay: (id: string, signal?: AbortSignal) => request<StoredReplay>("GET", `/api/games/${id}/replay`, undefined, signal),
@@ -229,6 +229,8 @@ const accountApi = {
   tokensMadeBy: (ids: readonly string[]) => request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`),
   endGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/end`, {}),
   leaveGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/leave`, {}),
+  passFor: (id: string, pass: PassRequest) => request<PassAnswer>("POST", `/api/games/${id}/pass`, pass),
+  say: (id: string, say: SayRequest) => request<SayAnswer>("POST", `/api/games/${id}/say`, say),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
   /** `id` names one report: without a note it opens it, which fixes the moment it is about. */
   reportGame: (game: string, request_id: string, note?: string) => request<{ sent: boolean }>("POST", `/api/games/${game}/report`, { request_id, ...(note === undefined ? {} : { note }) }, AbortSignal.timeout(20_000)),
@@ -356,13 +358,15 @@ const accountApi = {
       quantity: number;
       /** Copies in the sideboard. Changing both counts moves copies between them. */
       side: number;
+      /** The card counts this change was computed from; rejected with 409 if they differ. */
+      expected: { quantity: number; side: number; maybe?: boolean };
       tag_ids: number[];
       /** true parks the card on the maybe list; false promotes it into the deck. */
       maybe: boolean;
     }>,
   ) => request<StateResponse>("PATCH", `/api/decks/${deckId}/cards/${oracleId}`, patch),
-  removeCard: (deckId: number, oracleId: string) =>
-    request<StateResponse>("DELETE", `/api/decks/${deckId}/cards/${oracleId}`),
+  removeCard: (deckId: number, oracleId: string, expected: { quantity: number; side: number; maybe?: boolean }) =>
+    request<StateResponse>("DELETE", `/api/decks/${deckId}/cards/${oracleId}`, { expected }),
   cardHistory: (deckId: number, oracleId: string) =>
     request<{ decisions: CardDecision[]; memories: Memory[]; ownership: OwnershipEvidence[] }>(
       "GET",

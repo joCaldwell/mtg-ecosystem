@@ -395,6 +395,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program.instructions.push(kernel(pump(this, n, 0), block));
             EventPattern::AttacksUnblocked {
                 attacker: Pred::source(),
+                defender: None,
             }
         }
         // CR 702.189a: "Whenever this creature attacks, add N {R}. Until end

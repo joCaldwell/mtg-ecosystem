@@ -15,6 +15,7 @@ use mtg_server::protocol::{CommandBody, CommandEnvelope, Counter};
 fn submission(id: u64) -> WorkerCommand {
     WorkerCommand::Submit {
         seat: 0,
+        grant: 0,
         request: CommandEnvelope {
             protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
             command_id: format!("{id:032x}"),
@@ -23,7 +24,7 @@ fn submission(id: u64) -> WorkerCommand {
         },
     }
 }
-fn idle() -> Broker {
+pub(crate) fn idle() -> Broker {
     Broker {
         queue: Arc::new(Mutex::new(Queue::default())),
         notify: Arc::new(Notify::new()),
@@ -66,14 +67,17 @@ async fn cancellation_replaces_only_unsent_owner_command_and_shares_committed_re
     let original = broker.enqueue(submission(7)).unwrap();
     assert!(
         broker
-            .cancel(1, &format!("{:032x}", 7))
+            .cancel(1, 0, &format!("{:032x}", 7))
             .await
             .unwrap()
             .is_none()
     );
+    // Nor does a bearer from before the seat changed hands reach it.
+    let earlier = broker.cancel(0, 1, &format!("{:032x}", 7)).await;
+    assert_eq!(earlier, Ok(None));
     let cancel = {
         let broker = broker.clone();
-        tokio::spawn(async move { broker.cancel(0, &format!("{:032x}", 7)).await })
+        tokio::spawn(async move { broker.cancel(0, 0, &format!("{:032x}", 7)).await })
     };
     tokio::task::yield_now().await;
     let item = broker.queue.lock().unwrap().requests.pop_front().unwrap();
@@ -83,7 +87,7 @@ async fn cancellation_replaces_only_unsent_owner_command_and_shares_committed_re
     ));
     assert!(
         broker
-            .cancel(0, &format!("{:032x}", 7))
+            .cancel(0, 0, &format!("{:032x}", 7))
             .await
             .unwrap()
             .is_none()

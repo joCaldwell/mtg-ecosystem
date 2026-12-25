@@ -41,6 +41,8 @@ pub(super) struct Walker<'a> {
     /// CR 608.2c: each accounted node's printed start (`None` when the
     /// printed evidence does not locate it).
     pub(super) starts: &'a BTreeMap<String, Option<usize>>,
+    /// The printed line those starts are places in.
+    pub(super) text: &'a str,
     /// The block's player anaphors, resolved after the walk, in walk order.
     pub(super) player_anaphors: Vec<PlayerAnaphor>,
     /// Rows copied from another path once the anaphors are resolved.
@@ -148,7 +150,7 @@ pub(super) struct XCosts {
 pub(super) fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
-    starts: &BTreeMap<String, Option<usize>>,
+    (starts, text): (&BTreeMap<String, Option<usize>>, &str),
     permanent: bool,
     line: Option<&str>,
     x_costs: XCosts,
@@ -292,6 +294,7 @@ pub(super) fn refs(
         printed_block: printed,
         grouped: trigger.is_some_and(ast::Trigger::grouped),
         starts,
+        text,
         player_anaphors: vec![],
         copies: vec![],
         delayed: vec![],
@@ -638,6 +641,16 @@ impl<'a> Walker<'a> {
             self.paths.effect(&object.path),
             Some(ast::Effect::Damage(_))
         ) && matches!((start("to"), start("amount")), (Some(to), Some(amount)) if to < amount);
+        // CR 601.2c: "each other creature becomes a copy of target creature":
+        // the target was named before the others are found.
+        let operand = |field| self.paths.object(&format!("{}/{field}", object.path));
+        let copied_target = matches!(
+            (operand("what"), operand("spec/copyOf")),
+            (
+                Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)),
+                Some(ast::ObjectRef::Target(_))
+            )
+        );
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
@@ -647,6 +660,7 @@ impl<'a> Walker<'a> {
                     // CR 608.2c: the group a selection is made "from among"
                     // exists before the selection drawn from it.
                     Some("fromAmong") => 0,
+                    Some("spec") if copied_target => 0,
                     Some("count") if counters => 2,
                     Some("forEach" | "by") => 2,
                     Some("amount") if amount_last => 2,
@@ -802,14 +816,15 @@ impl<'a> Walker<'a> {
             }
             names_source = outcome.names_source;
         } else if printed_ref == Some("affected-object")
-            && self.member_of("/effect/scope/spells", path)
+            && path.starts_with("/effect/multiplier/")
+            && self.paths.object("/effect/scope/spells").is_some()
         {
             // CR 601.2f: "for each target" of a cost rule counts the
             // targets of each spell the rule adjusts.
             self.refer(path.to_owned(), bound_var("/effect/scope/spells"));
         } else if printed_ref == Some("affected-object")
-            && self.member_of("/effect/what", path)
-            && let Some(changed) = self.changed_one("/effect/what")
+            && !discourse::within("/effect/what", path)
+            && let Some(changed) = self.each_acted_on("/effect")
         {
             self.refer(path.to_owned(), changed);
         } else if printed_ref == Some("those-counters") {

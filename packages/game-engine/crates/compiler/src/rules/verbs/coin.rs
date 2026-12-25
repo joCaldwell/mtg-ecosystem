@@ -25,7 +25,6 @@ fn reject(detail: &str) -> Failure {
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-    last: bool,
     mut branch: impl FnMut(
         &mut SpellProgram,
         &mut BTreeMap<String, u32>,
@@ -38,10 +37,6 @@ pub(super) fn lower(
     reads_only(s, &["who", "count", "until", "outcomes"])?;
     if !matches!(flip.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1) {
         return Err(reject("count"));
-    }
-    // Later steps would read instructions the outcomes lowered on their own.
-    if !last && flip.until.is_none() {
-        return Err(reject("following_steps"));
     }
     let player = cx.doer(&flip.who)?;
     if !player.is_you() {

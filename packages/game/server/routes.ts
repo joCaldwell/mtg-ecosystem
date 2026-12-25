@@ -140,7 +140,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     return json(405, { error: "Replay operation unavailable" });
   }
   const body = req.method === "POST" ? await readJson(req) : {};
-  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|leave|report|recap|title|rounds|branch|board|board\/ready))?$/);
+  const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end|leave|pass|say|report|recap|title|rounds|branch|board|board\/ready))?$/);
   if (req.method === "GET" && url.pathname === "/api/games/history") return json(200, { games: await games.history(actor) });
   const played = url.pathname.match(/^\/api\/games\/matches\/([a-f0-9]{32})(?:\/(games|end))?$/);
   if (req.method === "GET" && url.pathname === "/api/games/matches/open") return json(200, { match: await games.openMatch(actor) });
@@ -175,7 +175,13 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     const started = await games.startShared(actor, await playable.ports.sql(() => sharedStart(lobby => playable.ports.lobbies.caller(actor, lobby) === "host", body)));
     return json(200, ("problem" in started ? started : { game: await view(started.game), ...(started.opening && { opening: started.opening }) }) satisfies SharedStart);
   }
-  if (match && req.method === "POST" && match[3] === "leave") return json(200, { game: await view(await games.leaveGame(actor, match[1])) });
+  if (match && req.method === "POST" && match[3] === "leave") return json(200, { game: await games.leaveGame(actor, match[1]) });
+  if (match && req.method === "POST" && match[3] === "pass") {
+    // Whose game it is comes before what is wrong with the request.
+    await games.get(actor, match[1]);
+    return json(200, await games.passFor(actor, match[1], { seat: num(body.seat, "seat"), changes: num(body.changes, "changes") }));
+  }
+  if (match && req.method === "POST" && match[3] === "say") return json(200, await games.say(actor, match[1], body.say));
   if (req.method === "POST" && url.pathname === "/api/games" && body.again !== undefined) {
     if (typeof body.again !== "string" || !/^[a-f0-9]{32}$/.test(body.again)) throw new ServiceError("This game is no longer available.", 404);
     return json(200, await launched(await games.rematch(actor, body.again, body.request_id)));

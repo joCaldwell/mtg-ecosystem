@@ -13,7 +13,7 @@
 //! Bounds (CR 608.2d): "N" is N..N, "up to N" 0..N, "any number" from none
 //! to every card of an inspection of a fixed size (CR 107.1c), and a printed
 //! "may", which the control peel leaves on the selecting step
-//! (`compose::inspection::prefix_choice`), lowers the minimum to 0. A
+//! (`compose::inspection`), lowers the minimum to 0. A
 //! revealed selection shows the chosen cards to every player while the
 //! steps that read them resolve (CR 701.20a).
 //!
@@ -36,34 +36,40 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::references::PrefixPick;
+use crate::references::{self, Shown};
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
 fn reject(detail: &str) -> Failure {
     step("look-at", detail)
 }
 
-/// A choice among an inspection's cards, before its chooser is bound.
-struct Selection {
-    pool: u32,
+/// A choice among shown cards, before its chooser is bound.
+pub(super) struct Selection {
+    pub(super) pool: Shown,
     filter: kir::Pred,
-    minimum: u32,
-    maximum: u32,
-    /// The earlier choice whose cards this one cannot offer.
-    except: Option<u32>,
+    minimum: kir::Amount,
+    maximum: kir::Amount,
+    together: Option<Together>,
 }
 
-/// CR 608.2c-d: the one choice a later read of the inspection `pool` must
-/// leave out, given the `picks` before it: the pick that can still be in
-/// the library, else the last one.
-fn except(pool: u32, picks: &[PrefixPick]) -> Result<Option<u32>, Failure> {
-    let picks: Vec<_> = picks.iter().filter(|pick| pick.pool == pool).collect();
-    let staying: Vec<_> = picks.iter().filter(|pick| pick.stays).collect();
-    match staying.as_slice() {
-        [] => Ok(picks.last().and_then(|pick| pick.chosen)),
-        [pick] if pick.chosen.is_some() => Ok(pick.chosen),
-        _ => Err(reject("remainder_choice")),
-    }
+/// CR 608.2c-d: the shown cards of `filter` that the picks among them left
+/// where they were ([`but`]).
+fn left(pool: &Shown, filter: kir::Pred) -> Result<SetExpr, Failure> {
+    let mut picks = references::picked_from(pool.var);
+    picks.retain(|pick| pick.chosen);
+    but(pool, filter, &picks)
+}
+
+/// The cards of `filter` in `pool` but the one of `picks` that can still be
+/// there, or but the last.
+fn but(pool: &Shown, filter: kir::Pred, picks: &[Shown]) -> Result<SetExpr, Failure> {
+    let staying: Vec<_> = picks.iter().filter(|pick| !pick.gone).collect();
+    let except = match staying.as_slice() {
+        [] => picks.last(),
+        [pick] => Some(*pick),
+        _ => return Err(reject("remainder_choice")),
+    };
+    Ok(SetExpr::shown(pool.var, filter).without(except.map(Shown::set)))
 }
 
 /// Whether cards put `to` a destination are sure to leave the library. A
@@ -76,60 +82,44 @@ fn leaves_library(to: &Destination) -> bool {
     )
 }
 
-/// The pool printed at `pool`, when it is a library-prefix inspection of
-/// the block: its variable.
-fn prefix_pool(pool: &ast::ObjectRef) -> Option<u32> {
-    let (var, _) = crate::references::inspection(pool)?;
-    crate::references::is_prefix(var).then_some(var)
+/// Who acts on shown cards when nobody else is named: the player who sees
+/// them, or you once they are revealed.
+fn actor(cx: &StepCx<'_>, shown: &Shown) -> PlayerExpr {
+    (shown.looker.clone()).unwrap_or_else(|| PlayerExpr::you(cx.context))
 }
 
-/// Whose cards the inspection `pool` shows, and who acts on them: the player
-/// who looked, or you for revealed cards.
-fn players(cx: &StepCx<'_>, pool: u32) -> Result<(PlayerExpr, PlayerExpr), Failure> {
-    let owner = crate::references::inspected_owner(pool).ok_or_else(|| reject("library_owner"))?;
-    let actor = crate::references::looker(pool).unwrap_or_else(|| PlayerExpr::you(cx.context));
-    Ok((owner, actor))
-}
-
-/// Whether the printed mover, if any, is the `actor`.
-fn moved_by(
+/// CR 110.2a: who moves the shown cards: the player `who` names, who saw
+/// them or whose revealed cards they are.
+pub(super) fn mover(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,
-    actor: &PlayerExpr,
-) -> Result<bool, Failure> {
-    Ok(match who {
-        None => true,
-        Some(ast::PlayerRef::You(_)) => actor.is_you(),
-        Some(who) => cx.doer(who)? == *actor,
-    })
-}
-
-/// CR 608.2c, 608.2g: the inspected cards `among` names, in a library or a
-/// hand, for a cast among them: `None` when it names no inspection. A cast
-/// card leaves the pool for the stack, so "the rest" of a library's cards
-/// is the pool itself.
-pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    let Some((var, _)) = crate::references::inspection(among) else {
-        return Ok(None);
+    shown: &Shown,
+) -> Result<PlayerExpr, Failure> {
+    let actor = actor(cx, shown);
+    let Some(who) = who else {
+        return Ok(actor);
     };
-    let except = except(var, &crate::references::prefix_picks())?;
-    if crate::references::is_prefix(var) {
-        crate::references::picked_from_prefix(PrefixPick {
-            pool: var,
-            chosen: None,
-            stays: false,
-            placed: false,
-        });
+    if shown.who.as_ref() == Some(who) {
+        return Ok(actor);
     }
-    Ok(Some(SetExpr::shown(var, kir::Pred::default()).without(
-        except.map(|var| SetExpr::shown(var, Pred::default())),
-    )))
+    let named = cx.doer(who)?;
+    match named == actor || shown.looker.is_none() && named == shown.owner {
+        true => Ok(named),
+        false => Err(step("move-zone", "mover")),
+    }
 }
 
-/// The selection `what` makes among a library-prefix inspection's cards,
-/// or `None` when it selects from no such inspection. `optional` is a
-/// printed "may" the control peel left on the step.
-fn selection(
+/// CR 608.2c, 608.2g: the shown cards `among` names, for a cast among them:
+/// `None` when it names none. A cast card leaves the pool for the stack.
+pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
+    (references::shown(among))
+        .map(|pool| left(&pool, Pred::default()))
+        .transpose()
+}
+
+/// The selection `what` makes among shown cards, or `None` when it selects
+/// from none. `optional` is a printed "may" the control peel left on the step.
+pub(super) fn selection(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     optional: bool,
@@ -138,10 +128,8 @@ fn selection(
         ast::ObjectRef::Filter(selected) => {
             // The account records "them" by its printed node, so the pool
             // is read before the filter is copied without it.
-            let Some(pool) = selected.filter.from_among.as_deref() else {
-                return Ok(None);
-            };
-            let Some(pool) = prefix_pool(pool) else {
+            let pool = selected.filter.from_among.as_deref();
+            let Some(pool) = pool.and_then(references::shown) else {
                 return Ok(None);
             };
             let ast::ObjectRefFilter {
@@ -156,11 +144,11 @@ fn selection(
             };
             let mut plain = (**filter).clone();
             plain.from_among = None;
-            let plain = crate::references::copied(&**filter, plain);
+            let plain = references::copied(&**filter, plain);
             (pool, cx.cards(&plain)?, count, *up_to == Some(true))
         }
         ast::ObjectRef::FromPool(selected) => {
-            let Some(pool) = prefix_pool(&selected.pool) else {
+            let Some(pool) = references::shown(&selected.pool) else {
                 return Ok(None);
             };
             let ast::ObjectRefFromPool {
@@ -175,129 +163,158 @@ fn selection(
             };
             (pool, kir::Pred::default(), count, up_to.is_some())
         }
+        // CR 608.2c-d: "a creature card and/or a land card from among them".
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            let Some(pool) = slot_pool(group).and_then(references::shown) else {
+                return Ok(None);
+            };
+            let slots = super::choose_object::slots(cx, group)?;
+            let filter = slots.any();
+            let kir::ChoiceDomain::Objects {
+                minimum,
+                maximum,
+                together,
+                ..
+            } = slots.among(SetExpr::shown(pool.var, filter.clone()))
+            else {
+                return Err(reject("selection"));
+            };
+            return Ok(Some(Selection {
+                pool,
+                filter,
+                minimum: match optional {
+                    true => kir::Amount::fixed(0),
+                    false => minimum,
+                },
+                maximum,
+                together,
+            }));
+        }
         _ => return Ok(None),
     };
     // CR 107.1c, 608.2d: "any number" of them is up to every card shown.
     let any = super::counters::any_number(amount);
     let maximum = if any {
-        crate::references::prefix_count(pool).ok_or_else(|| reject("any_number_computed_count"))?
+        pool.total()
     } else {
-        super::look::count(amount)?
+        super::look::prefix_count(cx, amount)?
     };
+    let none = any || up_to || optional;
     Ok(Some(Selection {
         pool,
         filter,
-        minimum: if any || up_to || optional { 0 } else { maximum },
+        minimum: match none {
+            true => kir::Amount::fixed(0),
+            false => maximum.clone(),
+        },
         maximum,
-        except: except(pool, &crate::references::prefix_picks())?,
+        together: None,
     }))
 }
 
-/// CR 608.2c, 701.20a: "all [X] cards revealed this way", the matching
-/// cards of a library-prefix inspection and its variable. `None` for any
-/// other object: the account names an "all" by a step only as this.
-fn revealed_group(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<Option<(u32, kir::Pred)>, Failure> {
-    let ast::ObjectRef::All(all) = what else {
-        return Ok(None);
+/// The cards "from among them" that the slots of `group` are picked from.
+fn slot_pool(group: &ast::ObjectRefCardExtractionGroup) -> Option<&ast::ObjectRef> {
+    match group.source.as_deref()? {
+        ast::ObjectRefCardExtractionGroupSource::Pool(source) => Some(&source.pool),
+        ast::ObjectRefCardExtractionGroupSource::Zone(_) => None,
+    }
+}
+
+/// Every one of some shown cards.
+pub(super) struct Every {
+    pub(super) pool: Shown,
+    filter: kir::Pred,
+    pub(super) set: SetExpr,
+}
+
+/// CR 608.2c, 701.20a: "all [X] cards revealed this way", the matching ones of
+/// the shown cards that are still there, or "all other cards" but the one the
+/// text named. `None` for any other object.
+pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Every>, Failure> {
+    let printed = match what {
+        ast::ObjectRef::All(all) => &all.filter,
+        ast::ObjectRef::Each(each) => &each.filter,
+        ast::ObjectRef::Related(related) if referent::describes(related) => &related.filter,
+        _ => return Ok(None),
     };
     // "All [X] cards from among them" names the pool in its filter.
-    let named = all.filter.from_among.as_deref().unwrap_or(what);
-    let Some(pool) = prefix_pool(named) else {
+    let named = printed.from_among.as_deref().unwrap_or(what);
+    let this_way = matches!(printed.relation.as_deref(), Some(ast::ObjectRelation::EventResult(of))
+        if of.event == ast::ObjectRelationEventResultEvent::Reveal
+            && of.scope == ast::ObjectRelationEventResultScope::ThisWay
+            && of.who.is_none());
+    let pool =
+        references::shown(named).or_else(|| this_way.then(references::revealed_this_way).flatten());
+    let Some(pool) = pool else {
         return Ok(None);
     };
-    let mut filter = (*all.filter).clone();
+    let mut filter = (**printed).clone();
     if filter.from_among.take().is_none() {
         filter.relation = None;
     }
-    let filter = crate::references::copied(&*all.filter, filter);
-    Ok(Some((pool, cx.cards(&filter)?)))
+    let other = filter.other.take().is_some();
+    let filter = references::copied(&**printed, filter);
+    let filter = cx.cards(&filter)?;
+    let set = match other {
+        true => {
+            // CR 608.2c: other than the one the text named: a source is
+            // never among them.
+            let one = references::other(printed)
+                .and_then(|one| references::shown_past(&one))
+                .filter(|one| one.from == Some(pool.var));
+            let picks = one.map_or_else(|| references::picked_from(pool.var), |one| vec![one]);
+            if picks.is_empty() {
+                return Err(reject("remainder_choice"));
+            }
+            but(&pool, filter.clone(), &picks)?
+        }
+        false => left(&pool, filter.clone())?,
+    };
+    Ok(Some(Every { pool, filter, set }))
 }
 
-/// CR 107.1c, 608.2c-d: "a creature card and/or a land card from among
-/// them": the filter of each slot, which a different card fills or none
-/// does. `None` for any other object.
-fn slots(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<Option<(u32, Vec<kir::Pred>)>, Failure> {
-    let ast::ObjectRef::CardExtractionGroup(group) = what else {
-        return Ok(None);
-    };
-    let Some(ast::ObjectRefCardExtractionGroupSource::Pool(source)) = group.source.as_deref()
-    else {
-        return Ok(None);
-    };
-    let Some(pool) = prefix_pool(&source.pool) else {
-        return Ok(None);
-    };
-    if group.combine != ast::ObjectRefCardExtractionGroupCombine::AnyNonempty {
-        return Err(reject("selection"));
-    }
-    let slots = (group.members.iter())
-        .map(|slot| match slot {
-            ast::CardExtractionSlot {
-                filter,
-                count,
-                up_to: None,
-                group_constraints: None,
-            } if matches!(&**count, ast::Amount::Fixed(n) if n.value == 1) => cx.cards(filter),
-            _ => Err(reject("selection")),
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(Some((pool, slots)))
-}
-
-/// The pick among `pool` whose cards go `to` a destination, or, with none,
-/// where a later step puts them.
-fn pick(pool: u32, chosen: Option<u32>, to: Option<&Destination>) -> PrefixPick {
-    PrefixPick {
-        pool,
-        chosen,
-        stays: !to.is_some_and(leaves_library),
-        placed: to
-            .is_none_or(|to| !leaves_library(to) && !matches!(to, Destination::Battlefield { .. })),
-    }
-}
-
-/// The choice of `selection` with an empty body, bound to `var`, whose
-/// cards the pick puts `to` a destination, or leaves to a later step.
-fn choose(
+/// The choice of `selection`, printed at `what`, with an empty body, and the
+/// pick it binds, whose cards go `to` a destination or stay for a later step.
+pub(super) fn choose(
     cx: &StepCx<'_>,
-    var: u32,
+    what: &ast::ObjectRef,
     selection: Selection,
     to: Option<&Destination>,
-) -> Instruction {
-    crate::references::picked_from_prefix(pick(selection.pool, Some(var), to));
-    let looker = crate::references::looker(selection.pool);
-    if let Some(looker) = &looker {
-        crate::references::looked_by(var, looker.clone());
-    }
-    Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(looker.unwrap_or_else(|| PlayerExpr::you(cx.context))),
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::shown(selection.pool, selection.filter).without(
-                    selection
-                        .except
-                        .map(|var| SetExpr::shown(var, Pred::default())),
-                ),
-                minimum: kir::Amount::fixed(i64::from(selection.minimum)),
-                maximum: kir::Amount::fixed(i64::from(selection.maximum)),
-                together: None,
-            },
-            body: Box::new(kir::Node::Seq(vec![])),
-            keep: None,
+) -> Result<(Instruction, Shown), Failure> {
+    let set = left(&selection.pool, selection.filter)?;
+    let var = cx.vars.bind().hold();
+    let pick = Shown {
+        chosen: true,
+        gone: to.is_some_and(leaves_library),
+        ..selection.pool.pick(var)
+    };
+    references::picks(what, pick.clone());
+    let node = kir::Node::Choose {
+        var,
+        chooser: kir::ChoiceBy::decision(actor(cx, &selection.pool)),
+        domain: kir::ChoiceDomain::Objects {
+            set,
+            minimum: selection.minimum,
+            maximum: selection.maximum,
+            together: selection.together,
         },
-        source_block: cx.source_block,
-    }
+        body: Box::new(kir::Node::Seq(vec![])),
+        keep: None,
+    };
+    let source_block = cx.source_block;
+    Ok((Instruction::Kernel { node, source_block }, pick))
 }
 
-fn revealed(var: u32) -> SetExpr {
-    SetExpr::shown(var, kir::Pred::default())
+/// `selection`, printed at `what`, and its cards put `to` one place.
+fn choose_and_move(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    selection: Selection,
+    to: Destination,
+) -> Result<Vec<Instruction>, Failure> {
+    let (choice, pick) = choose(cx, what, selection, Some(&to))?;
+    let what = pick.set();
+    Ok(vec![choice, cx.act(Verb::Move { what, to })])
 }
 
 /// CR 608.2c-d, 701.20a, 701.20e: lower `step` when it selects among a
@@ -318,115 +335,55 @@ fn lower_at(
 ) -> Result<Option<Vec<Instruction>>, Failure> {
     match s {
         ast::Effect::MoveZone(movement) => {
-            if let Some((pool, filter)) = revealed_group(cx, &movement.what)? {
-                let reads = [
-                    "what",
-                    "to",
-                    "order",
-                    "tapped",
-                    "controller",
-                    "entry",
-                    "who",
-                ];
+            let what = &movement.what;
+            let reads = [
+                "what",
+                "to",
+                "order",
+                "tapped",
+                "controller",
+                "entry",
+                "who",
+            ];
+            if let Some(Every { pool, filter, set }) = every(cx, what)? {
                 reads_only(s, &reads)?;
-                let to = destination(cx, movement, pool)?;
-                let left = except(pool, &crate::references::prefix_picks())?;
+                let to = destination(cx, movement, &pool)?;
                 // A card that may stay behind is not one of the rest, so
                 // they are chosen, every one of them.
-                if !leaves_library(&to)
-                    && let Some(all) = crate::references::prefix_count(pool)
-                {
-                    let chosen = cx.vars.bind().hold();
+                if !leaves_library(&to) {
+                    let all = pool.total();
                     let every = Selection {
                         pool,
                         filter,
-                        minimum: all,
+                        minimum: all.clone(),
                         maximum: all,
-                        except: left,
+                        together: None,
                     };
-                    return Ok(Some(vec![
-                        choose(cx, chosen, every, Some(&to)),
-                        cx.act(Verb::Move {
-                            what: revealed(chosen),
-                            to,
-                        }),
-                    ]));
+                    return choose_and_move(cx, what, every, to).map(Some);
                 }
-                crate::references::picked_from_prefix(pick(pool, None, Some(&to)));
-                return Ok(Some(vec![
-                    cx.act(Verb::Move {
-                        what: SetExpr::shown(pool, filter)
-                            .without(left.map(|var| SetExpr::shown(var, Pred::default()))),
-                        to,
-                    }),
-                ]));
+                return Ok(Some(vec![cx.act(Verb::Move { what: set, to })]));
             }
-            let may = s.modifiers().optional;
-            if may && let Some((pool, slots)) = slots(cx, &movement.what)? {
-                reads_besides_offer(s, &["what", "to", "entry"])?;
-                let to = destination(cx, movement, pool)?;
-                // Each pick leaves out only the one before it.
-                if !leaves_library(&to) {
-                    return Err(reject("selection"));
-                }
-                let mut instructions = vec![];
-                for filter in slots {
-                    let chosen = cx.vars.bind().hold();
-                    let selection = Selection {
-                        pool,
-                        filter,
-                        minimum: 0,
-                        maximum: 1,
-                        except: except(pool, &crate::references::prefix_picks())?,
-                    };
-                    instructions.push(choose(cx, chosen, selection, Some(&to)));
-                    instructions.push(cx.act(Verb::Move {
-                        what: revealed(chosen),
-                        to: to.clone(),
-                    }));
-                }
-                return Ok(Some(instructions));
-            }
-            let Some(selection) = selection(cx, &movement.what, may)? else {
+            let Some(selection) = selection(cx, what, s.modifiers().optional)? else {
                 return Ok(None);
             };
-            reads_besides_offer(
-                s,
-                &[
-                    "what",
-                    "to",
-                    "order",
-                    "tapped",
-                    "controller",
-                    "entry",
-                    "who",
-                ],
-            )?;
-            let to = destination(cx, movement, selection.pool)?;
-            let (owner, _) = players(cx, selection.pool)?;
-            let chosen = cx.vars.bind().hold();
-            crate::references::selected(&movement.what, chosen, owner);
-            Ok(Some(vec![
-                choose(cx, chosen, selection, Some(&to)),
-                cx.act(Verb::Move {
-                    what: revealed(chosen),
-                    to,
-                }),
-            ]))
+            // CR 608.2c: "that creature" is the one this move put there.
+            references::lowered(s, at + 1);
+            reads_besides_offer(s, &reads)?;
+            let to = destination(cx, movement, &selection.pool)?;
+            choose_and_move(cx, what, selection, to).map(Some)
         }
         // CR 406.3: "exile one of them" exiles the chosen cards face up
         // unless it says face down.
         ast::Effect::Exile(exile) => {
-            if let Some(rest) = rest(&exile.what)? {
+            let named = match every(cx, &exile.what)? {
+                Some(Every { pool, set, .. }) => Some((set, pool)),
+                None => rest(&exile.what)?,
+            };
+            if let Some((what, pool)) = named {
                 reads_only(s, &["what", "who"])?;
-                let (_, actor) = players(cx, rest.pool)?;
-                if !moved_by(cx, exile.who.as_deref(), &actor)? {
-                    return Err(step("exile", "mover"));
-                }
-                return Ok(Some(vec![cx.act(Verb::Move {
-                    what: rest.set,
-                    to: Destination::exile(),
-                })]));
+                mover(cx, exile.who.as_deref(), &pool)?;
+                let to = Destination::exile();
+                return Ok(Some(vec![cx.act(Verb::Move { what, to })]));
             }
             let face_down = exile.face_down.is_some();
             let Some(selection) = selection(cx, &exile.what, s.modifiers().optional)? else {
@@ -438,18 +395,9 @@ fn lower_at(
             } else {
                 Destination::exile()
             };
-            let (owner, _) = players(cx, selection.pool)?;
-            let chosen = cx.vars.bind().hold();
-            crate::references::selected(&exile.what, chosen, owner);
             // CR 608.2c: "that card" is the one this move exiled.
-            crate::references::lowered(s, at + 1);
-            Ok(Some(vec![
-                choose(cx, chosen, selection, Some(&to)),
-                cx.act(Verb::Move {
-                    what: revealed(chosen),
-                    to,
-                }),
-            ]))
+            references::lowered(s, at + 1);
+            choose_and_move(cx, &exile.what, selection, to).map(Some)
         }
         // CR 701.20a: the chosen cards are shown to every player while the
         // steps that read them resolve.
@@ -458,30 +406,24 @@ fn lower_at(
                 return Ok(None);
             };
             reads_besides_offer(s, &["who", "what"])?;
-            if !matches!(shown.who.as_ref(), ast::PlayerRef::You(_)) {
-                return Err(step("reveal", "revealer"));
-            }
-            let (owner, _) = players(cx, selection.pool)?;
-            let chosen = cx.vars.bind().hold();
-            crate::references::inspected(s, chosen, owner.clone(), false);
-            crate::references::selected(&shown.what, chosen, owner);
-            let public = cx.vars.bind().hold();
-            Ok(Some(vec![
-                // CR 701.20b: revealing a card leaves it where it is.
-                choose(cx, chosen, selection, None),
-                Instruction::Kernel {
-                    node: kir::Node::Inspect {
-                        var: public,
-                        viewer: PlayerExpr::you(cx.context),
-                        source: kir::InspectSource::Objects {
-                            set: revealed(chosen),
-                        },
-                        visibility: kir::InspectVisibility::Public,
-                        body: Box::new(kir::Node::Seq(vec![])),
-                    },
-                    source_block: cx.source_block,
-                },
-            ]))
+            let viewer = mover(cx, Some(&shown.who), &selection.pool)
+                .map_err(|_| step("reveal", "revealer"))?;
+            // CR 701.20b: revealing a card leaves it where it is.
+            let (choice, pick) = choose(cx, &shown.what, selection, None)?;
+            references::shows(s, "", pick.clone());
+            let public = kir::Node::Inspect {
+                var: cx.vars.bind().hold(),
+                viewer,
+                source: kir::InspectSource::Objects { set: pick.set() },
+                visibility: kir::InspectVisibility::Public,
+                body: Box::new(kir::Node::Seq(vec![])),
+            };
+            let source_block = cx.source_block;
+            let public = Instruction::Kernel {
+                node: public,
+                source_block,
+            };
+            Ok(Some(vec![choice, public]))
         }
         // CR 608.2c: "put one of them into your hand and the rest into your
         // graveyard" is the selection and the rest, each its own step.
@@ -502,14 +444,20 @@ fn lower_at(
                 return Ok(None);
             };
             let mut picks = vec![];
+            let mut named = false;
             for member in steps {
-                picks.push(match member {
-                    ast::Effect::MoveZone(movement) => picked(cx, &movement.what)?,
-                    ast::Effect::Exile(exile) => picked(cx, &exile.what)?,
-                    _ => None,
-                });
+                let what = match member {
+                    ast::Effect::MoveZone(movement) => &movement.what,
+                    ast::Effect::Exile(exile) => &exile.what,
+                    _ => {
+                        picks.push(None);
+                        continue;
+                    }
+                };
+                named |= referent::inspection(what).is_some();
+                picks.push(picked(cx, what)?);
             }
-            if picks.iter().all(Option::is_none)
+            if picks.iter().all(Option::is_none) && !named
                 || (optional.is_some() && picks.iter().any(|pick| *pick != Some(Picked::UpTo)))
             {
                 return Ok(None);
@@ -537,31 +485,26 @@ enum Picked {
 }
 
 fn picked(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Picked>, Failure> {
-    if revealed_group(cx, what)?.is_some() {
+    if every(cx, what)?.is_some() {
         return Ok(Some(Picked::Exactly));
     }
-    Ok(
-        selection(cx, what, false)?.map(|selection| match selection.minimum {
-            0 => Picked::UpTo,
-            _ => Picked::Exactly,
-        }),
-    )
+    Ok(selection(cx, what, false)?.map(|selection| {
+        match selection.minimum == kir::Amount::fixed(0) {
+            true => Picked::UpTo,
+            false => Picked::Exactly,
+        }
+    }))
 }
 
-/// Where a selecting move puts cards of the inspection `pool`: onto the
-/// battlefield under the mover's control (CR 110.2a), or one of their
-/// owner's zones.
+/// Where a move puts `shown` cards: onto the battlefield under the mover's
+/// control (CR 110.2a), or into one of their owner's zones.
 pub(super) fn destination(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
-    pool: u32,
+    shown: &Shown,
 ) -> Result<Destination, Failure> {
-    let (owner, actor) = players(cx, pool)?;
-    if !moved_by(cx, movement.who.as_deref(), &actor)? {
-        return Err(step("move-zone", "mover"));
-    }
-    let looker = crate::references::looker(pool);
-    printed_destination(cx, movement, &owner, actor, looker.as_ref())
+    let mover = mover(cx, movement.who.as_deref(), shown)?;
+    printed_destination(cx, movement, &shown.owner, mover, shown.looker.as_ref())
 }
 
 /// [`destination`] of cards of `owner`, put there by `actor`.
@@ -586,164 +529,167 @@ fn printed_destination(
         {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
-        return moving::arrival(cx, actor, *tapped == Some(true), movement.entry.as_deref());
+        let controller = match controller {
+            Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
+            _ => actor,
+        };
+        return moving::arrival(
+            cx,
+            controller,
+            *tapped == Some(true),
+            movement.entry.as_deref(),
+        );
     }
-    if tapped.is_some() {
+    if tapped.is_some() || movement.entry.is_some() {
         return Err(step("move-zone", "entry_modifier"));
     }
     if controller.is_some() {
         return Err(step("move-zone", "mover"));
     }
-    inspected_destination(to, *order, owner, looker, true)
+    inspected_destination(cx, to, *order, owner, looker)
 }
 
-/// CR 400.3, 401.4, 701.20a: where inspected cards of `owner` go: their
-/// hand, graveyard or library. A card can only go to its owner's zone, so a
-/// named player there is that owner. The `looker` orders the cards they put
-/// into another player's library; revealed ones are ordered by their owner.
-pub(super) fn inspected_destination(
+/// CR 400.3, 401.4, 701.20a: where shown cards of `owner` go: their hand,
+/// graveyard or library. A card can only go to its owner's zone, so a named
+/// player there is that owner. The `looker` orders the cards they put into
+/// another player's library; revealed ones are ordered by their owner.
+fn inspected_destination(
+    cx: &mut StepCx<'_>,
     to: &ast::ZoneRef,
     order: Option<ast::EffectMoveZoneOrder>,
     owner: &PlayerExpr,
     looker: Option<&PlayerExpr>,
-    library: bool,
 ) -> Result<Destination, Failure> {
-    use kir::LibraryPlace as Place;
     let own = owner.is_you();
     let rejected = |detail| Err(operand("destination", detail));
     if !match to.owner.as_deref() {
         Some(Owner::Your) => own,
-        Some(Owner::Their | Owner::ThatPlayer | Owner::PlayerRef(_)) => !own,
+        Some(Owner::ItsOwner) => true,
+        Some(Owner::PlayerRef(player)) => cx.doer(player)? == *owner,
+        Some(Owner::Their | Owner::ThatPlayer) => !own,
         _ => false,
     } {
         return rejected("inspected_owner");
     }
-    let foreign = looker.filter(|looker| *looker != owner);
     match moving::place(to, order, |_| true) {
-        Some(to @ (Destination::OwnerHand | Destination::OwnerGraveyard)) => Ok(to),
-        Some(to) if library && to == Destination::bottom_at_random() => Ok(to),
-        Some(
-            to @ Destination::Library {
-                at: Place::Top | Place::Bottom,
-                ..
-            },
-        ) => match foreign {
-            Some(looker) => Ok(to.ordered_by(looker.clone())),
-            // CR 401.4: "in any order" tells you to order revealed cards
-            // that belong to another player.
-            None if looker.is_none() && !own && order.is_some() => Err(reject("library_owner")),
-            None => Ok(to),
-        },
-        // CR 402.3: a card you saw in a hand goes to its owner's library.
-        Some(to @ Destination::Library { .. }) if !library => Ok(match foreign {
-            Some(looker) => to.ordered_by(looker.clone()),
-            None => to,
-        }),
-        _ => rejected("inspected_zone"),
+        // CR 401.4: "in any order" tells you to order revealed cards that
+        // belong to another player.
+        Some(Destination::Library { .. })
+            if looker.is_none() && !own && order == Some(ast::EffectMoveZoneOrder::Any) =>
+        {
+            Err(reject("library_owner"))
+        }
+        Some(to @ Destination::Library { .. }) if to != Destination::bottom_at_random() => {
+            Ok(match looker.filter(|looker| *looker != owner) {
+                Some(looker) => to.ordered_by(looker.clone()),
+                None => to,
+            })
+        }
+        Some(to) => Ok(to),
+        None => rejected("inspected_zone"),
     }
 }
 
-/// "The rest" of an inspection's cards.
-pub(super) struct Rest {
-    pub(super) pool: u32,
-    pub(super) set: SetExpr,
-    pub(super) owner: PlayerExpr,
+/// CR 608.2c: the shown cards "it", "those cards" or "the rest" names, and
+/// the group they are of.
+pub(super) fn named_cards(what: &ast::ObjectRef) -> Result<Option<(SetExpr, Shown)>, Failure> {
+    match referent::inspection(what) {
+        Some(shown) => Ok(Some((shown.set(), shown))),
+        None => rest(what),
+    }
 }
 
-/// CR 608.2c: "the rest", the cards of a library-prefix inspection the
-/// block's picks and casts among them left, and their owner. `None` when
-/// the account did not resolve `what` to the rest of such picks.
-pub(super) fn rest(what: &ast::ObjectRef) -> Result<Option<Rest>, Failure> {
-    let Some(picks) = crate::references::remainder(what) else {
+/// CR 608.2c: "the rest", the shown cards the block's picks and casts among
+/// them left. `None` when the account did not resolve `what` to that.
+fn rest(what: &ast::ObjectRef) -> Result<Option<(SetExpr, Shown)>, Failure> {
+    let Some(pool) = references::shown_rest(what) else {
         return Ok(None);
     };
-    let Some(pool) = picks.first().map(|pick| pick.pool) else {
-        return Ok(None);
-    };
-    if picks.iter().any(|pick| pick.pool != pool) {
-        return Err(reject("remainder_choice"));
-    }
-    let owner =
-        crate::references::inspected_owner(pool).ok_or_else(|| reject("remainder_choice"))?;
-    Ok(Some(Rest {
-        pool,
-        set: SetExpr::shown(pool, kir::Pred::default())
-            .without(except(pool, &picks)?.map(|var| SetExpr::shown(var, Pred::default()))),
-        owner,
-    }))
+    let picks = references::picked_from(pool.var);
+    Ok(Some((but(&pool, Pred::default(), &picks)?, pool)))
 }
 
 /// CR 701.24a, 701.24d: "shuffle the rest into your library". The rest never
 /// left the top of your library, so shuffling it is the whole step, even with
-/// no cards inspected. `None` when `what` is not the rest of such picks. A
-/// pick that can have a place at an end of the library would lose it.
+/// no cards shown. `None` when `what` is not the rest of such picks. A pick
+/// put at an end of the library would lose its place. Whose library it is.
 pub(super) fn shuffle_rest(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-) -> Result<Option<Instruction>, Failure> {
-    let Some(Rest { owner, .. }) = rest(what)? else {
+) -> Result<Option<PlayerExpr>, Failure> {
+    let every = every(cx, what)?.filter(|every| every.filter.is_empty());
+    let named = match every {
+        Some(every) => Some(every.pool),
+        None => rest(what)?.map(|(_, pool)| pool),
+    };
+    let Some(pool) = named else {
         return Ok(None);
     };
-    if crate::references::prefix_picks()
-        .iter()
-        .any(|pick| pick.placed)
+    let placed = |verb: &Verb| {
+        matches!(verb, Verb::Move { what, to: Destination::Library { .. } }
+            if what.shown_cards().is_some())
+    };
+    if (cx.program.instructions.iter())
+        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| placed(verb)))
     {
         return Err(reject("remainder_shuffle"));
     }
-    Ok(Some(cx.act(Verb::Shuffle {
-        player: owner,
-        except: None,
-    })))
+    Ok(Some(pool.owner))
 }
 
 /// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into
 /// your hand" chooses among the cards an earlier step put in a public zone,
-/// each still there, and moves the choice where `to` says, given whether the
-/// cards are all yours. `None` when `what` picks from no such step.
+/// each still there, and moves the choice where `to` says, given whose they
+/// all are. `None` when `what` picks from no such step.
 pub(super) fn earlier_cards(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    to: impl FnOnce(&mut StepCx<'_>, bool) -> Result<Destination, Failure>,
+    to: impl FnOnce(&mut StepCx<'_>, Option<&PlayerExpr>) -> Result<Destination, Failure>,
 ) -> Result<Option<Instruction>, Failure> {
-    let ast::ObjectRef::Filter(selected) = what else {
-        return Ok(None);
+    let (domain, owner) = match what {
+        ast::ObjectRef::Filter(selected) => {
+            let Some((set, filter, owner)) =
+                super::card_result::public_cards(cx, &selected.filter)?
+            else {
+                return Ok(None);
+            };
+            let ast::ObjectRefFilter {
+                filter: _,
+                count,
+                up_to,
+                group_constraints: None,
+                random: None,
+            } = selected.as_ref()
+            else {
+                return Err(reject("selection"));
+            };
+            let set = matching(set, cx.cards(&filter)?);
+            let up_to = *up_to == Some(true);
+            (
+                super::choose_object::how_many(cx, set, count, up_to)?,
+                owner,
+            )
+        }
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            let Some(pool) = slot_pool(group) else {
+                return Ok(None);
+            };
+            let Some((set, owner)) = super::card_result::pool_cards(cx, pool)? else {
+                return Ok(None);
+            };
+            let slots = super::choose_object::slots(cx, group)?;
+            let set = matching(set, slots.any());
+            (slots.among(set), owner)
+        }
+        _ => return Ok(None),
     };
-    let Some((set, filter, yours)) = super::card_result::public_cards(cx, &selected.filter)? else {
-        return Ok(None);
-    };
-    let ast::ObjectRefFilter {
-        filter: _,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selected.as_ref()
-    else {
-        return Err(reject("selection"));
-    };
-    let to = to(cx, yours)?;
-    let set = matching(set, cx.cards(&filter)?);
-    let maximum = super::look::count(count)?;
-    let minimum = if *up_to == Some(true) { 0 } else { maximum };
+    let to = to(cx, owner.as_ref())?;
     let var = cx.vars.bind().hold();
+    let chooser = kir::ChoiceBy::decision(PlayerExpr::you(cx.context));
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Objects {
-                set,
-                minimum: kir::Amount::fixed(i64::from(minimum)),
-                maximum: kir::Amount::fixed(i64::from(maximum)),
-                together: None,
-            },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: Ref::BoundVar { id: var },
-                },
-                to,
-            })),
-            keep: None,
-        },
+        node: moving::choice(var, chooser, domain, |what| {
+            kir::Node::Do(Verb::Move { what, to })
+        }),
         source_block: cx.source_block,
     }))
 }
@@ -787,21 +733,12 @@ fn event_pick(
     let up_to = pick.up_to.is_some();
     let domain = super::choose_object::selected(cx, set, Some((&pick.count, up_to)), None)?;
     let var = cx.vars.bind().hold();
-    let what = SetExpr::Pool {
-        pool: Ref::BoundVar { id: var },
-    };
-    let body = match owner {
-        Some(_) => super::move_zone::owner_return(cx, what, to),
-        None => kir::Node::Do(Verb::Move { what, to }),
-    };
+    let chooser = kir::ChoiceBy::decision(you);
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(you),
-            domain,
-            body: Box::new(body),
-            keep: None,
-        },
+        node: moving::choice(var, chooser, domain, |what| match owner {
+            Some(_) => super::move_zone::owner_return(cx, what, to),
+            None => kir::Node::Do(Verb::Move { what, to }),
+        }),
         source_block: cx.source_block,
     }))
 }
@@ -815,7 +752,8 @@ pub(super) fn earlier_move(
     if let ast::ObjectRef::FromPool(pick) = movement.what.as_ref() {
         return event_pick(cx, movement, pick);
     }
-    earlier_cards(cx, &movement.what, |cx, yours| {
+    earlier_cards(cx, &movement.what, |cx, owner| {
+        let yours = owner.is_some_and(PlayerExpr::is_you);
         let ast::EffectMoveZone {
             optional: _,
             decided_by: None,

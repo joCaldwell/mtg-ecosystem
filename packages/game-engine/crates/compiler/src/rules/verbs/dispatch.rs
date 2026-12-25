@@ -54,6 +54,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ShuffleIntoLibrary(_)
         | E::Variant110(_)
         | E::Search(_)
+        | E::ScanLibrary(_)
         | E::Shuffle(_)
         | E::CopyStackObject(_)
         | E::CopyCard(_)
@@ -181,7 +182,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PutSticker(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
-        | E::ScanLibrary(_)
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
@@ -464,7 +464,6 @@ fn dispatch_continuous_and_rules(
 
 fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
     use ast::Effect as E;
-    let name = s.tag();
     match s {
         // CR 701.20a-b, 701.20e: a look or a reveal; a reorder of the
         // looked-at prefix is consumed with its put by the block loop.
@@ -496,7 +495,8 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
             library::look(cx, e.who.as_deref(), &e.amount, surveil)
         }
         // A search run is lowered from its first step by the sentence loop.
-        E::Search(_) => Err(step(name, "run")),
+        E::Search(e) => library::search(cx, s, e),
+        E::ScanLibrary(_) => reveal::until(cx, s),
         E::Shuffle(e) => {
             // CR 701.23h: one shuffle ends every search before it.
             reads_only(s, &["who", "library", "coalesceEarlierLibrarySearches"])?;

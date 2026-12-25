@@ -96,7 +96,7 @@ impl<'a> StepCx<'a> {
         let number = match count {
             None => mtg_contracts::TargetNumber::exactly(1),
             Some(count) => {
-                crate::operands::target_number(count, up_to.then_some(true), self.bound_x())?
+                crate::operands::target_number(count, up_to.then_some(true), self.bound_x()?)?
             }
         };
         let things = vec![kir::TargetKind::player(among)];

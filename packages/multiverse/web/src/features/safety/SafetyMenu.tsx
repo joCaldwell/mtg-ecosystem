@@ -108,7 +108,7 @@ export function ReportDialog({ target, onClose, onReported }: { target: ReportTa
   );
 }
 
-function BlockDialog({ handle, onClose, onBlocked }: { handle: string; onClose: () => void; onBlocked: () => void }) {
+export function BlockDialog({ handle, onClose, onBlocked }: { handle: string; onClose: () => void; onBlocked: () => void }) {
   const phone = useIsPhone();
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
   async function block() {
@@ -118,8 +118,9 @@ function BlockDialog({ handle, onClose, onBlocked }: { handle: string; onClose: 
   return (
     <ConfirmDialog title={`Block @${handle}?`} tone="danger" confirmLabel="Block" cancelLabel="Keep unblocked" busy={busy} sheet={phone} onConfirm={() => void block()} onClose={onClose}>
       <Stack gap={4}>
-        <Text as="p">They aren't told. They can't comment on your decks, invite you or sit at your table.</Text>
-        <Text as="p" tone="muted">Blocking doesn't hide their public decks: anyone can read those, signed in or not.</Text>
+        <Text as="p">They won’t be notified. You won’t see their comments, and they can’t comment on your decks, invite you or sit at your table.</Text>
+        <Text as="p">In a game you host, they leave the table. In any other game you share, you leave. A bot takes over if anyone is still playing.</Text>
+        <Text as="p" tone="muted">Their public decks and profile stay visible.</Text>
         {error && <ErrorLine>{error}</ErrorLine>}
       </Stack>
     </ConfirmDialog>

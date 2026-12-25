@@ -12,7 +12,7 @@
 //! Script commands (`;` separated):
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
-//!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
+//!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>[@<src>]`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
 //!             `finish_undo`, `cancel`, `back`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
@@ -25,7 +25,7 @@
 //!             `leaves` (try each player leaving now: play goes on and can be saved), `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `bears <c>=<mark,...|->`, `statics <c>=<index,...|->`, `kept <c>=<answer,...|->`,
+//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `bears <c>=<mark,...|->`, `statics <c>[@<viewer>]=<index[+|-|?],...|->` (its condition holds, doesn't, or no answer), `kept <c>=<answer,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -34,7 +34,7 @@
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`, `marks <s>=<name[:N],...|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=[X…]mana[~less][=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
 //!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
-//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
+//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>[@<src>]=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `cancel=<y|n>`, `back=<targets|announcement|->`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `target_prices=<c>:<G>[+<C,C>][!] …` (each target's whole price, `!` where it can't be paid),

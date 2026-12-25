@@ -7,6 +7,7 @@ use crate::{
     policy::SeatMode,
     protocol::{ResumeState, RulesResult},
     registry::MatchRegistry,
+    seat_desk::SeatDesk,
     start::{
         BoardLooks, DeckLooks, MAX_BOARD_REQUEST_BYTES, MAX_REQUEST_BYTES, MAX_START_BYTES,
         MatchStart, bounded, no_looks,
@@ -45,7 +46,7 @@ pub struct Binding {
     pub start: BindingStart,
     pub human_origin: String,
 }
-/// `modes` names who plays each seat, seat 0's a person. The worker answers for
+/// `modes` names who plays each seat at the start, seat 0's a person. The worker answers for
 /// every seat no person has.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -116,10 +117,18 @@ struct PersonStatus {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
     decision_token: Option<String>,
-    /// The seat's native clock ran out; the game cannot resume.
+    /// The seat's native clock ran out.
     clock_expired: bool,
     /// They have left the game, which the others may play on.
     out: bool,
+    /// Who plays the seat, once that has ever changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handed: Option<SeatPlayer>,
+}
+#[derive(Serialize)]
+struct SeatPlayer {
+    player: SeatMode,
+    changes: u32,
 }
 #[derive(Serialize)]
 struct Status<'a> {
@@ -211,7 +220,7 @@ pub(crate) fn create(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|f| f.sync_all())
         .map_err(err)
 }
-fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let temporary = path.with_extension("pending");
     // Only the lifecycle lock owner writes these replaceable projections.
     let mut file = OpenOptions::new()
@@ -711,22 +720,20 @@ pub async fn run(root: &Path) -> Result<(), String> {
             .collect::<String>()
     ));
     private_dir(&epoch)?;
-    // One file for each person; the worker plays the other seats itself.
+    // One file for each person who began it; the worker plays the other seats itself.
     let modes = binding.start.seats()?;
     let people: Vec<u8> = (0..)
         .zip(&modes)
         .filter(|(_, mode)| **mode == SeatMode::Person)
         .map(|(seat, _)| seat)
         .collect();
-    for &seat in &people {
-        registry.export_seat(
-            &binding.id,
-            seat,
-            &binding.human_origin,
-            &root.join("operator.json"),
-            &epoch.join(format!("seat-{seat}.json")),
-        )?;
-    }
+    let keys = registry.seat_keys(
+        &binding.id,
+        &people,
+        &binding.human_origin,
+        &root.join("operator.json"),
+        epoch.clone(),
+    )?;
     // Only the site learns this match's own catalog; a seat could check a guessed deck with it.
     let match_catalog = item.metadata.catalog_sha256.clone();
     let spawn = crate::process::SpawnConfig {
@@ -786,9 +793,11 @@ pub async fn run(root: &Path) -> Result<(), String> {
             process.status(),
             crate::protocol::ExecutionStatus::ResourcePaused
         );
+    let desk = Arc::new(SeatDesk::open(auth, keys, process.ready().handed.clone())?);
+    let mut access = desk.access();
     let (broker, mut task) = Broker::start(process);
-    let host = crate::http::Host::new(vec![crate::http::HostedMatch::new(
-        auth,
+    let host = crate::http::Host::new(vec![crate::http::HostedMatch::with_desk(
+        desk.clone(),
         item.catalog,
         broker.clone(),
     )?])?;
@@ -823,7 +832,9 @@ pub async fn run(root: &Path) -> Result<(), String> {
         while !fenced(root, &alive, binding.generation) && !task.is_finished() && !server.is_finished() {
             // Re-read the people's views only after one of their streams
             // commits; the bound keeps fence and exit checks prompt.
-            if !seen.is_empty() && !broker.wait_beyond_any(&seen, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|e| format!("native wait_beyond failed: {e:?}"))? { continue; }
+            let handed_over = access.has_changed().unwrap_or(false);
+            if !seen.is_empty() && !handed_over && !broker.wait_beyond_any(&seen, tokio::time::Instant::now() + Duration::from_millis(100)).await.map_err(|e| format!("native wait_beyond failed: {e:?}"))? { continue; }
+            let handed = access.borrow_and_update().handed.clone();
             let mut resumes = vec![];
             for &seat in &people {
                 resumes.push(broker.host_resume(seat).await.map_err(|e| format!("native resume({seat}) failed: {e:?}"))?);
@@ -839,23 +850,29 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 let seat = wait.seat;
                 let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
                 // Nobody is waited for at a limit, or while the game goes on past it.
-                let waited = token.is_some() && resume.stop.is_none();
+                let handed = handed.iter().find(|h| h.seat == seat);
+                // Whoever else plays the seat now answers at once.
+                let waited = token.is_some() && resume.stop.is_none() && handed.is_none_or(|h| h.player == SeatMode::Person);
                 if token != wait.token || waited != wait.since.is_some() {
                     *wait = Wait { seat, since: if waited { Some(now()?) } else { None }, token };
                     turned = true;
                 }
                 let pause = if paused { broker.host_pause(seat).await.map_err(|e| format!("native head_pause({seat}) failed: {e:?}"))? } else { Default::default() };
                 rule_fault |= pause.rule_fault;
-                let out = matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
+                // This file can run ahead of the operator's outcome read.
+                let out = !matches!(resume.outcome, Some(RulesResult::Draw))
+                    && matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
                 // What the table is told, the decider's own view says too.
                 let hidden = wait.token.is_some() && !matches!(&resume.state, ResumeState::Available { observation } if {
                     let view = &observation.view;
                     view.setup.is_some() || view.priority == Some(PlayerId(seat)) || view.choosing.as_ref().is_some_and(|c| c.chooser == PlayerId(seat))
                 });
-                persons.push(PersonStatus { seat, waiting_since: wait.since, hidden, decision_token: wait.token.clone(), clock_expired: pause.clock_expired, out });
+                persons.push(PersonStatus { seat, waiting_since: wait.since, hidden, decision_token: wait.token.clone(), clock_expired: pause.clock_expired, out, handed: handed.map(|h| SeatPlayer { player: h.player, changes: h.changes }) });
             }
+            desk.set_waits(waiting.iter().filter_map(|wait| Some((wait.seat, wait.since?, wait.token.clone()?))).collect());
             if turned { project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
-            project(&root.join("status.json"), &Status { version: 1, people: persons, stalled: paused && !rule_fault && limit_stop.is_none(), rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;
+            let stalled = paused && !rule_fault && limit_stop.is_none() && !persons.iter().any(|p| p.clock_expired);
+            project(&root.join("status.json"), &Status { version: 1, people: persons, stalled, rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?,"catalog_sha256":match_catalog}));
                 std::io::stdout().flush().map_err(err)?;

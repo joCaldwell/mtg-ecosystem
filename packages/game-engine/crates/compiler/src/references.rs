@@ -21,6 +21,7 @@
 
 mod copy;
 mod queries;
+mod shown;
 mod tracking;
 
 use std::cell::{Cell, RefCell};
@@ -37,18 +38,19 @@ pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
     filter_control, library_owner, measures_own_cast, names_attached_host, names_objects_of,
-    names_remainder, names_result, names_source, names_target_of, object, other, paid, paid_as,
-    path, payment_at, player, player_path, possessive, recipient, removed_as_cost, step_result,
-    unread_exclusion, zone_owner,
+    names_result, names_source, names_target_of, object, other, paid, paid_as, path, payment_at,
+    player, player_path, possessive, recipient, removed_as_cost, step_result, unread_exclusion,
+    zone_owner,
+};
+pub(crate) use shown::{
+    Shown, lowered_again, picked_from, picks, reads_again, rest_of, revealed_this_way, shown,
+    shown_as, shown_hand, shown_past, shown_rest, shows,
 };
 pub(crate) use tracking::{
-    PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,
-    inspected_owner, inspected_prefix, inspection, instruction_enclosing, instruction_of,
-    is_payment, is_prefix, keep_x, kept_x, library_cards, looked_by, looker, lowered,
-    lowered_again, lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
-    payment_binds_x, payment_reads_x, performed_reflexive, picked_from_prefix, prefix_count,
-    prefix_picks, printed_x, reflexive_event, remainder, selected, selection_of, shown_hand,
-    slot_of_selection, step_path, target_player, unless_x,
+    each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
+    lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
+    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shifted,
+    slot_of_selection, step_path, target_player,
 };
 
 /// The account's entry for one node.
@@ -58,6 +60,14 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
+    /// What this mention names of an earlier step.
+    pub(crate) fn past(&self) -> Option<&Past> {
+        match &self.entry {
+            RefEntry::Ref(row) => row.r#ref.past(),
+            _ => None,
+        }
+    }
+
     /// Whether this mention denotes the lexical member introduced at `path`.
     pub(crate) fn names_member(&self, path: &str) -> bool {
         matches!(&self.entry, RefEntry::Ref(row)
@@ -146,36 +156,20 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
-    /// The bound variable of each step lowered to an inspection
-    /// (CR 701.20a, 701.20e) or to a choice among inspected cards, the
-    /// player whose cards they are, and whether they are a whole hand: a
-    /// later "it" or "that card" reads them.
-    inspected: HashMap<String, (u32, mtg_contracts::kir::PlayerExpr, bool)>,
-    /// CR 701.20e: the one player who sees the cards of each inspection or
-    /// choice that is not a reveal, by bound variable.
-    lookers: Vec<(u32, mtg_contracts::kir::PlayerExpr)>,
-    /// The inspections of a library's top cards (CR 401.2, 701.20a,
-    /// 701.20e), by bound variable, with a fixed number of cards inspected.
-    prefixes: Vec<(u32, Option<u32>)>,
-    /// Each pick made among the cards of a library-prefix inspection
-    /// (CR 608.2d), in printed order. A later pick and "the rest" leave
-    /// out what an earlier one took (CR 608.2c).
-    prefix_choices: Vec<PrefixPick>,
+    /// The cards each step showed or picked, by where the text names them
+    /// (CR 701.20a, 701.20e): a later "it" or "that card" reads them.
+    shown: HashMap<String, Shown>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
     performed: HashMap<String, String>,
-    /// CR 107.3, 118.12a: each sentence (an archive path) whose "unless
-    /// [player] pays {X}" reads the sentence's bound X, and that X once its
-    /// steps have lowered it ([`payment_reads_x`]).
-    unless_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
     /// CR 608.2c: each printed "other" that excludes an object besides the
     /// source, by the path of the noun it qualifies, and whether a lowerer
     /// has read what that is ([`unread_exclusion`]).
     exclusions: RefCell<HashMap<String, bool>>,
-    /// CR 107.3: each "If you do" sentence (an archive path) that reads the
-    /// X of its optional payment ([`payment_binds_x`]).
-    kept_x: HashMap<String, KeptX>,
+    /// CR 107.3: what fixes the X of each optional payment (an archive path)
+    /// the next sentence reads ([`payment_binds_x`]).
+    payment_x: HashMap<String, PrintedX<HeldAmount>>,
     /// CR 118.10: each cost that takes chosen objects, by its path in the
     /// archive, in printed order ([`paid_at`]).
     chosen_costs: Vec<String>,
@@ -185,6 +179,9 @@ struct Table {
     payments: HashSet<String>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
+    /// CR 107.3i: the first step of each sentence whose X several steps read
+    /// ([`reads_again`]).
+    rereads: HashSet<String>,
 }
 
 /// CR 107.3: what a payment prints about its X, or about how often it is
@@ -199,14 +196,6 @@ pub(crate) enum PrintedX<A> {
 
 /// A printed maximum or definition the table owns for as long as it lives.
 type HeldAmount = Rc<Copied<ast::Amount>>;
-
-struct KeptX {
-    /// The payment's step path.
-    payment: String,
-    printed: PrintedX<HeldAmount>,
-    /// The payment's name, once it has lowered.
-    id: Option<u32>,
-}
 
 impl Table {
     /// CR 601.2h, 602.2b: the payment `resolved` names: an object, or the

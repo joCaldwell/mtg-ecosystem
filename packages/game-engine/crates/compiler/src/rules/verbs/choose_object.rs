@@ -1,6 +1,6 @@
 //! "You choose a [filter] card from it": a choice among the cards an
-//! earlier inspection of the block showed of a whole hand (CR 402.3,
-//! 608.2d, 701.20a, 701.20e). It lowers to a [`kir::Node::Choose`] over
+//! earlier inspection of the block showed (CR 402.3, 608.2d, 701.20a,
+//! 701.20e). It lowers to a [`kir::Node::Choose`] over
 //! those cards with an empty body; the block's inspection fold gives it the
 //! following instructions that read the chosen cards
 //! (`compose::inspection`). "Up to N" and "you may choose" lower to a
@@ -42,60 +42,17 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         }
         _ => return Err(reject("object")),
     };
-    let ast::ObjectRef::Filter(selection) = what.as_ref() else {
-        return Err(reject("object"));
-    };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selection.as_ref()
-    else {
-        return Err(reject("selection"));
-    };
-    // The account records "it" by its printed node, so the pool is read
-    // before the filter is copied without it.
-    let pool = filter.from_among.as_deref().ok_or_else(|| reject("pool"))?;
-    let Some((pool, owner)) = crate::references::hand_inspection(pool) else {
+    let optional = choice.optional.is_some();
+    let Some(selected) = selection::selection(cx, what, optional)? else {
         return Err(reject("pool"));
     };
-    let mut filter = (**filter).clone();
-    filter.from_among = None;
-    let ast::Amount::Fixed(count) = count.as_ref() else {
-        return Err(reject("count"));
-    };
-    let maximum = count.value;
-    if maximum < 1 {
-        return Err(reject("count"));
+    // CR 608.2d: you choose among cards you see.
+    if (selected.pool.looker.as_ref()).is_some_and(|looker| !looker.is_you()) {
+        return Err(reject("chooser"));
     }
-    let minimum = if *up_to == Some(true) || choice.optional.is_some() {
-        0
-    } else {
-        maximum
-    };
-    let filter = cx.cards(&filter)?;
-    let var = cx.vars.bind().hold();
-    crate::references::inspected(s, var, owner, false);
-    if let Some(looker) = crate::references::looker(pool) {
-        crate::references::looked_by(var, looker);
-    }
-    Ok(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::shown(pool, filter),
-                minimum: kir::Amount::fixed(minimum),
-                maximum: kir::Amount::fixed(maximum),
-                together: None,
-            },
-            body: Box::new(kir::Node::Seq(vec![])),
-            keep: None,
-        },
-        source_block: cx.source_block,
-    })
+    let (node, pick) = selection::choose(cx, what, selected, None)?;
+    crate::references::shows(s, "", pick);
+    Ok(node)
 }
 
 /// A printed public choice of objects whose result later instructions read.
@@ -250,6 +207,12 @@ pub(super) fn keep(
     let Some((choice, printed)) = printed_choice(s) else {
         return Ok(None);
     };
+    // [`lower`] picks among cards the block showed.
+    if (printed.pool()).is_some_and(|pool| crate::references::shown(pool).is_some())
+        && matches!(choice.who.as_ref(), P::You(_))
+    {
+        return Ok(None);
+    }
     // CR 608.2d: "you may choose" takes none to decline.
     let may = printed.members.is_none() && choice.optional.is_some();
     if printed.at.is_empty() {
@@ -485,7 +448,7 @@ pub(super) fn selected(
 
 /// CR 107.1c, 107.3, 608.2c-d: as many members of `set` as a printed count
 /// takes, or fewer when `up_to`.
-fn how_many(
+pub(super) fn how_many(
     cx: &mut StepCx<'_>,
     set: SetExpr,
     count: &ast::Amount,
@@ -539,6 +502,18 @@ pub(super) fn group(
         group_constraints,
         random: _,
     } = selection;
+    // CR 404.1, 608.2c: one pick from a combined pool cannot enforce
+    // a separate quantity from each player's zone.
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    if matches!(
+        filter
+            .zone
+            .as_deref()
+            .and_then(|zone| zone.owner.as_deref()),
+        Some(Owner::EachPlayer | Owner::EachOpponent)
+    ) {
+        return Err(reject("per_zone_count"));
+    }
     let set = cx.set(filter, whose)?;
     let mut domain = how_many(cx, set, count, *up_to == Some(true))?;
     if let kir::ChoiceDomain::Objects { together, .. } = &mut domain {
@@ -546,6 +521,72 @@ pub(super) fn group(
             crate::operands::together(group_constraints.as_deref(), &mut |most| cx.number(most))?;
     }
     Ok(domain)
+}
+
+/// CR 608.2d, 701.23a: "a creature card and/or a land card": what each slot
+/// takes, which a different card fills, and the fewest cards that may.
+pub(super) struct Slots {
+    pub(super) of: Vec<Pred>,
+    least: i64,
+}
+
+pub(super) fn slots(
+    cx: &mut StepCx<'_>,
+    group: &ast::ObjectRefCardExtractionGroup,
+) -> Result<Slots, Failure> {
+    use ast::ObjectRefCardExtractionGroupCombine as Combine;
+    let ast::ObjectRefCardExtractionGroup {
+        members,
+        combine,
+        allocation: ast::LitDistinctObjects::DistinctObjects,
+        source: _,
+    } = group;
+    if !(2..=8).contains(&members.len()) {
+        return Err(reject("slots"));
+    }
+    let (mut of, mut owed) = (vec![], 0);
+    for member in members {
+        let ast::CardExtractionSlot {
+            filter,
+            count,
+            up_to,
+            group_constraints: None,
+        } = member
+        else {
+            return Err(reject("slots"));
+        };
+        let slot = cx.cards(filter)?;
+        if slot.is_empty() || crate::operands::fixed_count(count) != Some(1) {
+            return Err(reject("slots"));
+        }
+        owed += i64::from(up_to.is_none());
+        of.push(slot);
+    }
+    let least = match combine {
+        Combine::AnyNonempty if owed as usize == of.len() => 1,
+        Combine::All if owed == 0 || owed as usize == of.len() => owed,
+        _ => return Err(reject("slots")),
+    };
+    Ok(Slots { of, least })
+}
+
+impl Slots {
+    /// A card any of the slots takes.
+    pub(super) fn any(&self) -> Pred {
+        Pred(vec![Atom::AnyOf {
+            alternatives: self.of.clone(),
+        }])
+    }
+
+    /// The pick of cards of `set` that fill them.
+    pub(super) fn among(self, set: SetExpr) -> kir::ChoiceDomain {
+        kir::ChoiceDomain::Objects {
+            set,
+            minimum: Amount::fixed(self.least),
+            maximum: Amount::fixed(self.of.len() as i64),
+            together: Some(Together::Each { of: self.of }),
+        }
+    }
 }
 
 /// CR 608.2d: you, or an opponent you choose as the effect is applied, for

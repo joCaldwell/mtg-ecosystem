@@ -51,13 +51,6 @@ pub(crate) fn names_result(sentence: &ast::Sentence, of: impl Fn(&str) -> bool) 
     })
 }
 
-/// CR 608.2c: whether `sentence` names "the rest" of an earlier group.
-pub(crate) fn names_remainder(sentence: &ast::Sentence) -> bool {
-    names(sentence, |named| {
-        matches!(named, ResolvedRef::Past(Past::Rest(_)))
-    })
-}
-
 /// CR 601.2c: whether `sentence` names a target that `earlier` announces.
 pub(crate) fn names_target_of(sentence: &ast::Sentence, earlier: &[ast::Sentence]) -> bool {
     let mut announced = std::collections::HashSet::new();

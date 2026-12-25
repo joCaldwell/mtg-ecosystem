@@ -83,6 +83,14 @@ impl Counting<'_, '_, '_> {
                     ..
                 },
             ) => Ok(()),
+            // CR 701.20a: every player sees them.
+            (
+                Read::Size | Read::Base | Read::Price,
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                },
+            ) if walk.shown_vars.contains(var) => Ok(()),
             // CR 401.3, 402.3: a hand's or library's size is public, its
             // cards are not.
             (
@@ -119,7 +127,14 @@ impl Counting<'_, '_, '_> {
         if let SetExpr::Union { parts } = set {
             return parts.iter().try_for_each(|set| self.over(set, fact));
         }
-        let board = matches!(set, SetExpr::Matching { .. });
+        let board = matches!(
+            set,
+            SetExpr::Matching { .. }
+                | SetExpr::Past {
+                    of: Past::Shown { .. },
+                    ..
+                }
+        );
         if matches!(self.read, Read::Price | Read::Copies) && !board {
             return self.closed();
         }
@@ -159,7 +174,7 @@ impl Counting<'_, '_, '_> {
                     ..
                 },
                 OfThings::Total(_),
-            ) => self.open(step && self.walk.shown_vars.contains(var)),
+            ) => self.open(self.walk.shown_vars.contains(var)),
             (
                 SetExpr::Past {
                     of: Past::Step { .. } | Past::Cost { .. },

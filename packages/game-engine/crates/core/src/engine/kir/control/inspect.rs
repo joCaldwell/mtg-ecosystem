@@ -288,9 +288,12 @@ fn remember_inspection(
         let (Zone::Hand { owner } | Zone::Library { owner }) = zone else {
             return Err("inspected card outside a hidden zone".into());
         };
-        // CR 401.2, 701.23a: a card found by searching is shown by name; nobody
-        // learns where in the library it is.
-        if matches!(zone, Zone::Library { .. }) && task.searches_for(object) {
+        // CR 401.2, 701.20e, 701.23a: a card found by searching, or picked
+        // from cards only some players saw, is shown by name; nobody learns
+        // where in the library it is.
+        if matches!(zone, Zone::Library { .. })
+            && (task.searches_for(object) || shown == Shown::All && task.looks_among(object))
+        {
             match found.iter_mut().find(|(_, shown, _)| *shown == zone) {
                 Some((_, _, cards)) => cards.push(object),
                 None => found.push((owner, zone, vec![object])),

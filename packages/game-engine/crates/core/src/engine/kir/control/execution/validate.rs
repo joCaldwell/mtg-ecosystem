@@ -133,12 +133,22 @@ fn validate_pick_stage(
     // CR 608.2h: a computed number was read once, before anyone left.
     let left = || remaining.iter().any(|card| txn.current(*card).is_err());
     let known = |amount: &Amount| amount.as_fixed().is_some() || amount.counts_all_of(from);
-    let same = |now: usize, amount| Ok::<_, String>(bound(amount)? == now);
+    // One question for each card that must fit: how many could ever fit is
+    // no limit of its own (`finding::pick_bounds`).
+    let most = |amount: &Amount| match node.found_together() {
+        Some(_) if !amount.counts_all_of(from) => {
+            Ok(capped(&txn.amount(task, amount)?, usize::MAX))
+        }
+        _ => bound(amount),
+    };
+    let same = |now: usize, bound: Result<usize, String>| Ok::<_, String>(bound? == now);
     let lawful = match known(admitted_minimum) && known(admitted_maximum) {
-        true => same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?,
+        true => same(minimum, bound(admitted_minimum))? && same(maximum, most(admitted_maximum))?,
         false => {
-            maximum <= remaining.len()
-                && (left() || same(minimum, admitted_minimum)? && same(maximum, admitted_maximum)?)
+            (maximum <= remaining.len() || node.found_together().is_some())
+                && (left()
+                    || same(minimum, bound(admitted_minimum))?
+                        && same(maximum, most(admitted_maximum))?)
         }
     };
     if !lawful {
@@ -302,11 +312,11 @@ fn validate_ask_stage(
                     },
                 ..
             },
-        ) if !(from.shown_cards()).is_some_and(|shown| inspected_pick(task, node, shown.var))
+        ) if (node.found_together().is_some()
+            || !(from.shown_cards())
+                .is_some_and(|shown| inspected_pick(task, node, shown.var)))
             && minimum <= maximum
-            && (*maximum > 0
-                || node.card_pick().is_some_and(|pick| pick.hidden())
-                || task.finds(node))
+            && (*maximum > 0 || task.picks_hidden(node))
             && (picked.is_empty() || task.finds(node) || node.found_together().is_some())
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {

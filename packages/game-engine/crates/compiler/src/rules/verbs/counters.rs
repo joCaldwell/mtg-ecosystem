@@ -193,24 +193,24 @@ pub(super) fn lower(
         return Err(step("put-counters", "qualified"));
     }
     let counter = object_counter_kind(&counter.r#type)?;
-    let amount = if let Some(filter) = for_each {
-        pilot_each_filter(cx, filter, count, None)?
-    } else {
-        cx.number(count)?
+    let recipient = |cx: &mut StepCx<'_>| {
+        if let Some(set) = referent::tapped_for(cx, on) {
+            Ok(set)
+        } else if is_set(on) {
+            pilot_board_set(cx, on, None)
+        } else if matches!(**on, ast::ObjectRef::SelfObject(_)) && crate::references::in_quoted() {
+            // CR 201.5a: the card's name inside a quoted ability is its
+            // grantor, which takes no counters here.
+            Err(operand("object", "quoted:self"))
+        } else {
+            // CR 122.1: every kind goes on any permanent.
+            named::acts_on(cx, on, TargetRequirement::Permanent)
+        }
     };
-    let on = on.as_ref();
-    let on = if let Some(set) = referent::tapped_for(cx, on) {
-        set
-    } else if is_set(on) {
-        pilot_board_set(cx, on, None)?
-    } else if matches!(on, ast::ObjectRef::SelfObject(_)) && crate::references::in_quoted() {
-        // CR 201.5a: the card's name inside a quoted ability is its grantor,
-        // which takes no counters here.
-        return Err(operand("object", "quoted:self"));
-    } else {
-        // CR 122.1: every kind goes on any permanent.
-        named::acts_on(cx, on, TargetRequirement::Permanent)?
-    };
+    let (on, amount) = cx.then_number(recipient, |cx| match for_each {
+        Some(filter) => pilot_each_filter(cx, filter, count, None),
+        None => cx.number(count),
+    })?;
     Ok(cx.act(Verb::put_counters(on, counter, amount)))
 }
 

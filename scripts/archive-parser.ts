@@ -81,6 +81,58 @@ function successfulAstHash(faces: ArchivedFace[]): string {
 }
 
 type ArchiveOptions = { cacheFile?: string; fingerprint?: Fingerprinter; paperEvidence?: PaperEvidence };
+export interface ArchiveJob {
+  sourceIndex: number;
+  source: ScryfallCard;
+  excludedReason?: string;
+}
+export interface ArchiveRow {
+  record: ArchiveRecord;
+  printed?: PrintedCard;
+  linesChecked: number;
+  linesOk: number;
+}
+
+/** Turn one source card into its archive row, printed evidence, hashes and line counts. */
+export function archiveCardRow(
+  source: ScryfallCard,
+  sourceIndex: number,
+  cardNames: ReturnType<typeof buildCardNameCatalog>,
+  excludedReason?: string,
+): ArchiveRow {
+  const canonicalSource = JSON.stringify(source);
+  const base: RecordSource = {
+    recordType: "card", sourceIndex, oracleIdentity: identity(source), sourceSha256: sha256(canonicalSource), source,
+  };
+  if (excludedReason) {
+    return { record: { ...base, status: "excluded", reason: excludedReason }, linesChecked: 0, linesOk: 0 };
+  }
+  const printedFaces: PrintedFace[] = [];
+  let linesChecked = 0;
+  let linesOk = 0;
+  const faces = (source.card_faces ?? [source]).map((face, sourceFaceIndex): ArchivedFace => {
+    if (face.oracle_text == null) {
+      printedFaces.push({ sourceFaceIndex, status: "missing-oracle-text",
+        field: Object.hasOwn(face, "oracle_text") ? "null" : "absent" });
+      return { sourceFaceIndex, status: "missing-oracle-text", name: face.name };
+    }
+    const context = { layout: source.layout, typeLine: face.type_line ?? source.type_line ?? undefined, cardNames };
+    const { result, printed } = parseOracleTextWithPrintedEvidence(face.oracle_text, face.name, context, sourceFaceIndex);
+    printedFaces.push(printed);
+    for (const line of result.lines) {
+      linesChecked++;
+      if (line.ok) linesOk++;
+    }
+    requireFiniteJson(result);
+    return { sourceFaceIndex, status: "attempted", result };
+  });
+  const parsed = faces.every(face => face.status === "attempted" && face.result.ok);
+  const record: ArchiveRecord = parsed ? { ...base, status: "parsed", faces, astSha256: successfulAstHash(faces) }
+    : { ...base, status: "unsupported", faces };
+  const printed: PrintedCard = { artifactKind: "oracle-printed-evidence", schemaVersion: 1, faces: printedFaces };
+  requireFiniteJson(printed);
+  return { record, printed, linesChecked, linesOk };
+}
 
 /** Stream parser results and printed evidence in source order under the paper scope. */
 export function prepareArchive(options: ArchiveOptions = {}) {
@@ -91,7 +143,6 @@ export function prepareArchive(options: ArchiveOptions = {}) {
   const cards = readCards(corpus);
   const cardNames = buildCardNameCatalog(cards);
   requireFiniteJson(cards);
-  const sourceRecordsHash = createHash("sha256");
   const corpusSha256 = sha256(corpus);
   const manifest: ArchiveManifest = {
     recordType: "manifest", artifactKind: "oracle-ast-archive", executable: false,
@@ -102,52 +153,34 @@ export function prepareArchive(options: ArchiveOptions = {}) {
     scope: SCOPE, inputRecords: cards.length, excluded: {},
     cardsChecked: 0, cardsOk: 0, linesChecked: 0, linesOk: 0,
   };
-  function* records(): Generator<{ record: ArchiveRecord; printed?: PrintedCard }> {
+  function planRows(): ArchiveJob[] {
     const seen = new Set<string>();
-    for (const [sourceIndex, source] of cards.entries()) {
-      const canonicalSource = JSON.stringify(source);
-      sourceRecordsHash.update(canonicalSource).update("\n");
+    const sourceRecordsHash = createHash("sha256");
+    const jobs: ArchiveJob[] = new Array(cards.length);
+    for (let sourceIndex = 0; sourceIndex < cards.length; sourceIndex++) {
+      const source = cards[sourceIndex];
+      sourceRecordsHash.update(JSON.stringify(source)).update("\n");
       const oracleIdentity = identity(source);
-      const base: RecordSource = {
-        recordType: "card", sourceIndex, oracleIdentity, sourceSha256: sha256(canonicalSource), source,
-      };
-      const reason = paperExclusion(source, evidence) ?? (seen.has(oracleIdentity) ? "duplicate" : undefined);
-      if (reason) {
-        manifest.excluded[reason] = (manifest.excluded[reason] ?? 0) + 1;
-        yield { record: { ...base, status: "excluded", reason } };
-        continue;
-      }
-      seen.add(oracleIdentity);
-      manifest.cardsChecked++;
-      const printedFaces: PrintedFace[] = [];
-      const faces = (source.card_faces ?? [source]).map((face, sourceFaceIndex): ArchivedFace => {
-        if (face.oracle_text == null) {
-          printedFaces.push({ sourceFaceIndex, status: "missing-oracle-text",
-            field: Object.hasOwn(face, "oracle_text") ? "null" : "absent" });
-          return { sourceFaceIndex, status: "missing-oracle-text", name: face.name };
-        }
-        const context = { layout: source.layout, typeLine: face.type_line ?? source.type_line ?? undefined, cardNames };
-        const { result, printed } = parseOracleTextWithPrintedEvidence(face.oracle_text, face.name, context, sourceFaceIndex);
-        printedFaces.push(printed);
-        for (const line of result.lines) {
-          manifest.linesChecked++;
-          if (line.ok) manifest.linesOk++;
-        }
-        requireFiniteJson(result);
-        return { sourceFaceIndex, status: "attempted", result };
-      });
-      const parsed = faces.every(face => face.status === "attempted" && face.result.ok);
-      if (parsed) manifest.cardsOk++;
-      const record: ArchiveRecord = parsed ? { ...base, status: "parsed", faces, astSha256: successfulAstHash(faces) }
-        : { ...base, status: "unsupported", faces };
-      const printed: PrintedCard = { artifactKind: "oracle-printed-evidence", schemaVersion: 1, faces: printedFaces };
-      requireFiniteJson(printed);
-      yield { record, printed };
+      const excludedReason = paperExclusion(source, evidence) ?? (seen.has(oracleIdentity) ? "duplicate" : undefined);
+      if (excludedReason) manifest.excluded[excludedReason] = (manifest.excluded[excludedReason] ?? 0) + 1;
+      else { seen.add(oracleIdentity); manifest.cardsChecked++; }
+      jobs[sourceIndex] = { sourceIndex, source, excludedReason };
     }
+    cards.length = 0;
     manifest.corpus.canonicalRecordsSha256 = sourceRecordsHash.digest("hex");
+    return jobs;
+  }
+  function* records(): Generator<{ record: ArchiveRecord; printed?: PrintedCard }> {
+    for (const job of planRows()) {
+      const row = archiveCardRow(job.source, job.sourceIndex, cardNames, job.excludedReason);
+      if (row.record.status === "parsed") manifest.cardsOk++;
+      manifest.linesChecked += row.linesChecked;
+      manifest.linesOk += row.linesOk;
+      yield { record: row.record, printed: row.printed };
+    }
     requireSnapshot(parser, fingerprint);
   }
-  return { manifest, records, cardNames, sourceBytes: corpus, paperEvidenceBytes: evidence.bytes };
+  return { manifest, planRows, records, cardNames, sourceBytes: corpus, paperEvidenceBytes: evidence.bytes };
 }
 
 async function verifySourceSnapshot(snapshotFile: string, expected: { sha256: string; bytes: number }): Promise<void> {

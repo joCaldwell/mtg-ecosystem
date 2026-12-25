@@ -40,7 +40,7 @@ pub(in crate::engine) use matching::{
     frozen_role, holds, most, most_alike, names, step_begins, step_pattern_holds,
 };
 use matching::{
-    attack_count, attack_declaration_holds, combatant_holds, copy_spell_holds,
+    attack_declaration_holds, combatant_holds, copy_spell_holds, counted_attackers,
     counter_pattern_holds, identity_holds, in_turn_window, produced_type_holds, spent_on,
     tap_payment_holds, type_comparison_sets,
 };

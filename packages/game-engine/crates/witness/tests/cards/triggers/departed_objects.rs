@@ -28,6 +28,7 @@ const PESTILENCE_DEMON: &str = record!("2572add6-c0b1-44bd-8713-1e94e3fe69d6");
 const HYENA_UMBRA: &str = record!("354affb3-1be7-4a9e-91da-2989eb54f62d");
 const TRAGIC_ARROGANCE: &str = record!("8a29bd35-33ef-4317-9fe5-8aaff5d7d64d");
 const DREAMTAIL_HERON: &str = record!("1cadb1e1-19b6-4ce5-8eb5-7851cec7dfa3");
+const ABDEL_ADRIAN: &str = record!(witness_only "cab092f9-b7ff-43b9-935f-310869a4daf8");
 
 #[test]
 fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
@@ -195,6 +196,13 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0B Enigma Sphinx; 1>0B Enigma Sphinx; 0H Murder*2; 0B Swamp*6; libs Island*4",
             "play 2 t=0 pay=4,5,6 check; play 3 t=1 pay=7,8,9 check",
             "lib_order 0=10,11,0,12,13; zone 1=G1",
+        ),
+        (
+            "one merged permanent exiled creates one Soldier (CR 731.3)",
+            &[ABDEL_ADRIAN, DREAMTAIL_HERON],
+            "any; 0H Dreamtail Heron; 0H Abdel Adrian, Gorion's Ward; 0B Grizzly Bears; 0B Island*4; 0B Plains*5; libs Island*4",
+            "cast 0; add_cost mutate; t 2; pay 3..=6; choice; inst 0; settle; cast 1; pay 7..=11; choice; pickc 2; choice; order 0,1; settle",
+            "zone 0=E; zone 2=E; tok 0=1",
         ),
         (
             "a dead merged God's cards go there together in their owner's order (CR 401.4, 731.3c)",

@@ -364,7 +364,7 @@ impl<'a> Binder<'a> {
             }
             (_, Ref::AttachedTo) => {
                 let host = self.host(txn)?;
-                host.map(|host| txn.current_source_facts(host)).transpose()
+                Ok(host.and_then(|host| last_known::known(txn, host)))
             }
             (Some(frame), object) => control::measured_object(txn, frame, self.task, object),
             (None, Ref::EventObject { role }) => match self.event() {
@@ -856,9 +856,8 @@ impl<'a> Binder<'a> {
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
             set if let Some(shown) = set.shown_cards() => {
-                (txn.revealed_objects(task, shown)?.into_iter())
-                    .map(|card| txn.object_before(card))
-                    .collect::<Result<_, _>>()?
+                let shown = txn.shown_before(task, shown)?.into_iter();
+                shown.map(|(_, facts)| facts).collect()
             }
             _ => return Err("a set no number measures".into()),
         };

@@ -82,6 +82,7 @@ type OwnedCards = ReturnType<ApplicationPorts["ownedDeckCards"]>;
 function heldBack(cards: OwnedCards, playable: ReadonlySet<string>): { reason: BlockedDeck["reason"]; count: number; cards: OwnedCards } | null {
   const format = formatOf(cards[0]!.format), commanders = cards.filter(card => card.role === "commander"), companions = cards.filter(card => card.role === "companion");
   const size = cards.reduce((n, card) => card.role === "companion" ? n : n + card.quantity, 0);
+  const beside = cards.reduce((n, card) => n + (card.side ?? 0), 0);
   const illegal = new Set(deckProblems(format, cards).flatMap(problem => "oracle_id" in problem ? [problem.oracle_id] : []));
   for (const card of cards) if (card.legality === null) illegal.add(card.oracle_id);
   const copies = Math.max(0, ...commanders.map(card => card.quantity));
@@ -89,6 +90,7 @@ function heldBack(cards: OwnedCards, playable: ReadonlySet<string>): { reason: B
   if (copies > 1) return { reason: "copies", count: copies, cards: commanders };
   if (companions.length) return { reason: "companion", count: companions.length, cards: companions };
   if (!sizeFits(format, size) || size > OWNED_LIMIT) return { reason: "size", count: size, cards: [] };
+  if (beside > format.sideboard) return { reason: "sideboard", count: beside, cards: [] };
   if (illegal.size) return { reason: "legality", count: illegal.size, cards: cards.filter(card => illegal.has(card.oracle_id)) };
   const unplayable = cards.filter(card => !playable.has(card.oracle_id));
   return unplayable.length ? { reason: "cards", count: unplayable.length, cards: unplayable } : null;

@@ -221,7 +221,7 @@ impl StepProducer {
             roles: roles.into_iter().filter(|role| row.tells(*role)).collect(),
             moves: row.moves,
             supply: producer.supply(singles),
-            known_before: row.on().is_some() && row.from_view().is_none_or(shown),
+            known_before: row.on().is_some() && row.viewed_pool().is_none_or(shown),
             left_battlefield: matches!(
                 (verb, producer.out_of()),
                 (
@@ -669,6 +669,7 @@ impl Walk<'_, '_> {
                     | Node::Optional { .. }
                     | Node::Attempt { .. }
                     | Node::Pay(_)
+                    | Node::Read { .. }
                     | Node::Choose { .. }
                     | Node::ForEach {
                         over: Domain::Players { .. },

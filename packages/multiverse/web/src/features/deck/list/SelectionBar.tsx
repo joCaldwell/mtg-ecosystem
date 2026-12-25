@@ -67,7 +67,10 @@ export function SelectionBar() {
   async function maybeAll() {
     // The maybe list holds a card, not copies, so one that is also in the sideboard stays.
     const split = cards.filter(c => c.quantity && c.side).length;
-    const n = await each(id => () => api.updateCard(deckId, id, { maybe: true }), id => cards.some(c => c.oracle_id === id && c.quantity && c.side));
+    const n = await each(id => {
+      const c = cards.find(card => card.oracle_id === id)!;
+      return () => api.updateCard(deckId, id, { maybe: true, expected: { quantity: c.quantity, side: c.side } });
+    }, id => cards.some(c => c.oracle_id === id && c.quantity && c.side));
     if (n != null) toast([n > 0 && `Moved ${plural(n)} to the maybe list.`, split > 0 && `${plural(split)} also in the sideboard stayed.`].filter(Boolean).join(" "));
   }
 
@@ -85,9 +88,12 @@ export function SelectionBar() {
 
   async function cutAll() {
     setConfirmCut(false);
-    const n = await each((id) => () => cards.find((c) => c.oracle_id === id)?.side
+    const n = await each(id => {
+      const c = cards.find(card => card.oracle_id === id)!;
+      const expected = c.maybe ? { quantity: 0, side: 0, maybe: true } : { quantity: c.quantity, side: c.side };
       // The rows selected are the deck's: copies in the sideboard stay.
-      ? api.updateCard(deckId, id, { quantity: 0 }) : api.removeCard(deckId, id));
+      return () => c.side ? api.updateCard(deckId, id, { quantity: 0, expected }) : api.removeCard(deckId, id, expected);
+    });
     if (n != null) toast(`Cut ${plural(n)}. Each one is in History and can be undone.`);
   }
 

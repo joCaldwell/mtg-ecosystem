@@ -308,10 +308,10 @@ impl Walker<'_> {
                 let group = match pick {
                     Some(pick) => pick,
                     None => {
-                        let [_] = self.refined.as_slice() else {
+                        let [group] = self.refined.as_slice() else {
                             return Err(no("rest:group"));
                         };
-                        step.to_owned()
+                        group.clone()
                     }
                 };
                 self.refer(

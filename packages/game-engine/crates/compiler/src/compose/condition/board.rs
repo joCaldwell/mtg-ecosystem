@@ -293,7 +293,7 @@ pub(super) fn characteristic_relation(
     require(site, shared.among.is_none(), "characteristic_relation")?;
     let characteristic =
         crate::operands::characteristic(shared.characteristic).ok_or_else(reject)?;
-    let inspected = crate::references::inspection(what);
+    let inspected = crate::references::shown(what);
     let object = match inspected {
         Some(_) => None,
         None => Some(named(site, &format!("{path}/what"), what, Read::Now)?),
@@ -332,7 +332,7 @@ pub(super) fn characteristic_relation(
     };
     let does = match (inspected, object) {
         // CR 701.20e: with no card looked at, nothing is shared.
-        (Some((var, _)), _) => Cond::Exists {
+        (Some(crate::references::Shown { var, .. }), _) => Cond::Exists {
             set: kir::SetExpr::shown(var, filter),
         },
         (None, Some(object)) => Cond::Satisfies { object, filter },

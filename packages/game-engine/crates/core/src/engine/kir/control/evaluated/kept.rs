@@ -57,7 +57,7 @@ impl Did {
 
 /// The address below `named` of the step whose result its entry holds.
 fn result_below(named: &Node) -> Option<Vec<u32>> {
-    if let Some(below) = named.done_by() {
+    if let Some(below) = named.done_by().or_else(|| named.number_read()) {
         return Some(below);
     }
     if matches!(named, Node::Pay(_)) || named.projects_number() || named.projects_players() {

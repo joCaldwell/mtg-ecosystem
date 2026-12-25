@@ -33,7 +33,7 @@ mod events;
 mod face;
 mod fuse;
 mod gated;
-mod inspection;
+pub(crate) mod inspection;
 pub(crate) mod keywords;
 pub(crate) mod linked_exile;
 mod mana_steps;

@@ -196,7 +196,7 @@ impl<'a> StepRow<'a> {
 
     /// CR 608.2h: the inspected cards it takes, which stay unknown in a
     /// hidden zone unless they were shown.
-    pub(crate) fn from_view(&self) -> Option<u32> {
+    pub(crate) fn viewed_pool(&self) -> Option<u32> {
         self.on()?.shown_cards().map(|shown| shown.var)
     }
 

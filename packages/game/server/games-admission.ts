@@ -6,7 +6,7 @@ import { playerCount } from "../shared/contracts.ts";
 import type { AdmissionDeck, AdmittedDeck, BoardAdmission, GameAdmission, GameCards, GameCoordinatorOptions, GameDeck, GameDiagnosticEvent, GameIdentity, GameOpening, StoredGame, NativeGameAdapter, NativeGameStatus, SeatDeck, Sideboard } from "../shared/contracts.ts";
 import { seatCall } from "./host-game.ts";
 import { limitStop } from "./native-status.ts";
-import { validOpeningReads } from "./relay-protocol.ts";
+import { validOpeningReads, validSeatPlayer } from "./relay-protocol.ts";
 
 export type DiagnosticContext = Omit<Extract<GameDiagnosticEvent, { source: "coordinator" }>, "source" | "cause">;
 export type CallFn = <T>(work: (signal: AbortSignal) => Promise<T>, deadline?: number, context?: DiagnosticContext, caller?: AbortSignal) => Promise<T>;
@@ -67,9 +67,10 @@ export function statusValid(status: NativeGameStatus, game: StoredGame, now: () 
   const remote = !!game.server, players = playerCount(game), people = Array.isArray(status?.people) ? status.people : [];
   // A server's clock is its own, so only the site's host is held to `now()`.
   return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === game.modes.filter(mode => mode !== "person").length && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
+    (status.departures === undefined || Array.isArray(status.departures) && status.departures.every(d => d && seatOf(d.seat, players) && (d.round === undefined || Number.isSafeInteger(d.round) && d.round >= 0))) &&
     typeof status.rule_fault === "boolean" && limitStop(status.limit_stop) &&
     JSON.stringify(people?.map(person => person.seat)) === JSON.stringify(game.modes.flatMap((mode, seat) => mode === "person" ? [seat] : [])) &&
-    people.every(({ waiting_since: since, clock_expired, out }) => typeof clock_expired === "boolean" && typeof out === "boolean" && (since === null || Number.isSafeInteger(since) && since >= 0 && (remote || since <= now()))) &&
+    people.every(({ waiting_since: since, clock_expired, out, handed }) => (handed === undefined || validSeatPlayer(handed)) && typeof clock_expired === "boolean" && typeof out === "boolean" && (since === null || Number.isSafeInteger(since) && since >= 0 && (remote || since <= now()))) &&
     (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && seatOf(status.outcome.winner, players));
 }
 

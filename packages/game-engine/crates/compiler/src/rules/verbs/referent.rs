@@ -234,24 +234,23 @@ fn found_now(
 /// block looked at or revealed, when the account resolved the pronoun to
 /// that step, and the player who owns them (CR 401.1, 402.1). They are read
 /// while they stay where they were inspected.
-pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr)> {
-    if !matches!(
+pub(super) fn inspection(object: &ast::ObjectRef) -> Option<references::Shown> {
+    let names = matches!(
         object,
-        ast::ObjectRef::It(_)
-            | ast::ObjectRef::That(_)
-            | ast::ObjectRef::Them(_)
-            | ast::ObjectRef::Related(_)
-    ) {
-        return None;
-    }
-    references::inspection(object).map(|(var, owner)| {
-        let set = SetExpr::shown(var, kir::Pred::default());
-        (set, owner)
-    })
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::Them(_)
+    ) || matches!(object, ast::ObjectRef::Related(related) if !describes(related));
+    names.then(|| references::shown(object)).flatten()
+}
+
+/// Whether "the [X] cards revealed this way" says which of the cards.
+pub(super) fn describes(related: &ast::ObjectRefRelated) -> bool {
+    matches!(&*related.relation, ast::ObjectRelation::EventResult(of)
+        if of.scope == ast::ObjectRelationEventResultScope::ThisWay)
+        && !super::card_result::bare_card_filter(&related.filter)
 }
 
 /// `filter` when it describes the objects "dealt damage this way".
-pub(super) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
+pub(crate) fn dealt_this_way(filter: &ast::ObjectFilter) -> Option<&ast::ObjectFilter> {
     matches!(
         filter.damage_history.as_deref(),
         Some(ast::DamageHistoryPredicate::Recipient(hit))
@@ -594,8 +593,12 @@ pub(super) fn mover_matches(
     if let Some(zone) = &filter.zone {
         return Ok(match zone.owner.as_deref() {
             Some(Owner::Your) => matches!(who, P::You(_)),
+            // CR 101.4: each of several players acts on their own.
+            Some(Owner::Their) if mover.is_group() => (references::zone_owner(filter))
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, who)| owner.names_member(&who)),
             Some(Owner::Their | Owner::ThatPlayer) => {
-                !mover.is_group() && zone_owner(cx, filter)?.as_ref() == Some(mover)
+                zone_owner(cx, filter)?.as_ref() == Some(mover)
             }
             _ => false,
         });

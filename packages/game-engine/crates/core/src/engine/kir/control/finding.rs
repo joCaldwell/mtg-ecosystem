@@ -43,10 +43,13 @@ pub(super) fn pick_bounds(
         if min.is_negative() || max < min {
             return Err("invalid kernel choice bounds".into());
         }
-        return Ok((
-            capped(&min, candidates.len()),
-            capped(&max, candidates.len()),
-        ));
+        // One question for each card that must fit, until the player stops or
+        // nothing everyone sees fits: as below, their number is no secret kept.
+        let most = match together {
+            Some(_) if !maximum.counts_all_of(set) => usize::MAX,
+            _ => candidates.len(),
+        };
+        return Ok((capped(&min, candidates.len()), capped(&max, most)));
     };
     // CR 107.1b, 608.2h: a number below zero, or of nothing, finds nothing.
     let number = |amount| -> Result<usize, String> {
@@ -81,8 +84,8 @@ fn public(txn: &RulesTxn, card: ObjectId) -> bool {
     matches!(txn.zone(card), Some(Zone::Graveyard { .. }))
 }
 
-/// CR 701.23b: whether a search with cards `found` must go on: one of those
-/// that still fit is where everyone sees it, and not all are found.
+/// CR 701.23b: whether a pick with cards `found` must go on: something still
+/// fits, in a search where everyone sees it, and not all are found.
 pub(super) fn owes(
     txn: &RulesTxn,
     task: &Task,
@@ -90,10 +93,12 @@ pub(super) fn owes(
     found: &[ObjectId],
     fit: &[ObjectId],
 ) -> Result<bool, String> {
-    let ChoiceDomain::Objects { minimum, .. } = domain else {
+    let ChoiceDomain::Objects { set, minimum, .. } = domain else {
         return Err("missing object choice".into());
     };
-    Ok(fit.iter().any(|&card| public(txn, card))
+    // CR 608.2d, 609.3: any other pick takes as many as it can.
+    let searched = task.searched(set).is_some();
+    Ok(fit.iter().any(|&card| !searched || public(txn, card))
         && matches!(txn.number(task, minimum)?, Resolved::Present(least)
             if least > Quantity::from_u64(found.len() as u64)))
 }
@@ -211,9 +216,11 @@ pub(super) fn fits(
             }
             Ok(true)
         }
-        Together::TotalAtMost { stat, amount } => {
-            Ok(txn.total_stat(found.iter().copied(), *stat)? <= txn.amount(task, amount)?)
-        }
+        // CR 107.1b: a comparison uses the signed value, even below zero.
+        Together::TotalAtMost { stat, amount } => Ok(matches!(
+            txn.number(task, amount)?,
+            Resolved::Present(limit) if txn.total_stat(found.iter().copied(), *stat)? <= limit
+        )),
         _ => Err("objects picked together by an unread rule".into()),
     }
 }

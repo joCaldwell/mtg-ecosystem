@@ -32,6 +32,15 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
         match value {
             Amount::Fixed { .. } => true,
             value if value.is_announced_x() => true,
+            // CR 608.2h: a number an earlier step read or came to.
+            Amount::Var {
+                of:
+                    Ref::Past {
+                        of: Past::Step { .. },
+                        role: StepRole::Amount,
+                        ..
+                    },
+            } => true,
             Amount::Count { set } => set.parts().iter().all(|part| match part {
                 SetExpr::Matching { zone, filter } => match zone {
                     ZoneExpr::Hand { .. } => filter.is_empty(),
@@ -100,7 +109,7 @@ impl Knows for Reading<'_, '_, '_> {
                 self.player(players)
                     && member.is_some_and(|member| asked(&member, condition).is_ok())
             }
-            PlayerExpr::OpponentsOf { player } => player.names_one(),
+            PlayerExpr::OpponentsOf { player } => player.names_one() && self.player(player),
             player => everyone(player) || player.names_one(),
         }
     }

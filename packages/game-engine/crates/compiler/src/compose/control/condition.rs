@@ -90,11 +90,10 @@ impl card_result::Steps for &Siblings<'_> {
     }
 }
 
-/// What a test of a card says of it, "has the chosen name" included.
+/// What a test of a shown card says of it: "a land card", "snow", "a land".
 fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
     let card = Some(ast::ObjectFilterCls::Card);
-    let named = filter.cls.is_none() && filter.chosen_name.is_some();
-    (named || filter.cls == card).then(|| ast::ObjectFilter {
+    (filter.cls.is_none() || filter.cls == card).then(|| ast::ObjectFilter {
         cls: card,
         ..filter.clone()
     })
@@ -456,7 +455,7 @@ impl Site<'_> {
             C::IsFilter(is)
                 if path == top
                     && is.time.is_none()
-                    && let Some((var, _)) = crate::references::inspection(&is.what)
+                    && let Some(crate::references::Shown { var, .. }) = crate::references::shown(&is.what)
                     && let Some(filter) = card_filter(&is.filter) =>
             {
                 Cond::Exists {
@@ -482,6 +481,17 @@ impl Site<'_> {
                     supply.home == kir::Home::Reached(kir::ZoneExpr::Exile)
                 };
                 let step = self.earlier(&format!("{path}/what"), siblings)?;
+                // CR 400.7j, 701.20a: when a conditional move is skipped,
+                // the revealed card is still there. Its successor alone
+                // cannot answer a later question about that card.
+                if let (Some((at, _)), Some(previous)) = (&step, siblings)
+                    && let Node::If { then, .. } = previous.nodes[*at].unnamed()
+                    && matches!(then.verb(), Some(kir::Verb::Move {
+                        what: SetExpr::Past { of: Past::Shown { .. }, .. }, ..
+                    }))
+                {
+                    return reject("condition:conditional_card_move");
+                }
                 let (Some((step, _)), Some(siblings)) = (step.filter(exiled), siblings) else {
                     return Ok(None);
                 };
@@ -649,6 +659,13 @@ impl Site<'_> {
     ) -> Result<Option<kir::Amount>, Failure> {
         use crate::resolution::vocabulary::Past as Left;
         let refused = || unsupported("compose.control", "condition:measured");
+        // CR 202.3, 701.20a: of the card an earlier step showed.
+        if let (ast::Amount::Attribute(attribute), Some(siblings)) = (amount, siblings)
+            && let Some(set) = crate::rules::shown_card(siblings.nodes.iter(), &attribute.of)?
+        {
+            let (_, stat) = crate::operands::measured_attribute(amount).ok_or_else(refused)?;
+            return Ok(Some(kir::Amount::Total { set, stat }));
+        }
         let (ast::Amount::Variant(quantity), Some(siblings)) = (amount, siblings) else {
             return Ok(None);
         };
@@ -744,7 +761,7 @@ impl Site<'_> {
                             of: Past::Shown { var },
                             ..
                         },
-                    ) => crate::references::inspection(&card.what).is_some_and(|(at, _)| at == var),
+                    ) => crate::references::shown(&card.what).is_some_and(|shown| shown.var == var),
                     (
                         Subject::Object(_),
                         SetExpr::One {

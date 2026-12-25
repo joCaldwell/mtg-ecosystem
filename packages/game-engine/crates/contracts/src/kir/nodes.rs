@@ -567,6 +567,11 @@ pub enum Node {
     /// entry's decision, which "if you do", "unless" and "when you do" read
     /// as the steps after it ([`Node::bought`]).
     Pay(Pay),
+    /// CR 107.3i, 608.2h: reads `amount` once and does nothing else. Its
+    /// entry's number is what every later step that prints it uses.
+    Read {
+        amount: Amount,
+    },
     /// CR 603.7: create a triggered ability that waits for its event. It sits
     /// on no card, so it functions from the command zone.
     Delayed {

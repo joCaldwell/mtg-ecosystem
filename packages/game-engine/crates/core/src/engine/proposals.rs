@@ -5,9 +5,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use cast::OptionRef;
-use casting::{GrantRoute, PlayPermissionId, Route, SpellAnnouncement};
+use casting::{PlayAs, PlayPermissionId, SpellAnnouncement};
 use chosen_cost::SpellPayer;
 use mtg_contracts::SpendOnly;
+use mtg_view::Under;
 use optional_costs::{KeyedOption, printed};
 
 /// The permission a cast action names.
@@ -15,10 +16,8 @@ use optional_costs::{KeyedOption, printed};
 pub(crate) enum Grant {
     /// The card's own route, or the one a permission without a price opens.
     Ordinary,
-    /// A permission that gives the zone and needs no name.
-    Unnamed,
-    /// The one from this object.
-    Source(ObjectId),
+    /// The one of this name; none if it needs none.
+    Named(Option<Under<ObjectId>>),
 }
 
 /// One cast a player may name at priority.
@@ -41,16 +40,17 @@ impl CastAction {
         }
     }
 
-    pub(super) fn face_down(card: CardId) -> Self {
+    pub(super) fn face_down(card: CardId, under: Option<Under<ObjectId>>) -> Self {
         Self {
             face_down: true,
+            grant: Grant::Named(under),
             ..Self::ordinary(card, CardFace::Front)
         }
     }
 
-    pub(super) fn granted(card: CardId, face: CardFace, source: Option<ObjectId>) -> Self {
+    pub(super) fn granted(card: CardId, face: CardFace, under: Option<Under<ObjectId>>) -> Self {
         Self {
-            grant: source.map_or(Grant::Unnamed, Grant::Source),
+            grant: Grant::Named(under),
             ..Self::ordinary(card, face)
         }
     }
@@ -60,16 +60,20 @@ impl CastAction {
         action: &Action<S>,
         object: impl Fn(&S::Object) -> Result<ObjectId, String>,
     ) -> Result<Option<Self>, String> {
+        let named = |under: &Option<Under<S::Object>>| {
+            let named = under.as_ref().map(|under| under.try_map(&object));
+            named.transpose()
+        };
         Ok(Some(match action {
             Action::Cast { card } => Self::ordinary(object(card)?.card, CardFace::Front),
             Action::CastBackFace { card } => Self::ordinary(object(card)?.card, CardFace::Back),
             Action::CastFused { card } => Self::ordinary(object(card)?.card, CardFace::Fused),
-            Action::CastFaceDown { card } => Self::face_down(object(card)?.card),
-            Action::CastGranted { card, face, source } => Self::granted(
-                object(card)?.card,
-                (*face).into(),
-                source.as_ref().map(object).transpose()?,
-            ),
+            Action::CastFaceDown { card, under } => {
+                Self::face_down(object(card)?.card, named(under)?)
+            }
+            Action::CastGranted { card, face, under } => {
+                Self::granted(object(card)?.card, (*face).into(), named(under)?)
+            }
             _ => return Ok(None),
         }))
     }
@@ -158,7 +162,7 @@ impl RulesTxn {
         player: PlayerId,
         object: &Object,
         face: CardFace,
-    ) -> Result<Vec<Option<ObjectId>>, String> {
+    ) -> Result<Vec<Option<Under<ObjectId>>>, String> {
         granted_cast_choices(self, player, object, face)
     }
 
@@ -581,7 +585,7 @@ pub(super) fn propose(
     match (&proposal, action.grant) {
         (Err(RuleError::Illegal(_)), Grant::Ordinary) if !action.face_down => {
             let unnamed = CastAction {
-                grant: Grant::Unnamed,
+                grant: Grant::Named(None),
                 ..action
             };
             propose_by(txn, player, unnamed, prices).or(proposal)
@@ -621,7 +625,7 @@ fn propose_by(
         .map_err(RuleError::illegal)?;
     let object = (txn.state.rules.objects.get(&action.card)).ok_or("invalid cast")?;
     let (play_permission, definition) = if action.face_down {
-        face_down_route(txn, player, object)?
+        face_down_route(txn, player, object, action.grant)?
     } else {
         face_up_route(txn, player, object, action)?
     };
@@ -833,30 +837,16 @@ fn face_up_route<'t>(
     if !offered {
         return Err(RuleError::illegal("card cannot be cast as that face"));
     }
-    let named = |wanted: Option<ObjectId>| {
-        casting::grant_routes(txn, player, object, face)?
-            .into_iter()
-            .find_map(|GrantRoute { source, id }| (source == wanted).then_some(Some(id)))
-            .ok_or_else(|| RuleError::illegal("missing or used play permission"))
-    };
     let play_permission = match action.grant {
-        // CR 601.2b, 609.4b: the ordinary cast pays the printed cost where a
-        // permission allows it (`granted_cast_choices` offers the others),
-        // under one without a use limit, then the one whose mana spending is
-        // widest; the first of equals.
+        // `granted_cast_choices` offers the others.
         Grant::Ordinary if object.zone == Zone::Exile => {
-            casting::cast_permissions(txn, player, object, face)?
-                .into_iter()
-                .rev()
-                .max_by_key(|Route { id, limited }| {
-                    let spend = txn.permission_spend(Some(id));
-                    (txn.permission_cost(id).is_none(), !limited, spend)
-                })
-                .map(|route| route.id)
+            casting::ordinary_exile_permission(txn, player, object, face)?
         }
         Grant::Ordinary => None,
-        Grant::Unnamed => named(None)?,
-        Grant::Source(source) => named(Some(source))?,
+        Grant::Named(under) => casting::grant_routes(txn, player, object, face, PlayAs::Spell)?
+            .into_iter()
+            .find_map(|way| (way.under == under).then_some(Some(way.id)))
+            .ok_or_else(|| RuleError::illegal("missing or used play permission"))?,
     };
     let ordinary_graveyard =
         matches!(object.zone, Zone::Graveyard { .. }) && play_permission.is_some();
@@ -900,6 +890,7 @@ fn face_down_route<'t>(
     txn: &'t RulesTxn,
     player: PlayerId,
     object: &Object,
+    grant: Grant,
 ) -> Result<(Option<PlayPermissionId>, &'t Definition), RuleError> {
     let card = object.id.card;
     let refused = || RuleError::illegal("invalid or unsupported face-down cast");
@@ -910,23 +901,16 @@ fn face_down_route<'t>(
     let unaided = object.zone == (Zone::Hand { owner: player })
         || (object.zone == (Zone::Command { owner: player })
             && txn.state.rules.commanders.history(card).is_some());
-    let permission = if unaided {
-        casting::casts_face_down(txn, object, None).then_some(None)
-    } else {
-        let spell = Object {
-            face_down: FaceDown::cast(txn, card, true)?,
-            ..object.clone()
-        };
-        // CR 601.2b: the action names no permission, so it takes the one that
-        // costs least: no use, nothing added, the widest mana spending.
-        txn.routes(player, &spell, CardFace::Front, false)?
-            .into_iter()
-            .filter(|route| casting::casts_face_down(txn, object, Some(&route.id)))
-            .min_by_key(|Route { id, limited }| {
-                let spend = std::cmp::Reverse(txn.permission_spend(Some(id)));
-                (*limited, txn.permission_cost(id).is_some(), spend)
-            })
-            .map(|route| Some(route.id))
+    let permission = match grant {
+        Grant::Ordinary | Grant::Named(None) if unaided => {
+            casting::casts_face_down(txn, object, None).then_some(None)
+        }
+        Grant::Named(under) if !unaided => {
+            casting::grant_routes(txn, player, object, CardFace::Front, PlayAs::FaceDown)?
+                .into_iter()
+                .find_map(|way| (way.under == under).then_some(Some(way.id)))
+        }
+        _ => None,
     };
     let definition = txn.proposal_definition(object.id, true)?;
     Ok((permission.ok_or_else(refused)?, definition))
@@ -937,28 +921,24 @@ fn granted_cast_choices(
     player: PlayerId,
     object: &Object,
     face: CardFace,
-) -> Result<Vec<Option<ObjectId>>, String> {
+) -> Result<Vec<Option<Under<ObjectId>>>, String> {
     let mut choices = Vec::new();
-    let mut routes = casting::grant_routes(txn, player, object, face)?;
-    // The ordinary cast from exile already takes a permission to pay the
-    // printed cost, or else the only one there is.
+    let mut ways = casting::grant_routes(txn, player, object, face, PlayAs::Spell)?;
+    // The ordinary cast from exile already takes one of them.
     if object.zone == Zone::Exile {
-        let costed = |route: &GrantRoute| txn.permission_cost(&route.id).is_some();
-        if routes.iter().all(costed) {
-            return Ok(choices);
-        }
-        routes.retain(costed);
+        let taken = casting::ordinary_exile_permission(txn, player, object, face)?;
+        ways.retain(|way| Some(&way.id) != taken.as_ref());
     }
     let card = object.id.card;
     let legal = |action| propose_by(txn, player, action, Prices::First).is_ok();
-    for GrantRoute { source, .. } in routes {
+    for casting::GrantRoute { under, .. } in ways {
         // Without a printed cast, the ordinary cast action already offers
         // the unnamed grant.
-        if source.is_none() && !legal(CastAction::ordinary(card, face)) {
+        if under.is_none() && !legal(CastAction::ordinary(card, face)) {
             continue;
         }
-        if legal(CastAction::granted(card, face, source)) {
-            choices.push(source);
+        if legal(CastAction::granted(card, face, under)) {
+            choices.push(under);
         }
     }
     Ok(choices)

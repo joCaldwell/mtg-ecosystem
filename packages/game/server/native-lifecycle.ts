@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { commandersFit, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { isAbsolute, join } from "node:path";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { timingSafeEqual } from "node:crypto";
@@ -11,6 +11,7 @@ import type { GameIdentity, GameStopTarget, HostGameRef, SeatCall, SeatMode, Nat
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeRequestAllowed } from "./native-routes.ts";
+import { MissingMatch, seatChanged } from "./relay-protocol.ts";
 import { nativeStatus, operatorCapability } from "./native-status.ts";
 import { catalogEnvironment, createNativeAdmission } from "./native-admission.ts";
 import { createNativeCatalogService, type NativeCatalogService } from "./native-catalog-service.ts";
@@ -112,6 +113,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     if (!/^[a-f0-9]{32}$/.test(game.id)) throw unavailable();
     return join(options.directory, game.id);
   };
+  const ledger = (game: GameStopTarget) => join(root(game), "registry", "matches", game.id, "worker", "match.sqlite3");
   /** A person's own seat file; a seat the worker plays has none. */
   const bootstrap = (game: SeatCall, observe?: NativeFileObserver) => {
     if (!running.get(game.id)?.people.includes(game.seat)) throw unavailable();
@@ -220,9 +222,13 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         if (stoppingGames.has(game.id)) throw unavailable();
         cause = "private_file";
         const directory = root(game);
-        // A branched practice game must already have its verified fork on disk;
-        // never silently launch a fresh match if branching never completed.
-        if (game.practice && !existsSync(join(directory, "binding.json"))) throw unavailable();
+        // lifecycle::saved_start and the worker create missing files on first launch.
+        // A reported match catalog (or a verified practice fork) means recovery only.
+        if ((game.catalog_sha256 || game.practice) && !running.has(game.id)) {
+          for (const path of [join(directory, "binding.json"), join(directory, "config.json"), ledger(game)]) {
+            if (!statSync(path, { throwIfNoEntry: false })?.size) throw new MissingMatch();
+          }
+        }
         privateDirectory(directory);
         const epoch = generation(directory);
         const { decks, modes } = game, people = modes.flatMap((mode, seat) => mode === "person" ? [seat] : []);
@@ -335,9 +341,19 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
       if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
       return { before: null, started: savedBoard(root(game)), answer: await response.json() as BoardAnswer };
     },
+    async changeSeat({ change, ...game }, signal) {
+      const state = running.get(game.id);
+      if (!state?.origin || state.stopping || !state.live) throw unavailable();
+      const capability = operatorCapability(readNativeBootstrap(game.identity, options.identity, () => state, () => root(game), undefined, "operator"), game.id);
+      const response = await fetch(new URL(`/v1/matches/${game.id}/seat`, state.origin), { method: "POST", redirect: "error", signal,
+        headers: { Authorization: `Bearer ${capability}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ seat: game.seat, to: change.to, changes: change.changes, waiting_since: change.waiting_since }) });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
+      return seatChanged(await response.json());
+    },
     async lastAnswer(game, signal) {
       signal.throwIfAborted();
-      const path = join(root(game), "registry", "matches", game.id, "worker", "match.sqlite3");
+      const path = ledger(game);
       // Beside a busy writer a read now and then fails; the next one doesn't.
       try { return lastAnswer(path); } catch { await delay(25, undefined, { signal }); return lastAnswer(path); }
     },

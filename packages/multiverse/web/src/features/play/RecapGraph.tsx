@@ -10,7 +10,6 @@ export const stats = [
   { value: "damage", label: "Damage dealt" }, { value: "drawn", label: "Cards drawn" },
   { value: "spells", label: "Spells cast" }, { value: "gained", label: "Life gained" },
 ] as const;
-export const seatName = (seat: number) => seat ? `Seat ${seat + 1}` : "You";
 const label = (n: number) => n === 0 ? "Opening" : `Round ${n}`;
 const seatColor = (seat: number) => `var(--game-seat-${seat})`;
 
@@ -30,9 +29,11 @@ function niceTicks(low: number, high: number) {
   }
 }
 
-export function RecapGraph({ rounds, seats, replay }: {
+export function RecapGraph({ rounds, seats, name, replay }: {
   rounds: GameRound[];
   seats?: GameHistoryItem["seats"];
+  /** What the recap calls a seat. */
+  name(seat: number): string;
   replay?: ReplayLink;
 }) {
   const [metric, setMetric] = useState("life");
@@ -97,7 +98,7 @@ export function RecapGraph({ rounds, seats, replay }: {
       </div>
     </div>
     <div className={styles.plot} role="slider" tabIndex={0} aria-label="Round" aria-valuemin={first} aria-valuemax={last}
-      aria-valuenow={round} aria-valuetext={[label(round), ...series.map(s => seatName(s.seat) + " " + (legendValue(s) ?? "unavailable"))].join(", ")}
+      aria-valuenow={round} aria-valuetext={[label(round), ...series.map(s => name(s.seat) + " " + (legendValue(s) ?? "unavailable"))].join(", ")}
       onPointerDown={e => {
         if (e.pointerType === "mouse") {
           if (e.button !== 0) return;
@@ -156,7 +157,7 @@ export function RecapGraph({ rounds, seats, replay }: {
       return <button key={seat} aria-pressed={focus === seat} title={deck || undefined}
         onClick={() => setFocus(focus === seat ? null : seat)}>
         <i style={{ color: seatColor(seat) }} />
-        <span>{seatName(seat)}{deck && <span className="visually-hidden"> ({deck})</span>}</span>
+        <span>{name(seat)}{deck && <span className="visually-hidden"> ({deck})</span>}</span>
         <strong>{value ?? "—"}</strong>
       </button>;
     })}</div>

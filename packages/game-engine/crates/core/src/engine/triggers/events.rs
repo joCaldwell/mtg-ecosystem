@@ -78,10 +78,13 @@ pub enum TriggerEventWitness {
         attackers: Vec<DeclaredAttacker>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         per_defender: bool,
+        /// CR 509.1h: those left unblocked by the attacked player's blocks.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unblocked: bool,
     },
     AttackerUnblocked {
         attacker: Box<ObjectBefore>,
-        defender: PlayerId,
+        defender: AttackDestination,
         controller_at_match: PlayerId,
     },
     BecameTarget {
@@ -808,21 +811,14 @@ impl TriggerEventWitness {
     /// when several of them name one object.
     pub(in crate::engine) fn live_event_members(
         &self,
+        binding: &super::EventBinding,
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Vec<ObjectId>, String> {
         // CR 508.1m, 611.2c: leaving combat alone does not take an
         // attacker out of the declaration the trigger observed.
-        if role == EventObjectRole::Attacked
-            && let Self::AttackDeclared {
-                attackers,
-                per_defender: false,
-                ..
-            } = self
-        {
-            return Ok(attackers
-                .iter()
-                .map(|row| row.attacker.object)
+        if role == EventObjectRole::Attacked && matches!(self, Self::AttackDeclared { .. }) {
+            return Ok((binding.attackers.iter().copied())
                 .filter(|id| txn.is_battlefield_object(*id))
                 .collect());
         }
@@ -941,13 +937,11 @@ impl TriggerEventWitness {
                     AttackDefenderKey::Planeswalker(_) => None,
                 }
             }
-            (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
-                Some(defender.defending_player())
-            }
             (
-                Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. },
+                Self::CreatureAttacked { defender, .. } | Self::AttackerUnblocked { defender, .. },
                 Role::DefendingPlayer,
-            ) => Some(*defender),
+            ) => Some(defender.defending_player()),
+            (Self::BecameBlocked { defender, .. }, Role::DefendingPlayer) => Some(*defender),
             (Self::AttackDeclared { player, .. }, Role::AttackingPlayer) => Some(*player),
             (Self::ManaProduced { production, .. }, Role::ActivatingPlayer) => production
                 .activation
@@ -1019,10 +1013,10 @@ impl TriggerEventWitness {
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.
-            Self::CreatureAttacked { defender, .. } => Some(defender.defending_player()),
-            Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. } => {
-                Some(*defender)
+            Self::CreatureAttacked { defender, .. } | Self::AttackerUnblocked { defender, .. } => {
+                Some(defender.defending_player())
             }
+            Self::BecameBlocked { defender, .. } => Some(*defender),
             Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             Self::SpellCopied { copy } => Some(copy.copier),

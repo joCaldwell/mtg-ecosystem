@@ -153,7 +153,6 @@ pub(crate) fn asks_itself(step: &ast::Effect) -> bool {
         | E::PlayCard(_)
         | E::ChooseNewTargets(_)
         | E::ChooseObject(_)
-        | E::ScanLibrary(_)
         | E::GrantPlayPermission(_) => true,
         // CR 107.1c: "may draw up to two cards" is the one question how many.
         E::Draw(draw) => {
@@ -240,15 +239,20 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                             | kir::ZoneExpr::Graveyards,
                         ..
                     }),
+                minimum,
                 maximum,
                 together,
-                ..
             },
         body,
         keep: None,
     } = &*node
         && *player == chooser
     {
+        // CR 118.3, 118.12: declining must not allow partial payment.
+        // Only a pick of one or more can become a range starting at zero.
+        if ![0, 1].map(kir::Amount::fixed).contains(minimum) {
+            return reject("optional_pick_count");
+        }
         return Ok(Node::Choose {
             var: *var,
             chooser: kir::ChoiceBy::decision(player.clone()),

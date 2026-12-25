@@ -102,6 +102,30 @@ impl Walker<'_> {
         )
     }
 
+    /// CR 608.2c, 614.9: "If a Dragon is dealt damage this way, destroy it"
+    /// names what the damage was dealt to.
+    pub(super) fn dealt_to(&self, anaphor: &Anaphor<'_>) -> Option<(ResolvedRef, String)> {
+        let sentence = sentence_of(anaphor.path);
+        let asks = format!("{sentence}/condition");
+        let hit = |(at, node): (&str, ast::AbilityNode<'_>)| {
+            within(&asks, at)
+                && matches!(node, ast::AbilityNode::Filter(filter)
+                    if crate::rules::dealt_this_way(filter).is_some())
+        };
+        if !anaphor.it || within(&asks, anaphor.path) || !self.paths.nodes().any(hit) {
+            return None;
+        }
+        let dealt = (self.paths.nodes())
+            .filter(|(at, _)| {
+                matches!(self.paths.effect(at), Some(ast::Effect::Damage(_)))
+                    && mode_split(at).0 == mode_split(&sentence).0
+                    && order(at) < order(&sentence)
+            })
+            .max_by_key(|(at, _)| order(at))?;
+        let step = dealt.0.to_owned();
+        Some((ResolvedRef::Past(Past::Step(step.clone())), step))
+    }
+
     /// CR 608.2h: the damage source, for "its" in the amount its own
     /// instruction prints before the recipient ("This creature deals damage
     /// equal to its power to that creature").

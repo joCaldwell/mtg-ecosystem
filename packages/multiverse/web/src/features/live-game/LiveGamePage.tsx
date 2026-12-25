@@ -1,12 +1,11 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { api, type GameHistoryItem, type GameRound, type StoredReplay } from "../../api/client.ts";
-import { Recap, RenameGame, Sideboarding } from "../play/index.ts";
+import { Recap, RenameGame, Sideboarding, trackUpload } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
-import { REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
+import { briefly, REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
-import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, lobbyReturn, type ReplayLink } from "../../app/game-host.ts";
-import { href, navigate } from "../../app/routes.ts";
+import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
 
 function useHostedGameHost() {
@@ -27,6 +26,10 @@ function useHostedGameHost() {
         async getGame(id, signal) {
           await waitForGameRequestCooldown(signal);
           return gameBrowserHost.api.getGame(id, signal);
+        },
+        async recap(id, signal) {
+          await waitForGameRequestCooldown(signal);
+          return api.recap(id, signal);
         },
         async getReplay(id, signal) {
           await waitForGameRequestCooldown(signal);
@@ -66,6 +69,8 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
       return writing;
     };
   }, [gameId, userId, toast]);
+  // The recap and the next game wait for the rounds only a moment.
+  const settle = useMemo(() => () => briefly(flush()), [flush]);
   const saveReplay = useMemo(() => {
     type Packer = (startIndex?: number) => StoredReplay | null;
     let latest: Packer | null = null;
@@ -91,23 +96,22 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
     };
     return (pack: Packer): Promise<boolean> => {
       latest = pack;
-      if (!inflight) inflight = drain().finally(() => { inflight = null; });
+      if (!inflight) {
+        inflight = drain().finally(() => { inflight = null; });
+        trackUpload(gameId, Promise.allSettled([inflight, flush()]));
+      }
       return inflight;
     };
-  }, [gameId, userId]);
-  const lobby = lobbyReturn(userId, gameId);
-  const recapHost = useMemo(() => ({ ...host, ...(lobby && {
-    backHref: href({ page: "play", lobby }) + "#back",
-    navigateBack: () => navigate({ page: "play", lobby }, { hash: "back" }),
-  }), onRename: async () => {
+  }, [gameId, userId, flush]);
+  const recapHost = useMemo(() => ({ ...host, onRename: async () => {
     try { setNaming((await api.getGame(gameId)).game); }
     catch { toast("Couldn’t load the game name.", { tone: "error" }); }
-  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), onSideboard: setSideboarding, recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, lobby, toast]);
+  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), navigateRecap: (id: string, opts?: { replace?: boolean; noReplay?: boolean }) => { void flush(); host.navigateRecap(id, opts); }, onSideboard: setSideboarding, recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
     {naming && <RenameGame item={naming} onClose={() => setNaming(undefined)} />}
-    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={flush} />}
-    {sideboarding && <Sideboarding matchId={sideboarding} after={gameId} back="Final board" beforeStart={flush} onClose={() => setSideboarding(undefined)} />}
+    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={settle} />}
+    {sideboarding && <Sideboarding matchId={sideboarding} after={gameId} back="Final board" beforeStart={settle} onClose={() => setSideboarding(undefined)} />}
   </>;
 }
 

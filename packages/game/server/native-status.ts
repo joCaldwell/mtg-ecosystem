@@ -1,8 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { GameClient } from "@multiverse/game-server-sdk";
-import type { HostGameRef, GameIdentity, LimitStopKind, NativeGameStatus } from "../shared/contracts.ts";
+import type { HostGameRef, GameIdentity, LimitStopKind, NativeGameStatus, SeatPlayer } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, monotonicStamp, type NativeDiagnosticCause, type NativeFileDetail, type NativeTimingDetail } from "./native-diagnostics.ts";
 import type { NativeFileObserver } from "./native-private.ts";
+import { resumeDepartures } from "./native-routes.ts";
+import { validSeatPlayer } from "./relay-protocol.ts";
 
 /** `status.json`'s word for a game standing still at a limit. */
 export const limitStop = (value: unknown): value is LimitStopKind | null => value === null || value === "paused" || value === "stopped";
@@ -75,9 +77,9 @@ export async function nativeStatus(game: HostGameRef, signal: AbortSignal, input
       const statusBytes = input.readStatus(detail => { fileDetail = { ...detail, file_scope: "status" }; });
       timing.timing_phase = "status_decode"; mark("timing_decode_ms");
       cause = "status_decode";
-      const row = JSON.parse(statusBytes) as { version: number; people: { seat: number; waiting_since: number | null; hidden?: true; decision_token: string | null; clock_expired: boolean; out: boolean }[]; stalled: boolean; rule_fault: boolean; limit_stop: LimitStopKind | null };
+      const row = JSON.parse(statusBytes) as { version: number; people: { seat: number; waiting_since: number | null; hidden?: true; decision_token: string | null; clock_expired: boolean; out: boolean; handed?: SeatPlayer }[]; stalled: boolean; rule_fault: boolean; limit_stop: LimitStopKind | null };
       if (row.version !== 1 || !Array.isArray(row.people) || row.people[0]?.seat !== 0
-        || !row.people.every(person => Number.isSafeInteger(person.seat) && typeof person.clock_expired === "boolean" && typeof person.out === "boolean" && (person.waiting_since === null || Number.isSafeInteger(person.waiting_since) && person.waiting_since >= 0))
+        || !row.people.every(person => Number.isSafeInteger(person.seat) && typeof person.clock_expired === "boolean" && typeof person.out === "boolean" && (person.handed === undefined || validSeatPlayer(person.handed)) && (person.waiting_since === null || Number.isSafeInteger(person.waiting_since) && person.waiting_since >= 0))
         || typeof row.stalled !== "boolean" || typeof row.rule_fault !== "boolean" || !limitStop(row.limit_stop)) throw new Error("Native lifecycle unavailable");
       const token = resume.state.status === "available" ? resume.state.observation.decision?.token ?? null : null;
       timing.timing_phase = "compare"; mark("timing_compare_ms");
@@ -87,8 +89,9 @@ export async function nativeStatus(game: HostGameRef, signal: AbortSignal, input
       if (row.stalled && !state.bots && !outcome) { cause = "adapter_failure"; throw new Error("Native lifecycle unavailable"); }
       // The file is as new as this read when seat 0's decision agrees; another
       // person's is at most one sweep old. Diagnostics do not change the four
-      // attempts, 100ms waits or final fail-closed rejection.
-      if (row.people[0].decision_token === token) return { identity: { ...input.identity }, catalog_sha256: catalog, consumers: Array.from({ length: state.bots }, () => row.stalled ? "failed" : "running"), people: row.people.map(({ seat, waiting_since, hidden, clock_expired, out }) => ({ seat, waiting_since, ...(hidden && { hidden }), clock_expired, out })), rule_fault: row.rule_fault, limit_stop: row.limit_stop, outcome };
+      // attempts, 100ms waits or final fail-closed rejection. Whoever else plays
+      // seat 0 answers at once, so its decision never stands still to compare.
+      if (row.people[0].decision_token === token || (row.people[0].handed?.player ?? "person") !== "person") return { identity: { ...input.identity }, catalog_sha256: catalog, departures: resumeDepartures(resume), consumers: Array.from({ length: state.bots }, () => row.stalled ? "failed" : "running"), people: row.people.map(({ seat, waiting_since, hidden, clock_expired, out, handed }) => ({ seat, waiting_since, ...(hidden && { hidden }), clock_expired, out, ...(handed && { handed }) })), rule_fault: row.rule_fault, limit_stop: row.limit_stop, outcome };
       input.diagnostic(game.id, "status", "token_mismatch", (attempt + 1) as 1 | 2 | 3 | 4, undefined, summary());
       timing.timing_phase = "retry_wait";
       await delay(100, undefined, { signal });

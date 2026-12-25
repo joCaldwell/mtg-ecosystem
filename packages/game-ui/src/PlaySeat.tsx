@@ -172,12 +172,22 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
+  const bubble = seat.bubble && <span key={seat.bubble.id} className={styles.bubble} data-play-bubble="" aria-hidden="true">{seat.bubble.text}</span>;
+  const outItems = self ? host.seatMenu?.(seat.id) ?? [] : [];
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
-      aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
+      aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => { setMenu(null); setPanel(panel ? null : e.currentTarget); }}>
       <LifeTotal life={seat.life} low={seat.low} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
+    {outItems.length > 0 && <button type="button" className={styles.more} aria-label={`${seat.name}: actions`}
+      title="Actions" aria-haspopup="menu" aria-expanded={menu !== null}
+      onClick={(e) => { if (menu) { setMenu(null); return; } setPanel(null); const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom + 4); }}>
+      <PlayIcon name="more" />
+    </button>}
+    {menu && outItems.length > 0 && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={outItems} x={menu.x} y={menu.y} returnFocus={menu.element}
+      onClose={() => setMenu(null)} />}
+    {bubble}
     {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}
       onClose={() => setPanel(null)} />}
@@ -272,14 +282,15 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const deadly = shown.filter(isDeadly), others = shown.filter((badge) => !isHand(badge) && !isDeadly(badge)), skips = seat.skips ?? [];
   const skipTags = skips.map((words): PlaySeatTag => ({ key: `skip:${words}`, label: words, view: () => <span className={styles.counter}><span>{words}</span></span> }));
   const tags: PlaySeatTag[] = [
-    ...seat.counters.filter(isHand).map(badgeTag), ...titles, ...deadly.map(badgeTag),
+    ...seat.counters.filter(isHand).map(badgeTag),
+    ...(seat.note ? [{ key: 'note', label: seat.note.label, view: () => <span className={styles.played} data-away={seat.note!.away || undefined}>{seat.note!.view}</span> }] : []), ...titles, ...deadly.map(badgeTag),
     ...(attached.length ? [{ key: 'attached', label: attachedWords(attached), view: (bare: boolean) => <PlayAttachedMark name={seat.name} cards={attached} bare={bare} /> }] : []),
     ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...skipTags, ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
       : [...others.map(badgeTag), ...mana, ...crowns, ...skipTags]),
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-away={seat.note?.away || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
     onClick={(e) => {
       // Only the chip's own surface answers: not its controls, nor a panel
       // or menu whose events bubble here through React. A seat the host
@@ -365,6 +376,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
       {skips.map((words) => <div key={words} className={float.line}>{words}</div>)}
       {attached.length > 0 && <><hr className={float.rule} /><div className={styles.attached}>{attachedWords(attached)}</div><PlayAttachedRows cards={attached} /></>}
     </PlayCounterPanel>}
+    {bubble}
   </section>;
 }
 

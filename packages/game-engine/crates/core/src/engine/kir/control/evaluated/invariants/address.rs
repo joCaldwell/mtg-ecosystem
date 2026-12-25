@@ -313,12 +313,13 @@ fn validate_choose_binding(
             {
                 return Err("pile outside the revealed set".into());
             }
-            let kind =
-                if from.shown_cards().is_some() && !matches!(chooser, kir::ChoiceBy::Each { .. }) {
-                    kir::RefKind::Inspected
-                } else {
-                    kir::RefKind::Pool
-                };
+            let kind = if from.shown_cards().is_some()
+                && matches!(chooser, kir::ChoiceBy::Decision { .. })
+            {
+                kir::RefKind::Inspected
+            } else {
+                kir::RefKind::Pool
+            };
             scope.insert(*var, kind);
         }
         Node::Choose {

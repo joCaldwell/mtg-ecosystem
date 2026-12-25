@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { cargoRuntimeEnv, changedPaths, clippyExclusions, CRATE_DEPS, gateSelection, parsePackageId, runFastGate, rustGateCacheKey } from "./check-engine-fast-gate.ts";
+import { cargoRuntimeEnv, changedPaths, clippyExclusions, CRATE_DEPS, gateSelection, parsePackageId, runFastGate, rustGateCacheKey, testExclusions } from "./check-engine-fast-gate.ts";
 
 const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"];
 
@@ -371,6 +371,21 @@ test("gate selection: guards always run; Rust and other phases run only when the
   }
   // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
   assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
+  // Client fixture embedded by mtg-server triggers host tests; any member Cargo.toml forces unscoped tests & Clippy;
+  // cache keys distinguish exclusion scopes.
+  const openingFixture = "packages/game/fixtures/foundations-opening/opening-seat0.json";
+  assert.equal(gateSelection([openingFixture]).rust, true);
+  assert.equal(testExclusions([openingFixture, "packages/game-engine/crates/witness/tests/cards.rs"]).includes("mtg-server"), false);
+  assert.deepEqual(testExclusions(["packages/game-engine/crates/witness/Cargo.toml"]), []);
+  assert.deepEqual(clippyExclusions(["packages/game-engine/crates/witness/Cargo.toml"]), []);
+  assert.notEqual(
+    rustGateCacheKey(process.cwd(), process.env, { excludedTests: ["mtg-server"] }),
+    rustGateCacheKey(process.cwd(), process.env, { excludedTests: [] }),
+  );
+  assert.notEqual(
+    rustGateCacheKey(process.cwd(), process.env, { excludedClippy: ["mtg-server"] }),
+    rustGateCacheKey(process.cwd(), process.env, { excludedClippy: [] }),
+  );
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);

@@ -40,8 +40,7 @@ export interface FrozenPerson {
   /** The basic lands they agreed to. The coordinator puts exactly these into the
    * deck and the host plays that deck or refuses it. If the deck was edited or
    * `tables.deck` asks for other lands by now, the start is refused (`changed`,
-   * with the seat). Absent: none, so a deck that needs some is refused; a precon
-   * alone is still filled by the host without asking, until every lobby asks. */
+   * with the seat). Absent means no replacements, even for a precon. */
   replacements?: readonly Replacement[];
 }
 /** Nobody is asked about a bot's deck: the host's server fills it as it needs.
@@ -76,7 +75,8 @@ export interface LobbyPort {
    * site thought it playable. The lobby keeps it for that person's `mine.check`
    * alone, until they choose a deck again, and never puts it in a problem. */
   release(id: string, revision: number, problem: LobbyProblem, refused?: Extract<DeckCheck, { state: "blocked" }>): void;
-  /** A shared game is over, with a result or without. */
+  /** A shared game is over, with a result or without. Someone leaving it is not that: the others
+   * play on, the lobby stays `playing`, and they keep their place in it for the next game. */
   ended(game_id: string): void;
   /** Which of these accounts sit in a starting lobby, so a solo game waits too. Bots have none. */
   busy(user_ids: readonly number[]): number[];
@@ -202,11 +202,13 @@ export interface ApplicationExtension {
   /** What only the game side knows and a lobby shows. Callers hold `sql`. */
   tables?: {
     serverStatus(server_id: string): "online" | "offline" | "update_required";
+    /** The current host build and playable list, for binding Ready only. */
+    rules(server_id: string): string | null;
     /** Undefined for a precon nobody can play. */
     precon(id: number): PublicDeck | undefined;
     /** What `user_id` chose for a lobby on that server. Undefined when it is not a
      * Commander deck of theirs or a precon. Callers hold `sql`. */
-    deck?(user_id: number, server_id: string, choice: DeckChoice): LobbyDeck | undefined;
+    deck(user_id: number, server_id: string, choice: DeckChoice): LobbyDeck | undefined;
     /** A game as this account's browser is told of it. */
     game(actor: Actor, id: string): unknown;
   };

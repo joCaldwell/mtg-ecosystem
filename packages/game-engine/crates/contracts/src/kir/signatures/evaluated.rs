@@ -181,7 +181,9 @@ impl<'a> Evaluated<'a> {
                 .map(|class| (slot(0), class))
                 .collect(),
             Self::Permit { permit, .. } | Self::Play { permit } => {
-                vec![(slot(0), OperandClass::set(&permit.cards))]
+                (OperandClass::sets(&permit.cards).into_iter())
+                    .map(|class| (slot(0), class))
+                    .collect()
             }
             Self::LetLook { what, .. } => vec![(slot(0), OperandClass::set(what))],
             Self::CopyCard { what, count } => vec![

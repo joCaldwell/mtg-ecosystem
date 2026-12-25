@@ -6,7 +6,7 @@ import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
 import { cancelDeckImagePrefetch, pauseDeckImagePrefetch, prefetchDeckImages } from "./deck-image-cache.ts";
-import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
+import { Button, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
 
 export type { ReplayLink };
 
@@ -34,24 +34,11 @@ function takeLaunch(gameId: string): StashedLaunch | undefined {
   return launch;
 }
 
-// Never pass a shared opening between routes. Both browsers acquire a fresh
-// authenticated seat on the game page. Only the way back to Play survives.
-export function enterLobbyGame(lobby: LobbyView, account?: number): void {
-  const gameId = lobby.game_id;
-  if (!gameId) return;
+// Both browsers acquire a fresh authenticated seat on the game page.
+export function enterLobbyGame(lobby: LobbyView): void {
+  if (!lobby.game_id) return;
   clearPendingLaunches();
-  try {
-    sessionStorage.setItem(`play.return.${account}`, JSON.stringify({ lobby: lobby.id, gameId }));
-  } catch { /* Back to Play still works without storage. */ }
-  navigate({ page: "live-game", gameId }, { replace: true });
-}
-
-export function lobbyReturn(account: number | undefined, gameId: string) {
-  try {
-    const entry = JSON.parse(sessionStorage.getItem(`play.return.${account}`) ?? "null");
-    if (entry?.gameId === gameId && /^[0-9a-f]{32}$/.test(entry.lobby)) return String(entry.lobby);
-  } catch { /* No return address in this tab. */ }
-  return undefined;
+  navigate({ page: "live-game", gameId: lobby.game_id }, { replace: true });
 }
 
 // Saved-games refresh signal when a background or conflicted launch resolves.
@@ -213,13 +200,12 @@ export const gameBrowserHost: GameBrowserHost = {
     launchGame: launchGameWithPause,
     resumeGame: id => withImagesPaused(() => api.resumeGame(id)),
   },
-  ApiError, backHref: href({ page: "play" }),
+  ApiError,
   // Deck-builder serves exact Scryfall card art from this origin.
   cardImages: "/api/card-images",
   warmDeck: prefetchDeckImages,
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
   tokenPrintings: "/api/token-printings",
-  gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
   navigateGame: (gameId: string, opening?: GameOpening, game?: GameView, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
@@ -242,13 +228,17 @@ export const gameBrowserHost: GameBrowserHost = {
     navigate({ page: "play" });
   },
   takeLaunch,
-  navigateBack: () => navigate({ page: "play" }),
+  backToPlay(lobby) {
+    const route = { page: "play" as const, lobby };
+    return { href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
+  },
+  navigateRecap: (gameId, opts) => navigate({ page: "play", recap: gameId, ...(opts?.noReplay ? { noReplay: true } : {}) }, opts?.replace ? { replace: true } : {}),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
-  navigateReplay: (gameId, cursor) => navigate({ page: "live-game", gameId, replay: cursor }),
+  navigateReplay: (gameId, cursor, opts) => navigate({ page: "live-game", gameId, replay: cursor }, opts),
   keepBoard: { notNow: async (gameId, fault) => (await keepBoardModule()).notNow(gameId, fault), kept: async (gameId, deckId) => (await keepBoardModule()).kept(gameId, deckId), Dialog: lazy(keepBoardModule) },
   useSavedGames: () => {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);
   },
-  ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, Toolbar, ConfirmDialog },
+  ui: { Button, ErrorLine, ErrorPanel, useErrorToast, Loading, Toolbar, ConfirmDialog },
 };

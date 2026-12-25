@@ -241,7 +241,7 @@ pub(super) fn step_object_pick_answer(
         return Err("missing choose node".into());
     };
     let (offered, min, max) = queries::offered_pick(txn, &task, node, remaining, minimum, maximum)?;
-    let hidden = node.card_pick().is_some_and(|pick| pick.hidden()) || task.finds(node);
+    let hidden = task.picks_hidden(node);
     if offered.is_empty() && !hidden {
         if choosing_for_action(txn, &task)? {
             return txn.return_kernel(task.resume);
@@ -446,11 +446,21 @@ pub(super) fn step_object_choice(
         {
             *shown_to = Shown::Only(player);
         }
-        task.stage = Stage::Ask(AskKind::PickInspected {
-            chooser: player,
-            eligible: objects,
-            minimum: min,
-            maximum: max,
+        task.stage = Stage::Ask(match node.found_together() {
+            // Cards that must fit together are asked for one at a time.
+            Some(_) => AskKind::Pick {
+                picked: vec![],
+                chooser: player,
+                remaining: objects,
+                minimum: min,
+                maximum: max,
+            },
+            None => AskKind::PickInspected {
+                chooser: player,
+                eligible: objects,
+                minimum: min,
+                maximum: max,
+            },
         });
         txn.install_kernel(task);
         return Ok(());
@@ -458,6 +468,10 @@ pub(super) fn step_object_choice(
     // CR 401.4: taking the whole hand still leaves its order to choose.
     let ordered = max > 1 && node.card_pick().is_some_and(|pick| pick.ordered());
     let forced = match hidden_pick(txn, &task, from, objects.len(), min)? {
+        // Which cards fit together is asked however many there are.
+        hidden if node.found_together().is_some() => {
+            hidden != Some(true) && (objects.is_empty() || max == 0 && hidden.is_none())
+        }
         _ if ordered => false,
         Some(asked) => !asked,
         None => {

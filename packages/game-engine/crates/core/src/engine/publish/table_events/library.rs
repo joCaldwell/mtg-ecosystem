@@ -2,6 +2,7 @@
 //! Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::engine::LibraryOrdering;
 
 /// CR 401.4, 401.7: where a card put into a library went.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,20 +99,21 @@ pub(super) fn beats(
 
 /// CR 401.4: cards already in a library put on one end, from a placement
 /// or a scry's bottom (701.22a). Each seat gets the oracle ids of only the
-/// cards it was already shown, sorted. The owner, who arranges them, gets the
-/// order they went in when it was not random and hides no card from them.
+/// cards it was already shown, sorted. An owner who arranged them gets the
+/// order they went in when it hides no card from them.
 fn placement(
     before: &RulesTxn,
     facts: &OccurrenceResult,
     mover: impl Fn(ObjectId) -> Option<PlayerId>,
 ) -> Option<Beat> {
     let change = facts.actual.library.as_ref()?;
-    let (owner, end, cards, random) = match (&facts.proposed, &change.placed) {
-        (ProposedEvent::PlaceInLibrary { owner, .. }, Some(placed)) => {
-            (*owner, placed.end, &placed.cards, placed.random)
+    let (owner, end, cards, arranged) = match (&facts.proposed, &change.placed) {
+        (ProposedEvent::PlaceInLibrary { owner, order, .. }, Some(placed)) => {
+            let arranged = *order == LibraryOrdering::Owner;
+            (*owner, placed.end, &placed.cards, arranged)
         }
         (ProposedEvent::PartitionLibraryTop { player, .. }, None) if !change.bottom.is_empty() => {
-            (*player, LibraryEnd::Bottom, &change.bottom, false)
+            (*player, LibraryEnd::Bottom, &change.bottom, true)
         }
         _ => return None,
     };
@@ -122,7 +124,7 @@ fn placement(
             .filter(|&&id| shown(before, seat, id))
             .filter_map(|id| Some(before.card_definition(id.card).ok()?.oracle_id.clone()))
             .collect();
-        if seat == owner && !random && names.len() > 1 && names.len() == cards.len() {
+        if seat == owner && arranged && names.len() > 1 && names.len() == cards.len() {
             ordered = true;
         } else {
             names.sort();

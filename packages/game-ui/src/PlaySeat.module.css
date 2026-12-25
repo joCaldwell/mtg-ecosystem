@@ -55,7 +55,8 @@
 .seat[data-lit]:is([data-candidate], [data-choices]) { box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .4), inset 0 0 0 3px color-mix(in srgb, var(--game-good) 60%, transparent); }
 /* A seat that left the game: a narrower faded chip whose total and label
    open its final totals. */
-.seat[data-out] { opacity: .5; padding-inline-end: .625rem; }
+.seat[data-out] { padding-inline-end: .625rem; }
+.seat[data-out] .final { opacity: .5; }
 .final {
   display: flex;
   align-items: center;
@@ -195,6 +196,10 @@ button.name:hover, button.name:focus-visible { color: var(--game-text); text-dec
 .note { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--game-muted); font-size: .71875rem; font-weight: 500; line-height: 1.125rem; }
 /* Where not all its words fit, only the last ones that do show ("unblocked"): the total above has the number. */
 .note[data-words] { display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-end; column-gap: .25em; block-size: 1.125rem; }
+/* Who plays the seat instead of its person; with nobody there, the rest of the chip steps back. */
+.played { flex: none; color: var(--game-soft); font: 600 .75rem/1.25rem var(--game-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.played[data-away] { color: var(--game-bad); }
+.seat[data-away] :is(.life, .top, .counter) { opacity: .45; }
 /* The panel's heading over the cards attached to the player. */
 .attached { padding: .25rem .625rem; color: var(--game-muted); font-size: .75rem; }
 .seat .counter {
@@ -286,7 +291,32 @@ button.designation:disabled { cursor: default; }
 }
 @media (prefers-reduced-motion: reduce) {
   .seat, .step, .more, .add { transition: none; }
+  .bubble { animation: none; }
 }
+/* A transient phrase or nudge below the seat strip: clear of life and hand
+   count, above the horizon edge, never taking pointer events. */
+.bubble {
+  position: absolute;
+  inset-block-start: calc(100% + .375rem);
+  inset-inline-start: 3.5rem;
+  z-index: 4;
+  padding: .375rem .75rem;
+  border-radius: .625rem;
+  background: #f3f1ec;
+  color: #161513;
+  font: 600 .8125rem/1.25 var(--game-sans);
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgb(0 0 0 / .45);
+  pointer-events: none;
+  animation: bubble-in 140ms ease-out;
+}
+@keyframes bubble-in {
+  from { opacity: 0; translate: 0 -4px; }
+  to { opacity: 1; translate: 0 0; }
+}
+.seat[data-form] .bubble { inset-inline-start: 50%; translate: -50% 0; }
+.seat[data-form]:first-child .bubble, .seat[data-out] .bubble { inset-inline-start: .25rem; translate: none; }
+.seat[data-form]:last-child .bubble, .seat[data-out]:last-child .bubble { inset-inline-start: auto; inset-inline-end: .25rem; translate: none; }
 /* Effect marks on a player sit on a 1.5rem circle round the total, clear
    of its numerals, each centred on a spot of its own: lower right first,
    then upper right, lower left, upper left, then the sides and the bottom

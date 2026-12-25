@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, LaunchRequest, MatchView, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, LaunchRequest, MatchView, PassAnswer, PassRequest, SayAnswer, SayRequest, SeatChoice } from "../../../shared/contracts.ts";
 import type { PackedReplay, ReplayLink } from "../app/session.ts";
 export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
@@ -31,12 +31,12 @@ export interface GameBrowserHost {
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
   onRename?: () => void;
-  /** The final table's result, or null when opened from game details. */
+  /** The final table's result. */
   onRecap?: (finalBoard: GameView["outcome"], replay?: ReplayLink) => void;
   /** Between two games of a match: sideboard, then start the next. */
   onSideboard?: (matchId: string) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
-  /** Archive a finished game's viewer-only replay on the server. */
+  /** Archive the viewer's own replay on the server, once their part of the game is over. */
   saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
@@ -49,11 +49,17 @@ export interface GameBrowserHost {
     listGames(): Promise<{ games: GameView[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameView }>;
     getReplay?(id: string, signal: AbortSignal): Promise<unknown>;
+    /** The viewer's own record of a game, which stays when the game is gone. */
+    recap(id: string, signal: AbortSignal): Promise<{ game: GameView }>;
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameView }>;
-    /** Another player leaves a paused game, which ends it with no result. */
+    /** Leaves a game with other people for good, the host too: a bot plays on, or with nobody left the game ends with no result. */
     leaveGame(id: string): Promise<{ game: GameView }>;
+    /** Has the table pass for someone away until they are back. */
+    passFor(id: string, request: PassRequest): Promise<PassAnswer>;
+    /** Sends a fixed phrase or nudge in a shared game; memory only. */
+    say(id: string, request: SayRequest): Promise<SayAnswer>;
     /** The owner gives up an open match, and the game it is in. */
     endMatch(id: string): Promise<{ match: MatchView }>;
     /** The owner removes an ended game, its host's copy included. */
@@ -62,7 +68,6 @@ export interface GameBrowserHost {
     reportGame(id: string, requestId: string, note?: string): Promise<{ sent: boolean }>;
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
-  gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
   beginLaunch?(request: LaunchRequest, onCreated?: () => void): boolean;
@@ -72,13 +77,14 @@ export interface GameBrowserHost {
   navigateGame(id: string, opening?: GameOpening, game?: GameView, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
-  backHref: string;
-  /** Go to `backHref` in place; without it the page loads it. */
-  navigateBack?(): void;
+  /** A shared game's lobby waits for an explicit return to the table. */
+  backToPlay(lobbyId?: string): { href: string; go(): void };
+  /** Open a game's recap on Play. */
+  navigateRecap(gameId: string, opts?: { replace?: boolean; noReplay?: boolean }): void;
   /** Open a deck's playtest, where a board game began. */
   navigatePlaytest(deckId: number): void;
   /** Return to a finished game's replay at `cursor` (`?replayCursor=<decimal>`, never a token). */
-  navigateReplay?(gameId: string, cursor: string): void;
+  navigateReplay?(gameId: string, cursor: string, opts?: { replace?: boolean }): void;
   /** Ending a game begun from a playtest with its board as the playtest's.
    * `notNow` says why it can't be done at the moment (`fault`: a rules error
    * stopped the game), `kept` when the board of a game at a limit is from. `Dialog` shows what the
@@ -92,7 +98,6 @@ export interface GameBrowserHost {
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
     Toolbar: ComponentType<{ label: string; children: ReactNode }>;
-    ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
     /** Error form A: one quiet line, for a field, a button row or a dialog. */
     ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void }; id?: string }>;
     /** Error form B: a neutral panel, for a page or section that cannot work. */

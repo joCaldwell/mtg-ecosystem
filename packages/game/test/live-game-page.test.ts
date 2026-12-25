@@ -32,6 +32,9 @@ function text(value: any): string {
   if (Array.isArray(value)) return value.map(text).join(" ");
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
+const backToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
+const ui = { ...Object.fromEntries(["Button", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} };
+
 function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
   const forgotten: string[] = [];
   const slots: any[] = [], reads: ReturnType<typeof deferred>[] = [], grants: ReturnType<typeof deferred>[] = [];
@@ -108,15 +111,15 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
         humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; },
       } };
       if (name === "../../app/routes.ts") return { href: () => "/play" };
-      if (name === "../../ui/index.ts") return Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key]));
+      if (name === "../../ui/index.ts") return Object.fromEntries(["Button", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key]));
       throw new Error(`Unexpected component import: ${name}`);
     },
   });
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame }, ApiError, ...host,
-      backHref: "/play", startRequestBudget, ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, say: host.say, getReplay: host.getReplay }, ApiError,
+      backToPlay, navigateRecap: () => {}, startRequestBudget, ui, ...host,
     } });
     flushEffects(); return view;
   };
@@ -141,8 +144,9 @@ test("account denial fences a late successful grant and exposes no game session"
   try {
     r.reads[0]!.reject(new r.ApiError(404)); await flush();
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
-    assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false);
-    assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), true);
+    const view = r.render();
+    assert.equal(elements(view).some(node => node.type === "GameSession"), false);
+    assert.equal(elements(elements(view).find(node => node.type === "LiveTableShell")?.props.body).some(node => node.type === "ErrorPanel"), true);
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
 });
@@ -177,12 +181,12 @@ test("a new game its server is not ready for opens by itself; a server that keep
       r.nextPoll(); r.reads[ask]!.resolve(r.status("active")); await flush();
       r.grants[ask]!.reject(new r.ApiError(503)); await flush();
     }
-    assert.match(text(r.render()), /game server isn’t answering/);
+    assert.match(text(elements(r.render()).find(node => node.type === "LiveTableShell")?.props.body), /game server isn’t answering/);
   } finally { r.stop(); }
 });
 test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
-  const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
-  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
+  const went: number[] = [], saved: number[] = [], ends: ReturnType<typeof deferred>[] = [];
+  const r = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   const read = async (state: string, from_board = true, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, from_board, pause } }); await flush(); };
   const keep = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
@@ -198,24 +202,27 @@ test("switching the rules off opens the playtest only once the game has ended; a
     find("ConfirmDialog")!.props.onConfirm(); ends[0]!.reject(new Error("network")); await flush();
     assert.match(text(find("ConfirmDialog")), /Couldn't end this game/);
     assert.deepEqual(went, []);
+    find("GameSession")!.props.back.keep.current = async () => { saved.push(went.length); };
     find("ConfirmDialog")!.props.onConfirm(); ends[1]!.resolve(r.status("interrupted")); await flush();
-    assert.deepEqual(went, [7]);
+    // What the tab saw is saved before the page goes.
+    assert.deepEqual([went, saved], [[7], [0]]);
   } finally { r.stop(); }
 });
 test("keeping the board ends the game once the playtest has it: one already over counts as ended, any other failure is told", async () => {
-  const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
-  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
+  const went: number[] = [], saved: number[] = [], ends: ReturnType<typeof deferred>[] = [];
+  const r = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); const { game } = r.status("active");
     r.reads[0]!.resolve({ game: { ...game, from_board: true } }); await flush();
-    find("GameSession")!.props.back.keepBoard.ask();
+    const { back } = find("GameSession")!.props; back.keepBoard.ask();
+    back.keep.current = async () => { saved.push(went.length); };
     const { props } = find("KeepBoard")!;
     assert.deepEqual([props.deckId, ends.length], [7, 0]);
     const failed = assert.rejects(props.end()); ends[0]!.reject(new Error("network")); await failed;
     const over = props.end(); ends[1]!.reject(new r.ApiError(409)); await over;
     props.onDone();
-    assert.deepEqual(went, [7]);
+    assert.deepEqual([went, saved], [[7], [0]]);
   } finally { r.stop(); }
 });
 test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
@@ -225,30 +232,124 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
 });
-test("a guest of a shared game is told who is away and whose computer is offline, may only leave a paused game, and is offered no recap", async () => {
-  const left: string[] = [];
-  const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
+test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and has their own recap", async () => {
+  const left: string[] = [], said: unknown[] = [];
+  const r = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, onRename: () => {}, say: async (_id: string, body: unknown) => { said.push(body); return { sent: true }; }, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
   const shared = (state: string, more: Record<string, unknown> = {}, online = true) => ({ game: { ...r.status(state).game, pause: null, viewer: 1, owner: false, shared: true,
     seats: [{ seat: 0, handle: "josh", online, outcome: null, waited_ms: 42_000 }, { seat: 1, handle: "maya", online: true, outcome: null },
       { seat: 2, handle: null, online: null, outcome: null }, { seat: 3, handle: "sam", online: true, outcome: "lost" }], ...more } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
-    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", {}, false)); await flush();
+    r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", { lobby_id: "friends" }, false)); await flush();
     const { viewer, company, back } = find("GameSession")!.props;
+    assert.equal(back.href, "/play/lobbies/friends#back");
+    assert.equal(back.label, "Back to lobby");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
-    for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
-    r.nextPoll(); r.reads[1]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
+    assert.equal(await company.say("hello"), true);
+    assert.equal(await company.nudge(), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(said)), [{ say: "hello" }, { say: "nudge" }]);
+    for (const own of ["end", "rename", "report"]) assert.equal(back[own], undefined, own);
+    assert.ok(back.recap && back.saveReplay);
+    // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
+    assert.match(back.leave.words, /A bot plays on/);
+    const seats = shared("active").game.seats.map(seat => seat.seat === 0 ? { ...seat, gone: true, played_by: "bot", changes: 1 } : seat.seat === 1 ? { ...seat, played_by: "passive", changes: 1 } : seat);
+    // Taken back in another tab, and the first try for the new bearer fails: the next read tries again.
+    const elsewhere = { seats: shared("active").game.seats.map(seat => seat.seat === 1 ? { ...seat, changes: 2 } : seat) };
+    r.nextPoll(); r.reads[1]!.resolve(shared("active", elsewhere)); await flush();
+    r.grants[1]!.reject(new Error("offline")); await flush();
+    r.nextPoll(); r.reads[2]!.resolve(shared("active", elsewhere)); await flush();
+    r.grants[2]!.resolve({ deck_id: 7, bootstrap_file: "{\"other\":1}" }); await flush();
+    r.nextPoll(); r.reads[3]!.resolve(shared("active", { seats })); await flush();
+    r.grants[3]!.resolve({ deck_id: 7, bootstrap_file: "{\"new\":1}", back_from: "passive" }); await flush();
+    const again = find("GameSession")!.props;
+    assert.deepEqual([again.company.back.from, await again.bootstrapFile.text(), r.grants.length], ["passive", "{\"new\":1}", 4]);
+    assert.match(again.back.leave.words, /ends without a result/);
+    r.reads[4]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
+    assert.equal(typeof find("GameSession")!.props.company?.say, "function");
+    assert.equal(find("GameSession")!.props.company?.nudge, undefined);
     assert.match(text(r.render()), /josh’s computer is offline/);
     const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
     assert.deepEqual(buttons.map(text), ["Leave game"]);
+    let saves = 0; again.back.keep.current = async () => { saves++; };
     buttons[0]!.props.onClick(); find("ConfirmDialog")!.props.onConfirm(); await flush();
-    assert.deepEqual(left, [gameId]);
+    assert.deepEqual([left, saves], [[gameId], 1]);
     assert.equal(find("GameSession")!.props.stopped, "Ended");
-    assert.match(text(r.render()), /You left this game/);
+    assert.match(find("GameSession")!.props.endNote, /You left this game/);
   } finally { r.stop(); }
+  // Their place taken away, they keep what they saw like whoever leaves.
+  const gone = rig(true, null, { onRecap: () => {}, saveReplay: async () => true });
+  try {
+    gone.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); gone.reads[0]!.resolve(shared("active")); await flush();
+    let saves = 0; elements(gone.render()).find(node => node.type === "GameSession")!.props.back.keep.current = async () => { saves++; };
+    gone.nextPoll(); gone.reads[1]!.reject(new gone.ApiError(404)); await flush();
+    assert.deepEqual([saves, elements(gone.render()).some(node => node.type === "GameSession")], [1, false]);
+  } finally { gone.stop(); }
 });
-for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
-}
+test("ended games without a table lead to recap or replay, and never jump before a replay loads or is saved", async () => {
+  const recaps: unknown[] = [], replays: unknown[] = [];
+  const baseHost = {
+    navigateRecap: (id: string, opts: unknown) => recaps.push([id, opts]),
+    navigateReplay: (id: string, cursor: string, opts: unknown) => replays.push([id, cursor, opts]),
+  };
+  // Completed solo waits for archived replay before going to recap; missing replay redirects replacing history.
+  const rep = deferred();
+  const c = rig(true, null, { ...baseHost, getReplay: () => rep.promise });
+  try {
+    c.reads[0]!.resolve(c.status("completed", { kind: "win", winner: 0 })); await flush();
+    assert.equal(elements(c.render()).find(n => n.type === "LiveTableShell")?.props.status, "Opening game");
+    assert.deepEqual(recaps, []);
+    rep.resolve(null); await flush(); c.render();
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
+  } finally { c.stop(); }
+  // Ending your own solo game saves its replay, then goes to recap, also when the save hangs; practice goes to replay.
+  for (const save of ["lands", "hangs"]) {
+    const upload = deferred(), end = rig(true, null, { ...baseHost, onRecap: () => {}, saveReplay: () => upload.promise, endGame: async () => end.status("interrupted") });
+    try {
+      recaps.length = 0;
+      end.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); end.reads[0]!.resolve(end.status("active")); await flush();
+      const { back } = elements(end.render()).find(n => n.type === "GameSession")!.props;
+      back.keep.current = () => back.saveReplay(() => null); back.end();
+      end.timers.clear();
+      elements(end.render()).find(n => n.type === "ConfirmDialog")!.props.onConfirm(); await flush();
+      assert.deepEqual(recaps, []);
+      if (save === "lands") upload.resolve(true); else end.nextPoll();
+      await flush();
+      assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
+    } finally { end.stop(); }
+  }
+  const sh = rig(true, null, baseHost);
+  try {
+    sh.reads[0]!.resolve({ game: { ...sh.status("interrupted").game, shared: true, owner: false, lobby_id: "lob1", pause: "owner_ended", updated_at: Date.now(), seats: [{ seat: 0, handle: "josh" }] } });
+    sh.grants[0]!.reject(new sh.ApiError(409));
+    await flush(); sh.render();
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true }]);
+    assert.equal(sh.timers.size, 0, "opened ended shared game without a live table does not poll");
+  } finally { sh.stop(); }
+  const pr = rig(true, null, baseHost);
+  try {
+    pr.reads[0]!.resolve({ game: { ...pr.status("interrupted").game, practice: { game_id: "b".repeat(32), cursor: "9", decision_token: "t" } } }); await flush(); pr.render();
+    assert.deepEqual(JSON.parse(JSON.stringify(replays)), [["b".repeat(32), "9", { replace: true }]]);
+  } finally { pr.stop(); }
+  // Replay address without a replay redirects to recap with noReplay.
+  const mr = rig(false);
+  new vm.Script(code).runInContext(mr.context);
+  const missHost = { ...baseHost, ui, backToPlay, ApiError: mr.ApiError, api: { recap() { const d = deferred(); mr.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); mr.grants.push(d); return d.promise; }, getReplay: async () => null } };
+  const renderMiss = () => { mr.resetCursor(); const v = mr.exported.LiveGamePage({ gameId, initialReplay: "start", TableAppearance: "TableAppearance", host: missHost }); mr.flushEffects(); return v; };
+  try {
+    renderMiss(); mr.reads[0]!.resolve(mr.status("completed", { kind: "win", winner: 0 })); await flush(); renderMiss(); await flush(); renderMiss();
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true, noReplay: true }]);
+  } finally { mr.stop(); }
+  // Paused and host-left games without a table stay in LiveTableShell.
+  const p = rig(true, null, baseHost);
+  try {
+    p.reads[0]!.resolve({ game: { ...p.status("paused").game, pause: "rule_fault" } }); await flush();
+    const shell = elements(p.render()).find(n => n.type === "LiveTableShell")!;
+    assert.deepEqual(statusWords.seatNames({ from_board: false, seats: [{ seat: 0, handle: null }, { seat: 1, handle: null }, { seat: 2, handle: null }] as never }), [null, "Bot 1", "Bot 2"]);
+    assert.deepEqual(statusWords.seatNames({ from_board: false, seats: [{ seat: 0, handle: "josh" }, { seat: 1, handle: "maya" }, { seat: 2, handle: null }] as never }), ["josh", "maya", "Bot 1"]);
+    assert.equal(shell.props.status, "Stopped");
+    assert.match(text(shell.props.body), /rules error/);
+  } finally { p.stop(); }
+});
 
 test("GameLaunch removes manual check, debounces and fences stale admission, and shows refusals inline", async () => {
   const r = rig(false), calls: Array<{ server?: string; signal?: AbortSignal; d: ReturnType<typeof deferred> }> = [];
@@ -281,12 +382,12 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const r = rig(false), retries: Array<{ reqId: string }> = [], navs: Array<{ id: string; hasGame: boolean }> = [];
   const d1 = deferred(), d2 = deferred();
   const host = {
-    account: "42", backHref: "/play", ApiError: r.ApiError,
+    account: "42", backToPlay, ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
     beginLaunch({ requestId: reqId }: { requestId: string }) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
-    ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+    ui,
   };
   new vm.Script(code).runInContext(r.context);
   const renderStarting = (launch: unknown) => { r.resetCursor(); const v = r.exported.LiveGameStarting({ launch, host, onBack: () => {}, onConflict: () => {} }); r.flushEffects(); return v; };
@@ -319,29 +420,30 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   } finally { p.stop(); }
 });
 
-test("reopening a completed game from Play history loads the archived replay without requesting a seat", async () => {
+test("a replay opens from one's own record, without a seat, also while the others play on", async () => {
   const replayReq = deferred();
   const r = rig(false);
   new vm.Script(code).runInContext(r.context);
   const host = {
-    account: "1", backHref: "/play", ApiError: r.ApiError,
+    account: "1", backToPlay, ApiError: r.ApiError,
     api: {
-      getGame() { const d = deferred(); r.reads.push(d); return d.promise; },
+      recap() { const d = deferred(); r.reads.push(d); return d.promise; },
       humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },
       getReplay: () => replayReq.promise,
     },
-    ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+    navigateRecap: () => {}, ui,
   };
   const renderReplay = () => { r.resetCursor(); const v = r.exported.LiveGamePage({ gameId, initialReplay: 2, TableAppearance: "TableAppearance", host }); r.flushEffects(); return v; };
   try {
     renderReplay();
-    r.reads[0]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
+    r.reads[0]!.resolve({ game: { ...r.status("active").game, shared: true, viewer: 1, owner: false } }); await flush();
     assert.equal(elements(renderReplay()).find(n => n.type === "LiveTableShell")?.props.status, "Opening replay");
     const rec = { steps: [{}, {}] };
-    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: { outcome: "win", player: 0 } }, cards: [] }); await flush();
+    replayReq.resolve({ recording: rec, read: { match_id: gameId, outcome: null }, cards: [] }); await flush();
     const table = elements(renderReplay()).find(n => n.type === "FinalGameTable");
     assert.equal(table?.props.recording, rec);
     assert.equal(table?.props.initialReplay, 2);
-    assert.equal(r.grants.length, 0);
+    assert.equal(table?.props.company, undefined);
+    assert.deepEqual([r.grants.length, r.timers.size], [0, 0]);
   } finally { r.stop(); }
 });

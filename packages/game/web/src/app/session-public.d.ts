@@ -6,6 +6,10 @@ import type { ReactElement, ReactNode } from 'react';
  * can't be done, `kept` reads what a game stopped at a limit kept), and the return once it is over. */
 export interface GameWayBack {
   readonly label: string; readonly href?: string | undefined; readonly go: () => void;
+  /** Leaves a game that others play on, for good: null once left, else why not. `words` say what becomes of the game. */
+  readonly leave?: { readonly words: string; readonly go: () => Promise<string | null> } | undefined;
+  /** Set by the table: saves the replay and rounds as far as this tab saw them, also once the seat is gone. */
+  readonly keep?: { current: (() => Promise<unknown> | undefined) | undefined } | undefined;
   readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<{ readonly turn: string; readonly phase: string } | null>; readonly ask: () => void } | undefined;
   readonly playtest?: (() => void) | undefined;
@@ -21,11 +25,23 @@ export interface GameSessionProps {
   /** The host's word for a paused or finished game ("Paused", "Seat 4 wins");
    * disables command controls and shows in the table's bar. */
   readonly stopped?: string | undefined;
+  /** Why an interrupted game ended, shown in the table's end bar. */
+  readonly endNote?: string | undefined;
   /** The game will not run again: the session stops reading it once it no longer answers. */
   readonly over?: boolean;
-  /** The other people still in a shared game, as the site told at `at` (`Date.now()`):
-   * whether their browser is at the table, and how long their open decision has waited. */
-  readonly company?: { readonly people: readonly { readonly seat: number; readonly online: boolean; readonly waited_ms?: number | undefined }[]; readonly at: number } | undefined;
+  /** The other people of a shared game who are not out of it, as the site told at `at`
+   * (`Date.now()`) in its own words (`GameSeatView`). `pass` has the table pass for one until
+   * they are back, false when nothing came of it; `back` says who had played the viewer's
+   * own seat until this page took it back. */
+  readonly company?: { readonly people: readonly { readonly seat: number; readonly online: boolean; readonly waited_ms?: number | undefined; readonly away_ms?: number | undefined;
+    readonly can_pass?: boolean | undefined; readonly played_by?: 'passive' | 'bot' | undefined; readonly changes?: number | undefined; readonly gone?: boolean | undefined }[]; readonly at: number;
+    readonly pass?: ((seat: number) => Promise<boolean>) | undefined;
+    readonly nudge?: (() => Promise<boolean>) | undefined;
+    readonly say?: ((phrase: 'hello' | 'nice' | 'thinking' | 'oops' | 'gg') => Promise<boolean>) | undefined;
+    readonly sayUntil?: number | undefined;
+    readonly signals?: readonly { readonly id: string; readonly seat: number; readonly say: 'hello' | 'nice' | 'thinking' | 'oops' | 'gg' | 'nudge' }[] | undefined;
+    readonly seen?: Set<string> | undefined;
+    readonly back?: { readonly from: 'passive' | 'bot'; readonly id: string } | undefined } | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route, such as `/api/card-images`; every zone,

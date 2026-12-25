@@ -113,7 +113,7 @@ fn revealed_prefix_table_scenarios() {
             "a creature card and/or a land card, and the rest goes to the graveyard",
             &[record!("d39c378b-f0a2-400f-af40-a632e24b6d72")],
             "empty; 0H Relentless Pursuit; 0B Forest*3; 0L Grizzly Bears; 0L Forest; 0L Storm Crow; 0L Island; 0L Sol Ring",
-            "cast 0; pay 1..=3; choice; chk offer_objs=4,6; pickc 4; choice; recover; chk offer_objs=5,7; pickc 5; settle",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5,6,7; pickc 4; choice; recover; chk offer_objs=5,7; pickc 5; settle",
             "zone 4=H0; zone 5=H0; zone 6=G0; zone 7=G0; lib_order 0=8",
         ),
         (
@@ -291,6 +291,16 @@ fn another_players_cards_are_shown_or_looked_at() {
             "empty; 0H Portent; 0B Island; 1L Forest; 1L Grizzly Bears; 1L Sol Ring; 1L Plains",
             "play 0 t=p1 pay=1 prio; choice; chk reason=0:OrderLibraryTop; chk private 0=3; recover; orderc 4,2,3; choice; chk known 0=0/1:1,1:2,1:3; chk known 1=0/; opt n; settle; chk known 1=0/",
             "lib_order 1=4,2,3,5; known 0=0/1:1,1:2,1:3; shuffles 1=0",
+        ),
+        (
+            "a card shown from among cards only its owner saw keeps its place to itself, also while its owner chooses where a commander goes",
+            &[
+                record!("34f9c2a9-ca7c-4a02-aec5-e8f407d09580"),
+                record!("3db1ac09-e35a-4f50-97c4-f65dbc28daef"),
+            ],
+            "empty; 0H Gift of the Gargantuan; 0B Forest*3; 0L Island; 0L! Selenia, Dark Angel; 0L Sol Ring; 0L Plains",
+            "cast 0; pay 1..=3; choice; pickc 5; pickc; choice; chk reason=0:CommanderReturn; chk known 1=0/; flag cmd; choice; orderc 4,6,7; settle",
+            "zone 5=C0; known 1=0/",
         ),
         (
             "portent's caster forgets the order with the shuffle",

@@ -338,6 +338,8 @@ impl Walk<'_, '_> {
                 Atom::ControlledBy { player } if controlled && player.names_one() => {
                     self.player(player)?;
                 }
+                // CR 108.3: a card's owner never changes.
+                Atom::OwnedBy { player } if player.names_one() => self.player(player)?,
                 atom if *atom.stripped() == Atom::Token && (permanents || to_hand) => {}
                 atom => {
                     if let Atom::Chosen { what, of, .. } = atom {

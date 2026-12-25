@@ -170,6 +170,27 @@ try {
   assert.ok(view.session.frame.zones.graveyard.includes(field[0]));
   assert.equal(await inField(page, hand[2]), 1);
   assert.equal(await inField(page, field[0]), 0);
+
+  // 4. Behind a shuffle, which only the server can work out, a drop waits with
+  // its preview, and lands as soon as it is answered: moved, or put back.
+  const landing = () => page.locator('[data-play-landing]').count(), slots = () => page.locator('[data-play-lane]').first().locator(':scope > [data-play-slot]')
+    .evaluateAll((all) => all.map((slot) => slot.getAttribute('data-play-first')));
+  for (const refuse of [false, true]) {
+    const row = await slots(), last = await center(page, `[data-play-field] [data-play-id="${row.at(-1)}"]`), sends = sent.length, answers = answered;
+    await page.keyboard.press('Control+s');
+    await until(() => held.length === 1, 'the shuffle was sent');
+    await drag(page, await center(page, `[data-play-field] [data-play-id="${row[0]}"]`), { x: last.x + 100, y: last.y });
+    assert.equal(await landing(), 1, 'the copy waits for the answer');
+    assert.deepEqual(await slots(), row);
+    release(refuse);
+    // Answered, the shuffle leaves nothing the table can't show, though the drop's own answer is still held.
+    await page.waitForFunction(() => !document.querySelector('[data-play-landing], [data-play-gap]'), null, { timeout: 1000 }).catch(() => assert.fail('the drop lands once answered'));
+    assert.deepEqual(await slots(), refuse ? row : [...row.slice(1), row[0]]);
+    if (!refuse) { await until(() => held.length === 1, 'the drop was sent'); release(); }
+    await until(() => answered === answers + (refuse ? 1 : 2), 'all is answered');
+    await saving.waitFor({ state: 'hidden', timeout: LIMIT });
+    assert.equal(sent.length, sends + (refuse ? 1 : 2));
+  }
   assert.deepEqual(errors, []);
   console.log('playtest optimistic actions: ok');
 } finally {

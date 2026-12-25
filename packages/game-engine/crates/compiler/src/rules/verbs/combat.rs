@@ -49,8 +49,8 @@ impl Declaring for StepCx<'_> {
         permanent(self, what)
     }
 
-    fn x(&mut self) -> Option<kir::Amount> {
-        Some(self.bound_x().unwrap_or_else(kir::Amount::announced_x))
+    fn x(&mut self) -> Result<kir::Amount, Failure> {
+        Ok(self.bound_x()?.unwrap_or_else(kir::Amount::announced_x))
     }
 
     fn cost(&self, _: &ast::Amount, _: bool) -> Result<kir::Amount, Failure> {

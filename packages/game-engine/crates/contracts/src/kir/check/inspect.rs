@@ -70,7 +70,7 @@ impl Walk<'_, '_> {
                 } else {
                     self.inspected_player(player)?;
                 }
-                self.shows_cards(count, until.is_some())?;
+                self.shows_cards(count)?;
                 // CR 701.20a: only a reveal runs "until" a match.
                 if until.is_some() && visibility != InspectVisibility::Public {
                     return unaudited("private inspection until");
@@ -112,8 +112,9 @@ impl Walk<'_, '_> {
             }
         };
         self.bind(var, RefKind::Inspected)?;
-        let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
-            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
+        let one = matches!(source, InspectSource::LibraryTop { player, count, .. }
+            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)));
+        let single = one && until.is_none()
             || matches!(source, InspectSource::Objects {
                 set: SetExpr::Past { of: Past::Shown { var }, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
             } if self.single_vars.contains(var));
@@ -122,8 +123,12 @@ impl Walk<'_, '_> {
         // their filter reads no hidden or private state.
         if let Some(until) = until {
             let found = (self.pred(&until.filter))
-                .and_then(|()| self.reads_cards(&until.filter))
+                .and_then(|()| match self.scan {
+                    true => Ok(()),
+                    false => self.reads_cards(&until.filter),
+                })
                 .and_then(|()| self.bind(until.found, RefKind::Inspected));
+            self.pick(until.found, one, true);
             if let Err(error) = found {
                 self.bound.pop();
                 return Err(error);
@@ -200,13 +205,13 @@ impl Walk<'_, '_> {
 
     /// CR 107.3a, 608.2h: how many cards an inspection shows: a fixed
     /// positive number, the announced X, or a number the game state supplies
-    /// as it begins. A reveal "until" stops at a fixed number of matches.
-    fn shows_cards(&mut self, count: &Amount, until: bool) -> Result<(), KirError> {
+    /// as it begins. A reveal "until" stops at that many matches.
+    fn shows_cards(&mut self, count: &Amount) -> Result<(), KirError> {
         self.amount(count)?;
         if fixed_count(count).is_some() {
             return Ok(());
         }
-        if until || count.as_fixed().is_some() {
+        if count.as_fixed().is_some() {
             return unaudited("inspected library count");
         }
         if self.scan || count.is_announced_x() {
@@ -250,7 +255,7 @@ impl Walk<'_, '_> {
             }
         {
             self.inspected_player(player)?;
-            return self.shows_cards(count, false);
+            return self.shows_cards(count);
         }
         let actor = self.scan
             || viewer.is_you()

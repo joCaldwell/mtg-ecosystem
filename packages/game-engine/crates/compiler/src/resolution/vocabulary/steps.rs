@@ -333,6 +333,8 @@ pub enum InstructionStep {
     BecomeBlocked,
     #[serde(rename = "choose-option")]
     ChooseOption,
+    #[serde(rename = "choose-direction")]
+    ChooseDirection,
 }
 impl InstructionStep {
     /// The archived spelling.
@@ -500,6 +502,7 @@ impl InstructionStep {
             InstructionStep::Become => "become",
             InstructionStep::BecomeBlocked => "become-blocked",
             InstructionStep::ChooseOption => "choose-option",
+            InstructionStep::ChooseDirection => "choose-direction",
         }
     }
 }

@@ -333,6 +333,11 @@ fn result_members(
     let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(Resolved::Present(vec![]));
     };
+    // CR 108.3: whose card it is can be told wherever it went.
+    let owner = match filter.0.as_slice() {
+        [kir::Atom::OwnedBy { player }] if !measured => Some(txn.control_players(task, player)?),
+        _ => None,
+    };
     let mut matching = vec![];
     // CR 731.3a: a merged permanent counts once as the permanent it was, and
     // otherwise as each card it became.
@@ -364,6 +369,10 @@ fn result_members(
         let known = |facts: &ObjectBefore| measured.then(|| facts.clone());
         if filter.0.is_empty() && !measured {
             matching.push((prior, None));
+        } else if let Some(owner) = &owner {
+            if (txn.card_owner(prior.card)).is_some_and(|player| owner.contains(&player)) {
+                matching.push((prior, None));
+            }
         } else if let Some(facts) = permanent {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as

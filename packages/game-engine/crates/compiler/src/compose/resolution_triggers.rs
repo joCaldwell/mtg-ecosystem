@@ -326,6 +326,7 @@ fn created_body(
                 &vars,
             )
         })?;
+        crate::compose::inspection::fold(&mut program.instructions, onto.instructions.len())?;
         if let Some(paid) = paid {
             decide(&mut program, onto.instructions.len(), paid, &vars)?;
         }

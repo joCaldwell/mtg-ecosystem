@@ -63,6 +63,8 @@ pub const CARD_NAMES_ROUTE: &str = "/v1/matches/{match_id}/card-names";
 pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
 /// The operator's alone, so it is not in `ROUTES`: no seat client calls it.
 pub const BOARD_ROUTE: &str = "/v1/matches/{match_id}/board";
+/// Hands a person's seat to another player (seat_desk.rs). The operator's alone too.
+pub const SEAT_ROUTE: &str = "/v1/matches/{match_id}/seat";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
 pub const ROUTES: [RouteSpec; 10] = [
     RouteSpec {

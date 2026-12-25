@@ -16,6 +16,9 @@ const GENESIS_ULTIMATUM: &str = record!("06f42f49-32f0-413b-8437-b8efa4d647c2");
 const AETHERWORKS_MARVEL: &str = record!("470ec98e-120c-446d-ade6-7d80aa836b55");
 const AETHERTIDE_WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
 const EXPRESSIVE_ITERATION: &str = record!("c7aecca5-2f67-4245-ab2d-e723d8b23a67");
+const KAALIA: &str = record!("6307ec34-bef6-4ac6-a363-f9bef0d03b3b");
+const WOODLAND_CHANGELING: &str = record!("338f0ab6-f744-4e5a-a358-05e71b93758d");
+const SUDDEN_RECLAMATION: &str = record!("c34dec60-031a-4cd3-b2e5-db7a02a34d96");
 
 #[test]
 fn prefix_choice_table_scenarios() {
@@ -54,6 +57,24 @@ fn prefix_choice_table_scenarios() {
             "0H Expressive Iteration; 0B Island; 0B Mountain; 0L Storm Crow; 0L Grizzly Bears",
             "play 0 pay=1,2 prio; choice; pickc 3; choice; chk offer_objs=4; pickc 4; settle",
             "zone 3=H0; lib_order 0=4; exile=0",
+        ),
+        (
+            // CR 608.2d: a changeling fills whichever slot is left, and the
+            // others see neither what was picked nor that nothing more fits.
+            "two filters in one pick each take a card of their own",
+            &[KAALIA, WOODLAND_CHANGELING],
+            "any; empty; 0H Kaalia, Zenith Seeker; 0B Plains; 0B Mountain; 0B Swamp; 0L Woodland Changeling*2; 0L Forest*4; 1L Forest",
+            "cast 0; pay 1,2,3; pass 8; req; chk reason=0:ChooseInspected; chk offer_objs=4,5; chk offer_slot 0=0..1; chk private 0=6; recover; \
+             pickc 4; req; chk offer_objs=5; chk choosing 1=0,0,0; recover; pickc 5; req; chk offer_count=0; chk private 0=6; pick -; settle",
+            "zone 4=H0; zone 5=H0; hand 0=2; lib 0=4",
+        ),
+        (
+            // CR 609.3: a required pick goes on while a card still fits.
+            "a required pick of two filters takes both when it can",
+            &[SUDDEN_RECLAMATION],
+            "any; empty; 0H Sudden Reclamation; 0B Forest*4; 0L Forest*2; 0L Storm Crow*2; 1L Forest",
+            "cast 0; pay 1..=4; to_choice; chk offer_slot 0=1..1; pickc 7; req; chk offer_objs=5,6; chk offer_slot 0=1..1; recover; pickc 5; settle",
+            "zone 7=H0; zone 5=H0; zone 6=G0; zone 8=G0",
         ),
         (
             "muzzio counts your artifacts as the ability resolves, once",

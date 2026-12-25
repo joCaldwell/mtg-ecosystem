@@ -3,21 +3,6 @@
 use super::*;
 use crate::rules::{acted_operand, object_choice};
 
-/// Whether the instruction at `path` is a public choice of objects. The words
-/// after it that name them prove it is read (`rules::verbs::choices`).
-pub(super) fn read_choice(tree: &Tree<'_>, path: &str) -> bool {
-    let effect = |step: &str| {
-        tree.nodes(step).find_map(|node| match node {
-            ast::AbilityNode::Effect(effect) => Some(effect),
-            _ => None,
-        })
-    };
-    // A choice that is the whole body of "for each player" is that loop's.
-    (path.strip_suffix("/effects/0/steps/0").into_iter())
-        .chain([path])
-        .any(|step| effect(step).is_some_and(|effect| object_choice(effect).is_some()))
-}
-
 /// The choice of objects that the mention at `path`, the object an
 /// instruction acts on, reads, and which of its objects it names. The choice
 /// is the instruction before, past others that read it and leave the chosen

@@ -15,16 +15,16 @@ mod counts;
 mod players;
 mod zones;
 
-pub(crate) use counts::{acting, count_this_way, damage_role, dealt_to};
+pub(crate) use counts::{acting, count_this_way, damage_role, dealt_to, revealed_count};
 pub(super) use counts::{
     counted, counters_removed, damage, greatest_discarded, last_controlled_count, linked_count,
-    measured, member_quantity_sequence, paid_group,
+    measured, paid_group, reads_part,
 };
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};
 pub(super) use zones::{
-    counted_group, excluded_result, exiled_by_each, linked_capture, public_cards, recipient_result,
-    set_this_way, uncast_exiled,
+    counted_group, excluded_result, exiled_by_each, exiled_cards, linked_capture, pool_cards,
+    public_cards, recipient_result, set_this_way,
 };
 
 /// An unqualified mention of a card, with no characteristic or relation.
@@ -419,7 +419,7 @@ pub(crate) fn producer<'a>(
 }
 
 /// The one action of the linked instruction at `index`.
-fn produced<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
+fn action_of<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
     kir::step_of(node).expect("a checked producer").verb
 }

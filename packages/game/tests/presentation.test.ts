@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { effectLine, staticLabel } from '../../game-ui/src/play-effect-model.ts';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
 import { usedMarks } from '../../game-ui/src/play-badges.ts';
 import type { LimitStop, SeatResume, Decision } from '@multiverse/game-server-sdk';
@@ -535,4 +536,24 @@ test('the bar at a limit names its cause only when told it, the room Go on makes
   ]);
   assert.partialDeepStrictEqual(goingOnWords('things_at_once', { ...go_on, next: 4096 }),
     { prompt: 'Making room for 4,096 things at once.', note: 'This may take several seconds. You can look round the table.' }, 'the time goes by the room, not by the limit’s own number');
+});
+
+test('static condition answers reach each row, null and absent show nothing, and different answers stay apart', () => {
+  const changed = structuredClone(resume);
+  if (changed.state.status !== 'available') assert.fail();
+  const card = changed.state.observation.view.objects.find(o => o.zone.zone === 'hand')!;
+  const lines = [
+    { index: 0, text: 'Coven — As long as you control three or more creatures with different powers, you may cast creature spells from the top of your library.', holds: false },
+    { index: 1, text: 'As long as you have 30 or more life, this creature gets +5/+5 and has flying.', holds: true },
+    { index: 2, text: 'You may play lands from the top of your library.', holds: null },
+    { index: 3, text: 'You may look at the top card of your library any time.' },
+  ];
+  Object.assign(card, { zone: { zone: 'battlefield' }, statics: lines });
+  const rows = livePlayModel(changed, metadata)!.effects!.filter(e => e.endsLabel === 'Static abilities');
+  assert.deepEqual(rows.map(e => e.holds), [false, true, undefined, undefined]);
+  assert.deepEqual([staticLabel(lines[0]!.text), staticLabel(lines[1]!.text), staticLabel('Gets +2/+2 as long as you control an artifact.'), staticLabel('Creatures you control have vigilance.')],
+    ['Coven', 'As long as you have 30 or more life', 'As long as you control an artifact', 'Creatures you control have vigilance.']);
+  const fx = (id: string, holds?: boolean | null) => ({ id, text: 'Same', ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed', source: { name: 'Card' }, cards: [id], ...(holds !== undefined ? { holds } : {}) });
+  const all = [fx('t1', true), fx('f1', false), fx('t2', true), fx('n1', null), fx('u1')];
+  assert.deepEqual([effectLine(all, 't1')!.cards, effectLine(all, 'f1')!.cards, effectLine(all, 'n1')!.cards], [['t1', 't2'], ['f1'], ['n1', 'u1']]);
 });

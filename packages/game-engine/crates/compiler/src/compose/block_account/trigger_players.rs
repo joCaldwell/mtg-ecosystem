@@ -88,10 +88,10 @@ pub(super) fn trigger_player_mentions(
         }
         // CR 508.3b.
         Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::DefendingPlayer)),
-        // CR 508.1b, 508.5: the player is the direct destination of the
-        // attack. A planeswalker's controller is not that destination.
+        // CR 508.1b, 508.5: the player attacked, or whose planeswalker is
+        // ("one of your opponents or a planeswalker they control").
         Trigger::Attacks(attack)
-            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who)])
+            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who), ..])
                 if named(who) && events::attack_player(who).is_some()) =>
         {
             Some(("whom/0", Role::DefendingPlayer))
@@ -138,9 +138,15 @@ pub(super) fn trigger_player_mentions(
                     filter.controlled_by.as_deref(),
                     Some(PlayerRef::EnchantedPlayer(_))
                 )
-        })
-        && !trigger.grouped())
-    .then_some(("what", Role::ControllerOfEventObject));
+        }))
+    .then_some(())
+    .and_then(|()| match trigger {
+        // CR 508.1a: one player declared all of them.
+        Trigger::Attacks(_) | Trigger::AttacksAndIsntBlocked(_) if trigger.grouped() => {
+            Some(("what", Role::AttackingPlayer))
+        }
+        _ => (!trigger.grouped()).then_some(("what", Role::ControllerOfEventObject)),
+    });
     participant
         .into_iter()
         .chain(attacked)

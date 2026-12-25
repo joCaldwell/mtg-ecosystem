@@ -30,7 +30,8 @@ export interface StoredReplayRead {
   readonly engine_build_id: string;
   readonly server_build_id: string;
   readonly next: string;
-  readonly outcome: RulesResult;
+  /** Null when the recording ends before the game did, or it ended without a result. */
+  readonly outcome: RulesResult | null;
 }
 
 export const POOLED_KEYS = ["objects", "stack", "players", "commanders"] as const;
@@ -48,7 +49,7 @@ export interface StoredReplayStep {
   readonly events?: readonly VisibleTableEvent[];
 }
 
-/** Private viewer-only archived recording of a completed game. Never grants a seat
+/** Private viewer-only archived recording of one's own part of a game. Never grants a seat
  * or carries credentials, raw answers, or another seat's observations. */
 export interface StoredReplay {
   readonly schema_version: typeof REPLAY_SCHEMA_VERSION;

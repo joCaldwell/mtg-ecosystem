@@ -205,8 +205,8 @@ fn execute_kernel(
     {
         return txn.move_resolving_spell(frame, source_block, to);
     }
-    // CR 608.2c: only a new continuous effect or rule begins here, and only
-    // when it reads nothing an earlier step did.
+    // CR 608.2c, 603.7c: only a new continuous effect or rule begins here,
+    // and only when it reads nothing an earlier step did or the trigger took.
     let installs = matches!(
         node,
         Node::Do(
@@ -216,7 +216,8 @@ fn execute_kernel(
                 | Verb::InstallRule { .. }
         )
     );
-    if !installs || frame.cursor > 0 && mtg_contracts::kir::reads_past(&node) {
+    let earlier = frame.cursor > 0 || txn.entry(frame.stack_id)?.kind.is_followup();
+    if !installs || earlier && mtg_contracts::kir::reads_past(&node) {
         return txn.begin_kernel_control(frame);
     }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {

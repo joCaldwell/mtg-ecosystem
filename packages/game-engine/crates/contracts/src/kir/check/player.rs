@@ -166,7 +166,13 @@ impl VerbDesc for Player {
                     if amount.is_some() {
                         return kind("discard of named cards takes no count");
                     }
-                    if what.shown_cards().is_none() {
+                    let chosen = matches!(
+                        what,
+                        SetExpr::Pool {
+                            pool: Ref::BoundVar { .. }
+                        }
+                    );
+                    if !chosen && what.shown_cards().is_none() {
                         return unaudited("discarded set");
                     }
                 }

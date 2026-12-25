@@ -170,12 +170,18 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
         "kw_changes" | "qualities" | "level" | "bears" | "statics" | "limited" | "kept" => {
-            let view = g.observe_seat(0).view;
+            let (arg, seat) = arg.split_once('@').unwrap_or((arg, "0"));
+            let view = g.observe_seat(parse_u8(seat)).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "statics" {
-                let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
-                assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+                let mut want = values(rhs);
+                let shown = row.statics.iter().all(|s| {
+                    let answer = s.holds.map_or("?", |holds| if holds { "+" } else { "-" });
+                    let index = s.index.to_string();
+                    (want.next()).is_some_and(|w| w == index || w == index.clone() + answer)
+                });
+                assert!(shown && want.next().is_none(), "{raw}: {:?}", row.statics);
             } else if key == "kept" {
                 let shown = row.choices.iter().map(|choice| {
                     let shown = json!(choice.value);

@@ -707,6 +707,7 @@ fn validate_trigger_branch(
             player,
             attackers,
             per_defender,
+            ..
         } => combat::validate_attack_declared(
             txn,
             source,
@@ -755,6 +756,7 @@ fn validate_trigger_branch(
             source,
             players,
             pattern,
+            witness,
             attacker,
             *defender,
             *controller_at_match,

@@ -82,6 +82,24 @@ export function groupCards(cards: readonly PlayCard[], split?: PlayStackSplit): 
     .map((group, i) => i ? { ...cardGroup(group), beside: true } : cardGroup(group)));
 }
 
+/** Each stack's cards in a row's `groups`, the parts of it set apart included: what moves as one within the row. */
+export function rowStacks(groups: readonly PlayCardGroup[]): string[][] {
+  return groups.reduce<string[][]>((stacks, { ids, beside }) => {
+    if (beside) stacks.at(-1)!.push(...ids); else stacks.push([...ids]);
+    return stacks;
+  }, []);
+}
+
+/** What a drop of `ids` before the stack `before` (last when null) moves: a card of this row takes its
+ * whole stack along. Null when that leaves the row as it is. */
+export function stackMove(stacks: readonly (readonly string[])[], ids: readonly string[], before: string | null): readonly string[] | null {
+  const held = stacks.filter((stack) => stack.some((id) => ids.includes(id))), rest = stacks.filter((stack) => !held.includes(stack));
+  const at = before === null ? rest.length : rest.findIndex((stack) => stack[0] === before);
+  const next = [...rest.slice(0, at), ...held, ...rest.slice(at)];
+  return held.length && ids.every((id) => held.some((stack) => stack.includes(id))) && next.every((stack, i) => stack === stacks[i])
+    ? null : [...new Set([...held.flat(), ...ids])];
+}
+
 /** A stack holding both tapped and untapped cards as its two parts, the
  * untapped first; each part taps, counts and drags as a stack of its own.
  * Null when every card in it is alike. */
@@ -173,5 +191,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}), ...(player.low !== undefined ? { low: player.low } : {}),
     ...(player.skips ? { skips: player.skips } : {}), ...(player.out ? { out: player.out } : {}), ...(player.forecast !== undefined ? { forecast: player.forecast } : {}),
+    ...(player.bubble ? { bubble: player.bubble } : {}),
   };
 }

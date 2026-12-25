@@ -1,9 +1,9 @@
-import { usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
+import { seatLines, usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
-import { adviceAt, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
+import { adviceAt, announce, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type AnswerRule, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
@@ -593,6 +593,19 @@ test('a source used several times keeps its later uses after core asks which cre
     [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
 });
 
+test('the log says once each time a person’s seat changes hands, also on a page opened after it', () => {
+  const said = new Set<string>();
+  const tell = (person: object, more: object = {}, known = new Map<number, number>()) => seatLines((key) => said.has(key), { at: 0, people: [{ seat: 1, online: false, ...person }], ...more }, 0, known)
+    .map((line) => { said.add(line.key); return [line.player, line.parts.join('')]; });
+  assert.deepEqual([tell({}), tell({ played_by: 'passive', changes: 1 }), tell({ played_by: 'passive', changes: 1 }), tell({ changes: 2 }), tell({ changes: 2 })],
+    [[], [[1, 'Is away: the table passes for them']], [], [[1, 'Is back']], []]);
+  assert.deepEqual([tell({ played_by: 'bot', changes: 3, gone: true }), tell({ changes: 8 })], [[[1, 'Left the game: a bot plays on']], []]);
+  // Passed for and back between two reads of this page.
+  assert.deepEqual(tell({ changes: 10 }, {}, new Map([[1, 8]])), [[1, 'Was away for a moment and is back']]);
+  const back = { back: { from: 'passive', id: 'a' } };
+  assert.deepEqual([tell({}, back), tell({}, back)], [[[0, 'Came back: the table had passed for you']], []]);
+});
+
 test('between people the table waits for people only, each on a clock that a late fact never sets back', () => {
   const company = { at: 100_000, people: [{ seat: 1, online: true, waited_ms: 42_000 }, { seat: 2, online: false }] };
   const base = { viewer: 0, priority: null, setup: null, choosing: null, turn: { step: 'upkeep' }, combat: [], objects: [], effects: [] };
@@ -601,6 +614,8 @@ test('between people the table waits for people only, each on a clock that a lat
   assert.deepEqual([seats({ priority: 1 }), seats({ priority: 3 }), seats({ priority: 0 }), seats({ choosing: { chooser: 2, member: 2 } })], [[1], [], [], [2]]);
   // Opening hands are asked one person at a time.
   assert.deepEqual([seats(setup(0)), seats(setup(1)), seats(setup(3))], [[], [1], []]);
+  // Nor for someone the table passes for or a bot plays for.
+  assert.deepEqual(waitedFor({ ...base, priority: 1 } as unknown as Observation['view'], { at: 0, people: [{ ...company.people[0]!, played_by: 'passive' }] }), []);
   const maya = company.people[0]!;
   // Opened in the middle of a wait, the page takes the site's word; it saw a later decision open itself.
   const opened = waitClock(undefined, 'a', maya, 100_000, 100_100, true);
@@ -614,4 +629,14 @@ test('between people the table waits for people only, each on a clock that a lat
   const used = (more: object) => usedOpeningHand({ ...base, ...more } as unknown as Observation['view']);
   assert.deepEqual([used({}), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 1 }] }), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 0 }] }),
     used({ effects: [{ kind: 'delayed_trigger', origin: { controller: 0 } }] })], [false, false, true, true]);
+});
+
+test('a filter land announces its only payable hybrid half without asking, and a copied spell retarget omits the copying ability text', () => {
+  const gate = productions({ handle: 'gate', options: [{ outputs: [['U', 'U']], hybrid: [{ colors: ['W', 'U'] }], reversible: true }] } as never, 'Mystic Gate')[0]!;
+  const onlyBlue = announce(gate, c => c === 'U');
+  assert.deepEqual([onlyBlue.ask, onlyBlue.p.plan.hybrid], [null, ['U']]);
+  assert.deepEqual(announce(gate, c => c === 'W' || c === 'U').ask?.colors, ['W', 'U']);
+  const retarget = { reason: { reason: 'resolve_entity_choice' }, candidates: [] } as unknown as Decision;
+  assert.equal(choiceNote(retarget, { prompt: "Choose a new target · was Oona", detail: null, slots: [{ name: 'target', original: { name: 'Oona' }, empty: true }],
+    instruction: { source_block: 1, text: 'Conspire (As you cast this spell, you may tap two untapped creatures you control that share a color with it. When you do, copy it and you may choose a new target for the copy.)' } } as never), null);
 });

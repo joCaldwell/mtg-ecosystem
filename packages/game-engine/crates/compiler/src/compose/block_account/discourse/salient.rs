@@ -174,6 +174,14 @@ impl Walker<'_> {
         if self.acts_in_play(anaphor) && candidates.iter().any(|c| !gone(c)) {
             candidates.retain(|c| !gone(c));
         }
+        // CR 614.15: the half that is performed comes before what the other
+        // would have found ("instead search for three ..., put them ...").
+        if let Some((half, _)) = anaphor.path.rsplit_once("/instead/")
+            && let half = format!("{half}/instead")
+            && candidates.iter().any(|c| within(&half, &c.at))
+        {
+            candidates.retain(|c| !self.other_half(&c.at, anaphor.path));
+        }
         // CR 701.3a: what is attached is not what it is attached to.
         if let Some(step) = anaphor.path.strip_suffix("/to")
             && matches!(self.paths.effect(step), Some(ast::Effect::Attach(_)))
@@ -297,6 +305,25 @@ impl Walker<'_> {
                     near: true,
                 }];
             }
+        }
+        // "Put a number of counters equal to its power on target creature": a
+        // pronoun names something printed before it.
+        let start = |at: &str| self.starts.get(at).copied().flatten();
+        let later = |c: &Referent| {
+            mode_step(&c.at) == mode_step(anaphor.path)
+                && (start(anaphor.path).zip(start(&c.at))).is_some_and(|(word, at)| word < at)
+        };
+        if anaphor.it && candidates.iter().any(|c| !later(c)) {
+            candidates.retain(|c| !later(c));
+        }
+        // "This creature deals 2 damage to itself": its own clause's subject.
+        let printed = start(path).and_then(|at| self.text.get(at..));
+        if let Some(step) = path.strip_suffix("/to/ref")
+            && printed.is_some_and(|words| words.starts_with("itself"))
+            && let source = format!("{step}/source")
+            && candidates.iter().any(|c| c.at == source)
+        {
+            candidates.retain(|c| c.at == source);
         }
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
@@ -635,17 +662,19 @@ impl Walker<'_> {
     }
 
     /// Whether `path`'s sentence is performed only if the sentence before
-    /// it, which holds the move at `at`, did not put its card anywhere ("If
-    /// you don't put the card onto the battlefield, ...").
+    /// it, which holds the move at `at`, was not performed ("If you don't, ...",
+    /// "If you don't put the card onto the battlefield, ...").
     pub(super) fn undone(&self, at: &str, path: &str) -> bool {
         let own = sentence_of(path);
+        let condition = (self.paths.sentence(&own)).and_then(|own| own.condition.as_deref());
         antecedents::prior_sentence(&own).is_some_and(|prior| within(&prior, at))
-            && matches!(
-                self.paths.sentence(&own).and_then(|sentence| sentence.condition.as_deref()),
-                Some(ast::Condition::Not(not)) if matches!(&*not.of,
+            && match condition {
+                Some(ast::Condition::YouDont(_)) => true,
+                Some(ast::Condition::Not(not)) => matches!(&*not.of,
                     ast::Condition::PutActionHistory(put)
-                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual)
-            )
+                        if put.scope == ast::AmountVariantLifeChangeScope::Contextual),
+                _ => false,
+            }
     }
 
     /// Whether the move at `moved` may have moved what `entry` names.

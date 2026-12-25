@@ -715,14 +715,19 @@ impl RootHandleMap {
             let Candidate::Action { action } = candidate else {
                 return Err(invariant("non-action in priority window"));
             };
-            let object = |handle| map.object(handle).map_err(invariant);
+            let object = |handle: &ObjectHandle| map.object(handle).map_err(invariant);
+            let named = |under: &Option<mtg_view::Under<ObjectHandle>>| {
+                let mapped = under.as_ref().map(|under| under.try_map(object));
+                mapped.transpose()
+            };
             let action = match action {
                 Action::Pass => Action::Pass,
                 Action::Cast { card } => Action::Cast {
                     card: object(card)?,
                 },
-                Action::PlayLand { object: id } => Action::PlayLand {
+                Action::PlayLand { object: id, under } => Action::PlayLand {
                     object: object(id)?,
+                    under: named(under)?,
                 },
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: object(card)?,
@@ -730,13 +735,14 @@ impl RootHandleMap {
                 Action::CastFused { card } => Action::CastFused {
                     card: object(card)?,
                 },
-                Action::CastGranted { card, face, source } => Action::CastGranted {
+                Action::CastGranted { card, face, under } => Action::CastGranted {
                     card: object(card)?,
                     face: *face,
-                    source: source.as_ref().map(object).transpose()?,
+                    under: named(under)?,
                 },
-                Action::CastFaceDown { card } => Action::CastFaceDown {
+                Action::CastFaceDown { card, under } => Action::CastFaceDown {
                     card: object(card)?,
+                    under: named(under)?,
                 },
                 Action::TurnFaceUp { object: id, route } => Action::TurnFaceUp {
                     object: object(id)?,
@@ -749,8 +755,9 @@ impl RootHandleMap {
                     permanent: object(permanent)?,
                     half: *half,
                 },
-                Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
+                Action::PlayLandBackFace { object: id, under } => Action::PlayLandBackFace {
                     object: object(id)?,
+                    under: named(under)?,
                 },
                 Action::ActivateMana { object: id } => Action::ActivateMana {
                     object: object(id)?,

@@ -13,7 +13,7 @@ import { DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, IconButton, Dot, ErrorLine, Loading, Page, PageHeader, Icon, Select, type SelectOption } from "../../ui/index.ts";
 import { OpenGame, OpenMatch, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
-import { RenameGame } from "./Recap.tsx";
+import { Recap, RenameGame } from "./Recap.tsx";
 import { ImportDialog } from "../import/index.tsx";
 import { Sideboarding } from "./Sideboarding.tsx";
 import { FriendsLobby } from "./FriendsLobby.tsx";
@@ -34,11 +34,11 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
   ];
 }
 
-export function PlayPage({ lobby, ...selection }: PlaySelection & { lobby?: string }) {
-  return lobby ? <FriendsLobby key={lobby} id={lobby} /> : <Setup {...selection} />;
+export function PlayPage({ lobby, recap, noReplay, ...selection }: PlaySelection & { lobby?: string; recap?: string; noReplay?: boolean }) {
+  return lobby ? <FriendsLobby key={lobby} id={lobby} /> : <Setup {...selection} recap={recap} noReplay={noReplay} />;
 }
 
-function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFormat, server }: PlaySelection) {
+function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFormat, server, recap, noReplay }: PlaySelection & { recap?: string; noReplay?: boolean }) {
   const { player, setPlayer, fallback, setFallback, format, setFormat } = usePlaySetup();
   const { decks: all } = useFolders();
   const decks = useMemo(() => ({ ...all, data: all.data?.filter(d => d.format === format.id) }), [all, format]);
@@ -185,7 +185,8 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
             setLaunching(on && host ? host.value : null);
           }}
           onDeck={deck => selectDeck("revision" in deck ? { deckId: deck.id } : { precon: deck.id })} onImport={() => setImporting(true)} />}
-      <SavedGames query={games} history={history} records={records} />
+      <SavedGames query={games} history={history} records={records} onRecap={id => navigate({ page: "play", deckId: requested, precon: requestedPrecon, format: requestedFormat, server, recap: id })} />
+      {recap && <Recap key={recap} gameId={recap} noReplay={noReplay} onClose={() => navigate({ page: "play", deckId: requested, precon: requestedPrecon, format: requestedFormat, server }, { replace: true })} onRename={history.reload} />}
       {open && renaming && <RenameGame item={open} onSave={games.reload} onClose={() => setRenaming(false)} />}
       {importing && <ImportDialog format={format.id} onClose={() => setImporting(false)} onCreated={id => { decks.reload(); selectDeck({ deckId: id }); }} />}
     </div>

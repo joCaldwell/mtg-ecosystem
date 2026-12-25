@@ -36,7 +36,7 @@ export type DeckCheck =
   /** Playable once its owner agrees to exactly these; `key` stands for the whole set. */
   | { state: "lands"; replacements: Replacement[]; key: string }
   /** Not playable, whatever they agree to. `cards`: the ones at fault, where cards are. */
-  | { state: "blocked"; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards" | "refused"; cards: { oracle_id: string; name: string }[] };
+  | { state: "blocked"; reason: "commanders" | "copies" | "companion" | "size" | "sideboard" | "legality" | "cards" | "refused"; cards: { oracle_id: string; name: string }[] };
 /** A person's deck, read for that person and never by the host's right.
  * `shown` and `works` are for everyone in the lobby; `name` and `check` for its owner alone. */
 export interface LobbyDeck { shown: PublicDeck; works?: boolean; name: string; check: DeckCheck }
@@ -57,6 +57,8 @@ export interface LobbySeat {
   /** False: "can't be played yet", and no more than that to anyone but its owner.
    * Absent without a deck, and while the check is `checking` or `changed`. `lands` is true. */
   works?: boolean;
+  /** Number of copies replaced for this game. Names stay with the owner. */
+  replacements?: number;
   /** They agreed to exactly this revision, and to the basic lands their deck needs now. */
   ready: boolean;
 }
@@ -85,6 +87,7 @@ export interface LobbyView {
   seats: LobbySeat[];
   /** Beyond what the seats show: the server, and why the last start failed. */
   problems: LobbyProblem[];
+  /** Only while the viewer still has a seat in the running game. */
   game_id?: string;
 }
 /** What a link shows before sign-in: nobody but the host is named. */
@@ -160,20 +163,37 @@ export const LOBBY_ROUTES = {
   remove: route("POST", "/api/lobbies/:id/remove", ["host"]),
   close: route("POST", "/api/lobbies/:id/close", ["host"]),
 } as const satisfies Record<string, TogetherRoute>;
+/** People in a running shared game:
+ * - `pass`: anybody still playing asks the table to pass for someone away for two minutes
+ *   (`PassRequest`, `PassAnswer` in game/shared/together.ts). It holds until that person is back.
+ * - `say`: one of five fixed phrases, or a nudge for a visible wait of 30 seconds or more; memory only.
+ * - `seat`: sitting down. It also gives the caller their seat back from the table or, after
+ *   30 minutes without an answer, from the bot. The page calls it again by itself.
+ * - `leave`: for good, running or paused; a bot plays on. It answers with the last view they get:
+ *   a guest's next request gets 404. The host keeps `read`, `list`, `resume`, `end` and `remove`,
+ *   as the game stays on their server and counts as their open game, but `seat`, `native`, `pass` and `say`
+ *   answer 404. Whoever is already out gets 409.
+ * A block, a ban or a deleted account sets `game_people.revoked_at` as before and now means what
+ * `leave` means. The game ends only when no person plays a seat any more, or its host's account
+ * or server is gone.
+ * `recap`, `replay`, `rounds`, `title` and a guest's `remove` are about the caller's own record of the game,
+ * which they keep after leaving and when the game is gone; nobody ever reaches another person's. */
 export const GAME_ROUTES = {
   start: route("POST", "/api/games/shared", ["host"]),
   read: route("GET", "/api/games/:id", ["host", "guest"]),
   list: route("GET", "/api/games", ["host", "guest"]),
   seat: route("POST", "/api/games/:id/seat", ["host", "guest"]),
   native: route("GET|POST", "/api/games/:id/native/*", ["host", "guest"]),
-  leave: route("POST", "/api/games/:id/leave", ["guest"]),
+  pass: route("POST", "/api/games/:id/pass", ["host", "guest"]),
+  say: route("POST", "/api/games/:id/say", ["host", "guest"]),
+  leave: route("POST", "/api/games/:id/leave", ["host", "guest"]),
   recap: route("GET", "/api/games/:id/recap", ["host", "guest"]),
   resume: route("POST", "/api/games/:id/resume", ["host"]),
   end: route("POST", "/api/games/:id/end", ["host"]),
-  title: route("POST", "/api/games/:id/title", ["host"]),
-  remove: route("DELETE", "/api/games/:id", ["host"]),
-  replay: solo("GET|POST", "/api/games/:id/replay"),
-  rounds: solo("POST", "/api/games/:id/rounds"),
+  title: route("POST", "/api/games/:id/title", ["host", "guest"]),
+  remove: route("DELETE", "/api/games/:id", ["host", "guest"]),
+  replay: route("GET|POST", "/api/games/:id/replay", ["host", "guest"]),
+  rounds: route("POST", "/api/games/:id/rounds", ["host", "guest"]),
   /** Playing a finished game's lineup again: `again` in the body. */
   again: solo("POST", "/api/games"),
   board: solo("GET", "/api/games/:id/board"),

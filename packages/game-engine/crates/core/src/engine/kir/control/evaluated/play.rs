@@ -212,11 +212,12 @@ fn play_permit(txn: &RulesTxn, task: &Task) -> Result<Resolved<Permit>, String> 
 /// CR 402.3, 701.20e: whether a card of a pool only the chooser sees, their
 /// own hand or cards only they looked at, is still there. An empty hand is public.
 fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
-    let private = match &open_permit(txn, task)?.cards {
+    let permit = open_permit(txn, task)?;
+    let private = permit.cards.parts().iter().any(|cards| match cards {
         SetExpr::Matching {
             zone: ZoneExpr::Hand { of },
             ..
-        } => open_permit(txn, task)?.who == PermitHolder::Is(of.clone()),
+        } => permit.who == PermitHolder::Is(of.clone()),
         SetExpr::Past {
             of: Past::Shown { var },
             ..
@@ -228,7 +229,7 @@ fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Res
             })
         ),
         _ => false,
-    };
+    });
     Ok(private
         && play
             .remaining
@@ -284,7 +285,7 @@ fn play_offers(
             if action == PlayAction::Play
                 && txn.resolution_land_face(play.chooser, (object, face), &frame)?
             {
-                offers.extend(Action::play_land(object, face));
+                offers.extend(Action::play_land(object, face, None));
             } else if txn.offered_cast(task, (object, face))?.is_some() {
                 offers.push(Action::cast(object, face));
             }
@@ -340,8 +341,8 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             Action::Cast { card } => ((card, CardFace::Front), false),
             Action::CastBackFace { card } => ((card, CardFace::Back), false),
             Action::CastFused { card } => ((card, CardFace::Fused), false),
-            Action::PlayLand { object } => ((object, CardFace::Front), true),
-            Action::PlayLandBackFace { object } => ((object, CardFace::Back), true),
+            Action::PlayLand { object, .. } => ((object, CardFace::Front), true),
+            Action::PlayLandBackFace { object, .. } => ((object, CardFace::Back), true),
             _ => return Err("ineligible resolution play".into()),
         },
         _ => return Err("ineligible resolution play".into()),

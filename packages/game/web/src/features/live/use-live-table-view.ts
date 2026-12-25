@@ -13,6 +13,9 @@ import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withGivenUp, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
+import type { Company } from './company.ts';
+import type { SeatBubble } from './use-table-signals.ts';
+import { useSeatNotes } from './WaitingBar.tsx';
 
 export interface LiveTableViewInput {
   readonly visibleSeats: readonly string[] | undefined;
@@ -43,6 +46,8 @@ export interface LiveTableViewInput {
   readonly exerted: readonly string[];
   readonly move: Move | null;
   readonly payment: LivePayment;
+  readonly company?: Company | undefined;
+  readonly bubbles?: ReadonlyMap<string, SeatBubble> | undefined;
   readonly acting: number | null;
   readonly passing: boolean;
   readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string>; readonly skipRollThrough: number; readonly onRollLand: (id: number) => void };
@@ -62,7 +67,7 @@ export interface LiveTableViewInput {
 export function useLiveTableView({
   visibleSeats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
   request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, exerted, move, payment,
-  acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+  company, bubbles, acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
@@ -114,10 +119,12 @@ export function useLiveTableView({
     return withTapped(withMove(withGivenUp(paying, payment.givenUp), move), new Set([...payment.used, ...costTaps, ...payment.tapHeld, ...payment.givenUp.keys()]), payment.payment?.tapped ?? null);
   }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify([payment.poolLeft, payment.lines]), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
+  const notes = useSeatNotes(company, ended);
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
-    const waits = !shown.opponents ? shown
-      : { ...shown, opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting) })) };
+    const waits = !shown.opponents ? (bubbles?.size ? { ...shown, player: { ...shown.player, bubble: bubbles.get(own) } } : shown)
+      : { ...shown, player: bubbles?.size ? { ...shown.player, bubble: bubbles.get(own) } : shown.player,
+        opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting), ...notes.get(seat.id), ...(bubbles?.has(seat.id) ? { bubble: bubbles.get(seat.id) } : {}) })) };
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
@@ -137,7 +144,7 @@ export function useLiveTableView({
     // An ended game's stack never resolves: the finished table shows none.
     const stackCards = ended ? [] : beat.stack;
     return stackCards && foretold.stack ? { ...foretold, stack: { ...foretold.stack, cards: stackCards } } : foretold;
-  }, [shown, acting, beat.stack, beat.owed, beat.landing, model.pileCards, ended, forecast, attacking, model.commanders, own]);
+  }, [shown, notes, bubbles, own, acting, beat.stack, beat.owed, beat.landing, model.pileCards, ended, forecast, attacking, model.commanders]);
 
   const flip = coin?.outcome;
   const flipSource = flip?.source;

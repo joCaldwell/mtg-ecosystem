@@ -14,6 +14,8 @@ pub struct ProjectionIndex {
     pub(super) core_static_sources: Vec<CardId>,
     pub(super) cda_cards: Vec<CardId>,
     pub(super) self_dynamic_sources: Vec<CardId>,
+    /// Permanents whose static rows answer a condition.
+    pub(super) conditional_sources: Vec<CardId>,
 }
 // Derived publication data. The index and characteristics are shared by forks
 // and by every viewer. Each is carried forward only across its dependencies.
@@ -24,6 +26,14 @@ pub(in crate::engine::publish) struct ProjectionCache {
     pub(super) static_summary: state::StaticSummary,
     pub(super) cores: Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>,
     pub(super) has_visible_tops: bool,
+}
+
+impl ProjectionCache {
+    /// Whether a row answers a static ability's condition, which may read
+    /// anything of the game.
+    pub(in crate::engine::publish) fn answers_conditions(&self) -> bool {
+        !self.index.conditional_sources.is_empty()
+    }
 }
 
 impl RulesTxn {
@@ -287,6 +297,7 @@ fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
         core_static_sources: vec![],
         cda_cards: vec![],
         self_dynamic_sources: vec![],
+        conditional_sources: vec![],
     };
     for (card, object) in &txn.state.rules.objects {
         if !matches!(object.zone, Zone::Library { .. }) {
@@ -322,6 +333,9 @@ fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
         }
         if has_self_dynamic_pt_static(txn, object) {
             index.self_dynamic_sources.push(card);
+        }
+        if static_rows::conditional(txn, object) {
+            index.conditional_sources.push(card);
         }
     }
     index
@@ -430,6 +444,14 @@ fn update_projection_index(
                 &mut Arc::make_mut(&mut index).self_dynamic_sources,
                 *card,
                 is_self_dyn,
+            );
+        }
+        let is_conditional = now.is_some_and(|object| static_rows::conditional(txn, object));
+        if index.conditional_sources.binary_search(card).is_ok() != is_conditional {
+            member(
+                &mut Arc::make_mut(&mut index).conditional_sources,
+                *card,
+                is_conditional,
             );
         }
     }

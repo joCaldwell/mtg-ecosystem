@@ -24,6 +24,8 @@ export interface GameSessionProps {
   /** The host's word for a paused or finished game; disables input without
    * settling saved commands. */
   readonly stopped?: string | undefined;
+  /** Why an interrupted game ended, shown in the table's end bar. */
+  readonly endNote?: string | undefined;
   /** The game will not run again: the session stops reading it once it no longer answers. */
   readonly over?: boolean;
   /** The other people of a shared game. */
@@ -39,7 +41,7 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening, headingLevel = 2, stopped, over = false, company, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {
+function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening, headingLevel = 2, stopped, endNote, over = false, company, requestFetch, cardImages, tokenPrintings, account, back, startHand }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
     endpoint: `/api/games/${gameId}/native`, viewer, ...(requestFetch ? { requestFetch } : {}), ...(opening ? { opening } : {}), ...(cardImages ? { cardImages } : {}),
   }));
@@ -48,7 +50,7 @@ function OwnedGameSession({ retryAction, gameId, viewer, bootstrapFile, opening,
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
   useEffect(() => { if (over) session.gameOver(); }, [session, over]);
   useEffect(() => { if (snapshot.read?.outcome) keepFinal(gameId, account, snapshot); }, [gameId, account, snapshot.read, snapshot.cards]);
-  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} closed={over} company={company} startHand={startHand} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable emptyActions={retryAction} session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} endNote={endNote} closed={over} company={company} startHand={startHand} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */
@@ -57,10 +59,10 @@ export function GameSession(props: GameSessionProps) {
 }
 
 /** A finished game's kept final table or archived replay, read-only: input is off and the bar names the winner. */
-export function FinalGameTable({ final, recording, initialReplay, stopped, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'viewer' | 'company' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: Recording | undefined; readonly initialReplay?: number | string | undefined }) {
+export function FinalGameTable({ final, recording, initialReplay, stopped, endNote, cardImages, tokenPrintings, requestFetch, account, back }: Omit<GameSessionProps, 'gameId' | 'viewer' | 'company' | 'bootstrapFile' | 'opening' | 'retryAction' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: Recording | undefined; readonly initialReplay?: number | string | undefined }) {
   const [session] = useState(browserReadSession);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   // The host published this outcome; the table announces the match as ended, not unconnected.
   const snapshot = useMemo((): ReadSnapshot => ({ ...session.getSnapshot(), connection: 'ended', read: final.read, cards: final.cards }), [session, final]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={2} stopped={stopped ?? 'Game over'} {...(recording ? { savedRecording: recording } : {})} {...(initialReplay !== undefined ? { initialReplay } : {})} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={2} stopped={stopped ?? 'Game over'} endNote={endNote} {...(recording ? { savedRecording: recording } : {})} {...(initialReplay !== undefined ? { initialReplay } : {})} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }

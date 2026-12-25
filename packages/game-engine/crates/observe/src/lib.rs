@@ -288,6 +288,13 @@ pub fn encode(
         }
     };
     let object = |h: &ObjectHandle| object_index(h).map_or(-1, |i| i as i32);
+    // CR 601.2a: the permission a play names, by its giver and which one.
+    let giver = |under: &Option<Under<ObjectHandle>>| {
+        (under.as_ref().and_then(|under| under.source.as_ref())).map_or(-1, object)
+    };
+    let nth = |under: &Option<Under<ObjectHandle>>| {
+        under.as_ref().map_or(0, |under| i32::from(under.nth))
+    };
     for (i, o) in v.objects.iter().enumerate() {
         r.ent_mask[i] = 1;
         let row = &mut r.ent_int[i];
@@ -542,23 +549,29 @@ pub fn encode(
             Candidate::Modes { chosen_modes, .. } => (14, -1, -1, packed_modes(chosen_modes), 0),
             Candidate::Action { action } => match action {
                 Action::Pass => (9, -1, -1, 0, 0),
-                Action::PlayLand { object: h } => (10, object(h), -1, 0, 0),
+                Action::PlayLand { object: h, under } => {
+                    (10, object(h), giver(under), 0, nth(under))
+                }
                 Action::Cast { card: h } => (11, object(h), -1, 0, 0),
-                Action::PlayLandBackFace { object: h } => (10, object(h), -1, 1, 0),
+                Action::PlayLandBackFace { object: h, under } => {
+                    (10, object(h), giver(under), 1, nth(under))
+                }
                 Action::CastBackFace { card: h } => (11, object(h), -1, 1, 0),
                 Action::CastFused { card: h } => (11, object(h), -1, 5, 0),
                 Action::CastGranted {
                     card: h,
                     face,
-                    source,
+                    under,
                 } => (
                     11,
                     object(h),
-                    source.as_ref().map_or(-1, object),
+                    giver(under),
                     3 + i32::from(!face.is_front()),
-                    0,
+                    nth(under),
                 ),
-                Action::CastFaceDown { card: h } => (11, object(h), -1, 2, 0),
+                Action::CastFaceDown { card: h, under } => {
+                    (11, object(h), giver(under), 2, nth(under))
+                }
                 Action::TurnFaceUp { object: h, route } => (
                     16,
                     object(h),

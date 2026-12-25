@@ -352,13 +352,7 @@ fn source_host(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>
         .and_then(AttachmentHost::object))
 }
 fn host_facts(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectBefore>, String> {
-    let Some(host) = source_host(txn, entry)? else {
-        return Ok(None);
-    };
-    match txn.current(host) {
-        Ok(_) => txn.object_before(host).map(Some),
-        Err(_) => Ok(last_known::departed(txn, host).cloned()),
-    }
+    Ok(source_host(txn, entry)?.and_then(|host| last_known::known(txn, host)))
 }
 fn apply_permanent_damage(
     txn: &mut RulesTxn,

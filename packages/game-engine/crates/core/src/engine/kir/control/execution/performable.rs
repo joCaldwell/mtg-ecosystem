@@ -39,8 +39,9 @@ fn lives(txn: &RulesTxn, task: &Task, players: &PlayerExpr) -> Result<bool, Stri
 fn follows(before: &[Node], step: &Node) -> bool {
     !before.is_empty()
         && past_reads(step).is_none_or(|reads| {
-            (reads.iter().filter_map(|of| of.kept_id()))
-                .any(|id| before.iter().any(|node| node.kept() == Some(id)))
+            (reads.iter().filter_map(|of| of.kept_id())).any(|id| {
+                (before.iter()).any(|node| node.kept() == Some(id) && !node.reads_number())
+            })
         })
 }
 
@@ -114,7 +115,12 @@ fn choice(
     match domain {
         // Probe the same action with every candidate; nothing is chosen
         // before the offer is accepted.
-        ChoiceDomain::Objects { set, minimum, .. } => {
+        ChoiceDomain::Objects {
+            set,
+            minimum,
+            maximum,
+            ..
+        } => {
             let Some(set) = in_view(set) else {
                 return Ok(true);
             };
@@ -123,9 +129,21 @@ fn choice(
             if pool.is_empty() || Quantity::from(pool.len() as i64) < least {
                 return Ok(false);
             }
-            let mut child = task.child(0);
-            child.bindings.insert(var, Binding::Objects(pool));
-            performable(txn, &child, body)
+            let possible = |picked: Vec<_>| {
+                let mut child = task.child(0);
+                child.bindings.insert(var, Binding::Objects(picked));
+                performable(txn, &child, body)
+            };
+            // An action on one object reads that object, never several.
+            if maximum.as_fixed() != Some(&Quantity::from(1)) {
+                return possible(pool);
+            }
+            for picked in pool {
+                if possible(vec![picked])? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         }
         // CR 701.30b: with no opponent left there is no clash; the
         // instructions after the choice are done with whoever is chosen.
@@ -194,6 +212,8 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 InspectVisibility::Private | InspectVisibility::Unshown,
             ) => true,
         },
+        // CR 608.2h: reading a number does nothing.
+        Node::Read { .. } => false,
         // Its payer is asked for the price itself.
         Node::Pay(pay) => lives(txn, task, &pay.who)?,
         // CR 608.2c: the first pass is what is offered.

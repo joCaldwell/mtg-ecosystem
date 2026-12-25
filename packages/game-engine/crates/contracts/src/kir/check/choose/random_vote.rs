@@ -157,6 +157,11 @@ impl Walk<'_, '_> {
                 of: Past::Step { .. } | Past::Linked { .. },
                 ..
             } if self.earlier_cards(set) => {}
+            // CR 701.20a: cards every player sees hide nothing.
+            SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            } => {}
             // A description would tell that the hand holds such a card.
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
