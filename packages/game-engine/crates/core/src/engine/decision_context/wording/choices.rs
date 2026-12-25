@@ -541,6 +541,99 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     }
 }
 
+/// CR 608.2d: the question of a choice between printed words that is no vote.
+fn word_question(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    ctx: &mut DecisionContext,
+    node: Option<&Node>,
+) -> String {
+    const PLAIN: &str = "Choose one";
+    let asking = txn.active_kernel_task().and_then(|task| task.asking());
+    let Some(Node::Choose {
+        chooser,
+        domain: ChoiceDomain::Words { words },
+        body,
+        ..
+    }) = node
+    else {
+        return PLAIN.into();
+    };
+    if matches!(&words[..], [top, bottom] if top == "top" && bottom == "bottom")
+        && let Some(card) = placed_card(txn, viewer, body)
+        && let Ok(handle) = txn.handle_for(viewer, card)
+    {
+        let name = object_candidate_text(txn, viewer, &handle, false);
+        let ends = words.join(" or ");
+        let whole = format!("Put {name} on the {ends} of your library");
+        ctx.about = Some(handle);
+        let short = [
+            whole.clone(),
+            format!("Put {name} on the {ends}"),
+            format!("Put {name} on {ends}"),
+            format!("Put it on the {ends}"),
+        ];
+        let prompt = (short.into_iter()).find(|words| words.chars().count() <= PROMPT_LIMIT);
+        let prompt = prompt.unwrap_or_else(|| PLAIN.into());
+        if prompt != whole {
+            ctx.detail = Some(whole);
+        }
+        return prompt;
+    }
+    let verb = match chooser.is_secret() {
+        true => "Secretly choose",
+        false => "Choose",
+    };
+    let whom = match asking.map(|asking| asking.for_) {
+        Some(player) if player != viewer => format!(" for {}", player_name(player)),
+        // One who chooses for everyone chooses for themselves too.
+        Some(_)
+            if matches!(
+                chooser,
+                ChoiceBy::Each {
+                    decider: Some(_),
+                    ..
+                }
+            ) =>
+        {
+            " for you".into()
+        }
+        _ => String::new(),
+    };
+    let whole = format!("{verb} {}{whom}", words.join(" or "));
+    if whole.chars().count() <= PROMPT_LIMIT {
+        return whole;
+    }
+    ctx.detail = Some(whole);
+    format!("{verb} one{whom}")
+}
+
+/// CR 701.30b: the revealed card of the viewer's own that one word sends to
+/// the bottom of their library, and another leaves on top.
+fn placed_card(txn: &RulesTxn, viewer: PlayerId, body: &Node) -> Option<ObjectId> {
+    let task = txn.active_kernel_task()?;
+    let Node::Seq(steps) = body else {
+        return None;
+    };
+    let moved = steps.iter().filter_map(|step| match step {
+        Node::If { then, .. } => match then.verb()? {
+            Verb::Move {
+                what: what @ SetExpr::Revealed { .. },
+                to:
+                    Destination::Library {
+                        at: LibraryPlace::Bottom,
+                        ..
+                    },
+            } => txn.control_objects(task, what).ok(),
+            _ => None,
+        },
+        _ => None,
+    });
+    moved
+        .flatten()
+        .find(|card| txn.card_owner(card.card) == Some(viewer))
+}
+
 /// What ties the cards of a search that asks for them one at a time.
 fn found_so_far(
     txn: &RulesTxn,
@@ -765,8 +858,6 @@ fn describe_selection(
             } else {
                 ("Choose", "Choose none")
             };
-            commit = Some(verb);
-            empty = Some(none);
             let who = if *member == viewer {
                 "you".to_owned()
             } else {
@@ -803,7 +894,14 @@ fn describe_selection(
                 }),
                 _ => "one of each type".into(),
             };
-            let prompt = question(&what);
+            let prompt = if ctx.vote.is_some() {
+                let (prompt, vote, skip) = offers::selection(node, false, n);
+                (commit, empty) = (Some(vote), Some(skip));
+                prompt.into()
+            } else {
+                (commit, empty) = (Some(verb), Some(none));
+                question(&what)
+            };
             let prompt = match one_place(txn, d) {
                 Some(place) => {
                     let full = format!("{prompt} in {place}");
@@ -935,13 +1033,14 @@ pub(super) fn describe(
             }
         }
         ChooseValue { kind } => {
-            if matches!(kind, ChooseValueKind::Vote) {
+            if matches!(kind, ChooseValueKind::Word) {
                 for label in &mut ctx.candidates {
                     label.text = title(&label.text);
                 }
             }
             let merging = replacement::merging(txn, viewer, frame);
             let mut commit = None;
+            let words;
             let prompt = match kind {
                 ChooseValueKind::CounterKind => "Choose a counter kind",
                 ChooseValueKind::CreatureType => "Choose a creature type",
@@ -978,7 +1077,11 @@ pub(super) fn describe(
                     }
                     None => "Choose an outcome",
                 },
-                ChooseValueKind::Vote => "Vote for an outcome",
+                ChooseValueKind::Word if ctx.vote.is_some() => "Vote for an outcome",
+                ChooseValueKind::Word => {
+                    words = word_question(txn, viewer, ctx, node);
+                    &words
+                }
             };
             Prompt {
                 heading: "Choice",

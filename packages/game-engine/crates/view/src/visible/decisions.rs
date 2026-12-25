@@ -271,6 +271,10 @@ pub struct DecisionContext {
     /// This seat’s current handle for the object the question concerns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<ObjectHandle>,
+    /// CR 701.38a: the vote this answer is a ballot of, by its id in the view's
+    /// `votes`. Absent for any other choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vote: Option<u64>,
     pub name: String,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

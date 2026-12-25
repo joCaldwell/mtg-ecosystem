@@ -380,7 +380,7 @@ export function useDecisionRow({
     // While catching up, a payment's row stays, busy, so its buttons hold still.
     if (!request || !asked || !draft || !binding || autopilot.passing || autopilot.forcing || (catching && !payment.sources)) return setupRow();
     if (!explanation || !words) return null;
-    const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
+    const ballots = asked.reason.reason === 'choose_value' && explanation.vote != null ? voteProgress(view, explanation.vote, chipNames) : null;
     if (payment.produce) return dearRow();
     if (payment.follow) return { ...words, name: payment.nameOf(payment.follow), options: [], commits: [], busy: !current };
     if (stage.even) return null;

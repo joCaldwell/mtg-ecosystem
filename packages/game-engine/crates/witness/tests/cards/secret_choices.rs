@@ -77,7 +77,7 @@ fn a_secret_choice_is_revealed() {
             "all chose silence",
             &[PRISONERS_DILEMMA],
             DILEMMA_BOARD,
-            "cast 0; pay 1..=5; choice; inst 0; choice; inst 0; choice; inst 0; settle",
+            "cast 0; pay 1..=5; choice; chk prompt 1=Secretly choose silence or snitch; chk vote 1=-; inst 0; choice; inst 0; choice; inst 0; settle",
             "life 1=36; life 2=36; life 3=36",
         ),
         (

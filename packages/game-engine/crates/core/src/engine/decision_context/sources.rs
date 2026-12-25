@@ -527,8 +527,22 @@ pub(super) fn entry_context(
     }
 }
 
-/// The line of `entry` that asks, a trigger's as its source shows it.
-fn instruction_line(entry: &StackInstance, source_block: u32, text: &str) -> DecisionInstruction {
+/// The line of `entry` that asks, a trigger's as its source shows it. CR
+/// 700.2: of a line that prints modes, only the chosen ones.
+fn instruction_line(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    source_block: u32,
+    text: &str,
+) -> DecisionInstruction {
+    let modal = txn.modal_declaration(entry).ok().flatten();
+    let chosen = (modal.filter(|modal| modal.source_block == source_block))
+        .and_then(|_| txn.announced_modes(entry).ok()?)
+        .map(|(_, mut lines)| {
+            lines.dedup();
+            lines.join(" ")
+        });
+    let text = chosen.as_deref().unwrap_or(text);
     let text = match entry.kind {
         StackKind::Triggered { .. } => reminders::with_reminder(text.into()).into_owned(),
         _ => text.to_owned(),
@@ -582,7 +596,7 @@ fn kernel_provenance(
             .and_then(|labels| {
                 block_line(labels, entry_clause_at(entry, source_block), source_block)
             })
-            .map(|text| instruction_line(entry, source_block, text))
+            .map(|text| instruction_line(txn, entry, source_block, text))
             .map(|line| says_who_you_is(line, entry.controller, viewer))
     };
     Some(DecisionContext {
@@ -756,7 +770,7 @@ pub(super) fn provenance(
     };
     context.instruction = block.and_then(|source_block| {
         block_line(labels, entry_clause_at(entry, source_block), source_block)
-            .map(|text| instruction_line(entry, source_block, text))
+            .map(|text| instruction_line(txn, entry, source_block, text))
     });
     Some(context)
 }

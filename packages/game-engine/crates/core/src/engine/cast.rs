@@ -154,7 +154,8 @@ pub struct Declaration {
     /// Private program key. Repeat declarations use an ordinal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modes: Option<u8>,
-    /// CR 700.2e: the opponent the controller has choose the modes.
+    /// CR 700.2e: the opponent the controller has choose the modes, then the
+    /// one who chose them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_chooser: Option<PlayerId>,
     /// The options announced; none until the question is answered.

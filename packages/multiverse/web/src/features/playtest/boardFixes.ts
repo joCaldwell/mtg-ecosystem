@@ -285,7 +285,6 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
       ...(free.length ? { pick: { cards: toTick(view, free), choose: exiled } } : {}) };
   },
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
-  remembers_named_card: (s) => remove(s, "It depends on a card name chosen for it."),
   remembers_effect: (s) => {
     const { id, obj } = s;
     if (!id || !obj) return remove(s, "It depends on something that happened earlier.");
@@ -299,7 +298,7 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const shown = shownBy(view.session.frame, id), kept = rememberedBy(view.session.frame, choices, id);
     // Answers that settled nothing are asked for again from the first.
     const given = kept && kept !== "nothing" && kept.length < asks.length ? kept : [];
-    const answers = (asks[given.length] ?? []) as Chosen[], question = answers[0] ? asked(answers[0]) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
+    const next = asks[given.length], answers = (next?.ask === "listed" ? next.answers : []) as Chosen[], question = answers[0] ? asked(answers[0]) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
     const fix = (label: string, answer: Remembered): Fix => ({ label, choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) });
     // `nothing_chosen` settles every such row, whatever the engine can list.
     return { ...question, question: true, fixes: [...answers.map((answer) => fix(answerWords(answer).label, [...given, answer])), fix("Nothing was chosen", "nothing"), leaveOut(id)] };

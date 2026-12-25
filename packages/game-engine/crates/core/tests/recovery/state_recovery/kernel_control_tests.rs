@@ -88,7 +88,7 @@ fn twice_voted(answered: usize) -> Game {
     let raw = r#"{"op":"kernel","node":{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"words","words":["death","torture"]},"body":{"choose":{"var":1,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"words","words":["death","torture"]},"body":{"choose":{"var":3,"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"sum","terms":[{"amount":"votes","var":0,"word":0},{"amount":"votes","var":1,"word":0}]}}}}}}}}},"source_block":0}"#;
     let mut g = cast_edict(edict_prep(|_, p| p.instructions = vec![j(raw)]));
     let vote = Reason::ChooseValue {
-        kind: mtg_core::ChooseValueKind::Vote,
+        kind: mtg_core::ChooseValueKind::Word,
     };
     for _ in 0..answered {
         let d = g.req();

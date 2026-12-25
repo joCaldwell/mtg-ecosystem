@@ -59,7 +59,12 @@ pub(super) fn describe(
         ChooseModes if matches!(d.candidates[..], [Candidate::Player { .. }, ..]) => {
             commit = None;
             empty = None;
-            ("Modes", "Choose the opponent who chooses the mode".into())
+            let modal = (txn.top().ok()).and_then(|entry| txn.modal_declaration(entry).ok()?);
+            ctx.detail = modal.map(|modal| {
+                let modes = modal.labels.iter().map(|line| line.trim_end_matches('.'));
+                modes.collect::<Vec<_>>().join(" · ")
+            });
+            ("Modes", "Choose an opponent, who chooses one".into())
         }
         ChooseModes => {
             commit = Some("Choose modes");

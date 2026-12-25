@@ -43,7 +43,7 @@ fn spell_and_ability_retargeting_scenarios() {
             "redirect switches unsubstantiate from stack spell target to battlefield creature",
             &[REDIRECT, UNSUBSTANTIATE],
             "any; 0H Lightning Bolt; 1H Unsubstantiate; 0H Redirect; 0B Grizzly Bears; 0B Sol Ring; 0B Mountain; 0B Island*2; 1B Island*2; libs Forest*8",
-            "play 0 t=p1 pay=5 prio; pass; cast 1; t s0; pay 8,9; pass 3; cast 2; t s1; pay 6,7; choice; chk no_offer=4; t 3; req; restore; settle",
+            "play 0 t=p1 pay=5 prio; pass; cast 1; t s0; pay 8,9; pass 3; cast 2; t s1; pay 6,7; choice; chk prompt 0=New target for Unsubstantiate · was Lightning Bolt; chk no_offer=4; t 3; req; restore; settle",
             "zone 3=H0; life 1=37",
         ),
         (

@@ -194,7 +194,8 @@ pub enum ChooseValueKind {
     Colors,
     CardName,
     Instruction,
-    Vote,
+    /// One of several printed words: a vote when the question names one.
+    Word,
 }
 
 impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
@@ -209,7 +210,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
             mtg_contracts::kir::ValueKind::Colors => Self::Colors,
             mtg_contracts::kir::ValueKind::CardName => Self::CardName,
             mtg_contracts::kir::ValueKind::Instruction => Self::Instruction,
-            mtg_contracts::kir::ValueKind::Vote => Self::Vote,
+            mtg_contracts::kir::ValueKind::Vote => Self::Word,
         }
     }
 }

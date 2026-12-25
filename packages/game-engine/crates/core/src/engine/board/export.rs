@@ -602,7 +602,7 @@ impl Export<'_> {
             let copying = kind.copying().is_some();
             let card = inspect::Shown::of(root, face, copying, back_face, down);
             if first {
-                asks = kept::entry_asks(card.entered);
+                asks = Some(card.entered);
                 entered = card.entered.entry_choices().map(|c| c.link).collect();
             }
             let paid = |fact: &RememberedFact| {
@@ -656,8 +656,17 @@ impl Export<'_> {
         }
         let kept = txn.kept(object);
         let answers: Option<Vec<_>> = (entered.iter()).map(|&link| kept.shown(link)).collect();
+        // The table of every name is read only for a name.
+        let named = |answer: &VisibleAnswer| matches!(answer, VisibleAnswer::CardName { .. });
+        let names = match answers.iter().flatten().any(named) {
+            true => txn.nameable()?,
+            false => Nameable {
+                every: None,
+                own: &txn.prepared.catalog,
+            },
+        };
         let remembered = answers
-            .filter(|answers| (asks.as_ref()).is_some_and(|asks| kept::answers_all(asks, answers)))
+            .filter(|answers| asks.is_some_and(|face| kept::answers_all(face, answers, &names)))
             .unwrap_or_default();
         if choices.len() > remembered.len() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);

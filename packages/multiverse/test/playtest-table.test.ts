@@ -1054,7 +1054,7 @@ test("a Clone nobody knows the copy of is asked what it copied, and one the game
 
 test("a remembered choice is picked from the engine's own answers, one card at a time, and sent only while it fits", () => {
   const view = table([object("a", "land"), object("b", "land")], { battlefield: ["a", "b"] }), at = { card: "a" };
-  const row = (asks: object[][], choices = NO_CHOICES) => fixRow(view, choices, { at, code: { remembers_choice: { asks } } } as never);
+  const row = (asks: object[][], choices = NO_CHOICES) => fixRow(view, choices, { at, code: { remembers_choice: { asks: asks.map((answers) => ({ ask: "listed", answers })) } } } as never);
   const labels = (asks: object[][]) => row(asks).fixes.map((x) => x.label), none = "Nothing was chosen", leave = "Leave it out of this game";
   const words = ["Khans", "Dragons"].map((word) => ({ chosen: "word", word })), types = [{ chosen: "card_type", kind: "creature" }], colors = ["U", "R"].map((color) => ({ chosen: "color", color }));
   assert.deepEqual([labels([words]), labels([types]), labels([])], [["Khans", "Dragons", none, leave], ["Creature", none, leave], [none, leave]]);

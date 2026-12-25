@@ -707,7 +707,7 @@ impl Strategy<'_> {
                         | mtg_core::ChooseValueKind::Parity
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
-                        | mtg_core::ChooseValueKind::Vote,
+                        | mtg_core::ChooseValueKind::Word,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,

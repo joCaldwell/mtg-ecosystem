@@ -646,6 +646,8 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
     }
     let ModeOffer { evidence, legal } = mode_offer(txn, entry, modal)?;
     let unchosen = modal.unchosen;
+    let opponent = modal.chooser == ModeChooser::Opponent;
+    let mut answered = None;
     let activated = matches!(entry.kind, StackKind::Activated { .. });
     let random = (modal.chooser == ModeChooser::Random && legal.len() > 1)
         .then_some((entry.controller, legal.len() as u32));
@@ -660,6 +662,7 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
         *legal.values().nth(at).ok_or("missing random mode")?
     } else if let Some(input) = input {
         let indices = input.decision.selected_modes(&input.answer)?;
+        answered = Some(input.decision.player);
         *legal.get(&indices).ok_or("illegal mode selection")?
     } else if legal.len() == 1 {
         *legal.values().next().ok_or("missing mode selection")?
@@ -676,6 +679,10 @@ fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<bool, Strin
         .last_mut()
         .ok_or("missing modal occurrence")?;
     entry.declaration.modes = Some(mask);
+    // The one named may have left before answering, and nobody been asked.
+    if opponent {
+        entry.declaration.mode_chooser = answered;
+    }
     entry.mode_condition = evidence;
     let source = entry.source;
     // CR 603.3c: a trigger is on the stack now. An activation can still be
