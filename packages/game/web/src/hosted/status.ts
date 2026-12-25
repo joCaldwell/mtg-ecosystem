@@ -2,8 +2,15 @@ import type { GameView } from "../../../shared/contracts.ts";
 
 /** The words for a game standing still at a limit, while its record stays active. */
 const AT_LIMIT = { paused: "Paused", stopped: "Stopped" };
-/** The name of the person in a seat. */
-const nameOf = (game: GameView, seat: number) => game.seats[seat]?.handle ?? `Seat ${seat + 1}`;
+/** Display names by seat: people by handle, bots as Bot 1..N (matching the lobby).
+ * Playtest-started (`from_board`) games have no lobby bots and keep Seat N. */
+export function seatNames(game: { readonly seats: readonly { readonly seat: number; readonly handle: string | null }[]; readonly from_board?: boolean }): (string | null)[] {
+  if (game.from_board) return [];
+  let bot = 0;
+  return game.seats.map(({ seat, handle }) => handle ?? (seat ? `Bot ${++bot}` : null));
+}
+/** The name of the player in a seat. */
+const nameOf = (game: GameView, seat: number) => seatNames(game)[seat] ?? `Seat ${seat + 1}`;
 const who = (game: GameView, seat: number, you: string, they: string) => seat === game.viewer ? `You ${you}` : `${nameOf(game, seat)} ${they}`;
 /** A shared game runs on seat 0's server. */
 const byHost = (game: GameView) => game.owner ? "you" : nameOf(game, 0);

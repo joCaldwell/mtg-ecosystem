@@ -62,12 +62,14 @@ const leave = (back: LiveBack | undefined) => back && { label: back.label, href:
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, closed = false, company, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, endNote, closed = false, company, images = textOnlyImages, tokenPrintings, requestFetch, account, back: way, startHand, savedRecording, initialReplay }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
    * input is off and the bar says it. A rules outcome the session read wins. */
   readonly stopped?: string | undefined;
+  /** Why an interrupted game ended, shown in the table's end bar. */
+  readonly endNote?: string | undefined;
   /** The host ended the game for good: a question left open is not asked. */
   readonly closed?: boolean;
   /** The other people of a shared game. */
@@ -477,7 +479,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} company={company} cursor={snapshot.read?.next} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} endNote={frame ? null : endNote ?? null} company={company} cursor={snapshot.read?.next} ended={!frame && ended} winner={frame ? undefined : winner}
         beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[

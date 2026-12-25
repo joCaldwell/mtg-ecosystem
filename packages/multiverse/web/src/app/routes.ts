@@ -16,7 +16,7 @@ export type Route =
   /** Every change waiting on the deck, kept or skipped and applied at once. */
   | { page: "review"; deckId: number }
   | { page: "playtest"; deckId: number }
-  | ({ page: "play"; lobby?: string } & PlaySelection)
+  | ({ page: "play"; lobby?: string; recap?: string; noReplay?: boolean } & PlaySelection)
   | { page: "live-game"; gameId: string; replay?: string | number }
   | ({ page: "servers" } & PlaySelection)
   | ({ page: "server-connect" } & PlaySelection)
@@ -39,12 +39,15 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (path === "/") return { page: "home" };
   if (path === "/play" || path === "/servers" || path === "/servers/connect") {
     const params = new URLSearchParams(search), selected = params.get("deck") ?? params.get("precon"), server = params.get("server");
+    const recap = path === "/play" ? params.get("recap") : null, replay = path === "/play" ? params.get("replay") : null;
     if (params.has("deck") && params.has("precon")) return { page: "missing" };
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     if (server !== null && !/^(?:[a-f0-9]{32}|site)$/.test(server)) return { page: "missing" };
+    if (recap !== null && !/^[a-f0-9]{32}$/.test(recap)) return { page: "missing" };
+    if (replay !== null && (recap === null || replay !== "missing")) return { page: "missing" };
     const page = path === "/play" ? "play" : path === "/servers" ? "servers" : "server-connect";
     const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected), ...(params.has("format") ? { format: params.get("format")! } : {}) } : { deckId: Number(selected) };
-    return { page, ...selection, ...(server === null ? {} : { server }) };
+    return { page, ...selection, ...(server === null ? {} : { server }), ...(recap === null ? {} : { recap }), ...(replay === "missing" ? { noReplay: true } : {}) };
   }
   const invite = path.match(/^\/play\/([0-9A-Za-z]{12})$/);
   if (invite) return { page: "join", game: true, code: invite[1] };
@@ -102,6 +105,10 @@ export function href(route: Route): string {
       }
       else if (route.deckId !== undefined) params.set("deck", String(route.deckId));
       if (route.server) params.set("server", route.server);
+      if (route.page === "play" && route.recap) {
+        params.set("recap", route.recap);
+        if (route.noReplay) params.set("replay", "missing");
+      }
       const query = params.toString();
       return `/${route.page === "server-connect" ? "servers/connect" : route.page}${query ? `?${query}` : ""}`;
     }

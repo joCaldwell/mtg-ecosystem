@@ -36,7 +36,7 @@ export type DeckCheck =
   /** Playable once its owner agrees to exactly these; `key` stands for the whole set. */
   | { state: "lands"; replacements: Replacement[]; key: string }
   /** Not playable, whatever they agree to. `cards`: the ones at fault, where cards are. */
-  | { state: "blocked"; reason: "commanders" | "copies" | "companion" | "size" | "legality" | "cards" | "refused"; cards: { oracle_id: string; name: string }[] };
+  | { state: "blocked"; reason: "commanders" | "copies" | "companion" | "size" | "sideboard" | "legality" | "cards" | "refused"; cards: { oracle_id: string; name: string }[] };
 /** A person's deck, read for that person and never by the host's right.
  * `shown` and `works` are for everyone in the lobby; `name` and `check` for its owner alone. */
 export interface LobbyDeck { shown: PublicDeck; works?: boolean; name: string; check: DeckCheck }

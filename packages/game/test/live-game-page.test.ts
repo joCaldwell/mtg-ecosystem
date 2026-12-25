@@ -33,6 +33,7 @@ function text(value: any): string {
   return value?.props ? text(value.props.children) : typeof value === "string" ? value : "";
 }
 const backToPlay = (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go() {} });
+const ui = { ...Object.fromEntries(["Button", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {}, useNoticeToast: () => () => {} };
 
 function rig(boot = true, final: unknown = null, host: Record<string, unknown> = {}) {
   const forgotten: string[] = [];
@@ -110,15 +111,15 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
         humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; },
       } };
       if (name === "../../app/routes.ts") return { href: () => "/play" };
-      if (name === "../../ui/index.ts") return Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key]));
+      if (name === "../../ui/index.ts") return Object.fromEntries(["Button", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key]));
       throw new Error(`Unexpected component import: ${name}`);
     },
   });
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame }, ApiError, ...host,
-      backToPlay, startRequestBudget, ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, getReplay: host.getReplay }, ApiError,
+      backToPlay, navigateRecap: () => {}, startRequestBudget, ui, ...host,
     } });
     flushEffects(); return view;
   };
@@ -143,8 +144,9 @@ test("account denial fences a late successful grant and exposes no game session"
   try {
     r.reads[0]!.reject(new r.ApiError(404)); await flush();
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); await flush();
-    assert.equal(elements(r.render()).some(node => node.type === "GameSession"), false);
-    assert.equal(elements(r.render()).some(node => node.type === "ErrorPanel"), true);
+    const view = r.render();
+    assert.equal(elements(view).some(node => node.type === "GameSession"), false);
+    assert.equal(elements(elements(view).find(node => node.type === "LiveTableShell")?.props.body).some(node => node.type === "ErrorPanel"), true);
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }
 });
@@ -179,7 +181,7 @@ test("a new game its server is not ready for opens by itself; a server that keep
       r.nextPoll(); r.reads[ask]!.resolve(r.status("active")); await flush();
       r.grants[ask]!.reject(new r.ApiError(503)); await flush();
     }
-    assert.match(text(r.render()), /game server isn’t answering/);
+    assert.match(text(elements(r.render()).find(node => node.type === "LiveTableShell")?.props.body), /game server isn’t answering/);
   } finally { r.stop(); }
 });
 test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
@@ -238,6 +240,7 @@ test("a guest of a shared game is told who is away and whose computer is offline
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", { lobby_id: "friends" }, false)); await flush();
     const { viewer, company, back } = find("GameSession")!.props;
     assert.equal(back.href, "/play/lobbies/friends#back");
+    assert.equal(back.label, "Back to lobby");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
     // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
@@ -261,11 +264,66 @@ test("a guest of a shared game is told who is away and whose computer is offline
     buttons[0]!.props.onClick(); find("ConfirmDialog")!.props.onConfirm(); await flush();
     assert.deepEqual(left, [gameId]);
     assert.equal(find("GameSession")!.props.stopped, "Ended");
-    assert.match(text(r.render()), /You left this game/);
+    assert.match(find("GameSession")!.props.endNote, /You left this game/);
   } finally { r.stop(); }
 });
-for (const [] of [["human_timeout", "human decision time limit"], ["lifetime_exceeded", "game time limit"]]) {
-}
+test("ended games without a table lead to recap, lobby/Play toast or replay, and never jump before a replay loads", async () => {
+  const recaps: unknown[] = [], backs: unknown[] = [], toasts: unknown[] = [], replays: unknown[] = [];
+  const baseHost = {
+    navigateRecap: (id: string, opts: unknown) => recaps.push([id, opts]),
+    navigateReplay: (id: string, cursor: string, opts: unknown) => replays.push([id, cursor, opts]),
+    backToPlay: (lobby?: string) => ({ href: lobby ? `/play/lobbies/${lobby}#back` : "/play", go: (opts?: unknown) => backs.push([lobby ?? null, opts]) }),
+    ui: { ...ui, useNoticeToast: () => (msg: unknown) => toasts.push(msg) },
+  };
+  // Completed solo waits for archived replay before going to recap; missing replay redirects replacing history.
+  const rep = deferred();
+  const c = rig(true, null, { ...baseHost, getReplay: () => rep.promise });
+  try {
+    c.reads[0]!.resolve(c.status("completed", { kind: "win", winner: 0 })); await flush();
+    assert.equal(elements(c.render()).find(n => n.type === "LiveTableShell")?.props.status, "Opening game");
+    assert.deepEqual(recaps, []);
+    rep.resolve(null); await flush(); c.render();
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps)), [[gameId, { replace: true }]]);
+  } finally { c.stop(); }
+  // Ending your own solo game goes straight to recap; shared without table goes to lobby with toast; practice goes to replay.
+  const end = rig(true, null, { ...baseHost, endGame: async () => end.status("interrupted") });
+  try {
+    end.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); end.reads[0]!.resolve(end.status("active")); await flush();
+    elements(end.render()).find(n => n.type === "GameSession")!.props.back.end();
+    elements(end.render()).find(n => n.type === "ConfirmDialog")!.props.onConfirm(); await flush();
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true }]);
+  } finally { end.stop(); }
+  const sh = rig(true, null, baseHost);
+  try {
+    sh.reads[0]!.resolve({ game: { ...sh.status("interrupted").game, shared: true, owner: false, lobby_id: "lob1", pause: "owner_ended", seats: [{ seat: 0, handle: "josh" }] } }); await flush(); sh.render();
+    assert.deepEqual(JSON.parse(JSON.stringify(backs)), [["lob1", { replace: true }]]);
+    assert.match(String(toasts[0]), /josh ended this game/);
+  } finally { sh.stop(); }
+  const pr = rig(true, null, baseHost);
+  try {
+    pr.reads[0]!.resolve({ game: { ...pr.status("interrupted").game, practice: { game_id: "b".repeat(32), cursor: "9", decision_token: "t" } } }); await flush(); pr.render();
+    assert.deepEqual(JSON.parse(JSON.stringify(replays)), [["b".repeat(32), "9", { replace: true }]]);
+  } finally { pr.stop(); }
+  // Replay address without a replay redirects to recap with noReplay.
+  const mr = rig(false);
+  new vm.Script(code).runInContext(mr.context);
+  const missHost = { ...baseHost, ApiError: mr.ApiError, api: { getGame() { const d = deferred(); mr.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); mr.grants.push(d); return d.promise; }, getReplay: async () => null } };
+  const renderMiss = () => { mr.resetCursor(); const v = mr.exported.LiveGamePage({ gameId, initialReplay: "start", TableAppearance: "TableAppearance", host: missHost }); mr.flushEffects(); return v; };
+  try {
+    renderMiss(); mr.reads[0]!.resolve(mr.status("completed", { kind: "win", winner: 0 })); await flush(); renderMiss(); await flush(); renderMiss();
+    assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true, noReplay: true }]);
+  } finally { mr.stop(); }
+  // Paused and host-left games without a table stay in LiveTableShell.
+  const p = rig(true, null, baseHost);
+  try {
+    p.reads[0]!.resolve({ game: { ...p.status("paused").game, pause: "rule_fault" } }); await flush();
+    const shell = elements(p.render()).find(n => n.type === "LiveTableShell")!;
+    assert.deepEqual(statusWords.seatNames({ from_board: false, seats: [{ seat: 0, handle: null }, { seat: 1, handle: null }, { seat: 2, handle: null }] as never }), [null, "Bot 1", "Bot 2"]);
+    assert.deepEqual(statusWords.seatNames({ from_board: false, seats: [{ seat: 0, handle: "josh" }, { seat: 1, handle: "maya" }, { seat: 2, handle: null }] as never }), ["josh", "maya", "Bot 1"]);
+    assert.equal(shell.props.status, "Stopped");
+    assert.match(text(shell.props.body), /rules error/);
+  } finally { p.stop(); }
+});
 
 test("GameLaunch removes manual check, debounces and fences stale admission, and shows refusals inline", async () => {
   const r = rig(false), calls: Array<{ server?: string; signal?: AbortSignal; d: ReturnType<typeof deferred> }> = [];
@@ -303,7 +361,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
     beginLaunch({ requestId: reqId }: { requestId: string }) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
-    ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+    ui,
   };
   new vm.Script(code).runInContext(r.context);
   const renderStarting = (launch: unknown) => { r.resetCursor(); const v = r.exported.LiveGameStarting({ launch, host, onBack: () => {}, onConflict: () => {} }); r.flushEffects(); return v; };
@@ -347,7 +405,7 @@ test("reopening a completed game from Play history loads the archived replay wit
       humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; },
       getReplay: () => replayReq.promise,
     },
-    ui: { ...Object.fromEntries(["Button", "ButtonLink", "ConfirmDialog", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },
+    navigateRecap: () => {}, ui,
   };
   const renderReplay = () => { r.resetCursor(); const v = r.exported.LiveGamePage({ gameId, initialReplay: 2, TableAppearance: "TableAppearance", host }); r.flushEffects(); return v; };
   try {

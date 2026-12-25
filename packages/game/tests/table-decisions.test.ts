@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
-import { adviceAt, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
+import { adviceAt, announce, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type AnswerRule, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
@@ -629,4 +629,14 @@ test('between people the table waits for people only, each on a clock that a lat
   const used = (more: object) => usedOpeningHand({ ...base, ...more } as unknown as Observation['view']);
   assert.deepEqual([used({}), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 1 }] }), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 0 }] }),
     used({ effects: [{ kind: 'delayed_trigger', origin: { controller: 0 } }] })], [false, false, true, true]);
+});
+
+test('a filter land announces its only payable hybrid half without asking, and a copied spell retarget omits the copying ability text', () => {
+  const gate = productions({ handle: 'gate', options: [{ outputs: [['U', 'U']], hybrid: [{ colors: ['W', 'U'] }], reversible: true }] } as never, 'Mystic Gate')[0]!;
+  const onlyBlue = announce(gate, c => c === 'U');
+  assert.deepEqual([onlyBlue.ask, onlyBlue.p.plan.hybrid], [null, ['U']]);
+  assert.deepEqual(announce(gate, c => c === 'W' || c === 'U').ask?.colors, ['W', 'U']);
+  const retarget = { reason: { reason: 'resolve_entity_choice' }, candidates: [] } as unknown as Decision;
+  assert.equal(choiceNote(retarget, { prompt: "Choose a new target · was Oona", detail: null, slots: [{ name: 'target', original: { name: 'Oona' }, empty: true }],
+    instruction: { source_block: 1, text: 'Conspire (As you cast this spell, you may tap two untapped creatures you control that share a color with it. When you do, copy it and you may choose a new target for the copy.)' } } as never), null);
 });
