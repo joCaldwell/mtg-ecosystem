@@ -1,3 +1,4 @@
+import { inDeck } from "@mtg-ecosystem/deck-builder/formats";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { PlayManaText, TableActionStepper } from "@multiverse/game-ui";
 import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type RulesChoices, type TableObject, type TokenPrinting } from "../../api/client.ts";
@@ -26,7 +27,7 @@ type Unavailable = Parameters<typeof admissionMessage>[0] & { state: "unavailabl
 async function deal(deckId: number, seat: number, round: number): Promise<Deal> {
   const { state } = await api.getDeck(deckId);
   let n = 0;
-  const cards = (role: TableObject["role"]): DealtCard[] => state.cards.filter((card) => card.role === role && !card.maybe)
+  const cards = (role: TableObject["role"]): DealtCard[] => state.cards.filter((card) => card.role === role && inDeck(card))
     .flatMap((card) => {
       const picks = card.printings?.flatMap(p => Array<string | undefined>(p.quantity).fill(p.printing?.id));
       return Array.from({ length: card.quantity }, (_, i) => ({

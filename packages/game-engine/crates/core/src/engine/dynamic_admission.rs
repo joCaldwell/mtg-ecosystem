@@ -36,6 +36,8 @@ pub enum DeckRole {
     Main,
     Commander,
     Companion,
+    /// Beside the deck: counted with it for copies, never for its size.
+    Sideboard,
 }
 
 #[mtg_de::via_value]
@@ -87,6 +89,8 @@ pub enum DeckGapCode {
     /// More cards than one player can own in a hosted game.
     TooManyCards,
     InvalidDeckSize,
+    /// CR 100.4a: more cards beside the deck than its format allows.
+    InvalidSideboardSize,
     UnsupportedCommanderConfiguration,
     InvalidCommanderPair,
     UnsupportedCompanion,
@@ -249,22 +253,28 @@ pub fn inspect_dynamic_deck(
         commander_color_identity: None,
         card_gaps: Vec::new(),
     };
-    if rows.len() > capacities::OWNED_LIMIT {
+    let (beside, main): (Vec<_>, Vec<_>) =
+        (rows.iter()).partition(|row| row.role == DeckRole::Sideboard);
+    if main.len().max(beside.len()) > capacities::OWNED_LIMIT {
         report.deck_issues.push(DeckGapCode::TooManyCards);
         return report;
     }
 
     let catalog = artifact.catalog().catalog();
-    let mut identities = BTreeMap::<&str, usize>::new();
+    let mut identities = BTreeMap::<(&str, bool), usize>::new();
     let mut groups = BTreeMap::<(&str, DeckRole), (u64, bool)>::new();
     let mut cards = BTreeMap::<&str, u64>::new();
+    let mut sideboard = BTreeMap::<&str, u64>::new();
     for row in rows {
         let id = row.oracle_id.as_str();
-        *identities.entry(id).or_default() += 1;
+        let aside = row.role == DeckRole::Sideboard;
+        *identities.entry((id, aside)).or_default() += 1;
         let (quantity, zero) = groups.entry((id, row.role)).or_default();
         *quantity += u64::from(row.quantity);
         *zero |= row.quantity == 0;
-        if row.role != DeckRole::Companion {
+        if aside {
+            *sideboard.entry(id).or_default() += u64::from(row.quantity);
+        } else if row.role != DeckRole::Companion {
             report.total_slots += u64::from(row.quantity);
             *cards.entry(id).or_default() += u64::from(row.quantity);
         }
@@ -278,13 +288,14 @@ pub fn inspect_dynamic_deck(
         .iter()
         .map(|row| row.oracle_id.as_str())
         .collect();
-    let faults = construction_faults(format, &designated, &cards, |id| {
+    let faults = construction_faults(format, &designated, &cards, &sideboard, |id| {
         catalog.definition_by_oracle_id(id)
     });
     let mut over = BTreeSet::new();
     for fault in faults {
         report.deck_issues.push(match fault {
             ConstructionFault::Size => DeckGapCode::InvalidDeckSize,
+            ConstructionFault::Sideboard => DeckGapCode::InvalidSideboardSize,
             ConstructionFault::TooManyCards => DeckGapCode::TooManyCards,
             ConstructionFault::Commanders { .. } => DeckGapCode::UnsupportedCommanderConfiguration,
             ConstructionFault::Copies { oracle_id, .. } => {
@@ -353,7 +364,7 @@ pub fn inspect_dynamic_deck(
         if includes_zero || quantity > capacities::OWNED_LIMIT as u64 {
             issues.push(CardGapIssue::new(CardGapCode::InvalidQuantity));
         }
-        if identities[id] != 1 {
+        if identities[&(id, role == DeckRole::Sideboard)] != 1 {
             issues.push(CardGapIssue::new(CardGapCode::DuplicateOracleId));
         }
         if over.contains(id) {
@@ -362,12 +373,14 @@ pub fn inspect_dynamic_deck(
         if !is_oracle_id(id) {
             issues.push(CardGapIssue::new(CardGapCode::InvalidOracleId));
         } else if let Some(row) = artifact.lookup(id) {
-            inspect_index_row(row, format, checked, quantity, &mut issues);
+            let copies = |pile: &BTreeMap<&str, u64>| pile.get(id).copied().unwrap_or(0);
+            let copies = copies(&cards) + copies(&sideboard);
+            inspect_index_row(row, format, checked, copies, &mut issues);
         } else {
             issues.push(CardGapIssue::new(CardGapCode::ArchiveMissing));
         }
         if let Some(definition) = catalog.definition_by_oracle_id(id) {
-            if role != DeckRole::Companion {
+            if !matches!(role, DeckRole::Companion | DeckRole::Sideboard) {
                 report.compiled_slots += quantity;
             }
             inspect_definition(
@@ -376,7 +389,9 @@ pub fn inspect_dynamic_deck(
                 &mut issues,
             );
         }
-        if !issues.is_empty() {
+        // A card on both sides of the line is one problem, reported for the deck.
+        let told = (report.card_gaps.last()).is_some_and(|gap| gap.oracle_id == id);
+        if !issues.is_empty() && !(told && role == DeckRole::Sideboard) {
             issues.sort_unstable();
             issues.dedup();
             report.card_gaps.push(CardGaps {

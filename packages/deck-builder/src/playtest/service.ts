@@ -8,7 +8,7 @@ import { CARD_COLUMNS } from "../cards.ts";
 import { getSetting, setSetting, withTransaction } from "../db.ts";
 import { getDeck, requireDeck } from "../deck/service.ts";
 import { ServiceError } from "../errors.ts";
-import { formatOf } from "../formats.ts";
+import { formatOf, inDeck } from "../formats.ts";
 import type { TokenFacts } from "../token-catalog.ts";
 import { getMemory, remember } from "../memory.ts";
 import { hold, lean, type Held, type LeanPlaytest } from "./lean.ts";
@@ -97,7 +97,7 @@ function withBack(back: string | null | undefined): { image_back?: string | null
 export function dealtDeck(db: Database, actor: Actor, deckId: number): DealtDeck {
   const { deck, cards } = getDeck(db, actor, deckId);
   return { id: deckId, name: deck.name, revision: deck.revision, life: formatOf(deck.format).life,
-    cards: cards.filter(c => !c.maybe).flatMap(c => {
+    cards: cards.filter(inDeck).flatMap(c => {
       const card = tableCard(db, actor, c.oracle_id);
       let defaults = c.quantity;
       const groups: DealtDeck["cards"] = [];

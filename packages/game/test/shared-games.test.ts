@@ -39,7 +39,7 @@ function fixture(bots = 0) {
   let status: NativeGameStatus = { identity, consumers: Array(bots).fill("running"), people: [0, 1].map(seat => ({ seat, waiting_since: null, clock_expired: false, out: false })), rule_fault: false, limit_stop: null, outcome: null, catalog_sha256: "c".repeat(64) };
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(_format, decks) { return { state: "supported", identity, decks: decks.map(d => d.cards) }; },
+    async admit(_format, decks) { return { state: "supported", identity, decks }; },
     async checkBoard() { throw new Error("no board"); }, async board() { throw new Error("no board"); }, async lastAnswer() { return 1; },
     async ensure(game) { ensured.push(game); },
     async status() { return status; },
@@ -148,7 +148,7 @@ test("two people and two bots play: an own deck goes as agreed, or the start say
     const fills: unknown[] = [];
     f.adapter.admit = async (...call) => { 
       fills.push(call[1].map(deck => deck.fill));
-      return { state: "supported", identity, decks: call[1].map(deck => deck.fill ? deck.cards.map(card => card.oracle_id === "id-solring" ? { ...card, oracle_id: "id-llanowar" } : card) : deck.cards) };
+      return { state: "supported", identity, decks: call[1].map(deck => ({ cards: deck.fill ? deck.cards.map(card => card.oracle_id === "id-solring" ? { ...card, oracle_id: "id-llanowar" } : card) : deck.cards })) };
     };
     const { id } = await f.playing(), sent = f.ensured.at(-1)!;
     assert.deepEqual(fills, [[true, false, true, true]]);
