@@ -306,6 +306,16 @@ impl Walker<'_> {
                 }];
             }
         }
+        // "Put a number of counters equal to its power on target creature": a
+        // pronoun names something printed before it.
+        let start = |at: &str| self.starts.get(at).copied().flatten();
+        let later = |c: &Referent| {
+            mode_step(&c.at) == mode_step(anaphor.path)
+                && (start(anaphor.path).zip(start(&c.at))).is_some_and(|(word, at)| word < at)
+        };
+        if anaphor.it && candidates.iter().any(|c| !later(c)) {
+            candidates.retain(|c| !later(c));
+        }
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
         }

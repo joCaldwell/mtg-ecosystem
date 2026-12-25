@@ -32,7 +32,9 @@ pub(super) fn step_remove_counters(
     block: u32,
 ) -> Result<(), String> {
     let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-    let objects = txn.control_objects(&task, from)?;
+    // CR 400.7, 609.3: one that is gone has nothing to lose.
+    let mut objects = txn.control_objects(&task, from)?;
+    objects.retain(|&object| txn.current(object).is_ok());
     // CR 608.2f: one batch; only a single recipient has one actual count.
     let mut removed = Quantity::zero();
     let mut events = vec![];

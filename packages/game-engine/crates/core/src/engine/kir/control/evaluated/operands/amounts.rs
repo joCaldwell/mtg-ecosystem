@@ -1,10 +1,12 @@
 //! Stats of a measured object, and an earlier step's objects one by one.
 
+use std::borrow::Cow;
+
 use mtg_contracts::kir::{Side, Stat};
 
 use super::super::super::Task;
 use super::measured_member;
-use crate::engine::{ObjectBefore, Quantity, RulesTxn};
+use crate::engine::{ObjectBefore, Quantity, RulesTxn, StackInstance};
 
 impl RulesTxn {
     #[inline]
@@ -17,11 +19,19 @@ impl RulesTxn {
 /// for a step that wasn't performed or an object nobody saw.
 pub(in crate::engine) fn kept_members(
     txn: &RulesTxn,
-    task: &Task,
+    (task, entry): (Option<&Task>, Option<&StackInstance>),
     id: u32,
     side: Option<Side>,
 ) -> Result<Vec<ObjectBefore>, String> {
-    let Some(result) = txn.kept_result(task, id)? else {
+    let result = match (task, entry) {
+        (Some(task), _) => txn.kept_result(task, id)?,
+        // CR 601.2c, 603.7c: as a created trigger's targets are announced.
+        (None, Some(entry)) => {
+            (txn.taken_by(entry, id)?).map(|taken| Cow::Borrowed(taken.result()))
+        }
+        (None, None) => return Err("a step's object outside its steps".into()),
+    };
+    let Some(result) = result else {
         return Ok(vec![]);
     };
     let members = result.objects.iter();

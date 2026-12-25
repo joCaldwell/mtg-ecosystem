@@ -290,6 +290,35 @@ fn a_step_says_what_it_took_what_it_left_and_how_much() {
             "cast 0; x 2; t 5; pay 1,2,3,4,6,7; settle",
             "zone 5=E; life 1=20",
         ),
+        (
+            // CR 608.2h: the trigger's first instruction reads what it took.
+            "the toughness of the creature a trigger took",
+            &[record!("f7cac691-960f-4e36-8eae-f24bcdc1269b")],
+            "any; 0H Tip the Scales; 0B Swamp*3; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; libs Island*4",
+            "cast 0; pay 1,2,3; to_choice; pickc 4; settle",
+            "zone 4=G0; pt 5=4/4; pt 6=4/4",
+        ),
+        (
+            "a counter is not removed from what is gone",
+            &[record!("7b9ddff4-82f5-4068-8105-116b8a6180d5")],
+            "any; 0H Clockwork Beetle; 1B Colossal Dreadmaw; 0B Mountain; libs Island*9",
+            "play 0 pay=2 check; to_turn 1; to_turn 0; atk 0->1; to Blockers; blk 1->0; to_main 1",
+            "zone 0=G0; stack=0",
+        ),
+        (
+            "you may become a copy of a creature you pick only then",
+            &[record!("0c0d6c7e-a7cc-49e0-bf84-3fc33dd10b90")],
+            "any; 0B Deepfathom Echo; 0B Colossal Dreadmaw; 0B Grizzly Bears; 0L Forest; libs Island*4",
+            "to_choice; opt y; pickc 1; settle",
+            "pt 0=6/6",
+        ),
+        (
+            "the power of the creature that died, not of the one printed after it",
+            &[record!("9268d369-173e-4325-98f6-348beeb8ba62")],
+            "any; 0H Galuf's Final Act; 0H Lightning Bolt; 0B Forest*2; 0B Mountain*2; 0B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*4",
+            "cast 0; t 6; pay 2,3; settle; cast 1; t 6; pay 4; to_choice; t 7; settle",
+            "zone 6=G0; ctr 7:+1=3",
+        ),
     ]);
 }
 

@@ -115,7 +115,12 @@ fn choice(
     match domain {
         // Probe the same action with every candidate; nothing is chosen
         // before the offer is accepted.
-        ChoiceDomain::Objects { set, minimum, .. } => {
+        ChoiceDomain::Objects {
+            set,
+            minimum,
+            maximum,
+            ..
+        } => {
             let Some(set) = in_view(set) else {
                 return Ok(true);
             };
@@ -124,9 +129,21 @@ fn choice(
             if pool.is_empty() || Quantity::from(pool.len() as i64) < least {
                 return Ok(false);
             }
-            let mut child = task.child(0);
-            child.bindings.insert(var, Binding::Objects(pool));
-            performable(txn, &child, body)
+            let possible = |picked: Vec<_>| {
+                let mut child = task.child(0);
+                child.bindings.insert(var, Binding::Objects(picked));
+                performable(txn, &child, body)
+            };
+            // An action on one object reads that object, never several.
+            if maximum.as_fixed() != Some(&Quantity::from(1)) {
+                return possible(pool);
+            }
+            for picked in pool {
+                if possible(vec![picked])? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         }
         // CR 701.30b: with no opponent left there is no clash; the
         // instructions after the choice are done with whoever is chosen.
