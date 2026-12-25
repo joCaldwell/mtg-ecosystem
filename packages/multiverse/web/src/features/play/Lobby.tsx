@@ -28,7 +28,7 @@ function Seat({ index, deck, follows, gallery, disabled, onClick }: {
     {deck ? <>
       {deck.color_identity != null && <ColorIdentity colors={deck.color_identity} />}
       <span className={styles.details}>
-        <strong><span>{deck.name}</span>{gallery && <Chevron />}</strong>
+        <strong data-long={deck.name.length > 40 || undefined}><span>{deck.name}</span>{gallery && <Chevron />}</strong>
         <span>{commanderNames(deck)}</span>
       </span>
       {gallery && !!art.length && <span className={styles.credit}>Art by {art.map(c => c.artist).join(" / ")}</span>}

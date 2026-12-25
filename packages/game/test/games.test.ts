@@ -499,8 +499,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     // Host completes -> saveReplay reconciles late completion without trusting upload.
     f.setStatus({ outcome: { kind: "win", winner: 0 } });
     assert.deepEqual(await f.coordinator.saveReplay(OWNER, id, gz(packed), true), { saved: true, kept: false });
-    const boardGame = { ...await f.coordinator.get(OWNER, id), bots: null };
-    const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" } };
+    // The sixth player of a six-player game owns a card.
+    const boardGame = { ...await f.coordinator.get(OWNER, id), bots: null, opponents: Array<"bot">(5).fill("bot") };
+    const boardReplay = { ...packed, read: { ...packed.read, profile: "commander-board" }, pools: { ...packed.pools, objects: [{ ...objects[0], owner: 5 }, ...objects.slice(1)] } };
     assert.doesNotThrow(() => validateUploadedReplay(gz(boardReplay), true, boardGame));
     assert.throws(() => validateUploadedReplay(gz(packed), true, boardGame), { status: 400 });
     // Owner recap gets lightweight summary; foreign and agent calls are refused.
