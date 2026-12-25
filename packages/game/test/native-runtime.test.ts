@@ -15,7 +15,7 @@ import { gameApplication } from "../server/index.ts";
 import { catalogEnvironment, createNativeAdmission, nativeAdmissionFromEnvironment } from "../server/native-admission.ts";
 import { createNativeCatalogService } from "../server/native-catalog-service.ts";
 import { createNativeLifecycle } from "../server/native-lifecycle.ts";
-import type { GameDeck, GameDiagnosticEvent, GameIdentity, GameRecord } from "../shared/contracts.ts";
+import type { GameDeck, GameDiagnosticEvent, GameIdentity, HostGame, StoredGame } from "../shared/contracts.ts";
 
 process.umask(0o077);
 const identity: GameIdentity = { catalog_sha256: "b".repeat(64), profile: "fixture", engine_build_id: "engine", server_build_id: "server" };
@@ -140,7 +140,7 @@ test("a lifecycle child's exit diagnostic carries its exit code and a credential
   const fixture = await admissionFixture(`process.stdin.resume();console.error('GET http://127.0.0.1:9/v1?token=x\\nError: "native resume(0) failed: Busy" at 0123456789abcdef0123456789abcdef');process.exit(3)`);
   const events: GameDiagnosticEvent[] = [], directory = await mkdtemp(join(tmpdir(), "native-exit-"));
   const adapter = createNativeLifecycle({ executable: fixture.executable, identity, directory, humanOrigin: "http://127.0.0.1:8787", diagnostic: event => { events.push(event); } });
-  const game = { id: "d".repeat(32), deck, bots: [deck, deck, deck], identity } as GameRecord;
+  const game = { id: "d".repeat(32), modes: ["person", "bot", "bot", "bot"], decks: [deck, deck, deck, deck], deck_sha256: deck.sha256, identity } satisfies HostGame;
   try {
     await assert.rejects(adapter.ensure(game, AbortSignal.timeout(5_000)));
     for (let waited = 0; waited < 2_000 && !events.some(event => event.source === "adapter" && event.stage === "child"); waited += 10) {
@@ -167,7 +167,7 @@ function nativeFixture() {
   const selected = source.decks[0] as { commanders: string[]; cards: { oracle_id: string; count: number }[] };
   const capture = { deck_id: 1, revision: 1, cards: selected.cards.map(c => ({ oracle_id: c.oracle_id, quantity: c.count, role: selected.commanders.includes(c.oracle_id) ? "commander" as const : "card" as const })).sort((a, b) => a.oracle_id.localeCompare(b.oracle_id)) };
   const human = { ...capture, sha256: createHash("sha256").update(JSON.stringify(capture)).digest("hex") };
-  const game: GameRecord = { id: randomBytes(16).toString("hex"), deck: human, bots: [human, human, human], identity: id, state: "provisioning", pause: null, outcome: null, created_at: Date.now(), updated_at: Date.now(), human_waiting_since: null, consumers_stopped: false };
+  const game: StoredGame = { id: randomBytes(16).toString("hex"), modes: ["person", "bot", "bot", "bot"], deck: human, others: [human, human, human], identity: id, state: "provisioning", pause: null, outcome: null, created_at: Date.now(), updated_at: Date.now(), waits: [], consumers_stopped: false };
   const wrapper = join(directory, "native-0022"), quoted = "'" + executable!.replaceAll("'", String.fromCharCode(39, 92, 39, 39)) + "'";
   writeFileSync(wrapper, ["#!/bin/sh", "umask 0022", `exec ${quoted} "$@"`, ""].join("\n"), { mode: 0o700 });
   return { game, options: { executable: wrapper, directory, identity: id, humanOrigin: "http://127.0.0.1:8787" }, root: join(directory, game.id) };

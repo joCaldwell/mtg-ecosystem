@@ -3,7 +3,7 @@
 // frame. The site asks; the server performs NativeGameAdapter operations on
 // its own machine and answers. The site runs no game logic.
 import { parseSeatBootstrap } from "@multiverse/game-server-sdk";
-import type { GameIdentity, GameOpeningReads, GameRecord, HumanSeatResult, NativeGameAdapter } from "../shared/contracts.ts";
+import type { GameIdentity, GameOpeningReads, HumanSeatResult, NativeGameAdapter, SeatCall } from "../shared/contracts.ts";
 
 export const RELAY_VERSION = 1;
 export const RELAY_LIMITS = {
@@ -104,10 +104,10 @@ export function parseRelease(value: unknown): ServerRelease | null {
 /** The site cannot read the server's private seat files, so it checks every
  * public binding; the server compared the capability with its private copy
  * before sending the bytes. */
-export function validRemoteSeat(bytes: string, game: GameRecord, humanOrigin: string): boolean {
+export function validRemoteSeat(bytes: string, game: SeatCall, humanOrigin: string): boolean {
   try {
     const seat = parseSeatBootstrap(bytes);
-    return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
+    return seat.viewer === game.seat && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
       && seat.server_build_id === game.identity.server_build_id;
   } catch { return false; }
 }
@@ -121,30 +121,30 @@ export function validOpeningReads(value: unknown): value is GameOpeningReads {
   return typeof v.resume === "string" && v.resume.length > 0 && Buffer.byteLength(v.resume) <= 2 * 1024 * 1024;
 }
 
-/** Collect the human seat bootstrap and, when proxy reads are available on the
+/** Collect one seat's bootstrap and, when proxy reads are available on the
  * host, the initial session wire payloads at loopback speed. Falls back to
  * bootstrap alone when any opening read is unavailable. */
-export async function collectOpening(adapter: NativeGameAdapter, game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult> {
+export async function collectOpening(adapter: NativeGameAdapter, game: SeatCall, signal: AbortSignal): Promise<HumanSeatResult> {
   const bootstrap_file = await adapter.humanBootstrap(game, signal);
   if (!adapter.proxy) return { bootstrap_file };
   let seat: ReturnType<typeof parseSeatBootstrap>;
   try { seat = parseSeatBootstrap(bootstrap_file); } catch { return { bootstrap_file }; }
-  if (seat.viewer !== 0 || seat.match_id !== game.id) return { bootstrap_file };
+  if (seat.viewer !== game.seat || seat.match_id !== game.id) return { bootstrap_file };
   const authorization = `Bearer ${seat.capability}`;
   const openingSignal = AbortSignal.any([signal, AbortSignal.timeout(1_500)]);
   try {
     const [configReply, resumeReply] = await Promise.all([
-      adapter.proxy(game, { method: "GET", path: "/client-config.json", body: "", authorization: "" }, openingSignal),
-      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal),
+      adapter.proxy({ ...game, request: { method: "GET", path: "/client-config.json", body: "", authorization: "" } }, openingSignal),
+      adapter.proxy({ ...game, request: { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization } }, openingSignal),
     ]);
     if (configReply.status !== 200 || resumeReply.status !== 200) return { bootstrap_file };
     let resumeBody = resumeReply.body;
     try {
       const parsedResume = JSON.parse(resumeBody) as { state?: { status?: unknown }; next?: unknown };
       if (parsedResume?.state?.status === "pending" && typeof parsedResume.next === "string" && /^\d+$/.test(parsedResume.next)) {
-        const page = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/events?after=${parsedResume.next}&limit=32&wait_ms=1000`, body: "", authorization }, openingSignal);
+        const page = await adapter.proxy({ ...game, request: { method: "GET", path: `/v1/matches/${game.id}/events?after=${parsedResume.next}&limit=32&wait_ms=1000`, body: "", authorization } }, openingSignal);
         if (page.status === 200) {
-          const refreshed = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal);
+          const refreshed = await adapter.proxy({ ...game, request: { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization } }, openingSignal);
           if (refreshed.status === 200) resumeBody = refreshed.body;
         }
       }
