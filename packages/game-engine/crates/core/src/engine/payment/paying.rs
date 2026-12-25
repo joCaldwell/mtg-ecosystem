@@ -137,8 +137,13 @@ impl Paying {
         }
     }
 
+    /// CR 118.3c, 608.2c: its payer can't decline a required price once the
+    /// mana for it is in their pool; they may always leave mana unmade.
     fn must(&self, txn: &RulesTxn) -> Result<bool, String> {
-        Ok(self.step(txn)?.is_some_and(|step| step.must))
+        if !self.step(txn)?.is_some_and(|step| step.must) {
+            return Ok(false);
+        }
+        Ok(self.cost.mana.is_none() || self.spending.is_some() || self.funded(txn)?)
     }
 
     fn asks_amount(&self, txn: &RulesTxn) -> Result<bool, String> {
@@ -852,7 +857,27 @@ pub(in crate::engine) fn cancellable(txn: &RulesTxn, payment: &Paying) -> Result
         payment.stage,
         PayStage::Which | PayStage::Offer | PayStage::Draw
     );
-    Ok(begun && !payment.must(txn)?)
+    // A mana ability under way can always be taken back ([`cancel`]).
+    Ok(begun && (txn.paying().is_none() || !payment.must(txn)?))
+}
+
+/// CR 734.1: takes back the mana abilities under way, whose receipts are
+/// `nested`, and the payment with them unless it is already due.
+pub(in crate::engine) fn cancel(
+    txn: &mut RulesTxn,
+    mut payment: Paying,
+    mut nested: Vec<ManaActivationReceipt>,
+) -> Result<(), String> {
+    if payment.step(txn)?.is_some_and(|step| step.must) && !nested.is_empty() {
+        nested = txn.undo_mana_receipts(payment.payer, &nested)?;
+    }
+    // One that stays still owes the mana earlier ones made for it.
+    payment.receipts.append(&mut nested);
+    if payment.must(txn)? {
+        install(txn, payment);
+        return Ok(());
+    }
+    abandon(txn, &payment, true, true)
 }
 
 /// CR 734.1: an abandoned payment reverses its mana activations when `undo`
@@ -864,8 +889,17 @@ pub(in crate::engine) fn abandon(
     undo: bool,
     declined: bool,
 ) -> Result<(), String> {
+    let mut kept = vec![];
     if undo && txn.is_live(payment.payer) {
-        txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+        kept = txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+    }
+    // CR 118.3c: the pool it goes back to may already hold what is due.
+    if undo && payment.cost.mana.is_some() && txn.is_live(payment.payer) {
+        let mut again = payment.clone();
+        (again.receipts, again.spending) = (kept, None);
+        if again.must(txn)? {
+            return advance(txn, again);
+        }
     }
     if declined {
         answered(txn, payment, false)?;

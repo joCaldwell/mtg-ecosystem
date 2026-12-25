@@ -1,5 +1,6 @@
 import type { PlayBadge } from '@multiverse/game-ui';
 import { seatHandle } from '../../decisions/table-choice.ts';
+import { answerWords } from '../../presentation/live-faces.ts';
 import type { View } from '../../presentation/live-printings.ts';
 
 /* A choice under way as core shows it to every seat (`view.choosing`): who
@@ -33,9 +34,14 @@ export function waitingTitle(view: View, names: Names): string {
 }
 
 /** The answers given so far, in turn order, as a vote's ballots read:
- * "Seat 2 → yes · You → no". A player core lists no answer for is not named. */
+ * "Seat 2 → yes · You → no", or what each named: "Seat 2 → bottom". A player
+ * core lists no answer for is not named. */
 export function answersSoFar(view: View, names: Names): string | null {
-  return view.choosing?.answers?.map(([player, accepted]) => `${nameIn(names, player)} → ${accepted ? 'yes' : 'no'}`).join(' · ') || null;
+  const { answers = [], named = [] } = view.choosing ?? {};
+  return [
+    ...answers.map(([player, accepted]) => [player, accepted ? 'yes' : 'no'] as const),
+    ...named.map(({ player, answer }) => [player, answerWords(answer, (seat) => nameIn(names, seat))] as const),
+  ].map(([player, said]) => `${nameIn(names, player)} → ${said}`).join(' · ') || null;
 }
 
 /** Core's announced picks, named by the fate core gives them. A set `kept`

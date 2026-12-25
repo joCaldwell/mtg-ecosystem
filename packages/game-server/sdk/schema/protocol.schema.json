@@ -11419,7 +11419,7 @@
     },
     "RevealedChoice": {
       "additionalProperties": false,
-      "description": "One answer given in secret and now public.",
+      "description": "One answer everyone knows, and the player it is about.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/ChoiceAnswer"
@@ -14260,6 +14260,13 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "named": {
+          "description": "CR 101.4b: what was named for each earlier player of the same choice,\nsuch as \"top\", in the order asked. A choice made in secret lists none.",
+          "items": {
+            "$ref": "#/$defs/RevealedChoice"
+          },
+          "type": "array"
         },
         "paying": {
           "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",

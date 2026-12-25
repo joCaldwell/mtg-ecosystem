@@ -202,8 +202,9 @@ impl Walk<'_, '_> {
             return unaudited("random card beside another payment");
         }
         if let Some(mana) = mana {
-            // "If you can't" has no mana window to fail in.
-            if *must {
+            // CR 118.3c: whether the pool covers it is asked of one plain
+            // price, with no half to choose and nothing beside it.
+            if *must && (pay.price.0.len() > 1 || !terms.is_empty() || !mana.hybrid.is_empty()) {
                 return unaudited("unsupported required resolution payment");
             }
             self.mana_payment(who, mana)?;

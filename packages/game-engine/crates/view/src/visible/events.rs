@@ -590,7 +590,7 @@ pub enum VisibleTableEvent {
     },
 }
 
-/// One answer given in secret and now public.
+/// One answer everyone knows, and the player it is about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevealedChoice {
