@@ -31,6 +31,8 @@ enum Told {
     /// Who got it, who controls its source, that card, the mana and the batch
     /// that carries it.
     Mana(u8, u8, Option<String>, Vec<(Color, Quantity)>, char),
+    /// Who chose what as an effect resolved, and whether in secret.
+    Chose(bool, Vec<(u8, VisibleAnswer)>),
     /// A created token's name.
     Token(Option<String>),
 }
@@ -68,6 +70,12 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         } => Some(Told::Placed(end, count, cards)),
         E::Shuffled { player } => Some(Told::Shuffled(player.0, under)),
         E::TapChanged { objects, tapped } => Some(Told::Tap(objects.len(), tapped)),
+        E::ChoicesMade { secretly, choices } => Some(Told::Chose(
+            secretly,
+            (choices.into_iter())
+                .map(|row| (row.player.0, row.answer))
+                .collect(),
+        )),
         E::TokenCreated { name, .. } => Some(Told::Token(name)),
         E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
         E::KeywordAction {
@@ -116,7 +124,10 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 19] = [
+    let rows: [Row; 20] = [
+        // Tidal Visionary's color is chosen in the open as its ability resolves.
+        (&[record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28")], "any; 0B Tidal Visionary; 1B Grizzly Bears".into(), "act 0; t 1; choice; col U; settle",
+            "col 1=U", vec![Told::Tap(1, true), Told::Chose(false, vec![(0, VisibleAnswer::Color { color: Color::U })])]),
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),

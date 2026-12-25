@@ -133,8 +133,8 @@ pub(in crate::engine) enum Beat {
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
-    /// Who chose, and what they had chosen in secret.
-    ChoicesRevealed(Vec<RevealedChoice>),
+    /// Whether in secret, who chose, and what.
+    ChoicesMade(bool, Vec<RevealedChoice>),
     /// The declaration, and the mana and life it cost.
     Attacks(
         Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
@@ -262,10 +262,17 @@ pub(in crate::engine) fn push_piles(
     Ok(())
 }
 
-/// Tells every seat what players chose in secret.
-pub(in crate::engine) fn choices_revealed(txn: &mut RulesTxn, answers: &[kir::ChoiceAnswer]) {
-    if let Some(events) = &mut txn.table_events {
-        events.push(Beat::ChoicesRevealed(kept::answers_shown(answers)));
+/// Tells every seat what players chose; objects show for themselves.
+pub(in crate::engine) fn choices_made(
+    txn: &mut RulesTxn,
+    secretly: bool,
+    answers: &[kir::ChoiceAnswer],
+) {
+    let choices = kept::choices_shown(answers);
+    if let Some(events) = &mut txn.table_events
+        && !choices.is_empty()
+    {
+        events.push(Beat::ChoicesMade(secretly, choices));
     }
 }
 
@@ -1233,7 +1240,8 @@ impl Beat {
                 Event::PilesSeparated { player, piles }
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
-            Self::ChoicesRevealed(ref choices) => Event::ChoicesRevealed {
+            Self::ChoicesMade(secretly, ref choices) => Event::ChoicesMade {
+                secretly,
                 choices: choices.clone(),
             },
             Self::Reveal(ref r) => {

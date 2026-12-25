@@ -191,10 +191,11 @@ pub struct ManaUses {
     pub pays: Vec<CostPart>,
     /// It can pay into the own cost now waiting (`paid.funding`).
     pub funds: bool,
-    /// The parts of `pays` for which one click picks it. A side effect, mana
-    /// chosen on activation or a tie needs the menu, but where any mana pays,
-    /// a tie that nothing visible can tell apart goes to a color not
-    /// otherwise owed.
+    /// The parts of `pays` for which one click picks it, as nothing its source
+    /// does instead is better for the rest of the payment. Mana chosen on
+    /// activation or a tie needs the menu, but where any mana pays, a tie that
+    /// nothing visible can tell apart goes to a color not otherwise owed. It
+    /// may cost something, as its option says; that picks between no colors.
     pub click: Vec<CostPart>,
 }
 
@@ -2356,7 +2357,7 @@ impl<'a> Staging<'a> {
         let useful = |p: &Production<'_>| need.iter().any(|slot| p.pays(*slot));
         (self.choices())
             .filter_map(|(_, choices)| match best(&choices, spendable, useful)[..] {
-                [at] => Some(choices[at].0.clone()),
+                [at] if !choices[at].1.harmful() => Some(choices[at].0.clone()),
                 _ => None,
             })
             .collect()
@@ -2375,6 +2376,10 @@ impl<'a> Staging<'a> {
         let made = |at: &usize| choices[*at].1.made;
         let plain = |p: &Production<'_>| p.cost.is_none() && !p.option.restricted;
         let first = tied.first()?;
+        let costs = |at: &usize| {
+            let option = choices[*at].1.option;
+            (&option.effects, option.reversible)
+        };
         let amount = Quantity::from(i64::try_from(made(first).len()).ok()?);
         // A symbol takes one mana, and none may be left over.
         let room = match part {
@@ -2387,7 +2392,11 @@ impl<'a> Staging<'a> {
             || !self.made.alike.contains(&candidate)
             || amount > room
             || !(tied.iter())
-                .all(|at| plain(&choices[*at].1) && made(at).len() == made(first).len())
+                .all(|at| {
+                    plain(&choices[*at].1)
+                        && made(at).len() == made(first).len()
+                        && costs(at) == costs(first)
+                })
         {
             return None;
         }
@@ -2471,8 +2480,7 @@ impl<'a> Staging<'a> {
     }
 }
 
-/// The best of a source's choices, when they are spendable and do no harm:
-/// useful first, then without side effects, then without a cost or
+/// The best of a source's choices, when they are spendable: useful first, then without side effects, then without a cost or
 /// restriction. One click needs just one, or a tie that nothing breaks.
 fn best(
     choices: &[(PlannedMana, Production<'_>)],
@@ -2486,7 +2494,7 @@ fn best(
     };
     let least = choices.iter().map(|(_, p)| rank(p)).min();
     let tied = (choices.iter().enumerate()).filter(|(_, (_, p))| Some(rank(p)) == least);
-    let fits = |p: &Production<'_>| spendable(p) && !p.harmful() && !p.made.is_empty();
+    let fits = |p: &Production<'_>| spendable(p) && !p.made.is_empty();
     let tied: Vec<_> = tied.map(|(at, (_, p))| (at, fits(p))).collect();
     if tied.iter().all(|(_, fits)| *fits) {
         tied.into_iter().map(|(at, _)| at).collect()

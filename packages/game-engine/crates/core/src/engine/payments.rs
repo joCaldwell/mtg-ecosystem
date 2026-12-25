@@ -186,6 +186,10 @@ impl RulesTxn {
     // The permanent's own tap abilities and summoning sickness are irrelevant.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
+    pub(super) fn stage_taps_again(&mut self, staged: &[(ObjectId, TapPay)]) -> Result<(), String> {
+        stage_taps_again(self, staged)
+    }
+    #[inline]
     pub(super) fn tap_payment_candidates(
         &self,
         entry: &StackInstance,
@@ -542,6 +546,39 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
     rules.frame = Frame::Mana { cast };
     if drawn && let Some(state) = &mut rules.match_state {
         state.random.open = None;
+    }
+    Ok(())
+}
+/// Reserves again those of `staged` that the price now set still takes, in
+/// their order, whichever of its symbols each pays.
+fn stage_taps_again(txn: &mut RulesTxn, staged: &[(ObjectId, TapPay)]) -> Result<(), String> {
+    if staged.is_empty() || !matches!(txn.state.rules.frame, Frame::Mana { .. }) {
+        return Ok(());
+    }
+    let asked = txn.frame_decision()?.ok_or("missing payment decision")?;
+    let mut picks = vec![];
+    let mut kept = vec![];
+    let mut pays = vec![];
+    for (object, _) in staged {
+        let row = Candidate::Object { object: *object };
+        let Some(at) = asked.candidates.iter().position(|c| *c == row) else {
+            continue;
+        };
+        picks.push(TapPick {
+            candidate: at as u32,
+            pay: None,
+        });
+        match asked.shape.assign_taps(&picks) {
+            Ok(assigned) => {
+                kept.push(*object);
+                pays = assigned;
+            }
+            Err(_) => drop(picks.pop()),
+        }
+    }
+    let selected: Vec<_> = kept.into_iter().zip(pays).collect();
+    if let Frame::Mana { cast } = &mut txn.rules_mut().frame {
+        cast.tap_payment = (!selected.is_empty()).then_some(selected);
     }
     Ok(())
 }

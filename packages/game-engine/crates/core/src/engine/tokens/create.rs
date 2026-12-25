@@ -28,7 +28,7 @@ impl RulesTxn {
         entry: (
             CardFace,
             bool,
-            Option<EntryAttack>,
+            Option<(EntryAttack, mtg_view::TokenOf)>,
             &[(CounterKind, Quantity)],
         ),
         paying: &mut Quantity,
@@ -168,7 +168,7 @@ fn enter_token(
     (face, tapped, attacking, counters): (
         CardFace,
         bool,
-        Option<EntryAttack>,
+        Option<(EntryAttack, mtg_view::TokenOf)>,
         &[(CounterKind, Quantity)],
     ),
     paying: &mut Quantity,
@@ -242,8 +242,9 @@ fn enter_token(
     // CR 508.4: what it attacks is chosen as it enters, from the settled
     // entrant.
     let defender = match attacking {
-        Some(attack) => {
-            txn.defer_replacement(prior.settle_entry_attack(&entrant, Some(&identity), attack))?
+        Some((attack, place)) => {
+            let token = Some((&identity, place));
+            txn.defer_replacement(prior.settle_entry_attack(&entrant, token, attack))?
         }
         None => None,
     };
@@ -503,7 +504,8 @@ fn apply_token_creation(
     let mut objects = Vec::new();
     let mut attackers = Vec::new();
     let mut paying = Quantity::zero();
-    for _ in 0..count {
+    for number in 1..=count {
+        let place = mtg_view::TokenOf { number, of: count };
         let card = txn.next_token_card()?;
         let (spec, definition) = match spec {
             TokenCreationSpec::Copy { original, .. } => (
@@ -531,7 +533,12 @@ fn apply_token_creation(
                 replaced_by: None,
                 definition: Some(definition),
             },
-            (face, tapped, attacking, &counters),
+            (
+                face,
+                tapped,
+                attacking.map(|attack| (attack, place)),
+                &counters,
+            ),
             &mut paying,
         )? {
             objects.push(object);

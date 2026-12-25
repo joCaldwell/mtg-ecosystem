@@ -74,8 +74,22 @@ pub enum EntryQuestion {
     /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
     Attack {
         entrant: ObjectId,
+        /// The token being created; none for a card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<AttackingToken>,
         defenders: Vec<AttackDefender>,
     },
+}
+
+/// A token that enters attacking, as its creator is asked about it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttackingToken {
+    /// None for a copy of a face-down permanent (CR 708.2a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its place among those created with it.
+    pub place: mtg_view::TokenOf,
 }
 
 /// The answer to one [`EntryQuestion`].

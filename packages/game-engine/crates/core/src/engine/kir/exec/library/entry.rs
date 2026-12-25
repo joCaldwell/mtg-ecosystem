@@ -731,7 +731,11 @@ fn entry_question_decision(
             };
             txn.pick_objects(player, reason, objects, count)
         }
-        EntryQuestion::Attack { entrant, defenders } => {
+        EntryQuestion::Attack {
+            entrant,
+            token,
+            defenders,
+        } => {
             let subject = shown.then_some(Candidate::Object { object: entrant });
             let first = u32::from(shown);
             let mut candidates: Vec<_> = subject.into_iter().collect();
@@ -747,7 +751,10 @@ fn entry_question_decision(
             );
             txn.decision(
                 player,
-                Reason::AttackDestination,
+                Reason::AttackDestination {
+                    token: token.map(|token| token.place).filter(|place| place.of > 1),
+                    previous: vec![],
+                },
                 candidates,
                 Shape::Pick {
                     slots: vec![Slot {

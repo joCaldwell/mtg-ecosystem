@@ -4,7 +4,7 @@ use super::{Prompt, nouns::number, replacement};
 use crate::engine::decision_context::{object_candidate_text, player_name};
 use crate::engine::{
     Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, PlayerId,
-    Reason, RulesTxn, Shape, SlotLabel, Viewer,
+    PlayerTargetEntity, Reason, RulesTxn, Shape, SlotLabel, Viewer,
     combat::{Asked, BoundPlayer, RuleSource},
 };
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
@@ -41,15 +41,29 @@ pub(super) fn describe_combat(
             empty = Some("No blocks");
             ("Blocks", "Choose creatures to block with".into())
         }
-        AttackDestination => {
+        AttackDestination { token, previous } => {
             verb = Some("Attack");
             let frame = &txn.state.rules.frame;
             name = replacement::mover(txn, viewer, frame).or(name);
-            let entrant = replacement::entering(txn, viewer, frame);
+            let entrant = replacement::entering(txn, viewer, frame)
+                .or_else(|| replacement::entering_token(frame).map(str::to_owned));
             let moved = replacement::holder(frame)
                 .is_some_and(|id| txn.state.rules.objects.contains_key(&id.card));
             let unnamed = if moved { "the creature" } else { "the token" };
-            let entrant = entrant.as_deref().unwrap_or(unnamed);
+            let mut entrant = entrant.unwrap_or_else(|| unnamed.to_owned());
+            if let Some(token) = token {
+                entrant.push_str(&format!(" ({} of {})", token.number, token.of));
+            }
+            if !previous.is_empty() {
+                let named = |defender: &PlayerTargetEntity| match defender {
+                    PlayerTargetEntity::Player { player } => player_name(*player),
+                    PlayerTargetEntity::Object { object } => {
+                        object_candidate_text(txn, viewer, object, false)
+                    }
+                };
+                let previous: Vec<_> = previous.iter().map(named).collect();
+                ctx.detail = Some(format!("Already attacking: {}", previous.join(", ")));
+            }
             (
                 "Entering attacker",
                 format!("Choose what {entrant} attacks"),
