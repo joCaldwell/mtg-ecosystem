@@ -103,5 +103,5 @@ test("turn-history player qualifiers, library-origin graveyard pools, per-turn c
     ["For any number of opponents, that player loses 1 life."],
   ]);
   const [line] = parseOracleText("Destroy target creature. Its controller loses life equal to that mana value.").lines;
-  assert.deepEqual(line.ok ? null : [line.construct, line.token], ["refs.parseAmountTerm", "mana"]);
+  assert.deepEqual(line.ok ? null : [line.construct, line.token], ["ref-amounts.parseAmountTerm", "mana"]);
 });

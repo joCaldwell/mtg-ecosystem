@@ -5,7 +5,7 @@ import { costText } from '../web/src/mana/cost.ts';
 import { adviceAt, autoPayState, loadAdvice, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
-import { pairChoose, undeclared, withPairs } from '../web/src/features/live/live-table-model.ts';
+import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
 import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
@@ -281,6 +281,15 @@ test('the next blocker clicked onto a pile of attackers takes one no one blocks,
   const one = block(emptyTableDraft(asked), 'b-1', 0), counts = (picks: TableDraft) => piles(picks).map((pile) => [pile.ids.length, pile.card.marks?.[0]?.short]);
   assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
     [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
+  // The right blocker blocked first: its copy still stands to the right, so the lines don't cross.
+  // Three alike blockers in one pile count once, and an attacker on its own board is ordered too.
+  const lane = (id: string, ids: string[], part = (_: string): string | null => null) => [[{ id, label: '', cards: ids.map((c) => ({ id: c, face: { name: c }, stackKey: id, stackPart: part(c) })) }]];
+  const own = lane('creatures', ['b-1', 'b-2', 'b-3', 'b-4'], (id) => id === 'b-2' ? 'a-1' : 'a-2');
+  const lines = [['b-2', 'a-1'], ['b-1', 'a-2'], ['b-3', 'a-2'], ['b-4', 'a-2']].map(([blocker, attacker]) => ({ blocker, attacker }));
+  const foes = lane('attackers', ['a-1', 'a-2', 'a-3']), ids = (rows: { cards: readonly { id: string }[] }[][]) => rows[0]![0]!.cards.map(({ id }) => id);
+  const uncrossed = (fight: object) => withUncrossed({ hand: { cards: [] }, blocks: lines, ...fight } as unknown as Parameters<typeof withPairs>[0]) as unknown as { battlefield: typeof foes; opponents: { battlefield: typeof foes }[] };
+  assert.deepEqual([ids(uncrossed({ battlefield: [...foes, ...own] }).battlefield), ids(uncrossed({ battlefield: own, opponents: [{ cards: [], battlefield: foes }] }).opponents[0]!.battlefield)],
+    [['a-2', 'a-1', 'a-3'], ['a-2', 'a-1', 'a-3']]);
 });
 
 // ---- Priority stops and yields ----
@@ -355,6 +364,10 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
   assert.deepEqual([pool([], ['hand1', 'hand2']), choiceNote(offer(), { prompt: 'Cast a card?', detail: 'You may cast a spell from your hand.', among: ['hand1', 'hand2'] })], [[], 'None of the cards can be played now. You may cast a spell from your hand.']);
   // A lone card is the bar's button, or shown when that button is missing.
   assert.deepEqual([pool(['x1'], ['x1']), pool([], ['x1'])], [[], ['x1']]);
+  // Wishclaw Talisman: only what the opponent is for, not the cost or the search before it.
+  const seats = { reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'player', player: 1 }] } as unknown as Decision;
+  const wish = '{1}, {T}, Remove a wish counter from this artifact: Search your library for a card, put it into your hand, then shuffle. An opponent gains control of this artifact. Activate only during your turn.';
+  assert.equal(choiceNote(seats, { prompt: 'Choose an opponent', instruction: { source_block: 1, text: wish } }), 'An opponent gains control of this artifact.');
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {
