@@ -15,15 +15,15 @@ interface Connection {
   hello?: Hello;
   greeted?: boolean;
   adapter?: NativeGameAdapter;
-  pending: Map<number, { op: RelayOperation; speculative?: boolean; resolve(value: unknown): void; reject(error: Error): void }>;
+  pending: Map<number, { op: RelayOperation; speculative?: boolean; held: boolean; resolve(value: unknown): void; reject(error: Error): void }>;
   next: number;
   heard: number;
   tokens: number;
   refilled: number;
   /** Data frames of the message being received, charged once it is read. */
   fragments: number;
-  /** Cancelled requests whose replies are still owed; each holds its slot. */
-  cancelled: Set<number>;
+  /** Cancelled requests whose replies are still owed; each holds its slot. The value: a held poll's. */
+  cancelled: Map<number, boolean>;
 }
 export interface ServerRelayOptions {
   /** Whether this site launches games on a server's exact build. */
@@ -38,6 +38,9 @@ export interface ServerRelayOptions {
   now?: () => number;
   limits?: Partial<Record<keyof typeof RELAY_LIMITS, number>>;
 }
+/** A seat's events read that waits for the next one: a browser's poll. */
+const heldPoll = (op: RelayOperation, args: Record<string, unknown>) =>
+  op === "proxy" && /\/events\?(?:.*&)?wait_ms=[1-9]/.test((args.request as { path?: string } | undefined)?.path ?? "");
 const failure = () => new Error("Self-hosted server unavailable");
 /** A proxied reply; the server gzips large bodies for this hop (self-hosted-bridge.ts). */
 function unpack(reply: unknown): { status: number; body: string } {
@@ -104,17 +107,19 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
 
   function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
     if (!connection.peer.open || online.get(connection.server) !== connection) return Promise.reject(failure());
-    if (connection.pending.size + connection.cancelled.size >= limits.pending) return Promise.reject(failure());
+    const held = heldPoll(op, args);
+    const waiting = [...[...connection.pending.values()].map(call => call.held), ...connection.cancelled.values()].filter(poll => poll === held).length;
+    if (waiting >= (held ? limits.held : limits.pending)) return Promise.reject(failure());
     signal.throwIfAborted();
     const id = connection.next++;
     return new Promise<unknown>((resolve, reject) => {
       const abort = () => {
-        if (connection.pending.delete(id)) { connection.cancelled.add(id); connection.peer.send(JSON.stringify({ type: "cancel", id })); }
+        if (connection.pending.delete(id)) { connection.cancelled.set(id, held); connection.peer.send(JSON.stringify({ type: "cancel", id })); }
         reject(failure());
       };
       signal.addEventListener("abort", abort, { once: true });
       const settle = <T>(done: (value: T) => void) => (value: T) => { signal.removeEventListener("abort", abort); connection.pending.delete(id); done(value); };
-      connection.pending.set(id, { op, ...(op === "ensure" && args.speculative === true ? { speculative: true } : {}), resolve: settle(resolve), reject: settle(reject) });
+      connection.pending.set(id, { op, held, ...(op === "ensure" && args.speculative === true ? { speculative: true } : {}), resolve: settle(resolve), reject: settle(reject) });
       if (!connection.peer.send(JSON.stringify({ type: "request", id, op, args }))) connection.pending.get(id)?.reject(failure());
     });
   }
@@ -229,7 +234,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         frame: control => { if (!connection) return; if (control) charge(connection); else connection.fragments++; },
       });
       if (!peer) return;
-      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0, cancelled: new Set() };
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now(), fragments: 0, cancelled: new Map() };
       connections.add(connection);
       const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
       helloTimer.unref();
