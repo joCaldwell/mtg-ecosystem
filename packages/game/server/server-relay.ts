@@ -5,6 +5,7 @@
 import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
 import type { GameIdentity, GameOpening, GameServerAdapters, HumanSeatResult, NativeBoard, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
+import { heldPoll } from "./native-routes.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
 import { CLOSE, parseHello, RELAY_LIMITS, validOpeningReads, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease, type SiteMessage } from "./relay-protocol.ts";
 
@@ -38,9 +39,6 @@ export interface ServerRelayOptions {
   now?: () => number;
   limits?: Partial<Record<keyof typeof RELAY_LIMITS, number>>;
 }
-/** A seat's events read that waits for the next one: a browser's poll. */
-const heldPoll = (op: RelayOperation, args: Record<string, unknown>) =>
-  op === "proxy" && /\/events\?(?:.*&)?wait_ms=[1-9]/.test((args.request as { path?: string } | undefined)?.path ?? "");
 const failure = () => new Error("Self-hosted server unavailable");
 /** A proxied reply; the server gzips large bodies for this hop (self-hosted-bridge.ts). */
 function unpack(reply: unknown): { status: number; body: string } {
@@ -107,7 +105,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
 
   function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
     if (!connection.peer.open || online.get(connection.server) !== connection) return Promise.reject(failure());
-    const held = heldPoll(op, args);
+    const held = op === "proxy" && heldPoll((args.request as { path: string }).path);
     const waiting = [...[...connection.pending.values()].map(call => call.held), ...connection.cancelled.values()].filter(poll => poll === held).length;
     if (waiting >= (held ? limits.held : limits.pending)) return Promise.reject(failure());
     signal.throwIfAborted();
