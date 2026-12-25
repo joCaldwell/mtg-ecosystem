@@ -171,7 +171,7 @@ fn last_reader<'n>(
     let mut vars = vars.clone();
     let mut last = None;
     for (index, node) in siblings.clone().into_iter().enumerate() {
-        match kir::bound_reads(node) {
+        match outer_reads(node) {
             Some(reads) if !reads.is_disjoint(&vars) => {
                 last = Some(index);
                 if unfolded_binder(node) {
@@ -299,13 +299,26 @@ fn held(node: &Node, inside: bool, vars: &mut BTreeSet<u32>, names: &mut BTreeSe
     }
 }
 
+/// The variables `node` reads and does not bind: two steps may each choose
+/// under the same variable ("proliferate twice").
+fn outer_reads(node: &Node) -> Option<BTreeSet<u32>> {
+    let mut reads = kir::bound_reads(node)?;
+    node.any_along(kir::Edges::BODIES, &mut |node| {
+        if let Node::Inspect { var, .. } | Node::Choose { var, .. } = node {
+            reads.remove(var);
+        }
+        false
+    });
+    Some(reads)
+}
+
 /// Whether `node` reads any of `vars` or of `names`.
 fn reads_any(
     node: &Node,
     vars: &BTreeSet<u32>,
     names: &BTreeSet<kir::Past>,
 ) -> Result<bool, Failure> {
-    match (kir::bound_reads(node), kir::past_reads(node)) {
+    match (outer_reads(node), kir::past_reads(node)) {
         (Some(read), Some(past)) => Ok(!read.is_disjoint(vars) || !past.is_disjoint(names)),
         _ => reject("unscanned_reader"),
     }
