@@ -272,14 +272,15 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const deadly = shown.filter(isDeadly), others = shown.filter((badge) => !isHand(badge) && !isDeadly(badge)), skips = seat.skips ?? [];
   const skipTags = skips.map((words): PlaySeatTag => ({ key: `skip:${words}`, label: words, view: () => <span className={styles.counter}><span>{words}</span></span> }));
   const tags: PlaySeatTag[] = [
-    ...seat.counters.filter(isHand).map(badgeTag), ...titles, ...deadly.map(badgeTag),
+    ...seat.counters.filter(isHand).map(badgeTag),
+    ...(seat.note ? [{ key: 'note', label: seat.note.label, view: () => <span className={styles.played} data-away={seat.note!.away || undefined}>{seat.note!.view}</span> }] : []), ...titles, ...deadly.map(badgeTag),
     ...(attached.length ? [{ key: 'attached', label: attachedWords(attached), view: (bare: boolean) => <PlayAttachedMark name={seat.name} cards={attached} bare={bare} /> }] : []),
     ...(form ? [...crowns, ...others.filter(isPoison).map(badgeTag), ...skipTags, ...mana, ...others.filter((badge) => !isPoison(badge)).map(badgeTag)]
       : [...others.map(badgeTag), ...mana, ...crowns, ...skipTags]),
   ];
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
-    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
+    data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-away={seat.note?.away || undefined} data-tight={tight || undefined} data-form={form} aria-current={seat.active || undefined} {...drop.state}
     onClick={(e) => {
       // Only the chip's own surface answers: not its controls, nor a panel
       // or menu whose events bubble here through React. A seat the host

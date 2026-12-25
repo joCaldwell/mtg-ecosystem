@@ -457,6 +457,9 @@ export interface PlaySeat {
    * the chip carries an Acting tag in its colour at the end of its
    * counters' line, which moves nothing else on the chip. */
   readonly acting?: boolean;
+  /** Who plays or doesn't play this seat, after its hand count: a tag in the
+   * host's words. `away` dims the seat and its board: nobody plays it now. */
+  readonly note?: { readonly label: string; readonly view: ReactNode; readonly away?: boolean };
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
   /** Cards in this player's hand the viewer sees, such as one revealed

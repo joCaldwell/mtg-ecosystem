@@ -223,7 +223,7 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   assert.equal(elements(view).find(node => node.type === "FinalGameTable")?.props.stopped, "You win");
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
 });
-test("a guest of a shared game is told who is away and whose computer is offline, may only leave a paused game, and is offered no recap", async () => {
+test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and is offered no recap", async () => {
   const left: string[] = [];
   const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
   const shared = (state: string, more: Record<string, unknown> = {}, online = true) => ({ game: { ...r.status(state).game, pause: null, viewer: 1, owner: false, shared: true,
@@ -235,7 +235,15 @@ test("a guest of a shared game is told who is away and whose computer is offline
     const { viewer, company, back } = find("GameSession")!.props;
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
-    r.nextPoll(); r.reads[1]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
+    // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
+    assert.match(back.leave.words, /A bot plays on/);
+    const seats = shared("active").game.seats.map(seat => seat.seat === 0 ? { ...seat, gone: true, played_by: "bot", changes: 1 } : seat.seat === 1 ? { ...seat, played_by: "passive", changes: 1 } : seat);
+    r.nextPoll(); r.reads[1]!.resolve(shared("active", { seats })); await flush();
+    r.grants[1]!.resolve({ deck_id: 7, bootstrap_file: "{\"new\":1}", back_from: "passive" }); await flush();
+    const again = find("GameSession")!.props;
+    assert.deepEqual([again.company.back.from, await again.bootstrapFile.text(), r.grants.length], ["passive", "{\"new\":1}", 2]);
+    assert.match(again.back.leave.words, /ends without a result/);
+    r.reads[2]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
     assert.match(text(r.render()), /josh’s computer is offline/);
     const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
     assert.deepEqual(buttons.map(text), ["Leave game"]);

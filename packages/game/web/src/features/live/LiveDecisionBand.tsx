@@ -9,7 +9,7 @@ import { useDecisionRow, type DecisionRowInput, type RowAction, type RowGroup } 
 import { Held } from './LimitPause.tsx';
 import { PaymentStrip } from './PaymentStrip.tsx';
 import type { Company } from './company.ts';
-import { useWaiting, WaitingBar, WaitingFor } from './WaitingBar.tsx';
+import { AwayBar, useAway, useWaiting, WaitingBar, WaitingFor } from './WaitingBar.tsx';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 import type { LiveBarState } from './use-live-bar.tsx';
 import styles from './LivePlayTable.module.css';
@@ -71,9 +71,10 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   } = input;
 
   const waiting = useWaiting(view, company, cursor, input.over !== null);
+  const away = useAway(view, company, input.over === null && !limit && !asked);
   const { row: own, refusal, stepNote } = useDecisionRow(input);
   // One bar at a time: who the table waits for stands in for the words of a row that asks nothing.
-  const row = own?.setup && waiting.length ? null : own;
+  const row = own?.setup && waiting.length || (own?.setup || own?.passive) && away.length ? null : own;
 
   const spaceId = row?.space === undefined ? row?.primary : row.space;
   const rowPrimary = spaceId && !row!.spaceIdle ? [...row!.commits, ...row!.options].find((action): action is RowAction => action.id === spaceId && !('members' in action) && !action.disabled) : undefined;
@@ -174,11 +175,11 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       extra={always && <Always of={always} busy={row.busy} onTake={autopilot.takeAnswer} />}
-      stack /> : waiting.length ? <WaitingBar people={waiting} /> : null;
+      stack /> : away.length ? <AwayBar people={away} company={company} /> : waiting.length ? <WaitingBar people={waiting} /> : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
   const band = model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;
   // Pass shows "Space" only while Space presses it, not a row's button or nothing at all.
   const passIdle = bar.primary.kind === 'pass' && !bar.primary.disabled && (!spacePass || space !== spacePass);
-  return { band, passIdle, deciding: !!strip && !(waiting.length && !row) || (bar.primary.kind === 'status' && !!bar.primary.move) };
+  return { band, passIdle, deciding: !!strip && !((away.length || waiting.length) && !row) || (bar.primary.kind === 'status' && !!bar.primary.move) };
 }

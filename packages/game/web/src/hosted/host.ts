@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, PassAnswer, PassRequest, SeatChoice } from "../../../shared/contracts.ts";
 import type { PackedReplay, ReplayLink } from "../app/session.ts";
 export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
@@ -55,8 +55,10 @@ export interface GameBrowserHost {
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameView }>;
-    /** Another player leaves a paused game, which ends it with no result. */
+    /** Leaves a game with other people for good, the host too: a bot plays on, or with nobody left the game ends with no result. */
     leaveGame(id: string): Promise<{ game: GameView }>;
+    /** Has the table pass for someone away until they are back. */
+    passFor(id: string, request: PassRequest): Promise<PassAnswer>;
     /** The owner removes an ended game, its host's copy included. */
     removeGame(id: string): Promise<{ removed: true }>;
     /** Opens the report `requestId` names, or with a note, sends it. */
