@@ -98,14 +98,14 @@ test("a board is checked and started on the owner's server over the relay", asyn
     f.local.checkBoard = async () => ({ state: "checked", identity, refusals: refusals as never });
     assert.deepEqual((await post("/api/games/board/check", {})).admission, { state: "refused", refusals });
     f.local.checkBoard = check;
-    const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], deck_id: f.deck, request_id: "self_hosted_board_01" });
+    const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], board_seats: [0, 1, 2, 3], deck_id: f.deck, request_id: "self_hosted_board_01" });
     assert.match((await launch("person")).error, /opponent/);
     const { game } = await launch("bot");
     assert.deepEqual([game.state, game.bots], ["active", null]);
     assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));
     // The game as a board comes back the same way, or the reason it can't yet.
     const read = (path: string) => f.api(`/api/games/${game.id}/${path}`, {}).then(r => r.json());
-    assert.deepEqual((await read("board")).board, { state: "ready", before: "pause", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
+    assert.deepEqual((await read("board")).board, { state: "ready", before: "pause", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] }, seats: [0, 1, 2, 3] });
     f.local.board = async () => ({ started: {}, answer: { state: "not_now", reason: "deciding" } }) as never;
     assert.deepEqual([(await read("board")).board, await read("board/ready")], [{ state: "not_now", reason: "deciding" }, { not_now: "deciding" }]);
     f.setStatus({ rule_fault: true }); await until(() => f.record(game.id).state === "paused", "rules error");
