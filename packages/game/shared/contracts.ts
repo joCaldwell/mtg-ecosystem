@@ -281,14 +281,14 @@ export interface NativeGameAdapter {
   /** `owner_deleted`: the record is gone; also delete the game's stored data. */
   stop(game: GameStopTarget, reason: GamePause | "completed" | "shutdown" | "owner_deleted", signal: AbortSignal): Promise<void>;
   /** Return ONLY generated SeatBootstrap file bytes for human seat 0, <=4096
-   * bytes, bound to exact match/build/catalog and configured same-origin proxy.
+   * bytes, bound to exact match/build and configured same-origin proxy.
    * Caller must validate with the generated SDK before delivery. Never return
    * operator/bot capabilities, arbitrary JSON or a ClientConfig as seat auth. */
   humanBootstrap(game: GameRecord, signal: AbortSignal): Promise<string>;
   /** Fetch the human seat bootstrap and its initial wire reads in one host round trip. */
   humanOpening?(game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult>;
   /** Use the generated native SDK parser, then verify viewer=0, match_id=game.id,
-   * exact engine/server/catalog pins and configured proxy origin. Must return
+   * exact engine/server pins and configured proxy origin. Must return
    * false for extra credentials or an unqualified delivery path. */
   validateHumanBootstrap(bytes: string, game: GameRecord): boolean;
 }

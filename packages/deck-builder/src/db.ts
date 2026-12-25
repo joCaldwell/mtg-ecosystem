@@ -15,20 +15,33 @@ export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_D
 export const SCHEMA_VERSION = 37;
 
 // Step 37, from 36: a saved replay held every card of every deck in its match.
-// It keeps only the cards its own steps name, which its player had seen.
+// It keeps only the cards its own steps name, which its player had seen. One
+// that can't be read shows nothing and may hold those decks, so it goes.
 function keepSeenReplayCards(db: Database) {
+  const read = db.prepare("SELECT payload FROM game_replays WHERE game_id = ?"), drop = db.prepare("DELETE FROM game_replays WHERE game_id = ?");
   const set = db.prepare("UPDATE game_replays SET payload = ?, byte_length = ? WHERE game_id = ?");
-  for (const { game_id, payload } of db.prepare("SELECT game_id, payload FROM game_replays").all() as { game_id: string; payload: Uint8Array }[]) {
+  for (const { game_id } of db.prepare("SELECT game_id FROM game_replays").all() as { game_id: string }[]) {
     let replay: { metadata?: { cards?: OldCard[] } | null; read?: Record<string, unknown> };
-    // A payload that can't be read shows nothing, here or on the recap page.
-    try { replay = JSON.parse(gunzipSync(payload).toString("utf8")) as typeof replay; } catch { continue; }
-    const { metadata, ...rest } = replay;
+    try { replay = JSON.parse(gunzipSync((read.get(game_id) as { payload: Uint8Array }).payload).toString("utf8")) as typeof replay; } catch { drop.run(game_id); continue; }
+    const { metadata, ...rest } = replay, seen = new Set<string>();
     delete rest.read?.catalog_sha256;
-    const seen = JSON.stringify(rest);
-    const cards = (metadata?.cards ?? []).filter(card => seen.includes(JSON.stringify(card.oracle_id)))
+    namedCards(rest, seen);
+    const cards = (metadata?.cards ?? []).filter(card => seen.has(card.oracle_id))
       .map(({ oracle_id, faces }) => ({ oracle_id, faces: faces.map(({ face_index: _, ...face }) => face) }));
     const packed = gzipSync(JSON.stringify({ ...rest, cards }), { level: 6 });
     set.run(packed, packed.length, game_id);
+  }
+}
+/** The Oracle IDs in the fields that show a card, as the game server picks them. */
+function namedCards(value: unknown, seen: Set<string>): void {
+  if (value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) { for (const row of value) namedCards(row, seen); return; }
+  for (const [key, field] of Object.entries(value)) {
+    if (typeof field === "string") { if (key.endsWith("oracle_id") || key === "oracle" || key === "creator") seen.add(field); }
+    else {
+      if (key === "cards" && Array.isArray(field)) for (const id of field) if (typeof id === "string") seen.add(id);
+      namedCards(field, seen);
+    }
   }
 }
 interface OldCard { oracle_id: string; faces: { face_index: number }[] }

@@ -7,7 +7,6 @@ import type { SeatBootstrap } from '../generated/bootstrap.js';
 import { autopilotRequest, autopilotResult, cardNamesRequest, cardNamesResponse, command, commandIdentifier, counter, execution, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
-import { resolvePage, type ResolvedEntry } from './views.ts';
 export type { ResolvedEntry, ResolvedPage } from './views.ts';
 export { ViewMismatch, resolvePage } from './views.ts';
 export { parseClientConfig, readClientConfig } from './public.ts';
@@ -183,18 +182,5 @@ export class GameClient {
     const page = stream(await this.#request('poll_events', undefined, options.signal, { query }), after);
     if (page.entries.length > limit) throw new ProtocolError('Server exceeded requested page limit');
     return page;
-  }
-  /** Reconnect from the last entry the consumer processed; no hidden acknowledgment.
-   * Views arrive full (`resolvePage`) from `base`, the view at `after`. On
-   * ViewMismatch, resume and continue from its cursor and observation. */
-  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<ResolvedEntry, void, void> {
-    let after = counter(options.after), view = options.base ?? null;
-    for (;;) {
-      const page = await resolvePage(view, await this.poll({ ...options, after }));
-      for (const entry of page.entries) {
-        if (entry.publication.kind === 'view_replaced') view = entry.publication.observation;
-        yield entry; after = entry.cursor;
-      }
-    }
   }
 }

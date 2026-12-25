@@ -308,7 +308,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const changed = () => new ServiceError("The original lineup changed. Set up a new game with your current decks.", 409);
     const { seats, server } = await sql(() => { const game = read(actor, sourceId); return { seats: sameLineup(actor, game), server: game.server }; });
     if (!seats) throw changed();
-    const result = await launch(actor, seats, requestId, server, "", inputHash);
+    const result = await launch(actor, seats, requestId, server, "", inputHash).catch(async error => {
+      // A deck deleted meanwhile is named in the error, and may be an opponent's.
+      throw await sql(() => sameLineup(actor, read(actor, sourceId))) ? error : changed();
+    });
     if (result.admission.state === "stale_revision") throw changed();
     return { ...result, admission: ownRefusal(result.admission) };
   }

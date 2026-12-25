@@ -132,7 +132,9 @@ export function exportAccount(db: Database, actor: Actor) {
   // A game's record holds every deck in it; its player takes away their own.
   tables.game_launches = tables.game_launches!.map(row => {
     const { deck, state, outcome, created_at, updated_at, completed_at } = JSON.parse(String(row.record_json));
-    return { ...row, record_json: JSON.stringify({ deck, state, outcome, created_at, updated_at, completed_at }) };
+    // Asking to launch again with a request's id would confirm a guessed lineup.
+    const { request_id: _, ...rest } = row;
+    return { ...rest, record_json: JSON.stringify({ deck, state, outcome, created_at, updated_at, completed_at }) };
   });
   return { exported_at: new Date().toISOString(), tables, decks: (db.prepare("SELECT id,name FROM decks WHERE user_id=?").all(actor.user_id) as { id: number; name: string }[]).map(d => ({ ...d, archidekt: exportDeck(db, actor, d.id, { includeMaybe: true }).text })) };
 }

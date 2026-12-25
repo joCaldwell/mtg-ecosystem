@@ -91,6 +91,12 @@ fn names<'a>(value: &'a Value, named: &mut BTreeSet<&'a str>) {
                     {
                         named.insert(id);
                     }
+                    // A reveal, a pile and cards put on a library list bare IDs.
+                    // Handles listed so elsewhere match no card.
+                    Value::Array(rows) if key == "cards" => {
+                        named.extend(rows.iter().filter_map(Value::as_str));
+                        names(value, named);
+                    }
                     _ if key == "yields" => {}
                     _ => names(value, named),
                 }
