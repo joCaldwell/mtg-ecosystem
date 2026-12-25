@@ -24,7 +24,7 @@ fn submission(id: u64) -> WorkerCommand {
         },
     }
 }
-fn idle() -> Broker {
+pub(crate) fn idle() -> Broker {
     Broker {
         queue: Arc::new(Mutex::new(Queue::default())),
         notify: Arc::new(Notify::new()),

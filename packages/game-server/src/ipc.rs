@@ -431,7 +431,8 @@ fn own_limits() -> Result<KernelLimits, String> {
     }
     limits_at(group)
 }
-fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> WorkerReply {
+#[doc(hidden)]
+pub fn handle(worker: &mut Worker, directory: &Path, command: WorkerCommand) -> WorkerReply {
     let sender = match &command {
         WorkerCommand::Submit { seat, grant, .. }
         | WorkerCommand::CancelQueued { seat, grant, .. }

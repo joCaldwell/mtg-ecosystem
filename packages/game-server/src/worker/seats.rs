@@ -92,14 +92,22 @@ impl Worker {
         let handed = self.host.handed(seat);
         handed.player == SeatMode::Person && handed.grant == grant
     }
+    /// The seats out of the game; none before it has dealt its first hands.
+    fn left(&self) -> Result<Vec<u8>, String> {
+        let budget = Budget::new(QUANTUM * QUERY_LIMIT);
+        if let QueryResult::Rejected(mtg_core::QueryRejection::UnavailableDuringSetup) =
+            self.game.observe(PlayerId(0), budget)
+        {
+            return Ok(vec![]);
+        }
+        let players = observe_rules(&self.game, 0)?.view.players;
+        let gone = |p: &&mtg_core::VisiblePlayer| p.status == mtg_core::PlayerStatus::Left;
+        Ok(players.iter().filter(gone).map(|p| p.player.0).collect())
+    }
     /// The person who is asked whether to go on at a limit once `seat` is `to`'s:
     /// the first still playing.
     fn asked(&self, seat: u8, to: SeatMode) -> Result<u8, String> {
-        let view = observe_rules(&self.game, 0)?.view;
-        let left = |s: u8| {
-            (view.players.iter())
-                .any(|p| p.player.0 == s && p.status == mtg_core::PlayerStatus::Left)
-        };
+        let left = self.left()?;
         let people: Vec<u8> = (self.game.seating().all().map(|s| s.0))
             .filter(|&s| !self.automated_seats[usize::from(s)])
             .filter(|&s| {
@@ -111,7 +119,10 @@ impl Worker {
                 player == SeatMode::Person
             })
             .collect();
-        let first = people.iter().find(|&&s| !left(s)).or(people.first());
+        let first = people
+            .iter()
+            .find(|&s| !left.contains(s))
+            .or(people.first());
         Ok(first.copied().unwrap_or(0))
     }
     /// Hands a person's seat to another player, or back to them.
@@ -144,9 +155,7 @@ impl Worker {
         if handed.changes != change.changes || handed.player == to || answered {
             return Ok(SeatOutcome::Stale);
         }
-        let out = (observe_rules(&self.game, seat)?.view.players.iter())
-            .any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left);
-        if out && to != SeatMode::Bot {
+        if self.left()?.contains(&seat) && to != SeatMode::Bot {
             return Ok(SeatOutcome::Out);
         }
         let go_on = self.asked(seat, to)?;
