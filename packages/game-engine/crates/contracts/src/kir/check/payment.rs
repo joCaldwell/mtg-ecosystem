@@ -193,6 +193,9 @@ impl Walk<'_, '_> {
         if mana.is_none() && terms.is_empty() || terms.len() > 4 {
             return unaudited("unsupported resolution payment");
         }
+        if !Things::totals_first(terms.all_things()) {
+            return unaudited("weighted payment after a competing cost");
+        }
         // CR 601.2h, 701.9b: drawn cards are the whole cost.
         let random = |term: &CostTerm| term.things().is_some_and(|things| things.random);
         if terms.iter().any(random) && (mana.is_some() || terms.len() > 1) {
