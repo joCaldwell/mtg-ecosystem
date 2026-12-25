@@ -106,7 +106,7 @@ pub use engine::{
     VisibleActivationBan, VisibleAnswer, VisibleCharacteristics, VisibleChoice,
     VisibleCopyExceptions, VisibleCreatureRestriction, VisibleCreatureRestrictionKind,
     VisibleEffectKind, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
-    VisiblePickFate, VisiblePlayerRule, VisibleUnmet, card_type_name_label, counter_kind_label,
+    VisiblePickFate, VisiblePlayerRule, VisibleUnmet, card_type_name_label,
     event_object_role_display, event_player_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};

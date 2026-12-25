@@ -488,7 +488,7 @@ impl Walk<'_, '_> {
         }
         for entry in counters {
             // CR 122.1, 306.5b: loyalty comes from the printed value.
-            if !entry.counter.admitted() {
+            if !entry.counter.valid() {
                 return unaudited("entry counter kind");
             }
             Self::fixed_at_least(&entry.amount, 1, "entry counter amount")?;

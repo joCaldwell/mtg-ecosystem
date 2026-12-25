@@ -354,7 +354,7 @@ impl VerbDesc for Counters {
                 Ref::Target { slot: other, .. } => walk.permanent_target(*other)?,
                 _ => false,
             } && match counter {
-                CounterSelection::Named(kind) => kind.admitted(),
+                CounterSelection::Named(kind) => kind.valid(),
                 CounterSelection::Chosen { of } => {
                     (walk.value_choice).is_some_and(|(var, _)| of.answer_var() == Some(var))
                 }
@@ -370,7 +370,7 @@ impl VerbDesc for Counters {
                     amount,
                 },
                 None,
-            ) if counter.as_ref().is_none_or(CounterKind::admitted) && amount.is_none() => {
+            ) if counter.as_ref().is_none_or(CounterKind::valid) && amount.is_none() => {
                 match from {
                     // CR 122.1, 608.2h: all counters (of a kind) from the exact
                     // source, a legal target, a bound object or a battlefield set.
@@ -412,19 +412,19 @@ impl VerbDesc for Counters {
                                 walk.env.source_zone,
                                 FunctioningZone::Battlefield | FunctioningZone::Exile
                             )
-                            && counter.admitted()
+                            && counter.valid()
                             && *amount > Quantity::zero() =>
                     {
                         Ok(Tiers::EXECUTES)
                     }
                     Ref::Target { slot, .. }
-                        if counter.admitted()
+                        if counter.valid()
                             && *amount > Quantity::zero()
                             && walk.permanent_target(*slot)? =>
                     {
                         Ok(Tiers::EXECUTES)
                     }
-                    Ref::BoundVar { .. } if counter.admitted() && *amount > Quantity::zero() => {
+                    Ref::BoundVar { .. } if counter.valid() && *amount > Quantity::zero() => {
                         Ok(Tiers::EXECUTES)
                     }
                     _ => unaudited("counter removal recipient or amount"),
@@ -496,7 +496,7 @@ impl Walk<'_, '_> {
         counter: &CounterKind,
         amount: &Amount,
     ) -> Result<Tiers, KirError> {
-        if !counter.admitted() {
+        if !counter.valid() {
             return unaudited("verb");
         }
         match on {
@@ -584,7 +584,8 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
         CounterKind::PlusOnePlusOne => {
             out.insert(Capability::PlusOneCountersV1);
         }
-        CounterKind::MinusOneMinusOne => {
+        // CR 122.1a: applied, placed and counted as a -1/-1 counter is.
+        CounterKind::MinusOneMinusOne | CounterKind::PowerToughness { .. } => {
             out.insert(Capability::MinusOneCountersV1);
         }
         CounterKind::Keyword { keyword } => {

@@ -94,7 +94,7 @@ impl VerbDesc for Tokens {
                 walk.audit_attack_entry(attacking)?;
                 for entry in counters {
                     // CR 122.1, 306.5b: loyalty comes from the printed value.
-                    if !entry.counter.admitted() || walk.player_group.is_some() {
+                    if !entry.counter.valid() || walk.player_group.is_some() {
                         return unaudited("token entry counters");
                     }
                     walk.counts(Read::Step, &entry.amount)?;

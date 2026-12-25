@@ -293,7 +293,7 @@ impl<H, E> VisibleObject<H, E> {
             CounterKind::PlusOnePlusOne => self.plus_one_counters.clone(),
             CounterKind::Loyalty => self.loyalty_counters.clone(),
             _ => {
-                let label = counter_kind_label(kind);
+                let label = kind.name();
                 self.counters
                     .iter()
                     .find(|c| c.kind == label)

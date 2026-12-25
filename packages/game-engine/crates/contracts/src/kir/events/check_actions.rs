@@ -1,6 +1,6 @@
 //! Admission checks for counter, targeting, tap, status, mana-spent, and keyword-action events.
 use crate::KeywordAbility;
-use crate::kir::{CounterKind, KirError, Pred};
+use crate::kir::{KirError, Pred};
 
 use super::check::{ObjectReads, check_event_object, event_players};
 use super::{ActionSubject, EventGroupBy, EventPattern, KeywordAction, MarkIs, TargetingKind};
@@ -38,7 +38,7 @@ pub(super) fn check_shape(
         }
         EventPattern::CounterThreshold {
             counter, threshold, ..
-        } if *threshold == 0 || !counter.admitted() => {
+        } if *threshold == 0 || !counter.valid() => {
             return Err(KirError::Unaudited("counter threshold".into()));
         }
         // CR 606.4: positive loyalty costs also place counters. Their kind
@@ -46,7 +46,7 @@ pub(super) fn check_shape(
         EventPattern::CountersPlaced {
             counter: Some(counter),
             ..
-        } if !counter.admitted() && *counter != CounterKind::Loyalty => {
+        } if !counter.valid() => {
             return Err(KirError::Unaudited("counter placement kind".into()));
         }
         EventPattern::CountersPlaced {

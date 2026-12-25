@@ -620,28 +620,24 @@ fn modify_power_toughness(
     let is_creature = c.has_type(CardKind::Creature);
     // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
     if let Some(o) = txn.current_opt(object) {
-        let has_plus = !o.plus_one_counters.is_zero();
-        let minus = if o.counters.is_empty() {
-            None
-        } else {
-            let count = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
-            (!count.is_zero()).then_some(count)
-        };
-        if has_plus || minus.is_some() {
-            if let Some(p) = c.power.as_mut() {
-                if has_plus {
-                    p.add(&o.plus_one_counters);
-                }
-                if let Some(m) = &minus {
-                    p.subtract(m);
-                }
-            }
-            if let Some(t) = c.toughness.as_mut() {
-                if has_plus {
-                    t.add(&o.plus_one_counters);
-                }
-                if let Some(m) = &minus {
-                    t.subtract(m);
+        let counted = o.counters.iter().map(|stack| (&stack.kind, &stack.count));
+        let plus = (&mtg_contracts::kir::CounterKind::PlusOnePlusOne, &o.plus_one_counters);
+        for (kind, count) in counted.chain([plus]) {
+            let Some((power, toughness)) = kind.adds().filter(|_| !count.is_zero()) else {
+                continue;
+            };
+            for (stat, each) in [(&mut c.power, power), (&mut c.toughness, toughness)] {
+                if let Some(stat) = stat {
+                    match each {
+                        0 => {}
+                        1 => stat.add(count),
+                        -1 => stat.subtract(count),
+                        each => {
+                            let mut change = Quantity::from(i64::from(each));
+                            change.multiply(count);
+                            stat.add(&change);
+                        }
+                    }
                 }
             }
         }

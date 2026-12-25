@@ -118,7 +118,7 @@ pub(super) fn validate_counter_changed(
         && ordinal.is_some() == pattern.matches_each_counter_placed()
         && matches!(change.holder, CounterHolder::Object { object, controller }
             if object == holder.object && txn.seating().has(controller)
-                && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.admitted()))
+                && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.valid()))
                 && (change.current > change.previous || controller == holder.controller))
         && !change.previous.is_negative()
         && !change.current.is_negative()

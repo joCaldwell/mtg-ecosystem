@@ -209,7 +209,7 @@ impl<'a> Counting<'a> {
                     || *object == Ref::Source
                         && !self.site.entering
                         && matches!(self.read, Read::Condition | Read::Cost | Read::Modify(_)))
-                    && kind.is_some_and(|kind| *kind != CounterKind::Loyalty)
+                    && kind.is_some()
             }
             // CR 202.3b: settled before any effect in layer 7.
             OfThing::Stat(stat) => member && stat == Stat::ManaValue,

@@ -279,7 +279,7 @@ impl Knows for Asker<'_> {
                 match fact {
                     OfThing::Stat(_) => Ok(()),
                     OfThing::Counters(kind) => {
-                        open(kind.is_none_or(CounterKind::admitted), "counter_kind")
+                        open(kind.is_none_or(CounterKind::valid), "counter_kind")
                     }
                     OfThing::Upkeeps(player) => open(self.one(player), "player"),
                     OfThing::Blockers | OfThing::Merged => open(*object == Ref::Source, "object"),

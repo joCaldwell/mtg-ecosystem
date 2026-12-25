@@ -340,10 +340,7 @@ fn entry_copy_counter(
     let count = crate::operands::fixed_count(&item.count)
         .filter(|count| *count > 0)
         .ok_or_else(|| gap("entry-copy:counter-count"))?;
-    let counter = match item.counter.r#type.as_str() {
-        "loyalty" => kir::CounterKind::Loyalty,
-        name => crate::operands::object_counter_kind(name)?,
-    };
+    let counter = crate::operands::object_counter_kind(&item.counter.r#type)?;
     Ok(kir::EntryCopyCounter {
         entry: kir::EntryCounter {
             counter,

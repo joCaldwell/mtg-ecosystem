@@ -111,7 +111,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                 if *put { 6 } else { 7 },
                 battlefield
                     && *what == Ref::Source
-                    && kind.as_ref().is_some_and(|kind| kind.admitted())
+                    && kind.as_ref().is_some_and(|kind| kind.valid())
                     && match n {
                         CostN::Is(_) => positive(n) && !(*put && immediate),
                         // CR 601.2b, 601.2g-h: an announced count is paid
@@ -136,7 +136,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                     && !immediate
                     && Acting::Payment { battlefield: true }.reads(&split_source(filter).1)
                     && match kind {
-                        Some(kind) => kind.admitted() && positive(n),
+                        Some(kind) => kind.valid() && positive(n),
                         None => !put && n.fixed() == Some(&Quantity::from(1)),
                     },
             ),

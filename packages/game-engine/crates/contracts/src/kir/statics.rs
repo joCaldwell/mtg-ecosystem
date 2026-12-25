@@ -28,7 +28,7 @@ use damage::damage_event_valid;
 pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
 pub(super) use entry::granted_entry_supported;
 use entry::validate_entry;
-pub use entry::{EntryCopyCounter, entry_counter_kind};
+pub use entry::EntryCopyCounter;
 pub(super) use entry::{answers_linked, words_linked};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;

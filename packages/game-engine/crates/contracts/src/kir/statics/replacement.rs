@@ -209,7 +209,7 @@ pub(in crate::kir) fn counted_change(
                     // Counter kinds are object counters (CR 122.1).
                     ReplacedEvent::PutCounters { counter, .. } => counter
                         .as_ref()
-                        .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty),
+                        .is_none_or(CounterKind::valid),
                     _ => false,
                 }
         }

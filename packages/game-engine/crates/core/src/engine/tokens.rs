@@ -16,7 +16,7 @@ pub(super) use copies::{
     creator_program_holds, departed_original, matches_origin_recipe, token_copy_definition,
     token_copy_exceptions,
 };
-pub(super) use validate::{counter_kinds_admitted, counter_stacks_valid, validate_row_counters};
+pub(super) use validate::{counter_kinds_valid, counter_stacks_valid, validate_row_counters};
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.

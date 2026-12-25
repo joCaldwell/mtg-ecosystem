@@ -108,7 +108,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                 .filter(|removal| removal.count > Quantity::zero())
                 .map(|removal| VisiblePaidCounters::Source {
                     removed: true,
-                    counter: mtg_view::counter_kind_label(kind),
+                    counter: kind.name(),
                     count: removal.count.clone(),
                 }),
             (_, None) => None,
@@ -118,7 +118,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                 Some(match on {
                     On::The(_) => VisiblePaidCounters::Source {
                         removed: !put,
-                        counter: mtg_view::counter_kind_label(kind),
+                        counter: kind.name(),
                         count: row.count.clone(),
                     },
                     On::One(_) => object_row(!put, kind, row, handle)?,
@@ -158,7 +158,7 @@ fn object_row<O>(
     let on = row.on.as_ref().ok_or("missing counter cost subject")?;
     Ok(VisiblePaidCounters::Object {
         removed,
-        counter: mtg_view::counter_kind_label(counter),
+        counter: counter.name(),
         count: row.count.clone(),
         handle: handle(&on.handles),
         name: on.name.clone(),

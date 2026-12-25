@@ -38,7 +38,7 @@ pub(in crate::engine) fn validate_row_counters(txn: &RulesTxn, o: &Object) -> Re
     }
     // CR 122.1, 122.2: other kinds are positive, in kind order, and
     // exist on permanents (even phased out) and exiled cards.
-    if !counter_kinds_admitted(&o.counters) {
+    if !counter_kinds_valid(&o.counters) {
         return Err("snapshot counter kind admission".into());
     }
     if !counter_stacks_valid(&o.counters)
@@ -554,16 +554,16 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
 
 /// CR 122.1: every stack is an admitted kind other than +1/+1, which
 /// `Object::plus_one_counters` holds.
-pub(in crate::engine) fn counter_kinds_admitted(stacks: &[CounterStack]) -> bool {
+pub(in crate::engine) fn counter_kinds_valid(stacks: &[CounterStack]) -> bool {
     stacks
         .iter()
-        .all(|stack| stack.kind != CounterKind::PlusOnePlusOne && stack.kind.admitted())
+        .all(|stack| stack.kind != CounterKind::PlusOnePlusOne && stack.kind.valid())
 }
 
 /// CR 122.1: positive stacks of admitted non-+1/+1 kinds in strictly
 /// increasing kind order, as every placement leaves them.
 pub(in crate::engine) fn counter_stacks_valid(stacks: &[CounterStack]) -> bool {
-    counter_kinds_admitted(stacks)
+    counter_kinds_valid(stacks)
         && stacks.windows(2).all(|w| w[0].kind < w[1].kind)
         && stacks.iter().all(|stack| stack.count > Quantity::zero())
 }

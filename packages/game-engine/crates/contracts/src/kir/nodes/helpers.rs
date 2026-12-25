@@ -1,6 +1,6 @@
 //! Helper methods and pattern queries on control nodes and choice types.
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, CounterPart, DamageTo, Destination, Domain, Edges,
+    Amount, Atom, Cmp, CounterPart, DamageTo, Destination, Domain, Edges,
     LibraryPlace, Past, Pay, PlayerExpr, Pred, Ref, RefKind, SetExpr, StepRole, TargetUse,
     TokenPart, Verb, ZoneExpr, distributes_object_actions, distributes_player_actions,
     target_slots, target_uses,
@@ -238,7 +238,7 @@ impl PickedValue {
     pub fn within(&self, domain: &ValueDomain) -> bool {
         match (self, domain) {
             (Self::CounterKind { counter }, ValueDomain::CounterKind) => {
-                counter.admitted() || *counter == CounterKind::Loyalty
+                counter.valid()
             }
             (Self::CreatureType { kind }, ValueDomain::CreatureType { among, except }) => {
                 (among.is_empty() || among.contains(kind)) && !except.contains(kind)

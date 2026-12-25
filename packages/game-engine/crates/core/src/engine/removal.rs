@@ -315,7 +315,7 @@ fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String
             && !facts.mana_value.is_negative()
             && !facts.plus_one_counters.is_negative()
             && !facts.loyalty_counters.is_negative()
-            && tokens::counter_kinds_admitted(&facts.counters)
+            && tokens::counter_kinds_valid(&facts.counters)
             && tokens::counter_stacks_valid(&facts.counters)
     };
     let shaped =

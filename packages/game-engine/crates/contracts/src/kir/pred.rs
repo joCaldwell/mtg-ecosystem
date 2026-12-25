@@ -227,7 +227,7 @@ pub enum Atom {
 
 /// CR 122.1: a nonnegative threshold for a supported kind or for all counters.
 pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -> bool {
-    !value.is_negative() && kind.is_none_or(CounterKind::admitted)
+    !value.is_negative() && kind.is_none_or(CounterKind::valid)
 }
 
 /// How a permanent stands to one other permanent.

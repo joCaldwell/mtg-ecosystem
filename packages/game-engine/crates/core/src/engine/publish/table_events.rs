@@ -1121,7 +1121,7 @@ impl Beat {
                         object: new(object).or_else(|| old(object))?,
                     },
                 },
-                counter: mtg_view::counter_kind_label(&c.counter),
+                counter: c.counter.name(),
                 previous: c.previous.clone(),
                 current: c.current.clone(),
             },

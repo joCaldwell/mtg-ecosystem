@@ -251,7 +251,7 @@ pub(super) fn project_or_reuse_stored_object(
         && counters
             .iter()
             .zip(&object.counters)
-            .all(|(a, b)| a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count);
+            .all(|(a, b)| a.kind == b.kind.name() && a.count == b.count);
     if !object_fields_match {
         let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
             txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
@@ -607,7 +607,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             .counters
             .iter()
             .map(|stack| mtg_view::VisibleCounter {
-                kind: mtg_view::counter_kind_label(&stack.kind),
+                kind: stack.kind.name(),
                 count: stack.count.clone(),
             })
             .collect(),

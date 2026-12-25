@@ -13,7 +13,6 @@ use crate::engine::{
     VisibleDamageEffectCandidate, ability_layers, face_down, last_known, replacement, rooms,
 };
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
-use mtg_view::keyword_name;
 
 fn stack_candidate_label(
     txn: &RulesTxn,
@@ -405,22 +404,12 @@ fn replacement_candidate_label(
 }
 
 fn counter_kind_label(counter: &str, rules_candidate: Option<&Candidate<Rules>>) -> String {
-    if let Some(Candidate::CounterKind { counter }) = rules_candidate {
-        use mtg_contracts::kir::CounterKind;
-        match counter {
-            CounterKind::PlusOnePlusOne => "+1/+1".into(),
-            CounterKind::MinusOneMinusOne => "-1/-1".into(),
-            CounterKind::Named { name } => name.clone(),
-            CounterKind::Keyword { keyword } => {
-                let mut name = keyword_name(*keyword);
-                name[..1].make_ascii_uppercase();
-                name
-            }
-            _ => format!("{counter:?}"),
-        }
-    } else {
-        counter.to_owned()
-    }
+    let mut name = match rules_candidate {
+        Some(Candidate::CounterKind { counter }) => wording::counter_name(counter),
+        _ => counter.to_owned(),
+    };
+    name[..1].make_ascii_uppercase();
+    name
 }
 
 fn instruction_candidate_label(

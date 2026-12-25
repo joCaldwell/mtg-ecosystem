@@ -962,18 +962,6 @@ impl VisibleKeyword {
     }
 }
 
-/// Display name for a `CounterKind` (matches `counter-name.ts` exactly).
-pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
-    use mtg_contracts::kir::CounterKind as C;
-    match counter {
-        C::PlusOnePlusOne => "+1/+1".into(),
-        C::MinusOneMinusOne => "-1/-1".into(),
-        C::Keyword { keyword } => keyword_name(*keyword),
-        C::Named { name } => name.clone(),
-        other => serde_tag_string(other),
-    }
-}
-
 /// Display name for a `PlayerCounterKind`.
 pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> String {
     counter.name().into()

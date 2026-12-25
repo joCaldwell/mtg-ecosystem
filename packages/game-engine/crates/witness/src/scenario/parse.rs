@@ -154,28 +154,12 @@ pub(super) fn parse_keyword(s: &str) -> KeywordAbility {
 }
 
 pub(super) fn parse_counter(s: &str) -> CounterKind {
-    match s.trim() {
-        "+1" | "+1/+1" => CounterKind::PlusOnePlusOne,
-        "-1" | "-1/-1" => CounterKind::MinusOneMinusOne,
-        "loyalty" => CounterKind::Loyalty,
-        "stun" => CounterKind::Stun,
-        "lore" => CounterKind::Lore,
-        "level" => CounterKind::Level,
-        "time" => CounterKind::Time,
-        "shield" => CounterKind::Shield,
-        "finality" => CounterKind::Finality,
-        other => {
-            if let Some(kw) = other.strip_prefix("kw:") {
-                CounterKind::Keyword {
-                    keyword: parse_keyword(kw),
-                }
-            } else {
-                CounterKind::Named {
-                    name: other.to_owned(),
-                }
-            }
-        }
-    }
+    let name = match s.trim() {
+        "+1" => "+1/+1",
+        "-1" => "-1/-1",
+        other => other.strip_prefix("kw:").unwrap_or(other),
+    };
+    CounterKind::printed(name).unwrap_or_else(|| panic!("unknown counter {s:?}"))
 }
 
 pub(super) fn resolve_card(g: &Game, tok: &str) -> CardId {

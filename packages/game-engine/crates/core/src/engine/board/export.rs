@@ -1206,7 +1206,7 @@ fn copy_of<'a>(
 fn counters(object: &Object) -> Vec<(String, Quantity)> {
     let kinds = object.counter_kinds();
     kinds
-        .map(|kind| (counter_name(&kind), object.counter_count(&kind)))
+        .map(|kind| (kind.name(), object.counter_count(&kind)))
         .collect()
 }
 

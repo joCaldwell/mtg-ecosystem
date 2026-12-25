@@ -52,10 +52,12 @@ struct Question<'a> {
 
 /// CR 122.1: a counter that is worth having on one's own permanent.
 fn helps(counter: &CounterKind) -> bool {
+    if let Some((power, toughness)) = counter.adds() {
+        return power >= 0 && toughness >= 0;
+    }
     matches!(
         counter,
-        CounterKind::PlusOnePlusOne
-            | CounterKind::Loyalty
+        CounterKind::Loyalty
             | CounterKind::Keyword { .. }
             | CounterKind::Level
             | CounterKind::Shield

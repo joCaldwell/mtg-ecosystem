@@ -46,7 +46,7 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
             Amount::CountersOn {
                 object: Ref::Source,
                 counter,
-            } => counter.as_ref().is_none_or(CounterKind::admitted),
+            } => counter.as_ref().is_none_or(CounterKind::valid),
             Amount::StatOf { object, .. } => self.measured(object),
             Amount::Sum { terms } => terms.iter().all(|term| self.measures(term)),
             Amount::Difference {

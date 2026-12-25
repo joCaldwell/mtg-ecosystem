@@ -67,7 +67,7 @@ impl RulesTxn {
 }
 
 fn validate_fact_counters(fact: &ObjectBefore) -> Result<(), String> {
-    if !tokens::counter_kinds_admitted(&fact.counters) {
+    if !tokens::counter_kinds_valid(&fact.counters) {
         return Err("captured counter kind admission".into());
     }
     if fact.plus_one_counters.is_negative()

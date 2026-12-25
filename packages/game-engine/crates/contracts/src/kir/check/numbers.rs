@@ -205,7 +205,7 @@ impl Counting<'_, '_, '_> {
                     Ref::Target { slot, .. } => step && walk.permanent_target(*slot)?,
                     _ => false,
                 };
-                self.open(supplied && kind.is_none_or(CounterKind::admitted))
+                self.open(supplied && kind.is_none_or(CounterKind::valid))
             }
             // The event object's or the paid object's facts are recorded.
             (OfThing::Stat(_), Ref::EventObject { .. }) => Ok(()),

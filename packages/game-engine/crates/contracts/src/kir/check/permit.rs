@@ -170,7 +170,7 @@ fn then_admitted(then: &Then, stands: Stands<'_>) -> bool {
                 !matches!(stands, Stands::Resolving)
                     && (*tapped || !counters.is_empty())
                     && counters.iter().all(|given| {
-                        given.counter.admitted()
+                        given.counter.valid()
                             && given.only.is_none()
                             && given.amount.as_fixed().is_some_and(Quantity::is_positive)
                     })

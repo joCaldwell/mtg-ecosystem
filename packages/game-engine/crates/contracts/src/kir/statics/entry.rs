@@ -11,37 +11,14 @@ pub struct EntryCopyCounter {
 }
 
 impl EntryCopyCounter {
-    /// A fixed positive count of an admitted kind; an additional loyalty
-    /// counter joins a planeswalker's printed loyalty (CR 306.5b).
+    /// A fixed positive count of an admitted kind.
     pub fn valid(&self) -> bool {
         self.entry
             .amount
             .as_fixed()
             .is_some_and(|value| *value >= Quantity::from(1))
-            && (self.entry.counter.admitted()
-                || (self.entry.counter == CounterKind::Loyalty
-                    && self.if_type == CardKind::Planeswalker))
+            && self.entry.counter.valid()
     }
-}
-
-/// CR 306.5b, 614.12: printed loyalty additions are reviewed only for
-/// entrants required to be planeswalkers on every branch of the filter.
-pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
-    fn planeswalkers(filter: &Pred) -> bool {
-        filter.0.iter().any(|atom| match atom {
-            Atom::Type {
-                kind: CardKind::Planeswalker,
-            } => true,
-            Atom::AnyType { kinds } => kinds.as_slice() == [CardKind::Planeswalker],
-            Atom::AnyOf { alternatives } => {
-                !alternatives.is_empty() && alternatives.iter().all(planeswalkers)
-            }
-            _ => false,
-        })
-    }
-    kind.admitted()
-        || (*kind == CounterKind::Loyalty
-            && matches!(affects, Scope::Matching { filter, .. } if planeswalkers(filter)))
 }
 
 /// What an entrant can have instead of counters: haste with no end is all
@@ -79,7 +56,7 @@ pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) ->
         _ => false,
     };
     ability.functioning_zone == crate::FunctioningZone::Battlefield
-        && kind.admitted()
+        && kind.valid()
         && counted
         && condition.as_ref().is_none_or(turn)
         && otherwise.as_deref().is_none_or(declined_entry)
@@ -244,7 +221,7 @@ pub(super) fn validate_entry(
                 && cost.act == crate::kir::Act::Sacrifice
                 && matches!(cost.n, crate::kir::CostN::Any)
                 && cost.valid_counting_x()
-                && each.counter.admitted()
+                && each.counter.valid()
                 && each
                     .amount
                     .as_fixed()
@@ -314,7 +291,7 @@ pub(super) fn validate_entry(
             if on_battlefield
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
-                && entry_counter_kind(kind, affects)
+                && kind.valid()
                 && ((Counting {
                     site: Site {
                         links: Links::of(definition),
@@ -340,7 +317,7 @@ pub(super) fn validate_entry(
                 read: Read::Entry(&definition.cast_options),
             };
             let steady = matches!(amount, Amount::Fixed { .. } | Amount::Count { .. });
-            if on_battlefield && kind.admitted() && steady && counted.supplies(amount) {
+            if on_battlefield && kind.valid() && steady && counted.supplies(amount) {
                 Ok(())
             } else {
                 invalid("turn-up-counters")

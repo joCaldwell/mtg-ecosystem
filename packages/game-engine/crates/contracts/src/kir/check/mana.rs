@@ -610,7 +610,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         Amount::CountersOn {
             object: Ref::Source,
             counter,
-        } => own(counter.as_ref().is_none_or(CounterKind::admitted)),
+        } => own(counter.as_ref().is_none_or(CounterKind::valid)),
         Amount::StatOf {
             object: Ref::Source,
             stat: Stat::Power | Stat::Toughness,

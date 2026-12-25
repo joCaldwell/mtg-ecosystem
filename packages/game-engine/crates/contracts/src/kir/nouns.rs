@@ -3,7 +3,7 @@
 //! and the caller keeps its plain noun.
 
 use super::{
-    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, CounterKind, EventPlayerRole, MarkName,
+    Amount, Atom, AttackPlayerTest, Cmp, ControllerRole, EventPlayerRole, MarkName,
     Place, PlayerExpr, Pred, Ref, SetExpr, SharedCharacteristic, TargetKind, ValueKind, ZoneExpr,
     subtype_plural,
 };
@@ -199,22 +199,6 @@ pub fn kind_word(kind: CardKind) -> &'static str {
 
 fn keyword(keyword: KeywordAbility) -> String {
     keyword.name().replace('_', " ")
-}
-
-fn counter_word(counter: &CounterKind) -> Option<String> {
-    Some(match counter {
-        CounterKind::PlusOnePlusOne => "+1/+1".into(),
-        CounterKind::MinusOneMinusOne => "-1/-1".into(),
-        CounterKind::Keyword { keyword: k } => keyword(*k),
-        CounterKind::Named { name } => name.clone(),
-        CounterKind::Stun => "stun".into(),
-        CounterKind::Lore => "lore".into(),
-        CounterKind::Level => "level".into(),
-        CounterKind::Time => "time".into(),
-        CounterKind::Shield => "shield".into(),
-        CounterKind::Finality => "finality".into(),
-        CounterKind::Loyalty => "loyalty".into(),
-    })
 }
 
 /// A small count in words.
@@ -710,7 +694,7 @@ impl<'a> Parts<'a> {
                 value,
             } => {
                 let kind = match counter {
-                    Some(counter) => format!("{} counter", counter_word(counter)?),
+                    Some(counter) => format!("{} counter", counter.name()),
                     None => "counter".into(),
                 };
                 let on = match (cmp, value.to_u32()?) {

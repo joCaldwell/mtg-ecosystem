@@ -390,13 +390,7 @@ pub(super) fn enters_with_counters(
         }
         _ => return Err(gap("enters-with-counters:condition")),
     };
-    let kind = match x.counter.r#type.as_str() {
-        "loyalty" => kir::CounterKind::Loyalty,
-        name => object_counter_kind(name).map_err(|_| gap("enters-with-counters:kind"))?,
-    };
-    if !kir::entry_counter_kind(&kind, &affects) {
-        return Err(gap("enters-with-counters:kind"));
-    }
+    let kind = object_counter_kind(&x.counter.r#type)?;
     // CR 107.3: local definitions take precedence over an announced X.
     let amount = if let Some(bindings) = x.bindings {
         let [binding] = bindings else {
