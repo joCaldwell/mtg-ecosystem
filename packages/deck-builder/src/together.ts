@@ -170,12 +170,14 @@ export const LOBBY_ROUTES = {
  * - `seat`: sitting down. It also gives the caller their seat back from the table or, after
  *   30 minutes without an answer, from the bot. The page calls it again by itself.
  * - `leave`: for good, running or paused; a bot plays on. It answers with the last view they get:
- *   a guest's next request gets 404. The host keeps `read`, `list`, `recap`, `resume`, `end` and `remove`,
+ *   a guest's next request gets 404. The host keeps `read`, `list`, `resume`, `end` and `remove`,
  *   as the game stays on their server and counts as their open game, but `seat`, `native`, `pass` and `say`
  *   answer 404. Whoever is already out gets 409.
  * A block, a ban or a deleted account sets `game_people.revoked_at` as before and now means what
  * `leave` means. The game ends only when no person plays a seat any more, or its host's account
- * or server is gone. `recap` after leaving: 404 for a guest. */
+ * or server is gone.
+ * `recap`, `replay`, `rounds`, `title` and a guest's `remove` are about the caller's own record of the game,
+ * which they keep after leaving and when the game is gone; nobody ever reaches another person's. */
 export const GAME_ROUTES = {
   start: route("POST", "/api/games/shared", ["host"]),
   read: route("GET", "/api/games/:id", ["host", "guest"]),
@@ -188,10 +190,10 @@ export const GAME_ROUTES = {
   recap: route("GET", "/api/games/:id/recap", ["host", "guest"]),
   resume: route("POST", "/api/games/:id/resume", ["host"]),
   end: route("POST", "/api/games/:id/end", ["host"]),
-  title: route("POST", "/api/games/:id/title", ["host"]),
-  remove: route("DELETE", "/api/games/:id", ["host"]),
-  replay: solo("GET|POST", "/api/games/:id/replay"),
-  rounds: solo("POST", "/api/games/:id/rounds"),
+  title: route("POST", "/api/games/:id/title", ["host", "guest"]),
+  remove: route("DELETE", "/api/games/:id", ["host", "guest"]),
+  replay: route("GET|POST", "/api/games/:id/replay", ["host", "guest"]),
+  rounds: route("POST", "/api/games/:id/rounds", ["host", "guest"]),
   /** Playing a finished game's lineup again: `again` in the body. */
   again: solo("POST", "/api/games"),
   board: solo("GET", "/api/games/:id/board"),

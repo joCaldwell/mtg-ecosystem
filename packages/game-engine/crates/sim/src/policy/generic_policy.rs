@@ -23,7 +23,7 @@ use mtg_contracts::{
 };
 use mtg_core::{
     ActivatedAbilityIdentity, PermittedView, VisibleObject, VisibleStackEntry,
-    VisibleTriggerAbility,
+    VisibleTriggerAbility, query,
 };
 use scoring::{damage_hits, scored_wipe};
 
@@ -338,7 +338,7 @@ impl Strategy<'_> {
         {
             return false;
         }
-        let x = if let Some(x) = x {
+        let score_x = if let Some(x) = x {
             x.clone()
         } else if p.instructions.iter().any(announced_x) {
             let Some(x) = self.choose_x(v, d, p, None, None, None) else {
@@ -349,7 +349,7 @@ impl Strategy<'_> {
             Quantity::zero()
         };
         if self
-            .wipe_score(v, p, &x)
+            .wipe_score(v, p, &score_x)
             .is_some_and(|score| score <= Quantity::zero())
         {
             return false;
@@ -362,6 +362,17 @@ impl Strategy<'_> {
             }
             Some(TargetRoute::Player | TargetRoute::Entity) => {
                 v.live_turn_order.iter().any(|p| *p != v.viewer)
+            }
+            // CR 602.2b: object_matches defers the graveyard mana value
+            // comparison. Apply it for each X the activation can fund.
+            _ if let (Some(x), Some(cmp)) = (x, t.announced_x_mana_value()) => {
+                let bound = kir::Atom::ManaValue {
+                    cmp,
+                    value: kir::Amount::fixed(x.clone()),
+                };
+                self.desirable_objects(v, d, p, t, None).any(|o| {
+                    query::matches_atom(&query::in_view(v, o), v.viewer.into(), &bound).is_yes()
+                })
             }
             _ => self.object_target(v, d, p, t, None).is_some(),
         })

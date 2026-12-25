@@ -13,6 +13,7 @@ import { createSharedGames } from "./games-shared.ts";
 import { createMatches } from "./matches.ts";
 import { leaveMatch, matchSummary, settleMatch } from "./match-score.ts";
 import { createGameSupervisor, interrupt } from "./games-supervision.ts";
+import { beginRecords, followGame, ownRecord } from "./game-records.ts";
 import { precon, precons } from "./bot-decks.ts";
 import { concedes, heldPoll, nativeRequestAllowed, readDepartures } from "./native-routes.ts";
 import { createPresence } from "./presence.ts";
@@ -93,23 +94,17 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const deck = capture(actor, deckId, 0);
     return "state" in deck ? capture(actor, deckId, deck.current_revision) as Exclude<ReturnType<typeof capture>, Stale> : deck;
   }
-  type SavedRow = { record_json: string; title: string | null };
-  // The supervisor only writes record_json. Keep owner edits independent of that lifecycle.
-  const ownerRecord = (row: SavedRow): StoredGame => {
-    const record: StoredGame = JSON.parse(row.record_json);
-    return row.title ? { ...record, title: row.title } : record;
-  };
-  const readRow = (actor: Actor, id: string): SavedRow => {
+  type SavedRow = { record_json: string };
+  const read = (actor: Actor, id: string): StoredGame => {
     authorize(actor);
-    const row = db.prepare("SELECT record_json,title FROM game_launches WHERE id=? AND user_id=?").get(id, actor.user_id) as SavedRow | undefined;
+    const row = db.prepare("SELECT record_json FROM game_launches WHERE id=? AND user_id=?").get(id, actor.user_id) as SavedRow | undefined;
     if (!row) throw new ServiceError("This game is no longer available.", 404);
-    return row;
+    return JSON.parse(row.record_json);
   };
-  const read = (actor: Actor, id: string): StoredGame => JSON.parse(readRow(actor, id).record_json);
   /** Anybody's own seat in a game and the game (`seatGrant`). With `left` the seat is no longer theirs. */
   const seated = (actor: Actor, id: string): { grant: SeatGrant; game: StoredGame } => {
     const grant = seatGrant(ports, actor, id);
-    return { grant, game: ownerRecord(db.prepare("SELECT record_json,title FROM game_launches WHERE id=?").get(id) as unknown as SavedRow) };
+    return { grant, game: JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as unknown as SavedRow).record_json) };
   };
   /** `seated` for what only somebody still at the table may do. */
   const sitting = (actor: Actor, id: string) => {
@@ -130,7 +125,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (!record.others && (record.catalog_sha256 !== undefined || ended(record))) db.prepare("DELETE FROM game_boards WHERE game_id=?").run(record.id);
     // Its lobby hears of the end however it came; hearing it twice is harmless.
     if (record.shared && ended(record)) ports.lobbies.ended(record.id);
-    const saved = db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify(record), record.id).changes > 0;
+    // Everyone at the table reads this. One saved earlier may hold its owner's private title.
+    const saved = db.prepare("UPDATE game_launches SET record_json=? WHERE id=?").run(JSON.stringify({ ...record, title: undefined }), record.id).changes > 0;
+    if (saved) followGame(db, record, record.updated_at);
     if (saved && (ended(record) || record.pause === "rule_fault")) settleMatch(db, record);
     return saved;
   }
@@ -170,8 +167,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   function insertLaunch(actor: Actor, requestId: string, inputHash: string, record: StoredGame, title: string | null = null): void {
     if (!record.match) leaveMatch(db, actor.user_id);
-    db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json,title,match_id,match_number) VALUES(?,?,?,?,?,?,?,?)")
-      .run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record), title, record.match?.id ?? null, record.match?.number ?? null);
+    db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json,match_id,match_number) VALUES(?,?,?,?,?,?,?)")
+      .run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record), record.match?.id ?? null, record.match?.number ?? null);
+    // Practice leaves nothing behind, and a shared game's people sit down after this.
+    if (!record.practice && !record.shared) beginRecords(db, record, [{ seat: 0, user_id: actor.user_id }], title);
   }
   const newRecord = (format: string, deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined, at = now()): StoredGame =>
     ({ id: randomBytes(16).toString("hex"), format, modes: ["person", ...others.map(() => "bot" as const)], deck: atTable(deck), others: others.map(atTable), identity, state: "provisioning", pause: null, outcome: null, created_at: at, updated_at: at, waits: [], consumers_stopped: false, ...(server ? { server } : {}) });
@@ -337,7 +336,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         const claimed = speculative.claimInSql(candidate, actor, requestId, inputHash, server, latest, admitted, host);
         // Name only a newly inserted game. Retrying a launch must never undo a rename.
         if (claimed) {
-          if (name) db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(name, claimed.record.id);
+          if (name) db.prepare("UPDATE game_records SET title=? WHERE game_id=? AND user_id=?").run(name, claimed.record.id, actor.user_id);
           return claimed;
         }
         const [player, ...others] = playedDecks(latest, played);
@@ -588,6 +587,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
    * the game's stored data, at once or when it next connects; a reported game's
    * data stays until the account goes. */
   async function removeGame(actor: Actor, id: string): Promise<{ removed: true }> {
+    if (await sql(() => forget(actor, id))) return { removed: true };
     void speculative.evictOwnerSpeculative(actor.user_id);
     return supervisor.exclusive(id, await sql(() => read(actor, id)), async () => {
       await sql(() => transaction(() => {
@@ -601,6 +601,14 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       return { removed: true as const };
     });
   }
+  /** Somebody else's game, or one that is gone: only one's own record goes. */
+  function forget(actor: Actor, id: string): boolean {
+    // Practice has no record, so ask the game itself whose it is.
+    if (db.prepare("SELECT 1 FROM game_launches WHERE id=? AND user_id=?").get(id, actor.user_id)) return false;
+    if (ownRecord(ports, actor, id).done_at === null) throw new ServiceError("End this game before removing it.", 409);
+    db.prepare("DELETE FROM game_records WHERE game_id=? AND user_id=?").run(id, actor.user_id);
+    return true;
+  }
   function remove(actor: Actor, id: string): void {
     const current = read(actor, id);
     if (!ended(current)) throw new ServiceError("End this game before removing it.", 409);
@@ -609,6 +617,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (!current.consumers_stopped && !(current.server && !ports.servers.exists(current.server))) throw new ServiceError("This game is still stopping. Try again in a moment.", 409);
     // The delete trigger queues the host's own delete.
     db.prepare("DELETE FROM game_launches WHERE id=? AND user_id=?").run(id, actor.user_id);
+    // The others keep theirs.
+    db.prepare("DELETE FROM game_records WHERE game_id=? AND user_id=?").run(id, actor.user_id);
     db.prepare("DELETE FROM game_reports WHERE game_id=? AND sent_at IS NULL").run(id);
     if (reports(id)) db.prepare("DELETE FROM game_stop_jobs WHERE id=?").run(id);
     owned.delete(id);
@@ -700,7 +710,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         return game.server === server && game.state !== "paused" && (!ended(game) || !game.consumers_stopped);
       });
     },
-    ...gameHistory(ports, { read, solo, seated: (actor, id) => seated(actor, id).game, sitting }, { table, reconcile: game => supervisor.run(game), now, rematch: (actor, game) => game.match ? matchSummary(db, game.match.id).closed !== null : sameLineup(actor, game) !== null }),
+    ...gameHistory(ports, { reconcile: id => { const row = db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string } | undefined, game = row && JSON.parse(row.record_json) as StoredGame; return game?.state === "active" ? () => supervisor.run(game) : undefined; }, now, rematch: (actor, id) => { const game = read(actor, id); return game.match ? matchSummary(db, game.match.id).closed !== null : sameLineup(actor, game) !== null; } }),
     admission, launch, startMatch, matchGame, match: matches.get, openMatch: matches.open, endMatch: matches.end, rematch, branch, checkBoard: admissions.checkBoard, launchBoard, resume, precons: (format: Format, playable?: ReadonlySet<string>) => sql(() => precons(ports, format, playable)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame, report, startShared: shared.start, leaveGame: shared.leave, passFor: shared.pass, say: shared.say,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const { game, grant } = await sql(() => sitting(actor, id));
@@ -780,8 +790,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     get: (actor: Actor, id: string) => sql(() => seated(actor, id).game),
     list: (actor: Actor) => sql(() => {
       authorize(actor);
-      const rows = db.prepare("SELECT record_json,title FROM game_launches WHERE user_id=? OR id IN (SELECT game_id FROM game_grants WHERE user_id=?) ORDER BY rowid DESC LIMIT 100").all(actor.user_id, actor.user_id) as SavedRow[];
-      return rows.map(ownerRecord);
+      const rows = db.prepare(`SELECT record_json FROM game_launches WHERE user_id=? OR id IN (SELECT game_id FROM game_grants WHERE user_id=?) ORDER BY rowid DESC LIMIT 100`).all(actor.user_id, actor.user_id) as SavedRow[];
+      return rows.map((row): StoredGame => JSON.parse(row.record_json));
     }),
     tick: () => ticking ??= supervisor.tick().finally(() => { ticking = undefined; }),
     start() { if (!timer && !closed) { timer = setInterval(() => { void this.tick().catch(() => {}); }, interval); timer.unref(); void this.tick().catch(() => {}); } },

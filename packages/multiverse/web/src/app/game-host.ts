@@ -180,10 +180,6 @@ function useErrorToast(durationMs?: number) {
     toast(message, { tone: "error", ...(action ? { action } : {}), ...(durationMs === undefined ? {} : { duration: durationMs }) });
   }, [toast, durationMs]);
 }
-function useNoticeToast() {
-  const { toast } = useToast();
-  return useCallback((message: ReactNode) => { toast(message); }, [toast]);
-}
 
 export function navigateReplay(gameId: string, round?: number): void {
   cancelDeckImagePrefetch();
@@ -234,7 +230,7 @@ export const gameBrowserHost: GameBrowserHost = {
   takeLaunch,
   backToPlay(lobby) {
     const route = { page: "play" as const, lobby };
-    return { href: href(route) + (lobby ? "#back" : ""), go: (opts?: { replace?: boolean }) => navigate(route, { ...(lobby ? { hash: "back" } : {}), ...opts }) };
+    return { href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
   },
   navigateRecap: (gameId, opts) => navigate({ page: "play", recap: gameId, ...(opts?.noReplay ? { noReplay: true } : {}) }, opts?.replace ? { replace: true } : {}),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),
@@ -244,5 +240,5 @@ export const gameBrowserHost: GameBrowserHost = {
     const version = useSyncExternalStore(subscribeSavedGames, () => savedGamesVersion, () => 0);
     return useQuery(() => api.listGames(), [version]);
   },
-  ui: { Button, ErrorLine, ErrorPanel, useErrorToast, useNoticeToast, Loading, Toolbar, ConfirmDialog },
+  ui: { Button, ErrorLine, ErrorPanel, useErrorToast, Loading, Toolbar, ConfirmDialog },
 };

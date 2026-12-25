@@ -245,5 +245,10 @@ test("playing together: a block, a ban and a deleted account take people out of 
     assert.throws(() => db.exec("UPDATE game_launches SET record_json=json_remove(record_json,'$.shared') WHERE id='now'"));
     db.prepare("UPDATE users SET standing='banned' WHERE id=?").run(host.user_id);
     assert.deepEqual([sitting(), playing("now"), db.prepare("SELECT count(*) n FROM game_lobbies").get()!.n], [[], [], 0]);
+    // A game that goes with its host's account ends in everybody else's record.
+    db.prepare("INSERT INTO game_records(user_id,game_id,seat,facts) VALUES(?,'now',1,'{}')").run(ann.user_id);
+    db.prepare("DELETE FROM users WHERE id=?").run(host.user_id);
+    const { result, done_at } = db.prepare("SELECT result, done_at FROM game_records").get() as { result: string; done_at: number };
+    assert.deepEqual([db.prepare("SELECT count(*) n FROM game_launches").get()!.n, JSON.parse(result).state, done_at > 0], [0, "interrupted", true]);
   } finally { db.close(); }
 });

@@ -218,8 +218,9 @@ export class Recording {
   /** Pack this recording into a viewer-only, object-pooled payload for server storage.
    * Rewrites card art to own-origin paths and preserves original cursors and decision tokens. */
   pack(read: SeatResume, cards: readonly PrintedCard[], startIndex = 0): PackedReplay | null {
-    if (!read.outcome) return null;
-    const slice = startIndex > 0 ? this.steps.slice(startIndex) : this.steps;
+    // A table still watched has gone on since this read.
+    const end = this.steps.findLastIndex((step) => BigInt(step.cursor) <= BigInt(read.next)) + 1;
+    const slice = this.steps.slice(startIndex, end);
     if (slice.length < 2) return null;
     const pools: ReplayPools = { objects: [], stack: [], players: [], commanders: [] };
     const objectId = indexRows(pools.objects), stackId = indexRows(pools.stack);
@@ -249,7 +250,6 @@ export class Recording {
       if (seenTokens.has(token)) choices.push([token, summary?.trim().slice(0, MAX_CHOICE_SUMMARY_CHARS) || null]);
     }
     const ownImage = ownOriginImages('/api/card-images');
-    if (BigInt(read.next) < BigInt(slice.at(-1)!.cursor)) return null;
     return {
       schema_version: REPLAY_SCHEMA_VERSION,
       read: {
@@ -350,7 +350,7 @@ function rows<T>(pool: readonly T[], indices: readonly number[]): T[] | null {
 export function unpackReplay(raw: unknown): { readonly recording: Recording; readonly read: SeatResume; readonly cards: readonly PrintedCard[] } | null {
   if (!raw || typeof raw !== 'object') return null;
   const data = raw as Partial<PackedReplay>;
-  if (data.schema_version !== REPLAY_SCHEMA_VERSION || !data.read || !data.read.outcome
+  if (data.schema_version !== REPLAY_SCHEMA_VERSION || !data.read || data.read.outcome === undefined
     || !data.pools || !Array.isArray(data.steps) || data.steps.length < 2 || !Array.isArray(data.choices)) return null;
   const { read, pools } = data;
   if (POOLED_KEYS.some(key => !Array.isArray(pools[key]))) return null;

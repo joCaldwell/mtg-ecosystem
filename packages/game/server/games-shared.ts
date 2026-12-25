@@ -4,6 +4,7 @@ import type { GameAdmission, GameCoordinatorOptions, GameDeck, GameIdentity, Gam
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
 import { leaveMatch } from "./match-score.ts";
+import { beginRecords } from "./game-records.ts";
 import { precon } from "./bot-decks.ts";
 import { gameViews, type Table } from "./game-view.ts";
 import { playerOf, playing } from "./seat-players.ts";
@@ -136,6 +137,7 @@ export function createSharedGames(ctx: SharedContext) {
         insertLaunch(actor, request_id, inputHash, fresh);
         const sit = db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)");
         for (const seat of seats) if (!seat.bot) { sit.run(fresh.id, seat.seat, seat.user_id, seat.handle); leaveMatch(db, seat.user_id); }
+        beginRecords(db, fresh, seats.flatMap(seat => seat.bot ? [] : [seat]));
         lobbies.commit(lobby_id, revision, fresh.id);
         return fresh;
       }));

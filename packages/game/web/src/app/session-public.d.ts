@@ -8,6 +8,8 @@ export interface GameWayBack {
   readonly label: string; readonly href?: string | undefined; readonly go: () => void;
   /** Leaves a game that others play on, for good: null once left, else why not. `words` say what becomes of the game. */
   readonly leave?: { readonly words: string; readonly go: () => Promise<string | null> } | undefined;
+  /** Set by the table: saves the replay and rounds as far as this tab saw them, also once the seat is gone. */
+  readonly keep?: { current: (() => Promise<unknown> | undefined) | undefined } | undefined;
   readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<{ readonly turn: string; readonly phase: string } | null>; readonly ask: () => void } | undefined;
   readonly playtest?: (() => void) | undefined;
@@ -66,7 +68,7 @@ export declare function forgetFinalGame(gameId: string): void;
 /** Keeps `gameId`'s final table for this tab; full or unavailable storage keeps none. */
 export declare function keepFinal(gameId: string, account: string | undefined, final: FinalGame): void;
 /** A kept final table or archived replay, read-only: input is off and the bar names the winner. */
-export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'viewer' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | string | undefined }): ReactElement;
+export declare function FinalGameTable(props: Omit<GameSessionProps, 'gameId' | 'viewer' | 'company' | 'bootstrapFile' | 'opening' | 'headingLevel'> & { readonly final: FinalGame; readonly recording?: unknown; readonly initialReplay?: number | string | undefined }): ReactElement;
 /** Fixed-layout top bar and felt surface shown immediately while starting or opening a game. */
 export declare function LiveTableShell(props: {
   readonly account?: string | undefined;
