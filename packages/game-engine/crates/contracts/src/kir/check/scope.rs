@@ -398,9 +398,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ok(found)
         } else if found == RefKind::Pool
             && wanted.contains(&RefKind::Object)
-            && matches!(reference, Ref::BoundVar { id } if self.single_vars.contains(id))
+            && match reference {
+                Ref::BoundVar { id } => self.single_vars.contains(id),
+                Ref::Past {
+                    of: Past::Kept { id },
+                    side: side @ Some(_),
+                    ..
+                } => (self.producer(*id)).is_some_and(|step| step.measured(*side)),
+                _ => false,
+            }
         {
-            // CR 608.2d: the one object an enclosing choice picked, if any.
+            // CR 608.2d, 608.2h: the one object an enclosing choice picked or
+            // an earlier step acted on, if any.
             Ok(RefKind::Object)
         } else {
             kind(format!("{operand} is a {found:?}"))

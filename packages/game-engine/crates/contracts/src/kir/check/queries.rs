@@ -234,13 +234,16 @@ pub(crate) fn reads_source(node: &Node) -> bool {
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
-    instructions.iter().any(|Instruction::Kernel { node, .. }| {
-        let mut found = false;
-        visit_verbs_in(node, true, &mut |verb| {
-            found = found || movement::names(verb, named)
-        });
-        found
-    })
+    (instructions.iter()).any(|Instruction::Kernel { node, .. }| moves_object(node, named))
+}
+
+/// Whether `node` moves the object `named` (CR 400.7).
+pub fn moves_object(node: &Node, named: Ref) -> bool {
+    let mut found = false;
+    visit_verbs_in(node, true, &mut |verb| {
+        found = found || movement::names(verb, named)
+    });
+    found
 }
 
 pub(super) fn scan_env() -> Env<'static> {

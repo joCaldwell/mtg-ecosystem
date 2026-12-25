@@ -178,7 +178,7 @@ impl Site<'_> {
                 let payer = self.payer(path)?;
                 if *unless && let Some(action) = self.condition_action(condition, &payer) {
                     let mut steps = vec![optional(payer, Box::new(action))?];
-                    let asked = Siblings::new(&steps, self.vars);
+                    let asked = Siblings::new(&steps, &[], self.vars);
                     let done = Cond::Past {
                         of: asked.past(0),
                         is: kir::StepDecision::Accepted,

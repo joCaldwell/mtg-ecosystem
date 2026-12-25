@@ -10,39 +10,6 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     }
 }
 
-/// Whether `node` moves no object between zones: it is built only from
-/// verbs that change players, counters, status, mana or permissions, and
-/// payments of mana or life. A sacrifice or discard payment (CR 701.21,
-/// 701.9), a subject choice, and any shape not listed here may move one.
-pub(in super::super) fn keeps_objects(node: &Node) -> bool {
-    match node.unnamed() {
-        Node::Do(verb) => matches!(
-            verb,
-            kir::Verb::GainLife { .. }
-                | kir::Verb::LoseLife { .. }
-                | kir::Verb::SetLife { .. }
-                | kir::Verb::ExchangeLife { .. }
-                | kir::Verb::ExchangeControl { .. }
-                | kir::Verb::Tap { .. }
-                | kir::Verb::Untap { .. }
-                | kir::Verb::PutCounters { .. }
-                | kir::Verb::GiveCounters { .. }
-                | kir::Verb::RemoveCounters { .. }
-                | kir::Verb::AddMana { .. }
-                | kir::Verb::GrantPlay { .. }
-                | kir::Verb::SetDesignation { .. }
-                | kir::Verb::SetDayNight { .. }
-        ),
-        Node::Seq(nodes) => nodes.iter().all(keeps_objects),
-        Node::If {
-            then, otherwise, ..
-        } => keeps_objects(then) && otherwise.as_deref().is_none_or(keeps_objects),
-        Node::Optional { node, .. } | Node::Attempt { node, .. } => keeps_objects(node),
-        Node::Pay(pay) => !gives_things(pay),
-        _ => false,
-    }
-}
-
 /// Whether a price is paid with objects.
 fn gives_things(pay: &kir::Pay) -> bool {
     (pay.price.0.iter())

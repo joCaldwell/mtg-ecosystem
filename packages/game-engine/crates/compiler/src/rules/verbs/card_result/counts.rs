@@ -4,33 +4,7 @@ use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
     operand, pilot_player, references,
 };
-use super::{Arrival, ResultFamily, ThisWay, keep, link, produced, this_way};
-
-/// CR 701.26a, 608.2h: how many permanents the step `node`, named `id`,
-/// tapped, for a filter every permanent it was picked from passed.
-fn tapped(
-    way: &ThisWay<'_>,
-    node: &kir::Node,
-    id: u32,
-    you: &PlayerExpr,
-) -> Result<Amount, Failure> {
-    let refused = || operand("result", "tapped_filter");
-    let from = kir::step_producer_verb(node).and_then(|step| step.out_of().cloned());
-    let Some(SetExpr::Matching {
-        zone: kir::ZoneExpr::Battlefield,
-        filter,
-    }) = from
-    else {
-        return Err(refused());
-    };
-    let printed = crate::operands::lower_permanent_filter(&way.filter, you)?;
-    if way.who.is_some() || !printed.0.iter().all(|atom| filter.0.contains(atom)) {
-        return Err(refused());
-    }
-    Ok(Amount::Var {
-        of: Ref::kept(id, kir::StepRole::Amount),
-    })
-}
+use super::{Arrival, ResultFamily, Steps, keep, link, produced, producer, this_way};
 
 /// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
 /// exiled were last controlled by `player`. Each is read as it last existed
@@ -73,12 +47,34 @@ pub(in super::super) fn last_controlled_count(
     })
 }
 
-pub(in super::super) fn linked_count(
-    cx: &mut StepCx<'_>,
+/// The player a printed "[verb]ed this way" says acted.
+pub(crate) fn acting(filter: &ast::ObjectFilter) -> Option<&ast::PlayerRef> {
+    match filter.relation.as_deref()? {
+        ast::ObjectRelation::EventResult(relation) => relation.who.as_deref(),
+        _ => None,
+    }
+}
+
+/// CR 608.2c, 608.2h, 608.2i: how many objects of `filter` one of `steps`
+/// drew, tapped or moved "this way", with `who` the lowered [`acting`] player.
+/// `targeted` says whether a player is an announced target. `None` for a
+/// filter that names no step.
+pub(crate) fn count_this_way(
+    steps: &mut dyn Steps,
     filter: &ast::ObjectFilter,
+    who: Option<PlayerExpr>,
+    context: kir::Context,
+    targeted: &dyn Fn(&PlayerExpr) -> bool,
 ) -> Result<Option<Amount>, Failure> {
     use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
 
+    let number = |of| Amount::Var {
+        of: Ref::Past {
+            of,
+            role: kir::StepRole::Amount,
+            side: None,
+        },
+    };
     if let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref()
         && relation.event == Event::Draw
     {
@@ -91,27 +87,54 @@ pub(in super::super) fn linked_count(
         {
             return Err(operand("result", "qualified_draw_count"));
         }
-        let (_, id) = link(cx, ResultFamily::Draw)?;
-        return Ok(Some(Amount::Var {
-            of: Ref::kept(id, kir::StepRole::Amount),
-        }));
+        let at = producer(steps.nodes(), ResultFamily::Draw)?;
+        return Ok(Some(number(steps.past(at))));
     }
-
     let Some(way) = this_way(filter)? else {
         return Ok(None);
     };
-    let who = way.who.map(|who| pilot_player(cx, who)).transpose()?;
-    let (index, id) = link(cx, way.family)?;
-    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    let at = producer(steps.nodes(), way.family)?;
+    let of = steps.past(at);
+    let nodes = steps.nodes();
+    let step = kir::step_producer_verb(nodes[at]).expect("a checked producer");
     if way.family == ResultFamily::Tap {
-        return tapped(&way, node, id, &PlayerExpr::you(cx.context)).map(Some);
+        // CR 701.26a: every permanent it was picked from passed the filter.
+        let refused = || operand("result", "tapped_filter");
+        let Some(SetExpr::Matching {
+            zone: kir::ZoneExpr::Battlefield,
+            filter: from,
+        }) = step.out_of()
+        else {
+            return Err(refused());
+        };
+        let you = PlayerExpr::you(context);
+        let printed = crate::operands::lower_permanent_filter(&way.filter, &you)?;
+        if way.who.is_some() || !printed.0.iter().all(|atom| from.0.contains(atom)) {
+            return Err(refused());
+        }
+        return Ok(Some(number(of)));
     }
-    let milled = index + 1 == cx.program.instructions.len()
-        && matches!(produced(cx, index), Verb::Mill { player, .. }
-            if (cx.program.targets.get(cx.floor.targets..).unwrap_or_default().iter())
-                .any(|target| *player == PlayerExpr::target(target.slot)));
-    let set = way.members(node, kir::Past::Kept { id }, who, cx.context, milled)?;
+    let milled = at + 1 == nodes.len()
+        && matches!(step.verb, Verb::Mill { player, .. } if targeted(player));
+    let set = way.members(nodes[at], of, who, context, milled)?;
     Ok(Some(Amount::Count { set }))
+}
+
+/// [`count_this_way`], of the block the step now lowering is in.
+pub(in super::super) fn linked_count(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<Amount>, Failure> {
+    let who = match this_way(filter)?.and_then(|way| way.who) {
+        Some(who) => Some(pilot_player(cx, who)?),
+        None => None,
+    };
+    let own = cx.program.targets.get(cx.floor.targets..);
+    let own: Vec<_> = (own.unwrap_or_default().iter())
+        .map(|target| PlayerExpr::target(target.slot))
+        .collect();
+    let context = cx.context;
+    count_this_way(cx, filter, who, context, &|player| own.contains(player))
 }
 
 /// CR 608.2h, 701.9a: "the greatest number of cards a player discarded this

@@ -52,7 +52,7 @@ use numbers::Read;
 use queries::scan_env;
 pub use queries::{
     amount_reads_past, bound_reads, counts_its_uses, member_amount, node_capabilities, past_reads,
-    reads_past, references_moved_object, requires_target, target_slots, target_uses, uses_links,
+    reads_past, moves_object, references_moved_object, requires_target, target_slots, target_uses, uses_links,
     visit_verbs,
 };
 pub(crate) use queries::{

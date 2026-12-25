@@ -1,18 +1,22 @@
 use super::*;
 use crate::compose::condition::Read;
+use crate::rules::{card_result, named};
 
 /// The instructions before a reader in its sequence, and the names it takes
 /// for those whose results it reads (CR 608.2c).
 pub(super) struct Siblings<'a> {
     pub(super) nodes: &'a [Node],
+    /// The program instruction each of `nodes` begins at, where it is known.
+    starts: &'a [usize],
     vars: &'a VarIds,
     named: std::cell::RefCell<Vec<(usize, u32)>>,
 }
 
 impl<'a> Siblings<'a> {
-    pub(super) fn new(nodes: &'a [Node], vars: &'a VarIds) -> Self {
+    pub(super) fn new(nodes: &'a [Node], starts: &'a [usize], vars: &'a VarIds) -> Self {
         Self {
             nodes,
+            starts,
             vars,
             named: Default::default(),
         }
@@ -33,9 +37,42 @@ impl<'a> Siblings<'a> {
         kir::Past::Kept { id }
     }
 
+    /// What the step at `index` leaves.
+    fn supply(&self, index: usize) -> Option<kir::Supply> {
+        let nodes: Vec<_> = self.nodes.iter().collect();
+        named::supplied(&nodes, index)
+    }
+
+    /// The step the archive path `step` lowered to.
+    fn step(&self, step: &str) -> Option<usize> {
+        let at = crate::references::instruction_of(step)?;
+        let start = *self.starts.iter().rfind(|start| **start <= at)?;
+        let mut here = (0..self.nodes.len())
+            .filter(|index| self.starts[*index] == start && self.supply(*index).is_some());
+        here.next().filter(|_| here.next().is_none())
+    }
+
+    /// CR 400.7j: the last step that moved the announced target `slot`, when
+    /// it moved nothing else.
+    fn mover(&self, slot: u32) -> Option<usize> {
+        let target = Ref::target(slot);
+        let last = (self.nodes.iter()).rposition(|node| kir::moves_object(node, target))?;
+        (kir::step_producer_verb(&self.nodes[last])?.on() == Some(&SetExpr::One { object: target }))
+            .then_some(last)
+    }
+
     /// The names taken for instructions that had none.
     pub(super) fn named(self) -> Vec<(usize, u32)> {
         self.named.into_inner()
+    }
+}
+
+impl card_result::Steps for &Siblings<'_> {
+    fn nodes(&self) -> Vec<&Node> {
+        self.nodes.iter().collect()
+    }
+    fn past(&mut self, at: usize) -> kir::Past {
+        Siblings::past(self, at)
     }
 }
 
@@ -119,10 +156,16 @@ impl Site<'_> {
             }
             if let Some(slot) = self.target_slot(at)? {
                 let hidden = siblings.is_some_and(|s| moved_to_hidden(s.nodes, slot));
-                return match previous || hidden || settled(moved, read) {
-                    true => Ok(Ref::Target { slot, member: None }),
-                    false => reject("condition:object_moved"),
+                if previous || hidden || settled(moved, read) {
+                    return Ok(Ref::Target { slot, member: None });
+                }
+                return match self.left(at, what, siblings)? {
+                    Some(left) => Ok(left),
+                    None => reject("condition:object_moved"),
                 };
+            }
+            if let Some(left) = self.left(at, what, siblings)? {
+                return Ok(left);
             }
             // CR 113.7a, 608.2h: this ability's source, now or as it last was.
             let own = match self.trigger {
@@ -202,113 +245,41 @@ impl Site<'_> {
         })
     }
 
-    /// CR 400.7, 608.2h: the step of `nodes` whose result the present-tense
-    /// "it" of the condition at `path` reads, if any. Four guards: the
-    /// mention is bound to one object (the account's step result, or an
-    /// announced target); the last step of `nodes` that may move an object
-    /// is a performed exile of exactly that one object; the exile is face up
-    /// (the kernel producer's result zone is exile; a face-down exile does
-    /// not lower, `verb:exile:exiled_state`); and the site is this
-    /// instruction's resolving condition, not a cast-time one.
-    fn exiled_result(
+    /// CR 400.7j, 608.2c: the step of `siblings` that left the one thing the
+    /// mention at `at` names, as the account's step result or the announced
+    /// target it moved.
+    fn earlier(
         &self,
-        path: &str,
+        at: &str,
+        siblings: Option<&Siblings<'_>>,
+    ) -> Result<Option<(usize, kir::Supply)>, Failure> {
+        let Some(siblings) = siblings else {
+            return Ok(None);
+        };
+        let step = match self.target_slot(at)? {
+            Some(slot) => siblings.mover(slot),
+            None => (self.resolution.step_objects_at(self.index, at)?)
+                .and_then(|step| siblings.step(step)),
+        };
+        Ok(step
+            .and_then(|step| Some((step, siblings.supply(step)?)))
+            .filter(|(_, supply)| supply.one))
+    }
+
+    /// [`Self::earlier`], as the condition reads it.
+    fn left(
+        &self,
+        at: &str,
         what: &ast::ObjectRef,
-        nodes: &[Node],
-    ) -> Result<Option<usize>, Failure> {
-        if !matches!(what, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-            return Ok(None);
-        }
-        let at = format!("{path}/what");
-        let slot = self.target_slot(&at)?;
-        // A mention bound to a step's result must name an exile step's, and
-        // that step must be the last printed one before this instruction, so
-        // the last moving node below is that step's: the result of a reveal,
-        // a choice or an earlier exile is not what a later exile moved.
-        if slot.is_none()
-            && !self
-                .resolution
-                .step_objects_at(self.index, &at)?
-                .is_some_and(|step| {
-                    self.exiles_at(step) && self.last_step_before(path).as_deref() == Some(step)
-                })
-        {
-            return Ok(None);
-        }
-        let Some(last) = nodes.iter().rposition(|node| !keeps_objects(node)) else {
+        siblings: Option<&Siblings<'_>>,
+    ) -> Result<Option<Ref>, Failure> {
+        let (Some((step, supply)), Some(siblings)) = (self.earlier(at, siblings)?, siblings)
+        else {
             return Ok(None);
         };
-        let one = |amount: &kir::Amount| amount.as_fixed() == Some(&Quantity::from(1));
-        // An exile that may not happen leaves the reader to its own condition.
-        let exiled = match nodes[last].verb() {
-            Some(kir::Verb::ExileLibraryTop {
-                player: PlayerExpr::Is { .. },
-                amount,
-                until: None,
-                linked: _,
-            }) => slot.is_none() && one(amount),
-            Some(kir::Verb::Move {
-                to: kir::Destination::Exile { .. },
-                what,
-            }) => match (slot, what) {
-                (
-                    Some(slot),
-                    SetExpr::One {
-                        object: Ref::Target { slot: exiled, .. },
-                    },
-                ) => *exiled == slot,
-                (Some(slot), SetExpr::Targets { slots }) => slots == &[slot],
-                (None, SetExpr::One { .. }) => true,
-                _ => false,
-            },
-            _ => false,
-        };
-        Ok(exiled.then_some(last))
-    }
-
-    /// Whether the printed instruction at `step` exiles what it names.
-    fn exiles_at(&self, step: &str) -> bool {
-        let mut exiles = false;
-        self.typed.visit_nodes(|at, node| {
-            if at == step
-                && let ast::AbilityNode::Effect(effect) = node
-            {
-                exiles |= match effect {
-                    ast::Effect::Exile(_) => true,
-                    ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
-                    _ => false,
-                };
-            }
-        });
-        exiles
-    }
-
-    /// The path of the last printed step of the instructions before the one
-    /// whose condition is at `path` (`…/effects/<i>/condition`).
-    fn last_step_before(&self, path: &str) -> Option<String> {
-        let owner = path.strip_suffix("/condition")?;
-        let (prefix, index) = owner.rsplit_once("/effects/")?;
-        let index: usize = index.parse().ok()?;
-        let mut last: Option<((usize, usize), String)> = None;
-        self.typed.visit_nodes(|at, node| {
-            let ast::AbilityNode::Effect(_) = node else {
-                return;
-            };
-            let Some((instruction, step)) = at
-                .strip_prefix(prefix)
-                .and_then(|rest| rest.strip_prefix("/effects/"))
-                .and_then(|rest| rest.split_once("/steps/"))
-            else {
-                return;
-            };
-            if let (Ok(instruction), Ok(step)) = (instruction.parse(), step.parse()) {
-                let order = (instruction, step);
-                if instruction < index && last.as_ref().is_none_or(|(seen, _)| order > *seen) {
-                    last = Some((order, at.to_owned()));
-                }
-            }
-        });
-        last.map(|(_, at)| at)
+        let of = siblings.past(step);
+        let card = named::names_card(what);
+        Ok(Some(named::left(&siblings.nodes[step], of, &supply, card)))
     }
 
     /// The printed conditions only a resolving instruction reads, at any
@@ -481,10 +452,11 @@ impl Site<'_> {
                     && is.time.is_none()
                     && is.filter.cls == Some(ast::ObjectFilterCls::Card) =>
             {
-                let Some(siblings) = siblings else {
-                    return Ok(None);
+                let exiled = |(_, supply): &(usize, kir::Supply)| {
+                    supply.home == kir::Home::Reached(kir::ZoneExpr::Exile)
                 };
-                let Some(step) = self.exiled_result(path, &is.what, siblings.nodes)? else {
+                let step = self.earlier(&format!("{path}/what"), siblings)?;
+                let (Some((step, _)), Some(siblings)) = (step.filter(exiled), siblings) else {
                     return Ok(None);
                 };
                 Cond::Compare {
@@ -504,29 +476,22 @@ impl Site<'_> {
             // CR 608.2c: a printed count of an earlier card result reads
             // that step's objects.
             C::Count(count)
-                if path == top
-                    && let Some(siblings) = siblings
+                if let Some(siblings) = siblings
                     && match count.of.relation.as_deref() {
                         Some(ast::ObjectRelation::EventResult(_)) => true,
                         Some(ast::ObjectRelation::ZoneChange(change)) => change.scope.is_some(),
                         _ => false,
                     } =>
             {
-                use crate::rules::card_result::{ResultFamily, producer, this_way};
-                let Some(way) = this_way(&count.of)?.filter(|way| way.family != ResultFamily::Tap)
-                else {
-                    return reject("count_condition");
-                };
-                let who = (way.who.is_some())
+                let who = (card_result::acting(&count.of).is_some())
                     .then(|| self.player(&format!("{path}/of/relation/who")))
                     .transpose()?;
-                let step = producer(siblings.nodes, way.family)?;
+                let left = self
+                    .this_way(&count.of, who, siblings)?
+                    .ok_or_else(|| unsupported("compose.control", "count_condition"))?;
                 let (cmp, value) = compare_fixed(&count.comparison)?;
-                let of = siblings.past(step);
                 Cond::Compare {
-                    left: kir::Amount::Count {
-                        set: way.members(&siblings.nodes[step], of, who, self.context, false)?,
-                    },
+                    left,
                     cmp,
                     right: kir::Amount::Fixed { value },
                 }
@@ -588,6 +553,19 @@ impl Site<'_> {
         }))
     }
 
+    /// How many of `filter` an earlier step moved or drew this way.
+    fn this_way(
+        &self,
+        filter: &ast::ObjectFilter,
+        who: Option<PlayerExpr>,
+        mut siblings: &Siblings<'_>,
+    ) -> Result<Option<kir::Amount>, Failure> {
+        let announced = |player: &PlayerExpr| {
+            (self.targets.iter()).any(|target| *player == PlayerExpr::target(target.slot))
+        };
+        card_result::count_this_way(&mut siblings, filter, who, self.context, &announced)
+    }
+
     /// CR 608.2c, 614.6: "if you put [a card] into [a zone] this way" counts
     /// the cards of an earlier step that reached that zone, however the step
     /// was decided. "If you don't put the card into [a zone]" asks it of the
@@ -598,18 +576,17 @@ impl Site<'_> {
         put: &ast::ConditionPutActionHistory,
         siblings: &Siblings<'_>,
     ) -> Result<Cond, Failure> {
-        use crate::rules::card_result::{producer, put_this_way, this_way};
         use ast::PutActionSubject as Subject;
         let refused = || unsupported("compose.control", "condition:put_card");
         let you = matches!(*put.who, ast::PlayerRef::You(_));
         let contextual = put.scope == ast::AmountVariantLifeChangeScope::Contextual;
         let (set, (cmp, value)) = match &*put.subject {
             Subject::Filter(cards) if you && !contextual => {
-                let printed = put_this_way(&cards.filter, &put.to);
-                let way = this_way(&printed)?.ok_or_else(refused)?;
-                let step = producer(siblings.nodes, way.family)?;
-                let of = siblings.past(step);
-                let set = way.members(&siblings.nodes[step], of, None, self.context, false)?;
+                let printed = card_result::put_this_way(&cards.filter, &put.to);
+                let Some(kir::Amount::Count { set }) = self.this_way(&printed, None, siblings)?
+                else {
+                    return Err(refused());
+                };
                 (set, compare_fixed(&cards.comparison)?)
             }
             subject @ (Subject::DefiniteDescription(_) | Subject::Object(_))
@@ -627,7 +604,7 @@ impl Site<'_> {
                     (
                         Subject::DefiniteDescription(card),
                         SetExpr::Revealed { except: None, .. },
-                    ) => crate::rules::card_result::bare_card_filter(&card.filter),
+                    ) => card_result::bare_card_filter(&card.filter),
                     (
                         Subject::Object(card),
                         SetExpr::Revealed {

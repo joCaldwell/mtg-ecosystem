@@ -70,13 +70,6 @@ pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Ea
     let index = own(cx, index)?;
     let supply = supply(&cx.program.instructions, index)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-    let creates = matches!(
-        kir::step_producer_verb(node),
-        Some(kir::Producer {
-            verb: Verb::CreateTokens { .. },
-            ..
-        })
-    );
     let linked = matches!(
         node.verb(),
         Some(Verb::CopyCard {
@@ -87,9 +80,35 @@ pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Ea
     Some(Earlier {
         linked,
         at: At::Own(index),
-        made: supply.enters() || creates,
+        made: makes(node, &supply),
         supply,
     })
+}
+
+/// Whether the step `node` put or made its objects where they are.
+fn makes(node: &kir::Node, supply: &kir::Supply) -> bool {
+    let verb = kir::step_producer_verb(node).map(|step| step.verb);
+    supply.enters() || matches!(verb, Some(Verb::CreateTokens { .. }))
+}
+
+/// CR 400.7j, 608.2h: the facts read of a thing a step left as `supply`:
+/// what the step made of it, or what it was; `card` when the text calls it a
+/// card.
+fn side(supply: &kir::Supply, made: bool, card: bool) -> kir::Side {
+    match made || card && supply.home != kir::Home::Hidden {
+        true => kir::Side::Became,
+        false => kir::Side::Was,
+    }
+}
+
+/// CR 608.2c, 608.2h: the one object the step `node`, called `of`, left, as
+/// an "if" after it reads it.
+pub(crate) fn left(node: &kir::Node, of: kir::Past, supply: &kir::Supply, card: bool) -> Ref {
+    Ref::Past {
+        of,
+        role: kir::StepRole::Objects,
+        side: Some(side(supply, makes(node, supply), card)),
+    }
 }
 
 /// CR 608.2c, 700.2: the instruction the archive path `step` lowered to: one
@@ -125,19 +144,23 @@ pub(super) fn acted_object(cx: &StepCx<'_>, id: u32) -> Option<Ref> {
 
 /// What the instruction at `index` supplies, given those before it.
 pub(crate) fn supply(instructions: &[Instruction], index: usize) -> Option<kir::Supply> {
-    let earlier = &instructions[..index];
+    let nodes = instructions[..=index].iter();
+    let nodes: Vec<_> = nodes.map(|Instruction::Kernel { node, .. }| node).collect();
+    supplied(&nodes, index)
+}
+
+/// What the step at `index` of `nodes` supplies, given those before it.
+pub(crate) fn supplied(nodes: &[&kir::Node], index: usize) -> Option<kir::Supply> {
+    let earlier = &nodes[..index];
     let kept = |id: u32| {
         (earlier.iter())
-            .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-            .and_then(|at| supply(instructions, at))
+            .position(|node| node.kept() == Some(id))
+            .and_then(|at| supplied(nodes, at))
             .is_some_and(|supply| supply.one)
     };
-    let var = |id: u32| {
-        (earlier.iter()).any(|Instruction::Kernel { node, .. }| holds_one(node.unnamed(), id))
-    };
-    let Instruction::Kernel { node, .. } = &instructions[index];
+    let var = |id: u32| (earlier.iter()).any(|node| holds_one(node.unnamed(), id));
     kir::supplies(
-        node,
+        nodes[index],
         kir::Singles {
             kept: &kept,
             var: &var,
@@ -424,17 +447,13 @@ pub(super) fn facts(
         return Ok(None);
     };
     let found = agreed(found, false)?;
-    let side = if found.made || card && found.supply.home != kir::Home::Hidden {
-        kir::Side::Became
-    } else {
-        kir::Side::Was
-    };
+    let side = side(&found.supply, found.made, card);
     let id = found.name(cx);
     Ok(Some(past(kir::Past::Kept { id }, side)))
 }
 
 /// Whether a mention's noun is "card".
-pub(super) fn names_card(object: &ast::ObjectRef) -> bool {
+pub(crate) fn names_card(object: &ast::ObjectRef) -> bool {
     let filter = match object {
         ast::ObjectRef::That(mention) => &mention.filter,
         ast::ObjectRef::Related(mention) => &mention.filter,

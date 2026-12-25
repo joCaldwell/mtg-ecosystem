@@ -19,6 +19,7 @@ pub(super) use counts::{
     counted, counters_removed, greatest_discarded, last_controlled_count, linked_count,
     member_quantity_sequence,
 };
+pub(crate) use counts::{acting, count_this_way};
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};
 pub(super) use zones::{
@@ -399,24 +400,39 @@ fn produced<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
         .verb
 }
 
+/// CR 608.2c: the steps that stand before a word, which it names as it reads
+/// them: those of the block a verb is in, or those before an "if".
+pub(crate) trait Steps {
+    fn nodes(&self) -> Vec<&kir::Node>;
+    /// The entry of the step at `at` of [`Self::nodes`], named now if it has
+    /// no name.
+    fn past(&mut self, at: usize) -> kir::Past;
+}
+
+/// CR 700.2: a chosen mode reads only its own instructions, never an
+/// earlier chosen mode's in the shared program.
+fn block(cx: &StepCx<'_>) -> usize {
+    (cx.program.instructions.iter())
+        .rposition(|instruction| instruction.source_block() != cx.source_block)
+        .map_or(0, |index| index + 1)
+        .max(cx.floor.instructions)
+}
+
+impl Steps for StepCx<'_> {
+    fn nodes(&self) -> Vec<&kir::Node> {
+        let own = self.program.instructions[block(self)..].iter();
+        own.map(|Instruction::Kernel { node, .. }| node).collect()
+    }
+    fn past(&mut self, at: usize) -> kir::Past {
+        let id = keep(self, block(self) + at);
+        kir::Past::Kept { id }
+    }
+}
+
 /// The block's one step of `family`, whose result the step now lowering
 /// reads: its instruction and its name.
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<(usize, u32), Failure> {
-    // CR 700.2: a chosen mode reads only its own instructions, never an
-    // earlier chosen mode's in the shared program.
-    let instructions = &cx.program.instructions;
-    let base = instructions
-        .iter()
-        .rposition(|instruction| instruction.source_block() != cx.source_block)
-        .map_or(0, |index| index + 1)
-        .max(cx.floor.instructions);
-    let index = base
-        + producer(
-            instructions[base..]
-                .iter()
-                .map(|Instruction::Kernel { node, .. }| node),
-            family,
-        )?;
+    let index = block(cx) + producer(cx.nodes(), family)?;
     let id = keep(cx, index);
     Ok((index, id))
 }

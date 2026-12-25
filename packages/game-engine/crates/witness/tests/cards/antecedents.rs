@@ -333,6 +333,16 @@ fn later_words_name_what_an_earlier_step_did() {
             "zone 2=B; zone 3=G0; zone 4=E; life 0=34",
         ),
         (
+            "an \"if\" asks what a returned card is now",
+            &[
+                record!(witness_only "dbf9c3e8-35dd-4b80-bd23-f43e21cfd991"),
+                UNIVERSAL_AUTOMATON,
+            ],
+            "any; 0H Defy Death*2; 0G Universal Automaton; 0G Grizzly Bears; 0B Plains*10; libs Plains*4",
+            "cast 0; t 2; pay 4..=8; settle; cast 1; t 3; pay 9..=13; settle",
+            "zone 2=B; ctr 2:+1=2; zone 3=B; ctr 3:+1=0",
+        ),
+        (
             "creatures destroyed this way count wherever they went",
             &[DECREE_OF_PAIN, LEYLINE_OF_THE_VOID],
             "any; 0H Decree of Pain; 0B Leyline of the Void; 0B Grizzly Bears; 1B Grizzly Bears*2; 0B Swamp*8; libs Swamp*4",

@@ -227,7 +227,7 @@ fn repeat(
                 .iter()
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
-            let siblings = Siblings::new(&members, site.vars);
+            let siblings = Siblings::new(&members, &[], site.vars);
             let condition = site.condition(path, printed, Some(&siblings), (moved, moved))?;
             let named = siblings.named();
             give(&mut members, named);
@@ -255,6 +255,8 @@ fn repeat(
 
 #[derive(Clone, Copy)]
 struct Moves {
+    /// The block's first instruction in the program.
+    base: usize,
     first: usize,
     source: usize,
     repeated: bool,
@@ -306,7 +308,7 @@ pub(super) fn give(nodes: &mut [Node], named: Vec<(usize, u32)>) {
 fn push_wrap(
     child: &Tree<'_>,
     mut body: Vec<Node>,
-    nodes: &mut Vec<Node>,
+    (nodes, starts): (&mut Vec<Node>, &mut Vec<usize>),
     (site, moves): (&Site<'_>, Moves),
 ) -> Result<(), Failure> {
     let later = match child.kind {
@@ -325,7 +327,7 @@ fn push_wrap(
         }
     };
     let moved_before = moves.first <= child.start;
-    let siblings = Siblings::new(nodes, site.vars);
+    let siblings = Siblings::new(nodes, starts, site.vars);
     let node = site.node(
         child.kind.expect("wrap"),
         body,
@@ -343,6 +345,7 @@ fn push_wrap(
     nodes.extend(steps);
     nodes_after(nodes, last.expect("a wrap"), name, !later.is_empty());
     nodes.extend(later);
+    starts.resize(nodes.len(), moves.base + child.start);
     Ok(())
 }
 
@@ -439,16 +442,18 @@ fn render(
     block: &[Instruction],
     site: (&Site<'_>, Moves),
 ) -> Result<Vec<Node>, Failure> {
-    let mut nodes = vec![];
+    let (mut nodes, mut starts) = (vec![], vec![]);
     let mut at = tree.start;
     let mut children = tree.children.iter().peekable();
     while at < tree.end {
         if let Some(child) = children.next_if(|c| c.start == at) {
-            push_wrap(child, render(child, block, site)?, &mut nodes, site)?;
+            push_wrap(
+ child, render(child, block, site)?, (&mut nodes, &mut starts), site)?;
             at = child.end;
         } else {
             let Instruction::Kernel { node, .. } = &block[at];
             nodes.push(node.clone());
+            starts.push(site.1.base + at);
             at += 1;
         }
     }
@@ -565,6 +570,7 @@ fn wrap(
     // CR 400.7, 608.2c: in a repeated block a later member of one pass
     // runs before the next pass's reads.
     let moves = Moves {
+        base,
         first: first_move(may_move),
         // CR 121.1, 608.2h: a draw moves a library card, never the
         // battlefield source whose power or counters this condition reads.

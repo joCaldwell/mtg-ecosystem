@@ -117,7 +117,6 @@ pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
 use instead::{Instead, instead, names_only_the_originals, names_result_of, referent, sides};
-pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
 pub(super) use payments::priced_x;
