@@ -3,7 +3,7 @@ import { api, type GameHistoryItem, type GameRound, type StoredReplay } from "..
 import { Recap, RenameGame, Sideboarding, trackUpload } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
-import { REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
+import { briefly, REPLAY_LIMITS, LiveGamePage as GameLiveGamePage, LiveGameStarting as GameLiveGameStarting } from "@multiverse/game/live-page";
 import { beginGameRequestBudget, productFetch, waitForGameRequestCooldown } from "../../api/request-budget.ts";
 import { cancelStartingLaunch, clearPendingLaunches, finishStartingLaunchOnConflict, gameBrowserHost, type ReplayLink } from "../../app/game-host.ts";
 import { useSession } from "../../app/Session.tsx";
@@ -69,6 +69,8 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
       return writing;
     };
   }, [gameId, userId, toast]);
+  // The recap and the next game wait for the rounds only a moment.
+  const settle = useMemo(() => () => briefly(flush()), [flush]);
   const saveReplay = useMemo(() => {
     type Packer = (startIndex?: number) => StoredReplay | null;
     let latest: Packer | null = null;
@@ -108,8 +110,8 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
     {naming && <RenameGame item={naming} onClose={() => setNaming(undefined)} />}
-    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={flush} />}
-    {sideboarding && <Sideboarding matchId={sideboarding} after={gameId} back="Final board" beforeStart={flush} onClose={() => setSideboarding(undefined)} />}
+    {recap && <Recap gameId={gameId} onClose={() => setRecap(undefined)} finalBoard={recap.board} replay={recap.replay} beforeLoad={settle} />}
+    {sideboarding && <Sideboarding matchId={sideboarding} after={gameId} back="Final board" beforeStart={settle} onClose={() => setSideboarding(undefined)} />}
   </>;
 }
 

@@ -430,6 +430,13 @@ test("everybody keeps their own part of a game with friends: seat, result, round
   try {
     await games.recordRounds(maya, id, [{ round: 1, cursor: "2", seats: [{ seat: 1, life: 7, out: false }] }]);
     await refused(upload(maya, 1, 3), 409);
+    // The host's name for the game stays theirs, also where it was once saved with the game.
+    await games.renameGame(OWNER, id, "Private"); db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.title','Private')").run();
+    const titles = async (who: Actor) => [(await games.savedView(who, id)).title, (await games.views(who, await games.list(who)))[0]!.title];
+    assert.deepEqual([await titles(maya), await titles(OWNER)], [[undefined, undefined], ["Private", "Private"]]);
+    await assert.rejects(games.passFor(OWNER, id, { seat: 9, changes: 0 })); await games.passFor(OWNER, id, { seat: 1, changes: 0 }).catch(() => {});
+    assert.deepEqual([await titles(maya), db.prepare("SELECT count(*) n FROM game_launches WHERE record_json LIKE '%Private%'").get()!.n], [[undefined, undefined], 0]);
+    await games.renameGame(OWNER, id, "");
     // Sam is out and watches on, Maya leaves: both keep what they saw, a longer recording instead of a shorter one.
     f.people(seat => ({ out: seat === 2 })); await games.tick();
     assert.deepEqual([await line(sam), await line(maya), await line(OWNER)], [[2, "lost", null], undefined, undefined]);

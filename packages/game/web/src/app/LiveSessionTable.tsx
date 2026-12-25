@@ -148,12 +148,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     const { rounds, partial } = recording.timeline();
     way?.recap?.(result, { rounds: [...rounds.keys()], partial, saved: Boolean(savedRecording || replaySaved), watch: (round) => seek(round === undefined ? 0 : rounds.get(round) ?? 0) });
   }
-  const watching = useRef(false), keepOwn = useRef(() => {});
+  const watching = useRef(false), keepOwn = useRef<() => Promise<unknown> | undefined>(() => undefined);
   const latestLog = useRef<(() => { log: LiveLog; cards: readonly PrintedCard[] }) | null>(null);
   useEffect(() => {
     const save = () => {
       const latest = latestLog.current?.(); if (latest) keepLog(latest.log, latest.cards);
-      if (watching.current) keepOwn.current();
+      if (watching.current) void keepOwn.current();
     };
     addEventListener('pagehide', save);
     return () => { removeEventListener('pagehide', save); save(); };
@@ -322,27 +322,34 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     recorded.current = head.cursor;
     return true;
   }
-  const savedAs = useRef('');
+  const archived = useRef<{ version: string; work: Promise<unknown> } | null>(null);
   /** Archives the recording on the server, again whenever it holds more. */
-  function archive() {
+  function archive(): Promise<unknown> | undefined {
     const read = snapshot.read;
     if (savedRecording || !read || !recording || !way?.saveReplay || recording.steps.length < 2) return;
     const version = `${recording.version}:${!!outcome}`;
-    if (savedAs.current === version) return;
-    savedAs.current = version;
-    void way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex)).then((ok) => {
-      if (ok && savedAs.current === version) setReplaySaved(true);
+    if (archived.current?.version === version) return archived.current.work;
+    const work = way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex)).then((ok) => {
+      if (ok && archived.current?.version === version) setReplaySaved(true);
     }, () => {});
+    archived.current = { version, work };
+    return work;
   }
   // At once when the game is over, even if the recap is never opened, and when a late final decision
   // confirms. For whoever is out, with every round they go on watching.
   useEffect(() => {
     const more = recordRounds(done);
-    if (done || (outOfIt && more)) archive();
+    if (done || (outOfIt && more)) void archive();
   }, [savedRecording, log, coinScope, done, outOfIt, outcome, recording, snapshot.read, cards, snapshot.trail, snapshot.command, way?.record, way?.saveReplay]);
-  useEffect(() => { if (outOfIt) archive(); }, [outOfIt]);
-  // Closing the table keeps the rest of what they watched.
-  useEffect(() => { watching.current = outOfIt; keepOwn.current = () => { recordRounds(true); archive(); }; });
+  useEffect(() => { if (outOfIt) void archive(); }, [outOfIt]);
+  // Closing the table keeps the rest of what they watched. The page does the same when it ends the game
+  // or gives up the seat, by when the session may have dropped its view: the last one seen stands.
+  useEffect(() => {
+    watching.current = outOfIt;
+    if (!coinScope || savedRecording) return;
+    keepOwn.current = () => { recordRounds(true); return archive(); };
+    if (way?.keep) way.keep.current = keepOwn.current;
+  });
   // Set once shown: a kept log that cannot be drawn is not kept again.
   // It is kept whole, whatever the table still has to show.
   useEffect(() => { latestLog.current = !savedRecording && account && coinScope && log?.scope === coinScope ? () => ({ log: observeLog(log, coinScope, playback.all), cards }) : null; });
@@ -495,12 +502,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         ]} />
         {leaving && way?.leave && <LeaveDialog body={way.leave.words} busy={leaving.busy} refused={leaving.refused} onClose={() => setLeaving(null)}
           onConfirm={() => { setLeaving({ busy: true, refused: null });
-            // What was seen until now is all there will be: the seat closes before the answer comes.
-            const keep = keepOwn.current;
-            void way.leave!.go().then((refused) => {
-              if (refused === null) keep();
-              setLeaving((open) => open && refused !== null ? { busy: false, refused } : null);
-            }); }} />}
+            void way.leave!.go().then((refused) => setLeaving((open) => open && refused !== null ? { busy: false, refused } : null)); }} />}
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}
           onConfirm={() => { const at = session.concedeAt();
             if (at === null) { setConceding({ from: null, refused: 'A move is on its way. Try again.' }); return; }

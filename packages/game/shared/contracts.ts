@@ -108,8 +108,6 @@ export interface StoredGame {
   board_looks?: Record<string, string>;
   /** The playtest's seat for each of the game's, which has none for whoever was already out. */
   board_seats?: number[];
-  /** The reader's own name for it, supplied by the site; no record holds it. */
-  title?: string | null;
   id: string;
   /** The format it is played in; for a board, that of the deck it came from. */
   format: string;

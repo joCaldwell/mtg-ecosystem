@@ -185,8 +185,8 @@ test("a new game its server is not ready for opens by itself; a server that keep
   } finally { r.stop(); }
 });
 test("switching the rules off opens the playtest only once the game has ended; a game from decks has no such way", async () => {
-  const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
-  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
+  const went: number[] = [], saved: number[] = [], ends: ReturnType<typeof deferred>[] = [];
+  const r = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   const read = async (state: string, from_board = true, pause: string | null = null) => { const { game } = r.status(state); r.reads.at(-1)!.resolve({ game: { ...game, from_board, pause } }); await flush(); };
   const keep = () => elements(r.render()).find(node => node.type === "Button" && /keep this board/.test(text(node)));
@@ -202,24 +202,27 @@ test("switching the rules off opens the playtest only once the game has ended; a
     find("ConfirmDialog")!.props.onConfirm(); ends[0]!.reject(new Error("network")); await flush();
     assert.match(text(find("ConfirmDialog")), /Couldn't end this game/);
     assert.deepEqual(went, []);
+    find("GameSession")!.props.back.keep.current = async () => { saved.push(went.length); };
     find("ConfirmDialog")!.props.onConfirm(); ends[1]!.resolve(r.status("interrupted")); await flush();
-    assert.deepEqual(went, [7]);
+    // What the tab saw is saved before the page goes.
+    assert.deepEqual([went, saved], [[7], [0]]);
   } finally { r.stop(); }
 });
 test("keeping the board ends the game once the playtest has it: one already over counts as ended, any other failure is told", async () => {
-  const went: number[] = [], ends: ReturnType<typeof deferred>[] = [];
-  const r = rig(true, null, { endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
+  const went: number[] = [], saved: number[] = [], ends: ReturnType<typeof deferred>[] = [];
+  const r = rig(true, null, { onRecap: () => {}, saveReplay: async () => true, endGame() { const d = deferred(); ends.push(d); return d.promise; }, navigatePlaytest: (id: number) => went.push(id), keepBoard: { Dialog: "KeepBoard" } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); const { game } = r.status("active");
     r.reads[0]!.resolve({ game: { ...game, from_board: true } }); await flush();
-    find("GameSession")!.props.back.keepBoard.ask();
+    const { back } = find("GameSession")!.props; back.keepBoard.ask();
+    back.keep.current = async () => { saved.push(went.length); };
     const { props } = find("KeepBoard")!;
     assert.deepEqual([props.deckId, ends.length], [7, 0]);
     const failed = assert.rejects(props.end()); ends[0]!.reject(new Error("network")); await failed;
     const over = props.end(); ends[1]!.reject(new r.ApiError(409)); await over;
     props.onDone();
-    assert.deepEqual(went, [7]);
+    assert.deepEqual([went, saved], [[7], [0]]);
   } finally { r.stop(); }
 });
 test("a reload of a finished game shows the final table this tab kept, read-only, until the tab leaves it", async () => {
@@ -262,11 +265,20 @@ test("a guest of a shared game is told who is away and whose computer is offline
     assert.match(text(r.render()), /josh’s computer is offline/);
     const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
     assert.deepEqual(buttons.map(text), ["Leave game"]);
+    let saves = 0; again.back.keep.current = async () => { saves++; };
     buttons[0]!.props.onClick(); find("ConfirmDialog")!.props.onConfirm(); await flush();
-    assert.deepEqual(left, [gameId]);
+    assert.deepEqual([left, saves], [[gameId], 1]);
     assert.equal(find("GameSession")!.props.stopped, "Ended");
     assert.match(find("GameSession")!.props.endNote, /You left this game/);
   } finally { r.stop(); }
+  // Their place taken away, they keep what they saw like whoever leaves.
+  const gone = rig(true, null, { onRecap: () => {}, saveReplay: async () => true });
+  try {
+    gone.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); gone.reads[0]!.resolve(shared("active")); await flush();
+    let saves = 0; elements(gone.render()).find(node => node.type === "GameSession")!.props.back.keep.current = async () => { saves++; };
+    gone.nextPoll(); gone.reads[1]!.reject(new gone.ApiError(404)); await flush();
+    assert.deepEqual([saves, elements(gone.render()).some(node => node.type === "GameSession")], [1, false]);
+  } finally { gone.stop(); }
 });
 test("ended games without a table lead to recap or replay, and never jump before a replay loads or is saved", async () => {
   const recaps: unknown[] = [], replays: unknown[] = [];
@@ -290,12 +302,10 @@ test("ended games without a table lead to recap or replay, and never jump before
     try {
       recaps.length = 0;
       end.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); end.reads[0]!.resolve(end.status("active")); await flush();
-      elements(end.render()).find(n => n.type === "GameSession")!.props.back.end();
+      const { back } = elements(end.render()).find(n => n.type === "GameSession")!.props;
+      back.keep.current = () => back.saveReplay(() => null); back.end();
       end.timers.clear();
       elements(end.render()).find(n => n.type === "ConfirmDialog")!.props.onConfirm(); await flush();
-      const table = elements(end.render()).find(n => n.type === "GameSession")!.props;
-      assert.equal(table.over, true);
-      void table.back.saveReplay(() => null); await flush();
       assert.deepEqual(recaps, []);
       if (save === "lands") upload.resolve(true); else end.nextPoll();
       await flush();

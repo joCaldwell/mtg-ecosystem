@@ -33,6 +33,8 @@ export interface LiveBack {
   readonly href?: string | undefined;
   readonly go: () => void;
   readonly leave?: { readonly words: string; readonly go: () => Promise<string | null> } | undefined;
+  /** Set by the table: saves the replay and rounds as far as this tab saw them, also once the seat is gone. */
+  readonly keep?: { current: (() => Promise<unknown> | undefined) | undefined } | undefined;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: () => void } | undefined;

@@ -104,7 +104,7 @@ test("request retries and concurrent retries deduplicate; changed input conflict
     const revision = f.revision();
     const launch = () => f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(revision), key, undefined, " Friday ");
     const [a, b] = await Promise.all([launch(), launch()]);
-    assert.equal((await f.coordinator.get(OWNER, a.game!.id)).title, "Friday");
+    assert.equal((await f.coordinator.savedView(OWNER, a.game!.id)).title, "Friday");
     await f.coordinator.renameGame(OWNER, a.game!.id, "Saturday");
     assert.equal(a.game!.id, b.game!.id); assert.equal(f.matches.size, 1);
     await assert.rejects(f.coordinator.launch(OWNER, DEFAULT_FORMAT, f.seats(revision + 1), key), { status: 409 });
@@ -112,7 +112,7 @@ test("request retries and concurrent retries deduplicate; changed input conflict
     // Original receipt remains valid after a mutable deck revision changes.
     add(f.db, f.id, "id-seedborn");
     assert.equal((await launch()).game!.id, a.game!.id);
-    assert.equal((await f.coordinator.list(OWNER))[0]?.title, "Saturday");
+    assert.equal((await f.coordinator.views(OWNER, await f.coordinator.list(OWNER)))[0]?.title, "Saturday");
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 

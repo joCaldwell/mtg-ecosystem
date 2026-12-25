@@ -15,8 +15,13 @@ type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; op
 type Saved = { gameId: string; attempt: number; game?: GameView; at?: number; error?: string; denied?: boolean };
 /** Seat requests refused while the site calls the game live, one a status read, before the page says so. */
 const REFUSALS = 12;
-/** How long the recap waits for the replay of a game just ended. The upload goes on without it. */
-const SAVE_MS = 1_500;
+/** Waits a moment for a save before going on. A slow one lands by itself later. */
+export async function briefly(work: Promise<unknown> | undefined): Promise<void> {
+  if (!work) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work.catch(() => {}), new Promise<void>(resolve => { timer = setTimeout(resolve, 1_500); })]);
+  clearTimeout(timer);
+}
 /** Immediate fixed-layout table shell shown the moment Start is clicked, while
  * `POST /api/games` runs. Preserves `requestId` on uncertain transport errors
  * so retry never mints a duplicate game, and returns cleanly to Play on back
@@ -109,6 +114,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const [tookBack, setTookBack] = useState<{ from: "passive" | "bot"; id: string } | undefined>();
   /** Takes the seat back, once the page runs; set beside its requests. */
   const sitDown = useRef<() => void>(() => {});
+  /** The table's way to save what it saw, which outlives the table. */
+  const keep = useRef<(() => Promise<unknown> | undefined) | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; resumedLaunch.current = null; }; }, []);
   // The tab keeps a finished game's final table only while it stays on that game.
@@ -116,7 +123,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // Put back on mount, so a remount of the same game (StrictMode, lazy swap) keeps it.
   useEffect(() => { if (kept) keepFinal(gameId, host.account, kept); return () => forgetFinalGame(gameId, host.account); }, [gameId, host.account, kept]);
   useEffect(() => {
-    let current = true, grantAllowed = true, revoked = false, refusals = 0, waiting = false, asking = false, changes: number | undefined, bearer: string | undefined;
+    let current = true, shared = false, grantAllowed = true, revoked = false, refusals = 0, waiting = false, asking = false, changes: number | undefined, bearer: string | undefined;
     let seatRequest: AbortController | undefined;
     let statusRequest: AbortController | undefined;
     let nextStatus: ReturnType<typeof setTimeout> | undefined;
@@ -134,6 +141,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         if (game.id !== gameId) throw new ApiError(403, "Game identity differs");
         grantAllowed = game.state === "active";
         setSaved({ gameId, attempt, game, at: Date.now() });
+        shared = game.shared;
         const own = game.shared ? game.seats[game.viewer] : undefined;
         // Handed over since the last read, by a press or in another tab, the seat may answer to a new
         // bearer. From the table it comes back by itself; from a bot, once the player does something.
@@ -144,6 +152,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       } catch (error) {
         if (!current) return;
         const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
+        // Out of a game with others: what was seen until now stays theirs.
+        if (denied && shared) void keep.current?.();
         if (denied) { revoked = true; grantAllowed = false; seatRequest?.abort(); setGrant(null); again = 0; }
         else again = 5_000;
         setSaved(previous => ({ ...(previous?.gameId === gameId && previous.attempt === attempt && !denied ? previous : {}), gameId, attempt, denied,
@@ -351,33 +361,15 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       if (mounted.current) setBranching(false);
     }
   }
-  /** Ends the game whose board the playtest has taken; one already over is left as it is. */
-  async function endKept() {
-    if (loadFinalGame(gameId, host.account)) return;
-    await api.endGame(gameId).catch((error: unknown) => { if (!(error instanceof ApiError && error.status === 409)) throw error; });
-  }
-  /** Called with each upload the table starts. */
-  const saving = useRef<((work: Promise<unknown>) => void) | undefined>(undefined);
-  const saveReplay = useMemo(() => host.saveReplay && ((pack: Parameters<NonNullable<typeof host.saveReplay>>[0]) => {
-    const work = host.saveReplay!(pack);
-    saving.current?.(work);
-    return work;
-  }), [host.saveReplay]);
-  /** Ends a solo game and opens its recap. The table saves the replay between the two, as it learns of the end. */
-  async function endToRecap() {
-    const { game: ended } = await api.endGame(gameId);
-    if (!mounted.current) return;
-    if (seated?.file && saveReplay) {
-      const saved = new Promise<void>(resolve => {
-        const go = () => resolve();
-        saving.current = work => void work.then(go, go);
-        setTimeout(go, SAVE_MS);
-      });
-      setSaved({ gameId, attempt, game: ended, at: Date.now() });
-      await saved;
-      if (!mounted.current) return;
-    }
-    host.navigateRecap(gameId, { replace: true });
+  /** Ends the game, or gives up the seat in it, and saves what this tab saw between that and whatever comes next. */
+  async function finish(ask: (id: string) => Promise<{ game: GameView }>): Promise<GameView | null> {
+    const ended = await ask(gameId).then(({ game }) => game, (error: unknown) => {
+      // Already over, however it came.
+      if (error instanceof ApiError && error.status === 409) return null;
+      throw error;
+    });
+    await briefly(keep.current?.());
+    return ended;
   }
   async function end() {
     const leave = ending?.rulesOff ? playtest : ending?.replayBack ? returnToReplay : undefined;
@@ -385,30 +377,24 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     if (leave && loadFinalGame(gameId, host.account)) return leave();
     setEnding({ ...ending, busy: true });
     try {
-      if (!leave && !ending?.leave && !game?.shared && !practice) {
-        await endToRecap();
-        return;
-      }
-      const { game: ended } = await (ending?.leave ? api.leaveGame(gameId) : api.endGame(gameId));
+      const ended = await finish(ending?.leave ? api.leaveGame : api.endGame);
       if (!mounted.current) return;
       if (leave) return leave();
-      setSaved({ gameId, attempt, game: ended, at: Date.now() }); setEnding(null);
+      if (!ending?.leave && !game?.shared && !practice) return host.navigateRecap(gameId, { replace: true });
+      if (ended) setSaved({ gameId, attempt, game: ended, at: Date.now() });
+      setEnding(null);
     } catch (error) {
       if (!mounted.current) return;
-      // Refused because it is already over: nothing is left open behind the player.
-      if (leave && error instanceof ApiError && error.status === 409) return leave();
       setEnding({ ...ending, busy: false, error: refusalMessage(error) ?? `Couldn't ${ending?.leave ? "leave" : "end"} this game. Check your connection and try again.` });
     }
   }
   /** Leaves from the table; there is no way back to it, so the page goes too. */
   async function leaveForGood(): Promise<string | null> {
     try {
-      await api.leaveGame(gameId);
-      if (mounted.current) backToPlay.go();
+      // Over behind the question: the table shows how.
+      if (await finish(api.leaveGame) && mounted.current) backToPlay.go();
       return null;
     } catch (error) {
-      // Over behind the question: the table shows how.
-      if (error instanceof ApiError && error.status === 409) return null;
       return refusalMessage(error) ?? "Couldn't leave this game. Check your connection and try again.";
     }
   }
@@ -434,7 +420,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const back = { ...finalBack,
     ...(game?.owner && !practice && endable && !denied && host.onRename ? { rename: host.onRename } : {}),
-    ...(onRecap && !denied && !practice ? { record: host.recordRounds, saveReplay } : {}),
+    ...(onRecap && !denied && !practice ? { record: host.recordRounds, saveReplay: host.saveReplay, keep } : {}),
     ...(endable && game.owner ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard,
     ...(endable && game.shared && !game.left && !out && !denied ? { leave: { words: leaveWords, go: leaveForGood } } : {}) };
   // A reload or revisit after the end shows the server-archived replay or tab-kept final board, read-only.
@@ -491,7 +477,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title={initialReplay !== undefined ? "Replay unavailable" : "Couldn't open this game"} onRetry={retry}>{current?.error}</ErrorPanel>
       } /></div>}
-    {keeping && game && playtest && deckId !== undefined && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={deckId} fault={fault} end={endKept} onDone={playtest} onClose={() => setKeeping(false)} /></Suspense>}
+    {keeping && game && playtest && deckId !== undefined && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={deckId} fault={fault} end={async () => { if (!loadFinalGame(gameId, host.account)) await finish(api.endGame); }} onDone={playtest} onClose={() => setKeeping(false)} /></Suspense>}
     {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : ending.replayBack ? "End this practice game?" : ending.leave ? "Leave this game?" : played ? "End this match?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : ending.replayBack ? "End practice, back to replay" : ending.leave ? "Leave game" : played ? "End match" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it."
         : ending.replayBack ? "You’ll return to this decision in the original replay. Your practice moves won’t be saved."

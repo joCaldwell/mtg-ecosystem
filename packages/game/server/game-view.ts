@@ -46,8 +46,8 @@ type Person = Pick<GameSeatView, "away_ms" | "gone" | "waited_ms"> & { seat: num
 /** What a player's browser may know of a game: their own deck, and of the
  * other seats only what the table shows everyone. Every field is named here,
  * so a new field of the record stays private until someone adds it. */
-function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>, match?: MatchSummary): GameView {
-  const { limit_stop, completed_at, server, absent_since, practice, title, pause_seat, outcome } = game;
+function gameView(game: StoredGame, title: string | null | undefined, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>, match?: MatchSummary): GameView {
+  const { limit_stop, completed_at, server, absent_since, practice, pause_seat, outcome } = game;
   const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
   if (!deck) throw new ServiceError("This game is no longer available.", 404);
   return {
@@ -106,6 +106,8 @@ export function gameViews(ports: ApplicationPorts, actor: Actor, table: Table) {
   const facts = seatFacts(ports);
   const own = () => ports.handles([actor.user_id]).get(actor.user_id) ?? "";
   const seated = ports.database.prepare("SELECT seat,handle,(revoked_at IS NOT NULL OR user_id IS NULL) AS gone FROM game_people WHERE game_id=? ORDER BY seat");
+  // A title is its reader's alone, so it is looked up for them and never taken from the game.
+  const titles = ports.database.prepare("SELECT title FROM game_records WHERE game_id=? AND user_id=?");
   return (game: StoredGame, grant = seatGrant(ports, actor, game.id)): GameView => {
     const rows = game.shared ? seated.all(game.id) as { seat: number; handle: string; gone: number }[] : [];
     const gone = rows.flatMap(row => row.gone ? [row.seat] : []), plays = !ended(game) && playing(game, gone).includes(grant.seat);
@@ -115,16 +117,16 @@ export function gameViews(ports: ApplicationPorts, actor: Actor, table: Table) {
       const away_ms = seat === grant.seat || ended(game) ? undefined : table.away(game, seat);
       return { seat, handle, online: away_ms === undefined, away_ms, waited_ms: table.waited(game, seat), can_pass: plays && seat !== grant.seat && table.passable(game, seat) };
     }) : [{ seat: 0, handle: own(), online: true }];
-    return gameView(game, grant, people, facts, game.match && matchSummary(ports.database, game.match.id));
+    return gameView(game, (titles.get(game.id, actor.user_id) as { title: string | null } | undefined)?.title, grant, people, facts, game.match && matchSummary(ports.database, game.match.id));
   };
 }
 
 /** One saved game as this account may know it. Callers hold `sql`. */
 export function savedGameView(ports: ApplicationPorts, actor: Actor, id: string, table: Table): GameView {
   const view = gameViews(ports, actor, table);
-  const row = ports.database.prepare("SELECT record_json,(SELECT title FROM game_records WHERE game_id=id AND user_id=?) AS title FROM game_launches WHERE id=?").get(actor.user_id, id) as { record_json: string; title: string | null } | undefined;
+  const row = ports.database.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string } | undefined;
   if (!row) throw new ServiceError("This game is no longer available.", 404);
-  return view({ ...JSON.parse(row.record_json), title: row.title });
+  return view(JSON.parse(row.record_json));
 }
 /** A precon with its whole list, as everyone in a lobby sees it. Callers hold `sql`. */
 export function openPrecon(ports: ApplicationPorts, id: number): PublicDeck | undefined {
