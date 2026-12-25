@@ -5,7 +5,8 @@ use super::steady::{
 use super::{Offer, objects_by_handle, offered_sources};
 use crate::mana_advice::{
     AbilityRows, ObjectRows, PossibleAbilityLoss, Work, chosen_color, definition_faces,
-    granted_ability, granted_mana, no_mana_text, object_rows, possible_ability_loss,
+    departure_stable, granted_ability, granted_mana, no_mana_text, object_rows,
+    possible_ability_loss,
 };
 use crate::query::mana_made::MAX_LISTED_MANA;
 use crate::query::mana_steps::step_effects;
@@ -23,9 +24,9 @@ use mtg_contracts::{
     SpentRead, SpentReader, TriggerCondition, TriggeredAbility, spent_reads,
 };
 use mtg_view::{
-    AskedMana, Decision, MadeMana, ManaEffect, ManaOption, ManaSource, ManaSteps, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Shape, SpentWish, SureMana, Viewer, VisibleDuration,
-    VisibleObject, Zone,
+    AskedMana, Decision, GrantedAbilityId, MadeMana, ManaEffect, ManaOption, ManaSource, ManaSteps,
+    PayStep, PaymentAnchor, PermittedView, PlayerId, Shape, SpentWish, SureMana, Viewer,
+    VisibleDuration, VisibleObject, Zone,
 };
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,7 +199,7 @@ fn count_made(
     };
     work.charge(view.objects.len() + sources.len())?;
     let offers = offered_sources(decision, sources, &objects_by_handle(view)?)?;
-    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, &[], work)?;
     let mut counted = BTreeMap::new();
     let mut tapping = vec![];
     for (_, object, offer) in &offers {
@@ -245,7 +246,8 @@ fn count_made(
 pub(super) struct ManaTaps<'a> {
     pub(super) catalog: &'a Catalog,
     pub(super) view: &'a PermittedView,
-    /// The objects some offered option sacrifices.
+    /// The objects some offered option sacrifices, and those that picked
+    /// sources' costs take.
     pub(super) departing: Vec<&'a VisibleObject>,
     triggers: Vec<TapTrigger<'a>>,
     /// The viewer's multipliers that surely last the payment.
@@ -277,6 +279,17 @@ fn may_be(option: &ManaOption, ability: &ManaAbility) -> bool {
         }
 }
 
+/// Whether what the ability makes depends on nothing but what lands could
+/// produce.
+fn reads_only_lands(ability: &ManaAbility) -> bool {
+    ability.condition.is_none()
+        && ability.production.instead.is_none()
+        && ability.production.outputs().all(|output| {
+            matches!(output.colors, ManaColors::CouldProduce { .. })
+                && output.amount.as_fixed().is_some()
+        })
+}
+
 pub(super) fn gives_itself_up(option: &ManaOption) -> bool {
     option.effects.iter().any(ManaEffect::takes_source)
 }
@@ -305,16 +318,19 @@ struct TapTrigger<'a> {
 }
 
 impl<'a> ManaTaps<'a> {
-    /// `None` when a permanent's text can't be read.
+    /// `None` when a permanent's text can't be read. `gone`: what picked
+    /// sources' costs take.
     pub(super) fn read(
         catalog: &'a Catalog,
         view: &'a PermittedView,
         offers: &[Offer<'a>],
+        gone: &[&'a VisibleObject],
         work: &mut Work,
     ) -> Option<Self> {
         let departing = (offers.iter())
             .filter(|(_, _, offer)| offer.options.iter().any(gives_itself_up))
             .map(|(_, object, _)| *object)
+            .chain(gone.iter().copied())
             .collect();
         let mut taps = Self {
             catalog,
@@ -472,13 +488,15 @@ impl<'a> ManaTaps<'a> {
         Some(casts.into_iter().any(spent_mana_matters))
     }
 
-    /// Each offered source and whether an option sacrifices it.
+    /// Each offered source and whether an option sacrifices it, and what
+    /// picked sources' costs take.
     pub(super) fn leaving(&self, offers: &[Offer<'a>]) -> BTreeMap<&'a String, bool> {
         (offers.iter())
             .map(|(_, object, _)| {
                 let leaves = (self.departing.iter()).any(|o| o.handle == object.handle);
                 (&object.handle.0, leaves)
             })
+            .chain((self.departing.iter()).map(|object| (&object.handle.0, true)))
             .collect()
     }
 
@@ -562,7 +580,76 @@ impl<'a> ManaTaps<'a> {
         you: PlayerId,
         except: Option<&VisibleObject>,
     ) -> bool {
-        (self.departing.iter())
+        self.may_match(&self.departing, filter, you, except)
+    }
+
+    /// Whether the picked `option` of `object` may make other mana, or be
+    /// lost, once `gone` have left.
+    pub(super) fn changes_without(
+        &self,
+        object: &VisibleObject,
+        offer: &ManaSource,
+        option: u32,
+        gone: &[&VisibleObject],
+        work: &mut Work,
+    ) -> Option<bool> {
+        if gone.is_empty() {
+            return Some(false);
+        }
+        if self.held_by(gone, object, work)? {
+            return Some(true);
+        }
+        let you = self.view.viewer;
+        let counts = |filter: Option<&Pred>| self.may_match(gone, filter, you, Some(object));
+        // CR 611.3a: a static's grant ends with its holder.
+        let ends = (object.granted_abilities.iter()).any(|grant| match &grant.id {
+            GrantedAbilityId::Static { grantor, .. }
+            | GrantedAbilityId::Borrowed { grantor, .. } => {
+                gone.iter().any(|gone| gone.handle == *grantor)
+            }
+            GrantedAbilityId::Effect { .. } => false,
+        });
+        let lands_stay = self.lands_stay(gone, work)?;
+        let moves = |ability: &ManaAbility, granted| {
+            let same = reads_only_lands(ability) && lands_stay
+                || departure_stable(ability, false, &counts);
+            granted && ends || !same
+        };
+        let moved = self.moved_options(object, offer, moves, |_| false, work)?;
+        Some(moved.contains(&option))
+    }
+
+    /// CR 106.7: whether every land stays, able to produce what it could, once
+    /// `gone` have left.
+    fn lands_stay(&self, gone: &[&VisibleObject], work: &mut Work) -> Option<bool> {
+        for object in gone {
+            work.charge(1)?;
+            let land = (object.characteristics.as_ref())
+                .is_none_or(|characteristics| characteristics.has_type(CardKind::Land));
+            let changes = !no_mana_text(object)
+                && object_rows(self.catalog, object)
+                    .is_none_or(|rows| rows.possible().any(|rows| !rows.statics.is_empty()));
+            if land || changes {
+                return Some(false);
+            }
+        }
+        for object in &self.view.objects {
+            if object.zone == Zone::Battlefield && self.held_by(gone, object, work)? {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// As [`Self::may_leave`], of the objects `gone`.
+    fn may_match(
+        &self,
+        gone: &[&VisibleObject],
+        filter: Option<&Pred>,
+        you: PlayerId,
+        except: Option<&VisibleObject>,
+    ) -> bool {
+        (gone.iter())
             .filter(|departing| except.is_none_or(|object| departing.handle != object.handle))
             .any(|departing| match filter {
                 Some(filter) => {
@@ -587,7 +674,17 @@ impl<'a> ManaTaps<'a> {
         object: &VisibleObject,
         work: &mut Work,
     ) -> Option<bool> {
-        if self.departing.is_empty() {
+        self.held_by(&self.departing, object, work)
+    }
+
+    /// As [`Self::held_by_departing`], of the objects `gone`.
+    pub(super) fn held_by(
+        &self,
+        gone: &[&VisibleObject],
+        object: &VisibleObject,
+        work: &mut Work,
+    ) -> Option<bool> {
+        if gone.is_empty() {
             return Some(false);
         }
         work.charge(self.view.effects.len())?;
@@ -596,7 +693,7 @@ impl<'a> ManaTaps<'a> {
             matches!(effect.duration, VisibleDuration::AsLongAs { .. })
                 && effect.cards.contains(&object.handle)
                 && source != Some(&object.handle)
-                && (self.departing.iter()).any(|o| Some(&o.handle) == source)
+                && (gone.iter()).any(|o| Some(&o.handle) == source)
         }))
     }
 

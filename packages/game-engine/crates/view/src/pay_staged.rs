@@ -603,9 +603,10 @@ impl<'a> Staging<'a> {
         self.reserve.is_some()
     }
 
-    /// Whether the seat picked what some of the mana pays.
+    /// Whether the seat picked what some of the mana pays, or what a source's
+    /// cost takes.
     pub fn picked(&self) -> bool {
-        self.staged.iter().any(|step| step.pays.is_some())
+        (self.staged.iter()).any(|step| step.pays.is_some() || !step.takes.is_empty())
             || self.reserve.is_some_and(|picks| !picks.is_empty())
     }
 

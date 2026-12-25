@@ -23,11 +23,21 @@ pub(super) fn total<'a>(spent: impl Iterator<Item = &'a Score>) -> Score {
     })
 }
 
+/// One activation or tap of a plan.
+#[derive(Clone)]
+pub(super) struct Use {
+    /// The view index of its permanent.
+    pub(super) index: usize,
+    /// The offered option and output; none for a tap that pays by itself.
+    pub(super) offer: Option<(u32, u32)>,
+    /// Its part of the score.
+    pub(super) spent: Score,
+}
+
 /// A plan that passed every check.
 pub(super) struct Found {
     score: Score,
-    /// The view index of each permanent it uses, with its part of the score.
-    pub(super) uses: Vec<(usize, Score)>,
+    pub(super) uses: Vec<Use>,
     pub(super) plan: Vec<PlannedMana>,
     pub(super) taps: Vec<TapPick>,
 }
@@ -89,10 +99,14 @@ pub(super) fn attempt(
             creature == Some(&CreaturePayer::Own),
             creature.is_none() && !land,
         ];
-        uses.push((index, spent.map(usize::from)));
+        uses.push(Use {
+            index,
+            offer: source.offer,
+            spent: spent.map(usize::from),
+        });
     }
     Some(Some(Found {
-        score: total(uses.iter().map(|(_, spent)| spent)),
+        score: total(uses.iter().map(|used| &used.spent)),
         uses,
         plan: planner.plan.clone(),
         taps: planner.taps.clone(),
@@ -471,7 +485,7 @@ pub(super) fn spare(
         }
         let mut tried = BTreeSet::new();
         while let Some((least, next)) = best.as_ref().and_then(|best| {
-            let next = (best.uses.iter().map(|(index, _)| *index))
+            let next = (best.uses.iter().map(|used| used.index))
                 .filter(|index| creatures.contains_key(index) && !tried.contains(index))
                 .min_by_key(|index| (!other(index), *index))?;
             Some((rank(best), next))
@@ -528,8 +542,8 @@ pub(super) fn feed_filters(
     // stays that it can't pay for.
     let left = |planner: &Planner<'_>, found: &Found| {
         let mut used = start.used.clone();
-        for (index, _) in &found.uses {
-            used[*index] = true;
+        for row in &found.uses {
+            used[row.index] = true;
         }
         let mut made = BTreeMap::<usize, (Quantity, Quantity)>::new();
         for source in &planner.sources {

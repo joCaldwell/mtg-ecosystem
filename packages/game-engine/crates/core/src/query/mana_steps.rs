@@ -1,9 +1,10 @@
 //! CR 605.1a, 605.3b: what the steps of a mana ability after its mana do, as a
 //! payment offer tells them and as the rest of the payment must expect them.
+use crate::engine::condition::compare;
 use crate::engine::decision_context::verb_words;
-use mtg_contracts::kir::{Cond, DamageTo, InstallableRule, SetExpr};
+use mtg_contracts::kir::{Amount, Cond, CounterKind, DamageTo, InstallableRule, SetExpr};
 use mtg_contracts::kir::{Node, Ref, Verb};
-use mtg_contracts::{Instruction, ManaAbility, Quantity};
+use mtg_contracts::{CostTerm, Instruction, ManaAbility, On, Quantity};
 use mtg_view::{ManaEffect, ManaSteps};
 
 fn names_source(what: &SetExpr) -> bool {
@@ -38,6 +39,49 @@ pub(crate) fn steps_move_source(ability: &ManaAbility) -> bool {
         });
     }
     moves
+}
+
+/// CR 602.2h, 608.2c: whether a step's condition on its source's counters, now
+/// `count`, holds once the ability's cost has removed some. `None` for any
+/// other condition, and when the count isn't known yet.
+pub(crate) fn holds_once_paid(
+    ability: &ManaAbility,
+    condition: &Cond,
+    count: impl Fn(&CounterKind) -> Option<Quantity>,
+) -> Option<bool> {
+    let Cond::Compare {
+        left:
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter: Some(kind),
+            },
+        cmp,
+        right: Amount::Fixed { value },
+    } = condition
+    else {
+        return None;
+    };
+    if steps_place_counters(ability) {
+        return None;
+    }
+    let mut left = count(kind)?;
+    for term in ability.cost().terms.iter() {
+        match term {
+            CostTerm::Counters {
+                put: false,
+                on: On::The(Ref::Source),
+                kind: removed,
+                n,
+            } => {
+                if removed.as_ref()? == kind {
+                    left.subtract(n.fixed()?);
+                }
+            }
+            CostTerm::Counters { .. } => return None,
+            _ => {}
+        }
+    }
+    Some(compare(&left, *cmp, value))
 }
 
 pub(crate) fn steps_place_counters(ability: &ManaAbility) -> bool {
