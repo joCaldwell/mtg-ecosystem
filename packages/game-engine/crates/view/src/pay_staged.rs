@@ -864,9 +864,11 @@ impl<'a> Staging<'a> {
 
     /// The candidate that is `object` itself.
     fn object_row(&self, object: &ObjectHandle) -> Option<u32> {
-        (0u32..).zip(&self.decision.candidates).find_map(|(at, row)| {
-            matches!(row, Candidate::Object { object: other } if other == object).then_some(at)
-        })
+        (0u32..)
+            .zip(&self.decision.candidates)
+            .find_map(|(at, row)| {
+                matches!(row, Candidate::Object { object: other } if other == object).then_some(at)
+            })
     }
 
     /// Whether `taken` leaves enough for the cost of `option`.
@@ -2168,7 +2170,7 @@ impl<'a> Staging<'a> {
         let lost = |made: Production<'_>| !self.taken.leaves(&step.source, made.option);
         self.production(step).is_some_and(lost)
             || !self.converts(step)
-            && (plan.iter()).any(|other| other.source == step.source && !self.converts(other))
+                && (plan.iter()).any(|other| other.source == step.source && !self.converts(other))
     }
 
     fn fill(&self, advice: &[PlannedMana], taps: &[TapPick]) -> Option<Vec<PlannedMana>> {

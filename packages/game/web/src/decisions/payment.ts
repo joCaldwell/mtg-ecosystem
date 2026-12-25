@@ -245,7 +245,7 @@ export interface AdviceRequest {
   readonly reserve?: readonly ReservePick[] | undefined;
 }
 export const stagedKey = (staged: readonly PlannedMana[], reserve?: readonly ReservePick[]) =>
-  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null]), reserve?.map(p => [p.mana, p.pays, p.amount]) ?? null]);
+  JSON.stringify([staged.map(p => [p.source, p.option, p.output ?? null, p.hybrid ?? [], p.pays ?? null, p.takes ?? []]), reserve?.map(p => [p.mana, p.pays, p.amount]) ?? null]);
 /** CR 106.12a, 605.1b: core lays its whole plan out, staged or as the fill, yet
  * its count of those sources falls short, because it leaves out mana that a
  * doubler or a "tapped for mana" trigger adds. A pick that takes a creature the
@@ -254,7 +254,7 @@ export const stagedKey = (staged: readonly PlannedMana[], reserve?: readonly Res
 export function countFallsShort({ advice, staged }: PaymentAdviceResponse, picks: readonly PlannedMana[], { candidates, shape }: Decision): boolean {
   const count = staged?.projected ?? staged?.paid;
   if (advice.kind !== 'plan' || !staged || !count || count.covered || count.funding || shape.shape !== 'pay' || shape.step.step !== 'produce') return false;
-  const laid = [...picks, ...staged.fill].map(({ pays: _, ...p }) => stagedKey([p]));
+  const laid = [...picks, ...staged.fill].map(({ pays: _, takes: __, ...p }) => stagedKey([p]));
   const plan = advice.activations.map(({ source, option, output, hybrid }) => stagedKey([{ source, option, ...(output != null && { output }), ...(hybrid && { hybrid }) }]));
   if (shape.step.sources.some(s => s.options.some(o => o.cost || o.hybrid?.length))) return laid.join() === plan.join();
   return plan.every(step => laid.includes(step)) && !advice.taps.some(t => { const c = candidates[t.candidate]; return c?.candidate === 'object' && picks.some(p => p.source === c.object); });

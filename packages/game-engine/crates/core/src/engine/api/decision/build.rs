@@ -458,7 +458,8 @@ fn public_candidate_order(
                 for takes in (source.options.iter_mut()).filter_map(|o| o.takes.as_mut()) {
                     let among = takes.limit.iter_mut().map(|limit| &mut limit.among);
                     for list in among.chain([&mut takes.from]) {
-                        list.iter_mut().for_each(|candidate| *candidate = m(candidate));
+                        list.iter_mut()
+                            .for_each(|candidate| *candidate = m(candidate));
                         list.sort_unstable();
                     }
                 }

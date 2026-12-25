@@ -2518,16 +2518,28 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
     let cards = [
         record!("8d02b297-97c4-4379-9862-0a462400f66f"),
         record!("bdeb440d-a714-40e8-9038-f651e6ae45fb"),
+        record!("a97e760a-99c8-47ea-a875-451aca913ee7"),
+        GLORIOUS_ANTHEM,
     ];
     let green = Some(4);
-    for (board, steps, legal) in [
-        ("0B Phyrexian Altar; 0B Llanowar Elves*2", &[(1, 2), (1, 3)][..], true),
-        ("0B Phyrexian Altar; 0B Llanowar Elves*2", &[(1, 2), (1, 2)], false),
-        ("0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves", &[(2, 3), (1, 3)], true),
-        ("0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves", &[(1, 3), (2, 3)], false),
+    let effort = "cast 0; mode 0,1; t 4 | 5; req";
+    let elves = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Llanowar Elves*2";
+    let drum = "0H Grizzly Bears; 0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves";
+    for (board, cast, steps, legal) in [
+        (elves, "cast 0; req", &[(1, 2), (1, 3)][..], true),
+        (elves, "cast 0; req", &[(1, 2), (1, 2)], false),
+        (drum, "cast 0; req", &[(2, 3), (1, 3)], true),
+        (drum, "cast 0; req", &[(1, 3), (2, 3)], false),
+        // CR 702.120a: escalate still has to tap one of them.
+        (
+            "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            effort,
+            &[(1, 2), (1, 3)],
+            false,
+        ),
     ] {
-        let mut g = setup(&cards, &format!("any; 0H Grizzly Bears; {board}"));
-        exec(&mut g, "cast 0; req");
+        let mut g = setup(&cards, &format!("any; {board}"));
+        exec(&mut g, cast);
         let mut view = read(&mut g, 0);
         let of = |g: &Game, n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
         let plan: Vec<_> = (steps.iter())
@@ -2547,7 +2559,10 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
             run.reached(None);
             (view, _) = activate(&mut g, &view, step, &mut run);
             let reason = &view.decision.as_ref().unwrap().reason;
-            assert!(matches!(reason, Reason::Mana { source: None }), "{reason:?}");
+            assert!(
+                matches!(reason, Reason::Mana { source: None }),
+                "{reason:?}"
+            );
         }
         assert_recoverable((&g).into());
         exec(&mut g, &format!("pay; chk zone {}=G0", steps[1].1));
