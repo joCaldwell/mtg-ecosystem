@@ -6,6 +6,7 @@ import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
 import { waitingCount } from "../web/src/domain/inbox.ts";
+import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
@@ -28,6 +29,8 @@ test("product routes preserve canonical paths, public URLs, safeNext and exact p
     assert.deepEqual(parseRoute(url.pathname, url.search), route);
     assert.equal(isPublicRoute(route), false);
   }
+  const precon = { page: "play" as const, precon: 7, format: "pioneer" }, link = new URL(href(precon), "http://example.invalid");
+  assert.deepEqual(parseRoute(link.pathname, link.search), precon);
   for (const id of ["", "0", "-1", "1.5", "1e2", "NaN", "9007199254740992", "4oops"]) {
     assert.deepEqual(parseRoute("/play", `?deck=${id}`), { page: "missing" });
   }
@@ -201,10 +204,12 @@ test("a deck's record leads with the last played and counts a game without a res
 
 test("the saved lineup keeps its number of players, and changing the number keeps locked opponents first", () => {
   const bots = [{ key: "deck:7", locked: true }, { key: "self", locked: false }, { key: "precon:3", locked: false }, { key: "deck:9", locked: false }, { key: "deck:4", locked: true }];
-  const saved = (seats: unknown) => savedBots(JSON.parse(JSON.stringify(seats)));
+  const saved = (seats: unknown) => savedBots(JSON.parse(JSON.stringify(seats)), DEFAULT_FORMAT);
   assert.deepEqual(saved(bots), bots);
   assert.deepEqual(saved(botSeats(2, bots)), [bots[0]]);
   assert.deepEqual(botSeats(3, bots), [bots[0], bots[4]]);
   assert.deepEqual(botSeats(4, [bots[0]!]).map(seat => seat.key), ["deck:7", "", ""]);
   for (const broken of [null, [], [...bots, bots[0]]]) assert.equal(saved(broken).length, 3);
+  // A one-on-one format seats one bot, whatever was saved.
+  for (const seats of [bots, null, []]) assert.equal(savedBots(seats, formatOf("pioneer")).length, 1);
 });

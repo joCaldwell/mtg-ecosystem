@@ -3,8 +3,8 @@ import { gzipSync } from "node:zlib";
 import { ServiceError, type Actor, type ApplicationPorts, type BasicLand, type DeckCheck, type DeckChoice, type LobbyDeck, type Replacement } from "@mtg-ecosystem/deck-builder/application";
 import { commandersFit, DEFAULT_FORMAT, deckProblems, formatOf, isLegal, sizeFits } from "@mtg-ecosystem/deck-builder/formats";
 import type { BlockedDeck, GameCards } from "../shared/contracts.ts";
-import { openPrecon, precon } from "./bot-decks.ts";
-import { commanderFacts } from "./game-view.ts";
+import { precon } from "./bot-decks.ts";
+import { commanderFacts, openPrecon } from "./game-view.ts";
 import { hash } from "./games-admission.ts";
 
 /** The cards the offered server release plays: `playable.json`, a release
@@ -156,11 +156,11 @@ export function lobbyDeck(ports: ApplicationPorts, list: PlayableList | null, us
     if ("state" in deck) {
       const now = ports.captureOwnedDeck(owner, choice.deck_id, deck.current_revision);
       if ("state" in now || now.format !== DEFAULT_FORMAT.id) return undefined;
-      return answer({ kind: "own", ...commanderFacts(ports)(now) }, now.name, { state: "changed" });
+      return answer({ kind: "own", ...commanderFacts(ports, now) }, now.name, { state: "changed" });
     }
   } catch (error) { if (error instanceof ServiceError) return undefined; throw error; }
   if (deck.format !== DEFAULT_FORMAT.id) return undefined;
-  const shown = { kind: "own" as const, ...commanderFacts(ports)(deck) };
+  const shown = { kind: "own" as const, ...commanderFacts(ports, deck) };
   if (!list) return answer(shown, deck.name, { state: "checking" });
   const cards = ports.ownedDeckCards(owner, choice.deck_id);
   if (!cards.length) return answer(shown, deck.name, { state: "blocked", reason: "size", cards: [] });

@@ -1,4 +1,4 @@
-import { formatOf, sizeFits, sizeText } from "@mtg-ecosystem/deck-builder/formats";
+import { formatOf, FORMATS, sizeFits } from "@mtg-ecosystem/deck-builder/formats";
 import { PriceLink } from "./printing/Choices.tsx";
 import { GuestStatus } from "./GuestSave.tsx";
 import { useFolders } from "../../app/Folders.tsx";
@@ -9,12 +9,12 @@ import { useFolders } from "../../app/Folders.tsx";
 import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api, type DeckCategory } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
-import { canLeadDeck } from "../../domain/commander.ts";
+import { canLeadDeck, deckFace } from "../../domain/commander.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { bracketLabel } from "../../domain/power.ts";
 import { costCaption, wholePrice } from "../../domain/price.ts";
 import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Text, TextField, Toolbar, ToolbarSeparator, type MenuItem } from "../../ui/index.ts";
+import { Button, ButtonLink, Chip, ConfirmDialog, Explainer, Icon, IconButton, Menu, Text, TextField, Toolbar, ToolbarSeparator, type MenuItem } from "../../ui/index.ts";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
 import styles from "./DeckHeader.module.css";
@@ -102,8 +102,11 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
     ? `power ${bracketLabel(assessment.mapping)}${assessment.stale ? ", needs review" : ""}${target ? `, target ${bracketLabel(target.mapping)}` : ""}`
     : target ? `power not assessed, target ${bracketLabel(target.mapping)}` : "power not assessed";
 
-  const showPower = !guest && (filled || !!assessment || !!target);
-  const hasLead = commanders.length > 0 || (candidates.length > 0 && !readOnly) || count > 0;
+  const showPower = !guest && !!format.commanders && (filled || !!assessment || !!target);
+  const hasLead = !!format.commanders && (commanders.length > 0 || (candidates.length > 0 && !readOnly) || count > 0);
+
+  // Colourless only once there are cards to say so.
+  const coloured = format.commanders ? commanders.length > 0 : count > 0;
 
   const content = (
     <header className={`${styles.header} ${compact ? styles.compact : ""}`}>
@@ -136,6 +139,9 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
               items={guest ? lifecycleItems.filter(item => item.id !== "who-can-edit") : lifecycleItems}
               triggerRef={setLifecyclePill}
             />
+            {readOnly ? <Chip>{format.name}</Chip> : <Menu pill label={format.name} ariaLabel={`Format: ${format.name}`}
+              items={FORMATS.map(({ id, name }): MenuItem => ({ id, label: name, checked: id === format.id,
+                onSelect: () => { if (id !== format.id) void run(() => api.setDeckFormat(deck.id, id)); } }))} />}
             <Explainer title="Deck lifecycle" control={{ anchor: lifecyclePill, open: explaining, onClose: () => setExplaining(false) }}>
               <p>Paper requires agent card proposals. Theorycrafted lets agents edit cards directly. Archived is read-only.</p>
               <p>Only you can change lifecycle. Agent edits to the brief and power target always need approval.</p>
@@ -156,14 +162,14 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
               <Menu label="Choose commander" size="sm" items={candidates.map((c): MenuItem => ({
                 id: c.oracle_id, label: c.name, onSelect: () => void run(() => api.updateCard(deck.id, c.oracle_id, { role: "commander" })),
               }))} />
-            ) : count > 0 ? (
+            ) : hasLead ? (
               <Text tone="warn">No commander yet</Text>
             ) : null}
             {deck.parent && <span>{hasLead ? ", a fork of " : "A fork of "}<a className={styles.link} href={href({ page: "deck", deckId: deck.parent.id })}>{deck.parent.name}</a></span>}
             {deck.upstream && <span>{hasLead || deck.parent ? ", copied from " : "Copied from "}<a className={styles.link} href={href({ page: "shared", slug: deck.upstream.slug })}>{deck.upstream.owner_handle}/{deck.upstream.name}</a></span>}
           </p>}
-          {(commanders.length > 0 || cost.as_of || showPower) && <p className={styles.facts}>
-            {commanders.length > 0 && <ColorIdentity colors={deck.color_identity} />}
+          {(coloured || cost.as_of || showPower) && <p className={styles.facts}>
+            {coloured && <ColorIdentity colors={deck.color_identity} />}
             <span>
               {computed.chosen ? <PriceLink state={state} /> : cost.as_of && <span title={costCaption(cost)}>About {wholePrice(cost.cents, cost.currency)}</span>}
               {cost.as_of && showPower && ", "}
@@ -173,7 +179,7 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
           {/* The figures open the tabs that explain them. */}
           <div className={styles.count} role="group" aria-label="Deck counts">
             <button type="button" className={styles.stat} aria-description="Open stats" onClick={() => ui.setTab("stats")}>
-              <b className={sizeFits(format, count) ? undefined : styles.warn}>{count}</b> / {sizeText(format)} cards
+              <b className={sizeFits(format, count) ? undefined : styles.warn}>{count}</b> / {format.deck.min} cards
             </button>
             {filled && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
               {checks.length === 0 ? <><Icon name="check" size={14} className={styles.clear} /> Checks clear</> : <>
@@ -216,5 +222,5 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
       )}
     </header>
   );
-  return compact ? content : <DeckArt cards={commanders} variant="editor" priority="high">{content}</DeckArt>;
+  return compact ? content : <DeckArt cards={deckFace(deck, cards)} variant="editor" priority="high">{content}</DeckArt>;
 }

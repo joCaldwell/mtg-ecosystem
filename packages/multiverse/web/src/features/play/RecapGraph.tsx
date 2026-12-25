@@ -1,7 +1,8 @@
 import { GameSurface } from "@multiverse/game-ui";
 import { useRef, useState, type PointerEvent } from "react";
-import type { GameRound } from "../../api/client.ts";
+import type { GameHistoryItem, GameRound } from "../../api/client.ts";
 import type { ReplayLink } from "../../app/game-host.ts";
+import { seatDeck } from "../../domain/gameHistory.ts";
 import { Button, Icon, IconButton, Select } from "../../ui/index.ts";
 import styles from "./Recap.module.css";
 
@@ -31,7 +32,7 @@ function niceTicks(low: number, high: number) {
 
 export function RecapGraph({ rounds, seats, replay }: {
   rounds: GameRound[];
-  seats?: readonly { commanders: readonly string[] }[];
+  seats?: GameHistoryItem["seats"];
   replay?: ReplayLink;
 }) {
   const [metric, setMetric] = useState("life");
@@ -151,11 +152,11 @@ export function RecapGraph({ rounds, seats, replay }: {
     <div className={styles.keys}>{series.map(s => {
       const { seat } = s;
       const value = legendValue(s);
-      const commander = seats?.[seat]?.commanders.join(" + ");
-      return <button key={seat} aria-pressed={focus === seat} title={commander || undefined}
+      const deck = seatDeck(seats?.[seat]);
+      return <button key={seat} aria-pressed={focus === seat} title={deck || undefined}
         onClick={() => setFocus(focus === seat ? null : seat)}>
         <i style={{ color: seatColor(seat) }} />
-        <span>{seatName(seat)}{commander && <span className="visually-hidden"> ({commander})</span>}</span>
+        <span>{seatName(seat)}{deck && <span className="visually-hidden"> ({deck})</span>}</span>
         <strong>{value ?? "—"}</strong>
       </button>;
     })}</div>

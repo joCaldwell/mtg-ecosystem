@@ -1,10 +1,10 @@
-import { formatOf, sizeText } from "@mtg-ecosystem/deck-builder/formats";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import type { ReactNode } from "react";
 import type { DeckSummary, PublicDeckTile } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { creditedArt, type ArtFacts } from "../../domain/art.ts";
 import { ago } from "../../domain/time.ts";
-import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
+import { ColorIdentity, DeckThumbnail, DeckLead } from "../../mtg/index.ts";
 import { Button, ButtonLink, Icon, Toolbar, ToolbarSeparator } from "../../ui/index.ts";
 import styles from "./Showcase.module.css";
 
@@ -81,7 +81,7 @@ export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () =>
       </div>
       <div aria-live="polite" aria-atomic="true">
         <h2 id="featured-title">{deck.name}</h2>
-        <div className={styles.commanders}>{deck.commanders.join(" + ") || "No commander yet"} <ColorIdentity colors={deck.color_identity} /></div>
+        <div className={styles.commanders}><span><DeckLead format={deck.format}>{deck.commanders.join(" + ")}</DeckLead></span> <ColorIdentity colors={deck.color_identity} /></div>
       </div>
       <div className={styles.actions}>
         {"stats" in props ? <OwnerActions {...props} /> :
@@ -92,8 +92,8 @@ export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () =>
             }}>Make a copy</Button>
           </Toolbar>}
         {owner && <dl className={styles.stats}>
-          <div><dt>Cards</dt><dd>{owner.stats.cards} / {sizeText(formatOf(owner.selected.format))}</dd></div>
-          <div><dt>Power</dt><dd>{owner.stats.power}</dd></div>
+          <div><dt>Cards</dt><dd>{owner.stats.cards} / {formatOf(owner.selected.format).deck.min}</dd></div>
+          {formatOf(owner.selected.format).commanders && <div><dt>Power</dt><dd>{owner.stats.power}</dd></div>}
           <div><dt>Price</dt><dd>{owner.stats.price}</dd></div>
         </dl>}
       </div>

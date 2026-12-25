@@ -358,9 +358,12 @@ export interface PlayPlayer {
    * `{ zone: id }`, such as another player's creature attacking. */
   readonly id?: string;
   readonly name: string;
-  /** The player's commander or commanders, after the name on their chip. */
+  /** The player's commander or commanders, or their deck's name where the
+   * format has none, after the name on their chip. */
   readonly commander?: string;
   readonly life: PlayAmount;
+  /** At or below this total the player's life reads as low: a quarter of what they started with. */
+  readonly low?: number;
   readonly counters: readonly PlayBadge[];
   readonly keywords?: readonly PlayBadge[];
   /** Commander damage the viewer has taken, one badge per commander. */
@@ -406,9 +409,12 @@ export interface PlaySeat {
   /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
   readonly id: string;
   readonly name: string;
-  /** The player's commander or commanders, after the name on their chip. */
+  /** The player's commander or commanders, or their deck's name where the
+   * format has none, after the name on their chip. */
   readonly commander?: string;
   readonly life: PlayAmount;
+  /** At or below this total the player's life reads as low: a quarter of what they started with. */
+  readonly low?: number;
   readonly counters: readonly PlayBadge[];
   readonly keywords?: readonly PlayBadge[];
   /** Commander damage taken, one badge per commander. */

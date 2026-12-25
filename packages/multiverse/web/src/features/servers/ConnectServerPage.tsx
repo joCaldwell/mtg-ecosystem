@@ -13,8 +13,8 @@ const codeFromHash = () => {
   try { return decodeURIComponent(location.hash.slice(1)).trim().toUpperCase(); } catch { return ""; }
 };
 
-export function ConnectServerPage({ deckId, precon, server }: PlaySelection) {
-  const play = href({ page: "play", deckId, precon, server });
+export function ConnectServerPage({ deckId, precon, format, server }: PlaySelection) {
+  const play = href({ page: "play", deckId, precon, format, server });
   const back = <ButtonLink variant="ghost" href={play} icon={<Icon name="back" />}>Back to Play</ButtonLink>;
   useWindowScroll();
   const { session } = useSession();
@@ -43,7 +43,7 @@ export function ConnectServerPage({ deckId, precon, server }: PlaySelection) {
     try {
       const { server: added } = await api.connectServer(pairing.code, name);
       // The code is spent; keep it out of history and the address bar.
-      history.replaceState(history.state, "", href({ page: "server-connect", deckId, precon, server }));
+      history.replaceState(history.state, "", href({ page: "server-connect", deckId, precon, format, server }));
       setConnected(added);
     } catch (e) { setError(`Couldn't connect this server. ${errorWords(e)}`); }
     finally { setBusy(false); }
