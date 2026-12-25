@@ -3,7 +3,6 @@ use crate::Quantity;
 use crate::kir::check::{KirError, Read, RefKind, Walk, kind, unaudited};
 use crate::kir::{
     Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
-    optional_feasible,
 };
 
 impl Walk<'_, '_> {
@@ -39,7 +38,6 @@ impl Walk<'_, '_> {
         &mut self,
         chooser: &PlayerExpr,
         options: &[Node],
-        may_be_impossible: bool,
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
@@ -59,12 +57,6 @@ impl Walk<'_, '_> {
         // The choice binds nothing a body could read.
         if !matches!(body, Node::Seq(nodes) if nodes.is_empty()) {
             return kind("instruction choice has no body");
-        }
-        // CR 608.2d: an option that is impossible now cannot be
-        // chosen, so the resolving evaluator reads each option's
-        // possibility (`optional_feasible`).
-        if !may_be_impossible && !options.iter().all(optional_feasible) {
-            return unaudited("instruction choice option without evaluated feasibility");
         }
         Ok(())
     }

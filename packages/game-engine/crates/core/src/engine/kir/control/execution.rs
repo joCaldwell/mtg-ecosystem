@@ -1,6 +1,6 @@
 //! Kernel task stepping and dispatch across suspended stages and node families.
 //! - `choose`: object and inspected choice stepping and binding.
-//! - `control`: control-flow stepping, loops, optionals, inspections, and performability.
+//! - `control`: control-flow stepping, loops, optionals, and inspections.
 //! - `payment`: resolution payments, cost settlement, and decision recording.
 //! - `validate`: snapshot and invariant validation for suspended kernel tasks.
 //! - `verbs`: kernel verb step helpers for designations, counter removal, and distributed results.
@@ -15,12 +15,14 @@ use crate::engine::{InstructionOutcome, PlayerId, RulesTxn};
 mod choose;
 mod control;
 mod payment;
+mod performable;
 mod validate;
 mod verbs;
 
 pub(super) use choose::{capped, current_pick, hidden_pick, ordered, pickable};
-pub(super) use control::offered_without_private_read;
 pub(in crate::engine) use payment::Paid;
+pub(in crate::engine::kir::control) use payment::{action_spent, spend_action};
+pub(super) use performable::offered_without_private_read;
 
 impl RulesTxn {
     #[inline]
@@ -170,8 +172,12 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         } => control::step_optional_node(txn, task, &node, chooser, *up_to, child)?,
         Node::Attempt { actor, node: child } => {
             // CR 118.12, 800.4a: a departed player can't take the action.
-            let able = txn.chooser(&task, actor)?.is_some() && txn.performable(&task, child)?;
-            return txn.decide(task, &node, able, able);
+            if txn.chooser(&task, actor)?.is_none() {
+                return txn.decide(task, &node, false, false);
+            }
+            // CR 609.3: what can't be done whole is still done in part.
+            let able = txn.performable(&task.child(0), child)?;
+            return txn.decide(task, &node, able, true);
         }
         Node::ForEach {
             over: Domain::Players { .. },
@@ -261,6 +267,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         }
         Node::Do(verb @ (Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. })) => {
             return verbs::step_designation(txn, task, verb);
+        }
+        Node::Do(Verb::Fight { first, second }) => {
+            return super::evaluated::fight(txn, task, first, second, block);
         }
         Node::Do(Verb::GiveCounters {
             player,

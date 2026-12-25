@@ -444,7 +444,7 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
         terms.extend(owed.map(|term| (term, None)));
     }
     if let Some(from) = entry.cast_zone() {
-        let route = txn.route_terms(definition, from, entry.permission());
+        let route = txn.route_terms(definition, from, entry.permission(), entry.effect_price());
         let picked = entry.cast.as_ref().and_then(|cast| cast.picked.as_ref());
         for term in &*route {
             match (picked, term.things()) {
@@ -571,7 +571,7 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
             Some(CostTerm::Counters { .. }) => {
                 let (kind, _) = terms.picked_removal().ok_or("counters of no kind")?;
                 return txn
-                    .counter_removal_balance(entry.controller, entry.source_id()?, kind)
+                    .counter_removal_balance(entry.source_id()?, kind)
                     .map(Some);
             }
             Some(_) => {

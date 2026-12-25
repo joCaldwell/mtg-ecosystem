@@ -15,6 +15,7 @@ impl Site<'_> {
             path,
             condition,
             choice,
+            offered,
         } = kind
         {
             let Node::Seq(nodes) = body else {
@@ -23,7 +24,11 @@ impl Site<'_> {
             let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
                 return reject("self_replacement_instructions");
             };
-            let action = |node: &Node| matches!(node.unnamed(), Node::Do(_)) || node.searches();
+            let action = |node: &Node| {
+                matches!(node.unnamed(), Node::Do(_))
+                    || node.searches()
+                    || *offered && node.card_pick().is_some()
+            };
             let actions = |node: &Node| match node {
                 Node::Seq(nodes) => nodes.iter().all(action),
                 node => action(node),
@@ -78,11 +83,19 @@ impl Site<'_> {
             if gives_name(&original) {
                 return reject("self_replacement_binding");
             }
+            let you = PlayerExpr::you(self.context);
+            if *offered {
+                return Ok(Node::If {
+                    condition,
+                    then: Box::new(optional(you.clone(), Box::new(replacement))?),
+                    otherwise: Some(Box::new(optional(you, Box::new(original))?)),
+                });
+            }
             return Ok(Node::If {
                 condition,
                 then: Box::new(optional_or(
                     self.vars.names.next(),
-                    PlayerExpr::you(self.context),
+                    you,
                     replacement,
                     original.clone(),
                 )?),
@@ -99,13 +112,13 @@ impl Site<'_> {
                 if let Some(path) = who
                     && let Some(group) = group_may::chooser(self, path)
                 {
-                    return group_may::lower(self.vars, group, *node);
+                    return offer(self.vars, group, *node);
                 }
                 let chooser = match who {
                     Some(path) => self.player(path)?,
                     None => PlayerExpr::you(self.context),
                 };
-                return optional(chooser, node);
+                return offer(self.vars, chooser, *node);
             }
             // CR 118.12: the action's own subject takes it, or else "you".
             Kind::Attempt { path } => {
@@ -146,34 +159,30 @@ impl Site<'_> {
                 let id = self.vars.names.next();
                 // CR 118.12a: any one of them is enough.
                 if let Some(group) = any_player(&condition.who, self.context) {
-                    let price = self.condition_payment(condition, x)?;
+                    let price = self.asked_price(path, condition, x)?;
                     let pay = kir::Pay {
                         first: true,
                         ..kir::Pay::may(group, price)
                     };
                     return Ok(Node::Seq(Node::paying(id, pay, paid, *node).into()));
                 }
-                // CR 101.4, 118.12a: "each opponent loses 3 life unless that
-                // player pays": each decides for themselves.
+                // CR 101.4, 118.12a, 608.2f: "each opponent loses 3 life
+                // unless that player pays": each decides, all who pay do, then
+                // it happens to the others at once.
                 if let Some(group) = self.group_asked(path)? {
-                    let price = self.condition_payment(condition, x)?;
-                    let member = self.vars.bind();
-                    let payer = PlayerExpr::Is {
-                        who: Ref::BoundVar { id: member.id() },
-                    };
+                    let price = self.asked_price(path, condition, x)?;
+                    let member = self.vars.bind().id();
+                    let pay = kir::Pay::may(group.clone(), price);
                     let mut node = *node;
-                    if !group_may::act(&mut node, &group, &payer) {
+                    if !group_may::act(&mut node, &group, &pay.payers(id, member, paid)) {
                         return reject("group_payment_member_read");
                     }
-                    let pay = kir::Pay::may(payer, price);
-                    return Ok(Node::ForEach {
-                        var: member.id(),
-                        over: kir::Domain::players(group),
-                        body: Box::new(Node::Seq(Node::paying(id, pay, paid, node).into())),
-                    });
+                    return Ok(Node::Seq(
+                        Node::paying_each(id, member, pay, paid, node).into(),
+                    ));
                 }
                 let payer = self.payer(path)?;
-                if *unless && let Some(action) = self.condition_action(condition, &payer) {
+                if *unless && let Some(action) = self.condition_action(path, condition, &payer)? {
                     let mut steps = vec![optional(payer, Box::new(action))?];
                     let asked = Siblings::new(&steps, &[], self.vars);
                     let done = Cond::Past {
@@ -191,7 +200,7 @@ impl Site<'_> {
                     });
                     return Ok(Node::Seq(steps));
                 }
-                let payment = self.condition_payment(condition, x)?;
+                let payment = self.asked_price(path, condition, x)?;
                 with_decider(self.vars, payer, |payer| {
                     let pay = kir::Pay::may(payer, payment);
                     Node::Seq(Node::paying(id, pay, paid, *node).into())

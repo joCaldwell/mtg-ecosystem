@@ -574,7 +574,6 @@ fn finish_instruction(
         return txn.finish_evaluated_procedure(frame, outcome);
     }
     frame.entrant_draw = None;
-    frame.fight = None;
     frame.outcomes.push(outcome);
     frame.cursor = frame
         .cursor
@@ -698,17 +697,6 @@ fn validate_resolving_children(
     if frame.entrant_draw.is_some() {
         return Err("unsupported resolving entrant choice".into());
     }
-    if frame.fight.is_some()
-            && !txn.state.rules.frames.iter()
-                .chain(std::iter::once(&txn.state.rules.frame))
-                .any(|retained| matches!(
-                    retained, Frame::SettleBatch { batch } if matches!(
-                        &batch.completion, BatchCompletion::Fight { frame: saved } if saved.as_ref() == frame
-                    )
-                ))
-        {
-            return Err("snapshot fight facts outside their damage frame".into());
-        }
     txn.validate_damage_bindings(entry)?;
     txn.validate_targets(entry)?;
     if entry.id != frame.stack_id

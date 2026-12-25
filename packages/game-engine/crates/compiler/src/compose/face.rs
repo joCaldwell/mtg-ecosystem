@@ -300,19 +300,6 @@ fn lower_block(
     face.resolution
         .spans(block, line, &face.typed_blocks[block])?;
     let segments = face.resolution.segments(block)?;
-    if line.contains("you may have ") || line.contains("You may have ") {
-        let effects = match &mut ability {
-            ast::Ability::Chapter(ability) => Some(&mut ability.effects),
-            ast::Ability::Spell(ability) => Some(&mut ability.effects),
-            ast::Ability::Loyalty(ability) => Some(&mut ability.effects),
-            ast::Ability::Activated(ability) => Some(&mut ability.effects),
-            ast::Ability::Triggered(ability) => Some(&mut ability.effects),
-            _ => None,
-        };
-        if let Some(effects) = effects {
-            printed::bind_evaluated_choosers(effects, line, &segments);
-        }
-    }
     // Before the account table borrows the block.
     let trigger_modifiers = match &mut ability {
         ast::Ability::Triggered(ability) => Some(trigger_limit(ability)),

@@ -88,6 +88,7 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
             kir::Node::Optional { .. } => optional += 1,
             kir::Node::Pay(pay) if !pay.must => optional += 1,
             kir::Node::Pay(_) => payment = true,
+            node if kir::plays(node) => optional += 1,
             _ => {}
         });
     }
@@ -105,11 +106,24 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
         kir::Node::Pay(pay) => Some(&pay.who),
         _ => None,
     }) {
+        // CR 603.2h: the action is one play, which spends the allowance
+        // wherever it stands.
+        None if one_play(&steps) => Ok(()),
         None => Err("nested"),
         Some(chooser) if chooser.is_group() => Err("group_chooser"),
         Some(chooser) if !chooser.is_you() => Err("chooser"),
         Some(_) => Ok(()),
     }
+}
+
+/// Whether the one play the steps offer is of one card, to "you".
+fn one_play(steps: &[&kir::Node]) -> bool {
+    steps.iter().any(|step| {
+        step.any_node(&mut |node| {
+            matches!(node, kir::Node::Do(kir::Verb::Play { permit }) if permit.plays_one()
+                && matches!(&permit.who, kir::PermitHolder::Is(who) if who.is_you()))
+        })
+    })
 }
 
 pub(super) fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
@@ -372,6 +386,14 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
         })
         .flatten()
         .filter(|change| kir::statics::change_reads_linked(change))
+        .count();
+    linked_reads += (d.static_abilities.iter())
+        .filter(|ability| {
+            matches!(&ability.effect, kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Permit(permit),
+                ..
+            } if matches!(permit.cards, kir::SetExpr::Past { of: kir::Past::Linked { .. }, .. }))
+        })
         .count();
     for ability in &d.triggered {
         if let Some(kir::EventPattern::BecomesTapped { object, .. }) = ability.condition.event()

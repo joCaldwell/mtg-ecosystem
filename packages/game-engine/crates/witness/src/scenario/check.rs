@@ -604,6 +604,17 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
             }
         }
+        // Whether that seat is told which card it is.
+        "sees" => {
+            let (seat, card) = arg.split_once(':').expect("seat:card");
+            let viewer = PlayerId(parse_u8(seat));
+            let handle = g.handle_for(viewer, resolve_obj(g, card));
+            let seen = g.observe_seat(viewer.0).view.objects;
+            let told = handle.is_ok_and(|handle| {
+                (seen.iter()).any(|row| row.handle == handle && !row.oracle_id.is_empty())
+            });
+            assert_eq!(told, parse_bool(rhs), "{raw}");
+        }
         // Each rule that switches off its abilities, as another seat sees it.
         "bans" => {
             let id = resolve_obj(g, arg);
@@ -646,6 +657,16 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let d = g.next_test_decision();
             let n = [d.candidates.len(), d.mode_answers().len()][(key == "offer_modes") as usize];
             assert_eq!(n, parse_u32(rhs) as usize, "{raw}");
+        }
+        "x_max" => {
+            let Shape::Number { max, .. } = g.next_test_decision().shape else {
+                panic!("{raw}: no number is asked")
+            };
+            assert_eq!(
+                max.map(|max| max.to_string()).unwrap_or("-".into()),
+                rhs,
+                "{raw}"
+            );
         }
         "offer_submit" => {
             let mut next = g.fork();

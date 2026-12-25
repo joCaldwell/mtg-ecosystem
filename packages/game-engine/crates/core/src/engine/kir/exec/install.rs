@@ -155,6 +155,13 @@ fn installed_rule_kinds(
                 mtg_contracts::kir::Resolved::Present(players) => players,
                 mtg_contracts::kir::Resolved::Absent(_) => vec![],
             };
+            let step = || {
+                txn.grant_step(frame.stack_id, |step| {
+                    matches!(step, Verb::InstallRule {
+                        rule: InstallableRule::SpellRule(own), ..
+                    } if own == rule)
+                })
+            };
             match denoted.as_slice() {
                 [caster] if txn.is_live(*caster) => Some(ResolvedEffectKind::SpellRule {
                     caster: *caster,
@@ -162,13 +169,11 @@ fn installed_rule_kinds(
                     from: rule.from,
                     next: rule.next,
                     gives: match &rule.gives {
-                        SpellRuleGift::Trigger { .. } => SpellGift::Trigger {
-                            step: txn.grant_step(frame.stack_id, |step| {
-                                matches!(step, Verb::InstallRule {
-                                    rule: InstallableRule::SpellRule(own), ..
-                                } if own == rule)
-                            })?,
-                        },
+                        SpellRuleGift::Trigger { .. } => SpellGift::Trigger { step: step()? },
+                        SpellRuleGift::Option(_) => SpellGift::Option { step: step()? },
+                        SpellRuleGift::Follows { does } => {
+                            SpellGift::Follows { does: does.clone() }
+                        }
                         SpellRuleGift::CantBeCountered => SpellGift::CantBeCountered,
                         SpellRuleGift::TapPayment { keyword } => {
                             SpellGift::TapPayment { keyword: *keyword }
@@ -181,9 +186,6 @@ fn installed_rule_kinds(
                                 .transpose()?
                                 .map(|times| times.max(Quantity::zero())),
                         },
-                        SpellRuleGift::Option(_) => {
-                            return Err("unaudited installed cast option".into());
-                        }
                     },
                     spent_by: None,
                 }),

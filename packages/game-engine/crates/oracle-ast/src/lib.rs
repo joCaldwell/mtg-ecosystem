@@ -13,7 +13,7 @@ pub use generated::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 pub use steps::{
-    AbilityNode, PrintedBlock, PrintedCarrier, PrintedClause, PrintedSymbol, ScalarPlace,
+    AbilityNode, Offer, PrintedBlock, PrintedCarrier, PrintedClause, PrintedSymbol, ScalarPlace,
     SelfReference, StepList, StepModifiers, TreeEvent, TriggerModifiers,
 };
 

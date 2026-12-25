@@ -18,8 +18,8 @@ use mtg_contracts::{
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
         CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn,
-        KeywordAction, LibraryPlace, Node, ObjectDesignation, Past, Pay, PlayPrice, PlayerExpr,
-        Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
+        KeywordAction, LibraryPlace, Node, ObjectDesignation, Past, Pay, PlayerExpr, Ref, SetExpr,
+        TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -1187,20 +1187,23 @@ pub(super) fn optional(
             Frame::Kernel { task } if let Some(node) = node => {
                 ctx.about = question_subject(txn, d.player, task, node);
                 show_instruction = task.candidate(node).is_none();
-                if let Some(Verb::Play {
-                    action,
-                    cost,
-                    any_number,
-                    ..
-                }) = node.verb()
-                {
-                    let stated = cost.as_ref().and_then(PlayPrice::stated_mana);
-                    mana = stated.filter(|mana| !mana.is_zero()).cloned();
+                if let Some(Verb::Play { permit }) = node.verb() {
+                    let cost = &permit.price;
+                    mana = (cost.as_ref())
+                        .filter(|cost| cost.replaces() && cost.cost().terms.is_empty())
+                        .map(|cost| cost.cost().base_mana())
+                        .filter(|mana| !mana.is_zero());
                     if cost.is_some() {
                         say_x_is_zero(txn, d, ctx);
                     }
-                    let (prompt, yes, no) =
-                        casting::play_offer(txn, task, d, ctx, *action, *any_number);
+                    let (prompt, yes, no) = casting::play_offer(
+                        txn,
+                        task,
+                        d,
+                        ctx,
+                        permit.action,
+                        permit.uses.is_none(),
+                    );
                     // What happens to the card it would have cast (CR 701.57a).
                     let no = match next_step(txn, task).and_then(Node::verb) {
                         Some(Verb::Move {
@@ -1211,7 +1214,7 @@ pub(super) fn optional(
                                 },
                             to: Destination::OwnerHand,
                         }) if node.verb().is_some_and(
-                            |verb| matches!(verb, Verb::Play { what, .. } if what == kept),
+                            |verb| matches!(verb, Verb::Play { permit } if permit.cards == *kept),
                         ) =>
                         {
                             "Put into hand".into()

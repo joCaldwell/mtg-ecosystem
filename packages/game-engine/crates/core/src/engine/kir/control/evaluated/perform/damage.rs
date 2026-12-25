@@ -793,6 +793,9 @@ fn validate_evaluated_damage(
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
         return Err("missing kernel damage task".into());
     };
+    if let Stage::Step(StepProgress::Fight { fighters }) = &task.stage {
+        return super::fight::validate(txn, tx, cause, task, fighters);
+    }
     let Stage::Step(StepProgress::Damage {
         amounts,
         members,

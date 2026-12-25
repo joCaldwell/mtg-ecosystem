@@ -224,12 +224,16 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
     };
     kernel().or_else(|| {
         let decider = decider.filter(|_| txn.state.rules.frame.announces_decider())?;
+        let picks = (txn.paying().into_iter())
+            .flat_map(|payment| payment.public_picks(txn))
+            .filter_map(|(p, o)| Some((p, O::from(txn.object_handle_id(viewer, o).ok()?))))
+            .collect();
         Some(VisibleChoosing {
             chooser: decider.player,
             member: decider.player,
             answers: vec![],
             named: vec![],
-            picks: vec![],
+            picks,
             fate: None,
             paying,
         })

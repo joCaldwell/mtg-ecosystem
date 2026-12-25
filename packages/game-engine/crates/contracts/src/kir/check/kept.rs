@@ -63,7 +63,8 @@ struct KeptStep {
     id: u32,
     producer: Option<StepProducer>,
     /// CR 118.12: for a step that records a decision, whether an `If`
-    /// guards it ([`crate::kir::decided_step`]'s path is not empty).
+    /// guards it, so that "doesn't" has no answer
+    /// ([`crate::kir::decided_step`]).
     decision: Option<bool>,
     /// CR 603.12: the payment itself, for "When you do".
     pay: Option<Box<Pay>>,
@@ -370,6 +371,13 @@ impl Walk<'_, '_> {
     }
 
     /// What the entry `id` holds, wherever its reader stands.
+    /// CR 400.7j: whether the step `id` left its cards in whichever public
+    /// zone it took them to: a graveyard, or exile instead.
+    pub(super) fn left_public(&self, id: u32) -> bool {
+        let supply = self.producer(id).and_then(|step| step.supply.as_ref());
+        supply.is_some_and(|supply| supply.home == Home::Public)
+    }
+
     pub(super) fn producer(&self, id: u32) -> Option<&StepProducer> {
         match self.kept_step(id) {
             Some(step) => step.producer.as_ref(),
@@ -653,7 +661,8 @@ impl Walk<'_, '_> {
             && !self.scan
         {
             let producer = self.saved(node);
-            let decision = crate::kir::decided_step(node).map(|(_, path)| !path.is_empty());
+            let decision = crate::kir::decided_step(node)
+                .map(|(step, path)| !path.is_empty() && !crate::kir::plays(step));
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));
             }

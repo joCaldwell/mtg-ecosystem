@@ -151,7 +151,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 }
             };
             let required = txn.required_option(entry)?;
-            let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
+            let needed =
+                |key: &cast::OptionRef| required.as_ref().is_some_and(|all| all.contains(key));
             group(1, &|(key, _)| needed(key));
             // CR 118.8: exactly one cost of a required choice.
             group(1, &|(key, _)| key.one_of());
@@ -248,12 +249,13 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             vec![],
             Shape::Number {
                 min: txn.x_target_selection_minimum()?,
-                // CR 107.3a, 601.2b-c: the least of the target, life and
-                // cost-object bounds.
+                // CR 107.3a, 601.2b-c: the least of the target, life,
+                // cost-object and permission bounds.
                 max: [
                     txn.x_target_selection_limit()?,
                     txn.life_x_limit(txn.top()?)?,
                     txn.object_x_limit(txn.top()?)?,
+                    txn.permission_x_limit(txn.top()?)?,
                 ]
                 .into_iter()
                 .flatten()

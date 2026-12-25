@@ -386,7 +386,7 @@ impl RulesTxn {
         &self,
         source: ObjectId,
         caster: PlayerId,
-        from: Zone,
+        from: (Zone, Option<&casting::PlayPermissionId>),
         targets: u32,
         chosen: &[ObjectId],
         x: Option<&Quantity>,
@@ -557,7 +557,7 @@ fn cost_lock_inputs(
     txn: &RulesTxn,
     source: ObjectId,
     caster: PlayerId,
-    from: Zone,
+    (from, permission): (Zone, Option<&casting::PlayPermissionId>),
     targets: u32,
     chosen: &[ObjectId],
     x: Option<&Quantity>,
@@ -570,7 +570,9 @@ fn cost_lock_inputs(
     } else {
         Quantity::zero()
     };
-    let (static_changes, _) = txn.static_cost_changes(source, caster, from, targets, chosen, x)?;
+    let (mut static_changes, _) =
+        txn.static_cost_changes(source, caster, from, targets, chosen, x)?;
+    static_changes.extend(casting::permission_costs(txn, permission, caster));
     Ok(CostLock {
         increases,
         static_changes,

@@ -149,9 +149,9 @@ pub(super) fn pilot_count(
 
 /// The place of one step: what the block account and the program know, and
 /// the `subject` whose own number it may be ("they lose life equal to ...").
-struct Step<'s, 'a> {
-    cx: &'s mut StepCx<'a>,
-    subject: Option<&'s PlayerExpr>,
+pub(super) struct Step<'s, 'a> {
+    pub(super) cx: &'s mut StepCx<'a>,
+    pub(super) subject: Option<&'s PlayerExpr>,
 }
 
 impl StepCx<'_> {

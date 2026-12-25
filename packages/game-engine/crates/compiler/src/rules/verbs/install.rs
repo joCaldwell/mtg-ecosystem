@@ -334,57 +334,90 @@ pub(super) fn cost_modification(
     }))
 }
 
-/// CR 601.3b, 611.2a: "you may cast [the next] [spells] this turn as though
-/// they had flash". `None` for any other permission.
-pub(super) fn flash(
+/// CR 118.9, 601.3b, 611.2a: "you may cast [the next] [spells] [from your hand]
+/// this turn [as though they had flash] [without paying their mana costs]",
+/// with what else becomes of that spell, each a rule of its own that the same
+/// next spell spends. It opens no zone. `None` for any other permission.
+pub(super) fn given_to_casts(
     cx: &mut StepCx<'_>,
     permission: &ast::CardPlayInstruction,
     until: Until,
 ) -> Option<Result<Instruction, Failure>> {
+    use crate::rules::{permits, statics};
     let ast::CardPlayInstruction {
         who,
         action: ast::CardPlayInstructionAction::Cast,
         what,
-        from: None,
+        from,
         from_among: None,
-        alternative_cost: None,
-        optional_alternative_cost: None,
-        required_if_able: None,
+        alternative_cost,
+        must: None,
         additional_costs: None,
         spell_abilities: None,
-        timing: Some(_),
+        timing,
         using_keyword: None,
         as_adventure: None,
         occurrence,
         condition: None,
         use_limit: None,
         mana_payment: None,
-        riders: None,
+        riders,
     } = permission
     else {
         return None;
     };
     const S: &str = "play_permission";
-    if !matches!(&**what, ast::ObjectRef::Each(_)) || until != Until::EndOfTurn {
+    let from = match from.as_deref() {
+        None => None,
+        Some(from) if statics::own_hand(from) => Some(HistoryZone::OwnHand),
+        Some(_) => return None,
+    };
+    let spells_only = matches!(&**what, ast::ObjectRef::Each(each)
+        if each.filter.cls == Some(ast::ObjectFilterCls::Spell));
+    if !spells_only || until != Until::EndOfTurn || timing.is_none() && alternative_cost.is_none() {
         return None;
     }
-    let covered = covered(cx, S, what, Some(who));
-    Some(covered.and_then(|(caster, spells)| {
-        let rule = SpellRule {
-            caster,
-            spells,
-            from: None,
-            next: occurrence.is_some(),
-            gives: SpellRuleGift::AsThoughFlash,
-        };
-        if !rule.admitted() {
-            return Err(step(S, "spells"));
+    Some((|| {
+        let (caster, spells) = covered(cx, S, what, Some(who))?;
+        let flash = timing.map(|_| mtg_contracts::CastTiming::Flash);
+        let mut gifts = vec![match alternative_cost.as_deref() {
+            None => SpellRuleGift::AsThoughFlash,
+            Some(cost) => statics::instead(statics::play_cost(cost)?, None, flash),
+        }];
+        for rider in riders.iter().flatten() {
+            gifts.push(match rider {
+                ast::PlayRider::CantBeCountered(_) => SpellRuleGift::CantBeCountered,
+                rider => {
+                    let then = permits::rider_then(&permits::Place::Lasting(cx), rider, &spells)?;
+                    if !then.spell.is_empty() {
+                        return Err(step(S, "rider:applies-to"));
+                    }
+                    SpellRuleGift::Follows { does: then.does }
+                }
+            });
         }
-        Ok(cx.act(Verb::InstallRule {
-            rule: InstallableRule::SpellRule(rule),
-            until,
+        let mut rules = vec![];
+        for gives in gifts {
+            let rule = SpellRule {
+                caster: caster.clone(),
+                spells: spells.clone(),
+                from,
+                next: occurrence.is_some(),
+                gives,
+            };
+            if !rule.admitted() {
+                return Err(step(S, "spells"));
+            }
+            rules.push(kir::Node::Do(Verb::InstallRule {
+                rule: InstallableRule::SpellRule(rule),
+                until: until.clone(),
+            }));
+        }
+        Ok(cx.act_node(match <[kir::Node; 1]>::try_from(rules) {
+            Ok([rule]) => rule,
+            Err(rules) => kir::Node::Seq(rules),
         }))
-    }))
+    })())
 }
 
 /// CR 611.2f, 113.10, 601.2a, 101.2: "the next [spells] [caster] casts

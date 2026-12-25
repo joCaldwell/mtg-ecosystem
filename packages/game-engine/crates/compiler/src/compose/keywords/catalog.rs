@@ -20,8 +20,6 @@ pub(in crate::compose) fn unproved_form(keyword: &ast::KeywordInstance) -> Optio
                 .map(|why| format!("keyword:protection:{why}"))
         }),
         "flashback" if nonmana => Some("keyword:flashback:compound-graveyard-cast-payment".into()),
-        "madness" if nonmana => Some("keyword:madness:nonmana-cost".into()),
-        "miracle" if nonmana => Some("keyword:miracle:nonmana-cost".into()),
         "enchant" if keyword.enchant_player.is_some() => {
             Some("keyword:enchant-player:attachment-host".into())
         }

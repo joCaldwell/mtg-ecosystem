@@ -262,35 +262,25 @@ impl Definition {
         self.only_from_graveyard || self.opening(CastZone::Graveyard).is_some()
     }
 
-    /// CR 118.9, 601.2f-h: the costs this face's play permissions state.
-    pub fn play_permission_costs(&self) -> impl Iterator<Item = &kir::PlayPrice> {
-        self.play_permission_rules().filter_map(|rule| match rule {
-            kir::StaticRule::PlayPermission { cost, .. } => cost.as_ref(),
+    fn permits(&self) -> impl Iterator<Item = &kir::Permit> {
+        (self.static_abilities.iter()).filter_map(|ability| match &ability.effect {
+            kir::StaticEffect::Rule {
+                rule: kir::StaticRule::Permit(permit),
+                ..
+            } => Some(permit),
             _ => None,
         })
     }
 
-    fn play_permission_rules(&self) -> impl Iterator<Item = &kir::StaticRule> {
-        self.static_abilities
-            .iter()
-            .filter_map(|ability| match &ability.effect {
-                kir::StaticEffect::Rule { rule, .. } => {
-                    matches!(rule, kir::StaticRule::PlayPermission { .. }).then_some(rule)
-                }
-                _ => None,
-            })
+    /// CR 118.9, 601.2f-h: the costs this face's play permissions state.
+    pub fn permit_prices(&self) -> impl Iterator<Item = &kir::PlayPrice> {
+        self.permits().filter_map(|permit| permit.price.as_ref())
     }
 
     /// CR 611.2a: what this face's play permissions give the cards played
     /// under them, in static order.
-    pub fn permission_gains(&self) -> impl Iterator<Item = &SpellProgram> {
-        self.play_permission_rules().flat_map(|rule| {
-            let riders: &[_] = match rule {
-                kir::StaticRule::PlayPermission { riders, .. } => riders,
-                _ => &[],
-            };
-            riders.iter().filter_map(kir::PermissionRider::program)
-        })
+    pub fn permit_gains(&self) -> impl Iterator<Item = &SpellProgram> {
+        self.permits().flat_map(kir::Permit::gains)
     }
 
     #[inline]
@@ -497,7 +487,7 @@ impl Definition {
                 kir::GrantedAbility::Static(_) => vec![],
             }))
             .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
-            .chain(self.permission_gains())
+            .chain(self.permit_gains())
             .chain((self.mana_abilities.iter()).filter_map(|a| a.then.as_deref()))
             .collect();
         programs.reverse();

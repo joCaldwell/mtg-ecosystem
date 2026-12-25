@@ -116,20 +116,9 @@ fn moves_own_card(node: &kir::Node) -> bool {
 
 /// Moves this ability's own card, or offers to cast it (CR 608.2g).
 fn moves_source(node: &kir::Node) -> bool {
-    matches!(
-        node.verb(),
-        Some(
-            kir::Verb::Move {
-                what: kir::SetExpr::One {
-                    object: kir::Ref::Source
-                },
-                ..
-            } | kir::Verb::Play {
-                what: kir::SetExpr::One {
-                    object: kir::Ref::Source
-                },
-                ..
-            }
-        )
-    )
+    match node.verb() {
+        Some(kir::Verb::Move { what, .. }) => *what == kir::SetExpr::source(),
+        Some(kir::Verb::Play { permit }) => permit.cards == kir::SetExpr::source(),
+        _ => false,
+    }
 }

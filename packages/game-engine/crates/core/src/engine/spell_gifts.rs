@@ -8,8 +8,8 @@ use cast::OptionRef;
 use copiable_identity::ValuesKey;
 use history_query::{HistoryContext, HistoryId};
 use mtg_contracts::kir::{
-    HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, SpellAbilityGrant,
-    SpellOptionGift, SpellRuleGift, StaticEffect, StaticRule,
+    HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, InstallableRule, Pred,
+    SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, StaticEffect, StaticRule, Verb,
 };
 use optional_costs::KeyedOption;
 use std::borrow::Cow;
@@ -18,29 +18,37 @@ use std::borrow::Cow;
 pub(super) struct SpellCast<'a> {
     pub caster: PlayerId,
     pub from: Zone,
+    /// The card, or the spell once it is on the stack, with the face it is
+    /// cast as.
+    pub object: Cow<'a, Object>,
     /// CR 708.4: a face-down spell's are its face-down values.
     pub characteristics: Cow<'a, Characteristics>,
     /// The spell once it is on the stack; none before the cast.
     pub entry: Option<StackId>,
 }
 
-impl SpellCast<'_> {
+impl<'a> SpellCast<'a> {
     /// The cast that put `entry` on the stack; none for a copy (CR 707.10).
-    pub(super) fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Self>, String> {
+    pub(super) fn of(txn: &'a RulesTxn, entry: &StackInstance) -> Result<Option<Self>, String> {
         let Some(from) = entry.cast_zone().filter(|_| entry.kind.is_spell()) else {
             return Ok(None);
         };
-        let values = txn.derived_characteristics_with_sources(entry.source_id()?, None)?;
+        let source = entry.source_id()?;
+        let values = txn.derived_characteristics_with_sources(source, None)?;
         Ok(Some(Self {
             caster: entry.controller,
             from,
+            object: Cow::Borrowed(txn.current(source)?),
             characteristics: Cow::Owned(values),
             entry: Some(entry.id),
         }))
     }
 
     /// CR 702.103b: [`Self::of`] the Aura an option would make `entry`.
-    pub(super) fn of_aura(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Self>, String> {
+    pub(super) fn of_aura(
+        txn: &'a RulesTxn,
+        entry: &StackInstance,
+    ) -> Result<Option<Self>, String> {
         let characteristics = Cow::Owned(proposals::aura_values(txn, entry)?);
         Ok(Self::of(txn, entry)?.map(|cast| Self {
             characteristics,
@@ -51,6 +59,21 @@ impl SpellCast<'_> {
     pub(super) fn reaches(&self, from: Option<HistoryZone>, spells: &Pred) -> bool {
         from.is_none_or(|zone| history_query::zone_matches(zone, Some(self.from), self.caster))
             && spells.matches_characteristics(&self.characteristics) == Some(true)
+    }
+
+    /// CR 601.3e, 611.3a: whether the rule of `source` reaches it, by what the
+    /// spell would be on the stack and with every number read now.
+    fn granted_by(
+        &self,
+        txn: &RulesTxn,
+        source: &Object,
+        grant: &SpellAbilityGrant,
+    ) -> Result<bool, String> {
+        if (grant.spells.matches_characteristics(&self.characteristics)).is_some() {
+            return Ok(self.reaches(grant.from, &grant.spells));
+        }
+        Ok(self.reaches(grant.from, &Pred::default())
+            && txn.spell_told(&grant.spells, source, self)?)
     }
 
     /// CR 611.2f: what resolved rules give it: each lasting rule that
@@ -101,7 +124,7 @@ impl SpellCast<'_> {
             };
             if wanted(&grant.gives)
                 && txn.static_player(&grant.caster, txn.seats(source), self.caster)
-                && self.reaches(grant.from, &grant.spells)
+                && self.granted_by(txn, source, grant)?
                 && self.is_nth(txn, grant)?
             {
                 grants.push((key, grant));
@@ -127,10 +150,35 @@ impl SpellCast<'_> {
     }
 }
 
+/// Whether a static or a resolved rule may give spells something.
+pub(super) fn any(txn: &RulesTxn) -> bool {
+    let rule = |e: &ResolvedEffect| matches!(e.kind, ResolvedEffectKind::SpellRule { .. });
+    any_static(txn) || txn.state.rules.effects.iter().any(rule)
+}
+
 /// Whether any static on the battlefield may give spells something.
 pub(super) fn any_static(txn: &RulesTxn) -> bool {
     let summary = txn.static_summary();
     summary.unresolved || summary.spell_ability
+}
+
+/// CR 611.2f: the `next` rules the spell `id` spent.
+pub(super) fn spent(
+    txn: &RulesTxn,
+    id: StackId,
+) -> impl Iterator<Item = (&ResolvedEffect, &SpellGift)> {
+    txn.state
+        .rules
+        .effects
+        .iter()
+        .filter_map(move |effect| match &effect.kind {
+            ResolvedEffectKind::SpellRule {
+                gives,
+                spent_by: Some(by),
+                ..
+            } if *by == id => Some((effect, gives)),
+            _ => None,
+        })
 }
 
 fn matching_casts(
@@ -214,10 +262,12 @@ impl GivenOption {
 
     /// The gift as its card prints it, wherever the permanent is now.
     fn printed<'t>(&self, txn: &'t RulesTxn) -> Option<&'t SpellOptionGift> {
-        let GrantKey::Static { static_ability, .. } = self.grant else {
-            return None;
-        };
         let face = txn.face_definition(self.key).ok()?;
+        let static_ability = match self.grant {
+            GrantKey::Static { static_ability, .. } => static_ability,
+            GrantKey::Effect { step, .. } => return installed_option(face, step),
+            GrantKey::Borrowed { .. } => return None,
+        };
         match &face.static_abilities.get(static_ability as usize)?.effect {
             StaticEffect::Rule {
                 rule: StaticRule::SpellAbility(grant),
@@ -283,6 +333,36 @@ pub(super) fn times_paid(
     Ok(paid.map(|row| i64::from(row.times)).sum::<i64>().into())
 }
 
+/// CR 611.2a: the cast option the install step `step` of `face` gives.
+fn installed_option(face: &Definition, step: u32) -> Option<&SpellOptionGift> {
+    match face.grant_steps().get(step as usize)?.1 {
+        Verb::InstallRule {
+            rule:
+                InstallableRule::SpellRule(SpellRule {
+                    gives: SpellRuleGift::Option(given),
+                    ..
+                }),
+            ..
+        } => Some(given),
+        _ => None,
+    }
+}
+
+/// CR 601.3b: whether something could let a player cast a spell by an option
+/// that carries its own timing.
+pub(super) fn any_timed(txn: &RulesTxn) -> Result<bool, String> {
+    Ok(any_static(txn)
+        && (txn.battlefield_statics_keyed(None)?.iter()).any(|(_, _, effect)| {
+            matches!(effect, StaticEffect::Rule {
+                rule: StaticRule::SpellAbility(SpellAbilityGrant {
+                    gives: SpellRuleGift::Option(given),
+                    ..
+                }),
+                ..
+            } if given.option.timing.is_some())
+        }))
+}
+
 /// The option a gift is for a spell with this `definition`.
 fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
     let mut option = (*given.option).clone();
@@ -332,7 +412,7 @@ impl GivenOptions {
         instead: bool,
         reads: impl Fn(bool) -> Result<Option<SpellCast<'a>>, String>,
     ) -> Result<Self, String> {
-        let given = |open: bool, aura: bool| match open && any_static(txn) {
+        let given = |open: bool, aura: bool| match open && any(txn) {
             true => (reads(aura)?).map_or(Ok(vec![]), |cast| {
                 given_options(txn, &cast, definition, instead && !aura)
             }),
@@ -380,11 +460,28 @@ pub(super) fn given_options(
                 // CR 118.6: a spell without a mana cost can't repeat it.
                 && !(given.option.cost().own_mana() && no_mana_cost))
     };
+    let mut gifts = vec![];
     for (key, grant) in cast.grants(txn, wanted)? {
-        let SpellRuleGift::Option(gift) = &grant.gives else {
-            continue;
-        };
-        let (key, grant) = ability_layers::grant_origin(txn, key.grant(0)?)?;
+        if let SpellRuleGift::Option(gift) = &grant.gives {
+            gifts.push((ability_layers::grant_origin(txn, key.grant(0)?)?, gift));
+        }
+    }
+    for (effect, gives) in cast.rules(txn) {
+        if let &SpellGift::Option { step } = gives
+            && instead
+        {
+            let key = effect.origin.face_key();
+            let gift = installed_option(txn.face_definition(key)?, step)
+                .ok_or("missing installed cast option")?;
+            let grant = GrantKey::Effect {
+                effect: EffectKey::Resolved { id: effect.id },
+                step,
+                change: 0,
+            };
+            gifts.push(((key, grant), gift));
+        }
+    }
+    for ((key, grant), gift) in gifts {
         let option = priced(gift, definition);
         let given = GivenOption {
             grant,

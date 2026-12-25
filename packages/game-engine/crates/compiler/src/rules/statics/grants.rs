@@ -46,7 +46,7 @@ pub(in crate::rules) fn player_grant(
     }
 }
 
-pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
+pub(in crate::rules) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
     let ast::GainedAbility::Keyword(g) = grant else {
         return Err(gap(&format!("modifier:grant:{}", variant(grant))));
     };

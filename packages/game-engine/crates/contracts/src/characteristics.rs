@@ -341,6 +341,11 @@ impl CardKind {
         Self::Kindred,
     ];
 
+    /// CR 205.2a: "for each nonland card type".
+    pub fn nonland() -> impl Iterator<Item = Self> {
+        (Self::CARD_TYPES.into_iter()).filter(|kind| *kind != Self::Land)
+    }
+
     /// This card type's position in [`CardKind::CARD_TYPES`]. Exhaustive,
     /// with no wildcard, so a newly represented card type must be counted.
     pub const fn card_type_index(self) -> usize {
