@@ -5,8 +5,8 @@ use crate::kir::Past;
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, SetExpr,
-        StaticRule, TapCost, Until, Verb,
+        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryQuery,
+        HistoryWindow, Ref, SetExpr, StaticRule, TapCost, Until, Verb,
     },
 };
 use crate::{
@@ -187,6 +187,21 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
         false
     });
     (colors.get(), marks.get())
+}
+
+/// CR 400.7d, 601.2h: whether `value` asks which mana was spent on casts it
+/// names or counts, not only on the reader's own or its event's.
+pub fn names_spent_mana_of_casts(value: &impl Serialize) -> bool {
+    any_object(&json(value), &|object| {
+        object.contains_key("window")
+            && serde_json::from_value::<HistoryQuery>(Value::Object(object.clone())).is_ok_and(
+                |query| {
+                    spent_mana_read(&query) != (false, SourceMarks::NONE)
+                        && (query.window != HistoryWindow::CommittedCast
+                            || !matches!(query.named_cast(), None | Some(Ref::Source)))
+                },
+            )
+    })
 }
 
 fn json(value: &impl Serialize) -> Value {
