@@ -38,18 +38,13 @@ pub(super) fn live_giver_keys(
     else {
         return Ok(keys);
     };
-    for source in txn.battlefield_static_sources(None) {
-        if source.controller != request.chooser || txn.printed_abilities_lost(source.id)? {
-            continue;
-        }
-        let abilities = &txn.copiable_definition(source.id)?.static_abilities;
-        for (index, ability) in abilities.iter().enumerate() {
-            if let StaticEffect::EntersWithCounters { affects, kind, .. } = &ability.effect
-                && !matches!(affects, Scope::Source)
-                && kind == counter
-            {
-                keys.push(ReplacementKey::static_ability(source.id, index as u32));
-            }
+    for held in txn.held_statics(None)? {
+        if held.maker.you() == request.chooser
+            && let StaticEffect::EntersWithCounters { affects, kind, .. } = held.effect()
+            && !matches!(affects, Scope::Source)
+            && kind == counter
+        {
+            keys.push(ReplacementKey::static_ability(held.key));
         }
     }
     Ok(keys)
@@ -238,7 +233,7 @@ fn offered_effect(txn: &RulesTxn, key: &ReplacementKey) -> Result<Candidate<Rule
         EffectKey::Resolved { id } => installed_replacements(txn)
             .find(|(row, ..)| row.id == id)
             .map(|(row, ..)| row.origin.source),
-        EffectKey::StaticAbility { source, .. } => Some(source),
+        EffectKey::StaticAbility { ability } => ability.source.object(),
         _ => None,
     };
     Ok(Candidate::Replacement {

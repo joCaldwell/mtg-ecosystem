@@ -228,7 +228,7 @@ fn link_exile_return(
 fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
     let object = txn.current(source).ok()?;
     (object.zone == Zone::Battlefield && txn.is_live(object.controller)).then_some(object)?;
-    txn.static_abilities_in(object, FunctioningZone::Battlefield)
+    txn.statics_in(object, FunctioningZone::Battlefield)
         .ok()?
         .any(|effect| {
             matches!(

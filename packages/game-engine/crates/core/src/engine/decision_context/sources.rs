@@ -11,6 +11,7 @@ use crate::engine::{
     StackInstance, StackKind, Viewer, ability_layers, copiable_identity, emblems, face_down, kir,
     mana_permanents, publish, untap_step,
 };
+use crate::engine::{StaticAt, StaticSource};
 use mtg_contracts::ClauseAt;
 
 pub(super) fn described_source(
@@ -440,14 +441,34 @@ pub(super) fn effect_source_handle(
     effect_candidate_source(txn, viewer, effect)?.object
 }
 
+/// The line that says the static ability `key`: its holder's, or that of
+/// what gave it.
+fn static_line(txn: &RulesTxn, key: ability_layers::StaticKey) -> Option<String> {
+    match (key.at, key.source) {
+        (StaticAt::Given { grant }, source) => {
+            let own = ability_layers::grant_source(txn, grant) == source.object();
+            txn.granted_line(grant, None, own)
+        }
+        (StaticAt::Printed { .. }, StaticSource::Object(id)) => {
+            let labels = (txn.copiable_definition(id).ok()?.source_labels).as_ref()?;
+            labels.blocks.get(txn.static_block(key)? as usize).cloned()
+        }
+        (StaticAt::Printed { index }, StaticSource::Emblem(timestamp)) => Some(
+            txn.emblem_line(txn.emblem(timestamp).ok()?, index)
+                .ok()?
+                .into(),
+        ),
+        (StaticAt::Step { .. }, _) => None,
+    }
+}
+
 /// The line of its source that makes the rule or effect `effect`: a static
 /// ability's, or the instruction's or grant's that created a resolved one.
 pub(super) fn effect_line(txn: &RulesTxn, effect: &EffectKey) -> Option<String> {
     match *effect {
-        EffectKey::StaticAbility { source, ability } => {
-            let labels = (txn.copiable_definition(source).ok()?.source_labels).as_ref()?;
-            let block = *labels.statics.get(ability as usize)?;
-            labels.blocks.get(block as usize).cloned()
+        EffectKey::StaticAbility { ability } => static_line(txn, ability),
+        EffectKey::Emblem { timestamp } => {
+            Some(txn.emblem_line(txn.emblem(timestamp).ok()?, 0).ok()?.into())
         }
         EffectKey::Resolved { id } => {
             let origin = &txn.effect_row(id)?.0.origin;
@@ -468,9 +489,11 @@ pub(super) fn effect_candidate_source(
     effect: &EffectKey,
 ) -> Option<DecisionSource> {
     let (object, ability, text) = match *effect {
-        EffectKey::StaticAbility { source, ability } => {
-            (source, Some(ability), effect_line(txn, effect)?)
-        }
+        EffectKey::StaticAbility { ability } => (
+            ability.source.object()?,
+            ability.at.index(),
+            effect_line(txn, effect)?,
+        ),
         EffectKey::Resolved { id } => {
             let origin = &txn
                 .state
@@ -491,6 +514,7 @@ pub(super) fn effect_candidate_source(
         | EffectKey::IntrinsicProtectionFromQuality { .. }
         | EffectKey::IntrinsicProtectionFromPlayer { .. }
         | EffectKey::ShieldCounter { .. }
+        | EffectKey::Emblem { .. }
         | EffectKey::Delayed { .. } => return None,
     };
     identified_candidate_object(txn, viewer, object)?;
@@ -789,6 +813,7 @@ pub(super) fn effect_decision_context(
         | EffectKey::IntrinsicProtectionFromPlayer { .. }
         | EffectKey::ShieldCounter { .. }
         | EffectKey::StaticAbility { .. }
+        | EffectKey::Emblem { .. }
         | EffectKey::Delayed { .. } => return None,
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;

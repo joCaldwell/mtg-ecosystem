@@ -26,7 +26,9 @@ pub(super) fn abilities_of<'a>(
     else {
         return Err("unsupported source of borrowed abilities".into());
     };
-    let grantor = key.source.object()?;
+    let (Some(grantor), Some(static_ability)) = (key.source.object(), key.at.index()) else {
+        return Err("only a permanent's own ability borrows".into());
+    };
     let mut abilities = vec![];
     for member in txn.linked_cards(grantor) {
         let object = txn.current(member)?;
@@ -67,7 +69,7 @@ pub(super) fn abilities_of<'a>(
         for position in activated.chain(mana).chain(intrinsic) {
             let grant = GrantKey::Borrowed {
                 grantor,
-                static_ability: key.index,
+                static_ability,
                 change,
                 member,
                 position,

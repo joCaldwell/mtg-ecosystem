@@ -143,7 +143,10 @@ pub use choices::*;
 pub use condition::{ConditionEvidence, Observed};
 use condition::{TriggerRead, TriggerStage};
 pub(crate) mod ability_layers;
-pub use ability_layers::granted_triggered;
+pub use ability_layers::{
+    GrantEffect, StaticAt, StaticKey, StaticOrigin, StaticSource, granted_triggered,
+};
+use ability_layers::{HeldRule, HeldStatic, Maker};
 mod damage_rules;
 pub mod effects;
 pub mod layers;

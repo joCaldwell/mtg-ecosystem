@@ -14,7 +14,7 @@ use mtg_contracts::kir::{
     DamageEvent, DamageKindFilter, EventChange, EventRecipients, PlayerExpr, Pred,
     PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Scope, StaticRule,
 };
-use replacement::{Bindings, Bound, LiveRule, Reader, unnamed_rest};
+use replacement::{Bindings, Bound, Reader, unnamed_rest};
 
 fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
     match filter {
@@ -41,20 +41,18 @@ pub(super) fn static_prevented(
 }
 
 impl RulesTxn {
-    /// The live static damage replacement at `index` of a battlefield
-    /// permanent's static abilities, if its condition holds (CR 604.1,
-    /// 611.3a).
+    /// The live static damage replacement `key`, if its condition holds
+    /// (CR 604.1, 611.3a).
     #[inline]
     pub(super) fn live_damage_rule(
         &self,
-        source: ObjectId,
-        index: u32,
-    ) -> Result<Option<(&Object, &Replacement)>, String> {
-        live_damage_rule(self, source, index)
+        key: StaticKey,
+    ) -> Result<Option<(Maker<'_>, &Replacement)>, String> {
+        live_damage_rule(self, key)
     }
 
     #[inline]
-    fn live_damage_rules(&self) -> Result<Vec<LiveRule<'_>>, String> {
+    fn live_damage_rules(&self) -> Result<Vec<HeldRule<'_>>, String> {
         live_damage_rules(self)
     }
 
@@ -94,10 +92,9 @@ impl RulesTxn {
         &self,
         kind: DamageKind,
         d: &PreparedDamage,
-        source: ObjectId,
-        ability: u32,
+        key: StaticKey,
     ) -> Result<Option<DamageChange>, String> {
-        static_damage_application(self, kind, d, source, ability)
+        static_damage_application(self, kind, d, key)
     }
 
     /// CR 614.9, 615.1, 615.7: what an installed damage effect makes of `d`.
@@ -130,19 +127,18 @@ fn is_damage_rule(rule: &StaticRule) -> bool {
 }
 fn live_damage_rule(
     txn: &RulesTxn,
-    source: ObjectId,
-    index: u32,
-) -> Result<Option<(&Object, &Replacement)>, String> {
-    Ok(match replacement::live_rule(txn, source, index)? {
-        Some(LiveRule {
-            holder,
+    key: StaticKey,
+) -> Result<Option<(Maker<'_>, &Replacement)>, String> {
+    Ok(match replacement::live_rule(txn, key)? {
+        Some(HeldRule {
+            maker,
             rule: rule @ StaticRule::Replacement { replacement },
             ..
-        }) if is_damage_rule(rule) => Some((holder, replacement)),
+        }) if is_damage_rule(rule) => Some((maker, replacement)),
         _ => None,
     })
 }
-fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<HeldRule<'_>>, String> {
     replacement::live_rules(txn, is_damage_rule)
 }
 fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
@@ -150,10 +146,7 @@ fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
         .live_damage_rules()?
         .into_iter()
         .filter(|live| matches!(live.rule, StaticRule::Replacement { .. }))
-        .map(|live| EffectKey::StaticAbility {
-            source: live.holder.id,
-            ability: live.ability,
-        })
+        .map(|live| live.effect())
         .collect())
 }
 fn damage_fact_matches(
@@ -269,13 +262,13 @@ impl Reader<'_> {
             |filter: &Pred, holder| damage_fact_matches(txn, filter, self.you(), holder, facts);
         match self {
             Self::Static(holder) => match scope {
-                Scope::Source => same_incarnation(object, holder.id),
+                Scope::Source => (holder.id()).is_some_and(|id| same_incarnation(object, id)),
                 Scope::Matching { filter, .. } if filter.reads_kept_answer() => {
                     let kept = txn.kept(holder);
                     let filter = filter.with_kept(&|link| kept.value(link).cloned());
-                    fits(&filter, Some(holder.id))
+                    fits(&filter, holder.id())
                 }
-                Scope::Matching { filter, .. } => fits(filter, Some(holder.id)),
+                Scope::Matching { filter, .. } => fits(filter, holder.id()),
             },
             Self::Installed { bound, .. } => {
                 let named = |of: &Ref| match bound.get(of) {
@@ -313,7 +306,10 @@ impl Reader<'_> {
     /// CR 301.5f, 303.4m, 614.9: whom a redirection names.
     fn destination(self, to: &Ref) -> Option<DamageRecipient> {
         match self {
-            Self::Static(holder) => redirect_recipient(to, holder.id, holder.attached_to),
+            Self::Static(maker) => {
+                let holder = maker.object()?;
+                redirect_recipient(to, holder.id, holder.attached_to)
+            }
             Self::Installed { bound, .. } => bound_destination(to, bound),
         }
     }
@@ -370,9 +366,9 @@ fn damage_unpreventable(
     if d.unpreventable {
         return Ok(true);
     }
-    for LiveRule { holder, rule, .. } in txn.live_damage_rules()? {
+    for HeldRule { maker, rule, .. } in txn.live_damage_rules()? {
         if let StaticRule::DamageCantBePrevented { event } = rule
-            && damage_event_matches(txn, event, Reader::Static(holder), kind, d)?
+            && damage_event_matches(txn, event, Reader::Static(maker), kind, d)?
         {
             return Ok(true);
         }
@@ -500,13 +496,12 @@ fn static_damage_application(
     txn: &RulesTxn,
     kind: DamageKind,
     d: &PreparedDamage,
-    source: ObjectId,
-    ability: u32,
+    key: StaticKey,
 ) -> Result<Option<DamageChange>, String> {
-    let Some((holder, replacement)) = txn.live_damage_rule(source, ability)? else {
+    let Some((maker, replacement)) = txn.live_damage_rule(key)? else {
         return Ok(None);
     };
-    damage_change(txn, replacement, Reader::Static(holder), None, kind, d)
+    damage_change(txn, replacement, Reader::Static(maker), None, kind, d)
 }
 fn installed_damage_application(
     txn: &RulesTxn,

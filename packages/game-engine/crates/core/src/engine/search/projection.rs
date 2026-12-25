@@ -704,7 +704,7 @@ fn project_sampled_world(
             )));
         }
         // A sampled world would copy the real answer.
-        if txn.kept(object).has_hidden() {
+        if txn.kept(*object).has_hidden() {
             return Err(unsupported("a secret choice still hidden"));
         }
         times.extend(

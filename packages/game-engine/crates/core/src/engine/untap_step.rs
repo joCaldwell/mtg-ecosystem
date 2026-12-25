@@ -84,9 +84,9 @@ fn within(limits: &[UntapLimit], untaps: impl Fn(&ObjectId) -> bool) -> bool {
 /// can't bind goes, and so does one implied by another still kept, so equal
 /// limits leave the first.
 fn kept_limits(
-    mut limits: Vec<(ObjectId, UntapLimit)>,
+    mut limits: Vec<(Option<ObjectId>, UntapLimit)>,
     stays: &[ObjectId],
-) -> Vec<(ObjectId, UntapLimit)> {
+) -> Vec<(Option<ObjectId>, UntapLimit)> {
     for (_, limit) in &mut limits {
         limit.members.retain(|m| !stays.contains(m));
     }
@@ -116,7 +116,7 @@ pub(super) fn question_source(txn: &RulesTxn, choice: &UntapChoice) -> Option<Ob
         UntapQuestion::Limits(limited) => {
             let limits = txn.untap_step_set().ok()??.limits;
             match kept_limits(limits, &limited.stays).as_slice() {
-                [(source, _)] => Some(*source),
+                [(source, _)] => *source,
                 _ => None,
             }
         }

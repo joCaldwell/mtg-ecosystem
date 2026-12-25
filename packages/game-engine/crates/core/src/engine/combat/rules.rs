@@ -59,12 +59,11 @@ pub(crate) fn attacked(
     }
 }
 
-/// Who imposes a combat rule: a static ability's source, an emblem, or the
-/// resolved effect's source and the face whose program created it.
+/// Who imposes a combat rule: what has the static ability, or the resolved
+/// effect's source and the face whose program created it.
 #[derive(Clone, Copy)]
-pub(crate) enum RuleSource {
-    Static(ObjectId),
-    Emblem,
+pub(in crate::engine) enum RuleSource<'a> {
+    Static(Maker<'a>),
     Effect(ObjectId, copiable_identity::ValuesKey),
 }
 
@@ -120,7 +119,7 @@ enum Affects<'a> {
 
 /// What one static ability or resolved effect says, as far as it was asked.
 pub(crate) struct LiveRules<'a> {
-    pub(crate) source: RuleSource,
+    pub(in crate::engine) source: RuleSource<'a>,
     pub(crate) holder: Holder<'a>,
     affects: Affects<'a>,
     pub(crate) rules: Vec<LiveRule>,
@@ -169,21 +168,16 @@ fn combat_rules<'a>(
     let summary = txn.static_summary();
     if summary.unresolved || summary.combat_rules {
         let wanted = asked.wanted();
-        let printed = |source, holder: Holder<'a>, rule: &'a StaticRule| {
+        let printed = |maker: Maker<'a>, rule: &'a StaticRule| {
             let StaticRule::Combat { affects, rules } = rule else {
                 return Err("not a combat rule".to_owned());
             };
-            let you = holder.you();
+            let you = maker.you();
             let mut bound = vec![];
             for rule in rules.iter().filter(|rule| asked.wants(rule)) {
                 let object = |_: &Ref| Err("unbound combat rule object".to_owned());
                 if let Some(players) = rule.tells_apart() {
-                    let binder = match source {
-                        RuleSource::Static(id) => {
-                            Binder::holding(txn.current(id)?, effects::ReadAt::Now)
-                        }
-                        _ => Binder::you(you),
-                    };
+                    let binder = Binder::holding(maker, effects::ReadAt::Now);
                     let named = match binder.named(txn, players)? {
                         Resolved::Present(named) => named,
                         Resolved::Absent(_) => vec![],
@@ -201,30 +195,14 @@ fn combat_rules<'a>(
                 bound.push(rule.bind(|player| BoundPlayer::bind(player, one), object)?);
             }
             Ok(LiveRules {
-                source,
-                holder,
+                source: RuleSource::Static(maker),
+                holder: Holder::of(txn, maker),
                 affects: Affects::Printed(affects),
                 rules: bound,
             })
         };
-        for (source, rule) in txn.static_declaration_rules_with_sources(sources, wanted)? {
-            live.push(printed(
-                RuleSource::Static(source.id),
-                Holder::of(txn, source),
-                rule,
-            )?);
-        }
-        // An emblem's rule has no condition (`kir::emblem_static_supported`).
-        for (emblem, _, effect) in txn.emblem_statics()? {
-            if let mtg_contracts::kir::StaticEffect::Rule {
-                rule,
-                condition: None,
-            } = effect
-                && wanted(rule)
-            {
-                let holder = Holder::resolved(emblem.owner);
-                live.push(printed(RuleSource::Emblem, holder, rule)?);
-            }
+        for held in txn.static_rules(sources, wanted)? {
+            live.push(printed(held.maker, held.rule)?);
         }
     }
     for effect in &txn.state.rules.effects {
@@ -282,7 +260,7 @@ fn combat_rules_on<'r, 'a>(
     for rules in live {
         let filter = match rules.affects {
             Affects::Printed(Scope::Source) => {
-                if matches!(rules.source, RuleSource::Static(source) if source == object) {
+                if matches!(rules.source, RuleSource::Static(maker) if maker.is(object)) {
                     on.push(rules);
                 }
                 continue;

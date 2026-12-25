@@ -728,8 +728,11 @@ fn spent_colors_read(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
             return Some(true);
         }
     }
-    for (_, _, effect) in txn.emblem_statics().ok()? {
-        if spent_mana_matters(effect) {
+    for held in txn
+        .own_statics(Some(&[]), false)
+        .chain(txn.given_statics().ok()?)
+    {
+        if spent_mana_matters(held.effect()) {
             return Some(true);
         }
     }

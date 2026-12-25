@@ -283,9 +283,8 @@ fn attack_requirement(
         // never the current object; a source with no identity shown to the
         // viewer gives no name.
         let named = match source {
-            RuleSource::Static(id) if id != object => txn
-                .handle_for(viewer, id)
-                .ok()
+            RuleSource::Static(maker) if !maker.is(object) => (maker.id())
+                .and_then(|id| txn.handle_for(viewer, id).ok())
                 .map(|h| object_candidate_text(txn, viewer, &h, false)),
             RuleSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
                 txn.face_definition(key).ok().map(|d| d.name.clone())

@@ -875,6 +875,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         grantor,
         static_ability: sa,
         change: 0,
+        inner: None,
     };
     let ability = ManaAbilityIdentity::Granted { grant };
     pick_cand(&mut g, &Candidate::ManaAbility { ability });

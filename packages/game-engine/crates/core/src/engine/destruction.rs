@@ -152,12 +152,9 @@ fn live_destruction_replacements(
         else {
             continue;
         };
-        if replacement::watches_permanent(txn, affects, rule.holder, object)? {
-            let key = EffectKey::StaticAbility {
-                source: rule.source,
-                ability: rule.ability,
-            };
-            add(key, *regeneration);
+        if replacement::watches_permanent(txn, affects, rule.maker, object)? {
+            let ability = rule.ability;
+            add(EffectKey::StaticAbility { ability }, *regeneration);
         }
     }
     Ok(live)

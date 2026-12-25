@@ -609,7 +609,7 @@ fn object_core(
                         mtg_view::ViewCardFace::Front,
                     ),
                     GrantedAbilityId::Effect { effect, .. } => match effect {
-                        EffectKey::Resolved { id } => txn
+                        GrantEffect::Resolved { id } => txn
                             .effect_row(id)
                             .map(|(e, _)| {
                                 let oracle = txn
@@ -626,7 +626,14 @@ fn object_core(
                                 (oracle, face)
                             })
                             .unwrap_or((None, mtg_view::ViewCardFace::Front)),
-                        _ => (None, mtg_view::ViewCardFace::Front),
+                        GrantEffect::Emblem { .. } => ability_layers::grant_origin(txn, grant)
+                            .map(|(key, _)| {
+                                (
+                                    txn.key_oracle_id(key).ok().flatten(),
+                                    mtg_view::ViewCardFace::from(key.face()),
+                                )
+                            })
+                            .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                     },
                 };
                 (

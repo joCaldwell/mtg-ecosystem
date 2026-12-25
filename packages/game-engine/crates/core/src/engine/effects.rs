@@ -119,7 +119,7 @@ use mtg_contracts::kir::{
     Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
     ManaChange, Node, Past, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr, StaticRule, Until, Verb,
 };
-pub(in crate::engine) use statics::{Facts, Holder, ReadAt, UntapStepSet, live_battlefield_rules};
+pub(in crate::engine) use statics::{Facts, Holder, ReadAt, StaticChange, UntapStepSet};
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -152,11 +152,14 @@ pub enum EffectKey {
         source: ObjectId,
         player: PlayerId,
     },
-    /// CR 615.1, 614.1a: the static damage or destruction replacement at
-    /// `ability` of the battlefield permanent `source`'s static abilities.
+    /// CR 615.1, 614.1a: a static ability that replaces, bans or permits
+    /// something now.
     StaticAbility {
-        source: ObjectId,
-        ability: u32,
+        ability: ability_layers::StaticKey,
+    },
+    /// CR 114.4: the emblem its timestamp names, as what gives an ability.
+    Emblem {
+        timestamp: u64,
     },
     /// CR 122.1c: the single prevention effect that one or more shield
     /// counters on `object` create.
@@ -197,7 +200,7 @@ pub struct EffectOrigin {
     /// CR 611.3d: the play permission that gave it, by its place on the
     /// face `source_key` names; the program is that permission's rider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub permission: Option<u32>,
+    pub permission: Option<ability_layers::StaticAt>,
     /// CR 113.7a, 712.15: the program key of the stack item that created the
     /// effect: a granted ability's grantor values, else its source's.
     pub source_key: copiable_identity::ValuesKey,
@@ -747,6 +750,9 @@ pub struct DamageReplacementQualification {
     pub quality: Option<Pred>,
     pub effect_source: ObjectBefore,
     pub damage_source: ObjectBefore,
+    /// CR 113.7a: the text of an ability that something gave the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<ability_layers::StaticOrigin>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -807,10 +813,6 @@ impl DamageRecipient {
 /// ability, its source's APNAP rank (`Object::keyword_rank`); `None` for a
 /// resolved effect.
 type Stamp = (u64, Option<u8>);
-
-/// A static change in timestamp order: its source's timestamp, the source,
-/// the change and the member its scope binds (`Scope::member`).
-type StaticChange<'a, S> = (u64, S, &'a Change, Option<u32>);
 
 // CR 613.7m: simultaneous objects of different controllers go in APNAP
 // order, one controller's in object-table order. CR 613.7n puts an entrant's

@@ -289,19 +289,17 @@ fn static_spend(
     if !summary.unresolved && !summary.spend_as {
         return Ok(None);
     }
-    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |rule| {
-        matches!(rule, StaticRule::SpendMana { .. })
-    })?;
+    let rules = txn.static_rules(None, |rule| matches!(rule, StaticRule::SpendMana { .. }))?;
     Ok((rules.into_iter())
-        .filter_map(|(source, rule)| match rule {
+        .filter_map(|held| match held.rule {
             StaticRule::SpendMana {
                 player: who,
                 on,
                 spend,
             } => {
-                let own = about == Some(source.id);
+                let own = about.is_some() && about == held.maker.id();
                 let covers = on.is_empty() || on.iter().any(|purchase| purchase.is(paying, own));
-                (covers && txn.static_player(who, txn.seats(source), player)).then_some(*spend)
+                (covers && txn.static_player(who, txn.seats(held.maker), player)).then_some(*spend)
             }
             _ => None,
         })

@@ -2,6 +2,7 @@
 use mtg_contracts::kir::{Atom, Cond, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{Color, Quantity};
 
+use crate::engine::ability_layers::Maker;
 use crate::engine::described::Named;
 use crate::engine::triggers::SharedValues;
 use crate::engine::{AttachmentHost, Binder, Object, ObjectId, PlayerId, RulesTxn, Zone};
@@ -28,7 +29,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn static_members<'a>(
         &'a self,
-        source: &'a Object,
+        source: Maker<'a>,
         set: &SetExpr,
         at: ReadAt<'a>,
         bound: Bound<'_>,
@@ -74,7 +75,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn static_condition(
         &self,
-        source: &Object,
+        source: Maker<'_>,
         condition: &Cond,
         at: ReadAt<'_>,
     ) -> Result<bool, String> {
@@ -94,7 +95,7 @@ fn objects_for_static_counts(txn: &RulesTxn) -> impl Iterator<Item = &Object> {
 
 fn static_members<'a>(
     txn: &'a RulesTxn,
-    source: &'a Object,
+    source: Maker<'a>,
     set: &SetExpr,
     at: ReadAt<'a>,
     bound: Bound<'_>,
@@ -102,7 +103,7 @@ fn static_members<'a>(
     let (zone, filter) = match set {
         SetExpr::One {
             object: Ref::Source,
-        } => return Ok(vec![source]),
+        } => return Ok(source.object().into_iter().collect()),
         SetExpr::Matching { zone, filter } => (zone, filter),
         _ => return Err("static ability's set has no reader".into()),
     };
@@ -121,8 +122,11 @@ fn static_members<'a>(
     };
     // CR 611.3a: the permanent a change is read for, or the host.
     let thing = |object: &Ref| match object {
-        Ref::Source => Some(source.id),
-        Ref::AttachedTo => source.attached_to.and_then(AttachmentHost::object),
+        Ref::Source => source.id(),
+        Ref::AttachedTo => source
+            .object()?
+            .attached_to
+            .and_then(AttachmentHost::object),
         Ref::BoundVar { id } => bound.iter().rev().find_map(|(var, named)| match named {
             Named::Object(object) if var == id => Some(*object),
             _ => None,
@@ -228,11 +232,14 @@ fn entry_candidates(
 ) -> Result<Vec<ObjectId>, String> {
     let mut candidates = vec![];
     for target in txn
-        .battlefield_static_sources(None)
-        .filter(|target| target.id.card != entrant.id.card)
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|target| target.present_on_battlefield() && target.id.card != entrant.id.card)
     {
         let at = ReadAt::Now;
-        if txn.described_at(filter, Holder::of(txn, entrant), target, at, None)? {
+        if txn.described_at(filter, Holder::of(txn, entrant.into()), target, at, None)? {
             candidates.push(target.id);
         }
     }
@@ -241,7 +248,7 @@ fn entry_candidates(
 
 fn static_condition(
     txn: &RulesTxn,
-    source: &Object,
+    source: Maker<'_>,
     condition: &Cond,
     at: ReadAt<'_>,
 ) -> Result<bool, String> {

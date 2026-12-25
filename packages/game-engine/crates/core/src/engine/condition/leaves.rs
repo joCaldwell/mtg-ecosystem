@@ -151,12 +151,13 @@ impl Binder<'_> {
                 .map_or(vec![], now)
             }
             // CR 604.1: a static ability's source, as this moment reads it.
-            Ref::Source if let Some(holder) = self.holder => vec![Found::Now(holder)],
+            Ref::Source if let Some(holder) = self.holder => holder.object().map_or(vec![], now),
             // CR 301.5, 303.4: what the source is attached to, if anything.
             Ref::AttachedTo => {
                 let host = match self.holder {
                     Some(holder) => holder
-                        .attached_to
+                        .object()
+                        .and_then(|holder| holder.attached_to)
                         .and_then(crate::engine::AttachmentHost::object),
                     None => self.host(txn)?,
                 };

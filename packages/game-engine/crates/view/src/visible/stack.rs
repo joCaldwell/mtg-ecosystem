@@ -93,31 +93,15 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
 impl<O, E> VisibleTriggerAbility<O, E> {
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnMut(O) -> T,
+        mut convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {
             Self::Gained { ability } => VisibleTriggerAbility::Gained { ability },
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
-            Self::Granted {
-                grant:
-                    GrantedAbilityId::Effect {
-                        effect: id,
-                        step,
-                        change,
-                    },
-                installer,
-            } => VisibleTriggerAbility::Granted {
-                grant: GrantedAbilityId::Effect {
-                    effect: effect(id),
-                    step,
-                    change,
-                },
-                installer: installer.map(convert),
-            },
-            Self::Granted { grant, .. } => VisibleTriggerAbility::Granted {
+            Self::Granted { grant, installer } => VisibleTriggerAbility::Granted {
+                installer: installer.map(&mut convert),
                 grant: grant.map_handles(convert, effect),
-                installer: None,
             },
             Self::Followup { about } => VisibleTriggerAbility::Followup {
                 about: about.into_iter().map(convert).collect(),

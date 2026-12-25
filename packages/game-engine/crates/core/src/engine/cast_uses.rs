@@ -6,17 +6,15 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use casting::PlayPermissionId;
-use copiable_identity::ValuesKey;
 use mtg_contracts::kir::{SpellRuleGift, StaticEffect, StaticRule, Uses};
 
-/// A static ability, named as the face `key` lists it (CR 113.7a), so a count
+/// A static ability, named by the face that says it (CR 113.7a), so a count
 /// of its uses outlives its permanent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaticPlace {
-    pub(super) source: ObjectId,
-    pub(super) key: ValuesKey,
-    pub(super) ability: u32,
+    pub(super) source: StaticSource,
+    pub(super) of: StaticOrigin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,23 +53,13 @@ fn stated_limit(effect: &StaticEffect) -> Option<TurnLimit> {
 
 impl StaticPlace {
     pub(super) fn limit(&self, txn: &RulesTxn) -> Option<TurnLimit> {
-        let face = txn.face_definition(self.key).ok()?;
-        stated_limit(&(face.static_abilities.get(self.ability as usize)?).effect)
+        stated_limit(&txn.static_text(&self.of).ok()?.effect)
     }
 
     /// The ability behind a play permission.
     pub(super) fn of_permission(id: &PlayPermissionId) -> Option<Self> {
         match id {
-            PlayPermissionId::Static {
-                source,
-                key,
-                ability,
-                ..
-            } => Some(Self {
-                source: *source,
-                key: *key,
-                ability: *ability,
-            }),
+            &PlayPermissionId::Static { source, of, .. } => Some(Self { source, of }),
             _ => None,
         }
     }
@@ -167,7 +155,7 @@ fn uses(txn: &RulesTxn, player: PlayerId, ability: &StaticPlace) -> u32 {
 /// Whether `permanent`'s controller has used up a limited ability of it.
 pub(super) fn used_up(txn: &RulesTxn, permanent: &Object) -> bool {
     (txn.state.rules.cast_uses[permanent.controller.0 as usize].iter()).any(|used| {
-        used.limited.source == permanent.id
+        used.limited.source == StaticSource::Object(permanent.id)
             && (used.limited.limit(txn)).is_some_and(|limit| used.count >= limit.maximum)
     })
 }

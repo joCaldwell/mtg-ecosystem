@@ -16,7 +16,7 @@ pub struct MoveOffer {
     pub proposed: Zone,
     pub applied: Vec<ReplacementKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    printed: Option<PrintedStatic>,
+    printed: Option<StaticOrigin>,
     pub commander_declined: bool,
     pub commander_consent: bool,
     /// CR 903.9c: the merged permanent's component the consent is about.
@@ -38,7 +38,7 @@ pub struct MoveCandidate {
     pub key: ReplacementKey,
     pub destination: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    printed: Option<PrintedStatic>,
+    printed: Option<StaticOrigin>,
     #[serde(default, skip_serializing_if = "MoveExtra::is_none")]
     extra: MoveExtra,
 }
@@ -148,11 +148,11 @@ impl MoveCandidate {
     ) -> (
         bool,
         u8,
-        Option<ObjectId>,
-        Option<PrintedStatic>,
+        Option<StaticSource>,
+        Option<StaticOrigin>,
         ReplacementKey,
     ) {
-        let source = self.key.as_static().map(|(source, _)| source);
+        let source = self.key.as_static().map(|key| key.source);
         let group = match self.key {
             ReplacementKey::Effect { .. } => u8::from(source.is_none()),
             ReplacementKey::Rule { .. } => 2,
@@ -282,16 +282,27 @@ pub(in crate::engine) fn entry_rules(
     // CR 614.12: the entrant's own rule must affect only itself.
     // Other rules must already function in the common prior, even
     // when this event brings several permanents in simultaneously.
-    let external = txn
-        .battlefield_static_sources(None)
-        .filter(|source| source.id.card != draft.id.card)
-        .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
-    let sources = std::iter::once(Ok((draft, own))).chain(external);
+    let own = (0..)
+        .zip(&own.static_abilities)
+        .map(|(index, ability)| HeldStatic {
+            key: StaticKey::printed(draft.id, index),
+            maker: draft.into(),
+            time: 0,
+            ability,
+        });
+    let external = txn.statics_where(None, |held| {
+        matches!(
+            held.effect(),
+            StaticEffect::EntersTapped { .. }
+                | StaticEffect::EntersWithCounters { .. }
+                | StaticEffect::EntersMarked { .. }
+        ) && held.maker.id().is_none_or(|id| id.card != draft.id.card)
+    })?;
     let mut lookahead = None;
-    for source in sources {
-        let (source, definition) = source?;
-        let self_entry = source.id == draft.id;
-        for (index, ability) in definition.static_abilities.iter().enumerate() {
+    {
+        for held in own.chain(external) {
+            let (source, ability) = (held.maker, held.ability);
+            let self_entry = source.is(draft.id);
             let affects = match &ability.effect {
                 StaticEffect::EntersTapped { affects, .. } if !draft.tapped && !rules.tapped => {
                     affects
@@ -321,7 +332,10 @@ pub(in crate::engine) fn entry_rules(
                 effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Color)
                     .under(*controller);
             if !preview.static_matches(affects, source, &entering)?
-                || preview.printed_abilities_lost(source.id)?
+                || match (held.key.at, source.id()) {
+                    (StaticAt::Printed { .. }, Some(id)) => preview.printed_abilities_lost(id)?,
+                    _ => false,
+                }
             {
                 continue;
             }
@@ -371,7 +385,7 @@ pub(in crate::engine) fn entry_rules(
                             continue;
                         }
                         rules.givers.push(EntryGiver {
-                            key: ReplacementKey::static_ability(source.id, index as u32),
+                            key: ReplacementKey::static_ability(held.key),
                             kind: kind.clone(),
                             amount: count,
                         });
@@ -617,12 +631,11 @@ fn printed_moves(
         return Ok(());
     }
     let txn = mover.txn;
-    let mut add = |source: ObjectId, index: u32, replacement: &Replacement, extra: MoveExtra| {
-        let (key, ability) = txn.static_origin(source, index)?;
+    let mut add = |key: StaticKey, replacement: &Replacement, extra: MoveExtra| {
         rules.push(MoveCandidate {
-            key: ReplacementKey::static_ability(source, index),
+            key: ReplacementKey::static_ability(key),
             destination: instead(replacement, mover.owner)?,
-            printed: Some(PrintedStatic { key, ability }),
+            printed: Some(txn.static_origin(key)?),
             extra,
         });
         Ok::<_, String>(())
@@ -660,14 +673,14 @@ fn printed_moves(
             } else {
                 MoveExtra::of(replacement)
             };
-            add(subject.id, index, replacement, extra)?;
+            add(StaticKey::printed(subject.id, index), replacement, extra)?;
         }
     }
     for live in live_replacements(txn, &[ReplacedKind::Move])? {
         let own = matches!(&live.replacement.event, ReplacedEvent::Move { object, .. } if *object == Scope::Source);
-        if !own && mover.meets_static(live.replacement, Some(live.holder), destination)? {
+        if !own && mover.meets_static(live.replacement, Some(live.maker), destination)? {
             let extra = MoveExtra::of(live.replacement);
-            add(live.source, live.ability, live.replacement, extra)?;
+            add(live.ability, live.replacement, extra)?;
         }
     }
     Ok(())
@@ -828,10 +841,10 @@ impl<'a> Mover<'a> {
     fn meets_static(
         &self,
         replacement: &Replacement,
-        holder: Option<&Object>,
+        holder: Option<Maker<'_>>,
         to: Zone,
     ) -> Result<bool, String> {
-        let you = holder.map(|holder| holder.controller);
+        let you = holder.map(Maker::you);
         let Some((
             Scope::Matching {
                 filter,
@@ -957,19 +970,17 @@ fn paid_step(
                 _ => return Ok(None),
             },
             ReplacementKey::Effect {
-                effect: EffectKey::StaticAbility { source, .. },
+                effect: EffectKey::StaticAbility { ability },
             } => {
                 // CR 113.7a, 707.2: the static ability of the values the source
                 // had as it applied, a copied one's included.
-                let Some(PrintedStatic { key, ability }) = redirect.printed else {
+                let Some(origin) = &redirect.printed else {
                     return Ok(None);
                 };
-                let Some(StaticEffect::Rule {
+                let StaticEffect::Rule {
                     rule: StaticRule::Replacement { replacement },
                     ..
-                }) = (txn.face_definition(key)?.static_abilities)
-                    .get(ability as usize)
-                    .map(|ability| &ability.effect)
+                } = &txn.static_text(origin)?.effect
                 else {
                     return Ok(None);
                 };
@@ -978,7 +989,7 @@ fn paid_step(
                     Some((Scope::Source, _))
                 );
                 let met = if own {
-                    *source == before.object
+                    ability.source.object() == Some(before.object)
                 } else {
                     mover.meets_static(replacement, None, at)?
                 };

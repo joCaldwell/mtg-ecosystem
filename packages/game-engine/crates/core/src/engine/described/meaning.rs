@@ -689,9 +689,11 @@ impl<'a> Binder<'a> {
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
             // CR 614.12: what is there before it enters.
             let members = match self.entering && *zone == ZoneExpr::Battlefield {
-                true => (txn.entry_candidates(holder, filter)?.into_iter())
-                    .map(|id| txn.current(id))
-                    .collect::<Result<Vec<_>, _>>()?,
+                true => (txn
+                    .entry_candidates(holder.object().ok_or("no emblem enters")?, filter)?)
+                .into_iter()
+                .map(|id| txn.current(id))
+                .collect::<Result<Vec<_>, _>>()?,
                 false => txn.static_members(holder, set, self.at, self.vars)?,
             };
             let mut found: Vec<_> = members.into_iter().map(Found::Now).collect();

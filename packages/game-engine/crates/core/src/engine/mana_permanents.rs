@@ -206,7 +206,7 @@ impl Default for ManaSlot {
     }
 }
 impl ManaSlot {
-    pub(crate) fn identity(self) -> ManaAbilityIdentity<ObjectId, crate::EffectKey> {
+    pub(crate) fn identity(self) -> ManaAbilityIdentity<ObjectId, crate::GrantEffect> {
         match self {
             Self::Printed(index) => ManaAbilityIdentity::Printed { index },
             Self::Granted(grant) => ManaAbilityIdentity::Granted { grant },
@@ -228,7 +228,7 @@ impl ManaSlot {
 }
 /// CR 113.7a, 607.2a: the index of a printed mana ability on its own face:
 /// the source's, or that of the exiled card it is borrowed from.
-fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::EffectKey>) -> Option<u32> {
+fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::GrantEffect>) -> Option<u32> {
     match *ability {
         ManaAbilityIdentity::Printed { index }
         | ManaAbilityIdentity::Granted {
@@ -319,7 +319,7 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub energy_payment: Option<PaidEnergy>,
         /// CR 605.3a: the ability this receipt's activation used.
-        pub ability: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        pub ability: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
         /// CR 734.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,

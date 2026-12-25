@@ -111,12 +111,10 @@ pub(super) fn held_by_rule(txn: &RulesTxn, object: ObjectId) -> Result<bool, Str
     if !summary.unresolved && !summary.holds_faces {
         return Ok(false);
     }
-    let rules = txn.static_declaration_rules_with_sources(None, |rule| {
-        matches!(rule, StaticRule::CantTurnOver { .. })
-    })?;
-    for (source, rule) in rules {
-        if let StaticRule::CantTurnOver { affects } = rule
-            && txn.declaration_scope(affects, source, object)?
+    let rules = txn.static_rules(None, |rule| matches!(rule, StaticRule::CantTurnOver { .. }))?;
+    for held in rules {
+        if let StaticRule::CantTurnOver { affects } = held.rule
+            && txn.declaration_scope(affects, held.maker, object)?
         {
             return Ok(true);
         }

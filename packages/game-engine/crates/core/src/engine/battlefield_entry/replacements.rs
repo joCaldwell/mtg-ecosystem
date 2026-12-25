@@ -439,7 +439,7 @@ fn given_entry_statics(
                     && changes.iter().any(|c| matches!(c, ResolvedChange::GrantAbility { .. })))
         })
     };
-    if !summary.unresolved && !summary.grants_entry && !of_spell() {
+    if !summary.unresolved && !summary.gives_statics && !of_spell() {
         return Ok(vec![]);
     }
     let preview = entry_preview(txn, entrant, token)?;
@@ -544,7 +544,7 @@ fn own_entry_statics(
             // CR 702.104a: or the player just chosen.
             let chooser = match &choice.chooser {
                 ChoiceBy::Decision { player, .. } if let Some(link) = player.answer_link() => {
-                    (txn.kept(entrant).player(link)).ok_or("no player was chosen on entry")?
+                    (txn.kept(&*entrant).player(link)).ok_or("no player was chosen on entry")?
                 }
                 _ => entrant.controller,
             };
@@ -584,7 +584,7 @@ fn own_entry_statics(
                     )
                 };
                 if let Some(Cond::ChoseWord { of, word }) = condition {
-                    if !txn.kept(entrant).has_word(of, word) {
+                    if !txn.kept(&*entrant).has_word(of, word) {
                         continue;
                     }
                 } else if let Some(condition) = condition {
@@ -617,7 +617,7 @@ fn own_entry_statics(
                         count.multiply(factor);
                         count
                     }
-                    _ => Binder::holding(entrant, effects::ReadAt::Now).amount(txn, amount)?,
+                    _ => Binder::holding(&*entrant, effects::ReadAt::Now).amount(txn, amount)?,
                 };
                 (kind, count)
             }

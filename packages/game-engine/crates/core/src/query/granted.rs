@@ -63,32 +63,53 @@ pub fn granted_ability<'a, O, E>(
     definition: &'a Definition,
     grant: &GrantedAbilityId<O, E>,
 ) -> Result<GrantedRef<'a>, String> {
-    let change = match *grant {
-        GrantedAbilityId::Borrowed { position, .. } => return ability_at(definition, position),
+    let (change, inner) = match grant {
+        GrantedAbilityId::Borrowed { position, .. } => return ability_at(definition, *position),
         GrantedAbilityId::Static {
             static_ability,
             change,
+            inner,
             ..
-        } => match &definition
-            .static_abilities
-            .get(static_ability as usize)
-            .ok_or("missing granting static")?
-            .effect
-        {
-            StaticEffect::Continuous(Lasting { changes, .. }) => changes.get(change as usize),
-            _ => None,
-        },
-        GrantedAbilityId::Effect { step, change, .. } => {
-            match definition.grant_steps().get(step as usize) {
-                Some((_, Verb::Continuous(Lasting { changes, .. }))) => {
-                    changes.get(change as usize)
+        } => {
+            let gives = (definition.static_abilities.get(*static_ability as usize))
+                .ok_or("missing granting static")?;
+            (changes_of(gives).nth(*change as usize), inner)
+        }
+        GrantedAbilityId::Effect {
+            step,
+            change,
+            inner,
+            ..
+        } => {
+            let at = *change as usize;
+            let change = match definition.grant_steps().get(*step as usize) {
+                Some((_, Verb::Continuous(Lasting { changes, .. }))) => changes.get(at),
+                // CR 114.4: through all the static abilities it has.
+                Some((_, Verb::CreateEmblem { statics, .. })) => {
+                    statics.iter().flat_map(changes_of).nth(at)
                 }
                 _ => return Err("missing resolving grant step".into()),
-            }
+            };
+            (change, inner)
         }
     };
-    match change {
-        Some(Change::GrantAbility { ability }) => Ok(ability.into()),
-        _ => Err("grant names no granted ability".into()),
+    let quoted = |change: Option<&'a Change>| match change {
+        Some(Change::GrantAbility { ability }) => Ok(GrantedRef::from(ability)),
+        _ => Err("grant names no granted ability".to_owned()),
+    };
+    match (quoted(change)?, inner) {
+        (given, None) => Ok(given),
+        (GrantedRef::Static(given), Some(inner)) => {
+            quoted(changes_of(given).nth(inner.change as usize))
+        }
+        _ => Err("a quote inside what is no static ability".into()),
     }
+}
+
+fn changes_of(ability: &StaticAbility) -> impl Iterator<Item = &Change> {
+    match &ability.effect {
+        StaticEffect::Continuous(Lasting { changes, .. }) => changes.as_slice(),
+        _ => &[],
+    }
+    .iter()
 }

@@ -616,7 +616,7 @@ fn project_stack_entry<
                 .iter()
                 .map(|row| VisibleCostChange {
                     source: row.handles[viewer.0 as usize].as_ref().map(O::from),
-                    gone: txn.current(row.source).is_err(),
+                    gone: (row.source).is_some_and(|source| txn.current(source).is_err()),
                     label: mtg_view::spell_cost_change_label(&row.change),
                 })
                 .collect();

@@ -289,13 +289,9 @@ fn origin_programs<'a>(
         let d = txn.face_definition(granted.key)?;
         return ability_layers::granted_programs(d, granted.grant);
     }
-    if let Some(ability) = origin.permission {
-        let place = cast_uses::StaticPlace {
-            source: origin.source,
-            key: origin.source_key,
-            ability,
-        };
-        let program = permission_riders::gains(txn, &place);
+    if let Some(at) = origin.permission {
+        let key = origin.source_key;
+        let program = permission_riders::gains(txn, &ability_layers::StaticOrigin { key, at });
         return Ok(vec![program.ok_or("missing permission effect origin")?]);
     }
     let d = txn.face_definition(origin.source_key)?;

@@ -612,18 +612,19 @@ pub(in crate::engine) fn life_ceiling(
     txn: &RulesTxn,
     player: PlayerId,
 ) -> Result<Option<Quantity>, String> {
-    let bans = effects::live_battlefield_rules(txn, None, |rule| {
+    let bans = txn.static_rules(None, |rule| {
         matches!(rule, StaticRule::PlayerRestriction(_))
     })?;
+    // An emblem never leaves to pay a cost.
     let holders: Vec<&Object> = (bans.into_iter())
-        .filter(|(source, rule)| {
-            source.controller == player
-                && matches!(rule, StaticRule::PlayerRestriction(PlayerRestriction {
+        .filter(|held| {
+            held.maker.you() == player
+                && matches!(held.rule, StaticRule::PlayerRestriction(PlayerRestriction {
                     player: who,
                     action: PlayerAction::LoseLife,
-                }) if txn.static_player(who, txn.seats(source), player))
+                }) if txn.static_player(who, txn.seats(held.maker), player))
         })
-        .map(|(source, _)| source)
+        .filter_map(|held| held.maker.object())
         .collect();
     let mut banned = txn.player_restricted(player, PlayerAction::LoseLife)?;
     let gains = !txn.player_restricted(player, PlayerAction::GainLife)?;
@@ -710,8 +711,8 @@ pub(in crate::engine) fn power_may_rise(
             return Ok(true);
         }
         // CR 604.3a: what defines its own size functions in every zone.
-        let statics = txn.static_abilities_in(object, FunctioningZone::Battlefield)?;
-        for effect in statics.chain(txn.static_abilities_in(object, FunctioningZone::Any)?) {
+        let statics = txn.statics_in(object, FunctioningZone::Battlefield)?;
+        for effect in statics.chain(txn.statics_in(object, FunctioningZone::Any)?) {
             let apart = !creatures.contains(&object.id)
                 && (matches!(effect, StaticEffect::DefinePowerToughness { .. })
                     || own_change(effect, true).is_some());

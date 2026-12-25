@@ -1,10 +1,10 @@
 //! Cached static-ability summary, predicate-read classifiers, static source indexing, and fast-path checks.
 
-use super::{StaticKey, StaticSource};
 use crate::engine::{
-    CardId, Definition, FunctioningZone, Object, ResolvedChange, ResolvedEffect,
-    ResolvedEffectKind, RulesTxn, StaticEffect, Zone, state,
+    CardId, Definition, FunctioningZone, ResolvedChange, ResolvedEffect, ResolvedEffectKind,
+    RulesTxn, StaticEffect, Zone, state,
 };
+use mtg_contracts::StaticAbility;
 use mtg_contracts::kir::{
     Change, ChangeOp, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Scope, StaticRule,
     SubtypeFamily, ZoneExpr,
@@ -19,61 +19,14 @@ pub(in crate::engine) fn graveyard_grantor(definition: &Definition) -> bool {
     })
 }
 
-pub(super) fn indexed_statics<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-    include_graveyard: bool,
-) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-    let sources = sources.unwrap_or_else(|| txn.static_source_index());
-    sources
-        .iter()
-        .filter_map(move |id| {
-            let source = txn.state.rules.objects.get(id)?;
-            let (zone, definition) = if source.present_on_battlefield() {
-                (
-                    FunctioningZone::Battlefield,
-                    txn.copiable_definition(source.id).ok()?,
-                )
-            } else if include_graveyard && matches!(source.zone, Zone::Graveyard { .. }) {
-                (
-                    FunctioningZone::Graveyard,
-                    txn.physical_definition(*id).ok()?,
-                )
-            } else {
-                return None;
-            };
-            Some((source, zone, definition))
-        })
-        .flat_map(move |(source, zone, definition)| {
-            definition
-                .static_abilities
-                .iter()
-                .enumerate()
-                .filter(move |(_, a)| a.functioning_zone == zone)
-                .map(move |(index, a)| {
-                    (
-                        source,
-                        StaticKey {
-                            source: StaticSource::Object(source.id),
-                            index: index as u32,
-                        },
-                        &a.effect,
-                    )
-                })
-        })
-}
 pub(super) fn any_static_change(
     txn: &RulesTxn,
     sources: Option<&[CardId]>,
     pred: impl Fn(&Change) -> bool,
 ) -> bool {
-    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous(Lasting { changes, .. }) if changes.iter().any(&pred));
-    // An unreadable emblem may change anything; its reader reports it.
-    txn.indexed_statics(sources, true)
-        .any(|(_, _, e)| changes(e))
-        || txn
-            .emblem_statics()
-            .map_or(true, |statics| statics.iter().any(|(_, _, e)| changes(e)))
+    txn.own_statics(sources, true)
+        .filter_map(|held| held.lasting())
+        .any(|lasting| lasting.changes.iter().any(&pred))
 }
 pub(super) fn static_summary(txn: &RulesTxn) -> state::StaticSummary {
     *txn.state
@@ -112,13 +65,17 @@ fn mark_reads(s: &mut state::StaticSummary, needs: Needs) {
 
 fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
     match effect {
-        StaticEffect::Continuous(Lasting {
-            hold: Open {
-                scope: affects,
-                condition,
+        StaticEffect::Continuous(
+            lasting @ Lasting {
+                hold:
+                    Open {
+                        scope: affects,
+                        condition,
+                    },
+                changes,
             },
-            changes,
-        }) => {
+        ) => {
+            s.waiting |= super::held::waits(lasting);
             if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
                 s.zoned_continuous = true;
             }
@@ -152,9 +109,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                     Change::GrantAbility { ability } => {
                         s.grant_ability = true;
                         if let GrantedAbility::Static(given) = ability {
-                            let held = given.held_keywords().is_some();
-                            s.board_dependent_core_statics |= held;
-                            s.grants_entry |= !held;
+                            record_given(s, given);
                         }
                     }
                     // CR 607.2a: read from the cards linked to the source.
@@ -236,6 +191,13 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
     }
 }
 
+/// CR 113.10a: what a static ability says, whoever is given it.
+fn record_given(s: &mut state::StaticSummary, given: &StaticAbility) {
+    s.gives_statics = true;
+    s.board_dependent_core_statics = true;
+    record_static_effect(s, &given.effect);
+}
+
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
     let (mut unresolved, mut bestowed, mut reconfigured) = (false, false, false);
@@ -273,31 +235,37 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             }
         }
     }
-    if !txn.state.rules.emblems.is_empty() {
-        match txn.emblem_statics() {
-            Ok(emblems) => {
-                for (_, _, effect) in emblems {
-                    if !matches!(
-                        effect,
-                        StaticEffect::Rule { .. }
-                            | StaticEffect::Continuous(Lasting {
-                                hold: Open {
-                                    scope: Scope::Matching {
-                                        zone: mtg_contracts::kir::ZoneExpr::Battlefield,
-                                        ..
-                                    },
-                                    condition: None
-                                },
-                                ..
-                            })
-                    ) {
-                        unresolved = true;
-                    }
-                    record_static_effect(&mut s, effect);
+    for emblem in &txn.state.rules.emblems {
+        match txn.emblem_abilities(emblem) {
+            Ok((_, statics)) => {
+                for ability in statics {
+                    record_static_effect(&mut s, &ability.effect);
                 }
             }
-            Err(_) => {
-                unresolved = true;
+            Err(_) => unresolved = true,
+        }
+    }
+    for effect in &txn.state.rules.effects {
+        let ResolvedEffectKind::Continuous { changes, .. } = &effect.kind else {
+            continue;
+        };
+        let steps = changes.iter().filter_map(|change| match change {
+            ResolvedChange::GrantAbility { step } => Some(*step as usize),
+            _ => None,
+        });
+        for step in steps {
+            match txn.face_definition(effect.origin.face_key()) {
+                Ok(face) => {
+                    let quotes = (face.grant_steps().get(step).copied())
+                        .into_iter()
+                        .flat_map(|(_, verb)| mtg_contracts::step_grants(verb));
+                    for quote in quotes {
+                        if let GrantedAbility::Static(given) = quote {
+                            record_given(&mut s, given);
+                        }
+                    }
+                }
+                Err(_) => unresolved = true,
             }
         }
     }

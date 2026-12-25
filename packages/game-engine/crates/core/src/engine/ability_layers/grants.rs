@@ -1,18 +1,78 @@
 //! Grant identity, grantor records and validation, offer ordering, and resolving granted ability definitions.
 
-use super::GrantKey;
+use super::{GrantEffect, GrantKey, StaticAt, StaticKey, StaticSource};
 use crate::engine::{
-    ActivatedAbility, Definition, EffectKey, GrantedAbilityId, ObjectBefore, ObjectId,
-    ResolvedChange, ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, Zone,
-    actions, copiable_identity, publish,
+    ActivatedAbility, Definition, GrantedAbilityId, ObjectBefore, ObjectId, ResolvedChange,
+    ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, Zone, actions,
+    copiable_identity, publish,
 };
 use crate::query::GrantedRef;
 use mtg_contracts::kir::{Change, GrantedAbility, StaticRule};
 use serde::Serialize;
 
-/// The live resolved effect an effect grant names.
-fn grant_effect(txn: &RulesTxn, effect: EffectKey) -> Result<&ResolvedEffect, String> {
-    let EffectKey::Resolved { id } = effect else {
+/// CR 113.10a: the grant the `change`th change of the static ability `key`
+/// makes. An emblem's changes count through all its static abilities; a
+/// given ability's grant is `inner` to the one that gave it.
+pub(super) fn grant_by(txn: &RulesTxn, key: StaticKey, change: u32) -> Result<GrantKey, String> {
+    let nested = |holder| Some(mtg_view::InnerGrant { holder, change });
+    match (key.source, key.at) {
+        (StaticSource::Object(grantor), StaticAt::Printed { index }) => Ok(GrantKey::Static {
+            grantor,
+            static_ability: index,
+            change,
+            inner: None,
+        }),
+        (StaticSource::Emblem(timestamp), StaticAt::Printed { index }) => {
+            let emblem = txn.emblem(timestamp)?;
+            let (_, step) = (emblem.source.granted()).ok_or("The Ring grants no ability")?;
+            let before = &txn.emblem_abilities(emblem)?.1[..index as usize];
+            let before = before.iter().map(|ability| changes_of(ability).len());
+            Ok(GrantKey::Effect {
+                effect: GrantEffect::Emblem { timestamp },
+                step,
+                change: before.sum::<usize>() as u32 + change,
+                inner: None,
+            })
+        }
+        (StaticSource::Object(holder), StaticAt::Given { grant }) => match grant {
+            GrantKey::Static {
+                grantor,
+                static_ability,
+                change,
+                inner: None,
+            } => Ok(GrantKey::Static {
+                grantor,
+                static_ability,
+                change,
+                inner: nested(holder),
+            }),
+            GrantKey::Effect {
+                effect,
+                step,
+                change,
+                inner: None,
+            } => Ok(GrantKey::Effect {
+                effect,
+                step,
+                change,
+                inner: nested(holder),
+            }),
+            _ => Err("a quote inside two others".into()),
+        },
+        _ => Err("this static ability grants nothing".into()),
+    }
+}
+
+fn changes_of(ability: &mtg_contracts::StaticAbility) -> &[Change] {
+    match &ability.effect {
+        mtg_contracts::kir::StaticEffect::Continuous(lasting) => &lasting.changes,
+        _ => &[],
+    }
+}
+
+/// The live resolved effect an effect grant names; none for an emblem.
+fn grant_effect(txn: &RulesTxn, effect: GrantEffect) -> Result<&ResolvedEffect, String> {
+    let GrantEffect::Resolved { id } = effect else {
         return Err("grant names no resolved effect".into());
     };
     txn.state
@@ -33,7 +93,7 @@ pub(in crate::engine) enum GrantedBy {
         facts: ObjectBefore,
     },
     Effect {
-        effect: EffectKey,
+        effect: GrantEffect,
         installers: Vec<publish::StoredObjectHandle>,
     },
 }
@@ -85,6 +145,7 @@ impl GrantedBy {
                         effect,
                         step,
                         change,
+                        inner: None,
                     },
                 ) => {
                     txn.handles_fit(installers, 1) && valid_effect_grant(txn, effect, step, change)
@@ -105,7 +166,7 @@ impl GrantedBy {
                 facts,
             },
             Self::Effect { effect, installers } => actions::GrantorFacts::Effect {
-                handles: txn.capture_effect_handles(effect)?,
+                handles: txn.capture_effect_handles(effect.into())?,
                 installers,
             },
         })
@@ -142,6 +203,7 @@ pub(in crate::engine) fn valid_grant_record(
                 effect,
                 step,
                 change,
+                inner: None,
             }),
             Some(actions::GrantorFacts::Effect {
                 handles,
@@ -158,8 +220,8 @@ pub(in crate::engine) fn valid_grant_record(
 
 /// CR 611.2c: whether a saved effect grant names a resolved effect that has
 /// ended, or one of a live effect's grant changes.
-fn valid_effect_grant(txn: &RulesTxn, effect: EffectKey, step: u32, change: u32) -> bool {
-    matches!(effect, EffectKey::Resolved { .. })
+fn valid_effect_grant(txn: &RulesTxn, effect: GrantEffect, step: u32, change: u32) -> bool {
+    matches!(effect, GrantEffect::Resolved { .. })
         && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
             ResolvedEffectKind::Continuous { changes, .. } => matches!(
                 changes.get(change as usize),
@@ -203,16 +265,26 @@ pub(in crate::engine) fn grant_origin(
             grantor,
             static_ability,
             change,
+            inner,
         } => {
-            let (key, static_ability) = txn.static_origin(grantor, static_ability)?;
+            let origin = txn.static_origin(StaticKey::printed(grantor, static_ability))?;
+            let static_ability = (origin.at.index()).ok_or("a printed static has an index")?;
             (
-                key,
+                origin.key,
                 GrantKey::Static {
                     grantor,
                     static_ability,
                     change,
+                    inner,
                 },
             )
+        }
+        GrantKey::Effect {
+            effect: GrantEffect::Emblem { timestamp },
+            ..
+        } => {
+            let from = txn.emblem(timestamp)?.source.granted();
+            (from.ok_or("The Ring grants no ability")?.0, grant)
         }
         GrantKey::Effect { effect, .. } => (grant_effect(txn, effect)?.origin.face_key(), grant),
         GrantKey::Borrowed { member, .. } => (copiable_identity::ValuesKey::of_card(member), grant),
@@ -222,9 +294,12 @@ pub(in crate::engine) fn grant_origin(
 /// CR 113.7: the object that granted the live grant `grant`: a static's
 /// grantor, or the source of the effect that grants it while it lasts.
 pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option<ObjectId> {
+    if let Some(grantor) = grant.grantor() {
+        return Some(*grantor);
+    }
     match grant {
-        GrantKey::Static { grantor, .. } | GrantKey::Borrowed { grantor, .. } => Some(grantor),
         GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
+        _ => None,
     }
 }
 
@@ -247,6 +322,7 @@ pub(in crate::engine) fn order_grant_offers<T, H: Ord>(
                 grantor,
                 static_ability,
                 change,
+                ..
             }
             | GrantKey::Borrowed {
                 grantor,
@@ -263,8 +339,12 @@ pub(in crate::engine) fn order_grant_offers<T, H: Ord>(
                 effect,
                 step,
                 change,
+                ..
             } => {
-                let time = grant_effect(txn, effect).map_or(0, |e| e.timestamp);
+                let time = match effect {
+                    GrantEffect::Emblem { timestamp } => timestamp,
+                    effect => grant_effect(txn, effect).map_or(0, |e| e.timestamp),
+                };
                 ((time, 0), handle, (1, step, change))
             }
         })

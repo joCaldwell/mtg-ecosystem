@@ -11,7 +11,7 @@ impl RulesTxn {
         cause: BatchCause,
         units: ManaUnits,
         activation: Option<(
-            ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+            ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
             Option<&ManaActivationReceipt>,
         )>,
     ) -> Result<Option<OccurrenceResult>, String> {
@@ -153,7 +153,7 @@ fn credit_mana_production(
     cause: BatchCause,
     units: ManaUnits,
     activation: Option<(
-        ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
         Option<&ManaActivationReceipt>,
     )>,
 ) -> Result<Option<OccurrenceResult>, String> {

@@ -533,7 +533,7 @@ impl<'a> Binder<'a> {
         object: &Ref,
     ) -> Result<Option<&'t Object>, String> {
         Ok(match object {
-            Ref::Source => self.holder,
+            Ref::Source => self.holder.and_then(Maker::object),
             Ref::BoundVar { id } => match self.var(*id) {
                 Some(Named::Object(id)) => Some(txn.current(id)?),
                 _ => None,
@@ -724,7 +724,7 @@ impl<'a> Binder<'a> {
     ) -> Result<Quantity, String> {
         use history_query::HistoryContext;
         if let Some(PaidOptions::Own(options)) = query.paid_options()
-            && let Some(holder) = self.holder
+            && let Some(holder) = self.holder.and_then(Maker::object)
         {
             // CR 607.2i: what the spell that became the source paid.
             return history_query::payments(txn, holder, options, None);
@@ -773,7 +773,7 @@ impl<'a> Binder<'a> {
 
     /// CR 400.7d, 601.2b, 607.2i: how often linked costs were paid.
     fn payments(&self, txn: &RulesTxn, options: &[CastOptionKey]) -> Result<Quantity, String> {
-        if let Some(holder) = self.holder {
+        if let Some(holder) = self.holder.and_then(Maker::object) {
             return history_query::payments(txn, holder, options, None);
         }
         let entry = self.entry.ok_or("payments outside a spell or its source")?;

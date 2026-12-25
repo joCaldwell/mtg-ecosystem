@@ -194,7 +194,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         mixed_mana_choices(self, player, source)
     }
 
@@ -732,7 +732,7 @@ fn mixed_mana_choices(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
     let mut choices: Vec<_> = txn
         .intrinsic_choice_colors(player, source)
         .unwrap_or_default()
@@ -896,7 +896,7 @@ fn begin_selected_mana(
     txn: &mut RulesTxn,
     input: &AcceptedInput,
     source: ObjectId,
-    identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    identity: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     named: Named,
     resume: Frame,
 ) -> Result<(), String> {

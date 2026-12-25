@@ -246,7 +246,9 @@ fn damage_application(
     let mut qualification = None;
     let mut recipient_after = None;
     let (after, prevented) = match &pair.effect {
-        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
+        EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
+            return Err("non-damage effect in choice".into());
+        }
         EffectKey::IntrinsicProtectionFromEverything { source } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
                 || !txn
@@ -262,6 +264,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source: txn.damage_source_appearance(d)?,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -289,6 +292,7 @@ fn damage_application(
                 quality: Some(quality),
                 effect_source: txn.object_before(*source)?,
                 damage_source,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -309,6 +313,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -331,6 +336,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*source)?,
                 damage_source,
+                given: None,
             }));
             (Quantity::zero(), d.amount.clone())
         }
@@ -370,6 +376,7 @@ fn damage_application(
                 quality: None,
                 effect_source: txn.object_before(*object)?,
                 damage_source: txn.damage_source_appearance(d)?,
+                given: None,
             }));
             // CR 615.12: unpreventable damage still applies the effect,
             // which prevents nothing but still removes its counter.
@@ -379,14 +386,19 @@ fn damage_application(
                 (Quantity::zero(), d.amount.clone())
             }
         }
-        EffectKey::StaticAbility { source, ability } => {
+        EffectKey::StaticAbility { ability } => {
+            let source = (ability.source.object()).ok_or("an emblem replaces no damage")?;
             qualification = Some(Box::new(DamageReplacementQualification {
                 quality: None,
-                effect_source: txn.object_before(*source)?,
+                effect_source: txn.object_before(source)?,
                 damage_source: txn.damage_source_appearance(d)?,
+                given: match ability.at {
+                    StaticAt::Given { .. } => Some(txn.static_origin(*ability)?),
+                    _ => None,
+                },
             }));
             let Some((after, prevented, recipient)) =
-                txn.static_damage_application(tx.kind, d, *source, *ability)?
+                txn.static_damage_application(tx.kind, d, *ability)?
             else {
                 return Ok(None);
             };

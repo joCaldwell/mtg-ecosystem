@@ -174,9 +174,9 @@ impl<'t> Reach<'t> {
                     || self.hurts && matches!(effect.kind, ResolvedEffectKind::Replacement { .. })
             });
         for object in board() {
-            let statics = txn.static_abilities_in(object, FunctioningZone::Battlefield)?;
+            let statics = txn.statics_in(object, FunctioningZone::Battlefield)?;
             // CR 604.3a: what defines its own size functions in every zone.
-            let sizes = txn.static_abilities_in(object, FunctioningZone::Any)?;
+            let sizes = txn.statics_in(object, FunctioningZone::Any)?;
             self.ripples |= (statics.chain(sizes)).any(|effect| self.ripple(object, effect));
         }
         Ok(())
@@ -409,7 +409,7 @@ impl<'t> Reach<'t> {
     /// could leave the cost.
     fn change(
         &self,
-        holder: &Object,
+        holder: Maker<'_>,
         change: &ManaChange,
         multiplier: Option<&Amount>,
         (condition, holds): (Option<&Cond>, bool),
@@ -432,7 +432,7 @@ impl<'t> Reach<'t> {
             ManaChange::Increase { .. }
                 if holds
                     && (self.ripples
-                        || self.leaving.contains(&holder.id)
+                        || self.leaves(holder)
                         || condition.is_some_and(|c| !self.settled(c))
                         || multiplier.is_some_and(|amount| !self.keeps(amount))) =>
             {
@@ -452,12 +452,18 @@ impl<'t> Reach<'t> {
         })
     }
 
-    /// Every static rule of a permanent, whether its condition holds now or
+    fn leaves(&self, holder: Maker<'_>) -> bool {
+        holder.id().is_some_and(|id| self.leaving.contains(&id))
+    }
+
+    /// Every static rule that works, whether its condition holds now or
     /// not; none when a rule lost to another permanent could come back.
-    fn statics(&self) -> Option<Vec<(&'t Object, &'t StaticEffect)>> {
-        let statics = self.txn.battlefield_statics(None).ok()?;
-        let hides = |(holder, effect): &(&Object, &StaticEffect)| {
-            (self.ripples || self.leaving.contains(&holder.id))
+    fn statics(&self) -> Option<Vec<(Maker<'t>, &'t StaticEffect)>> {
+        let statics: Vec<_> = (self.txn.held_statics(None).ok()?.iter())
+            .map(|held| (held.maker, held.effect()))
+            .collect();
+        let hides = |(holder, effect): &(Maker<'_>, &StaticEffect)| {
+            (self.ripples || self.leaves(*holder))
                 && matches!(effect, StaticEffect::Continuous(Lasting { changes, .. })
                     if changes.contains(&Change::RemoveAllAbilities))
         };
@@ -474,7 +480,7 @@ impl<'t> Reach<'t> {
     ) -> Option<OpenCut> {
         let own = (definition.static_abilities.iter())
             .filter(|ability| ability.functioning_zone == FunctioningZone::Stack)
-            .map(|ability| (spell, &ability.effect));
+            .map(|ability| (Maker::from(spell), &ability.effect));
         let sized = (definition.static_abilities.iter())
             .any(|ability| matches!(ability.effect, StaticEffect::DefinePowerToughness { .. }));
         let mut cut = OpenCut::None;
@@ -558,10 +564,10 @@ impl<'t> Reach<'t> {
             let when = (
                 condition,
                 self.txn
-                    .condition_holds(source, condition, ReadAt::Now)
+                    .condition_holds(source.into(), condition, ReadAt::Now)
                     .ok()?,
             );
-            let change = self.change(source, &own.by, own.for_each.as_ref(), when)?;
+            let change = self.change(source.into(), &own.by, own.for_each.as_ref(), when)?;
             cut = both(cut, change);
         }
         for (holder, effect) in self.statics()? {

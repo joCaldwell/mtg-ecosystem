@@ -299,7 +299,7 @@ pub(super) fn board_interference(
             }
         }
         board.reads_pt |= abilities.iter().any(|ability| mana_reads_pt(ability));
-        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+        for effect in txn.statics_in(object, FunctioningZone::Battlefield)? {
             static_reads(effect, &mut board);
         }
         battlefield.push((object, definition, abilities));
@@ -443,7 +443,7 @@ fn check_battlefield_interference<'a>(
         if proof && triggers.len() > held {
             return Ok(None);
         }
-        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+        for effect in txn.statics_in(object, FunctioningZone::Battlefield)? {
             follows |= follows_creatures(effect);
             // Every source may be a producer in the unbounded ceiling.
             if static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
@@ -502,7 +502,7 @@ pub(super) fn leaving_frees_mana(
     if keeping.iter().any(|kept| kept.id == object.id) {
         return Ok(true);
     }
-    if (txn.static_abilities_in(object, FunctioningZone::Battlefield)?).any(holds_mana_back) {
+    if (txn.statics_in(object, FunctioningZone::Battlefield)?).any(holds_mana_back) {
         return Ok(true);
     }
     for card in object.components() {

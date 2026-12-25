@@ -111,7 +111,10 @@ pub(super) fn compute_dirty_cards(
     }
     if rules.cast_uses != old.rules.cast_uses {
         let uses = [&rules.cast_uses, &old.rules.cast_uses];
-        dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));
+        dirty.extend(
+            (uses.into_iter().flatten().flatten())
+                .filter_map(|used| Some(used.limited.source.object()?.card)),
+        );
     }
     // CR 702.103b: the options chosen for a spell can make it another card type.
     if !Shared::same(&rules.stack, &old.rules.stack) {

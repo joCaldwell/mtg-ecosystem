@@ -1,6 +1,6 @@
 //! Per-kind formatting arms for resolved effects.
 use crate::engine::combat::{DamageRecipient, LiveRule};
-use crate::engine::effects::{EffectKey, ResolvedChange, ResolvedEffect, SpellGift};
+use crate::engine::effects::{ResolvedChange, ResolvedEffect, SpellGift};
 use crate::engine::{
     CopiedValues, ObjectId, PlayerId, RulesTxn, TargetEntity, ability_layers, damage_rules,
     decision_context, replacement,
@@ -585,9 +585,10 @@ pub(super) fn spell_rule_effect<O>(
     let line = match gives {
         &SpellGift::Trigger { step } => ctx.txn.granted_line(
             ability_layers::GrantKey::Effect {
-                effect: EffectKey::Resolved { id: ctx.effect.id },
+                effect: ability_layers::GrantEffect::Resolved { id: ctx.effect.id },
                 step,
                 change: 0,
+                inner: None,
             },
             Some(ctx.effect.origin.face_key()),
             true,

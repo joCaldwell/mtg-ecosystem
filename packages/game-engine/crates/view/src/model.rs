@@ -17,6 +17,8 @@ pub trait Space: Clone + Debug + Eq {
     type Trigger: Identity;
     type Damage: Identity;
     type Effect: Identity;
+    /// An effect that grants an ability, as the grant names it.
+    type Granting: Identity;
     type Entity: Identity;
     type Commander: Identity;
     type PreviousCommanderChoice: Identity;
@@ -36,6 +38,7 @@ impl Space for Viewer {
     type Trigger = TriggerHandle;
     type Damage = DamageHandle;
     type Effect = EffectHandle;
+    type Granting = EffectHandle;
     type Entity = PlayerTargetEntity;
     type Commander = String;
     type PreviousCommanderChoice = VisibleCommanderReturnChoice;
@@ -137,7 +140,7 @@ impl<S: Space> Decision<S> {
     bound = ""
 )]
 #[schemars(
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Granting: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
 )]
 pub enum Candidate<S: Space> {
     Object {
@@ -192,7 +195,7 @@ pub enum Candidate<S: Space> {
         symbols: Vec<Color>,
     },
     ManaAbility {
-        ability: ManaAbilityIdentity<S::Object, S::Effect>,
+        ability: ManaAbilityIdentity<S::Object, S::Granting>,
     },
     /// CR 601.2b, 601.2f: one way to change how a spell is cast.
     CastOption {
@@ -297,7 +300,7 @@ pub enum Flag {
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema")]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Granting: JsonSchema")]
 pub enum Action<S: Space> {
     Pass,
     PlayLand {
@@ -352,7 +355,7 @@ pub enum Action<S: Space> {
     },
     ActivateAbility {
         object: S::Object,
-        ability: ActivatedAbilityIdentity<S::Object, S::Effect>,
+        ability: ActivatedAbilityIdentity<S::Object, S::Granting>,
     },
 }
 

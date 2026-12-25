@@ -111,8 +111,8 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
                         txn.current(id)?,
                         Some(&index),
                         Some(&cores),
-                        (handle, |key: EffectKey| {
-                            txn.effect_handle_id(viewer, &key).cloned()
+                        (handle, |key: GrantEffect| {
+                            txn.effect_handle_id(viewer, &key.into()).cloned()
                         }),
                     )?;
                     let key = mtg_contracts::compact_json_vec(&row)?;
@@ -159,7 +159,7 @@ where
         cores,
         (
             |id| txn.object_handle_id(viewer, id).map(H::from),
-            |key: EffectKey| txn.effect_handle_id(viewer, &key).map(E::from),
+            |key: GrantEffect| txn.effect_handle_id(viewer, &key.into()).map(E::from),
         ),
     )
 }
@@ -336,7 +336,8 @@ pub(super) fn project_or_reuse_stored_object(
         } else {
             granted_abilities.len() == core.granted.len() && {
                 let handle = |id| txn.object_handle_id(viewer, id).cloned();
-                let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
+                let effect_handle =
+                    |key: GrantEffect| txn.effect_handle_id(viewer, &key.into()).cloned();
                 let mut offered = core
                     .granted
                     .iter()
@@ -460,7 +461,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     cores: Option<&ObjectCores>,
     (handle, effect_handle): (
         impl Fn(ObjectId) -> Result<H, String>,
-        impl Fn(EffectKey) -> Result<E, String>,
+        impl Fn(GrantEffect) -> Result<E, String>,
     ),
 ) -> Result<VisibleObject<H, E>, String> {
     let physical = txn

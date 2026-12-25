@@ -40,24 +40,19 @@ impl Unspent {
             return Ok(Self { ending, rules });
         }
         let mut rules: Vec<_> = txn
-            .live_static_rules(txn.battlefield_statics(None)?, |rule| {
-                matches!(rule, StaticRule::UnspentMana { .. })
-            })?
+            .static_rules(None, |rule| matches!(rule, StaticRule::UnspentMana { .. }))?
             .into_iter()
-            .filter_map(|(source, rule)| {
+            .filter_map(|held| {
                 let StaticRule::UnspentMana {
                     player: who,
                     mana,
                     becomes,
-                } = rule
+                } = held.rule
                 else {
                     return None;
                 };
-                txn.static_player(who, txn.seats(source), player)
-                    .then_some((
-                        (source.keyword_timestamp, source.keyword_rank),
-                        (*mana, *becomes),
-                    ))
+                txn.static_player(who, txn.seats(held.maker), player)
+                    .then_some(((held.time, held.maker.rank()), (*mana, *becomes)))
             })
             .collect();
         rules.sort_by_key(|(timestamp, _)| *timestamp);

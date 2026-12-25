@@ -19,7 +19,8 @@ mod steps;
 
 pub(crate) use declare::Ruled;
 pub use rules::BoundPlayer;
-pub(crate) use rules::{Asked, LiveRule, LiveRules, RuleSource, attacked};
+pub(in crate::engine) use rules::RuleSource;
+pub(crate) use rules::{Asked, LiveRule, LiveRules, attacked};
 pub(super) use sba::find_state_based_actions;
 use sba::{loss_reason, present_battlefield};
 

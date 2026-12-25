@@ -5,6 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::Tri;
+use ability_layers::Maker;
 use effects::ReadAt;
 use mtg_contracts::kir::{
     AbsentReason, Amount, Atom, EventObjectRole, PickedValue, Place, PlayerExpr, Pred, Ref,
@@ -49,7 +50,7 @@ pub(super) struct Binder<'a> {
     pub(super) at: ReadAt<'a>,
     /// The object that asks, where it is read as it is: a static ability's
     /// source, one with a price, or one about to enter.
-    pub(super) holder: Option<&'a Object>,
+    pub(super) holder: Option<Maker<'a>>,
     /// CR 614.12: only what is there before `holder` enters counts.
     pub(super) entering: bool,
     /// A triggered ability whose "if" is read.
@@ -135,11 +136,12 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 604.1, 611.3a, 613: a static ability of `source`, at a moment.
-    pub(super) fn holding(source: &'a Object, at: ReadAt<'a>) -> Self {
+    pub(super) fn holding(source: impl Into<Maker<'a>>, at: ReadAt<'a>) -> Self {
+        let source = source.into();
         Self {
             holder: Some(source),
             at,
-            ..Self::sourced(source.controller, Some(source.id))
+            ..Self::sourced(source.you(), source.id())
         }
     }
 

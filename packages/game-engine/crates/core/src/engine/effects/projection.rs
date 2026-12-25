@@ -312,7 +312,13 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         | EffectKey::IntrinsicProtectionFromQuality { source }
         | EffectKey::IntrinsicProtectionFromPlayer { source, .. }
         | EffectKey::ShieldCounter { object: source }
-        | EffectKey::StaticAbility { source, .. } => (
+        | EffectKey::StaticAbility {
+            ability:
+                StaticKey {
+                    source: StaticSource::Object(source),
+                    ..
+                },
+        } => (
             *source,
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
@@ -350,6 +356,25 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                     _ => Default::default(),
                 },
             )
+        }
+        // CR 114.5: an emblem is no card; the one that made it names it.
+        EffectKey::Emblem { timestamp }
+        | EffectKey::StaticAbility {
+            ability:
+                StaticKey {
+                    source: StaticSource::Emblem(timestamp),
+                    ..
+                },
+        } => {
+            let emblem = txn.emblem(*timestamp)?;
+            let (key, _) = (emblem.source.granted()).ok_or("a rules emblem has no effect")?;
+            return Ok(VisibleEffectSource {
+                source: None,
+                oracle_id: (txn.key_oracle_id(key)?).ok_or("an emblem without a card")?,
+                source_oracle_id: None,
+                source_name: None,
+                controller: emblem.owner,
+            });
         }
         EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
     };
@@ -583,9 +608,11 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromQuality
         }
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
-        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
-        EffectKey::StaticAbility { source, ability } => match txn
-            .live_damage_rule(source, ability)?
+        EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
+            return Err("non-damage effect in choice".into());
+        }
+        EffectKey::StaticAbility { ability } => match txn
+            .live_damage_rule(ability)?
             .ok_or("missing static damage rule")?
             .1
             .change

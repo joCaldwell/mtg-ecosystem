@@ -210,9 +210,10 @@ fn read_tapped<T>(
     let wanted = asked.wanted();
     let printed = || {
         (summary.unresolved || summary.combat_rules)
-            && txn.indexed_battlefield_statics(None).any(
-                |(_, _, effect)| matches!(effect, StaticEffect::Rule { rule, .. } if wanted(rule)),
-            )
+            && (txn
+                .own_statics(None, false)
+                .chain(txn.given_statics().into_iter().flatten()))
+            .any(|held| held.rule().is_some_and(|(rule, _)| wanted(rule)))
     };
     let set = |effect: &ResolvedEffect| {
         matches!(&effect.kind, ResolvedEffectKind::Combat { rules, .. }
@@ -304,11 +305,10 @@ fn creature_cost(
                 continue;
             }
             let each = if let Some(amount) = multiplier {
-                let RuleSource::Static(source) = live.source else {
+                let RuleSource::Static(maker) = live.source else {
                     return Err("declaration cost multiplier without a source".into());
                 };
-                let n = Binder::holding(state.current(source)?, effects::ReadAt::Now)
-                    .amount(state, amount)?;
+                let n = Binder::holding(maker, effects::ReadAt::Now).amount(state, amount)?;
                 mana.times(&n)?
             } else {
                 mana.clone()

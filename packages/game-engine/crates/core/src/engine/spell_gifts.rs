@@ -3,7 +3,7 @@
 //! and timing. The one place that decides which gifts reach a cast.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ability_layers::{GrantKey, StaticKey};
+use ability_layers::GrantKey;
 use cast::OptionRef;
 use copiable_identity::ValuesKey;
 use history_query::{HistoryContext, HistoryId};
@@ -62,19 +62,19 @@ impl<'a> SpellCast<'a> {
             && spells.matches_characteristics(&self.characteristics) == Some(true)
     }
 
-    /// CR 601.3e, 611.3a: whether the rule of `source` reaches it, by what the
+    /// CR 601.3e, 611.3a: whether the rule of `maker` reaches it, by what the
     /// spell would be on the stack and with every number read now.
     fn granted_by(
         &self,
         txn: &RulesTxn,
-        source: &Object,
+        maker: Maker<'_>,
         grant: &SpellAbilityGrant,
     ) -> Result<bool, String> {
         if (grant.spells.matches_characteristics(&self.characteristics)).is_some() {
             return Ok(self.reaches(grant.from, &grant.spells));
         }
         Ok(self.reaches(grant.from, &Pred::default())
-            && txn.spell_told(&grant.spells, source, self)?)
+            && txn.spell_told(&grant.spells, maker, self)?)
     }
 
     /// CR 611.2f: what resolved rules give it: each lasting rule that
@@ -105,7 +105,7 @@ impl<'a> SpellCast<'a> {
         })
     }
 
-    /// CR 611.3a: the `wanted` gifts battlefield statics give it now.
+    /// CR 611.3a: the `wanted` gifts static abilities give it now.
     pub(super) fn grants<'t>(
         &self,
         txn: &'t RulesTxn,
@@ -115,20 +115,14 @@ impl<'a> SpellCast<'a> {
         if !any_static(txn) {
             return Ok(grants);
         }
-        for (source, key, effect) in txn.battlefield_statics_keyed(None)? {
-            let Some(StaticRule::SpellAbility(grant)) =
-                txn.unpack_static_rule(source, effect, |r| {
-                    matches!(r, StaticRule::SpellAbility(_))
-                })?
-            else {
-                continue;
-            };
-            if wanted(&grant.gives)
-                && txn.static_player(&grant.caster, txn.seats(source), self.caster)
-                && self.granted_by(txn, source, grant)?
+        let gives = |rule: &StaticRule| matches!(rule, StaticRule::SpellAbility(grant) if wanted(&grant.gives));
+        for held in txn.static_rules(None, gives)? {
+            if let StaticRule::SpellAbility(grant) = held.rule
+                && txn.static_player(&grant.caster, txn.seats(held.maker), self.caster)
+                && self.granted_by(txn, held.maker, grant)?
                 && self.is_nth(txn, grant)?
             {
-                grants.push((key, grant));
+                grants.push((held.key, grant));
             }
         }
         Ok(grants)
@@ -300,9 +294,13 @@ impl GivenOption {
                 static_ability,
                 ..
             } => Some(cast_uses::StaticPlace {
-                source: grantor,
-                key: self.key,
-                ability: static_ability,
+                source: StaticSource::Object(grantor),
+                of: StaticOrigin {
+                    key: self.key,
+                    at: StaticAt::Printed {
+                        index: static_ability,
+                    },
+                },
             }),
             _ => None,
         }
@@ -353,8 +351,8 @@ fn installed_option(face: &Definition, step: u32) -> Option<&SpellOptionGift> {
 /// that carries its own timing.
 pub(super) fn any_timed(txn: &RulesTxn) -> Result<bool, String> {
     Ok(any_static(txn)
-        && (txn.battlefield_statics_keyed(None)?.iter()).any(|(_, _, effect)| {
-            matches!(effect, StaticEffect::Rule {
+        && (txn.held_statics(None)?.iter()).any(|held| {
+            matches!(held.effect(), StaticEffect::Rule {
                 rule: StaticRule::SpellAbility(SpellAbilityGrant {
                     gives: SpellRuleGift::Option(given),
                     ..
@@ -471,7 +469,7 @@ pub(super) fn given_options(
     let mut gifts = vec![];
     for (key, grant) in cast.grants(txn, wanted)? {
         if let SpellRuleGift::Option(gift) = &grant.gives {
-            gifts.push((ability_layers::grant_origin(txn, key.grant(0)?)?, gift));
+            gifts.push((ability_layers::grant_origin(txn, key.grant(txn, 0)?)?, gift));
         }
     }
     for (effect, gives) in cast.rules(txn) {
@@ -482,9 +480,10 @@ pub(super) fn given_options(
             let gift = installed_option(txn.face_definition(key)?, step)
                 .ok_or("missing installed cast option")?;
             let grant = GrantKey::Effect {
-                effect: EffectKey::Resolved { id: effect.id },
+                effect: GrantEffect::Resolved { id: effect.id },
                 step,
                 change: 0,
+                inner: None,
             };
             gifts.push(((key, grant), gift));
         }

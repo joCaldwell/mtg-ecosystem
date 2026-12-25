@@ -23,7 +23,10 @@ const TORCH_COURIER: &str = record!("34e2d6eb-aad4-4776-872e-cebab3938aa0");
 const VAMPIRE_HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 
 /// Identify the first quoted ability granted by a static on this card.
-pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
+pub(super) fn grant_of(
+    g: &Game,
+    grantor: u32,
+) -> GrantedAbilityId<ObjectId, mtg_core::GrantEffect> {
     let (s, c) = g
         .definition(CardId(grantor))
         .unwrap()
@@ -42,12 +45,13 @@ pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg
         grantor: g.obj(grantor),
         static_ability: s,
         change: c,
+        inner: None,
     }
 }
 
 pub(super) fn act_grant(
     object: ObjectId,
-    grant: GrantedAbilityId<ObjectId, mtg_core::EffectKey>,
+    grant: GrantedAbilityId<ObjectId, mtg_core::GrantEffect>,
 ) -> Action<Rules> {
     Action::ActivateAbility {
         object,

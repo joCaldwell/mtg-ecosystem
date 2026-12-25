@@ -47,7 +47,7 @@ fn rest_in_peace_exiles_replaces_departures_and_keeps_mill_private() {
     assert_eq!((mov.previous, mov.destination), (ring, Zone::Exile));
     assert!(matches!(
         mov.redirect.as_ref().unwrap().applied.as_slice(),
-        [key] if key.as_static() == Some((rip, 0))
+        [key] if key.as_static() == Some(mtg_core::StaticKey::printed(rip, 0))
     ));
     assert_eq!(
         dep.lineage.as_ref().unwrap().applied,

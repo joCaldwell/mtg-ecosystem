@@ -7,10 +7,9 @@ use super::*;
 use cast_uses::StaticPlace;
 use mtg_contracts::kir::{Change, Node, StaticRule, Verb};
 
-/// The program of what `ability`, a play permission, gives.
-pub(super) fn gains<'t>(txn: &'t RulesTxn, ability: &StaticPlace) -> Option<&'t SpellProgram> {
-    let face = txn.face_definition(ability.key).ok()?;
-    match &(face.static_abilities.get(ability.ability as usize)?).effect {
+/// The program of what the play permission `of` gives.
+pub(super) fn gains<'t>(txn: &'t RulesTxn, of: &StaticOrigin) -> Option<&'t SpellProgram> {
+    match &txn.static_text(of).ok()?.effect {
         StaticEffect::Rule {
             rule: StaticRule::Permit(permit),
             ..
@@ -28,18 +27,19 @@ pub(super) fn give(
     played: ObjectId,
     stack_id: StackId,
 ) -> Result<(), String> {
-    let Some((verb, block)) = gains(txn, &ability).and_then(granting_step) else {
+    let Some((verb, block)) = gains(txn, &ability.of).and_then(granting_step) else {
         return Ok(());
     };
     let Verb::Continuous(lasting) = verb else {
         return Err("a play permission gives a continuous change".into());
     };
+    let source = (ability.source.object()).ok_or("a permission that gives is a permanent's")?;
     let [change] = lasting.changes.as_slice() else {
         return Err("a play permission gives one change".into());
     };
     let change = match change {
         Change::GrantAbility { .. } => {
-            let steps = txn.face_definition(ability.key)?.grant_steps();
+            let steps = txn.face_definition(ability.of.key)?.grant_steps();
             let step = (steps.iter())
                 .position(|(_, step)| std::ptr::eq(*step, verb))
                 .ok_or("a play permission's grant is not on its face")?;
@@ -59,14 +59,14 @@ pub(super) fn give(
         origin: EffectOrigin {
             activated_ability: None,
             granted: None,
-            permission: Some(ability.ability),
-            source_key: ability.key,
+            permission: Some(ability.of.at),
+            source_key: ability.of.key,
             own_key: None,
             face: None,
             stack_id,
-            source: ability.source,
+            source,
             controller: player,
-            source_handles: txn.capture_trigger_source_handles(ability.source)?,
+            source_handles: txn.capture_trigger_source_handles(source)?,
             cursor: 0,
             path: vec![],
             source_block: block,
