@@ -1,6 +1,6 @@
 //! "You choose a [filter] card from it": a choice among the cards an
-//! earlier inspection of the block showed of a whole hand (CR 402.3,
-//! 608.2d, 701.20a, 701.20e). It lowers to a [`kir::Node::Choose`] over
+//! earlier inspection of the block showed (CR 402.3, 608.2d, 701.20a,
+//! 701.20e). It lowers to a [`kir::Node::Choose`] over
 //! those cards with an empty body; the block's inspection fold gives it the
 //! following instructions that read the chosen cards
 //! (`compose::inspection`). "Up to N" and "you may choose" lower to a
@@ -42,56 +42,17 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         }
         _ => return Err(reject("object")),
     };
-    let ast::ObjectRef::Filter(selection) = what.as_ref() else {
-        return Err(reject("object"));
+    let optional = choice.optional.is_some();
+    let Some(selected) = selection::selection(cx, what, optional)? else {
+        return Err(reject("pool"));
     };
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to,
-        group_constraints: None,
-        random: None,
-    } = selection.as_ref()
-    else {
-        return Err(reject("selection"));
-    };
-    // The account records "it" by its printed node, so the pool is read
-    // before the filter is copied without it.
-    let pool = filter.from_among.as_deref().ok_or_else(|| reject("pool"))?;
-    let pool =
-        (crate::references::shown(pool).filter(|pool| pool.hand)).ok_or_else(|| reject("pool"))?;
-    let mut filter = (**filter).clone();
-    filter.from_among = None;
-    let ast::Amount::Fixed(count) = count.as_ref() else {
-        return Err(reject("count"));
-    };
-    let maximum = count.value;
-    if maximum < 1 {
-        return Err(reject("count"));
+    // CR 608.2d: you choose among cards you see.
+    if (selected.pool.looker.as_ref()).is_some_and(|looker| !looker.is_you()) {
+        return Err(reject("chooser"));
     }
-    let minimum = if *up_to == Some(true) || choice.optional.is_some() {
-        0
-    } else {
-        maximum
-    };
-    let filter = crate::operands::lower_card_filter(&filter)?;
-    let var = cx.vars.bind().hold();
-    crate::references::shows(s, "", pool.pick(var));
-    Ok(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::shown(pool.var, filter),
-                minimum: kir::Amount::fixed(minimum),
-                maximum: kir::Amount::fixed(maximum),
-                together: None,
-            },
-            body: Box::new(kir::Node::Seq(vec![])),
-            keep: None,
-        },
-        source_block: cx.source_block,
-    })
+    let (node, pick) = selection::choose(cx, what, selected, None)?;
+    crate::references::shows(s, "", pick);
+    Ok(node)
 }
 
 /// A printed public choice of objects whose result later instructions read.
@@ -246,6 +207,12 @@ pub(super) fn keep(
     let Some((choice, printed)) = printed_choice(s) else {
         return Ok(None);
     };
+    // [`lower`] picks among cards the block showed.
+    if (printed.pool()).is_some_and(|pool| crate::references::shown(pool).is_some())
+        && matches!(choice.who.as_ref(), P::You(_))
+    {
+        return Ok(None);
+    }
     // CR 608.2d: "you may choose" takes none to decline.
     let may = printed.members.is_none() && choice.optional.is_some();
     if printed.at.is_empty() {

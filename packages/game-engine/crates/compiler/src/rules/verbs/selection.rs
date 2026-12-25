@@ -13,7 +13,7 @@
 //! Bounds (CR 608.2d): "N" is N..N, "up to N" 0..N, "any number" from none
 //! to every card of an inspection of a fixed size (CR 107.1c), and a printed
 //! "may", which the control peel leaves on the selecting step
-//! (`compose::inspection::prefix_choice`), lowers the minimum to 0. A
+//! (`compose::inspection`), lowers the minimum to 0. A
 //! revealed selection shows the chosen cards to every player while the
 //! steps that read them resolve (CR 701.20a).
 //!
@@ -44,8 +44,8 @@ fn reject(detail: &str) -> Failure {
 }
 
 /// A choice among shown cards, before its chooser is bound.
-struct Selection {
-    pool: Shown,
+pub(super) struct Selection {
+    pub(super) pool: Shown,
     filter: kir::Pred,
     minimum: u32,
     maximum: u32,
@@ -130,7 +130,7 @@ pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failu
 
 /// The selection `what` makes among shown cards, or `None` when it selects
 /// from none. `optional` is a printed "may" the control peel left on the step.
-fn selection(
+pub(super) fn selection(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     optional: bool,
@@ -257,7 +257,7 @@ fn slots(
 
 /// The choice of `selection`, printed at `what`, with an empty body, and the
 /// pick it binds, whose cards go `to` a destination or stay for a later step.
-fn choose(
+pub(super) fn choose(
     cx: &StepCx<'_>,
     what: &ast::ObjectRef,
     selection: Selection,
@@ -663,23 +663,17 @@ pub(super) fn earlier_cards(
     let minimum = if *up_to == Some(true) { 0 } else { maximum };
     let var = cx.vars.bind().hold();
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
+        node: moving::choice(
             var,
-            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Objects {
+            kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+            kir::ChoiceDomain::Objects {
                 set,
                 minimum: kir::Amount::fixed(i64::from(minimum)),
                 maximum: kir::Amount::fixed(i64::from(maximum)),
                 together: None,
             },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: Ref::BoundVar { id: var },
-                },
-                to,
-            })),
-            keep: None,
-        },
+            |what| kir::Node::Do(Verb::Move { what, to }),
+        ),
         source_block: cx.source_block,
     }))
 }
@@ -723,21 +717,12 @@ fn event_pick(
     let up_to = pick.up_to.is_some();
     let domain = super::choose_object::selected(set, Some((&pick.count, up_to)), None)?;
     let var = cx.vars.bind().hold();
-    let what = SetExpr::Pool {
-        pool: Ref::BoundVar { id: var },
-    };
-    let body = match owner {
-        Some(_) => super::move_zone::owner_return(cx, what, to),
-        None => kir::Node::Do(Verb::Move { what, to }),
-    };
+    let chooser = kir::ChoiceBy::decision(you);
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::decision(you),
-            domain,
-            body: Box::new(body),
-            keep: None,
-        },
+        node: moving::choice(var, chooser, domain, |what| match owner {
+            Some(_) => super::move_zone::owner_return(cx, what, to),
+            None => kir::Node::Do(Verb::Move { what, to }),
+        }),
         source_block: cx.source_block,
     }))
 }

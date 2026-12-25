@@ -274,6 +274,9 @@ impl crate::operands::Place for Asked<'_> {
         .player(who)
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
+        if let Some(revealed) = crate::rules::card_result::revealed_count(of)? {
+            return Ok(revealed);
+        }
         let mut plain = of.clone();
         let shared = crate::operands::shared_value(of, &mut plain, |with| {
             let object = self.object(crate::operands::compared_object(with)?)?;

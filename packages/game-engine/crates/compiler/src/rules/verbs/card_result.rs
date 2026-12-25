@@ -15,7 +15,7 @@ mod counts;
 mod players;
 mod zones;
 
-pub(crate) use counts::{acting, count_this_way, damage_role, dealt_to};
+pub(crate) use counts::{acting, count_this_way, damage_role, dealt_to, revealed_count};
 pub(super) use counts::{
     counted, counters_removed, damage, greatest_discarded, last_controlled_count, linked_count,
     measured, member_quantity_sequence, paid_group,

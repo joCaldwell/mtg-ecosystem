@@ -139,6 +139,13 @@ pub(crate) fn picked_from(pool: u32) -> Vec<Shown> {
     find(|shown| shown.from == Some(pool))
 }
 
+/// CR 701.20a: the cards of "revealed this way", those the block's one
+/// public reveal shows.
+pub(crate) fn revealed_this_way() -> Option<Shown> {
+    let mut revealed = find(|shown| shown.looker.is_none() && shown.from.is_none());
+    revealed.pop().filter(|_| revealed.is_empty())
+}
+
 /// The block's last inspection of `player`'s hand.
 pub(crate) fn shown_hand(player: &PlayerExpr) -> Option<u32> {
     let hand = find(|shown| shown.hand && shown.owner == *player).pop()?;

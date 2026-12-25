@@ -174,9 +174,9 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         let set = shown.set();
         (revealer, kir::InspectSource::Objects { set }, shown.owner)
     } else if let ast::ObjectRef::Filter(picked) = revealed.what.as_ref()
-        && picked.random.is_some()
+        && (picked.filter.zone.as_deref()).is_some_and(|zone| zone.zone == ast::Zone::Hand)
     {
-        return random_hand_cards(cx, step, revealed, picked);
+        return hand_cards(cx, step, revealed, picked);
     } else if revealers_hand(&revealed.what) {
         let player = pilot_player(cx, &revealed.who)?;
         let source = kir::InspectSource::Hand {
@@ -204,65 +204,32 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
     })
 }
 
-/// CR 701.9b, 701.20a: a player reveals cards at random from their hand:
-/// chance picks them, unseen by anyone, and then every player sees them.
-fn random_hand_cards(
+/// CR 402.3, 701.9b, 701.20a: a player reveals some cards of their hand: they
+/// or chance pick them, unseen by anyone else, and then every player sees them.
+fn hand_cards(
     cx: &mut StepCx<'_>,
     step: &ast::Effect,
     revealed: &ast::EffectReveal,
     picked: &ast::ObjectRefFilter,
 ) -> Result<Instruction, Failure> {
-    let ast::ObjectRefFilter {
-        filter,
-        count,
-        up_to: None,
-        group_constraints: None,
-        random: Some(_),
-    } = picked
-    else {
-        return Err(reject("random"));
-    };
     let player = pilot_player(cx, &revealed.who)?;
-    let whole = crate::operands::present_fields(filter) == ["cls", "zone"]
-        && filter.cls == Some(ast::ObjectFilterCls::Card)
-        && (filter.zone.as_deref()).is_some_and(|zone| zone.zone == ast::Zone::Hand);
-    if !whole
-        || player.is_group()
-        || !referent::mover_matches(cx, &revealed.who, &player, &revealed.what)?
-    {
+    if player.is_group() || !referent::mover_matches(cx, &revealed.who, &player, &revealed.what)? {
         return Err(reject("random"));
     }
-    let count = kir::Amount::fixed(i64::from(look::count(count)?));
-    let (pick, var) = (cx.vars.bind().hold(), cx.vars.bind().hold());
-    references::shows(step, "", Shown::new(var, player.clone()).hand(true));
+    let Some((chooser, domain)) = moving::from_hand(cx, player.clone(), picked, false)? else {
+        return Err(reject("unlowered"));
+    };
+    let [pick, var] = [(); 2].map(|()| cx.vars.bind().hold());
+    references::shows(step, "", Shown::new(var, player.clone()));
+    let node = moving::choice(pick, chooser, domain, |set| Node::Inspect {
+        var,
+        viewer: player,
+        source: kir::InspectSource::Objects { set },
+        visibility: kir::InspectVisibility::Public,
+        body: Box::new(Node::Seq(vec![])),
+    });
     Ok(Instruction::Kernel {
-        node: Node::Choose {
-            var: pick,
-            chooser: kir::ChoiceBy::Random {
-                player: PlayerExpr::you(cx.context),
-            },
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Matching {
-                    zone: kir::ZoneExpr::Hand { of: player.clone() },
-                    filter: kir::Pred::default(),
-                },
-                minimum: count.clone(),
-                maximum: count,
-                together: None,
-            },
-            body: Box::new(Node::Inspect {
-                var,
-                viewer: player,
-                source: kir::InspectSource::Objects {
-                    set: SetExpr::Pool {
-                        pool: Ref::BoundVar { id: pick },
-                    },
-                },
-                visibility: kir::InspectVisibility::Public,
-                body: Box::new(Node::Seq(vec![])),
-            }),
-            keep: None,
-        },
+        node,
         source_block: cx.source_block,
     })
 }

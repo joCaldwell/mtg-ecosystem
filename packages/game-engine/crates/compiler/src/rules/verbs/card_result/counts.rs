@@ -59,6 +59,31 @@ pub(crate) fn acting(filter: &ast::ObjectFilter) -> Option<&ast::PlayerRef> {
     }
 }
 
+/// CR 608.2h, 701.20a: "for each card revealed this way". `None` for a filter
+/// that names no such cards of this block.
+pub(crate) fn revealed_count(filter: &ast::ObjectFilter) -> Result<Option<Amount>, Failure> {
+    let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
+        return Ok(None);
+    };
+    let ast::ObjectRelationEventResult {
+        event: Event::Reveal,
+        scope: ast::ObjectRelationEventResultScope::ThisWay,
+        who: None,
+        period: None,
+    } = relation.as_ref()
+    else {
+        return Ok(None);
+    };
+    let Some(shown) = references::revealed_this_way() else {
+        return Ok(None);
+    };
+    let mut plain = filter.clone();
+    plain.relation = None;
+    let of = crate::operands::lower_card_filter(&references::copied(filter, plain))?;
+    let set = SetExpr::shown(shown.var, of);
+    Ok(Some(Amount::Count { set }))
+}
+
 /// CR 608.2c, 608.2h, 608.2i: how many objects of `filter` one of `steps`
 /// drew, tapped or moved "this way", with `who` the lowered [`acting`] player.
 /// `targeted` says whether a player is an announced target. `None` for a
@@ -72,6 +97,9 @@ pub(crate) fn count_this_way(
 ) -> Result<Option<Amount>, Failure> {
     use ast::ObjectRelationEventResultScope::ThisWay;
 
+    if let Some(revealed) = revealed_count(filter)? {
+        return Ok(Some(revealed));
+    }
     let number = |of| Amount::Var {
         of: Ref::Past {
             of,

@@ -85,7 +85,8 @@ fn shows(node: &Node) -> bool {
 }
 
 /// Whether the body of `node` is the binder its readers go into: a search is
-/// a look and a choice in one step, and a random reveal a pick and a look.
+/// a look and a choice in one step, and the reveal of some cards of a hand a
+/// pick and a look.
 fn opens(node: &Node) -> bool {
     match node.unnamed() {
         Node::Inspect {
@@ -93,11 +94,13 @@ fn opens(node: &Node) -> bool {
             body,
             ..
         } => matches!(&**body, Node::Choose { .. }),
-        Node::Choose {
-            chooser: kir::ChoiceBy::Random { .. },
-            body,
-            ..
-        } => matches!(&**body, Node::Inspect { .. }),
+        Node::Choose { body, .. } => matches!(
+            &**body,
+            Node::Inspect {
+                source: kir::InspectSource::Objects { .. },
+                ..
+            }
+        ),
         _ => false,
     }
 }

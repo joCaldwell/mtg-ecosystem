@@ -505,10 +505,10 @@ fn commander(
     let you = PlayerExpr::you(cx.context);
     let (var, one) = (cx.vars.bind(), kir::Amount::fixed(1));
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var: var.id(),
-            chooser: kir::ChoiceBy::decision(you.clone()),
-            domain: kir::ChoiceDomain::Objects {
+        node: moving::choice(
+            var.id(),
+            kir::ChoiceBy::decision(you.clone()),
+            kir::ChoiceDomain::Objects {
                 set: SetExpr::Matching {
                     zone: kir::ZoneExpr::Command { of: you.clone() },
                     filter: kir::Pred(vec![kir::Atom::CommanderOf { player: you }]),
@@ -517,14 +517,13 @@ fn commander(
                 maximum: one,
                 together: None,
             },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: Ref::BoundVar { id: var.id() },
-                },
-                to: Destination::OwnerHand,
-            })),
-            keep: None,
-        },
+            |what| {
+                kir::Node::Do(Verb::Move {
+                    what,
+                    to: Destination::OwnerHand,
+                })
+            },
+        ),
         source_block: cx.source_block,
     }))
 }

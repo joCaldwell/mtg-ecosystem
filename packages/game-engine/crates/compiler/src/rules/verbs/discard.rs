@@ -114,6 +114,43 @@ pub(super) fn lower(
                 }
                 None
             }
+            // CR 701.9a-b: "discard a land card": its player, or chance, picks
+            // it among those of their hand. CR 121.1, 608.2c-d: "discard one
+            // of them", among the cards an earlier step put there.
+            _ if for_each.is_none() && !player.is_group() => {
+                let refused = || step("discard", "card_selection");
+                let (chooser, domain) = match object.as_ref() {
+                    ast::ObjectRef::Filter(cards)
+                        if cards.filter.zone.is_none() && cards.filter.from_among.is_none() =>
+                    {
+                        moving::from_hand(cx, player.clone(), cards, random)?.ok_or_else(refused)?
+                    }
+                    ast::ObjectRef::FromPool(pick)
+                        if pick.group_constraints.is_none() && pick.random.is_none() && !random =>
+                    {
+                        let set = named::live(cx, &pick.pool)?.ok_or_else(refused)?;
+                        let count = (&*pick.count, pick.up_to.is_some());
+                        (
+                            kir::ChoiceBy::decision(player.clone()),
+                            choose_object::selected(set, Some(count), None)?,
+                        )
+                    }
+                    _ => return Err(refused()),
+                };
+                let var = cx.vars.bind().hold();
+                return Ok(Instruction::Kernel {
+                    node: moving::choice(var, chooser, domain, |what| {
+                        kir::Node::Do(Verb::Discard {
+                            player,
+                            amount: None,
+                            up_to: false,
+                            random: false,
+                            what: Some(what),
+                        })
+                    }),
+                    source_block: cx.source_block,
+                });
+            }
             _ => return Err(step("discard", "card_selection")),
         },
     };

@@ -38,6 +38,24 @@ pub(super) fn whole_graveyard(of: PlayerExpr) -> SetExpr {
     SetExpr::Matching { zone, filter }
 }
 
+/// CR 608.2d: `chooser` picks objects of `domain` as `var`, and what `then`
+/// says is done with them.
+pub(super) fn choice(
+    var: u32,
+    chooser: kir::ChoiceBy,
+    domain: kir::ChoiceDomain,
+    then: impl FnOnce(SetExpr) -> kir::Node,
+) -> kir::Node {
+    let pool = Ref::BoundVar { id: var };
+    kir::Node::Choose {
+        var,
+        chooser,
+        domain,
+        body: Box::new(then(SetExpr::Pool { pool })),
+        keep: None,
+    }
+}
+
 /// CR 608.2c-d: `player` picks these cards of their own hand or graveyard,
 /// or chance does, and they move together.
 pub(super) fn picked(
@@ -49,37 +67,97 @@ pub(super) fn picked(
     let of = player.clone();
     let count = |n| Amount::fixed(i64::from(n));
     let picked = cx.vars.bind();
-    let var = picked.id();
-    Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: if cards.random {
-                kir::ChoiceBy::Random { player }
-            } else {
-                kir::ChoiceBy::decision(player)
+    let chooser = if cards.random {
+        kir::ChoiceBy::Random { player }
+    } else {
+        kir::ChoiceBy::decision(player)
+    };
+    let domain = kir::ChoiceDomain::Objects {
+        set: SetExpr::Matching {
+            zone: match cards.from {
+                ast::Zone::Hand => kir::ZoneExpr::Hand { of },
+                _ => kir::ZoneExpr::Graveyard { of },
             },
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Matching {
-                    zone: match cards.from {
-                        ast::Zone::Hand => kir::ZoneExpr::Hand { of },
-                        _ => kir::ZoneExpr::Graveyard { of },
-                    },
-                    filter: cards.filter,
-                },
-                minimum: count(if cards.up_to { 0 } else { cards.count }),
-                maximum: count(cards.count),
-                together: None,
-            },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: kir::Ref::BoundVar { id: var },
-                },
-                to,
-            })),
-            keep: None,
+            filter: cards.filter,
         },
+        minimum: count(if cards.up_to { 0 } else { cards.count }),
+        maximum: count(cards.count),
+        together: None,
+    };
+    Instruction::Kernel {
+        node: choice(picked.id(), chooser, domain, |what| {
+            kir::Node::Do(Verb::Move { what, to })
+        }),
         source_block: cx.source_block,
     }
+}
+
+/// CR 402.3, 608.2d, 701.9b: `player`, or chance, picks the `printed` cards of
+/// that player's hand.
+/// `None` for a selection no player makes alone.
+pub(super) fn from_hand(
+    cx: &mut StepCx<'_>,
+    player: PlayerExpr,
+    printed: &ast::ObjectRefFilter,
+    random: bool,
+) -> Result<Option<(kir::ChoiceBy, kir::ChoiceDomain)>, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints: None,
+        random: by_chance,
+    } = printed
+    else {
+        return Ok(None);
+    };
+    if filter.cls != Some(ast::ObjectFilterCls::Card) || filter.other.is_some() {
+        return Ok(None);
+    }
+    let mut plain = (**filter).clone();
+    plain.zone = None;
+    let plain = crate::references::copied(&**filter, plain);
+    let random = random || by_chance.is_some();
+    let filter = selection::picked_filter(cx, &plain)?;
+    let hand = |filter| SetExpr::Matching {
+        zone: kir::ZoneExpr::Hand { of: player.clone() },
+        filter,
+    };
+    // CR 701.20a: chance picks cards of a description among revealed ones.
+    let revealed = crate::references::shown_hand(&player).filter(|_| random);
+    // CR 107.1c: "any number", or "one or more".
+    let (minimum, maximum) = match count.as_ref() {
+        ast::Amount::Chosen(n) if n.maximum.is_none() => (
+            Amount::fixed(n.minimum),
+            // CR 402.3: their number is public, which they are is not.
+            Amount::Count {
+                set: hand(Pred::default()),
+            },
+        ),
+        count => {
+            let count = cx.number(count)?;
+            let least = match up_to {
+                Some(_) => Amount::fixed(0),
+                None => count.clone(),
+            };
+            (least, count)
+        }
+    };
+    let you = PlayerExpr::you(cx.context);
+    let chooser = match random {
+        true => kir::ChoiceBy::Random { player: you },
+        false => kir::ChoiceBy::decision(player.clone()),
+    };
+    let domain = kir::ChoiceDomain::Objects {
+        set: match revealed {
+            Some(var) => SetExpr::shown(var, filter),
+            None => hand(filter),
+        },
+        minimum,
+        maximum,
+        together: None,
+    };
+    Ok(Some((chooser, domain)))
 }
 
 /// CR 101.4, 608.2c-d: the player or each of the players `who` names picks

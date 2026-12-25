@@ -343,6 +343,7 @@ impl Walk<'_, '_> {
         {
             return kind("reversed choice bounds");
         }
+        let one = Quantity::from(1);
         // CR 608.2h: how many to find is counted once, as they are picked.
         if (minimum == maximum || minimum.as_fixed() == Some(&Quantity::zero()))
             && (from.shown_cards())
@@ -352,7 +353,7 @@ impl Walk<'_, '_> {
             return Ok(());
         }
         // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
-        // Core caps both bounds at the available candidates.
+        // N is counted once, as the pick opens. Core caps both bounds at the available candidates.
         if matches!(
             from.whole(),
             SetExpr::Past {
@@ -368,8 +369,15 @@ impl Walk<'_, '_> {
                 of: Past::Step { .. } | Past::Linked { .. } | Past::Event { .. },
                 ..
             }
-        ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
-            && (*min == Quantity::zero() || minimum == maximum)
+        ) && (minimum == maximum || minimum.as_fixed().is_some_and(|least| *least <= one))
+            && (maximum.as_fixed().is_some()
+                || matches!(
+                    from,
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Hand { .. },
+                        ..
+                    }
+                ))
         {
             return Ok(());
         }
