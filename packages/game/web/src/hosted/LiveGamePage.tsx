@@ -153,7 +153,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         if (initialReplay !== undefined) again = 0;
         else if (game.state === "completed" || game.state === "interrupted") {
           const endAt = game.completed_at ?? game.updated_at;
-          again = game.shared && !game.left && endAt !== undefined && Date.now() - endAt < 2 * 60_000 ? 5_000 : 0;
+          again = bearer !== undefined && game.shared && !game.left && endAt !== undefined && Date.now() - endAt < 2 * 60_000 ? 5_000 : 0;
         }
       } catch (error) {
         if (!current) return;
@@ -239,7 +239,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const seated = game ? current : null;
   nameSeats(game ? seatNames(game) : []);
   const company = useMemo(() => {
-    if (initialReplay !== undefined || !game?.shared || game.left || record?.denied) return undefined;
+    if (initialReplay !== undefined || !seated?.file || !game?.shared || game.left || record?.denied) return undefined;
     const active = game.state === "active", isOver = game.state === "completed" || game.state === "interrupted";
     const endAt = isOver ? game.completed_at ?? game.updated_at : undefined;
     const sayUntil = endAt !== undefined ? endAt + 2 * 60_000 : undefined;
@@ -255,7 +255,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       people: active ? game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
         seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) : [],
     };
-  }, [initialReplay, game, record?.at, record?.denied, tookBack]);
+  }, [initialReplay, seated?.file, game, record?.at, record?.denied, tookBack]);
   async function sendSay(say: TableSignal): Promise<boolean> {
     try { return (await api.say(gameId, { say })).sent; }
     catch { return false; }

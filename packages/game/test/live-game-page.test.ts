@@ -319,8 +319,11 @@ test("ended games without a table lead to recap or replay, and never jump before
   }
   const sh = rig(true, null, baseHost);
   try {
-    sh.reads[0]!.resolve({ game: { ...sh.status("interrupted").game, shared: true, owner: false, lobby_id: "lob1", pause: "owner_ended", seats: [{ seat: 0, handle: "josh" }] } }); await flush(); sh.render();
+    sh.reads[0]!.resolve({ game: { ...sh.status("interrupted").game, shared: true, owner: false, lobby_id: "lob1", pause: "owner_ended", updated_at: Date.now(), seats: [{ seat: 0, handle: "josh" }] } });
+    sh.grants[0]!.reject(new sh.ApiError(409));
+    await flush(); sh.render();
     assert.deepEqual(JSON.parse(JSON.stringify(recaps.at(-1))), [gameId, { replace: true }]);
+    assert.equal(sh.timers.size, 0, "opened ended shared game without a live table does not poll");
   } finally { sh.stop(); }
   const pr = rig(true, null, baseHost);
   try {
