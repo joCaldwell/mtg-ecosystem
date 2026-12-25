@@ -802,30 +802,51 @@ fn payment_advice_pays_what_it_names() {
         &[
             record!("5b6bdf5a-2742-4851-92cd-a857a3852836"),
             record!("a32b8502-7427-48a5-a880-14516ff2fe77"),
+            record!("67f43ac6-2a58-4b53-b5d7-0330e2a252e2"),
+            record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            record!("6ad8011d-3471-4369-9d68-b264cc027487"),
         ],
     ]
     .concat();
-    for (board, steps, altar, taken, later) in [
+    let steal = "cast 0; pay 2..=5; choice; t 10; settle; chk ctrl 10=0; cast 1";
+    // The first pick and what it takes, the second and what it takes, and
+    // whether a Forest pays the rest. Only the Cantor takes nothing the Pool reads.
+    for (board, steps, first, second, pays) in [
         (
             "0H Centaur Courser; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0B Forest",
             "cast 0",
-            1,
-            2,
-            3,
+            (1, Some(2)),
+            (3, None),
+            false,
         ),
         (
             "0H Treasure Cruise; 0B Phyrexian Altar; 0B Grizzly Bears; 0B Gaea's Cradle; 0G Forest*6",
             "cast 0",
-            1,
-            2,
-            3,
+            (1, Some(2)),
+            (3, None),
+            false,
         ),
         (
             "0H Master Thief; 0H Colossal Dreadmaw; 0B Island*4; 0B Phyrexian Altar; 0B Forest*3; 1B Sol Ring",
-            "cast 0; pay 2..=5; choice; t 10; settle; chk ctrl 10=0; cast 1",
-            6,
-            0,
-            10,
+            steal,
+            (6, Some(0)),
+            (10, None),
+            false,
+        ),
+        (
+            "0H Master Thief; 0H Centaur Courser; 0B Island*4; 0B Phyrexian Altar; 0B Forest*2; \
+             0B Springleaf Drum; 1B Ornithopter",
+            steal,
+            (6, Some(0)),
+            (9, Some(10)),
+            false,
+        ),
+        (
+            "0H Centaur Courser; 0B Wild Cantor; 0B Reflecting Pool; 0B Forest",
+            "cast 0",
+            (1, None),
+            (2, None),
+            true,
         ),
     ] {
         let mut g = setup(&gives_up, &format!("any; {board}"));
@@ -833,14 +854,16 @@ fn payment_advice_pays_what_it_names() {
         let view = read(&mut g, 0);
         let handle = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
         let mut picks = [
-            step(handle(altar), 0, Some(1)),
-            step(handle(later), 0, Some(0)),
+            step(handle(first.0), 0, Some(1)),
+            step(handle(second.0), 0, Some(0)),
         ];
-        picks[0].takes = vec![handle(taken)];
+        picks[0].takes = first.1.map(handle).into_iter().collect();
+        picks[1].takes = second.1.map(handle).into_iter().collect();
+        picks[1].pays = part(CostPart::Generic);
         let (d, made) = (view.decision.as_ref().unwrap(), Default::default());
         let staging = mtg_core::Staging::new(d, &picks, &[], None, &made).unwrap();
         let advice = advice_around(&g.prepared.catalog, &view, &staging);
-        assert_eq!(advice, None, "{board}");
+        assert_eq!(advice.is_some(), pays, "{board}");
     }
     // CR 107.4e: the last counter would take the Mine along, so {R/W} is {W}.
     let mine = &[

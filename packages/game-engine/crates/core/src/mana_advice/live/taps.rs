@@ -279,6 +279,17 @@ fn may_be(option: &ManaOption, ability: &ManaAbility) -> bool {
         }
 }
 
+/// Whether what the ability makes depends on nothing but what lands could
+/// produce.
+fn reads_only_lands(ability: &ManaAbility) -> bool {
+    ability.condition.is_none()
+        && ability.production.instead.is_none()
+        && ability.production.outputs().all(|output| {
+            matches!(output.colors, ManaColors::CouldProduce { .. })
+                && output.amount.as_fixed().is_some()
+        })
+}
+
 pub(super) fn gives_itself_up(option: &ManaOption) -> bool {
     option.effects.iter().any(ManaEffect::takes_source)
 }
@@ -598,11 +609,36 @@ impl<'a> ManaTaps<'a> {
             }
             GrantedAbilityId::Effect { .. } => false,
         });
+        let lands_stay = self.lands_stay(gone, work)?;
         let moves = |ability: &ManaAbility, granted| {
-            granted && ends || !departure_stable(ability, false, &counts)
+            let same = reads_only_lands(ability) && lands_stay
+                || departure_stable(ability, false, &counts);
+            granted && ends || !same
         };
         let moved = self.moved_options(object, offer, moves, |_| false, work)?;
         Some(moved.contains(&option))
+    }
+
+    /// CR 106.7: whether every land stays, able to produce what it could, once
+    /// `gone` have left.
+    fn lands_stay(&self, gone: &[&VisibleObject], work: &mut Work) -> Option<bool> {
+        for object in gone {
+            work.charge(1)?;
+            let land = (object.characteristics.as_ref())
+                .is_none_or(|characteristics| characteristics.has_type(CardKind::Land));
+            let changes = !no_mana_text(object)
+                && object_rows(self.catalog, object)
+                    .is_none_or(|rows| rows.possible().any(|rows| !rows.statics.is_empty()));
+            if land || changes {
+                return Some(false);
+            }
+        }
+        for object in &self.view.objects {
+            if object.zone == Zone::Battlefield && self.held_by(gone, object, work)? {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 
     /// As [`Self::may_leave`], of the objects `gone`.
@@ -642,7 +678,7 @@ impl<'a> ManaTaps<'a> {
     }
 
     /// As [`Self::held_by_departing`], of the objects `gone`.
-    fn held_by(
+    pub(super) fn held_by(
         &self,
         gone: &[&VisibleObject],
         object: &VisibleObject,

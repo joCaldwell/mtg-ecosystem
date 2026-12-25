@@ -297,16 +297,22 @@ pub(super) fn picks_hold(payment: &Payment<'_>, work: &mut Work) -> Option<bool>
         // A cost of its own may be paid after every other step.
         let waits = option.cost.is_some() || !option.hybrid.is_empty();
         let before = if waits { usize::MAX } else { leaves.len() };
-        steps.push((source, offer, step.option, before));
+        steps.push((source, offer, step, before));
     }
     if leaves.is_empty() {
         return Some(true);
     }
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, &leaves, work)?;
-    for (object, offer, option, before) in steps {
+    for (object, offer, step, before) in steps {
         let gone = &leaves[..before.min(leaves.len())];
-        if taps_for_mana.changes_without(object, offer, option, gone, work)? {
+        if taps_for_mana.changes_without(object, offer, step.option, gone, work)? {
             return Some(false);
+        }
+        // CR 611.2b: what it takes must still be the seat's.
+        for taken in &step.takes {
+            if taps_for_mana.held_by(gone, objects.get(&taken.0)?.1, work)? {
+                return Some(false);
+            }
         }
     }
     Some(true)
