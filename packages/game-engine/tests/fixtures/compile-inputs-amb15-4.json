@@ -18,25 +18,25 @@
     "sha256": "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829"
   },
   "reader": {
-    "revision": "dcc03f76164e38bf8df2016a5e193bc9ac1835dd",
-    "sourceSha256": "6cabe7b971b42c36eff60d4ae7db25160d03169d1571ac9382278f7ef7a5bd4c"
+    "revision": "4834558b90bf93d5bb2dfea24d6415599cfc3598",
+    "sourceSha256": "40a3e10ba6a7bedc3adb30782f5132d7d043d0ca641e59b546dfa5c455409bac"
   },
   "archive": {
-    "file": "oracle-ast-amb15-3.jsonl",
+    "file": "oracle-ast-amb15-4.jsonl",
     "schemaVersion": 5,
-    "bytes": 435236839,
-    "sha256": "65f8ed067baf01582ce16b909d4b99dfdfe3e8c11c72da04d1a7879f737787c9",
-    "headerSha256": "c169c28899b506d09e1661f2347dd65c525650bcdb038373f7ca6373e24a5feb"
+    "bytes": 435247809,
+    "sha256": "33f6a23f97458bef79ead29c2e2fbb0ad519325088b1fc70c69ffb6ffdad3dbc",
+    "headerSha256": "885ca51ac5ff2fdc3d802e990b8df59f514dc9a55ddd4c0d7e026c907149195b"
   },
   "r6": {
-    "archiveManifest": "archive-manifest-r7-candidate-c169c28899b506d09e1661f2347dd65c525650bcdb038373f7ca6373e24a5feb.json",
+    "archiveManifest": "archive-manifest-r7-candidate-885ca51ac5ff2fdc3d802e990b8df59f514dc9a55ddd4c0d7e026c907149195b.json",
     "rulesPath": "../../../../generated/inputs/ComprehensiveRules-20261106.txt",
     "printed": {
       "schemaVersion": 1,
       "schemaSha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
       "vocabularySha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
       "generatorSha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
-      "recordsSha256": "42213050962512d143cbdc723440c95074711233cb4c270866500a91f20b261c"
+      "recordsSha256": "f775e85e50978bfd87d6dcf7a97f277ff5597ea21f095011527c4282dde87372"
     },
     "nameCatalog": {
       "sha256": "0230b777080c7f7b07ce063bd939888cf54e8782b76972540d1e51e0a70cd173",

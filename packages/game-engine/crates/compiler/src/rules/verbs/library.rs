@@ -141,7 +141,7 @@ pub(super) fn search(
     let act = |node| Instruction::Kernel { node, source_block };
     // CR 701.24b: the found cards stay outside the shuffle.
     if let [shuffle @ ast::Effect::Shuffle(_), movement, ..] = &steps[at..]
-        && top_after_shuffle(movement, who, one)
+        && let Some(to) = after_shuffle(movement, who, one)
     {
         if joined_x || group || of != player {
             return Err(search_error("found_cards"));
@@ -153,10 +153,7 @@ pub(super) fn search(
                     player: of,
                     except: Some(what.clone()),
                 }),
-                kir::Node::Do(Verb::Move {
-                    what,
-                    to: Destination::library(kir::LibraryPlace::Top),
-                }),
+                kir::Node::Do(Verb::Move { what, to }),
             ])
         });
         return Ok((vec![act(node)], at + 2));
@@ -423,19 +420,37 @@ fn search_then_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Result
     }
 }
 
-/// CR 701.24b: the found cards stay outside the shuffle. Whoever puts them on
-/// top orders them.
-fn top_after_shuffle(movement: &ast::Effect, player: &ast::PlayerRef, one: bool) -> bool {
-    matches!(plain_move(movement), Some(PlainMove { what, to, order, tapped: None, controller: None, who })
-        if who.is_none_or(|who| who == player)
-            && match one {
-                true => order.is_none() && (matches!(what, ast::ObjectRef::It(_)) || that_card(what, false)),
-                false => {
-                    order != Some(ast::EffectMoveZoneOrder::Random)
-                        && (matches!(what, ast::ObjectRef::Them(_)) || that_card(what, true))
-                }
-            }
-            && library_of(to, player, Some(Position::Top)))
+/// CR 701.24b: the found cards stay outside the shuffle, and this is where
+/// they go in the shuffled library. Whoever puts several on top orders them.
+fn after_shuffle(
+    movement: &ast::Effect,
+    player: &ast::PlayerRef,
+    one: bool,
+) -> Option<Destination> {
+    let PlainMove {
+        what,
+        to,
+        order,
+        tapped: None,
+        controller: None,
+        who,
+    } = plain_move(movement)?
+    else {
+        return None;
+    };
+    let named = match one {
+        true => matches!(what, ast::ObjectRef::It(_)),
+        false => matches!(what, ast::ObjectRef::Them(_)) && to.depth.is_none(),
+    };
+    let whose = |owner: &Owner| matches!(owner, Owner::PlayerRef(of) if of.as_ref() == player);
+    if who.is_some_and(|who| who != player)
+        || !named && !that_card(what, !one)
+        || (one && order.is_some())
+        || to.position != Some(Position::Top)
+    {
+        return None;
+    }
+    moving::place(to, order, whose)
 }
 
 fn library_of(zone: &ast::ZoneRef, player: &ast::PlayerRef, at: Option<Position>) -> bool {
