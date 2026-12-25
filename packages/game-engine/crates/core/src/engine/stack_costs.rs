@@ -438,6 +438,8 @@ pub(super) fn install_use(
             }
             return Ok(());
         }
+        // The world has the modes this keeps with its other choices.
+        LimitedAbilityId::Mode { .. } => return Ok(()),
         LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
         LimitedAbilityId::Gained { index } => ActivatedAbilityIdentity::Gained { index },
     };
