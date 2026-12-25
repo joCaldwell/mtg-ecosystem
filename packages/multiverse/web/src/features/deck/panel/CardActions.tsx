@@ -47,7 +47,7 @@ function OwnedActions({ owned }: { owned: DeckCard }) {
   const { deck } = useDeckState();
   const ui = useDeckUi();
   const format = formatOf(deck.format), oracleId = owned.oracle_id;
-  const copies = useCopies(owned), { quantity, side } = copies.shown;
+  const copies = useCopies(owned), quantity = copies.shown("quantity"), side = copies.shown("side");
   // Counts still being saved land first, or they would follow a card that has left.
   const after = async (change: () => Promise<Envelope>) => { await copies.flush(); await run(change); };
   return (

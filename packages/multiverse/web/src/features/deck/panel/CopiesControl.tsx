@@ -10,7 +10,7 @@ import styles from "./CopiesControl.module.css";
 export function CopiesControl({ card, pile = "quantity" }: { card: DeckCard; pile?: CopyPile }) {
   const what = `${pile === "side" ? "sideboard copy" : "copy"} of ${card.name}`;
   const copies = useCopies(card);
-  const count = copies.shown[pile], { min, max } = copies.range(pile);
+  const count = copies.shown(pile), { min, max } = copies.range(pile);
   // Text being typed; it becomes a count only when it is one the pile can have.
   const [typed, setTyped] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,12 +26,12 @@ export function CopiesControl({ card, pile = "quantity" }: { card: DeckCard; pil
     if (typed === null) return;
     const n = read(typed);
     if (n !== null && copies.set(pile, n)) return reset();
-    const together = copies.shown[pile === "side" ? "quantity" : "side"] > 0;
+    const together = copies.shown(pile === "side" ? "quantity" : "side") > 0;
     setError(n === null || n < min ? `Enter a whole number of at least ${min}.`
       : `This card allows at most ${card.copy_limit} ${card.copy_limit === 1 ? "copy" : "copies"}${together ? ", deck and sideboard together" : ""}.`);
   }
   function step(delta: 1 | -1) {
-    copies.set(pile, copies.shown[pile] + delta);
+    copies.set(pile, copies.shown(pile) + delta);
     reset();
   }
 

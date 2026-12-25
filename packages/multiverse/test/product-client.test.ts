@@ -228,24 +228,25 @@ test("sideboarding counts both piles, says what is wrong with each and keeps a c
   assert.equal(pilesOf(pool, move(move({}, "a", "sideboard"), "a", "deck"), format).sideboard.cards.some(({ card }) => card.oracle_id === "a"), true);
 });
 
-test("copies in two piles save one write at a time, keep the card's limit and lose no step or move", async () => {
+test("copies in two piles save one write at a time, keep the card's limit and lose no step, move or other person's change", async () => {
   const sent: Partial<Copies>[] = [], answers: ((ok: boolean) => void)[] = [];
   const edit = (quantity: number, side: number) => {
-    let held = { quantity, side };
+    let held = { quantity, side, revision: 1 };
     const copies = new CopyEdit(held, 4);
-    copies.save = change => new Promise(resolve => { sent.push(change); answers.push(ok => { if (ok) held = { ...held, ...change }; resolve(ok ? held : null); }); });
+    copies.save = change => new Promise(resolve => { sent.push(change); answers.push(ok => { if (ok) held = { ...held, ...change, revision: held.revision + 1 }; resolve(ok ? held : null); }); });
     return copies;
   };
   const answer = async (ok = true) => { answers.shift()!(ok); await new Promise(setImmediate); };
+  const shown = (copies: CopyEdit) => [copies.shown("quantity"), copies.shown("side")];
   // Two moves, then a step back to the count first saved, all while the first write is under way.
   const a = edit(2, 0);
   a.move(-1); a.move(-1); a.set("quantity", 2);
   const settled = a.flush();
   await answer(); await answer(); await settled;
-  assert.deepEqual([sent.splice(0), a.shown], [[{ quantity: 1, side: 1 }, { quantity: 2, side: 2 }], { quantity: 2, side: 2 }]);
+  assert.deepEqual([sent.splice(0), shown(a)], [[{ quantity: 1, side: 1 }, { quantity: 2, side: 2 }], [2, 2]]);
   // The limit counts what the other pile was just given, and a refused number moves nothing.
   const b = edit(2, 1);
-  assert.deepEqual([b.set("quantity", 3), b.set("side", 2), b.shown], [true, false, { quantity: 3, side: 1 }]);
+  assert.deepEqual([b.set("quantity", 3), b.set("side", 2), shown(b)], [true, false, [3, 1]]);
   b.move(1);
   await answer();
   assert.deepEqual([sent.splice(0), b.set("side", 1), b.set("quantity", 0)], [[{ quantity: 4, side: 0 }], false, false]);
@@ -253,5 +254,17 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
   const c = edit(2, 0);
   c.move(-1); c.set("side", 2);
   await answer(false);
-  assert.deepEqual([sent.splice(0), c.shown, c.idle], [[{ quantity: 1, side: 1 }], { quantity: 2, side: 0 }, true]);
+  assert.deepEqual([sent.splice(0), shown(c), c.idle], [[{ quantity: 1, side: 1 }], [2, 0], true]);
+  // Someone else changes the other pile: it is not written over, and a slower, older answer doesn't hide it.
+  const d = edit(1, 1);
+  d.set("quantity", 2);
+  d.sync({ quantity: 1, side: 2, revision: 2 });
+  void d.flush();
+  d.sync({ quantity: 2, side: 0, revision: 9 });
+  await answer();
+  assert.deepEqual([sent.splice(0), shown(d)], [[{ quantity: 2 }], [2, 0]]);
+  // A move right after a write with nothing to do is still sent.
+  void d.flush(); d.move(-1);
+  assert.deepEqual(sent.splice(0), [{ quantity: 1, side: 1 }]);
+  await answer(false);
 });
