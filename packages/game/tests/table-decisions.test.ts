@@ -287,7 +287,7 @@ test('the next blocker clicked onto a pile of attackers takes one no one blocks,
     pairChoose(pairing, asked, pairChoose(pairing, asked, { picks, armed: null }, blocker)!, piles(picks)[at]!.card.id)!.picks;
   const one = block(emptyTableDraft(asked), 'b-1', 0), counts = (picks: TableDraft) => piles(picks).map((pile) => [pile.ids.length, pile.card.marks?.[0]?.short]);
   assert.deepEqual([counts(one), counts(block(one, 'b-2', 0)), counts(block(one, 'b-2', 1))],
-    [[[2, undefined], [1, 'Blocked ×1']], [[1, undefined], [1, 'Blocked ×1'], [1, 'Blocked ×1']], [[2, undefined], [1, 'Blocked ×2']]]);
+    [[[2, undefined], [1, 'Blocked']], [[1, undefined], [1, 'Blocked'], [1, 'Blocked']], [[2, undefined], [1, 'Blocked ×2']]]);
   // The right blocker blocked first: its copy still stands to the right, so the lines don't cross.
   // Three alike blockers in one pile count once, and an attacker on its own board is ordered too.
   const lane = (id: string, ids: string[], part = (_: string): string | null => null) => [[{ id, label: '', cards: ids.map((c) => ({ id: c, face: { name: c }, stackKey: id, stackPart: part(c) })) }]];

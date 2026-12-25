@@ -11,6 +11,8 @@ export const seatDeck = (seat: number) => table.decks[seat] ?? undefined;
 /** Life at or below a quarter of the start reads as low. */
 export const lowLife = () => table.life === null ? {} : { low: Math.floor(table.life / 4) };
 export const seatName = (seat: number) => people[seat] ?? `Seat ${seat + 1}`;
+/** The seat in an attack mark's few letters: its number, or the name of the person there, with the number for where names don't fit. */
+export const seatAim = (seat: number) => people[seat] ? { short: `→ ${people[seat]}`, number: String(seat + 1) } : { short: `→ ${seat + 1}` };
 /** Core's words and the log's call every player by seat: the same, by name. */
 export const byName = (text: string) => people.length ? text.replace(/\bSeat (\d+)\b/g, (_, n: string) => seatName(Number(n) - 1)) : text;
 /** `byName` for every text in what core says of a decision or an effect. */

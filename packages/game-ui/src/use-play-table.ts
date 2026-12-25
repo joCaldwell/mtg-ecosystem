@@ -114,9 +114,9 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
   // The element the host's hotkey target came from, so a target that leaves
   // the table (or a grouped slot that changes handle) stops being one.
   const target = useRef<{ id: string; element: HTMLElement } | null>(null);
-  // The seat a pointed-at or focused attacker attacks, or that a card is
-  // attached to, lights at once.
-  const [lit, setLit] = useState<string | null>(null);
+  // The seats a pointed-at or focused stack of attackers attacks, or that a card is
+  // attached to, light at once.
+  const [lit, setLit] = useState<readonly string[] | null>(null);
   const textCards = useRef(settings.textCards);
   textCards.current = settings.textCards;
   // Where the pointer lay still while something else came under it (a bar
@@ -149,10 +149,11 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     for (const type of types) win.addEventListener(type, heard, true);
     return () => { for (const type of types) win.removeEventListener(type, heard, true); };
   }, []);
-  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number) => {
+  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number, seats?: readonly string[]) => {
     if (timer.current) clearTimeout(timer.current);
     waiting.current = null;
-    setLit(card?.attack?.seat ?? card?.enchanting?.seat ?? null);
+    const seat = card?.attack?.seat ?? card?.enchanting?.seat;
+    setLit(seats?.length ? seats : seat === undefined ? null : [seat]);
     target.current = card && element ? { id: card.id, element } : null;
     hoverChange.current?.(card?.id ?? null);
     const close = () => {
@@ -164,7 +165,7 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     if (!textCards.current) preloadFaces(card);
     // A card that came under a still pointer shows once the pointer moves; one with focus, or in the shown one's place, at once.
     if (still.current && element !== shownRef.current?.element && !(element.closest('[data-play-slot]') ?? element).contains(element.ownerDocument.activeElement)) {
-      waiting.current = () => hover(card, element, reference, covered);
+      waiting.current = () => hover(card, element, reference, covered, seats);
       return close();
     }
     const crossing = element !== shownRef.current?.element && behindChips(root.current, element);

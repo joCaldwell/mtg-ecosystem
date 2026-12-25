@@ -18,10 +18,23 @@ function Named({ name, letters }: { name: string; letters: number }) {
 /** An attack's few words: the arrow with its seat, or with the planeswalker's
  * name where it fits, else the planeswalker symbol (the title has its name). */
 function Aim({ attack }: { attack: PlayAttack }) {
+  if (attack.number) return <><PlayArrow /><span className={styles.aimPerson}>{attack.short.replace(/^→ /, '')}</span></>;
   const short = attack.short, name = /^→ (\D.*)$/u.exec(short)?.[1];
   if (!name) return <PlayArrowText text={short} />;
   return <><PlayArrow /><Named name={name} letters={short.length} />{attack.planeswalker && <span className={styles.badgeWalker}
     style={{ '--game-mark-letters': short.length } as CSSProperties}>{'\u00a0'}<PlayIcon name="walker" /></span>}</>;
+}
+
+/** The players a stack attacks, each in their colour: "All", or their names and, where those differ, how many
+ * attack each; their numbers where that doesn't fit. */
+function SplitAim({ attacks }: { attacks: readonly PlayAttackCount[] }) {
+  if (attacks.length === attacks[0]!.attack.rivals) return <PlayArrowText text="→ All" />;
+  const uneven = attacks.some(({ count }) => count !== attacks[0]!.count), word = ({ attack }: PlayAttackCount) => attack.short.replace(/^→ /, '');
+  const long = attacks.map((of) => `${word(of)}${uneven ? `\u00a0×${of.count}` : ''}`), short = attacks.map((of) => of.attack.number ?? word(of));
+  const letters = { '--game-mark-letters': long.join('  ').length + 2 } as CSSProperties;
+  const row = (words: readonly string[], className: string | undefined) => <span className={className} style={letters}>
+    {words.map((text, i) => <span key={attacks[i]!.attack.seat} data-tone={attacks[i]!.attack.tone}>{text}</span>)}</span>;
+  return <><PlayArrow />{long.join() === short.join() ? row(short, styles.aims) : <>{row(long, `${styles.aims} ${styles.aimsLong}`)}{row(short, `${styles.aims} ${styles.aimsShort}`)}</>}</>;
 }
 
 /** A counter or mark. `focusable` keeps its +/- steps visible and in the tab
@@ -286,10 +299,8 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   // The player it is attached to wears the attack's place when it attacks no one.
   const enchanting = attack ? null : card.enchanting;
   const aim = attacks && attacks.length > 1
-    ? <span className={styles.attack} data-aim="" data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-      {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-        <PlayArrowText text={a.short.replace(/\s+/g, '')} /> ×{count}
-      </span>)}
+    ? <span className={styles.attack} data-aim="" data-split={attacks.length === attacks[0]!.attack.rivals ? undefined : ''} title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
+      <span aria-hidden="true"><SplitAim attacks={attacks} /></span>
     </span>
     : attack ? <span className={styles.attack} data-aim="" title={attack.label}><span aria-hidden="true"><Aim attack={attack} /></span></span>
       : enchanting ? <span className={styles.attack} data-aim="" data-attached="" title={enchanting.label}>
@@ -304,7 +315,7 @@ export function PlayCardOverlays({ card, size, ids, attacks, spent, edge, showTe
   const beside = size !== 'mini' && size !== 'hand' && size !== 'row' && size !== 'tucked';
   const oneRow = showText && beside, column = !showText && beside || edge;
   const folds = oneRow || column;
-  const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.length}` : '', coveredCount, tuckedCount, ids.length, spent,
+  const badgeKey = [aim ? `${attack?.short}|${enchanting?.short}|${attacks?.map((a) => `${a.attack.short}${a.count}`).join()}` : '', coveredCount, tuckedCount, ids.length, spent,
     marks.map((m) => `${m.key}:${m.value}`).join(), effects.map((e) => e.id).join(), counterButton, counters.map((c) => `${c.key}:${c.value}`).join(), offInRow].join('/');
   const folded = useCardBadgesFit(badgesRef, folds, column, edge, badgeKey, stats);
   // On a split's edge the power/toughness is the column's first badge, folding like the rest.

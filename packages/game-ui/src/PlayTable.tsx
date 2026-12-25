@@ -237,7 +237,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties}>{!panorama && <Playmat seat={board ? 'opponent' : 'viewer'} />}</div>
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
-            width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit?.includes(seat.id) || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             visible={panorama?.seats.includes(seat.id) ?? false} onDragSeat={panorama && !self && seat.battlefield ? setDraggedSeat : undefined}
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}

@@ -379,6 +379,18 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   seen.combat = [{ attacker: 'b1', defender: 0, blocked: false, blockers: [] }, { attacker: 'b2', defender: 0, planeswalker: 'jace', blocked: false, blockers: [] }];
   const attackers = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(attackers.flatMap(group => group.attacks.map(a => [a.attack.short, a.count])), [['→ You', 1], ['→ Jace', 1]]);
+  // Another seat's equal attackers lie in one stack whomever they attack. The viewer's leaves it as their blocks begin, a blocked one until combat ends.
+  const raid = structuredClone(field), fight = raid.state.status === 'available' ? raid.state.observation.view : assert.fail();
+  fight.objects = ['t1', 't2', 't3', 't4'].map((handle) => unit(handle, bear)) as typeof fight.objects;
+  fight.priority = null;
+  const attacked = [0, 2, 3, 2], stacks = (step: string, chooser: number | null, blocked = '') => {
+    fight.turn = { ...fight.turn, step: step as typeof fight.turn.step };
+    fight.choosing = chooser === null ? null : { chooser, member: chooser };
+    fight.combat = step === 'postcombat_main' ? [] : attacked.map((defender, i) => ({ attacker: `t${i + 1}`, defender, blocked: blocked === `t${i + 1}`, blockers: [] }));
+    return livePlayModel(raid, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards))).map(({ ids }) => ids.join(' '));
+  };
+  assert.deepEqual([stacks('declare_attackers', null), stacks('declare_blockers', 2), stacks('declare_blockers', 0), stacks('combat_damage', null, 't3'), stacks('postcombat_main', null)],
+    [['t1 t2 t3 t4'], ['t1 t2 t3 t4'], ['t2 t3 t4', 't1'], ['t2 t4', 't3', 't1'], ['t1 t2 t3 t4']]);
   // CR 602.5b: a permanent says which of its abilities are used up, and stands apart from a copy that differs in it.
   const row = (kind: 'activated' | 'mana', used: boolean, text?: string, once = true) => ({ ability: { kind, index: 0 }, once, used, ...(text ? { text } : {}) });
   const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];

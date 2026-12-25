@@ -260,11 +260,11 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
     if (obj.foretold) marks.push(exiledMark("foretold", obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));
-    // A fight whose line can't show, as at the live table (withAway), names its other end.
+    // A block whose line can't show, as at the live table (withAway), names its attacker.
     const away = (ids: readonly string[]) => crowded || [id, ...ids].some((x) => f.objects[x]?.controller !== board);
     if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf), away(obj.blocking)));
     const blockers = blocks.filter((pair) => pair.attacker === id).map((pair) => pair.blocker);
-    if (onField && blockers.length) marks.push(blockedBadge(blockers.map(nameOf), false, away(blockers)));
+    if (onField && blockers.length) marks.push(blockedBadge(blockers.map(nameOf)));
     // Recorded by hand, never enforced (CR 701.15, 701.37b, 717.2b, 723.3a).
     if (onField && obj.monstrous) marks.push(MONSTROUS);
     const bearer = onField && bearers.has(id);
@@ -334,7 +334,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(owned ? { owner: { seat: seatId(obj.owner), tone: obj.owner } } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: `→ ${walker ?? (obj.attacking || "You")}`,
-        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, ...(walker ? { planeswalker: true } : {}) } : null,
+        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, rivals: opponentsOf(view).length, ...(walker ? { planeswalker: true } : {}) } : null,
       ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
         label: `Attached to ${seatName(view, enchants)}`, tone: enchants, ...attachedKind(faces?.face.typeLine?.split(" — ")[1]?.split(" ") ?? []) } } : {}),
       counters,
