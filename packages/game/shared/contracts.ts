@@ -225,6 +225,8 @@ export interface NativePerson {
   /** Stable across native recovery for the current decision; a new decision
    * starts a new wait, polling/heartbeats never reset it. */
   waiting_since: number | null;
+  /** Nobody else is told that this decision is open, so nor of its wait. */
+  hidden?: true;
   /** The native host paused because this seat's own clock ran out. */
   clock_expired: boolean;
   /** They have left the game, which the others may play on. */

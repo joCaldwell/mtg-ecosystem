@@ -12,7 +12,7 @@ import { createSpeculativeManager, deckKeyOf, seatsInputHash } from "./games-spe
 import { createSharedGames } from "./games-shared.ts";
 import { createGameSupervisor, interrupt } from "./games-supervision.ts";
 import { precon, precons } from "./bot-decks.ts";
-import { heldPoll, nativeRequestAllowed } from "./native-routes.ts";
+import { concedes, heldPoll, nativeRequestAllowed } from "./native-routes.ts";
 import { createPresence } from "./presence.ts";
 import { collectOpening, validOpeningReads } from "./relay-protocol.ts";
 
@@ -41,7 +41,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const table: Table = {
     online: (game, seat) => presence.online(game, seat),
     waited(game, seat) {
-      const wait = game.state === "active" ? game.waits.find(wait => wait.seat === seat) : undefined;
+      const wait = game.state === "active" ? game.waits.find(wait => wait.seat === seat && !wait.hidden) : undefined;
       return wait && Math.max(0, now() - Math.max(wait.since, game.resumed_at ?? 0));
     },
   };
@@ -672,6 +672,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       } finally { poll?.close(); }
       const { game: current } = await sql(() => seated(actor, id));
       if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      // Whoever conceded is out at once, not at the next sweep: a server lost in between must not let them end it for the others.
+      if (current.shared && concedes(request, response)) void supervisor.exclusive(id, current, () => sql(() => transaction(() => {
+        const { game: latest } = seated(actor, id);
+        if (ended(latest) || latest.out?.includes(grant.seat)) return;
+        latest.out = [...latest.out ?? [], grant.seat].sort((a, b) => a - b);
+        writeRecord(latest);
+      }))).catch(() => {});
       return { status: response.status, body: response.body };
     },
     async humanSeat(actor: Actor, id: string): Promise<HostedHumanSeat> {

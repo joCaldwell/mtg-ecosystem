@@ -188,9 +188,9 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // At a limit the host stands still and waits: never the site's own pause, which would stop it.
       if (status.limit_stop) record.limit_stop = status.limit_stop; else delete record.limit_stop;
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
-      record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
-        [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
-      const out = status.people.flatMap(({ seat, out }) => out ? [seat] : []);
+      record.waits = status.people.flatMap(({ seat, waiting_since, hidden }) => waiting_since === null ? [] :
+        [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since, ...(hidden && { hidden }) }]);
+      const out = status.people.flatMap(({ seat, out }) => out || record.out?.includes(seat) ? [seat] : []);
       if (out.length) record.out = out;
       const late = record.waits.find(wait => asked - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
       if (late) return await timedOut(late.seat);

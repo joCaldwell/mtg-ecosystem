@@ -98,6 +98,10 @@ struct Wait {
 struct PersonStatus {
     seat: u8,
     waiting_since: Option<u64>,
+    /// Nobody else is told that this decision is open (CR 702.94a), so its
+    /// clock is the host's alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
     decision_token: Option<String>,
     /// The seat's native clock ran out; the game cannot resume.
     clock_expired: bool,
@@ -825,7 +829,12 @@ pub async fn run(root: &Path) -> Result<(), String> {
                 let pause = if paused { broker.host_pause(seat).await.map_err(|e| format!("native head_pause({seat}) failed: {e:?}"))? } else { Default::default() };
                 rule_fault |= pause.rule_fault;
                 let out = matches!(&resume.state, ResumeState::Available { observation } if observation.view.players.iter().any(|p| p.player.0 == seat && p.status == mtg_core::PlayerStatus::Left));
-                persons.push(PersonStatus { seat, waiting_since: wait.since, decision_token: wait.token.clone(), clock_expired: pause.clock_expired, out });
+                // What the table is told, the decider's own view says too.
+                let hidden = wait.token.is_some() && !matches!(&resume.state, ResumeState::Available { observation } if {
+                    let view = &observation.view;
+                    view.setup.is_some() || view.priority == Some(PlayerId(seat)) || view.choosing.as_ref().is_some_and(|c| c.chooser == PlayerId(seat))
+                });
+                persons.push(PersonStatus { seat, waiting_since: wait.since, hidden, decision_token: wait.token.clone(), clock_expired: pause.clock_expired, out });
             }
             if turned { project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
             project(&root.join("status.json"), &Status { version: 1, people: persons, stalled: paused && !rule_fault && limit_stop.is_none(), rule_fault, limit_stop, outcome: &table.outcome }, &mut status_written)?;
