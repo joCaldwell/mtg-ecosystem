@@ -187,8 +187,7 @@ impl Autopilot {
         if let Some(question) = question {
             let stops = self.stops.as_ref()?;
             let rule = (stops.answers.iter()).find(|rule| rule.question == question)?;
-            // Full control asks, unless the seat takes the rule at this question.
-            let answer = flag_answer(decision, rule.accept).filter(|_| asked || !stops.full)?;
+            let answer = flag_answer(decision, rule.accept).filter(|_| !stops.full)?;
             let accept = rule.accept;
             let why = PilotWhy::Answer { question, accept };
             return Some((answer, Some(logged(observation, why))));
@@ -1018,7 +1017,7 @@ fn decline(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
 
 /// How core words an answer that gives something up (CR 118.12): a cost is the
 /// seat's to weigh each time. Core sends no other mark of one it can pay.
-const PRICES: [&str; 12] = [
+const PRICES: [&str; 16] = [
     "Pay",
     "Choose X",
     "Discard",
@@ -1031,6 +1030,10 @@ const PRICES: [&str; 12] = [
     "Exert",
     "Behold",
     "Remove",
+    "Mill",
+    "Blight",
+    "Collect evidence",
+    "Lose",
 ];
 
 /// CR 608.2d: the bare yes or no a trigger on top of the stack asks the seat,
@@ -1057,11 +1060,14 @@ fn question(observation: &Observation) -> Option<(TriggerQuestion, Option<String
         context.candidates.get(at)
     };
     let (yes, no) = (label(Flag::Accept)?, label(Flag::Decline)?);
-    if yes.mana.is_some() || PRICES.iter().any(|price| yes.text.starts_with(price)) {
+    let price = PRICES.iter().any(|price| yes.text.starts_with(price));
+    if yes.mana.is_some() || price || yes.text.contains("-1/-1") {
         return None;
     }
+    // A granted trigger's key names its grantor, not the card that has it.
+    let key = trigger_key(entry, view).filter(|k| matches!(k, TriggerKey::Intrinsic { .. }))?;
     let question = TriggerQuestion {
-        key: trigger_key(entry, view)?,
+        key,
         prompt: context.prompt.clone(),
         yes: yes.text.clone(),
         no: no.text.clone(),

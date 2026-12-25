@@ -202,7 +202,9 @@ mod autopilot {
         pilot.stops.as_mut().unwrap().answers.clear();
         assert_eq!(pilot.answer(&ask("s5", "Gain life")), None);
         pilot.asks.clear();
-        pilot.answer(&ask("s6", "Pay 2 life"));
+        for price in ["Pay 2 life", "Mill a card"] {
+            pilot.answer(&ask("s6", price));
+        }
         assert!(pilot.asks.is_empty());
     }
 

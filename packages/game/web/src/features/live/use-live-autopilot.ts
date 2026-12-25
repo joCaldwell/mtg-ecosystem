@@ -285,7 +285,7 @@ export function useLiveAutopilot({
   const saveRule = (rule: TriggerRule, keep: 'game' | 'every') => onRulesChange?.(withRule(rule, keep));
   const removeRule = (rule: Parameters<typeof dropRule>[1]) => onRulesChange?.({ ...rules, every: dropRule(rules.every, rule), game: dropRule(rules.game, rule) });
   // "Always" on the bar: the open question again asks what an earlier trigger did.
-  const again = pilot && onRulesChange && asked && passKey === requestKey ? askedBefore(pilotStatus?.questions, topId, context, asked) : null;
+  const again = pilot && onRulesChange && !full && asked && passKey === requestKey ? askedBefore(pilotStatus?.questions, topId, context, asked) : null;
   const always = again && { name: ruleName(again.key, topCard), ...again };
   /** Answers this and every later such question of this game: the host gives this answer too. */
   const takeAnswer = (rule: AnswerRule) => {

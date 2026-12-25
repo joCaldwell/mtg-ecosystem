@@ -231,6 +231,8 @@ interface BarFit {
   readonly tray: boolean;
   /** The `extra` control fits beside the rest. */
   readonly extra?: boolean;
+  /** Its width, left free on the other side too, so the rest stands as it does without it. */
+  readonly shift?: number;
   /** L with C and R beside it did not fit (`stack` only): `under`, only
    * the note did not, so it takes a row under all three; 2, L takes a
    * row above C and R; `ends`, C does not fit beside R but does beside the
@@ -325,8 +327,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const widest = ends ? Math.max(l + gap + wc, r) : Math.max(l, shared ? wc + gap + r : Math.max(wc, r));
       setFit({ key: layoutKey, room, voided, width: Math.min(room, pad + widest), tray, stacked: ends ? 'ends' : shared ? 2 : 3 });
     } else {
-      const more = zone('extra') && zone('extra') + (r ? gap : 0), roomy = more > 0 && !tight && words <= 640 && chrome + l + c + r + more <= room;
-      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r + (roomy ? more : 0)), tray: tight, stacked: null, extra: roomy });
+      const more = zone('extra') && zone('extra') + (r ? gap : 0), roomy = more > 0 && !tight && words <= 640 && chrome + l + c + r + 2 * more <= room;
+      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r + (roomy ? more : 0)), tray: tight, stacked: null, extra: roomy, ...(roomy && { shift: more }) });
     }
     // Measured again, a tray the player opened stays so.
     setOpen((was) => shut && was !== layoutKey ? null : layoutKey);
@@ -340,7 +342,7 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
     return () => watch.disconnect();
   }, []);
   const stacked = !probing && fit?.stacked || undefined;
-  const style = fit && !probing ? { '--game-bar-w': `${fit.width}px` } as CSSProperties : undefined;
+  const style = fit && !probing ? { '--game-bar-w': `${fit.width}px`, ...(fit.shift && { marginInlineStart: fit.shift }) } as CSSProperties : undefined;
   const tray = !probing && !!fit?.tray;
   const trayOpen = tray && open === layoutKey;
   // A tray of one line, such as X's amount, is the bar's second row: the
