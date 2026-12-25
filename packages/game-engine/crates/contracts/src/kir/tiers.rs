@@ -57,11 +57,9 @@ pub(crate) fn validate_body(
         Node::Do(verb) => matches!(
             verb,
             Verb::Continuous(_)
-                | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
                 | Verb::Permit { .. }
-                | Verb::AdditionalLandPlays { .. }
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
                 | Verb::ExchangeLife { .. }
@@ -564,7 +562,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
     }
     for s in d.every_static() {
         if let StaticEffect::Rule {
-            rule: StaticRule::Replacement { replacement },
+            rule: Rule::Replacement { replacement },
             ..
         } = &s.effect
             && let Some(body) = &replacement.then

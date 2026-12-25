@@ -7,7 +7,7 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting,
     copiable_identity::Gained,
 };
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 use mtg_contracts::{ActivatedAbility, CardFace, CastZone, Characteristics, FunctioningZone};
 use mtg_view::{StoppedCasts, VisibleActivationBan};
 
@@ -50,7 +50,7 @@ pub(super) fn rows(
             text: "Split second: only mana abilities can be used".into(),
         });
     }
-    let casts = |action: &PlayerAction| matches!(action, PlayerAction::Cast { .. });
+    let casts = |action: &Deed| matches!(action, Deed::Cast { .. });
     for (effect, action) in &bans {
         let made = maker(txn, effect);
         let same = || (bans.iter()).filter(|(other, _)| maker(txn, other) == made);

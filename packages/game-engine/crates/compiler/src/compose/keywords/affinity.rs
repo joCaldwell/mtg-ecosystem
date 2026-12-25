@@ -34,18 +34,18 @@ pub(super) fn split_second(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     Ok(vec![Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Stack,
         effect: kir::StaticEffect::Rule {
-            rule: kir::StaticRule::RestrictStackActions,
+            rule: kir::Rule::RestrictStackActions,
             condition: None,
         },
     })])
 }
 
 fn reduce_generic_cast_cost(multiplier: kir::Amount) -> Piece {
-    use kir::{CostChange, ManaChange, PlayerExpr, Priced, Scope, StaticRule};
+    use kir::{CostChange, ManaChange, PlayerExpr, Priced, Rule, Scope};
     Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Stack,
         effect: kir::StaticEffect::Rule {
-            rule: StaticRule::CostChange {
+            rule: Rule::CostChange {
                 of: Priced::Spells {
                     affects: Scope::Source,
                     caster: PlayerExpr::static_controller(),

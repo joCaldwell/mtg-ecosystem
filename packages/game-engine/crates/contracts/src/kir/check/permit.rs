@@ -450,10 +450,6 @@ impl VerbDesc for Play {
                 walk.set(what)?;
                 walk.player(who)
             }
-            Verb::AdditionalLandPlays { player, amount } => {
-                walk.player(player)?;
-                walk.amount(amount)
-            }
             _ => foreign(verb),
         }
     }
@@ -462,7 +458,7 @@ impl VerbDesc for Play {
         &self,
         walk: &Walk<'_, '_>,
         verb: &Verb,
-        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+        _: Option<(&'static VerbSignature, Evaluated<'_>)>,
     ) -> Result<Tiers, KirError> {
         match verb {
             Verb::Permit {
@@ -484,18 +480,7 @@ impl VerbDesc for Play {
                 walk.permit_holder(&given.who, true)?;
                 walk.resolving_cards(given)?;
             }
-            _ => match evaluated {
-                Some((signature, Evaluated::PlayerAmount { player, amount }))
-                    if signature.verb == EvaluatedVerb::AdditionalLandPlays =>
-                {
-                    if *player != PlayerExpr::you(walk.env.context)
-                        || !amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
-                    {
-                        return unaudited("additional land-play allowance");
-                    }
-                }
-                _ => foreign(verb),
-            },
+            _ => foreign(verb),
         }
         Ok(Tiers::EXECUTES)
     }
@@ -511,7 +496,7 @@ impl VerbDesc for Play {
                     _ => Capability::GraveyardPlayPermissionV1,
                 });
             }
-            Verb::LetLook { .. } | Verb::AdditionalLandPlays { .. } => {}
+            Verb::LetLook { .. } => {}
             _ => foreign(verb),
         }
     }

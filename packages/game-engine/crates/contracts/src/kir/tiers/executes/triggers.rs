@@ -32,12 +32,12 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
     let a = d.static_abilities.get(usize::try_from(ability).ok()?)?;
     match &a.effect {
         kir::StaticEffect::Rule {
-            rule: kir::StaticRule::RevealAsDrawn,
+            rule: kir::Rule::RevealAsDrawn,
             condition: None,
         } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Hand),
         kir::StaticEffect::Rule {
             rule:
-                kir::StaticRule::Replacement {
+                kir::Rule::Replacement {
                     replacement:
                         kir::Replacement {
                             event:
@@ -57,7 +57,7 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
             condition: None,
         } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Exile),
         kir::StaticEffect::Rule {
-            rule: kir::StaticRule::Combat { rules, .. },
+            rule: kir::Rule::Combat { rules, .. },
             ..
         } if rules.iter().any(kir::CombatRule::optional) => Some(FunctioningZone::Battlefield),
         _ => None,
@@ -399,7 +399,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
     linked_reads += (d.static_abilities.iter())
         .filter(|ability| {
             matches!(&ability.effect, kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Permit(permit),
+                rule: kir::Rule::Permit(permit),
                 ..
             } if matches!(permit.cards, kir::SetExpr::Past { of: kir::Past::Linked { .. }, .. }))
         })

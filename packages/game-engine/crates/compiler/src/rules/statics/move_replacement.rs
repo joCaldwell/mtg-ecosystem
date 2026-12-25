@@ -171,7 +171,7 @@ pub(super) fn move_replacement(
     }
     Ok(rule(
         zone,
-        StaticRule::Replacement {
+        Rule::Replacement {
             replacement: replacement_rule,
         },
         (replacement.condition.as_deref())
@@ -256,7 +256,7 @@ pub(super) fn discard_replacement(
     let you = PlayerExpr::static_controller();
     Ok(rule(
         FunctioningZone::Hand,
-        StaticRule::Replacement {
+        Rule::Replacement {
             replacement: kir::Replacement::each(
                 kir::ReplacedEvent::Move {
                     object: Scope::Source,

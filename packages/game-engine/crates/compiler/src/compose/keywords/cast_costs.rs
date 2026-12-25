@@ -218,7 +218,7 @@ pub(in crate::compose) fn land_mayhem(
     Ok(StaticAbility {
         functioning_zone: FunctioningZone::Graveyard,
         effect: StaticEffect::Rule {
-            rule: kir::StaticRule::Permit(kir::Permit::new(
+            rule: kir::Rule::Permit(kir::Permit::new(
                 kir::SetExpr::source(),
                 you,
                 kir::PlayAction::Play,

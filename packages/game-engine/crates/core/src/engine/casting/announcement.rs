@@ -9,10 +9,10 @@ use crate::engine::{
     CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown,
     FaceLayout, Frame, Object, ObjectBefore, ObjectId, PlayerId, Quantity, ResolvedEffectKind,
     RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone,
-    attachments, cast, cast_from, costs, history_query, optional_costs, play_window, publish,
-    spell_gifts, stack_costs, triggers,
+    attachments, cast, cast_from, costs, optional_costs, play_window, publish, spell_gifts,
+    stack_costs,
 };
-use mtg_contracts::kir::{CastBy, Follows, Permit};
+use mtg_contracts::kir::{CastBy, Follows, Permit, SpellCasts, SpellRuleGift};
 use std::borrow::Cow;
 
 /// CR 601.3, 702.62c: permission to start casting precedes the
@@ -544,8 +544,8 @@ pub(in crate::engine) fn follows<'t>(
         })
         .map(|then| &then.does)
         .chain(
-            spell_gifts::spent(txn, entry.id).filter_map(|(_, gives)| match gives {
-                crate::engine::SpellGift::Follows { does } => Some(does),
+            spell_gifts::spent(txn, entry.id).filter_map(|rule| match &rule.gives {
+                SpellRuleGift::Follows { does } => Some(does),
                 _ => None,
             }),
         ))
@@ -591,30 +591,13 @@ fn spend_next_spell_rules(
         .rules
         .effects
         .iter()
-        .filter(|e| match &e.kind {
-            ResolvedEffectKind::SpellRule {
-                caster,
-                spells,
-                from,
-                next: true,
-                spent_by: None,
-                ..
-            } => {
-                *caster == player
-                    && from.is_none_or(|zone| {
-                        history_query::zone_matches(zone, Some(cast_from), player)
-                    })
-                    && triggers::cast_facts_hold(
-                        txn,
-                        spells,
-                        id,
-                        facts,
-                        player.into(),
-                        true,
-                        &|_| None,
-                    )
-            }
-            _ => false,
+        .filter(|e| {
+            (e.spell_rule()).is_some_and(|(rule, bound)| {
+                rule.casts == SpellCasts::Next
+                    && e.spent_by().is_none()
+                    && bound.players.contains(&player)
+                    && spell_gifts::cast_as(txn, rule, id, facts, (player, cast_from))
+            })
         })
         .map(|e| e.id)
         .collect();
@@ -638,9 +621,9 @@ pub(in crate::engine) fn respend_next_spell_rules(
 
 /// Gives back every `next` rule the spell `id` spent.
 pub(super) fn release_next_spell_rules(txn: &mut RulesTxn, id: StackId) {
-    let spent = |kind: &ResolvedEffectKind| matches!(kind, ResolvedEffectKind::SpellRule { spent_by: Some(by), .. } if *by == id);
     let effects = txn.state.rules.effects.iter();
-    let rules: Vec<_> = effects.filter(|e| spent(&e.kind)).map(|e| e.id).collect();
+    let spent = effects.filter(|e| e.spent_by() == Some(id));
+    let rules: Vec<_> = spent.map(|e| e.id).collect();
     set_spell_rules_spent_by(txn, &rules, None);
 }
 
@@ -651,7 +634,7 @@ fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Optio
         .iter_mut()
         .filter(|e| rules.contains(&e.id))
     {
-        if let ResolvedEffectKind::SpellRule { spent_by, .. } = &mut effect.kind {
+        if let ResolvedEffectKind::Rule { spent_by, .. } = &mut effect.kind {
             *spent_by = value;
         }
     }

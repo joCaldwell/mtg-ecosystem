@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
     self, Amount, CounterPart, DamageHit, Distribution, Evaluated, EvaluatedVerb, OperandSlot,
-    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Until, Verb, VerbSignature,
+    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Verb, VerbSignature,
 };
 
 use super::super::super::{Stage, Task};
@@ -14,8 +14,7 @@ use super::battlefield_result;
 use crate::engine::kir::exec::{exchange_control, exchange_life};
 use crate::engine::{
     EventFacts, EventGroup, InstructionOutcome, Object, ObjectId, PlayerDrawAttempts, PlayerId,
-    ProposedEvent, Quantity, ResolvedEffectKind, RulesTxn, Zone, attachments, combat,
-    linked_returns, publish,
+    ProposedEvent, Quantity, RulesTxn, Zone, attachments, combat, linked_returns, publish,
 };
 
 impl RulesTxn {
@@ -357,25 +356,6 @@ fn dispatch_player_amount(
         }
         Distribution::EachSimultaneous if signature.verb == EvaluatedVerb::ExileLibraryTop => {
             txn.perform_library_exile(&task, players, &amount, block)
-        }
-        Distribution::Single if signature.verb == EvaluatedVerb::AdditionalLandPlays => {
-            let frame = txn.kernel_root()?.clone();
-            if players.as_slice() != [txn.entry(frame.stack_id)?.controller] {
-                return Err("invalid additional land-play recipient".into());
-            }
-            let actual = txn.create_resolved_effect(
-                (&frame, &task.path),
-                ResolvedEffectKind::AdditionalLandPlays { count: amount },
-                &Until::EndOfTurn,
-                block,
-            )?;
-            txn.complete_evaluated(
-                &task,
-                None,
-                [InstructionOutcome::Effect {
-                    actual: Some(actual),
-                }],
-            )
         }
         Distribution::EachSequential => {
             txn.begin_draw_sequence(task, players, amount, Vec::new(), result)

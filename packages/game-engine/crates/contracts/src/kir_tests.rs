@@ -592,7 +592,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         let co = f.characteristics_only();
         assert_eq!(co, f.matches_characteristics(&golem).is_some(), "{raw}");
         assert_eq!(
-            PlayerAction::Activate {
+            Deed::Activate {
                 abilities: ActivationBan::All,
                 sources: Some(f)
             }
@@ -601,7 +601,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
         );
     }
     assert!(
-        PlayerAction::Activate {
+        Deed::Activate {
             abilities: ActivationBan::NonMana,
             sources: None
         }

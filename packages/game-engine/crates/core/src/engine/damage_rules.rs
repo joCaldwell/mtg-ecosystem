@@ -11,8 +11,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    DamageEvent, DamageKindFilter, EventChange, EventRecipients, PlayerExpr, Pred,
-    PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Scope, StaticRule,
+    DamageEvent, DamageKindFilter, EventChange, EventRecipients, GameRule, PlayerExpr, Pred,
+    PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Rule, Scope,
 };
 use replacement::{Bindings, Bound, Reader, unnamed_rest};
 
@@ -117,12 +117,17 @@ impl RulesTxn {
     }
 }
 
-fn is_damage_rule(rule: &StaticRule) -> bool {
+fn is_damage_rule(rule: &Rule) -> bool {
     match rule {
-        StaticRule::Replacement { replacement } => {
+        Rule::Replacement { replacement } => {
             matches!(replacement.event, ReplacedEvent::Damage(_))
         }
-        rule => matches!(rule, StaticRule::DamageCantBePrevented { .. }),
+        rule => matches!(
+            rule,
+            Rule::Off {
+                what: GameRule::Prevention { .. }
+            }
+        ),
     }
 }
 fn live_damage_rule(
@@ -132,7 +137,7 @@ fn live_damage_rule(
     Ok(match replacement::live_rule(txn, key)? {
         Some(HeldRule {
             maker,
-            rule: rule @ StaticRule::Replacement { replacement },
+            rule: rule @ Rule::Replacement { replacement },
             ..
         }) if is_damage_rule(rule) => Some((maker, replacement)),
         _ => None,
@@ -145,7 +150,7 @@ fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
     Ok(txn
         .live_damage_rules()?
         .into_iter()
-        .filter(|live| matches!(live.rule, StaticRule::Replacement { .. }))
+        .filter(|live| matches!(live.rule, Rule::Replacement { .. }))
         .map(|live| live.effect())
         .collect())
 }
@@ -367,17 +372,19 @@ fn damage_unpreventable(
         return Ok(true);
     }
     for HeldRule { maker, rule, .. } in txn.live_damage_rules()? {
-        if let StaticRule::DamageCantBePrevented { event } = rule
+        if let Rule::Off {
+            what: GameRule::Prevention { event },
+        } = rule
             && damage_event_matches(txn, event, Reader::Static(maker), kind, d)?
         {
             return Ok(true);
         }
     }
     // CR 611.2a: a resolved rule watches every damage event of its kind
-    // until it ends (KIR checker `audit_installed_rule`).
+    // until it ends (`Rule::admits`).
     Ok(txn.state.rules.effects.iter().any(|effect| {
-        matches!(effect.kind, ResolvedEffectKind::DamageCantBePrevented { kind: filter }
-            if kind_matches(filter, kind))
+        matches!(effect.rule(), Some((Rule::Off { what: GameRule::Prevention { event } }, _))
+            if kind_matches(event.kind, kind))
     }))
 }
 /// The new amount of one damage event, how much of it was prevented, and its

@@ -73,11 +73,11 @@ fn look_tops(
     txn: &RulesTxn,
     prior: Option<(PlayerId, ObjectId)>,
 ) -> Result<Vec<LibraryTop>, String> {
-    use mtg_contracts::kir::{StaticEffect, StaticRule};
+    use mtg_contracts::kir::{Rule, StaticEffect};
     fn grant(effect: &StaticEffect) -> Option<(&mtg_contracts::kir::PlayerExpr, LookAudience)> {
         match effect {
             StaticEffect::Rule {
-                rule: StaticRule::LookPermission { player, audience },
+                rule: Rule::LookPermission { player, audience },
                 condition: None,
             } => Some((player, *audience)),
             _ => None,

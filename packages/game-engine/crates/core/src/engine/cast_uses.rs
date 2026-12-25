@@ -6,7 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use casting::PlayPermissionId;
-use mtg_contracts::kir::{SpellRuleGift, StaticEffect, StaticRule, Uses};
+use mtg_contracts::kir::{Rule, SpellRuleGift, StaticEffect, Uses};
 
 /// A static ability, named by the face that says it (CR 113.7a), so a count
 /// of its uses outlives its permanent.
@@ -37,8 +37,8 @@ fn stated_limit(effect: &StaticEffect) -> Option<TurnLimit> {
         return None;
     };
     let uses = match rule {
-        StaticRule::Permit(permit) => &permit.uses,
-        StaticRule::SpellAbility(grant) => match &grant.gives {
+        Rule::Permit(permit) => &permit.uses,
+        Rule::SpellAbility(grant) => match &grant.gives {
             SpellRuleGift::Option(given) => &given.limit,
             _ => return None,
         },

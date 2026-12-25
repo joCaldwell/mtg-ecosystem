@@ -845,9 +845,14 @@ pub(super) fn land_plays(
     if count.value <= 0 {
         return Err(operand("land_play_allowance", "nonpositive"));
     }
-    Ok(cx.act(Verb::AdditionalLandPlays {
-        player: PlayerExpr::you(cx.context),
-        amount: Amount::fixed(count.value),
+    Ok(cx.act(Verb::InstallRule {
+        rule: kir::Rule::AdditionalLandPlays {
+            player: PlayerExpr::you(cx.context),
+            allowance: kir::Allowance::Additional {
+                count: count.value.into(),
+            },
+        },
+        until: kir::Until::EndOfTurn,
     }))
 }
 

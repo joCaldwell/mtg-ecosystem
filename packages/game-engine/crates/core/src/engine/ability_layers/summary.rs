@@ -6,8 +6,8 @@ use crate::engine::{
 };
 use mtg_contracts::StaticAbility;
 use mtg_contracts::kir::{
-    Change, ChangeOp, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Scope, StaticRule,
-    SubtypeFamily, ZoneExpr,
+    Change, ChangeOp, Deed, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Rule, Scope,
+    SubtypeFamily, Whom, ZoneExpr,
 };
 
 /// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
@@ -136,39 +136,47 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
         }
         StaticEffect::DefinePowerToughness { .. } => {}
         StaticEffect::Rule { rule, condition } => match rule {
-            StaticRule::Combat { affects, rules } => {
+            Rule::Combat { affects, rules } => {
                 s.combat_rules = true;
                 // A published row shows outright bans alone.
-                if rules.iter().any(|rule| rule.banned().is_some()) {
-                    mark_core_rule(s, affects, condition.is_some());
+                if let Some(scope) = affects.scope()
+                    && rules.iter().any(|rule| rule.banned().is_some())
+                {
+                    mark_core_rule(s, scope, condition.is_some());
                 }
             }
-            StaticRule::Mark { affects, .. } => {
+            Rule::Mark { affects, .. } => {
                 s.marks = true;
                 mark_core_rule(s, affects, condition.is_some());
             }
-            StaticRule::ActivationProhibition(ban) => {
-                s.activation_prohibitions = true;
-                mark_core_rule(s, &ban.affects, condition.is_some());
+            Rule::Cant {
+                who: Whom::Things { things },
+                deed,
+            } => {
+                s.things_cant = true;
+                // A published row shows these bans alone.
+                if let (Deed::Activate { .. }, Some(scope)) = (deed, things.scope()) {
+                    mark_core_rule(s, scope, condition.is_some());
+                }
             }
-            StaticRule::PlayerRestriction(_) => {
-                s.player_restrictions = true;
+            Rule::Cant { .. } => {
+                s.players_cant = true;
                 if condition.is_some() {
                     s.board_dependent_core_statics = true;
                 }
             }
-            StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
-            StaticRule::SpellAbility(_) => s.spell_ability = true,
-            StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
-            StaticRule::Skip { .. } => s.skips = true,
-            StaticRule::UnspentMana { .. } => s.unspent_mana = true,
-            StaticRule::SpendMana { .. } => s.spend_as = true,
-            StaticRule::CantTurnOver { .. } => s.holds_faces = true,
-            StaticRule::CostChange {
+            Rule::MaximumHandSize { .. } => s.hand_sizes = true,
+            Rule::PlayerKeywords { .. } => s.player_keywords = true,
+            Rule::SpellAbility(_) => s.spell_ability = true,
+            Rule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
+            Rule::Skip { .. } => s.skips = true,
+            Rule::UnspentMana { .. } => s.unspent_mana = true,
+            Rule::SpendMana { .. } => s.spend_as = true,
+            Rule::CostChange {
                 of: mtg_contracts::kir::Priced::Abilities { .. },
                 ..
             } => s.activation_costs = true,
-            StaticRule::Permit(permit) => match permit.live_zone() {
+            Rule::Permit(permit) => match permit.live_zone() {
                 Some(ZoneExpr::Graveyard { of }) if of.is_you() => {
                     s.opened.graveyards = true;
                     s.opened.others_graveyards |= permit.who != PermitHolder::Is(of.clone());
@@ -182,7 +190,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                 // A card's own is read where the card is.
                 _ => {}
             },
-            StaticRule::Replacement { replacement } => {
+            Rule::Replacement { replacement } => {
                 s.replaced_events |= 1 << replacement.event.kind() as u16;
             }
             _ => {}

@@ -346,7 +346,6 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             | Verb::Discard { .. }
             | Verb::Sacrifice { .. }
             | Verb::Counter { .. }
-            | Verb::AdditionalLandPlays { .. }
             | Verb::ChangeFace { .. }
             | Verb::PartitionLibraryTop { .. }
             | Verb::Shuffle { .. }),
@@ -355,11 +354,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
         }
-        Node::Do(
-            verb @ (Verb::SetCombatRules { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. }),
-        ) => {
+        Node::Do(verb @ (Verb::InstallReplacement { .. } | Verb::InstallRule { .. })) => {
             let verb = verb.clone();
             txn.nested_effect(task, &verb, block)?;
         }

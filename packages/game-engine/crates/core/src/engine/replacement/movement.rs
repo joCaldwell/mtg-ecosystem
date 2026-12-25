@@ -4,7 +4,7 @@ use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
     Destination, EventChange, EventPattern, LibraryPlace, MoveCause, Pred, ReplacedEvent,
-    ReplacedKind, Replacement, Scope, StaticRule, ZoneExpr,
+    ReplacedKind, Replacement, Rule, Scope, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -648,7 +648,7 @@ fn printed_moves(
     };
     for (index, ability) in (0u32..).zip(&own.static_abilities) {
         let StaticEffect::Rule {
-            rule: StaticRule::Replacement { replacement },
+            rule: Rule::Replacement { replacement },
             condition: None,
         } = &ability.effect
         else {
@@ -978,7 +978,7 @@ fn paid_step(
                     return Ok(None);
                 };
                 let StaticEffect::Rule {
-                    rule: StaticRule::Replacement { replacement },
+                    rule: Rule::Replacement { replacement },
                     ..
                 } = &txn.static_text(origin)?.effect
                 else {

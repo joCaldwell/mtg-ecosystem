@@ -8,7 +8,7 @@
 //! - `steps`: combat decision requests, step dispatch, departure revalidation, and state invariants.
 
 use super::*;
-use mtg_contracts::kir::{CombatRule, CombatScope, Declaration};
+use mtg_contracts::kir::{CombatRule, Declaration};
 
 mod damage;
 mod declare;

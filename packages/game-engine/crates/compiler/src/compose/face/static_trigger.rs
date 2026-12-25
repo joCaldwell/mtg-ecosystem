@@ -326,8 +326,8 @@ pub(super) fn lower_exert_block(
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::Rule {
             condition: None,
-            rule: kir::StaticRule::Combat {
-                affects: kir::Scope::Source,
+            rule: kir::Rule::Combat {
+                affects: kir::Scope::Source.into(),
                 rules: vec![kir::CombatRule::Declare {
                     act: kir::CombatAct::Attack,
                     other: kir::CombatOther::Any,

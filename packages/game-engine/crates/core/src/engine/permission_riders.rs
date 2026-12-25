@@ -5,13 +5,13 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use cast_uses::StaticPlace;
-use mtg_contracts::kir::{Change, Node, StaticRule, Verb};
+use mtg_contracts::kir::{Change, Node, Rule, Verb};
 
 /// The program of what the play permission `of` gives.
 pub(super) fn gains<'t>(txn: &'t RulesTxn, of: &StaticOrigin) -> Option<&'t SpellProgram> {
     match &txn.static_text(of).ok()?.effect {
         StaticEffect::Rule {
-            rule: StaticRule::Permit(permit),
+            rule: Rule::Permit(permit),
             ..
         } => permit.gains().next(),
         _ => None,

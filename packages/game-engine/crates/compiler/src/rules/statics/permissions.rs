@@ -17,7 +17,7 @@ pub(super) fn look_permission(permission: &ast::LookPermission) -> Result<Static
     {
         return Ok(rule(
             FunctioningZone::Battlefield,
-            StaticRule::LinkedExileLook,
+            Rule::LinkedExileLook,
             None,
         ));
     }
@@ -39,7 +39,7 @@ pub(super) fn look_permission(permission: &ast::LookPermission) -> Result<Static
 pub(super) fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) -> StaticAbility {
     rule(
         FunctioningZone::Battlefield,
-        StaticRule::LookPermission { player, audience },
+        Rule::LookPermission { player, audience },
         None,
     )
 }
@@ -73,7 +73,7 @@ pub(super) fn play_rules(
                 kir::ZoneExpr::Exile => FunctioningZone::Exile,
                 _ => return Err(gap("play-permission:zone")),
             };
-            Ok(rule(functioning, StaticRule::Permit(permit), guard.clone()))
+            Ok(rule(functioning, Rule::Permit(permit), guard.clone()))
         })
         .collect()
 }
@@ -83,7 +83,7 @@ fn on_battlefield(permits: Vec<kir::Permit>, guard: Option<Cond>) -> Vec<StaticA
         .map(|permit| {
             rule(
                 FunctioningZone::Battlefield,
-                StaticRule::Permit(permit),
+                Rule::Permit(permit),
                 guard.clone(),
             )
         })
@@ -104,7 +104,7 @@ pub(super) fn exile_cast_spells(
     cast_this_way.then_some(())?;
     let permit = match before.last_mut().map(|ability| &mut ability.effect) {
         Some(StaticEffect::Rule {
-            rule: StaticRule::Permit(permit),
+            rule: Rule::Permit(permit),
             ..
         }) if permit.action == kir::PlayAction::Cast => Some(permit),
         _ => None,
@@ -160,7 +160,7 @@ pub(super) fn granted_graveyard_flashback(
     let cards = Thing::Card(each.filter.zone.as_deref());
     Ok(Some(rule(
         FunctioningZone::Battlefield,
-        StaticRule::Permit(kir::Permit {
+        Rule::Permit(kir::Permit {
             spell: Printed::rule().describe(&each.filter, cards)?,
             ..kir::Permit::flashback(
                 SetExpr::Matching {

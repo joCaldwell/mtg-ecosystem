@@ -792,7 +792,7 @@ impl Strategy<'_> {
                                 matches!(
                                     &a.effect,
                                     mtg_contracts::kir::StaticEffect::Rule {
-                                        rule: mtg_contracts::kir::StaticRule::Replacement {
+                                        rule: mtg_contracts::kir::Rule::Replacement {
                                             replacement: mtg_contracts::kir::Replacement {
                                                 change: mtg_contracts::kir::EventChange::Amount {
                                                     change: mtg_contracts::QuantityModification::Add { .. },

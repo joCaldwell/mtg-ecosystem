@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 
 impl RulesTxn {
     #[inline]
@@ -689,7 +689,7 @@ fn apply_occurrence_leaf(
         ProposedEvent::Lose { player, reason } => {
             // CR 104.3: the wave left out every player who can't lose.
             if !_txn.is_live(*player)
-                || _txn.player_restricted(*player, PlayerAction::LoseGame)?
+                || _txn.player_restricted(*player, Deed::LoseGame)?
                 || match reason {
                     // The singleton instruction and target were checked at the
                     // batch boundary before any occurrence could change state.

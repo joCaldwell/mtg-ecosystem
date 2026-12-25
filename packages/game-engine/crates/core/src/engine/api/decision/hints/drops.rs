@@ -10,7 +10,7 @@ use effects::{Facts, ReadAt};
 use mtg_contracts::CostTerm;
 use mtg_contracts::kir::{
     Amount, Atom, Change, Cond, CostChange, DistinctCharacteristic, HistoryEvent, Lasting,
-    ManaChange, Node, Pred, Priced, Scope, SetExpr, Stat, StaticEffect, StaticRule, Until, Verb,
+    ManaChange, Node, Pred, Priced, Rule, Scope, SetExpr, Stat, StaticEffect, Until, Verb,
     ZoneExpr,
 };
 
@@ -118,7 +118,7 @@ impl<'t> Reach<'t> {
         own: Option<ObjectId>,
         steps: &[mtg_contracts::Instruction],
     ) -> Result<(), String> {
-        use mtg_contracts::kir::{InstallableRule, Ref, visit_verbs};
+        use mtg_contracts::kir::{Deed, Ref, Rule, visit_verbs};
         let source = SetExpr::One {
             object: Ref::Source,
         };
@@ -135,7 +135,11 @@ impl<'t> Reach<'t> {
                 Verb::PutCounters { .. } => self.counters = true,
                 Verb::Sacrifice { what, .. } if *what == source => leaves = true,
                 Verb::InstallRule {
-                    rule: InstallableRule::UntapSkip { .. },
+                    rule:
+                        Rule::Cant {
+                            deed: Deed::UntapInStep { .. },
+                            ..
+                        },
                     ..
                 } => {}
                 _ => known = false,
@@ -488,7 +492,7 @@ impl<'t> Reach<'t> {
         for (holder, effect) in self.statics()?.into_iter().chain(own) {
             let StaticEffect::Rule {
                 rule:
-                    StaticRule::CostChange {
+                    Rule::CostChange {
                         of:
                             Priced::Spells {
                                 affects,
@@ -573,7 +577,7 @@ impl<'t> Reach<'t> {
         for (holder, effect) in self.statics()? {
             if let StaticEffect::Rule {
                 rule:
-                    StaticRule::CostChange {
+                    Rule::CostChange {
                         of:
                             Priced::Abilities {
                                 abilities,

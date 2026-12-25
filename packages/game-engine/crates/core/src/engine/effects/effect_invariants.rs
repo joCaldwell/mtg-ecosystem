@@ -5,7 +5,7 @@
 //! - `lasting`: lasting installed rules, play permissions, combat rules, and effect durations.
 //! - `replacement`: installed replacement effects and their object/player bindings.
 use super::*;
-use mtg_contracts::kir::{Fixed, Lasting, Lasts};
+use mtg_contracts::kir::{Fixed, Lasting};
 
 mod continuous;
 mod lasting;
@@ -243,72 +243,12 @@ fn validate_effect_node_match(
                 && (permit.price.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }
         (
-            Node::Do(Verb::AdditionalLandPlays { amount, .. }),
-            ResolvedEffectKind::AdditionalLandPlays { count },
-        ) => {
-            once && e.duration.until == Until::EndOfTurn
-                && amount.as_fixed() == Some(count)
-                && *count > Quantity::zero()
-                && e.target_handles.is_empty()
-        }
-        (
-            Node::Do(Verb::InstallRule { rule, until }),
-            saved @ (ResolvedEffectKind::PlayerRestriction { players, .. }
-            | ResolvedEffectKind::PlayerKeywords { players, .. }
-            | ResolvedEffectKind::MaximumHandSize { players, .. }),
-        ) => lasting::validate_player_rule(txn, e, once, rule, until, saved, players),
-        (
             Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::DamageCantBePrevented { event },
+                rule: printed,
                 until,
             }),
-            ResolvedEffectKind::DamageCantBePrevented { kind },
-        ) => {
-            once && *until == e.duration.until
-                && until.admits(&Lasts::Rule(rule))
-                && *kind == event.kind
-                && e.target_handles.is_empty()
-        }
-        (
-            Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::SpellRule(node_rule),
-                until,
-            }),
-            ResolvedEffectKind::SpellRule {
-                caster,
-                spells,
-                from,
-                next,
-                gives,
-                spent_by,
-            },
-        ) => lasting::validate_spell_rule(
-            txn, e, once, rule, node_rule, until, *caster, spells, *from, *next, gives, *spent_by,
-        ),
-        // CR 602.5, 701.35a, 400.7: a ban on the announced
-        // incarnation, read at resolution.
-        (
-            Node::Do(Verb::InstallRule {
-                rule:
-                    rule @ mtg_contracts::kir::InstallableRule::Activation(
-                        mtg_contracts::kir::ActivationProhibition {
-                            affects: Ref::Target { .. },
-                            abilities,
-                        },
-                    ),
-                until,
-            }),
-            ResolvedEffectKind::ActivationProhibition {
-                target,
-                abilities: saved,
-            },
-        ) => {
-            once && *until == e.duration.until
-                && until.admits(&Lasts::Rule(rule))
-                && abilities == saved
-                && txn.handles_fit(&e.target_handles, 1)
-                && txn.state.rules.cards.contains_key(&target.card)
-        }
+            ResolvedEffectKind::Rule { .. },
+        ) => once && *until == e.duration.until && lasting::valid_rule(txn, e, program, printed),
         (
             Node::Do(Verb::Continuous(Lasting {
                 hold: Fixed { what, until },
@@ -317,60 +257,6 @@ fn validate_effect_node_match(
             ResolvedEffectKind::Copy { targets, values },
         ) => continuous::validate_copy_effect(
             txn, e, program, once, what, until, changes, targets, values,
-        ),
-        (
-            Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::CantBeReplaced { event },
-                until,
-            }),
-            ResolvedEffectKind::CantBeReplaced {
-                event: saved,
-                bound,
-            },
-        ) => replacement::validate_cant_be_replaced(txn, e, once, rule, event, until, saved, bound),
-        // CR 502.3, 400.7: a skip of the incarnation bound as it
-        // was installed; it is dropped as that one leaves. Phasing
-        // out is not leaving (CR 702.26d), so the skip stays.
-        (
-            Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, yours, .. },
-                until,
-            }),
-            ResolvedEffectKind::UntapSkip {
-                target,
-                next: saved,
-                of,
-            },
-        ) => {
-            once && *until == e.duration.until
-                && until.admits(&Lasts::Rule(rule))
-                && next == saved
-                && *of == yours.then_some(e.origin.controller)
-                && txn.handles_fit(&e.target_handles, 1)
-                && txn
-                    .current(*target)
-                    .is_ok_and(|o| o.zone == Zone::Battlefield)
-        }
-        (
-            Node::Do(Verb::SetCombatRules {
-                affects,
-                rules,
-                until,
-            }),
-            ResolvedEffectKind::Combat {
-                affects: saved_scope,
-                rules: saved_rules,
-            },
-        ) => lasting::validate_combat_effect(
-            txn,
-            e,
-            program,
-            once,
-            affects,
-            rules,
-            until,
-            saved_scope,
-            saved_rules,
         ),
         _ => false,
     }

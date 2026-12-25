@@ -6,7 +6,7 @@ use super::super::matching::*;
 use super::super::*;
 use super::pattern::pattern_holds;
 use super::{EventReads, EventSeen, Observer};
-use mtg_contracts::kir::StaticRule;
+use mtg_contracts::kir::Rule;
 
 /// The statics that change what events make trigger, as one game holds them:
 /// the game just after an event, or before one that looks back (CR 603.10).
@@ -20,7 +20,7 @@ impl<'a> TriggerStatics<'a> {
         let rules = txn.static_rules(None, |rule| {
             matches!(
                 rule,
-                StaticRule::AdditionalTriggers { .. } | StaticRule::NoTriggers { .. }
+                Rule::AdditionalTriggers { .. } | Rule::NoTriggers { .. }
             )
         })?;
         Ok(Self { txn, rules })
@@ -51,7 +51,7 @@ impl<'a> TriggerStatics<'a> {
         }
         let mut extra = 0u32;
         for &HeldRule { maker, rule, .. } in &self.rules {
-            let StaticRule::AdditionalTriggers {
+            let Rule::AdditionalTriggers {
                 affects,
                 cause,
                 count,
@@ -90,7 +90,7 @@ impl<'a> TriggerStatics<'a> {
     ) -> Result<bool, String> {
         let mut stopping = vec![];
         for &HeldRule { maker, rule, .. } in &self.rules {
-            let StaticRule::NoTriggers { cause, affects } = rule else {
+            let Rule::NoTriggers { cause, affects } = rule else {
                 continue;
             };
             let reached = match (affects, object) {

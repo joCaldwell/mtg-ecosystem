@@ -141,7 +141,7 @@ pub(super) fn static_prevention(
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::Replacement { replacement },
+        Rule::Replacement { replacement },
         None,
     ))
 }

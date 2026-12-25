@@ -507,33 +507,23 @@ impl Change {
     }
 }
 
-/// What a duration ends: the four kinds of resolving effect that last.
+/// What a duration ends: the three kinds of resolving effect that last.
 pub enum Lasts<'a> {
     Changes {
         what: &'a SetExpr,
         changes: &'a [Change],
     },
-    Combat(CombatHold),
-    Rule(&'a InstallableRule),
+    Rule(&'a Rule),
     Replacement(&'a Replacement),
-}
-
-/// Whether combat rules bind one named object, which "for as long as" can
-/// ask about, or a class of creatures, perhaps of one player.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CombatHold {
-    Named,
-    Class { of_player: bool },
 }
 
 impl Until {
     /// CR 611.2a-b, 514.2, 800.4m: whether `effect` can last this long. The
     /// checker, the engine as it creates an effect and restore ask this one
-    /// rule. Changes and combat rules last any time but what a row says; an
-    /// installed rule or replacement lists the durations read so far, and
-    /// none is a rule against the others.
+    /// rule. Changes last any time but what a row says, a rule what
+    /// [`Rule::admits`] says; a replacement lists the durations read so far,
+    /// and none is a rule against the others.
     pub fn admits(&self, effect: &Lasts<'_>) -> bool {
-        use InstallableRule as R;
         match (self, effect) {
             (until, Lasts::Changes { what, changes }) => {
                 let grants = !changes.is_empty() && changes.iter().all(Change::grants);
@@ -555,39 +545,7 @@ impl Until {
                 !matches!(until, Self::DuringNextTurn | Self::NextLinkedExile)
                     && (!follows || *until == Self::Indefinite)
             }
-            // CR 611.2b: each bound names one permanent. The engine reads the
-            // player whose turn it is from the class it saved.
-            (Self::AsLongAs { .. }, Lasts::Combat(hold)) => *hold == CombatHold::Named,
-            (Self::DuringNextTurn, Lasts::Combat(hold)) => {
-                *hold == CombatHold::Class { of_player: true }
-            }
-            (Self::NextLinkedExile, Lasts::Combat(_) | Lasts::Rule(_)) => false,
-            (_, Lasts::Combat(_)) => true,
-            (Self::EndOfTurn, Lasts::Rule(rule)) => {
-                !matches!(rule, R::Activation(_) | R::UntapSkip { .. })
-            }
-            (Self::ControllerNextTurn, Lasts::Rule(rule)) => matches!(
-                rule,
-                R::Player(_)
-                    | R::PlayerKeywords { .. }
-                    | R::MaximumHandSize { .. }
-                    | R::Activation(_)
-            ),
-            (Self::EndOfControllerNextTurn | Self::DuringNextTurn, Lasts::Rule(rule)) => {
-                matches!(rule, R::Player(_))
-            }
-            (Self::AsLongAs { .. }, Lasts::Rule(rule)) => {
-                matches!(rule, R::UntapSkip { next: false, .. })
-            }
-            (Self::Indefinite, Lasts::Rule(rule)) => matches!(
-                rule,
-                R::Player(_)
-                    | R::PlayerKeywords { .. }
-                    | R::MaximumHandSize { .. }
-                    // It ends at its step or as its permanent leaves.
-                    | R::UntapSkip { next: true, .. }
-            ),
-            (Self::EndOfCombat | Self::ControllerNextStep { .. }, Lasts::Rule(_)) => false,
+            (until, Lasts::Rule(rule)) => rule.admits(until),
             // CR 400.7: "if it would leave the battlefield, exile it instead"
             // lasts while that permanent does.
             (until, Lasts::Replacement(replacement)) => match replacement.event {

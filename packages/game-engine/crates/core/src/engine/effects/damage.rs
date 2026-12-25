@@ -549,7 +549,7 @@ fn automatic_damage_pair(
             .rules
             .effects
             .iter()
-            .any(|e| e.id == id && matches!(e.kind, ResolvedEffectKind::PlayerKeywords { .. })),
+            .any(|e| e.id == id && matches!(e.rule(), Some((Rule::PlayerKeywords { .. }, _)))),
         _ => false,
     };
     if pairs.iter().all(protection) {

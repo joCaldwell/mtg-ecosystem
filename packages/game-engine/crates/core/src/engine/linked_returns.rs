@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{EntryQuestion, EntryReveals};
-use mtg_contracts::kir::{StaticEffect, StaticRule};
+use mtg_contracts::kir::{Rule, StaticEffect};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,7 +76,7 @@ impl RulesTxn {
         link_exiled_batch(self, batch)
     }
 
-    /// CR 406.3, 607.2a: see [`StaticRule::LinkedExileLook`].
+    /// CR 406.3, 607.2a: see [`Rule::LinkedExileLook`].
     #[inline]
     pub(super) fn grant_linked_looks(
         &mut self,
@@ -223,7 +223,7 @@ fn link_exile_return(
     }
 }
 /// CR 406.3, 607.2a: the live controller of `source` on the battlefield,
-/// when a [`StaticRule::LinkedExileLook`] of it lets them look at the cards
+/// when a [`Rule::LinkedExileLook`] of it lets them look at the cards
 /// exiled face down with it.
 fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
     let object = txn.current(source).ok()?;
@@ -234,7 +234,7 @@ fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
             matches!(
                 effect,
                 StaticEffect::Rule {
-                    rule: StaticRule::LinkedExileLook,
+                    rule: Rule::LinkedExileLook,
                     condition: None,
                 }
             )

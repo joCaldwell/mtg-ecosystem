@@ -6,7 +6,7 @@ use super::*;
 use copiable_identity::ValuesKey;
 use emblems::Emblem;
 use mtg_contracts::StaticAbility;
-use mtg_contracts::kir::{Cond, Lasting, Open, StaticRule};
+use mtg_contracts::kir::{Cond, Lasting, Open, Rule};
 use std::sync::{Arc, OnceLock};
 
 /// Who has a static ability: its "you", its "this" and what it keeps.
@@ -87,7 +87,7 @@ impl<'a> HeldStatic<'a> {
         }
     }
 
-    pub(in crate::engine) fn rule(&self) -> Option<(&'a StaticRule, Option<&'a Cond>)> {
+    pub(in crate::engine) fn rule(&self) -> Option<(&'a Rule, Option<&'a Cond>)> {
         match &self.ability.effect {
             StaticEffect::Rule { rule, condition } => Some((rule, condition.as_ref())),
             _ => None,
@@ -113,7 +113,7 @@ pub(in crate::engine) struct HeldRule<'a> {
     pub key: StaticKey,
     pub maker: Maker<'a>,
     pub time: u64,
-    pub rule: &'a StaticRule,
+    pub rule: &'a Rule,
 }
 
 impl HeldRule<'_> {
@@ -212,7 +212,7 @@ impl RulesTxn {
     pub(in crate::engine) fn static_rules<'a>(
         &'a self,
         sources: Option<&'a [CardId]>,
-        wanted: impl Fn(&StaticRule) -> bool,
+        wanted: impl Fn(&Rule) -> bool,
     ) -> Result<Vec<HeldRule<'a>>, String> {
         let held = held_where(self, sources, |held| {
             held.rule().is_some_and(|(rule, _)| wanted(rule))

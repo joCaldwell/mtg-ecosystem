@@ -558,12 +558,6 @@ impl Verb {
                     destination: *destination,
                 },
             ),
-            Self::AdditionalLandPlays { player, amount } => Row::by(
-                Players(player),
-                &LAND_PLAYS,
-                Evaluated::PlayerAmount { player, amount },
-            )
-            .lasting(),
             Self::Continuous(Lasting {
                 hold: Fixed { what, .. },
                 ..
@@ -571,13 +565,15 @@ impl Verb {
                 .named(EvaluatedVerb::Continuous)
                 .puts(what, Home::Stay)
                 .lasting(),
-            Self::SetCombatRules {
-                affects: CombatScope::Target { target },
+            Self::InstallRule {
+                rule:
+                    Rule::Combat {
+                        affects: Subject::Held { what },
+                        ..
+                    },
                 ..
-            } => Row::own(You).takes(target).lasting(),
-            Self::SetCombatRules { .. }
-            | Self::InstallReplacement { .. }
-            | Self::InstallRule { .. } => Row::own(You).lasting(),
+            } => Row::own(You).takes(what).lasting(),
+            Self::InstallReplacement { .. } | Self::InstallRule { .. } => Row::own(You).lasting(),
             Self::Attach { what, .. } => Row::own(You).takes(what),
             Self::Fight { .. } | Self::AddPhases { .. } | Self::SetDayNight { .. } => Row::own(You),
             Self::CopyStackObject { copier, .. } => Row::own(Players(copier)),

@@ -168,10 +168,7 @@ impl<'a> Binder<'a> {
         Self {
             recipients: match &effect.kind {
                 ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-                ResolvedEffectKind::Combat {
-                    affects: mtg_contracts::kir::CombatScope::Target { target },
-                    ..
-                } => std::slice::from_ref(target),
+                ResolvedEffectKind::Rule { bound, .. } => bound.object.as_slice(),
                 _ => &[],
             },
             lasting: true,

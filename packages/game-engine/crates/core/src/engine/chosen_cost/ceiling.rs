@@ -10,9 +10,8 @@ use crate::query::production::{
 use crate::query::{CharacteristicsFacts, Tri, matches_atom, player_in};
 use mana::{BoardProduction, EffectEnd, board_interference, effect_end, leaving_frees_mana};
 use mtg_contracts::kir::{
-    Amount, Ask, Atom, Change, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
-    PlayerAction, PlayerRestriction, ProducedType, Ref, Row, SetExpr, StaticEffect, StaticRule,
-    ZoneExpr,
+    Amount, Ask, Atom, Change, Deed, EventPattern, Lasting, Math, OfPlayer, OfThing, OfThings,
+    ProducedType, Ref, Row, Rule, SetExpr, StaticEffect, Whom, ZoneExpr,
 };
 use mtg_contracts::{CostTerm, ManaColors, ManaOutput, ManaSplit};
 use payments::ManaUse;
@@ -613,21 +612,25 @@ pub(in crate::engine) fn life_ceiling(
     player: PlayerId,
 ) -> Result<Option<Quantity>, String> {
     let bans = txn.static_rules(None, |rule| {
-        matches!(rule, StaticRule::PlayerRestriction(_))
+        matches!(
+            rule,
+            Rule::Cant {
+                who: Whom::Players { .. },
+                deed: Deed::LoseLife,
+            }
+        )
     })?;
     // An emblem never leaves to pay a cost.
     let holders: Vec<&Object> = (bans.into_iter())
         .filter(|held| {
             held.maker.you() == player
-                && matches!(held.rule, StaticRule::PlayerRestriction(PlayerRestriction {
-                    player: who,
-                    action: PlayerAction::LoseLife,
-                }) if txn.static_player(who, txn.seats(held.maker), player))
+                && (held.rule.player())
+                    .is_some_and(|who| txn.static_player(who, txn.seats(held.maker), player))
         })
         .filter_map(|held| held.maker.object())
         .collect();
-    let mut banned = txn.player_restricted(player, PlayerAction::LoseLife)?;
-    let gains = !txn.player_restricted(player, PlayerAction::GainLife)?;
+    let mut banned = txn.player_restricted(player, Deed::LoseLife)?;
+    let gains = !txn.player_restricted(player, Deed::GainLife)?;
     let mut most = Some(txn.state.rules.players[usize::from(player.0)].life.clone());
     for object in txn.state.rules.objects.values() {
         if !object.present_on_battlefield() || object.controller != player {

@@ -1,7 +1,7 @@
 //! Player activation bans (Grand Abolisher static, Abeyance EOT): priority offers, validation,
 //! payment sources, planner, published view, and expiration.
 //! CR 101.2, 109.2, 305.6, 514.2, 602.5, 603.2, 605.1a/3a, 606.3, 611.2c.
-use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred};
+use mtg_contracts::kir::{ActivationBan, Atom, Deed, Pred};
 use mtg_core::mana_advice::plan_for;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
@@ -13,7 +13,7 @@ const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
 const LIQUIMETAL_COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 
-fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
+fn restrictions(g: &Game) -> Vec<Vec<Deed>> {
     (0..4).map(|s| g.player_restrictions(PlayerId(s))).collect()
 }
 
@@ -73,12 +73,12 @@ fn at(g: &mut Game, holder: u8, owner: u8, step: TurnStep) {
 #[test]
 fn grand_abolisher_and_abeyance_activation_bans() {
     let abol_rules = vec![
-        PlayerAction::Cast {
+        Deed::Cast {
             spells: Pred(vec![]),
             from: None,
             after: 0,
         },
-        PlayerAction::Activate {
+        Deed::Activate {
             abilities: ActivationBan::All,
             sources: Some(Pred(vec![Atom::AnyType {
                 kinds: vec![
@@ -151,7 +151,7 @@ fn grand_abolisher_and_abeyance_activation_bans() {
     check(&g, "life 1=41");
 
     // Abeyance: non-mana ban across battlefield, loyalty, hand cycling, GY unearth; expires at P2 upkeep.
-    const ABEYANCE_BAN: PlayerAction = PlayerAction::Activate {
+    const ABEYANCE_BAN: Deed = Deed::Activate {
         abilities: ActivationBan::NonMana,
         sources: None,
     };

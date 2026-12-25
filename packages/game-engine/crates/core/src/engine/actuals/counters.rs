@@ -152,9 +152,7 @@ fn committed_damage_placements(
                         return Err("replaced life loss differs from the damage".into());
                     }
                     expected.subtract(&row.amount);
-                } else if !prior
-                    .player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)?
-                {
+                } else if !prior.player_restricted(player, mtg_contracts::kir::Deed::LoseLife)? {
                     expected.subtract(&amount);
                 }
                 Some((previous, expected))

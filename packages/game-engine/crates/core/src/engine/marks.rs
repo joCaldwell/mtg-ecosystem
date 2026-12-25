@@ -5,7 +5,7 @@
 use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, Cmp, Context, EventObjectRole, MarkChange, MarkHolder, Node, Past,
-    PlayerCounterKind, PlayerExpr, Pred, Ref, SetExpr, StaticRule, Verb,
+    PlayerCounterKind, PlayerExpr, Pred, Ref, Rule, SetExpr, Verb,
 };
 use mtg_contracts::marks::{MAX_SPEED, MarkShare};
 use std::sync::LazyLock;
@@ -495,8 +495,8 @@ pub(super) fn effective(
     debug_assert!(sources.is_none_or(|s| s == txn.static_source_index()));
     let summary = txn.static_summary();
     if summary.unresolved || summary.marks {
-        for held in txn.static_rules(sources, |rule| matches!(rule, StaticRule::Mark { .. }))? {
-            if let StaticRule::Mark { affects, name } = held.rule
+        for held in txn.static_rules(sources, |rule| matches!(rule, Rule::Mark { .. }))? {
+            if let Rule::Mark { affects, name } = held.rule
                 && txn.declaration_scope(affects, held.maker, object.id)?
             {
                 marks.give(given_by(*name, held.maker.you()));

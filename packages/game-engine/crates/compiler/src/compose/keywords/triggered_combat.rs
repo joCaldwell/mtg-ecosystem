@@ -116,7 +116,7 @@ fn mentor(block: u32) -> TriggeredAbility {
 /// defending player controls block this creature this combat if able. If you
 /// do, untap that creature."
 fn provoke(block: u32) -> TriggeredAbility {
-    use kir::{Atom, CombatAct, CombatOther, CombatRule, CombatScope, Node, Pred, Ref, SetExpr};
+    use kir::{Atom, CombatAct, CombatOther, CombatRule, Node, Pred, Ref, Rule, Subject};
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.targets.push(TargetSpec::new(
         0,
@@ -130,16 +130,16 @@ fn provoke(block: u32) -> TriggeredAbility {
             },
         ]))],
     ));
-    let block_this = Verb::SetCombatRules {
-        affects: CombatScope::Target {
-            target: SetExpr::target(0),
+    let block_this = Verb::InstallRule {
+        rule: Rule::Combat {
+            affects: Subject::held(Ref::target(0)),
+            rules: vec![CombatRule::must(
+                CombatAct::Block,
+                CombatOther::Creature {
+                    object: Ref::Source,
+                },
+            )],
         },
-        rules: vec![CombatRule::must(
-            CombatAct::Block,
-            CombatOther::Creature {
-                object: Ref::Source,
-            },
-        )],
         until: kir::Until::EndOfCombat,
     };
     program.instructions.push(kernel(

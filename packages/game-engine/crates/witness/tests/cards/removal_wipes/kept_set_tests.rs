@@ -187,8 +187,8 @@ fn promise_of_loyalty_binds_each_kept_creature_while_it_has_its_counter() {
         theirs.target_handles = ours.target_handles.clone();
     });
     let elsewhere = forge(&|g| {
-        if let ResolvedEffectKind::Combat { rules, .. } = &mut g.state.rules.effects[1].kind
-            && let CombatRule::Declare { other, .. } = &mut rules[0]
+        if let ResolvedEffectKind::Rule { bound, .. } = &mut g.state.rules.effects[1].kind
+            && let CombatRule::Declare { other, .. } = &mut bound.combat[0]
         {
             *other = CombatOther::player(BoundPlayer::Is(PlayerId(2)));
         }

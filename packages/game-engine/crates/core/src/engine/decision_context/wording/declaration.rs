@@ -256,7 +256,7 @@ fn attack_requirement(
     let on = txn.combat_rules_on(&live, object, None).ok()?;
     let said = on
         .into_iter()
-        .flat_map(|live| live.rules.iter().map(|rule| (live.source, rule)));
+        .flat_map(|live| live.rules.iter().map(|rule| (live.source(txn), rule)));
     for (source, rule) in said {
         let clause = match rule {
             CombatRule::Declare {

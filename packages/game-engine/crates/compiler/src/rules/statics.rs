@@ -3,9 +3,9 @@
 use super::*;
 use crate::operands::{Printed, Thing};
 use kir::{
-    ActivationBan, ActivationProhibition, Allowance, Change, Cond, CostChange, GrantedAbility,
-    HandSizeChange, HistoryZone, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
-    Scope, SetExpr, SpellAbilityGrant, StaticRule, UntapStepRule, ZoneExpr,
+    ActivationBan, Allowance, Change, Cond, CostChange, Deed, GameRule, GrantedAbility,
+    HandSizeChange, HistoryZone, ManaChange, Priced, PricedAction, Rule, Scope, SetExpr,
+    SpellCasts, SpellRule, UntapStepRule, Whom, ZoneExpr,
 };
 
 mod body;
@@ -116,11 +116,7 @@ fn ability(functioning_zone: FunctioningZone, effect: StaticEffect) -> StaticAbi
     }
 }
 
-fn rule(
-    functioning_zone: FunctioningZone,
-    rule: StaticRule,
-    condition: Option<Cond>,
-) -> StaticAbility {
+fn rule(functioning_zone: FunctioningZone, rule: Rule, condition: Option<Cond>) -> StaticAbility {
     ability(functioning_zone, StaticEffect::Rule { rule, condition })
 }
 
@@ -230,7 +226,7 @@ fn lower_conditional(
                 effect:
                     StaticEffect::Rule {
                         rule:
-                            StaticRule::CostChange {
+                            Rule::CostChange {
                                 of:
                                     Priced::Spells {
                                         affects: Scope::Source,
@@ -271,7 +267,7 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             // A cast grant is read as the spell becomes cast; its
             // checker admits no condition.
             StaticEffect::Rule {
-                rule: StaticRule::SpellAbility(_),
+                rule: Rule::SpellAbility(_),
                 ..
             } => return Err(gap("spell-grant:condition")),
             StaticEffect::Continuous(kir::Lasting {
@@ -312,6 +308,22 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
         *condition = and(condition.take(), Some(guard.clone()));
     }
     Ok(abilities)
+}
+
+/// CR 101.2: "[permanents or spells] can't be ...".
+fn cant(affects: Scope, deed: Deed) -> Rule {
+    Rule::Cant {
+        who: affects.into(),
+        deed,
+    }
+}
+
+/// CR 101.2: "[players] can't ...".
+pub(in crate::rules) fn players_cant(player: PlayerExpr, deed: Deed) -> Rule {
+    Rule::Cant {
+        who: Whom::Players { player },
+        deed,
+    }
 }
 
 /// CR 613.6: the changes one sentence makes to the same objects under the
@@ -366,8 +378,8 @@ pub(crate) fn lower_static(
                 Err(refused) => {
                     return Ok(vec![rule(
                         Battlefield,
-                        StaticRule::Combat {
-                            affects: scope(&x.what, false)?,
+                        Rule::Combat {
+                            affects: scope(&x.what, false)?.into(),
                             rules: against_defenders(x).ok_or(refused)??,
                         },
                         None,
@@ -382,15 +394,15 @@ pub(crate) fn lower_static(
                 } else {
                     Battlefield
                 };
-                rule(zone, StaticRule::CantBeCountered { affects }, condition)
+                rule(zone, cant(affects, Deed::BeCountered), condition)
             } else if *x.action == ast::CantAction::Transform {
                 let affects = scope(&x.what, false)?;
-                rule(Battlefield, StaticRule::CantTurnOver { affects }, condition)
+                rule(Battlefield, cant(affects, Deed::TurnOver), condition)
             } else {
                 rule(
                     Battlefield,
-                    StaticRule::Combat {
-                        affects: scope(&x.what, false)?,
+                    Rule::Combat {
+                        affects: scope(&x.what, false)?.into(),
                         rules: prohibition(&x.action)?,
                     },
                     condition,
@@ -407,7 +419,7 @@ pub(crate) fn lower_static(
             };
             rule(
                 Battlefield,
-                StaticRule::AdditionalLandPlays {
+                Rule::AdditionalLandPlays {
                     player: whom(&x.allowance.who)?,
                     allowance,
                 },
@@ -453,7 +465,7 @@ pub(crate) fn lower_static(
                 let condition = x.replacement.condition.as_deref().map(condition);
                 rule(
                     Battlefield,
-                    StaticRule::Replacement { replacement },
+                    Rule::Replacement { replacement },
                     condition.transpose()?,
                 )
             }
@@ -565,7 +577,7 @@ pub(crate) fn lower_static(
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),
         S::CrewContribution(x) => rule(
             Battlefield,
-            StaticRule::CostContribution {
+            Rule::CostContribution {
                 contribution: cost_contribution(x)?,
             },
             None,

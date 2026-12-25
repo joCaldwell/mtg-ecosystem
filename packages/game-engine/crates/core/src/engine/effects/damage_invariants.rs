@@ -653,7 +653,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     _ => None,
                 };
                 let Some(StaticEffect::Rule {
-                    rule: StaticRule::Replacement { replacement },
+                    rule: Rule::Replacement { replacement },
                     ..
                 }) = text.map(|a| &a.effect)
                 else {

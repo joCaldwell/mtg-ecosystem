@@ -15,6 +15,7 @@ mod damage_invariants;
 pub(in crate::engine) mod display;
 mod effect_invariants;
 mod projection;
+mod rule;
 mod statics;
 
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect (internal rules type).
@@ -116,9 +117,11 @@ pub struct VisiblePtDelta {
     pub toughness: Quantity,
 }
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
-    ManaChange, Node, Past, PlayerExpr, Pred, Ref, ReplacedEvent, SetExpr, StaticRule, Until, Verb,
+    Amount, Change, ChangeOp, DamageEvent, Deed, EventChange, Fixed, GameRule, Lasting, Layer,
+    Node, Past, PlayerExpr, Pred, Ref, ReplacedEvent, Rule, SetExpr, Until, Verb,
 };
+pub use rule::RuleBound;
+pub(in crate::engine) use rule::{AskedObject, RuleBy, RuleNow};
 pub(in crate::engine) use statics::{Facts, Holder, ReadAt, StaticChange, UntapStepSet};
 
 macro_rules! effect_id {
@@ -299,14 +302,10 @@ impl ResolvedEffect {
             return None;
         }
         match &self.kind {
-            ResolvedEffectKind::PlayerRestriction { players, .. } => match players.as_slice() {
+            ResolvedEffectKind::Rule { bound, .. } => match bound.players.as_slice() {
                 [player] => Some(*player),
                 _ => None,
             },
-            ResolvedEffectKind::Combat {
-                affects: CombatScope::Matching { of, .. },
-                ..
-            } => *of,
             ResolvedEffectKind::Permit { players, .. } => match players.as_slice() {
                 [player] => Some(*player),
                 _ => None,
@@ -318,17 +317,6 @@ impl ResolvedEffect {
     /// CR 601.2e: see [`ResolvedEffectKind::Permit`].
     pub(in crate::engine) fn over(&self) -> bool {
         matches!(self.kind, ResolvedEffectKind::Permit { over: true, .. })
-    }
-
-    pub(super) fn additional_land_plays(&self, player: PlayerId, turn: u64) -> Option<&Quantity> {
-        match &self.kind {
-            ResolvedEffectKind::AdditionalLandPlays { count }
-                if self.origin.controller == player && self.duration.turn == turn =>
-            {
-                Some(count)
-            }
-            _ => None,
-        }
     }
 }
 /// CR 608.2h, 611.2c: the captured objects `event` can happen to, when it
@@ -381,8 +369,10 @@ impl ResolvedEffectKind {
 
     /// CR 702.16e,j: only the grant protecting this hit's player prevents damage.
     fn protects_player(&self, recipient: &DamageRecipient) -> bool {
-        matches!((self, recipient), (Self::PlayerKeywords { players, keywords }, DamageRecipient::Player { player })
-            if players.contains(player) && keywords.contains(&KeywordAbility::ProtectionFromEverything))
+        matches!((self, recipient), (Self::Rule { rule, bound, .. }, DamageRecipient::Player { player })
+            if bound.players.contains(player)
+                && matches!(&**rule, Rule::PlayerKeywords { keywords, .. }
+                    if keywords.contains(&KeywordAbility::ProtectionFromEverything)))
     }
 
     /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
@@ -394,25 +384,8 @@ impl ResolvedEffectKind {
             | Self::Permit {
                 objects: targets, ..
             } => targets.into(),
-            Self::Replacement { bound, .. } | Self::CantBeReplaced { bound, .. } => {
-                bound.objects().into()
-            }
-            Self::ActivationProhibition { target, .. }
-            | Self::UntapSkip { target, .. }
-            | Self::Combat {
-                affects: CombatScope::Target { target },
-                ..
-            } => std::slice::from_ref(target).into(),
-            Self::Combat {
-                affects: CombatScope::Matching { .. },
-                ..
-            }
-            | Self::AdditionalLandPlays { .. }
-            | Self::PlayerRestriction { .. }
-            | Self::PlayerKeywords { .. }
-            | Self::MaximumHandSize { .. }
-            | Self::SpellRule { .. }
-            | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
+            Self::Replacement { bound, .. } => bound.objects().into(),
+            Self::Rule { bound, .. } => bound.objects(),
         }
     }
     /// CR 400.7, 611.2c: the only objects this effect can act on, so it does
@@ -427,23 +400,16 @@ impl ResolvedEffectKind {
             Self::Replacement {
                 replacement, bound, ..
             } => happens_to(&replacement.event, bound).map(Into::into),
-            Self::CantBeReplaced { event, bound } => happens_to(event, bound).map(Into::into),
-            Self::ActivationProhibition { target, .. }
-            | Self::UntapSkip { target, .. }
-            | Self::Combat {
-                affects: CombatScope::Target { target },
-                ..
-            } => Some(std::slice::from_ref(target).into()),
-            Self::Combat {
-                affects: CombatScope::Matching { .. },
-                ..
-            }
-            | Self::AdditionalLandPlays { .. }
-            | Self::PlayerRestriction { .. }
-            | Self::PlayerKeywords { .. }
-            | Self::MaximumHandSize { .. }
-            | Self::SpellRule { .. }
-            | Self::DamageCantBePrevented { .. } => None,
+            Self::Rule { rule, bound, .. } => match (&**rule, &bound.object) {
+                (_, Some(object)) => Some(std::slice::from_ref(object).into()),
+                (
+                    Rule::Off {
+                        what: GameRule::Replacement { event },
+                    },
+                    None,
+                ) => happens_to(event, &bound.names).map(Into::into),
+                _ => None,
+            },
         }
     }
     /// The objects an effect-creation event's footprint records (`batch.rs`
@@ -456,24 +422,8 @@ impl ResolvedEffectKind {
                 Some(target) => vec![target].into(),
                 None => std::borrow::Cow::default(),
             },
-            Self::ActivationProhibition { target, .. }
-            | Self::UntapSkip { target, .. }
-            | Self::Combat {
-                affects: CombatScope::Target { target },
-                ..
-            } => std::slice::from_ref(target).into(),
-            Self::Permit { .. }
-            | Self::Combat {
-                affects: CombatScope::Matching { .. },
-                ..
-            }
-            | Self::AdditionalLandPlays { .. }
-            | Self::PlayerRestriction { .. }
-            | Self::PlayerKeywords { .. }
-            | Self::MaximumHandSize { .. }
-            | Self::SpellRule { .. }
-            | Self::CantBeReplaced { .. }
-            | Self::DamageCantBePrevented { .. } => std::borrow::Cow::default(),
+            Self::Rule { bound, .. } => bound.object.as_slice().into(),
+            Self::Permit { .. } => std::borrow::Cow::default(),
         }
     }
     /// CR 701.19a: the one permanent whose destruction this replaces.
@@ -492,25 +442,22 @@ impl ResolvedEffectKind {
     pub(super) fn ends_with_incarnation(&self) -> Option<ObjectId> {
         match self {
             Self::Replacement { .. } => self.shields(),
-            Self::UntapSkip { target, .. } => Some(*target),
             Self::Copy { targets, .. } => match targets.as_slice() {
                 [only] => Some(*only),
                 _ => None,
             },
-            Self::CantBeReplaced { bound, .. } => match bound.objects().as_slice() {
-                [only] => Some(*only),
+            Self::Rule { rule, bound, .. } => match &**rule {
+                Rule::Cant {
+                    deed: Deed::UntapInStep { .. },
+                    ..
+                } => bound.object,
+                Rule::Off { .. } => match bound.names.objects().as_slice() {
+                    [only] => Some(*only),
+                    _ => None,
+                },
                 _ => None,
             },
-            Self::Continuous { .. }
-            | Self::Combat { .. }
-            | Self::AdditionalLandPlays { .. }
-            | Self::PlayerRestriction { .. }
-            | Self::PlayerKeywords { .. }
-            | Self::MaximumHandSize { .. }
-            | Self::DamageCantBePrevented { .. }
-            | Self::ActivationProhibition { .. }
-            | Self::SpellRule { .. }
-            | Self::Permit { .. } => None,
+            Self::Continuous { .. } | Self::Permit { .. } => None,
         }
     }
     /// CR 607.2a: a permission to play whatever its source has exiled.
@@ -534,16 +481,7 @@ impl ResolvedEffectKind {
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous(_)),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
             Self::Permit { .. } => matches!(verb, Verb::Permit { .. }),
-            Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
-            Self::Combat { .. } => matches!(verb, Verb::SetCombatRules { .. }),
-            Self::PlayerRestriction { .. }
-            | Self::PlayerKeywords { .. }
-            | Self::MaximumHandSize { .. }
-            | Self::DamageCantBePrevented { .. }
-            | Self::ActivationProhibition { .. }
-            | Self::UntapSkip { .. }
-            | Self::CantBeReplaced { .. }
-            | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
+            Self::Rule { .. } => matches!(verb, Verb::InstallRule { .. }),
         }
     }
     /// CR 613.1b: this effect's change of control.
@@ -595,67 +533,14 @@ pub enum ResolvedEffectKind {
         targets: Vec<ObjectId>,
         values: CopiedValues,
     },
-    /// CR 508.1c-d, 509.1b, 611.2c: combat rules in force on one captured
-    /// object, or on the current creatures of a class.
-    Combat {
-        affects: CombatScope<ObjectId, PlayerId, ObjectId>,
-        rules: Vec<combat::LiveRule>,
-    },
-    AdditionalLandPlays {
-        count: Quantity,
-    },
-    /// CR 101.2, 611.2c: the players the rule named as it was installed
-    /// can't take `action` (`Verb::InstallRule`).
-    PlayerRestriction {
-        players: Vec<PlayerId>,
-        action: mtg_contracts::kir::PlayerAction,
-    },
-    PlayerKeywords {
-        players: Vec<PlayerId>,
-        keywords: Vec<KeywordAbility>,
-    },
-    MaximumHandSize {
-        players: Vec<PlayerId>,
-        change: mtg_contracts::kir::HandSizeChange,
-    },
-    /// CR 615.12: damage of `kind` can't be prevented
-    /// (`Verb::InstallRule`; the checker admits no source or recipient).
-    DamageCantBePrevented {
-        kind: mtg_contracts::kir::DamageKindFilter,
-    },
-    /// CR 602.5, 701.35a, 400.7: the activated abilities `abilities` names
-    /// of this captured incarnation can't be activated, whoever controls it
-    /// (`Verb::InstallRule`).
-    ActivationProhibition {
-        target: ObjectId,
-        abilities: mtg_contracts::kir::ActivationBan,
-    },
-    /// CR 502.3, 400.7: this captured incarnation doesn't untap during its
-    /// controller's untap step (`Verb::InstallRule`). A `next` rule is spent
-    /// as that step's untap commits; either ends as the permanent leaves.
-    /// `of`: only in that player's untap step, whoever controls it then.
-    UntapSkip {
-        target: ObjectId,
-        next: bool,
-        of: Option<PlayerId>,
-    },
-    /// CR 614.17, 701.19c: no effect that watches exactly `event` applies
-    /// (`Verb::InstallRule`).
-    CantBeReplaced {
-        event: ReplacedEvent,
-        bound: replacement::Bindings,
-    },
-    /// CR 113.10, 611.2a, 611.2f, 601.2i: a rule over the spells `caster`
-    /// casts from `from` while the effect lasts (`Verb::InstallRule`). A
-    /// `next` rule is spent by the first matching spell put on the stack
-    /// (CR 601.2a) and stays, naming it, until it ends.
-    SpellRule {
-        caster: PlayerId,
-        spells: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<mtg_contracts::kir::HistoryZone>,
-        next: bool,
-        gives: SpellGift,
+    /// CR 611.2a-c: a rule of the game an instruction made
+    /// (`Verb::InstallRule`), as printed but with each answer it reads told,
+    /// and what it named then.
+    Rule {
+        rule: Box<Rule>,
+        bound: Box<RuleBound>,
+        /// CR 601.2a, 611.2f: the spell that used up a rule for the next one.
+        /// It stays, naming the spell, until it ends.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spent_by: Option<StackId>,
     },
@@ -681,35 +566,6 @@ pub enum ResolvedEffectKind {
         /// stays until the turn's cleanup.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         over: bool,
-    },
-}
-/// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SpellGift {
-    /// CR 113.7a, 113.10a: the cast trigger of the install step `step` of
-    /// the effect's face (`Definition::grant_steps`); the effect keeps no
-    /// copy, so a stacked trigger reads it from the face.
-    Trigger { step: u32 },
-    /// CR 101.2.
-    CantBeCountered,
-    /// CR 702.51a, 702.126a.
-    TapPayment {
-        keyword: mtg_contracts::kir::TapKeyword,
-    },
-    /// CR 118.9: the cast option of the install step `step`, as a trigger's.
-    Option { step: u32 },
-    /// CR 601.3b.
-    AsThoughFlash,
-    /// CR 614.1c.
-    Follows { does: mtg_contracts::kir::Follows },
-    /// CR 601.2f, 608.2h: the change, `times` over if the rule counted
-    /// something as it was installed.
-    Cost {
-        change: ManaChange,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        times: Option<Quantity>,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -834,7 +690,6 @@ fn instruction_until(verb: Option<&Verb>) -> Until {
             })
             | Verb::InstallReplacement { until, .. }
             | Verb::InstallRule { until, .. }
-            | Verb::SetCombatRules { until, .. }
             | Verb::Permit { until, .. },
         ) => until.clone(),
         Some(verb)

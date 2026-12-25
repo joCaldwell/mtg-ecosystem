@@ -4,7 +4,7 @@
 use super::*;
 use mtg_contracts::{
     CastKeyword, KeywordAbility,
-    kir::{HistoryZone, SpendAs, StaticRule},
+    kir::{HistoryZone, Rule, SpendAs},
     mana_spend::{PaidObject, PaidSpell, Paying, PayingFor, payable},
 };
 
@@ -289,10 +289,10 @@ fn static_spend(
     if !summary.unresolved && !summary.spend_as {
         return Ok(None);
     }
-    let rules = txn.static_rules(None, |rule| matches!(rule, StaticRule::SpendMana { .. }))?;
+    let rules = txn.static_rules(None, |rule| matches!(rule, Rule::SpendMana { .. }))?;
     Ok((rules.into_iter())
         .filter_map(|held| match held.rule {
-            StaticRule::SpendMana {
+            Rule::SpendMana {
                 player: who,
                 on,
                 spend,

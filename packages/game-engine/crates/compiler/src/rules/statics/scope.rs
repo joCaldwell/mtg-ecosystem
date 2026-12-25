@@ -98,7 +98,11 @@ pub(super) fn on_host(
                 ..
             })
             | StaticEffect::Rule {
-                rule: StaticRule::Combat { affects, .. },
+                rule:
+                    Rule::Combat {
+                        affects: kir::Subject::Live { scope: affects, .. },
+                        ..
+                    },
                 condition: None,
             } => affects,
             _ => return Err(gap("conditional:is_filter:effect")),
@@ -126,7 +130,11 @@ pub(super) fn same_host(
                 ..
             })
             | StaticEffect::Rule {
-                rule: StaticRule::Combat { affects, .. },
+                rule:
+                    Rule::Combat {
+                        affects: kir::Subject::Live { scope: affects, .. },
+                        ..
+                    },
                 ..
             } => affects.attachment().is_some().then_some(affects),
             _ => None,

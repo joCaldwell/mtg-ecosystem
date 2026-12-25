@@ -8,9 +8,8 @@ use cast::OptionRef;
 use copiable_identity::ValuesKey;
 use history_query::{HistoryContext, HistoryId};
 use mtg_contracts::kir::{
-    Amount, CostN, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
-    InstallableRule, PlayPrice, Pred, SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift,
-    StaticEffect, StaticRule, Verb,
+    Amount, CostN, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, PlayPrice,
+    Pred, Rule, SpellCasts, SpellOptionGift, SpellRule, SpellRuleGift, StaticEffect, Verb,
 };
 use optional_costs::KeyedOption;
 use std::borrow::Cow;
@@ -68,7 +67,7 @@ impl<'a> SpellCast<'a> {
         &self,
         txn: &RulesTxn,
         maker: Maker<'_>,
-        grant: &SpellAbilityGrant,
+        grant: &SpellRule,
     ) -> Result<bool, String> {
         if (grant.spells.matches_characteristics(&self.characteristics)).is_some() {
             return Ok(self.reaches(grant.from, &grant.spells));
@@ -82,26 +81,18 @@ impl<'a> SpellCast<'a> {
     pub(super) fn rules<'t>(
         &self,
         txn: &'t RulesTxn,
-    ) -> impl Iterator<Item = (&'t ResolvedEffect, &'t SpellGift)> {
+    ) -> impl Iterator<Item = (&'t ResolvedEffect, &'t SpellRule, &'t effects::RuleBound)> {
         txn.state.rules.effects.iter().filter_map(|effect| {
-            let ResolvedEffectKind::SpellRule {
-                caster,
-                spells,
-                from,
-                next,
-                gives,
-                spent_by,
-            } = &effect.kind
-            else {
-                return None;
-            };
-            let spent = if *next { *spent_by } else { None };
-            let applies = if *next && self.entry.is_some() {
+            let (rule, bound) = effect.spell_rule()?;
+            let spent = effect.spent_by();
+            let applies = if rule.casts == SpellCasts::Next && self.entry.is_some() {
                 spent == self.entry
             } else {
-                spent.is_none() && *caster == self.caster && self.reaches(*from, spells)
+                spent.is_none()
+                    && bound.players.contains(&self.caster)
+                    && self.reaches(rule.from, &rule.spells)
             };
-            applies.then_some((effect, gives))
+            applies.then_some((effect, rule, bound))
         })
     }
 
@@ -110,14 +101,14 @@ impl<'a> SpellCast<'a> {
         &self,
         txn: &'t RulesTxn,
         wanted: impl Fn(&SpellRuleGift) -> bool,
-    ) -> Result<Vec<(StaticKey, &'t SpellAbilityGrant)>, String> {
+    ) -> Result<Vec<(StaticKey, &'t SpellRule)>, String> {
         let mut grants = vec![];
         if !any_static(txn) {
             return Ok(grants);
         }
-        let gives = |rule: &StaticRule| matches!(rule, StaticRule::SpellAbility(grant) if wanted(&grant.gives));
+        let gives = |rule: &Rule| matches!(rule, Rule::SpellAbility(grant) if wanted(&grant.gives));
         for held in txn.static_rules(None, gives)? {
-            if let StaticRule::SpellAbility(grant) = held.rule
+            if let Rule::SpellAbility(grant) = held.rule
                 && txn.static_player(&grant.caster, txn.seats(held.maker), self.caster)
                 && self.granted_by(txn, held.maker, grant)?
                 && self.is_nth(txn, grant)?
@@ -131,8 +122,8 @@ impl<'a> SpellCast<'a> {
     /// CR 611.3a: whether it is the caster's `nth` matching cast of the
     /// turn. The history has a cast once it is complete (CR 601.2i), so
     /// until then it is one more than the casts before it.
-    fn is_nth(&self, txn: &RulesTxn, grant: &SpellAbilityGrant) -> Result<bool, String> {
-        let Some(nth) = grant.nth else {
+    fn is_nth(&self, txn: &RulesTxn, grant: &SpellRule) -> Result<bool, String> {
+        let SpellCasts::Nth(nth) = grant.casts else {
             return Ok(true);
         };
         let history = &txn.state.rules.history;
@@ -147,8 +138,7 @@ impl<'a> SpellCast<'a> {
 
 /// Whether a static or a resolved rule may give spells something.
 pub(super) fn any(txn: &RulesTxn) -> bool {
-    let rule = |e: &ResolvedEffect| matches!(e.kind, ResolvedEffectKind::SpellRule { .. });
-    any_static(txn) || txn.state.rules.effects.iter().any(rule)
+    any_static(txn) || (txn.state.rules.effects.iter()).any(|e| e.spell_rule().is_some())
 }
 
 /// Whether any static on the battlefield may give spells something.
@@ -158,29 +148,26 @@ pub(super) fn any_static(txn: &RulesTxn) -> bool {
 }
 
 /// CR 611.2f: the `next` rules the spell `id` spent.
-pub(super) fn spent(
-    txn: &RulesTxn,
-    id: StackId,
-) -> impl Iterator<Item = (&ResolvedEffect, &SpellGift)> {
-    txn.state
-        .rules
-        .effects
-        .iter()
-        .filter_map(move |effect| match &effect.kind {
-            ResolvedEffectKind::SpellRule {
-                gives,
-                spent_by: Some(by),
-                ..
-            } if *by == id => Some((effect, gives)),
-            _ => None,
-        })
+pub(super) fn spent(txn: &RulesTxn, id: StackId) -> impl Iterator<Item = &SpellRule> {
+    (txn.state.rules.effects.iter())
+        .filter(move |effect| effect.spent_by() == Some(id))
+        .filter_map(|effect| Some(effect.spell_rule()?.0))
 }
 
-fn matching_casts(
-    grant: &SpellAbilityGrant,
-    window: HistoryWindow,
-    player: HistoryPlayer,
-) -> HistoryQuery {
+/// CR 601.2a, 611.2f: whether a resolved rule covers the spell `id` with these
+/// `facts`, which `caster` cast from `from`.
+pub(super) fn cast_as(
+    txn: &RulesTxn,
+    rule: &SpellRule,
+    id: StackId,
+    facts: &ObjectBefore,
+    (caster, from): (PlayerId, Zone),
+) -> bool {
+    (rule.from).is_none_or(|zone| history_query::zone_matches(zone, Some(from), caster))
+        && triggers::cast_facts_hold(txn, &rule.spells, id, facts, caster.into(), true, &|_| None)
+}
+
+fn matching_casts(grant: &SpellRule, window: HistoryWindow, player: HistoryPlayer) -> HistoryQuery {
     let filter = HistoryCast {
         from: grant.from,
         spell: grant.spells.clone(),
@@ -194,12 +181,12 @@ fn matching_casts(
 /// to and including it, whether or not the grantor was there.
 pub(super) fn nth_cast(
     txn: &RulesTxn,
-    grant: &SpellAbilityGrant,
+    grant: &SpellRule,
     cast: StackId,
     caster: PlayerId,
     controller: PlayerId,
 ) -> Result<bool, String> {
-    let Some(nth) = grant.nth else {
+    let SpellCasts::Nth(nth) = grant.casts else {
         return Ok(true);
     };
     let query = matching_casts(
@@ -265,7 +252,7 @@ impl GivenOption {
         };
         match &face.static_abilities.get(static_ability as usize)?.effect {
             StaticEffect::Rule {
-                rule: StaticRule::SpellAbility(grant),
+                rule: Rule::SpellAbility(grant),
                 ..
             } => match &grant.gives {
                 SpellRuleGift::Option(given) => Some(given),
@@ -337,7 +324,7 @@ fn installed_option(face: &Definition, step: u32) -> Option<&SpellOptionGift> {
     match face.grant_steps().get(step as usize)?.1 {
         Verb::InstallRule {
             rule:
-                InstallableRule::SpellRule(SpellRule {
+                Rule::SpellAbility(SpellRule {
                     gives: SpellRuleGift::Option(given),
                     ..
                 }),
@@ -353,7 +340,7 @@ pub(super) fn any_timed(txn: &RulesTxn) -> Result<bool, String> {
     Ok(any_static(txn)
         && (txn.held_statics(None)?.iter()).any(|held| {
             matches!(held.effect(), StaticEffect::Rule {
-                rule: StaticRule::SpellAbility(SpellAbilityGrant {
+                rule: Rule::SpellAbility(SpellRule {
                     gives: SpellRuleGift::Option(given),
                     ..
                 }),
@@ -472,13 +459,12 @@ pub(super) fn given_options(
             gifts.push((ability_layers::grant_origin(txn, key.grant(txn, 0)?)?, gift));
         }
     }
-    for (effect, gives) in cast.rules(txn) {
-        if let &SpellGift::Option { step } = gives
+    for (effect, rule, bound) in cast.rules(txn) {
+        if let SpellRuleGift::Option(gift) = &rule.gives
             && instead
         {
             let key = effect.origin.face_key();
-            let gift = installed_option(txn.face_definition(key)?, step)
-                .ok_or("missing installed cast option")?;
+            let step = bound.step.ok_or("a cast option without its step")?;
             let grant = GrantKey::Effect {
                 effect: GrantEffect::Resolved { id: effect.id },
                 step,

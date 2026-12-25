@@ -5,10 +5,10 @@
 //! instruction.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::{activate_prohibition, cast_prohibition, restricted_action};
-use kir::{
-    DamageEvent, HistoryZone, InstallableRule, PlayerRestriction, SpellRule, SpellRuleGift, Until,
+use crate::rules::statics::{
+    activate_prohibition, cast_prohibition, players_cant, restricted_action,
 };
+use kir::{DamageEvent, HistoryZone, Rule, SpellCasts, SpellRule, SpellRuleGift, Until};
 
 pub(super) enum PlayerRule<'a> {
     Rule(&'a ast::PlayerRule),
@@ -33,17 +33,14 @@ pub(super) fn player_rule(
         Ok(player)
     };
     let rule = match printed {
-        PlayerRule::Rule(ast::PlayerRule::MaximumHandSize(x)) => InstallableRule::MaximumHandSize {
+        PlayerRule::Rule(ast::PlayerRule::MaximumHandSize(x)) => Rule::MaximumHandSize {
             player: players(&x.who)?,
             change: hand_size(x)?,
         },
         PlayerRule::Rule(rule) => {
             let (who, action) =
                 restricted_action(rule).map_err(|code| step("player-rule", &code))?;
-            InstallableRule::Player(PlayerRestriction {
-                player: players(who)?,
-                action,
-            })
+            players_cant(players(who)?, action)
         }
         PlayerRule::Grant(e) => {
             let mut keywords = e
@@ -53,7 +50,7 @@ pub(super) fn player_rule(
                 .collect::<Result<Vec<_>, _>>()?;
             keywords.sort_unstable();
             keywords.dedup();
-            InstallableRule::PlayerKeywords {
+            Rule::PlayerKeywords {
                 player: players(&e.who)?,
                 keywords,
             }
@@ -121,10 +118,11 @@ pub(super) fn untap_skip(
         (_, None) => return Err(step(NAME, "occurrence")),
     };
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::UntapSkip {
-            affects,
-            next,
-            yours,
+        rule: Rule::Cant {
+            who: kir::Whom::Things {
+                things: kir::Subject::Held { what: affects },
+            },
+            deed: kir::Deed::UntapInStep { next, yours },
         },
         until,
     }))
@@ -200,8 +198,10 @@ pub(super) fn prohibit(
             if x.when.is_some() || x.by.is_some() || x.to.is_some() {
                 return Err(step("prohibit", "prevent-damage:qualified"));
             }
-            InstallableRule::DamageCantBePrevented {
-                event: DamageEvent::new(prevention::damage_kind(x.kind)),
+            Rule::Off {
+                what: kir::GameRule::Prevention {
+                    event: DamageEvent::new(prevention::damage_kind(x.kind)),
+                },
             }
         }
         // CR 101.2, 611.2c: "[players] can't cast spells this turn"; the
@@ -213,7 +213,7 @@ pub(super) fn prohibit(
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
-            InstallableRule::Player(PlayerRestriction { player, action })
+            players_cant(player, action)
         }
         // CR 602.5, 611.2c: "[players] can't activate [abilities] this
         // turn". A ban with no player restricts one permanent's abilities
@@ -225,7 +225,7 @@ pub(super) fn prohibit(
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
-            InstallableRule::Player(PlayerRestriction { player, action })
+            players_cant(player, action)
         }
         other => return Err(step("prohibit", &variant(other))),
     };
@@ -233,8 +233,8 @@ pub(super) fn prohibit(
 }
 
 /// `Until::admits` says which durations an installed rule can have.
-fn lasting(cx: &StepCx<'_>, rule: InstallableRule, until: Until) -> Result<Instruction, Failure> {
-    if !until.admits(&kir::Lasts::Rule(&rule)) {
+fn lasting(cx: &StepCx<'_>, rule: Rule, until: Until) -> Result<Instruction, Failure> {
+    if !rule.admits(&until) {
         return Err(step("duration", "rule"));
     }
     Ok(cx.act(Verb::InstallRule { rule, until }))
@@ -252,11 +252,11 @@ pub(super) fn grant_cast_keyword(
     let ability = crate::compose::keywords::cast_keyword_trigger(name, cx.source_block)
         .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::SpellRule(SpellRule {
+        rule: Rule::SpellAbility(SpellRule {
             caster: PlayerExpr::you(cx.context),
             spells: kir::Pred::default(),
             from: Some(HistoryZone::OwnHand),
-            next: false,
+            casts: SpellCasts::Every,
             gives: SpellRuleGift::Trigger { ability },
         }),
         until: Until::EndOfTurn,
@@ -302,9 +302,9 @@ pub(super) fn cost_modification(
     if scope.from.is_some() || scope.not_from.is_some() {
         return Err(step(S, "from"));
     }
-    let next = match scope.occurrence.as_deref() {
-        None => false,
-        Some(ast::CostModificationOccurrence::Next(_)) => true,
+    let casts = match scope.occurrence.as_deref() {
+        None => SpellCasts::Every,
+        Some(ast::CostModificationOccurrence::Next(_)) => SpellCasts::Next,
         Some(_) => return Err(step(S, "occurrence")),
     };
     let (caster, spells) = covered(cx, S, &scope.spells, scope.caster.as_deref())?;
@@ -320,14 +320,14 @@ pub(super) fn cost_modification(
         caster,
         spells,
         from: None,
-        next,
+        casts,
         gives: SpellRuleGift::Cost(kir::CostChange::of(change, multiplier)),
     };
     if !rule.admitted() {
         return Err(step(S, "spells"));
     }
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::SpellRule(rule),
+        rule: Rule::SpellAbility(rule),
         until,
     }))
 }
@@ -400,14 +400,17 @@ pub(super) fn given_to_casts(
                 caster: caster.clone(),
                 spells: spells.clone(),
                 from,
-                next: occurrence.is_some(),
+                casts: match occurrence {
+                    None => SpellCasts::Every,
+                    Some(_) => SpellCasts::Next,
+                },
                 gives,
             };
             if !rule.admitted() {
                 return Err(step(S, "spells"));
             }
             rules.push(kir::Node::Do(Verb::InstallRule {
-                rule: InstallableRule::SpellRule(rule),
+                rule: Rule::SpellAbility(rule),
                 until: until.clone(),
             }));
         }
@@ -488,10 +491,10 @@ pub(super) fn modify_spells_cast(
         caster,
         spells,
         from: None,
-        next: true,
+        casts: SpellCasts::Next,
         gives,
     };
-    lasting(cx, InstallableRule::SpellRule(rule), until)
+    lasting(cx, Rule::SpellAbility(rule), until)
 }
 
 /// The keyword a cast-keyword grant prints.

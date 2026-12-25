@@ -8,7 +8,7 @@ use mtg_contracts::QuantityModification;
 pub(super) fn replacement_rule(event: ReplacedEvent, change: EventChange) -> StaticAbility {
     rule(
         FunctioningZone::Battlefield,
-        StaticRule::Replacement {
+        Rule::Replacement {
             replacement: Replacement::each(event, change),
         },
         None,

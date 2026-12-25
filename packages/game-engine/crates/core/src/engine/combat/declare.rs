@@ -62,7 +62,7 @@ fn said<'r, 'a: 'r>(
 
 impl<'r, 'a> Ruled<'r, 'a> {
     pub fn read(
-        txn: &RulesTxn,
+        txn: &'a RulesTxn,
         live: &'r [LiveRules<'a>],
         object: ObjectId,
     ) -> Result<Self, String> {
@@ -107,7 +107,7 @@ impl<'r, 'a> Ruled<'r, 'a> {
 }
 
 fn eligible<'r, 'a>(
-    txn: &RulesTxn,
+    txn: &'a RulesTxn,
     live: &'r [LiveRules<'a>],
     player: PlayerId,
     attacking: bool,

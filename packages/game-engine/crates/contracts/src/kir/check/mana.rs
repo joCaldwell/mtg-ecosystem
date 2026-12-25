@@ -260,10 +260,8 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::Sacrifice { .. }
         | Verb::AddMana { .. }
         | Verb::Counter { .. }
-        | Verb::AdditionalLandPlays { .. }
         | Verb::Attach { .. }
         | Verb::Continuous(_)
-        | Verb::SetCombatRules { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. }
         | Verb::ChangeFace { .. }

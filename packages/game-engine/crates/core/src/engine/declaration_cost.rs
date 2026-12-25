@@ -216,8 +216,7 @@ fn read_tapped<T>(
             .any(|held| held.rule().is_some_and(|(rule, _)| wanted(rule)))
     };
     let set = |effect: &ResolvedEffect| {
-        matches!(&effect.kind, ResolvedEffectKind::Combat { rules, .. }
-            if rules.iter().any(|rule| asked.wants(rule)))
+        (effect.rule()).is_some_and(|(_, bound)| bound.combat.iter().any(|rule| asked.wants(rule)))
     };
     if !txn.state.rules.effects.iter().any(set) && !printed() {
         return Ok(None);
@@ -305,7 +304,7 @@ fn creature_cost(
                 continue;
             }
             let each = if let Some(amount) = multiplier {
-                let RuleSource::Static(maker) = live.source else {
+                let RuleSource::Static(maker) = live.source(state) else {
                     return Err("declaration cost multiplier without a source".into());
                 };
                 let n = Binder::holding(maker, effects::ReadAt::Now).amount(state, amount)?;

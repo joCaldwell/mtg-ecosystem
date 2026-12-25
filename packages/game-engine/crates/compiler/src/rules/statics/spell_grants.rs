@@ -48,7 +48,7 @@ pub(super) fn spell_ability_grant(
         caster,
         spells,
         from,
-        None,
+        SpellCasts::Every,
         granted_cast_triggers(&m.abilities, site.block)?,
         x.condition.as_deref().map(condition).transpose()?,
     )
@@ -83,7 +83,7 @@ fn grants(
     caster: PlayerExpr,
     spells: Pred,
     from: Option<HistoryZone>,
-    nth: Option<u32>,
+    casts: SpellCasts,
     gifts: Vec<SpellRuleGift>,
     when: Option<Cond>,
 ) -> Result<Vec<StaticAbility>, Failure> {
@@ -93,7 +93,8 @@ fn grants(
     {
         return Err(gap("spell-grant:spell-filter"));
     }
-    if (nth.is_some() || gives(|gift| matches!(gift, SpellRuleGift::TapPayment { .. })))
+    if (casts != SpellCasts::Every
+        || gives(|gift| matches!(gift, SpellRuleGift::TapPayment { .. })))
         && !spells.0.iter().all(kir::Atom::is_characteristic)
     {
         return Err(gap("spell-grant:mana-value"));
@@ -103,11 +104,11 @@ fn grants(
         .map(|gives| {
             rule(
                 FunctioningZone::Battlefield,
-                StaticRule::SpellAbility(SpellAbilityGrant {
+                Rule::SpellAbility(SpellRule {
                     caster: caster.clone(),
                     spells: spells.clone(),
                     from,
-                    nth,
+                    casts,
                     gives,
                 }),
                 when.clone(),
@@ -151,7 +152,7 @@ pub(super) fn given_alternative(
         .transpose()?;
     let gifts = vec![instead(in_place(costs)?, limit, None)];
     let when = when.as_deref().map(condition).transpose()?;
-    grants(caster, spells, from, None, gifts, when)
+    grants(caster, spells, from, SpellCasts::Every, gifts, when)
 }
 
 /// CR 107.3: the filter without its "mana value X or less", and that bound
@@ -232,7 +233,7 @@ pub(super) fn given_to_casts(
         && use_limit.is_none()
     {
         let when = when.as_deref().map(condition).transpose();
-        let flash = StaticRule::SpellAbility(SpellAbilityGrant::own_flash());
+        let flash = Rule::SpellAbility(SpellRule::own_flash());
         return Some(when.map(|when| vec![rule(FunctioningZone::Stack, flash, when)]));
     }
     let limit = match use_limit.as_deref() {
@@ -263,7 +264,7 @@ pub(super) fn given_to_casts(
             whom(who)?,
             spells(filter, true)?,
             from,
-            None,
+            SpellCasts::Every,
             vec![gift],
             when,
         )
@@ -296,13 +297,13 @@ pub(in crate::rules) fn play_cost(
 pub(super) fn cast_timing(
     scope: &ast::EffectModifySpellsCastScope,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    let (caster, spells, from, nth) = casts(scope, "cast-timing")?;
+    let (caster, spells, from, which) = casts(scope, "cast-timing")?;
     let caster = caster.unwrap_or(PlayerExpr::EachPlayer);
     grants(
         caster,
         spells,
         from,
-        nth,
+        which,
         vec![SpellRuleGift::AsThoughFlash],
         None,
     )
@@ -366,16 +367,16 @@ pub(super) fn cast_spell_abilities(
     x: &ast::StaticEffectCastSpellAbilities,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    let (caster, spells, from, nth) = casts(&x.scope, "cast-spell-abilities")?;
+    let (caster, spells, from, which) = casts(&x.scope, "cast-spell-abilities")?;
     let caster = caster.ok_or_else(|| gap("cast-spell-abilities:caster"))?;
-    if nth.is_none() {
+    if which == SpellCasts::Every {
         return Err(gap("cast-spell-abilities:occurrence"));
     }
     let gifts = granted_cast_triggers(&x.abilities, site.block)?;
-    grants(caster, spells, from, nth, gifts, None)
+    grants(caster, spells, from, which, gifts, None)
 }
 
-type Casts = (Option<PlayerExpr>, Pred, Option<HistoryZone>, Option<u32>);
+type Casts = (Option<PlayerExpr>, Pred, Option<HistoryZone>, SpellCasts);
 
 /// "[The first] [spells] [caster] casts [from zone] [each turn]".
 fn casts(scope: &ast::EffectModifySpellsCastScope, name: &str) -> Result<Casts, Failure> {
@@ -400,16 +401,16 @@ fn casts(scope: &ast::EffectModifySpellsCastScope, name: &str) -> Result<Casts, 
         )?),
         Some(_) => return Err(refuse("from")),
     };
-    let nth = match scope.occurrence.as_deref() {
-        None => None,
-        Some(ast::CostModificationOccurrence::Ordinal(o)) => Some(
+    let which = match scope.occurrence.as_deref() {
+        None => SpellCasts::Every,
+        Some(ast::CostModificationOccurrence::Ordinal(o)) => SpellCasts::Nth(
             (u32::try_from(o.ordinal).ok())
                 .filter(|nth| (1..=4).contains(nth))
                 .ok_or_else(|| refuse("ordinal"))?,
         ),
         Some(_) => return Err(refuse("occurrence")),
     };
-    Ok((caster, spells(&each.filter, true)?, from, nth))
+    Ok((caster, spells(&each.filter, true)?, from, which))
 }
 
 /// CR 702.40a, 702.85a, 702.51a, 702.126a: each gained ability as what it

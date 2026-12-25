@@ -4,9 +4,7 @@ use crate::engine::{
     ObjectId, Quantity, ResolvedEffect, RulesTxn, TargetEntity, TargetUse, Zone, history_query,
     replacement,
 };
-use mtg_contracts::kir::{
-    InstallableRule, Lasts, Ref, ReplacedEvent, Replacement, ReplacementUses, Until,
-};
+use mtg_contracts::kir::{Ref, ReplacedEvent, Replacement, ReplacementUses, Until};
 
 pub(super) fn validate_replacement_effect(
     txn: &RulesTxn,
@@ -34,25 +32,9 @@ pub(super) fn validate_replacement_effect(
         && valid_bindings(txn, e, &saved.event, &saved.named(), bound)
 }
 
-pub(super) fn validate_cant_be_replaced(
-    txn: &RulesTxn,
-    e: &ResolvedEffect,
-    once: bool,
-    rule: &InstallableRule,
-    event: &ReplacedEvent,
-    until: &Until,
-    saved: &ReplacedEvent,
-    bound: &replacement::Bindings,
-) -> bool {
-    once && *until == e.duration.until
-        && until.admits(&Lasts::Rule(rule))
-        && event == saved
-        && valid_bindings(txn, e, event, &event.named(), bound)
-}
-
 /// CR 400.7, 608.2h: each name of an installed replacement effect is bound
 /// to what the instruction could name, with 4 handles for each object.
-fn valid_bindings(
+pub(super) fn valid_bindings(
     txn: &RulesTxn,
     effect: &ResolvedEffect,
     event: &ReplacedEvent,

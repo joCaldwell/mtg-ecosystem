@@ -507,8 +507,8 @@ fn reaching(
                 plain!(m);
                 rules.push(rule(
                     FunctioningZone::Battlefield,
-                    StaticRule::Combat {
-                        affects: affects.clone(),
+                    Rule::Combat {
+                        affects: affects.clone().into(),
                         rules: prohibition(&m.action)?,
                     },
                     condition.clone(),
@@ -519,7 +519,7 @@ fn reaching(
                 plain!(m);
                 rules.push(rule(
                     FunctioningZone::Battlefield,
-                    StaticRule::Mark {
+                    Rule::Mark {
                         affects: affects.clone(),
                         name: kir::MarkName::Goaded,
                     },

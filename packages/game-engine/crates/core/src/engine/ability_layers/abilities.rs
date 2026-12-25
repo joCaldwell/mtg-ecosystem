@@ -6,11 +6,11 @@ use super::{AbilityRow, GrantEffect, GrantKey, HeldStatic, HeldTrigger, StaticSo
 use crate::engine::effects::{Facts, Holder, ReadAt, StaticChange};
 use crate::engine::{
     ActivatedAbility, CardId, Color, EffectiveTriggerAbility, FaceDown, KeywordAbility, ObjectId,
-    ResolvedChange, ResolvedEffectKind, RulesTxn, SpellGift, StackInstance, Zone, cast,
-    copiable_identity, history_query, spell_gifts, triggers,
+    ResolvedChange, ResolvedEffectKind, RulesTxn, StackInstance, Zone, cast, copiable_identity,
+    history_query, spell_gifts, triggers,
 };
 use crate::query::GrantedRef;
-use mtg_contracts::kir::{Change, Layer, SpellRuleGift, StaticRule};
+use mtg_contracts::kir::{Change, Layer, Rule, SpellCasts, SpellRuleGift};
 
 pub(super) fn granted_activated_abilities(
     txn: &RulesTxn,
@@ -148,43 +148,23 @@ fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<Grant
         .rules
         .effects
         .iter()
-        .filter_map(|e| match &e.kind {
-            ResolvedEffectKind::SpellRule {
-                caster: granted,
-                spells,
-                from,
-                next,
-                gives,
-                spent_by,
-            } => {
-                let &SpellGift::Trigger { step } = gives else {
-                    return None;
-                };
-                let applies = if *next {
-                    *spent_by == Some(entry.id)
-                } else {
-                    *granted == caster
-                        && from.is_none_or(|zone| {
-                            history_query::zone_matches(zone, Some(cast.from), caster)
-                        })
-                        && triggers::cast_facts_hold(
-                            txn,
-                            spells,
-                            entry.id,
-                            &facts,
-                            caster.into(),
-                            true,
-                            &|_| None,
-                        )
-                };
-                applies.then_some(GrantKey::Effect {
-                    effect: GrantEffect::Resolved { id: e.id },
-                    step,
-                    change: 0,
-                    inner: None,
-                })
+        .filter_map(|e| {
+            let (rule, bound) = e.spell_rule()?;
+            if !matches!(rule.gives, SpellRuleGift::Trigger { .. }) {
+                return None;
             }
-            _ => None,
+            let applies = if rule.casts == SpellCasts::Next {
+                e.spent_by() == Some(entry.id)
+            } else {
+                bound.players.contains(&caster)
+                    && spell_gifts::cast_as(txn, rule, entry.id, &facts, (caster, cast.from))
+            };
+            applies.then_some(GrantKey::Effect {
+                effect: GrantEffect::Resolved { id: e.id },
+                step: bound.step?,
+                change: 0,
+                inner: None,
+            })
         })
         .collect())
 }
@@ -208,8 +188,8 @@ fn spell_granted_triggers(
     let caster = entry.controller;
     let facts = txn.object_before(object)?;
     let mut grants = vec![];
-    for held in txn.static_rules(None, |r| matches!(r, StaticRule::SpellAbility(_)))? {
-        let StaticRule::SpellAbility(grant) = held.rule else {
+    for held in txn.static_rules(None, |r| matches!(r, Rule::SpellAbility(_)))? {
+        let Rule::SpellAbility(grant) = held.rule else {
             continue;
         };
         let Some(ability) = grant.gives.trigger() else {

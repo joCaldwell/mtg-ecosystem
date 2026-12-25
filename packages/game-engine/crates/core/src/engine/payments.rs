@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 use payment::{BoundPayment, PaymentBinding};
 
 mod purpose;
@@ -63,7 +63,7 @@ fn can_pay_life(txn: &RulesTxn, player: PlayerId, amount: &Quantity) -> Result<b
     Ok(*amount == Quantity::zero()
         || (*amount > Quantity::zero()
             && *life >= *amount
-            && !txn.player_restricted(player, PlayerAction::LoseLife)?))
+            && !txn.player_restricted(player, Deed::LoseLife)?))
 }
 
 pub(super) fn phyrexian_life(choices: &[HybridPayment]) -> Quantity {

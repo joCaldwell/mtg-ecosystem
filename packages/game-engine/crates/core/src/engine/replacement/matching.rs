@@ -2,7 +2,7 @@
 //! kind of event reads its static and installed effects here.
 use super::*;
 use mtg_contracts::kir::{
-    PlayerExpr, Pred, Ref, ReplacedKind, Replacement, ReplacementUses, Scope, StaticRule,
+    PlayerExpr, Pred, Ref, ReplacedKind, Replacement, ReplacementUses, Rule, Scope,
 };
 
 /// One functioning static replacement.
@@ -18,7 +18,7 @@ pub(in crate::engine) struct LiveReplacement<'a> {
 impl<'a> LiveReplacement<'a> {
     /// No emblem replaces an event (`kir::given`).
     fn of(held: HeldRule<'a>) -> Option<Self> {
-        let StaticRule::Replacement { replacement } = held.rule else {
+        let Rule::Replacement { replacement } = held.rule else {
             return None;
         };
         Some(Self {
@@ -164,7 +164,7 @@ pub(in crate::engine) fn active_replacements<'t>(
 /// source and printed order.
 pub(in crate::engine) fn live_rules<'t>(
     txn: &'t RulesTxn,
-    watches: impl Fn(&StaticRule) -> bool,
+    watches: impl Fn(&Rule) -> bool,
 ) -> Result<Vec<HeldRule<'t>>, String> {
     let mut rules = txn.static_rules(None, watches)?;
     rules.sort_by_key(|held| held.key);
@@ -196,7 +196,7 @@ pub(in crate::engine) fn live_replacements<'t>(
     }
     let rules = live_rules(
         txn,
-        |rule| matches!(rule, StaticRule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
+        |rule| matches!(rule, Rule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
     )?;
     Ok(rules.into_iter().filter_map(LiveReplacement::of).collect())
 }
@@ -306,7 +306,7 @@ pub(in crate::engine) fn applied_replacement<'t>(
             effect: EffectKey::StaticAbility { ability },
         } => {
             let StaticEffect::Rule {
-                rule: StaticRule::Replacement { replacement },
+                rule: Rule::Replacement { replacement },
                 ..
             } = &txn.static_ability(*ability)?.effect
             else {

@@ -8,6 +8,7 @@
 //! most N", so any pick that fits still extends to a full set.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::{Deed, Rule};
 
 /// One limit: the candidates it counts and how many of them may untap.
 #[mtg_de::via_value]
@@ -269,17 +270,18 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
         .rules
         .effects
         .iter()
-        .filter(|effect| match effect.kind {
-            ResolvedEffectKind::UntapSkip {
-                next: true,
-                of: Some(player),
-                ..
-            } => Some(player) == active,
-            ResolvedEffectKind::UntapSkip {
-                target, next: true, ..
-            } => txn
-                .current(target)
-                .is_ok_and(|o| Some(o.controller) == active),
+        .filter(|effect| match effect.rule() {
+            Some((
+                Rule::Cant {
+                    deed: Deed::UntapInStep { next: true, yours },
+                    ..
+                },
+                bound,
+            )) => match bound.object {
+                _ if *yours => Some(effect.origin.controller) == active,
+                Some(object) => (txn.current(object)).is_ok_and(|o| Some(o.controller) == active),
+                None => false,
+            },
             _ => false,
         })
         .map(|effect| effect.id)

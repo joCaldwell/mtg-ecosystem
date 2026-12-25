@@ -5,8 +5,8 @@ use crate::kir::Past;
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, SetExpr,
-        StaticRule, TapCost, Until, Verb,
+        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, Rule,
+        SetExpr, TapCost, Until, Verb,
     },
 };
 use crate::{
@@ -229,7 +229,7 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
             object.get("linked") == Some(&Value::Bool(true))
         })
         || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
-        || has_form(value, "rule", &StaticRule::LinkedExileLook)
+        || has_form(value, "rule", &Rule::LinkedExileLook)
     {
         facts.insert(RememberedFact::LinkedExile);
     }

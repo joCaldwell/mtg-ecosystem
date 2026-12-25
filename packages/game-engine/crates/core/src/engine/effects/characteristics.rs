@@ -735,7 +735,9 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .filter(|e| match &e.kind {
             // CR 611.2f: a spent `next` spell rule no longer waits for a
             // spell; only the spell it named reads it.
-            ResolvedEffectKind::SpellRule { spent_by, .. } => spent_by.is_none(),
+            ResolvedEffectKind::Rule {
+                spent_by: Some(_), ..
+            } => false,
             // CR 601.3: one that has ended or has no use left opens nothing.
             ResolvedEffectKind::Permit { .. } if e.over() || cast_uses::used_whole(e) => false,
             // CR 400.7: an effect on certain objects does nothing once each

@@ -28,16 +28,14 @@ impl CostContribution {
     }
 }
 
-/// CR 502.3: "effects can keep one or more of a player's permanents from
-/// untapping". Read once as the step builds its set, from current control
+/// CR 502.3: what else the untap step reads as the active player
+/// determines which permanents untap; [`Deed::UntapInStep`] keeps some from
+/// it. An untap by an effect or a cost does not read it. Read once as the step builds its set, from current control
 /// and characteristics.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "untap", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UntapStepRule {
-    /// The affected permanents don't untap during their controller's untap
-    /// step. "Your untap step" on the source is that same step.
-    Skip { affects: Scope },
     /// The source's controller may choose not to untap the source during
     /// their own untap step.
     Optional,
@@ -503,7 +501,7 @@ impl Scope {
 
     /// CR 508.1a, 509.1a: whether the scope takes in either every creature
     /// a player could declare or none of them.
-    fn whole_declaration(&self) -> bool {
+    pub(in crate::kir) fn whole_declaration(&self) -> bool {
         matches!(self, Self::Matching { filter, zone: ZoneExpr::Battlefield, member: None }
             if filter.whole_declaration())
     }
@@ -531,17 +529,17 @@ impl Pred {
 }
 
 pub(super) fn validate_combat_rule(
-    rule: &StaticRule,
+    rule: &Rule,
     condition: Option<&Cond>,
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> bool {
     let kind = definition.characteristics.kind;
     match rule {
-        StaticRule::CostContribution { contribution } => {
+        Rule::CostContribution { contribution } => {
             on_battlefield && condition.is_none() && contribution.valid()
         }
-        StaticRule::Mark { affects, name } => {
+        Rule::Mark { affects, name } => {
             *name == MarkName::Goaded
                 && on_battlefield
                 && condition.is_none()
@@ -550,7 +548,10 @@ pub(super) fn validate_combat_rule(
                     .filter()
                     .is_none_or(|p| !p.has(&|a| matches!(a, Atom::Marked { .. })))
         }
-        StaticRule::Combat { affects, rules } => {
+        Rule::Combat { affects, rules } => {
+            let Some(affects) = affects.printed() else {
+                return false;
+            };
             on_battlefield
                 && declaration_scope_valid(affects, definition, kind)
                 && !rules.is_empty()
@@ -577,7 +578,7 @@ pub(super) fn validate_combat_rule(
         // CR 502.3: read at the step, outside the layers, so a
         // power or keyword term reads the current value; any
         // permanent can be kept tapped.
-        StaticRule::UntapStep {
+        Rule::UntapStep {
             step: UntapStepRule::Limit {
                 players, filter, ..
             },
@@ -587,26 +588,21 @@ pub(super) fn validate_combat_rule(
                     || *players == PlayerExpr::static_controller())
                 && Acting::Permanent.reads(filter)
         }
-        StaticRule::UntapStep {
+        Rule::UntapStep {
             step: UntapStepRule::Optional,
         } => on_battlefield,
-        StaticRule::UntapStep {
-            step: step @ (UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. }),
+        Rule::UntapStep {
+            step: UntapStepRule::Join { affects, players },
         } => {
-            let players_bound = match step {
-                UntapStepRule::Join { players, .. } => players.is_each_other_than_you(),
-                _ => true,
-            };
-            on_battlefield && players_bound && permanents_valid(affects, definition)
-        }
-        StaticRule::CantTurnOver { affects } => {
-            on_battlefield && permanents_valid(affects, definition)
+            on_battlefield
+                && players.is_each_other_than_you()
+                && permanents_valid(affects, definition)
         }
         _ => unreachable!("non-combat rule passed to validate_combat_rule"),
     }
 }
 
-fn permanents_valid(affects: &Scope, definition: &crate::Definition) -> bool {
+pub(super) fn permanents_valid(affects: &Scope, definition: &crate::Definition) -> bool {
     matches!(
         affects,
         Scope::Source

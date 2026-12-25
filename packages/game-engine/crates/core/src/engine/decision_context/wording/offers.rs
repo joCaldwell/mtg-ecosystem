@@ -13,13 +13,14 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
     battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
+use mtg_contracts::kir::{Rule, Subject};
 use mtg_contracts::{
     Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn,
-        KeywordAction, LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr,
-        TokenSpec, Verb, ZoneExpr,
+        CombatSays, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn, KeywordAction,
+        LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        ZoneExpr,
     },
 };
 
@@ -474,17 +475,19 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
         // CR 509.1c, 702.39a: the target must block the source if able.
-        Some(SetCombatRules { rules, .. })
-            if matches!(
-                rules.as_slice(),
-                [CombatRule::Declare {
-                    act: CombatAct::Block,
-                    other: CombatOther::Creature {
-                        object: Ref::Source
-                    },
-                    says: CombatSays::Must { .. },
-                }]
-            ) =>
+        Some(InstallRule {
+            rule: Rule::Combat { rules, .. },
+            ..
+        }) if matches!(
+            rules.as_slice(),
+            [CombatRule::Declare {
+                act: CombatAct::Block,
+                other: CombatOther::Creature {
+                    object: Ref::Source
+                },
+                says: CombatSays::Must { .. },
+            }]
+        ) =>
         {
             ("Make it block?", "Force block", "Skip block")
         }
@@ -894,8 +897,7 @@ fn named_prompt(
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
     let verb = step.verb().filter(|verb| {
-        matches!(verb, Verb::SetCombatRules { .. })
-            || action_words(step).is_some_and(|words| words.0 == prompt)
+        is_combat_rule(verb) || action_words(step).is_some_and(|words| words.0 == prompt)
     })?;
     if let Verb::Move { what, to } = verb {
         // Two joined moves can share these words.
@@ -962,10 +964,14 @@ fn named_prompt(
             },
             _ => return None,
         },
-        Verb::SetCombatRules {
-            affects: CombatScope::Target { target },
+        Verb::InstallRule {
+            rule:
+                Rule::Combat {
+                    affects: Subject::Held { what },
+                    ..
+                },
             ..
-        } => target_slot(target)?,
+        } => target_slot(what)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
             what: SetExpr::One {
@@ -1381,4 +1387,15 @@ pub(super) fn optional(
         }
     }
     (prompt, yes)
+}
+
+/// Whether the words of `verb` leave out whom its rule binds.
+pub(super) fn is_combat_rule(verb: &Verb) -> bool {
+    matches!(
+        verb,
+        Verb::InstallRule {
+            rule: Rule::Combat { .. },
+            ..
+        }
+    )
 }

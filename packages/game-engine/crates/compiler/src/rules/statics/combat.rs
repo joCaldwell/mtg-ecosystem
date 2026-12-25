@@ -289,19 +289,20 @@ pub(super) fn combat_rule(
 fn combat(affects: Scope, rules: Vec<CombatRule>, condition: Option<Cond>) -> StaticAbility {
     rule(
         FunctioningZone::Battlefield,
-        StaticRule::Combat { affects, rules },
+        Rule::Combat {
+            affects: affects.into(),
+            rules,
+        },
         condition,
     )
 }
 
 /// CR 508.1c-d, 509.1b: a rule on each player's declaration.
-pub(super) fn declaration_limit(
-    x: &ast::StaticEffectPlayerCombatRule,
-) -> Result<StaticRule, Failure> {
+pub(super) fn declaration_limit(x: &ast::StaticEffectPlayerCombatRule) -> Result<Rule, Failure> {
     let who = whom(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
-    Ok(StaticRule::Combat {
+    Ok(Rule::Combat {
         rules: vec![declared_by_players(&mut Static::default(), &x.rule)?],
-        affects: Scope::matching(creatures_of(who)),
+        affects: Scope::matching(creatures_of(who)).into(),
     })
 }
 

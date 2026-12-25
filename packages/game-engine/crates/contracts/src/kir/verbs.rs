@@ -13,7 +13,7 @@ pub use changes::{
     Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
     SubtypesValue, Supertype,
 };
-pub use continuous::{CombatScope, Until};
+pub use continuous::Until;
 pub use counters::{
     CounterKind, CounterPart, CounterPick, EntryCounter, PlayerCounterKind, PlayerCounters,
     SplitHalf, plain_counter_name,
@@ -23,8 +23,8 @@ pub use movement::{
     LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
 pub use rules::{
-    EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
-    ReplacementUses, WaitTimes, Waits,
+    EventChange, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement, ReplacementUses,
+    WaitTimes, Waits,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -385,11 +385,6 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only: Option<Pred>,
     },
-    /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
-    AdditionalLandPlays {
-        player: PlayerExpr,
-        amount: Amount,
-    },
     /// CR 701.3: each member that can be attached to `to` moves there, all
     /// together; the others don't move (CR 701.3b).
     Attach {
@@ -400,14 +395,6 @@ pub enum Verb {
     /// changes apply, each in its own layer, to the set captured as the verb
     /// is performed, for the stated duration.
     Continuous(Lasting<Fixed>),
-    /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
-    /// scope is one object (`One`) or every legal member of a variable
-    /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
-    SetCombatRules {
-        affects: CombatScope<SetExpr>,
-        rules: Vec<CombatRule>,
-        until: Until,
-    },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement {
         replacement: Replacement,
@@ -415,7 +402,7 @@ pub enum Verb {
     },
     /// CR 611.2a-c: a resolving rule that lasts `until`.
     InstallRule {
-        rule: InstallableRule,
+        rule: Rule,
         until: Until,
     },
     /// CR 701.27a, 708.2: every member turns over together; one that can't is
@@ -763,17 +750,9 @@ impl Verb {
                 amount,
             } => amount.kinds_held_by().is_some() && whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
-            Self::InstallRule {
-                rule:
-                    InstallableRule::UntapSkip {
-                        affects: target, ..
-                    },
-                ..
+            Self::InstallRule { rule, .. } => {
+                matches!(rule.subject(), Some(Subject::Held { what }) if whole(what))
             }
-            | Self::SetCombatRules {
-                affects: CombatScope::Target { target },
-                ..
-            } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
             Self::Damage { source, hits, .. } if matches!(hits.as_slice(), [DamageHit { to, .. }]
@@ -846,10 +825,7 @@ impl Verb {
             | Self::EndTurn {}
             | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
-            Self::LetLook { .. }
-            | Self::Permit { .. }
-            | Self::Play { .. }
-            | Self::AdditionalLandPlays { .. } => F::Play,
+            Self::LetLook { .. } | Self::Permit { .. } | Self::Play { .. } => F::Play,
             Self::CopyStackObject { .. }
             | Self::RetargetStackObject { .. }
             | Self::Counter { .. } => F::Stack,
@@ -879,7 +855,6 @@ impl Verb {
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
             Self::Continuous(_)
-            | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
             | Self::ExchangeControl { .. }

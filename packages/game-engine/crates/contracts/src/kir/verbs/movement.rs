@@ -164,7 +164,7 @@ pub enum Destination {
     /// CR 607.2a: exile linked to the invocation's source, read by its other
     /// linked abilities. CR 406.3: `face_down` exiles it face down; only
     /// the players allowed to look at it (an inspection's viewers and a
-    /// [`super::StaticRule::LinkedExileLook`] grant) may look at it.
+    /// [`super::Rule::LinkedExileLook`] grant) may look at it.
     ExileLinkedToSource {
         #[serde(default, skip_serializing_if = "is_false")]
         face_down: bool,

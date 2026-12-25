@@ -272,7 +272,7 @@ pub enum StepAbility<'a> {
 pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
     let triggers = match verb {
         kir::Verb::InstallRule {
-            rule: kir::InstallableRule::SpellRule(kir::SpellRule { gives, .. }),
+            rule: kir::Rule::SpellAbility(kir::SpellRule { gives, .. }),
             ..
         } => (gives.trigger().map(StepAbility::SpellTrigger).into_iter()).collect(),
         kir::Verb::CreateEmblem { triggered, .. } => {
@@ -287,10 +287,10 @@ pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbilit
 /// an ability, gives a spell a cast option or makes an emblem, whose abilities a
 /// step index names.
 pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
-    let option = |rule: &kir::InstallableRule| {
+    let option = |rule: &kir::Rule| {
         matches!(
             rule,
-            kir::InstallableRule::SpellRule(kir::SpellRule {
+            kir::Rule::SpellAbility(kir::SpellRule {
                 gives: kir::SpellRuleGift::Option(_),
                 ..
             })

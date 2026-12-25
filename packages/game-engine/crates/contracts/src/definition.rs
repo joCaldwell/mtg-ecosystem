@@ -265,7 +265,7 @@ impl Definition {
     fn permits(&self) -> impl Iterator<Item = &kir::Permit> {
         (self.static_abilities.iter()).filter_map(|ability| match &ability.effect {
             kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Permit(permit),
+                rule: kir::Rule::Permit(permit),
                 ..
             } => Some(permit),
             _ => None,
@@ -453,7 +453,7 @@ impl Definition {
             });
             for ability in face.every_static() {
                 if let crate::StaticEffect::Rule {
-                    rule: kir::StaticRule::Replacement { replacement },
+                    rule: kir::Rule::Replacement { replacement },
                     ..
                 } = &ability.effect
                     && let kir::EventChange::Tokens { change } = &replacement.change
@@ -472,7 +472,7 @@ impl Definition {
             .every_static()
             .filter_map(|ability| match &ability.effect {
                 crate::StaticEffect::Rule {
-                    rule: kir::StaticRule::Replacement { replacement },
+                    rule: kir::Rule::Replacement { replacement },
                     ..
                 } => replacement.then.as_deref(),
                 _ => None,
@@ -608,7 +608,7 @@ impl Definition {
     /// CR 113.10, 611.2a: the triggered abilities this face grants: in
     /// quotes or as a spell's cast keyword from its statics, in static and
     /// change order, then the spells' cast triggers its resolving
-    /// instructions install (`InstallableRule::SpellRule`).
+    /// instructions install (`Rule::SpellAbility`).
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
         let mut granted: Vec<&TriggeredAbility> = self
             .static_granted()
@@ -634,7 +634,7 @@ impl Definition {
     }
 
     /// CR 702.85a: the cast keywords this face's statics give spells, in
-    /// static order (`StaticRule::SpellAbility`).
+    /// static order (`Rule::SpellAbility`).
     fn spell_granted(&self) -> impl Iterator<Item = &TriggeredAbility> {
         self.spell_gifts().filter_map(kir::SpellRuleGift::trigger)
     }
@@ -644,7 +644,7 @@ impl Definition {
             .iter()
             .filter_map(|s| match &s.effect {
                 kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::SpellAbility(grant),
+                    rule: kir::Rule::SpellAbility(grant),
                     ..
                 } => Some(&grant.gives),
                 _ => None,

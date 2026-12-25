@@ -13,8 +13,8 @@ use crate::engine::{
 };
 use crate::engine::{HeldStatic, StaticKey, StaticSource};
 use mtg_contracts::kir::{
-    CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred, SetExpr,
-    StaticRule, Then, UsesPer, ZoneExpr,
+    CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred, Rule, SetExpr,
+    Then, UsesPer, ZoneExpr,
 };
 use mtg_contracts::{HandExiled, Quantity};
 use mtg_view::Under;
@@ -433,7 +433,7 @@ pub(super) fn routes(
         false => Vec::new(),
     };
     for held in local.chain(held) {
-        let Some((StaticRule::Permit(permit), condition)) = held.rule() else {
+        let Some((Rule::Permit(permit), condition)) = held.rule() else {
             continue;
         };
         // CR 611.3a: the permission is read live at each offer; the
@@ -529,7 +529,7 @@ pub(super) fn permit<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Option<&'a
     match id {
         PlayPermissionId::Static { of, .. } => match &txn.static_text(of).ok()?.effect {
             StaticEffect::Rule {
-                rule: StaticRule::Permit(permit),
+                rule: Rule::Permit(permit),
                 ..
             } => Some(permit),
             _ => None,

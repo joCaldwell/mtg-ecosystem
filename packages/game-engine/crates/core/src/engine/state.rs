@@ -294,8 +294,10 @@ pub(in crate::engine) struct StaticSummary {
     pub combat_rules: bool,
     /// CR 701.15b: a static marks permanents.
     pub marks: bool,
-    pub activation_prohibitions: bool,
-    pub player_restrictions: bool,
+    /// CR 101.2: a static says things, or players, can't do something.
+    pub things_cant: bool,
+    pub players_cant: bool,
+    pub hand_sizes: bool,
     pub player_keywords: bool,
     pub spell_ability: bool,
     pub additional_land_plays: bool,
@@ -303,7 +305,6 @@ pub(in crate::engine) struct StaticSummary {
     pub unspent_mana: bool,
     /// Something lets a player spend mana as though it were another kind.
     pub spend_as: bool,
-    pub holds_faces: bool,
     pub activation_costs: bool,
     pub opened: OpenedZones,
     /// The kinds of event a static replacement watches, one bit each.

@@ -650,7 +650,7 @@ fn visible_damage_effect_candidate(
                 }
             }
 
-            ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
+            ResolvedEffectKind::Rule { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),
         },
     };

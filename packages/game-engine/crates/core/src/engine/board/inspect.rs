@@ -6,7 +6,7 @@ use super::BoardSubject as At;
 use super::*;
 use crate::engine::casting::designates;
 use mtg_contracts::RememberedFact;
-use mtg_contracts::kir::{MarkChange, Past, SetExpr, StaticEffect, StaticRule, Verb};
+use mtg_contracts::kir::{MarkChange, Past, Rule, SetExpr, StaticEffect, Verb};
 use std::borrow::Cow;
 
 /// Turn numbers stay exact in every client's number type.
@@ -501,7 +501,7 @@ impl ExileMemory {
             matches!(
                 ability.effect,
                 StaticEffect::Rule {
-                    rule: StaticRule::LinkedExileLook,
+                    rule: Rule::LinkedExileLook,
                     ..
                 }
             )

@@ -1014,7 +1014,7 @@ impl Export<'_> {
             (ResolvedEffectKind::Copy { .. }, _) => return Ok(()),
             // CR 611.2f: it has given what it gives.
             (
-                ResolvedEffectKind::SpellRule {
+                ResolvedEffectKind::Rule {
                     spent_by: Some(_), ..
                 },
                 _,
@@ -1045,11 +1045,7 @@ impl Export<'_> {
             }
             (objects @ [_, ..], _) => objects.iter().filter_map(|id| self.row(*id)).collect(),
             ([], kind) => match kind {
-                Kind::PlayerRestriction { players: named, .. }
-                | Kind::PlayerKeywords { players: named, .. }
-                | Kind::MaximumHandSize { players: named, .. } => players(named),
-                Kind::SpellRule { caster, .. } => players(&[*caster]),
-                Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
+                Kind::Rule { bound, .. } if !bound.players.is_empty() => players(&bound.players),
                 Kind::Replacement {
                     replacement, bound, ..
                 } => match replacement.event.players().next() {

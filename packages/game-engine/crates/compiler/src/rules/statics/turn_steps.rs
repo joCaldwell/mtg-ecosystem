@@ -22,9 +22,13 @@ pub(super) fn untap_step_skip(
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
-            step: UntapStepRule::Skip { affects },
-        },
+        cant(
+            affects,
+            Deed::UntapInStep {
+                next: false,
+                yours: false,
+            },
+        ),
         None,
     ))
 }
@@ -38,7 +42,7 @@ pub(super) fn optional_untap(x: &ast::StaticEffectOptionalUntap) -> Result<Stati
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
+        Rule::UntapStep {
             step: UntapStepRule::Optional,
         },
         None,
@@ -65,7 +69,7 @@ pub(super) fn untap_step_join(
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
+        Rule::UntapStep {
             step: UntapStepRule::Join {
                 affects: scope(&x.what, false)?,
                 players: PlayerExpr::each_other_than(PlayerExpr::static_controller()),
@@ -88,7 +92,7 @@ pub(super) fn untap_step_limit(
     };
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::UntapStep {
+        Rule::UntapStep {
             step: UntapStepRule::Limit {
                 players,
                 filter: Printed::rule().describe(&x.what, Thing::Permanent)?,
@@ -111,7 +115,7 @@ pub(super) fn step_skip(x: &ast::StaticEffectSkipTime) -> Result<StaticAbility, 
         .ok_or_else(|| gap("skip-time:what"))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::Skip { player, what },
+        Rule::Skip { player, what },
         None,
     ))
 }
@@ -143,7 +147,7 @@ pub(super) fn extra_turn_skip(
     };
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::Skip {
+        Rule::Skip {
             player,
             what: kir::TurnPart::ExtraTurn,
         },
@@ -170,7 +174,7 @@ pub(super) fn mana_kept_as(
         .map_err(|_| gap("replacement:lose-unspent-mana:symbol"))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::UnspentMana {
+        Rule::UnspentMana {
             player: whom(&event.who)?,
             mana: ManaTest::ANY,
             becomes: Some(becomes),
@@ -193,7 +197,7 @@ pub(super) fn mana_spending(
     let on = spending.uses.as_deref().unwrap_or_default();
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::SpendMana {
+        Rule::SpendMana {
             player: whom(&spending.who)?,
             on: crate::rules::activations::spend_purchases(on)?,
             spend,

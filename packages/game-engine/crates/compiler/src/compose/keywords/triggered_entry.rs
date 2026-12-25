@@ -79,8 +79,8 @@ pub(super) fn counters_or(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         pieces.push(Piece::Static(StaticAbility {
             functioning_zone: FunctioningZone::Battlefield,
             effect: StaticEffect::Rule {
-                rule: kir::StaticRule::Combat {
-                    affects: kir::Scope::Source,
+                rule: kir::Rule::Combat {
+                    affects: kir::Scope::Source.into(),
                     rules: vec![CombatRule::cant(CombatAct::Block)],
                 },
                 condition: Some(grown),
@@ -657,7 +657,7 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             let look = StaticAbility {
                 functioning_zone: FunctioningZone::Battlefield,
                 effect: kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::LinkedExileLook,
+                    rule: kir::Rule::LinkedExileLook,
                     condition: None,
                 },
             };

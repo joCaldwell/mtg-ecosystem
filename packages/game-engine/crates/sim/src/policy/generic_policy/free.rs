@@ -395,7 +395,10 @@ impl<'a> Reader<'a> {
                 }
             }
             Verb::GainLife { player, .. }
-            | Verb::AdditionalLandPlays { player, .. }
+            | Verb::InstallRule {
+                rule: mtg_contracts::kir::Rule::AdditionalLandPlays { player, .. },
+                ..
+            }
             | Verb::GiveCounters {
                 player,
                 counter: PlayerCounterKind::Energy | PlayerCounterKind::Experience,

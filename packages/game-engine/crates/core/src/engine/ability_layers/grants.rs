@@ -3,11 +3,11 @@
 use super::{GrantEffect, GrantKey, StaticAt, StaticKey, StaticSource};
 use crate::engine::{
     ActivatedAbility, Definition, EffectId, GrantedAbilityId, ObjectBefore, ObjectId,
-    ResolvedChange, ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, Zone,
-    actions, copiable_identity, publish,
+    ResolvedChange, ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellProgram, Zone, actions,
+    copiable_identity, publish,
 };
 use crate::query::GrantedRef;
-use mtg_contracts::kir::{Change, GrantedAbility, StaticRule};
+use mtg_contracts::kir::{Change, GrantedAbility, Rule};
 use serde::Serialize;
 
 /// CR 113.10a: the grant the `change`th change of the static ability `key`
@@ -246,10 +246,9 @@ fn valid_effect_grant(
                         changes.get(change as usize),
                         Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
                     ),
-                    ResolvedEffectKind::SpellRule {
-                        gives: SpellGift::Trigger { step: saved },
-                        ..
-                    } => *saved == step && change == 0,
+                    ResolvedEffectKind::Rule { bound, .. } => {
+                        bound.step == Some(step) && change == 0
+                    }
                     _ => false,
                 })
         }
@@ -419,11 +418,7 @@ fn spell_rule_trigger(
         Some((
             _,
             mtg_contracts::kir::Verb::InstallRule {
-                rule:
-                    mtg_contracts::kir::InstallableRule::SpellRule(mtg_contracts::kir::SpellRule {
-                        gives,
-                        ..
-                    }),
+                rule: Rule::SpellAbility(mtg_contracts::kir::SpellRule { gives, .. }),
                 ..
             },
         )) => (gives.trigger()).ok_or_else(|| "spell rule gives no trigger".into()),
@@ -464,7 +459,7 @@ pub fn granted_triggered<O, E>(
 }
 
 /// The ability a static grant names: a quoted triggered grant at its
-/// change, or a spell's cast trigger (`StaticRule::SpellAbility`), whose
+/// change, or a spell's cast trigger (`Rule::SpellAbility`), whose
 /// only grant is change 0.
 fn static_granted_triggered(
     static_ability: &mtg_contracts::StaticAbility,
@@ -481,7 +476,7 @@ fn static_granted_triggered(
             _ => None,
         },
         mtg_contracts::kir::StaticEffect::Rule {
-            rule: StaticRule::SpellAbility(grant),
+            rule: Rule::SpellAbility(grant),
             ..
         } if change == 0 => grant.gives.trigger(),
         _ => None,

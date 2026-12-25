@@ -118,10 +118,7 @@ pub(super) fn emblem_static(a: &crate::StaticAbility) -> Given {
             }
         }
         StaticEffect::Rule {
-            rule:
-                StaticRule::Replacement { .. }
-                | StaticRule::DamageCantBePrevented { .. }
-                | StaticRule::Mark { .. },
+            rule: Rule::Replacement { .. } | Rule::Off { .. } | Rule::Mark { .. },
             ..
         }
         | StaticEffect::EntersTapped { .. }
@@ -285,25 +282,25 @@ fn apart(effect: &StaticEffect) -> Given {
         StaticEffect::Continuous(lasting) if lasting.changes.is_empty() => refused("empty"),
         StaticEffect::Continuous(_) => Ok(()),
         StaticEffect::Rule { rule, .. } => match rule {
-            StaticRule::CostContribution { .. }
-            | StaticRule::RevealAsDrawn
-            | StaticRule::LinkedExileLook
-            | StaticRule::RestrictStackActions => refused("rule"),
-            StaticRule::Replacement { replacement } if replacement.then.is_some() => {
+            Rule::CostContribution { .. }
+            | Rule::RevealAsDrawn
+            | Rule::LinkedExileLook
+            | Rule::RestrictStackActions => refused("rule"),
+            Rule::Replacement { replacement } if replacement.then.is_some() => {
                 refused("rule:steps")
             }
             // Their abilities are named by a printed static's place.
-            StaticRule::SpellAbility(gift)
+            Rule::SpellAbility(gift)
                 if gift.gives.trigger().is_some()
                     || matches!(gift.gives, SpellRuleGift::Option(_)) =>
             {
                 refused("rule:gift")
             }
             // CR 508.1g: so is the offer an attacker makes.
-            StaticRule::Combat { rules, .. } if rules.iter().any(CombatRule::optional) => {
+            Rule::Combat { rules, .. } if rules.iter().any(CombatRule::optional) => {
                 refused("rule:offer")
             }
-            StaticRule::Permit(permit) if !permit.then.is_empty() => refused("rule:then"),
+            Rule::Permit(permit) if !permit.then.is_empty() => refused("rule:then"),
             _ => Ok(()),
         },
         _ => refused("entry"),

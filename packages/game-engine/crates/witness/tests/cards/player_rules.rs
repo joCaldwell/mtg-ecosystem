@@ -1,6 +1,6 @@
 //! Static player rules: life-change/gain bans and win/lose bans.
 //! CR 101.2, 104.2-3, 119.7-8, 702.15b, 704.5a, 800.4a.
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -12,7 +12,7 @@ const DOOR_TO_NOTHINGNESS: &str = record!("b919cca5-88c0-4104-b54e-49644fbf78a5"
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const SIGARDA: &str = record!("79b56cf8-d573-40cf-b797-6b4eef2bed23");
 
-fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
+fn restrictions(g: &Game) -> Vec<Vec<Deed>> {
     (0..4).map(|s| g.player_restrictions(PlayerId(s))).collect()
 }
 
@@ -47,7 +47,7 @@ fn player_life_win_and_loss_restrictions() {
         let mut g = b.libraries("Island", 4).start();
         let mut view_cache = PublicViewCache::default();
         let blk = if emp {
-            vec![PlayerAction::GainLife, PlayerAction::LoseLife]
+            vec![Deed::GainLife, Deed::LoseLife]
         } else {
             vec![]
         };
@@ -93,11 +93,7 @@ fn player_life_win_and_loss_restrictions() {
                 }
             ),
         );
-        let blk = if erebos {
-            vec![PlayerAction::GainLife]
-        } else {
-            vec![]
-        };
+        let blk = if erebos { vec![Deed::GainLife] } else { vec![] };
         assert_eq!(restrictions(&g), [vec![], blk.clone(), blk.clone(), blk]);
         exec(&mut g, "play 2 t=4 pay=0 check; play 3 t=5 pay=1 check");
         check(
@@ -118,10 +114,10 @@ fn player_life_win_and_loss_restrictions() {
             assert_eq!(
                 restrictions(&g),
                 [
-                    vec![PlayerAction::LoseGame],
-                    vec![PlayerAction::WinGame],
-                    vec![PlayerAction::WinGame],
-                    vec![PlayerAction::WinGame]
+                    vec![Deed::LoseGame],
+                    vec![Deed::WinGame],
+                    vec![Deed::WinGame],
+                    vec![Deed::WinGame]
                 ]
             );
         }

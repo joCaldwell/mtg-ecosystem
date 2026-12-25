@@ -32,15 +32,15 @@ fn object_roles_blocking_pairs_counterparts_and_departure_facts() {
     // Ashmouth Hound (granted unlimited blocks) + Skewer Slinger: 4 distinct (source, subject) triggers.
     use mtg_contracts::{
         StaticAbility,
-        kir::{CombatAct, CombatRule, CombatSays, Scope, StaticEffect, StaticRule},
+        kir::{CombatAct, CombatRule, CombatSays, Rule, Scope, StaticEffect},
     };
     let mut defs = compiled(&[ASHMOUTH_HOUND, SKEWER_SLINGER], false);
     defs[0].static_abilities.push(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::Rule {
             condition: None,
-            rule: StaticRule::Combat {
-                affects: Scope::Source,
+            rule: Rule::Combat {
+                affects: Scope::Source.into(),
                 rules: vec![CombatRule::any(
                     CombatAct::Block,
                     CombatSays::More { creatures: None },

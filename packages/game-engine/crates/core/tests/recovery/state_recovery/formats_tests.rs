@@ -1624,7 +1624,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         let player = body["instructions"][0]["node"]["do"]["player"].clone();
         let trigger = json!({"functioning_zone":"command", "program":body,
             "condition":{"event":{"pattern":{"event":"draws","player":{"player":"each_player"}}}}});
-        let rule = mtg_contracts::kir::StaticRule::PlayerKeywords {
+        let rule = mtg_contracts::kir::Rule::PlayerKeywords {
             player: mtg_contracts::kir::PlayerExpr::static_controller(),
             keywords: vec![mtg_contracts::KeywordAbility::Hexproof],
         };
