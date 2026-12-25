@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT, FORMATS } from "@mtg-ecosystem/deck-builder/formats";
 import { importGuest } from "../../api/guest-client.ts";
 import { guestMode } from "../../api/guest-mode.ts";
 import { UNFILED_NOTICE, useDestination } from "../../app/Folders.tsx";
@@ -13,21 +14,24 @@ import styles from "./ImportDialog.module.css";
 
 export interface ImportDialogProps {
   onCreated?: (id: number) => void;
+  /** The format a new deck starts with. */
+  format?: string;
   folder?: string; deckId?: number | null; onClose: () => void; onApplied?: (result: Envelope) => void;
 }
 
 const TYPING_PAUSE_MS = 300;
 
 /** One screen (§12): the list on the left, what it makes on the right. */
-export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCreated }: ImportDialogProps) {
+export function ImportDialog({ format: initialFormat = DEFAULT_FORMAT.id, folder, deckId = null, onClose, onApplied, onCreated }: ImportDialogProps) {
   const { toast } = useToast();
   const formId = useId();
   const [name, setName] = useState<string | null>(null);
+  const [format, setFormat] = useState(initialFormat);
   const [category, setCategory] = useState<DeckCategory>("theorycrafted");
   const [paste, setPaste] = useState("");
   const [note, setNote] = useState("");
   const [choices, setChoices] = useState<ImportChoices>({});
-  const [shown, setShown] = useState<{ diff: ImportDiff; fresh: boolean; paste: string; choices: ImportChoices } | null>(null);
+  const [shown, setShown] = useState<{ diff: ImportDiff; fresh: boolean; format: string; paste: string; choices: ImportChoices } | null>(null);
   const [busy, setBusy] = useState(false);
   const destination = useDestination(folder, busy);
   const [unread, setUnread] = useState<string | null>(null);
@@ -40,7 +44,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
   const diff = shown?.diff ?? null;
   // Read against no deck. Once a failed import has made the deck, it can hold cards to cut.
   const fresh = shown?.fresh ?? deckId === null;
-  const current = shown?.paste === paste && shown.choices === choices;
+  const current = shown?.paste === paste && shown.choices === choices && shown.format === format;
   const deckName = name?.trim() || (diff ? importName(diff) : "");
   const ready = !!diff && current && !busy && canApply(diff);
   useLayoutEffect(() => { if (confirming) back.current?.focus(); }, [confirming]);
@@ -51,13 +55,13 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
     const abort = new AbortController();
     const timer = setTimeout(() => {
       const target = deckId ?? created.current;
-      api.previewImport(target, paste, choices, abort.signal).then(
-        diff => { if (!abort.signal.aborted) setShown({ diff, fresh: target === null, paste, choices }); },
+      api.previewImport(target, format, paste, choices, abort.signal).then(
+        diff => { if (!abort.signal.aborted) setShown({ diff, fresh: target === null, format, paste, choices }); },
         e => { if (!abort.signal.aborted) setUnread(`Couldn't read this list. ${errorWords(e)}`); },
       );
     }, shown?.paste === paste ? 0 : TYPING_PAUSE_MS);
     return () => { clearTimeout(timer); abort.abort(); };
-  }, [deckId, paste, choices]);
+  }, [deckId, format, paste, choices]);
 
   function write(text: string) {
     setPaste(text);
@@ -79,8 +83,8 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
     setBusy(true); setError(null);
     try {
       const settled = { ...shownChoices(diff), printings: choices.printings };
-      const result = guestMode ? await importGuest(deckId, deckName, category, paste, diff.revision, note, settled) : await applyImportDraft(api, {
-        deckId: deckId ?? created.current, name: deckName, category, paste, note, choices: settled, revision: diff.revision,
+      const result = guestMode ? await importGuest(deckId, deckName, format, category, paste, diff.revision, note, settled) : await applyImportDraft(api, {
+        deckId: deckId ?? created.current, name: deckName, format, category, paste, note, choices: settled, revision: diff.revision,
       }, id => { created.current = id; setName(deckName); });
       const id = result.state.deck.id;
       // The import is in: a folder that can't take the deck is no reason to send it again.
@@ -140,6 +144,7 @@ export function ImportDialog({ folder, deckId = null, onClose, onApplied, onCrea
       <fieldset className={styles.side} disabled={busy}>
         {deckId === null && <div className={styles.metadata}>
           <Field label="Deck name"><TextField value={name ?? deckName} placeholder={deckName} disabled={busy || created.current !== null} onChange={e => setName(e.target.value)} /></Field>
+          <Field label="Format"><Select options={FORMATS.map(({ id, name }) => ({ value: id, label: name }))} value={format} disabled={busy || created.current !== null} onChange={setFormat} /></Field>
           <Field label="Lifecycle"><Select options={DECK_CATEGORY_OPTIONS.filter(o => o.value !== "archived").map(({ value, label }) => ({ value, label }))} value={category} disabled={busy || created.current !== null} onChange={value => setCategory(value as DeckCategory)} /></Field>
           {destination.field}
         </div>}

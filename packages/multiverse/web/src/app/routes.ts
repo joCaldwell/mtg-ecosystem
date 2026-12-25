@@ -7,7 +7,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 
 export type PageName = "home" | "decks" | "browse" | "playgroups" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
 /** Play and server management share a single deck selection and host. */
-export interface PlaySelection { deckId?: number; precon?: number; server?: string }
+/** `format` goes with a precon, which several formats can play. */
+export interface PlaySelection { deckId?: number; precon?: number; format?: string; server?: string }
 export type Route =
   | { page: Exclude<PageName, "inbox"> }
   | { page: "inbox"; entry?: string }
@@ -42,7 +43,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     if (server !== null && !/^(?:[a-f0-9]{32}|site)$/.test(server)) return { page: "missing" };
     const page = path === "/play" ? "play" : path === "/servers" ? "servers" : "server-connect";
-    const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected) } : { deckId: Number(selected) };
+    const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected), ...(params.has("format") ? { format: params.get("format")! } : {}) } : { deckId: Number(selected) };
     return { page, ...selection, ...(server === null ? {} : { server }) };
   }
   const invite = path.match(/^\/play\/([0-9A-Za-z]{12})$/);
@@ -95,7 +96,10 @@ export function href(route: Route): string {
     case "play": {
       if (route.page === "play" && route.lobby) return `/play/lobbies/${route.lobby}`;
       const params = new URLSearchParams();
-      if (route.precon !== undefined) params.set("precon", String(route.precon));
+      if (route.precon !== undefined) {
+        params.set("precon", String(route.precon));
+        if (route.format) params.set("format", route.format);
+      }
       else if (route.deckId !== undefined) params.set("deck", String(route.deckId));
       if (route.server) params.set("server", route.server);
       const query = params.toString();

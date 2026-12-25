@@ -338,7 +338,7 @@ export function applyChanges(
 
       // The maybe list is outside the deck, so it alone makes no new revision.
       if (logged.length || edits.length || format) {
-        if (logged.length) recomputeIdentity(db, actor, deckId);
+        if (logged.length || format) recomputeIdentity(db, actor, deckId);
         db.prepare("UPDATE decks SET revision = revision + 1 WHERE id = ?").run(deckId);
       }
       for (const edit of edits) {

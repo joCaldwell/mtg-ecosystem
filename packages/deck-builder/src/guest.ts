@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Actor } from "./actor.ts";
 import type { Database } from "./sqlite.ts";
 import { ServiceError } from "./errors.ts";
-import { DEFAULT_FORMAT, FORMAT_IDS } from "./formats.ts";
+import { DEFAULT_FORMAT, FORMAT_IDS, formatOf } from "./formats.ts";
 import { deckState, type DeckState } from "./state.ts";
 import { dealtDeck } from "./playtest/service.ts";
 import { MAX_RESULTS, SEARCH_SORTS, search } from "./search/index.ts";
@@ -45,6 +45,7 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read") }),
   z.strictObject({ kind: z.literal("rename"), name }),
   z.strictObject({ kind: z.literal("category"), category }),
+  z.strictObject({ kind: z.literal("format"), format: z.enum(FORMAT_IDS) }),
   z.strictObject({ kind: z.literal("add"), oid, patch }),
   z.strictObject({ kind: z.literal("patch"), oid, patch }),
   z.strictObject({ kind: z.literal("remove"), oid }),
@@ -138,6 +139,7 @@ export function guestDeck(db: Database, body: unknown) {
       }
       case "rename": renameDeck(db, actor, id, a.name); break;
       case "category": setDeckCategory(db, actor, id, a.category); break;
+      case "format": applyChanges(db, actor, id, [], { kind: "edit", format: formatOf(a.format) }); break;
       case "brief": updateBrief(db, actor, id, a.patch, a.expected); break;
       case "add": addCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "patch": patchCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;

@@ -6,7 +6,7 @@ import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
-import { Avatar, DeckCard, DeckGrid, DeckArt } from "../../mtg/index.ts";
+import { Avatar, DeckCard, DeckGrid, DeckArt, DeckLead } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, Menu, type MenuItem, Stack, Tabs, Text, Toolbar, ToolbarSeparator, useToast } from "../../ui/index.ts";
 import type { ReportTarget } from "../safety/SafetyMenu.tsx";
 import { Chat } from "./Chat.tsx";
@@ -119,7 +119,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
         {tab === "decks" && (group.decks.length === 0
           ? <EmptyState icon="decks" title="No playgroup decks yet" />
           : <DeckGrid view="panorama">{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
-            art={d.commander_art} identity={d.color_identity} commanders={d.commander_art.map(c => c.name).join(" + ") || <Text tone="faint">No commander yet</Text>}>
+            art={d.commander_art} identity={d.color_identity} commanders={<DeckLead format={d.format}>{d.commander_art.map(c => c.name).join(" + ")}</DeckLead>}>
             {wrongSize(d.format, d.card_count) && <span data-wide>{wrongSize(d.format, d.card_count)}</span>}
             <span data-end>{d.owner}</span>
           </DeckCard>)}</DeckGrid>)}
