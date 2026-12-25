@@ -3,13 +3,13 @@ use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, sha256};
 use mtg_core::{DeckRole, DynamicDeckEntry, match_profile};
 use std::io::Cursor;
 
-fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+fn pod_artifact(commander: &str, lands: &[(&str, u32)]) -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let mut cat = match_profile("commander-foundations-v1")
         .unwrap()
         .catalog()
         .clone();
     cat.definitions
-        .retain(|d| matches!(d.name.as_str(), "Isamaru, Hound of Konda" | "Plains"));
+        .retain(|d| d.name == commander || lands.iter().any(|(name, _)| d.name == *name));
     let proof = |b: &str| JsonByteProof {
         bytes: b.len() as u64,
         sha256: sha256(b.as_bytes()),
@@ -27,11 +27,12 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let deck: Vec<_> = rows
         .iter()
         .map(|r| {
-            let (role, quantity) = if r.facts.name == "Plains" {
-                (DeckRole::Main, 99)
-            } else {
-                (DeckRole::Commander, 1)
-            };
+            let (role, quantity) =
+                if let Some((_, q)) = lands.iter().find(|(name, _)| r.facts.name == *name) {
+                    (DeckRole::Main, *q)
+                } else {
+                    (DeckRole::Commander, 1)
+                };
             DynamicDeckEntry {
                 oracle_id: r.oracle_id.clone(),
                 quantity,
@@ -78,6 +79,10 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let pin = mp.sha256.clone();
     let art = BulkArtifact::verify((m, mp), &pin, crate::BUILD.id, (cat, cp), (idx, ip)).unwrap();
     (art, deck)
+}
+
+fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+    pod_artifact("Isamaru, Hound of Konda", &[("Plains", 99)])
 }
 
 #[test]
@@ -137,7 +142,7 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
 /// CR 800.1: bots play a game of any admitted size to its end, and every seat has a place in it.
 #[test]
 fn bots_finish_pods_of_two_and_of_six() {
-    let (art, deck) = mirror_artifact();
+    let (art, deck) = pod_artifact("Yargle and Multani", &[("Swamp", 50), ("Forest", 49)]);
     for players in [2, 6] {
         let decks = Seating::of(players).unwrap().seats(|_| deck.clone());
         let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
