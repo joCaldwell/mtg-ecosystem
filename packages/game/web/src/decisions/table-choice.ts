@@ -702,14 +702,14 @@ export function stepProgress(progress: DecisionContext['progress'], picked: stri
 
 /** The context with each modal target slot named by the mode it belongs to
  * (CR 601.2c, 700.2c), `modes` being the announced modes' printed lines; a
- * mode with several slots keeps core's name after its own. A trigger's
+ * mode with several slots keeps core's name after its own. The source's
  * text is then its mode's line, or empty beside several slots, whose names say it. */
 export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
   if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
   const { specs } = request.reason;
   const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs.find((spec) => spec.slot === role.spec)?.mode ?? null : null);
   const lines = at.map((mode, i) => mode == null || context.slots![i]?.original ? null : modes[mode] ?? null), { source } = context;
-  return { ...context, ...(source?.kind === 'triggered' && lines[0] ? { source: { ...source, text: lines.length > 1 ? '' : lines[0] } } : {}), slots: context.slots.map((slot, i) => {
+  return { ...context, ...(source && lines[0] ? { source: { ...source, text: lines.length > 1 ? '' : lines[0] } } : {}), slots: context.slots.map((slot, i) => {
     const line = lines[i]?.replace(/\.$/, '');
     return line ? { ...slot, name: at.filter((other) => other === at[i]).length > 1 ? `${line} · ${slot.name}` : line } : slot;
   }) };

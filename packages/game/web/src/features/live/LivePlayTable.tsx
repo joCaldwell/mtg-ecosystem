@@ -19,7 +19,7 @@ import type { LiveLogPanel } from '../../presentation/live-log-panel.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { seatTones, sourceOracle, type PrintedSource, type View } from '../../presentation/live-printings.ts';
 import type { FindNames } from '../../presentation/live-names.ts';
-import { aboutLine, askedBy, stackAliases } from '../../presentation/live-stack.ts';
+import { aboutLine, askedBy, stackAliases, withReminder } from '../../presentation/live-stack.ts';
 import { seatOwns } from '../../presentation/log-lines.ts';
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import type { CheckDraft } from '../../session/controller.ts';
@@ -255,7 +255,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     const piled = asked && said ? asked.reason.reason === 'separate_piles' ? asked.candidates.map((c) => c.candidate === 'object' ? c.object : '') : (said.candidates ?? []).flatMap((c) => c.objects ?? []) : [];
     const held = piled.map((h) => view.objects.find((o) => o.handle === h)), owner = held[0]?.owner;
     const theirs = owner !== undefined && owner !== view.viewer && held.every((o) => o?.owner === owner && o.zone.zone !== 'battlefield') ? chipNames.get(seatHandle(owner)) ?? null : null;
-    const context = said && { ...said, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
+    const source = said?.source, does = source?.kind === 'activated' && asked?.reason.reason === 'targets' ? { source: { ...source, text: withReminder(source.text, printed.get(source.oracle_id)?.text) } } : {};
+    const context = said && { ...said, ...does, ...(asked ? { prompt: pilePrompt(asked, said, theirs) } : {}), name: askedBy(said.name, said.source, view, model.stack?.cards ?? NO_CARDS) };
     // Effects on the same damage go by their cards, where each name stands for one line.
     const lines = new Map<string, Set<string>>(), byCard = (effect: string) => { const at = view.effects?.find((e) => e.handle === effect); return at && printed.get(at.origin.oracle_id ?? '')?.name; };
     for (const { hit } of context?.candidates ?? []) { const by = hit?.label && byCard(hit.effect); if (by) lines.set(by, (lines.get(by) ?? new Set()).add(hit.label!)); }
@@ -288,7 +289,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       return { ...slot, name: `${slot.name} ${seat}` };
     });
     return { ...context, prompt, slots };
-  }, [draft?.explanation, asked, modeLabels, chipNames, view.stack, model.stack]);
+  }, [draft?.explanation, asked, modeLabels, chipNames, printed, view.stack, model.stack]);
 
   // Library arrangements (scry, surveil, ordering) are answered in the
   // library panel or on the stage, never by table clicks.
