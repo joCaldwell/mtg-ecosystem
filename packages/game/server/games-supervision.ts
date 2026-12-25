@@ -3,6 +3,7 @@ import type { BoardStart } from "@multiverse/game-server-sdk";
 import type { GameCoordinatorOptions, GameDiagnosticEvent, GameOpening, GamePause, StoredGame, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChange, SeatChanged, SeatWait } from "../shared/contracts.ts";
 import { ended, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import type { Presence } from "./presence.ts";
+import type { Signals } from "./signals.ts";
 import { readDepartures } from "./native-routes.ts";
 import { hostGame, hostRef, seatCall } from "./host-game.ts";
 import { collectOpening, MissingMatch } from "./relay-protocol.ts";
@@ -28,6 +29,7 @@ export interface SupervisionContext {
   owned: Map<string, StoredGame>;
   inflight: Map<string, Promise<StoredGame>>;
   presence: Presence;
+  signals: Signals;
 }
 
 /** Ends a game without a result; `seat` is whoever is gone. */
@@ -38,7 +40,7 @@ export function interrupt(record: StoredGame, pause: GamePause, seat?: number): 
 }
 
 export function createGameSupervisor(ctx: SupervisionContext) {
-  const { ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence } = ctx;
+  const { ports, options, sql, now, timeout, thinkTime, lifetime, isClosed, adapterFor, browserQualified, call, diagnostic, read, writeRecord, save, owned, inflight, presence, signals } = ctx;
   const { database: db, transaction } = ports;
   // Consecutive failed ensure/status calls per game on a host that stayed
   // connected. A live game rides out a few; a longer outage pauses it as
@@ -94,7 +96,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
   function goneSeats(record: StoredGame): number[] {
     if (!record.shared || ended(record)) return [];
     const gone = (db.prepare("SELECT seat FROM game_people WHERE game_id=? AND (revoked_at IS NOT NULL OR user_id IS NULL) ORDER BY seat").all(record.id) as { seat: number }[]).map(row => row.seat);
-    for (const seat of gone) presence.cut(record.id, seat);
+    for (const seat of gone) { presence.cut(record.id, seat); signals.dropSeat(record.id, seat); }
     return gone;
   }
   /** Who left last, if no person plays any more and no bot has taken their seat yet. Callers hold `sql`. */
@@ -351,6 +353,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
     const gone = await sql(() => new Set(records.filter(record => lastGone(record) !== undefined).map(record => record.id)));
     const live = new Set(records.filter(record => !ended(record)).map(record => record.id));
     presence.prune(game => !live.has(game));
+    signals.prune(game => !live.has(game));
     // A game whose server record is gone ends, paused or not, even when its
     // removal was interrupted or predates this process.
     const servers = new Set(records.flatMap(r => r.server && !ended(r) ? [r.server] : []));

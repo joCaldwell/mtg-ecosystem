@@ -247,7 +247,7 @@ test("everybody gets their own seat and nobody else's, as the route table says",
       return { status: response.status, body: await response.text() };
     };
     const native = `/api/games/${id}/native/v1/matches/${id}/resume`;
-    const body = { again: id, request_id: "another_request_01", lobby_id: "2".repeat(32), revision: 4, cursor: "1", decision_token: "x", title: "Friday", seat: 1, changes: 0 };
+    const body = { again: id, request_id: "another_request_01", lobby_id: "2".repeat(32), revision: 4, cursor: "1", decision_token: "x", title: "Friday", seat: 1, changes: 0, say: "hello" };
     const look = async () => {
       // The seat a call is for comes from the account, whatever bearer it brings.
       assert.equal((await ask(f.guest, "GET", `/api/games/${id}`)).status, 200);
@@ -272,7 +272,7 @@ test("everybody gets their own seat and nobody else's, as the route table says",
     }
     assert.equal((await ask(OWNER, "POST", "/api/games/shared", body)).status, 404);
     // A host who left keeps what their server's game needs, and has no seat.
-    for (const [path, status] of [["", 200], ["/recap", 200], ["/seat", 404], ["/pass", 404], ["/leave", 404]] as const)
+    for (const [path, status] of [["", 200], ["/recap", 200], ["/seat", 404], ["/pass", 404], ["/say", 404], ["/leave", 404]] as const)
       assert.equal((await ask(OWNER, path && path !== "/recap" ? "POST" : "GET", `/api/games/${id}${path}`, body)).status, status, path);
     assert.equal((await ask(OWNER, "GET", native)).status, 404);
     // Whoever left is a stranger from then on, but for their own record.
@@ -419,6 +419,60 @@ test("a result the host has told stands, whoever left, paused or ended the game 
     assert.deepEqual((await games.leaveGame(OWNER, id)).pause, "person_gone");
     f.away(false); await games.tick();
     assert.deepEqual([f.stops, f.changed], [["person_gone"], []]);
+  } finally { await f.close(); }
+});
+
+test("phrases and nudges stay in memory, respect limits, hide secret waits and stop when someone leaves", async () => {
+  const f = await three();
+  try {
+    const { games, id } = f, read = async (who: Actor) => (await games.savedView(who, id)).signals ?? [];
+    // Unknown phrase or free text is 400; seat always comes from the signed-in caller.
+    await assert.rejects(games.say(OWNER, id, "free text"), { status: 400 });
+    assert.deepEqual(await games.say(f.guest, id, "hello"), { sent: true });
+    assert.equal((await read(f.guest)).length, 0);
+    const seen = await read(OWNER);
+    assert.deepEqual(seen.map(({ seat, say }) => ({ seat, say })), [{ seat: 1, say: "hello" }]);
+    assert.deepEqual(await read(f.stranger), seen);
+    // Rate limit: 1 in 3s and 10 in 1 minute; a new phrase replaces the old and expires at 10s.
+    assert.deepEqual(await games.say(f.guest, id, "nice"), { sent: false });
+    f.advance(3_000);
+    assert.deepEqual(await games.say(f.guest, id, "nice"), { sent: true });
+    assert.deepEqual((await read(OWNER)).map(({ seat, say }) => ({ seat, say })), [{ seat: 1, say: "nice" }]);
+    f.advance(10_000);
+    assert.deepEqual(await read(OWNER), []);
+    for (let i = 2; i < 10; i++) { f.advance(3_000); assert.deepEqual(await games.say(f.guest, id, "oops"), { sent: true }); }
+    f.advance(3_000);
+    assert.deepEqual(await games.say(f.guest, id, "thinking"), { sent: false });
+    // Hidden wait (>=30s) and short visible wait (<30s) give the exact same refusal and spend no cooldown.
+    f.people(seat => seat === 1 ? { waiting_since: 1, hidden: true } : {}); await games.tick();
+    f.advance(35_000);
+    const hiddenRefusal = await games.say(OWNER, id, "nudge");
+    f.people(seat => seat === 1 ? { waiting_since: 2 } : {}); await games.tick();
+    f.advance(29_999);
+    const shortRefusal = await games.say(OWNER, id, "nudge");
+    assert.deepEqual([hiddenRefusal, shortRefusal], [{ sent: false }, { sent: false }]);
+    // At 30s, every visibly awaited person is nudged, and only they receive it; 1-minute cooldown holds.
+    f.people(seat => seat !== 0 ? { waiting_since: 3 } : {}); await games.tick();
+    f.advance(30_000);
+    assert.deepEqual(await games.say(OWNER, id, "nudge"), { sent: true });
+    assert.deepEqual((await read(f.guest)).map(({ seat, say }) => ({ seat, say })), [{ seat: 0, say: "nudge" }]);
+    assert.deepEqual((await read(f.stranger)).map(({ seat, say }) => ({ seat, say })), [{ seat: 0, say: "nudge" }]);
+    assert.deepEqual(await read(OWNER), []);
+    assert.deepEqual(await games.say(OWNER, id, "nudge"), { sent: false });
+    // Someone who left can't speak and gets nothing; an out player watching may still speak, also while paused and for 2m after the end.
+    await games.leaveGame(f.stranger, id);
+    await assert.rejects(games.say(f.stranger, id, "hello"), { status: 404 });
+    f.advance(60_000);
+    f.people(seat => seat === 1 ? { out: true } : {}); await games.tick();
+    f.away(true); await games.tick();
+    assert.deepEqual(await games.say(f.guest, id, "thinking"), { sent: true });
+    assert.deepEqual((await read(OWNER)).map(({ seat, say }) => ({ seat, say })), [{ seat: 1, say: "thinking" }]);
+    f.away(false); f.set({ outcome: { kind: "win", winner: 0 } }); await games.tick();
+    f.advance(3_000);
+    assert.deepEqual(await games.say(f.guest, id, "gg"), { sent: true });
+    assert.deepEqual((await read(OWNER)).map(({ seat, say }) => ({ seat, say })), [{ seat: 1, say: "gg" }]);
+    f.advance(2 * 60_000);
+    assert.deepEqual(await games.say(f.guest, id, "gg"), { sent: false });
   } finally { await f.close(); }
 });
 

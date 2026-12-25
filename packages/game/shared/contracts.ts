@@ -1,7 +1,7 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
 import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotNow } from "@multiverse/game-server-sdk";
 import type { CommanderArt, DeckChoice, LobbyDeck } from "@mtg-ecosystem/deck-builder/together";
-import type { HostGame, HostGameRef, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer, SeatRequest, SeatWait } from "./together.ts";
+import type { GameSignal, HostGame, HostGameRef, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer, SeatRequest, SeatWait } from "./together.ts";
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type * from "./together.ts";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
@@ -227,6 +227,8 @@ export interface GameView extends Pick<StoredGame, "id" | "format" | "state" | "
   /** For everyone seated in a shared game: the lobby it came from, for a rematch.
    * It is no right to read that lobby, which decides itself who may. */
   lobby_id?: string;
+  /** Transient phrases and nudges for this viewer, kept in memory on the site only. */
+  signals?: GameSignal[];
 }
 /** Why a match is over: `decided` has a winner, the rest have none.
  * `replaced`: something else was started; `refused`: a deck is no longer

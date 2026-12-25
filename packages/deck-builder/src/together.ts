@@ -166,11 +166,12 @@ export const LOBBY_ROUTES = {
 /** People in a running shared game:
  * - `pass`: anybody still playing asks the table to pass for someone away for two minutes
  *   (`PassRequest`, `PassAnswer` in game/shared/together.ts). It holds until that person is back.
+ * - `say`: one of five fixed phrases, or a nudge for a visible wait of 30 seconds or more; memory only.
  * - `seat`: sitting down. It also gives the caller their seat back from the table or, after
  *   30 minutes without an answer, from the bot. The page calls it again by itself.
  * - `leave`: for good, running or paused; a bot plays on. It answers with the last view they get:
  *   a guest's next request gets 404. The host keeps `read`, `list`, `resume`, `end` and `remove`,
- *   as the game stays on their server and counts as their open game, but `seat`, `native` and `pass`
+ *   as the game stays on their server and counts as their open game, but `seat`, `native`, `pass` and `say`
  *   answer 404. Whoever is already out gets 409.
  * A block, a ban or a deleted account sets `game_people.revoked_at` as before and now means what
  * `leave` means. The game ends only when no person plays a seat any more, or its host's account
@@ -184,6 +185,7 @@ export const GAME_ROUTES = {
   seat: route("POST", "/api/games/:id/seat", ["host", "guest"]),
   native: route("GET|POST", "/api/games/:id/native/*", ["host", "guest"]),
   pass: route("POST", "/api/games/:id/pass", ["host", "guest"]),
+  say: route("POST", "/api/games/:id/say", ["host", "guest"]),
   leave: route("POST", "/api/games/:id/leave", ["host", "guest"]),
   recap: route("GET", "/api/games/:id/recap", ["host", "guest"]),
   resume: route("POST", "/api/games/:id/resume", ["host"]),

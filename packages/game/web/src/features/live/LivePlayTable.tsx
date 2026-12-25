@@ -47,6 +47,7 @@ import { useLivePiles } from './use-live-piles.ts';
 import { useLiveStage } from './use-live-stage.tsx';
 import { useLiveTableView } from './use-live-table-view.ts';
 import { useStackBeats } from './use-stack-beats.ts';
+import { useTableSignals } from './use-table-signals.ts';
 import { useMoveTitle, useMoveTone } from './your-move.ts';
 import styles from './LivePlayTable.module.css';
 
@@ -546,15 +547,18 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     beats, beat, move, declaring: !!declaring, paymentRunning: !!payment.running, autopilot, mutable, unplaced, onHold: hold,
   });
 
+  const signals = useTableSignals({ company, viewer: view.viewer, moveSound, seatName });
+
   const adapter = useLiveAdapter({
     own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange: company ? undefined : onRulesChange,
+    phrases: signals.canSpeak ? { ready: signals.phraseReady, speak: signals.speak } : undefined,
   });
 
   const { band, deciding, passIdle } = useLiveDecisionBand({
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
-    current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed, company, cursor,
+    current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed, company, nudge: signals.nudge, cursor,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
     declaration, state, draftStep, stepBack, take, takes, offered, openingAction, browse, setBrowse,
     send, respond, pilot, autopilot, payment, stage, stackDecision, form, bar, beatHurried: beat.hurried,
@@ -564,7 +568,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const { shown, table, rollNotice, revealNotice } = useLiveTableView({
     visibleSeats: panorama?.seats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
     request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks: state.picks, exerted, move, payment,
-    company, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+    company, bubbles: signals.bubbles, acting: bar.acting, passing: autopilot.passing, beat, ended, forecast: beat.playingView ? beat.playingView.combat_forecast : forecastRows, attacking: !!attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
   });
 
   const drawers = useLiveDrawers({
@@ -631,6 +635,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         stage={stage.buildStage(stackDecision.stage)}
         {...form.overlay} />
       {outs && over === null && <div key={outs.key} className={styles.feedback} role="status"><span>{outs.text}</span></div>}
+      {company && <div className={styles.hidden} role="status" aria-live="polite" aria-atomic="true">
+        {signals.announcement && <span key={signals.announcement.id}>{signals.announcement.text}</span>}
+      </div>}
       {autopilot.pilotStatus && <PassFeedback turn={barView.turn.number} total={bar.passed?.total ?? 0}
         text={deciding || autopilot.warn || over !== null || outs || barView.setup ? null : bar.feedback} />}
     </div>

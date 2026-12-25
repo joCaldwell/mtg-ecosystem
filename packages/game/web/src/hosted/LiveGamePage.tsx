@@ -1,6 +1,6 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, nameSeats, setTable, ReportForm, unpackReplay, useReport } from "../app/session.ts";
 import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
-import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
+import type { GameOpeningReads, GameView, TablePhrase, TableSignal } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
@@ -106,6 +106,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const [saved, setSaved] = useState<Saved | null>(null);
   const [archived, setArchived] = useState<{ gameId: string; attempt: number; status: "loading" | "ready" | "missing"; replay?: NonNullable<ReturnType<typeof unpackReplay>> } | null>(null);
   const resumedLaunch = useRef<StashedLaunch | null>(null);
+  const seenSignals = useRef<{ gameId: string; ids: Set<string> }>({ gameId, ids: new Set() });
+  if (seenSignals.current.gameId !== gameId) seenSignals.current = { gameId, ids: new Set() };
   const branchRequest = useRef<{ key: string; id: string } | null>(null);
   const branchInFlight = useRef(false);
   const failed = host.ui.useErrorToast();
@@ -148,7 +150,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         const handed = own?.played_by === "passive" || !own?.played_by && changes !== undefined && (own?.changes ?? 0) !== changes;
         changes = own?.changes ?? 0;
         if (grantAllowed && !own?.gone && (waiting || handed)) void takeSeat();
-        if (initialReplay !== undefined || game.state === "completed" || game.state === "interrupted") again = 0;
+        if (initialReplay !== undefined) again = 0;
+        else if (game.state === "completed" || game.state === "interrupted") {
+          const endAt = game.completed_at ?? game.updated_at;
+          again = bearer !== undefined && game.shared && !game.left && endAt !== undefined && Date.now() - endAt < 2 * 60_000 ? 5_000 : 0;
+        }
       } catch (error) {
         if (!current) return;
         const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
@@ -232,9 +238,28 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // The table opens once the page knows whose seat it is and who sits in the others.
   const seated = game ? current : null;
   nameSeats(game ? seatNames(game) : []);
-  const company = useMemo(() => game?.shared && game.state === "active" ? { at: record?.at ?? Date.now(), back: tookBack, pass: passFor,
-    people: game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
-      seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) } : undefined, [game, record?.at, tookBack]);
+  const company = useMemo(() => {
+    if (initialReplay !== undefined || !seated?.file || !game?.shared || game.left || record?.denied) return undefined;
+    const active = game.state === "active", isOver = game.state === "completed" || game.state === "interrupted";
+    const endAt = isOver ? game.completed_at ?? game.updated_at : undefined;
+    const sayUntil = endAt !== undefined ? endAt + 2 * 60_000 : undefined;
+    const canSay = !isOver || (sayUntil !== undefined && Date.now() < sayUntil);
+    const viewerOut = game.seats.some(({ seat, outcome }) => seat === game.viewer && outcome === "lost");
+    return {
+      at: record?.at ?? Date.now(), back: tookBack,
+      ...(active ? { pass: passFor } : {}),
+      ...(active && !viewerOut ? { nudge: () => sendSay("nudge") } : {}),
+      ...(canSay ? { say: (phrase: TablePhrase) => sendSay(phrase), ...(sayUntil !== undefined ? { sayUntil } : {}) } : {}),
+      ...(game.signals?.length ? { signals: game.signals } : {}),
+      seen: seenSignals.current.ids,
+      people: active ? game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
+        seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) : [],
+    };
+  }, [initialReplay, seated?.file, game, record?.at, record?.denied, tookBack]);
+  async function sendSay(say: TableSignal): Promise<boolean> {
+    try { return (await api.say(gameId, { say })).sent; }
+    catch { return false; }
+  }
   /** Has the table pass for someone away; the record that comes back says who plays now. */
   async function passFor(seat: number): Promise<boolean> {
     try {

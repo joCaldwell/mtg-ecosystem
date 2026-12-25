@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, LaunchRequest, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PassAnswer, PassRequest, PreconPicture, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, LaunchRequest, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PassAnswer, PassRequest, PreconPicture, PreconSummary, SayAnswer, SayRequest, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -230,6 +230,7 @@ const accountApi = {
   endGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/end`, {}),
   leaveGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/leave`, {}),
   passFor: (id: string, pass: PassRequest) => request<PassAnswer>("POST", `/api/games/${id}/pass`, pass),
+  say: (id: string, say: SayRequest) => request<SayAnswer>("POST", `/api/games/${id}/say`, say),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
   /** `id` names one report: without a note it opens it, which fixes the moment it is about. */
   reportGame: (game: string, request_id: string, note?: string) => request<{ sent: boolean }>("POST", `/api/games/${game}/report`, { request_id, ...(note === undefined ? {} : { note }) }, AbortSignal.timeout(20_000)),
