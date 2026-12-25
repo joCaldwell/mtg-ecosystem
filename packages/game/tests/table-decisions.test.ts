@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
 import { adviceAt, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type AnswerRule, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
@@ -441,7 +441,12 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
   const key = { origin: 'intrinsic', oracle: 'o-tremors', index: 0 } as const;
   const rule = (whose: PassRule['whose']): PassRule => ({ key, name: 'Impact Tremors', whose, stopIfTargeted: true });
   assert.deepEqual(putRule(putRule([], rule('anyone')), rule('mine')), [rule('mine')]);
-  assert.deepEqual(dropRule([rule('anyone')], key), []);
+  // A standing answer is apart from the same trigger's passes, and kept, sent and read back beside them.
+  const said: AnswerRule = { key, name: 'Impact Tremors', prompt: 'Draw?', yes: 'Draw', no: 'Skip draw', accept: true };
+  assert.deepEqual(putRule(putRule([rule('anyone')], said), { ...said, accept: false }), [rule('anyone'), { ...said, accept: false }]);
+  assert.deepEqual(dropRule([rule('anyone'), said], said), [rule('anyone')]);
+  assert.deepEqual(parseRules([said, { ...said, yes: 1 }]), [said]);
+  assert.deepEqual(hostPassStops(MINIMAL, [], [said], false).answers, [{ question: { key, prompt: 'Draw?', yes: 'Draw', no: 'Skip draw' }, accept: true }]);
   const yields = addYield(addYield([], { kind: 'turn', turn: 1 }), { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'], at: 'd1' });
   assert.deepEqual(hostPassStops(MINIMAL, yields, [rule('mine')], true), { ...MINIMAL, full: true,
     yields: [{ until: { kind: 'turn', turn: 1 } }, { until: { kind: 'object', id: 's1', covers: ['s1'] }, at: 'd1' }],

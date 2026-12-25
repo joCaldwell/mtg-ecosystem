@@ -134,6 +134,78 @@ mod autopilot {
         }
     }
 
+    /// A trigger's "you may" can be answered for good from the second trigger
+    /// that asks it on: with either answer, logged, until the rule goes, and
+    /// never under Full control. A question with a price is never kept.
+    #[test]
+    fn host_gives_a_standing_answer_from_the_second_time_on() {
+        use mtg_server::protocol::AnswerRule;
+        use serde_json::{from_value, json};
+        let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
+        let stops: PassStops = from_value(moments["stops"].clone()).unwrap();
+        let mut asked = crate::support::opening_observation();
+        let decision = asked.decision.as_mut().unwrap();
+        decision.reason = Reason::OptionalEffect;
+        decision.candidates = vec![
+            Candidate::Flag { flag: Flag::Accept },
+            Candidate::Flag {
+                flag: Flag::Decline,
+            },
+        ];
+        decision.shape = from_value(
+            json!({"shape": "pick", "rules": [], "slots": [{"role": {"role": "choice"},
+            "subject": null, "allowed": [0, 1], "min": 1, "max": 1, "repeat": false}]}),
+        )
+        .unwrap();
+        let ask = |by: &str, yes: &str| {
+            let mut asked = asked.clone();
+            asked.view.stack = from_value(json!([{"cast_complete": true, "controller": 0, "handle": by, "spell": null, "targets": [],
+                "triggered": {"ability": {"origin": "intrinsic", "index": 0}, "handle": by, "oracle_id": "angel", "source": {"announced": "o", "current": "o"}}}]))
+            .unwrap();
+            asked.decision_context = Some(
+                from_value(json!({"name": "Angel", "prompt": "Gain life?", "candidates": [{"text": yes}, {"text": "Skip"}],
+                    "source": {"kind": "triggered", "oracle_id": "angel", "ability": 0, "text": ""}}))
+                .unwrap(),
+            );
+            asked
+        };
+        let mut pilot = Autopilot {
+            stops: Some(stops),
+            ..Autopilot::default()
+        };
+        // The same trigger asked anew, after a step back, is no second time.
+        for (by, again) in [("s1", false), ("s1", false), ("s2", true)] {
+            assert_eq!(pilot.answer(&ask(by, "Gain life")), None);
+            let questions = pilot.status(Some(&ask(by, "Gain life"))).unwrap().questions;
+            assert_eq!(questions[0].again, again, "{by}");
+        }
+        let question = pilot.asks[0].question.clone();
+        for (accept, pick) in [(true, 0), (false, 1)] {
+            pilot.stops.as_mut().unwrap().answers = vec![AnswerRule {
+                question: question.clone(),
+                accept,
+            }];
+            let (answer, pass) = pilot.answer(&ask("s3", "Gain life")).unwrap();
+            assert_eq!(
+                answer,
+                Answer::Pick {
+                    picks: vec![vec![pick]]
+                }
+            );
+            let question = question.clone();
+            assert_eq!(pass.unwrap().why, PilotWhy::Answer { question, accept });
+            assert_eq!(pilot.answer(&ask("s3", "Gain more")), None);
+        }
+        pilot.stops.as_mut().unwrap().full = true;
+        assert_eq!(pilot.answer(&ask("s4", "Gain life")), None);
+        pilot.stops.as_mut().unwrap().full = false;
+        pilot.stops.as_mut().unwrap().answers.clear();
+        assert_eq!(pilot.answer(&ask("s5", "Gain life")), None);
+        pilot.asks.clear();
+        pilot.answer(&ask("s6", "Pay 2 life"));
+        assert!(pilot.asks.is_empty());
+    }
+
     /// Among people the same table gets the same passes whatever a hand holds:
     /// an idle skip the browser asks for is off, and emptying mana always asks.
     #[test]

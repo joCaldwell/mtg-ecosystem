@@ -431,7 +431,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const actedOnTurn = putsCastsAway(view) ? onCastsSeen : undefined;
   const pilotRequest = live ? live.decision : request;
   const autopilot = useLiveAutopilot({
-    view: live?.view ?? view, request: pilotRequest, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
+    view: live?.view ?? view, request: pilotRequest, asked, context: draft?.explanation, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
     requestKey: pilotRequest ? `${pilotRequest.player}:${pilotRequest.token}` : '', passKey, inFlight, move, send, respond, sendingPass,
     onYield: () => { actedOnTurn?.(); late.acted(); }, onPassed: (token) => setMoved({ token, to: 'pass', id: '' }), holdDecisionToken: back?.holdDecisionToken,
   });
@@ -591,7 +591,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
       firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back}
-      rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null }}
+      rules={{ ...rules, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null,
+        questions: (autopilot.pilotStatus?.questions ?? []).flatMap(({ question, again }) => again ? [{ ...question, name: autopilot.ruleName(question.key, undefined) }] : []) }}
       passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
       onCancelFull={autopilot.fullTurn === view.turn.number ? () => autopilot.setFullTurn(null) : null}
       manaWarning={manaWarning} onManaWarningChange={onManaWarningChange}

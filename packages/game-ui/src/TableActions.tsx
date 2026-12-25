@@ -229,6 +229,8 @@ interface BarFit {
   readonly width: number;
   /** The options did not fit: they open in a tray above the bar. */
   readonly tray: boolean;
+  /** The `extra` control fits beside the rest. */
+  readonly extra?: boolean;
   /** L with C and R beside it did not fit (`stack` only): `under`, only
    * the note did not, so it takes a row under all three; 2, L takes a
    * row above C and R; `ends`, C does not fit beside R but does beside the
@@ -254,7 +256,7 @@ interface BarFit {
  * prompt and the answers; a room too narrow for L beside C and R puts L in
  * a row above them, or L and C above R, and each in a row of its own only
  * if neither fits. Above its answers, a noted L with no progress keeps its name and prompt on one line if they fit. */
-export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, shut, commits, busy, stack, trayLabel = 'Choices', className }: {
+export function TableDecisionBar({ label, layoutKey, name, progress, prompt, promptTitle, note, alert, find, options, trayed, shut, commits, extra, busy, stack, trayLabel = 'Choices', className }: {
   label: string;
   layoutKey: string;
   name?: ReactNode;
@@ -270,6 +272,9 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
   trayed?: boolean | undefined;
   shut?: boolean | undefined;
   commits?: ReactNode;
+  /** A control after the commits, only where it takes no room from the rest:
+   * left out once the prompt or the answers would wrap or move for it. */
+  extra?: ReactNode;
   busy?: boolean | undefined;
   stack?: boolean | undefined;
   trayLabel?: string | undefined;
@@ -320,7 +325,8 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
       const widest = ends ? Math.max(l + gap + wc, r) : Math.max(l, shared ? wc + gap + r : Math.max(wc, r));
       setFit({ key: layoutKey, room, voided, width: Math.min(room, pad + widest), tray, stacked: ends ? 'ends' : shared ? 2 : 3 });
     } else {
-      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r), tray: tight, stacked: null });
+      const more = zone('extra') && zone('extra') + (r ? gap : 0), roomy = more > 0 && !tight && words <= 640 && chrome + l + c + r + more <= room;
+      setFit({ key: layoutKey, room, voided, width: Math.min(room, chrome + l + (tight ? toggle : c) + r + (roomy ? more : 0)), tray: tight, stacked: null, extra: roomy });
     }
     // Measured again, a tray the player opened stays so.
     setOpen((was) => shut && was !== layoutKey ? null : layoutKey);
@@ -367,11 +373,12 @@ export function TableDecisionBar({ label, layoutKey, name, progress, prompt, pro
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d={trayOpen ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} /></svg>{trayLabel}
         </TableAction> : options}
       </div>
-      <div className={styles.zr} data-zone="r">{commits}</div>
+      <div className={styles.zr} data-zone="r">{commits}{!probing && fit?.extra && extra}</div>
     </div>
     {probing && options && <span className={styles.toggleProbe} data-zone="toggle" aria-hidden="true">
       <TableAction tabIndex={-1}><svg viewBox="0 0 16 16" /> {trayLabel}</TableAction>
     </span>}
+    {probing && extra && <span className={styles.toggleProbe} data-zone="extra" aria-hidden="true" inert>{extra}</span>}
     {trayOpen && <div ref={trayRef} className={styles.tray} role="group" aria-label={trayLabel}>
       <div className={styles.trayList}>{options}</div>
     </div>}
