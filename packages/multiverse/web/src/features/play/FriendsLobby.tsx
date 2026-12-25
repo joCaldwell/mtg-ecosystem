@@ -16,8 +16,8 @@ import s from "./Friends.module.css";
 
 const Picker = lazy(() => import("./DeckPicker.tsx").then(m => ({ default: m.DeckPicker })));
 
-export function SeatLayout({ value, onChange }: { value: "gallery" | "list"; onChange(value: "gallery" | "list"): void }) {
-  return <Segmented label="Seat layout" className={styles.views} value={value} onChange={onChange} options={[
+export function SeatLayout({ label = "Seat layout", value, onChange }: { label?: string; value: "gallery" | "list"; onChange(value: "gallery" | "list"): void }) {
+  return <Segmented label={label} className={styles.views} value={value} onChange={onChange} options={[
     { value: "gallery", label: <><Icon name="grid" /><span>Gallery</span></> },
     { value: "list", label: <><Icon name="log" /><span>List</span></> },
   ]} />;

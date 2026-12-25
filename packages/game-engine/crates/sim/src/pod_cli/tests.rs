@@ -191,9 +191,10 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
             None => unplayable["name"].as_str().unwrap(),
         };
         let cards = deck["cards"].as_object().unwrap();
-        let rows: Vec<_> = cards
-            .iter()
-            .map(|(name, quantity)| DynamicDeckEntry {
+        let beside = deck["sideboard"].as_object().into_iter().flatten();
+        let rows: Vec<_> = (cards.iter().map(|card| (card, DeckRole::Main)))
+            .chain(beside.map(|card| (card, DeckRole::Sideboard)))
+            .map(|((name, quantity), pile)| DynamicDeckEntry {
                 oracle_id: (compiled.get(name).unwrap_or(&unplayable["oracle_id"]))
                     .as_str()
                     .unwrap()
@@ -202,7 +203,7 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
                 role: if deck["commander"] == **name {
                     DeckRole::Commander
                 } else {
-                    DeckRole::Main
+                    pile
                 },
             })
             .collect();
@@ -212,6 +213,7 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
             .iter()
             .map(|issue| match issue {
                 Deck::InvalidDeckSize => serde_json::json!(["size", null]),
+                Deck::InvalidSideboardSize => serde_json::json!(["sideboard_size", null]),
                 Deck::UnsupportedCommanderConfiguration => serde_json::json!(["commanders", null]),
                 other => panic!("{other:?}"),
             })

@@ -5,6 +5,7 @@
 use super::*;
 use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters};
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterPlacementMember {
@@ -13,6 +14,7 @@ pub struct CounterPlacementMember {
     pub amount: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlayerCounterPlacement {
@@ -20,6 +22,7 @@ struct PlayerCounterPlacement {
     counters: PlayerCounters,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterPlacementTransaction {

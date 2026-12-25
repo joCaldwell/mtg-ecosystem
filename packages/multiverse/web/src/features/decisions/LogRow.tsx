@@ -63,7 +63,7 @@ function decisionPhrase(cards: LogCard[]): ReactNode {
   const shown = phrases.slice(0, MAX_NAMED);
   const more = phrases.length - shown.length;
   const one = (p: ChangePhrase) =>
-    p.printing ? <>changing the printing of <CardRef name={p.printing} /></> : p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
+    p.printing ? <>changing the printing of <CardRef name={p.printing} /></> : p.add && p.add === p.cut ? <>moving <CardRef name={p.add} /> between deck and sideboard</> : p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
       : p.add ? <>adding <CardRef name={p.add} /></>
       : <>{p.maybe ? "moving" : "cutting"} <CardRef name={p.cut!} />{p.maybe && " to Maybe"}</>;
   return <>{shown.map((p, i) => <span key={i}>{i > 0 && (i === shown.length - 1 && !more ? " and " : ", ")}{one(p)}</span>)}{more > 0 && ` and ${more} more`}</>;

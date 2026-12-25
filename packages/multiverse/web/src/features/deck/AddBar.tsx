@@ -10,7 +10,7 @@ import { creditedArt } from "../../domain/art.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
 import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Select, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
-import { AddBarPreview } from "./AddBarPreview.tsx";
+import { AddBarPreview, type AddTo } from "./AddBarPreview.tsx";
 import { AddBarResult } from "./AddBarResult.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUiActions } from "./DeckUi.tsx";
@@ -125,7 +125,7 @@ export function AddBar() {
   // While a search runs, the last one's rows stay in view but cannot be picked.
   const ready = !loading && !error && rows.length > 0;
   // The highlighted card is already here: Enter views it instead of adding.
-  const viewing = !!rows[highlighted] && (rows[highlighted].inDeck || rows[highlighted].onMaybe);
+  const viewing = !!rows[highlighted] && (rows[highlighted].inDeck || rows[highlighted].onSide || rows[highlighted].onMaybe);
   // With no commander yet, a card that can legally lead the deck is added as its commander.
   const led = !!formatOf(state.deck.format).commanders;
   const leads = led && !viewing && !hasCommander && !!rows[highlighted] && canLeadDeck(rows[highlighted].card);
@@ -178,11 +178,11 @@ export function AddBar() {
     else if (r.bottom > c.bottom) list.scrollTop += r.bottom - c.bottom;
   }, [shown, highlighted, answers]);
 
-  async function add(r: AnnotatedResult, how: { maybe?: boolean; role?: "commander" } = {}) {
+  async function add(r: AnnotatedResult, how: AddTo = {}) {
     const { card } = r;
     const into = how.role ? null : slot;
     // Already here: the useful thing is to look at it, not to add a copy.
-    if (r.inDeck || r.onMaybe) {
+    if (r.inDeck || r.onSide || r.onMaybe) {
       ui.openCardPanel({ oracleId: card.oracle_id, name: card.name });
       close();
       return;
@@ -202,6 +202,8 @@ export function AddBar() {
     const entry = result.state.log.reduce<{ id: number } | null>((a, b) => (!a || b.id > a.id ? b : a), null);
     const message = how.maybe
       ? `Added ${card.name} to the maybe list.`
+      : how.side
+        ? `Added ${card.name} to the sideboard.`
       : how.role === "commander"
         ? `Added ${card.name} as the commander.`
         : `Added ${card.name}${into ? ` to ${into.name}` : ""}. The deck is at ${result.state.computed.card_count} cards.`;

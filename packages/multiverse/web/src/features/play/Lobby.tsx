@@ -46,11 +46,11 @@ const DeckPicker = lazy(() => import("./DeckPicker.tsx").then(m => ({ default: m
 
 export function Lobby({ playerKey, precons, decks, playable, blocked, records, host, gameOpen, onDeck, onImport, onLaunching, onConflict }: {
   precons: Query<{ precons: PreconSummary[] }>;
-  playerKey?: string; decks: DeckSummary[]; playable: Set<number> | null | undefined; blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[]; host: { server?: string } | null; gameOpen: boolean;
+  playerKey?: string; decks: DeckSummary[]; playable: Set<number> | null | undefined; blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[]; host: { server?: string } | null; gameOpen?: "game" | "match";
   onDeck(deck: Deck): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const brackets = useQuery(api.deckBrackets, [], "decks");
-  const { format, bots, setBots, setPlayers, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
+  const { format, bots, setBots, length, setLength, setPlayers, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
   const [custom, setCustom] = useState(false);
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const gallery = view === "gallery";
@@ -105,6 +105,10 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
         <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={counts.map(n => ({ value: String(n), label: n }))}
           onChange={value => setPlayers(Number(value))} />
       </div>}
+      {format.matches.length > 1 && <div className={styles.players}><span aria-hidden="true">Match</span>
+        <Segmented label="Match" disabled={!!frozen} value={String(length)} options={format.matches.map(n => ({ value: String(n), label: n === 1 ? "1 game" : `Best of ${n}` }))}
+          onChange={value => setLength(Number(value))} />
+      </div>}
       {/* Games with friends are played in the default format. */}
       {format === DEFAULT_FORMAT && host?.server && !gameOpen && !custom && <InviteFriends server={host.server} disabled={!!frozen || loading} bots={lineup.slice(1)} precons={precons.data?.precons ?? []}
         precon={player && !("revision" in player) && player.commanders_playable !== false ? player.id : undefined} />}
@@ -138,10 +142,10 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
     </div>
     <div className={styles.bottom}>
       {!player || !ready || blockedCommander || gameOpen || !host ? <>
-        <span role="status">{gameOpen ? "End the current game to start another." : loading ? "Preparing opponents…" :
+        <span role="status">{gameOpen ? `End the current ${gameOpen} to start another.` : loading ? "Preparing opponents…" :
           !player ? playerKey ? "Deck unavailable" : "Choose your deck." : !ready ? "Choose a deck for each open seat." : blockedCommander ? "Choose a precon with a playable commander." : ""}</span>
         {options}
-      </> : <GameLaunch format={format.id} seats={lineup.map(choice)} title={title.trim() || undefined} options={options}
+      </> : <GameLaunch format={format.id} seats={lineup.map(choice)} length={length} title={title.trim() || undefined} options={options}
         onCreated={() => setTitle(current => current === title ? "" : current)} server={host.server} onConflict={onConflict}
         onLaunching={on => { setFrozen(on ? { player, lineup } : null); onLaunching(on); }} />}
     </div>

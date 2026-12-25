@@ -23,6 +23,7 @@ import { DeckListEditorEffects } from "./list/DeckListEditorEffects.ts";
 import { SelectionBar } from "./list/SelectionBar.tsx";
 import { DeckPanel } from "./panel/DeckPanel.tsx";
 import { DeckReviewAction } from "./DeckReviewAction.tsx";
+import { deckEdits } from "../../domain/inbox.ts";
 import { DeckViewProvider } from "./DeckViewContext.ts";
 import { useDeckView } from "./useDeckView.ts";
 import { useReportFocus } from "../../app/useReportFocus.ts";
@@ -54,14 +55,16 @@ function DeckGate() {
     ? <ErrorPanel heading="h1" title="This deck belongs to someone else" action={<ButtonLink size="sm" href={href({ page: "decks" })}>Your decks</ButtonLink>} />
     : <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={retry}>{loadError.message}</ErrorPanel>}</Page>;
   if (!state) return <Loading />;
-  return <DeckUiProvider list={state}><DeckScreen /></DeckUiProvider>;
+  const edits = deckEdits(state.document_edits);
+  const initialTab = edits.brief.length ? "brief" : edits.power.length ? "power" : undefined;
+  return <DeckUiProvider list={state} initialTab={initialTab}><DeckScreen edits={edits} /></DeckUiProvider>;
 }
 
 // Below this many cards (commanders included) a deck is fresh: it offers other
 // players' Public decks with its first commander as a starting point.
 const FRESH_DECK = 20;
 
-function DeckScreen() {
+function DeckScreen({ edits }: { edits: ReturnType<typeof deckEdits> }) {
   const page = useDeckHeaderScroll();
   const state = useDeckState();
   const ui = useDeckUi();
@@ -161,7 +164,7 @@ function DeckScreen() {
                   {editable && <SelectionBar />}
                 </>
               }
-              panel={<DeckPanel />}
+              panel={<DeckPanel edits={edits} />}
             />
           </div>
           <div className={styles.scrollTail} aria-hidden="true" />

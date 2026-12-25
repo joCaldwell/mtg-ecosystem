@@ -1,6 +1,6 @@
 import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import { api, ApiError, type GameLaunchResult, type GameView, type SeatChoice } from "../api/client.ts";
+import { api, ApiError, type GameLaunchResult, type GameView, type LaunchRequest } from "../api/client.ts";
 import type { LobbyView } from "../api/lobbies.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
@@ -94,6 +94,21 @@ export function finishStartingLaunchOnConflict(): void {
   bumpSavedGames();
 }
 
+/** The match whose next step Play is to ask for as it opens; the site keeps the match itself. */
+let matchToContinue: string | null = null;
+const matchListeners = new Set<() => void>();
+export function continueMatch(id: string | null): void {
+  matchToContinue = id;
+  for (const listener of matchListeners) listener();
+}
+function subscribeMatch(listener: () => void): () => void {
+  matchListeners.add(listener);
+  return () => { matchListeners.delete(listener); };
+}
+export function useMatchToContinue(): string | null {
+  return useSyncExternalStore(subscribeMatch, () => matchToContinue, () => null);
+}
+
 // Resolve the lazy LiveGamePage module before changing route so React commits
 // the live table synchronously instead of triggering Suspense's 300 ms fallback
 // throttle on a chunk that is already cached or prefetched.
@@ -135,12 +150,21 @@ async function withImagesPaused(start: () => Promise<GameLaunchResult>) {
     release();
   }
 }
-const launchGameWithPause = (format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string) =>
-  withImagesPaused(() => api.launchGame(format, seats, requestId, server, title));
-/** Plays a game's lineup again; the site knows its decks. */
-export const playAgain = (gameId: string, requestId: string) => withImagesPaused(() => api.playAgain(gameId, requestId));
+/** The site closes an open match when something else starts, so a page that has
+ * not heard of one, begun in another tab, asks first. A retry asks too: the
+ * match it finds may be the one its lost answer began, to be continued on Play. */
+async function unlessMatchOpen(): Promise<void> {
+  if (!(await api.openMatch()).match?.next) return;
+  bumpSavedGames();
+  throw new ApiError(409, "You have a match open. Continue or end it on Play first.");
+}
+const launchGameWithPause = (request: LaunchRequest) => withImagesPaused(async () => { await unlessMatchOpen(); return api.launchGame(request); });
+/** The next game of a match, or its first once its player chose who starts. */
+export const nextMatchGame = (...next: Parameters<typeof api.nextMatchGame>) => withImagesPaused(() => api.nextMatchGame(...next));
+/** Plays a game's lineup, or its whole match, again; the site knows its decks. */
+export const playAgain = (gameId: string, requestId: string) => withImagesPaused(async () => { await unlessMatchOpen(); return api.playAgain(gameId, requestId); });
 
-function beginLaunch(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
+function beginLaunch(request: LaunchRequest, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
   markStartingCancelled?.();
   const id = ++startingSeq;
@@ -148,18 +172,18 @@ function beginLaunch(format: string, seats: SeatChoice[], requestId: string, ser
   let cancelled = false;
   markStartingCancelled = () => { cancelled = true; };
   void preloadLiveGameModule();
-  const promise = launchGameWithPause(format, seats, requestId, server, title);
+  const promise = launchGameWithPause(request);
   // If the user leaves the starting shell before launch completes, refresh
   // Saved games once the server settles so any created open game surfaces.
   void promise.then(
     result => {
-      if (gen !== sessionGen || !result.game) return;
+      if (gen !== sessionGen || !(result.game || result.match)) return;
       onCreated?.();
       if (cancelled) bumpSavedGames();
     },
     () => {},
   );
-  setStartingLaunch({ id, format, seats, server, title, onCreated, requestId, promise });
+  setStartingLaunch({ ...request, id, onCreated, promise });
   return true;
 }
 
@@ -211,6 +235,11 @@ export const gameBrowserHost: GameBrowserHost = {
       return;
     }
     go();
+  },
+  navigateMatch: match => {
+    continueMatch(match.id);
+    finishStartingLaunchOnConflict();
+    navigate({ page: "play" });
   },
   takeLaunch,
   navigateBack: () => navigate({ page: "play" }),

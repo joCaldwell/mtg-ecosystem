@@ -12,8 +12,10 @@ import { href, useScrollRestore } from "../../app/routes.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
+import { EditCount } from "../../app/Inbox.tsx";
+import { deckEdits } from "../../domain/inbox.ts";
 import { OwnerPrinting, PriceLink, DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, DeckReviewAction } from "../deck/index.ts";
-import { Button, Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
+import { Button, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import styles from "./PhoneDeck.module.css";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
@@ -43,8 +45,12 @@ function Deck() {
   const model = useMemo(() => fromOwner(state!), [state]);
   const deck = state!.deck;
   const commanders = state!.cards.filter(c => c.role === "commander" && !c.maybe);
-  const edits = state!.document_edits.filter((e) => e.group_id == null || e.group_id === e.id).length;
-  const review = <DeckReviewAction count={waitingDeckChanges(state!).length} href={href({ page: "review", deckId: deck.id })} />;
+  const { brief, power } = deckEdits(state!.document_edits);
+  const review = <>
+    {brief.length > 0 && <a className={styles.edit} href={href({ page: "inbox", entry: `edit-${brief[0].id}` })}>Brief <EditCount count={brief.length} /></a>}
+    {power.length > 0 && <a className={styles.edit} href={href({ page: "inbox", entry: `edit-${power[0].id}` })}>Power <EditCount count={power.length} /></a>}
+    <DeckReviewAction count={waitingDeckChanges(state!).length} href={href({ page: "review", deckId: deck.id })} />
+  </>;
   return (
     <ReadOnlyDeck
       model={model}
@@ -73,16 +79,11 @@ function Deck() {
           </div>
           <p className={styles.facts}>
             <ColorIdentity colors={deck.color_identity} />
-            <a href="#deck-list">{model.list.computed.card_count} of {formatOf(deck.format).deck.min} cards</a>
+            <a href="#deck-list">{model.list.computed.card_count} of {formatOf(deck.format).deck.min} cards{model.list.computed.side_count > 0 && `, ${model.list.computed.side_count} sideboard`}</a>
             {deck.visibility !== "private" && deck.slug && <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>}
           </p>
           {state!.computed.chosen && <PriceLink state={state!} />}
         </header></div>
-        {edits > 0 && (
-          <Banner tone="neutral" actions={<a className={styles.reviewInbox} href={href({ page: "inbox" })}>Review in inbox</a>}>
-            {edits} proposed brief {edits === 1 ? "edit waits" : "edits wait"} for you.
-          </Banner>
-        )}
       </>}
     />
   );

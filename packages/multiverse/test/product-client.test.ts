@@ -5,9 +5,11 @@ import type { Inbox } from "../web/src/api/client.ts";
 import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes.ts";
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
-import { waitingCount } from "../web/src/domain/inbox.ts";
+import { deckEdits, waitingByDeck, waitingCount } from "../web/src/domain/inbox.ts";
 import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
+import { CopyEdit, type Copies } from "../web/src/domain/copies.ts";
+import { move, pilesOf } from "../web/src/domain/sideboarding.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
 import { createDeckImageCache, selectDeckPrefetchUrls, type PrefetchImageHandle } from "../web/src/app/deck-image-cache.ts";
@@ -98,14 +100,17 @@ test("deck state ordering prevents version rollback while allowing equal-version
       { deck_id: 1, status: "open", disposition: "current", items: [{ status: "accepted" }] },
     ],
     document_edits: [
-      { id: 1, group_id: 10, deck_id: 1, status: "pending" },
-      { id: 2, group_id: 10, deck_id: 1, status: "pending" },
-      { id: 3, group_id: 11, deck_id: 2, status: "pending" },
+      { id: 1, group_id: 1, deck_id: 1, status: "pending", kind: "power_target", group_edits: [{ kind: "power_target" }, { kind: "thesis" }] },
+      { id: 2, group_id: 1, deck_id: 1, status: "pending", kind: "thesis" },
+      { id: 3, group_id: null, deck_id: 1, status: "pending", kind: "power_target", group_edits: [] },
     ],
     playgroups: { invites: [{ id: 1 }], mentions: [] },
     comments: [{ comment_id: 1 }],
   } as unknown as Inbox;
   assert.equal(waitingCount(inbox), 5, "a swap is one change; a playgroup invite and an unread comment wait too");
+  const { brief, power } = deckEdits(inbox.document_edits);
+  assert.deepEqual([brief.map(e => e.id), power.map(e => e.id)], [[1], [3]]);
+  assert.equal(waitingByDeck(inbox).get(1), brief.length + power.length + 1);
 });
 
 // ---- Request budget ----
@@ -212,4 +217,63 @@ test("the saved lineup keeps its number of players, and changing the number keep
   for (const broken of [null, [], [...bots, bots[0]]]) assert.equal(saved(broken).length, 3);
   // A one-on-one format seats one bot, whatever was saved.
   for (const seats of [bots, null, []]) assert.equal(savedBots(seats, formatOf("pioneer")).length, 1);
+});
+
+test("sideboarding counts both piles, says what is wrong with each and keeps a card whose last copy left", () => {
+  const card = (oracle_id: string, deck: number, sideboard: number) => ({ oracle_id, name: oracle_id, deck, sideboard, mana_cost: null, cmc: 1, type_line: "Instant", image_normal: null });
+  const pool = [card("a", 59, 0), card("b", 1, 14), card("c", 0, 1)], format = formatOf("pioneer");
+  const seen = (moves: Parameters<typeof move>[0]) => { const { deck, sideboard } = pilesOf(pool, moves, format); return [deck.count, deck.problem, sideboard.count, sideboard.problem]; };
+  const out = move({}, "b", "sideboard");
+  assert.deepEqual(seen({}), [60, null, 15, null]);
+  assert.deepEqual(seen(out), [59, "add 1", 16, "remove 1"]);
+  assert.deepEqual(pilesOf(pool, out, format).deck.cards.map(({ card, count }) => [card.oracle_id, count]), [["a", 59], ["b", 0]]);
+  assert.deepEqual(seen(move(out, "c", "deck")), [60, null, 15, null]);
+  assert.equal(pilesOf(pool, move(move({}, "a", "sideboard"), "a", "deck"), format).sideboard.cards.some(({ card }) => card.oracle_id === "a"), true);
+});
+
+test("copies in two piles save one write at a time, keep the card's limit and lose no step, move or other person's change", async () => {
+  const sent: Partial<Copies>[] = [], answers: ((ok: boolean) => void)[] = [];
+  const edit = (quantity: number, side: number) => {
+    let held = { quantity, side, revision: 1 };
+    const copies = new CopyEdit(held, 4);
+    copies.save = change => new Promise(resolve => { sent.push(change); answers.push(ok => { if (ok) held = { ...held, ...change, revision: held.revision + 1 }; resolve(ok ? held : null); }); });
+    return copies;
+  };
+  const answer = async (ok = true) => { answers.shift()!(ok); await new Promise(setImmediate); };
+  const shown = (copies: CopyEdit) => [copies.shown("quantity"), copies.shown("side")];
+  // Two moves, then a step back to the count first saved, all while the first write is under way.
+  const a = edit(2, 0);
+  a.move(-1); a.move(-1); a.set("quantity", 2);
+  const settled = a.flush();
+  await answer(); await answer(); await settled;
+  assert.deepEqual([sent.splice(0), shown(a)], [[{ quantity: 1, side: 1 }, { quantity: 2, side: 2 }], [2, 2]]);
+  // The limit counts what the other pile was just given, and a refused number moves nothing.
+  const b = edit(2, 1);
+  assert.deepEqual([b.set("quantity", 3), b.set("side", 2), shown(b)], [true, false, [3, 1]]);
+  b.move(1);
+  await answer();
+  assert.deepEqual([sent.splice(0), b.set("side", 1), b.set("quantity", 0)], [[{ quantity: 4, side: 0 }], false, false]);
+  // A failed write shows what is saved, and what waited behind it is not sent.
+  const c = edit(2, 0);
+  c.move(-1); c.set("side", 2);
+  await answer(false);
+  assert.deepEqual([sent.splice(0), shown(c), c.idle], [[{ quantity: 1, side: 1 }], [2, 0], true]);
+  // Someone else changes the other pile: it is not written over, and a slower, older answer doesn't hide it.
+  const d = edit(1, 1);
+  d.set("quantity", 2);
+  d.sync({ quantity: 1, side: 2, revision: 2 });
+  void d.flush();
+  d.sync({ quantity: 2, side: 0, revision: 9 });
+  await answer();
+  assert.deepEqual([sent.splice(0), shown(d)], [[{ quantity: 2 }], [2, 0]]);
+  // Nor is a count sent that their change left no room for.
+  const e = edit(2, 1);
+  e.set("quantity", 3);
+  e.sync({ quantity: 2, side: 2, revision: 2 });
+  await e.flush();
+  assert.deepEqual([sent.splice(0), shown(e)], [[], [2, 2]]);
+  // A move right after a write with nothing to do is still sent.
+  void d.flush(); d.move(-1);
+  assert.deepEqual(sent.splice(0), [{ quantity: 1, side: 1 }]);
+  await answer(false);
 });

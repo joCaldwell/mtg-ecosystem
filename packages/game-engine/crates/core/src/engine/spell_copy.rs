@@ -49,6 +49,7 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
 /// The choices copied under CR 707.10, including the object a resolution
 /// can read from the original sacrifice cost. Cast and mana receipts belong
 /// to the original invocation.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAnnouncement {
@@ -56,6 +57,7 @@ pub struct SpellAnnouncement {
     pub targets: Picks,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyProgress {

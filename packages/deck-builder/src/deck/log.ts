@@ -29,6 +29,8 @@ export interface LogCardInput {
   card_name: string;
   action: "add" | "cut" | "role" | "printing";
   quantity?: number;
+  /** The change is to the sideboard. */
+  side?: boolean;
   item_id?: number | null;
   reason?: string;
   /** Undo payload; see deck/membership.ts. */
@@ -108,8 +110,8 @@ export function writeLog(
 
   if (cards.length) {
     const ins = db.prepare(
-      `INSERT INTO log_cards (log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO log_cards (log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json, side)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const c of cards)
       ins.run(
@@ -122,6 +124,7 @@ export function writeLog(
         c.item_id ?? null,
         c.reason ?? "",
         c.before === undefined ? null : JSON.stringify(c.before),
+        Number(!!c.side),
       );
   }
   return logId;
@@ -134,6 +137,8 @@ export interface LogCard {
   card_name: string;
   action: "add" | "cut" | "role" | "printing";
   quantity: number;
+  /** 1: the sideboard. Moving copies is an add there and a cut here, or the reverse. */
+  side: number;
   item_id: number | null;
   reason: string;
   /** The proposal change this card belonged to: a swap shares one group. */
@@ -183,7 +188,7 @@ function withCards(db: Database, _actor: Actor, rows: Array<Omit<LogEntry, "card
     const chunk = ids.slice(i, i + 400);
     const marks = chunk.map(() => "?").join(",");
     const cards = db.prepare(
-      `SELECT lc.log_id, lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
+      `SELECT lc.log_id, lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.side, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
          FROM log_cards lc LEFT JOIN proposal_items pi ON pi.id = lc.item_id WHERE lc.log_id IN (${marks}) ORDER BY lc.id`,
     ).all(...chunk) as unknown as Array<LogCard & { log_id: number }>;
     for (const { log_id, ...card } of cards) {

@@ -36,7 +36,7 @@ node src/cli.ts restore /private/path/post-claim-backup.db
 npm start && curl --fail http://127.0.0.1:8787/api/health
 ```
 
-Opens schemas 21–41; refuses others untouched. Post-claim snapshot <21: check out `04aac89ca` (admits 2–22) in a separate worktree, restore with `DECKBUILDER_DB=/tmp/old-restore.db`, open once, then restore that copy here.
+Opens schemas 21–42; refuses others untouched. Post-claim snapshot <21: check out `04aac89ca` (admits 2–22) in a separate worktree, restore with `DECKBUILDER_DB=/tmp/old-restore.db`, open once, then restore that copy here.
 
 Nondestructive drill and read-only online copy (repo root for `online-copy.mjs`):
 

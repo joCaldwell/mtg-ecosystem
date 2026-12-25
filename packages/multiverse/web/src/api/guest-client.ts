@@ -177,14 +177,16 @@ export function resolveSave(id: number, choice: "retry" | "copy" | "discard") {
   });
 }
 
+const allocation = ({ id, set, number, quantity, finish }: NonNullable<GuestSnapshot["cards"][number]["printings"]>[number]) => ({ id, set, number, quantity, finish });
+
 export async function copyPublicDeck(shared: PublicDeckState, name: string) {
   const deck = blank(name, shared.deck.format);
   deck.brief = shared.brief;
   deck.slots = shared.slots.map((slot, index) => ({ ...slot, id: index + 1 }));
   const localSlot = (id: number) => shared.slots.findIndex(slot => slot.id === id) + 1;
   deck.cards = shared.cards.map(c => ({
-    oracle_id: c.oracle_id, quantity: c.quantity, role: c.role,
-    printings: c.printings?.map(({ id, set, number, quantity, finish }) => ({ id, set, number, quantity, finish })), maybe: c.maybe ? 1 : 0, tag_ids: [], maybe_note: "",
+    oracle_id: c.oracle_id, quantity: c.quantity, side: c.side, role: c.role,
+    printings: c.printings?.map(allocation), side_printings: c.side_printings?.map(allocation), maybe: c.maybe ? 1 : 0, tag_ids: [], maybe_note: "",
     slot_id: c.slot_id == null ? null : localSlot(c.slot_id), secondary_slot_ids: c.secondary_slot_ids.map(localSlot),
   }));
   return create(await send<Reply>(deck, { kind: "read" }));
@@ -210,7 +212,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       const decks = await listGuestDecks();
       roster = new Map(decks.map(deck => [key(deck), deck]));
       return decks.map((d): DeckSummary => ({
-        ...d.info, id: key(d), name: d.name, category: d.category, format: d.format, revision: d.revision, edit_version: d.revision,
+        ...d.info, side_count: d.cards.reduce((n, card) => n + card.side, 0), id: key(d), name: d.name, category: d.category, format: d.format, revision: d.revision, edit_version: d.revision,
         parent_id: null, parent_name: null, visibility: "private", slug: null, pending_items: 0, pending_document_edits: 0,
       })).sort((a, b) => b.edited_at.localeCompare(a.edited_at));
     },
@@ -253,7 +255,7 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
       return { ok: true };
     },
     addCard: (id, oid, opts = {}) => edit(id, { kind: "add", oid, patch: {
-      slot_id: opts.slotId, secondary_slot_ids: opts.secondarySlotIds, role: opts.role, maybe: opts.maybe,
+      slot_id: opts.slotId, secondary_slot_ids: opts.secondarySlotIds, role: opts.role, maybe: opts.maybe, side: opts.side,
     } }),
     updateCard: (id, oid, patch) => edit(id, { kind: "patch", oid, patch }),
     removeCard: (id, oid) => edit(id, { kind: "remove", oid }),

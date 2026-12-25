@@ -27,12 +27,14 @@ pub fn stream_id(
     Ok(u64::from(domain) << 56 | u64::from(seat.0) << 48 | ordinal)
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenStream {
     pub stream: u64,
     pub word: u32,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatchRandom {
@@ -123,12 +125,14 @@ pub enum SetupPhase {
     },
     Finish,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningPlayer {
     pub kept: bool,
     pub mulligans_taken: u8,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpeningSetup {
@@ -146,6 +150,7 @@ pub struct MatchState {
     pub setup: Option<OpeningSetup>,
 }
 /// A save leaves the shuffles out while there are none.
+#[mtg_de::via_value]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedMatchState {

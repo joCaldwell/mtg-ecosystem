@@ -20,6 +20,8 @@ Independent of Card IR and Rust rules; no backend LLM calls or embeddings.
 
 A deck has one format; [its row](../packages/game-engine/crates/contracts/formats.json) decides size, copies, legality and commanders. Changing format keeps every card: checks name what is illegal, and commanders become ordinary cards where the format has none.
 
+Where the row allows a sideboard, a card has one row with a count and printings for each pile; tags, slots and role belong to the card. Copies count over both piles, everything else (curve, price of the deck, statistics) over the deck alone. A move is one act and one undo. A maybe is never in the sideboard. Changing to a format without one moves those copies into the deck.
+
 Only owners change lifecycle (`paper`, `theorycrafted`, `archived`). Theorycrafted: agent `edit_cards`; Paper: accepted proposals; Archived: read-only. Agent brief and power-target edits always need owner approval; organization, memories and assessments are direct on non-Archived decks. Keep decisions and memories inside the owner boundary. `Have` proves physical ownership. Power targets and brackets are advisory.
 
 ## 6. Documents

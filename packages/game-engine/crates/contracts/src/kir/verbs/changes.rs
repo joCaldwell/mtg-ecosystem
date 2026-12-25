@@ -1,6 +1,7 @@
 use super::*;
 
 /// CR 613.1: the layer a continuous change applies in.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -294,6 +295,7 @@ impl CopyException {
 }
 
 /// CR 205.4a: a supertype an effect adds or removes.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -476,6 +478,7 @@ impl Change {
 
 /// Whether a change adds to or replaces a recipient's subtypes of one family
 /// or its colors (CR 105.3, 205.1b).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeOp {
@@ -484,6 +487,7 @@ pub enum ChangeOp {
 }
 
 /// The card type a subtype correlates with (CR 205.3d, 205.3g-m).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtypeFamily {

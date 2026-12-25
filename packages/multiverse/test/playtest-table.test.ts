@@ -52,13 +52,13 @@ function queuedTable(start: PlaytestView) {
 }
 
 function offerOn(start: PlaytestView) {
-  const t = queuedTable(start), toasts: { message: string; undo: () => void }[] = [], dismissed: number[] = [], drawn: string[][] = [];
+  const t = queuedTable(start), toasts: { message: string; undo: () => void }[] = [], dismissed: number[] = [];
   const offer = drawOffer({
-    act: t.act, dismiss: (id) => dismissed.push(id), drawn: (ids) => drawn.push(ids), duration: 3000,
+    act: t.act, dismiss: (id) => dismissed.push(id), duration: 3000,
     message: (_next, ids) => `Drew ${ids.length}.`,
     toast: (message, options) => { toasts.push({ message, undo: options.action.onAction }); return toasts.length; },
   });
-  return { ...t, offer, toasts, dismissed, drawn };
+  return { ...t, offer, toasts, dismissed };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const library = () => table([object("a", "land", { row: "lands" }), object("b", "land", { row: "lands" })], { library: ["a", "b"] });
@@ -401,7 +401,6 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
 test("a draw's Undo undoes the draw, never an edit that landed after it", async () => {
   const plain = offerOn(library());
   await plain.offer.draw({ type: "draw", count: 1 } as PlaytestAction, plain.latest());
-  assert.deepEqual(plain.drawn, [["a"]]);
   plain.toasts[0]!.undo();
   await settle();
   assert.deepEqual(plain.posted.map((a) => a.type), ["draw", "undo"]);

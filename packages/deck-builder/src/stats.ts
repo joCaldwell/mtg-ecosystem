@@ -1,3 +1,4 @@
+import { inDeck } from "./formats.ts";
 import type { Actor } from "./actor.ts";
 // Player statistics (contract §10.3): what the owner builds, computed across
 // their Paper decks. "The owner has three Golgari decks" is a query, never a
@@ -86,7 +87,7 @@ export function playerStats(db: Database, actor: Actor, opts: { reusedLimit?: nu
     const key = identity || "C";
     identities.set(key, (identities.get(key) ?? 0) + 1);
 
-    const main = v.cards.filter((c) => !c.maybe && c.role !== "companion");
+    const main = v.cards.filter((c) => inDeck(c) && c.role !== "companion");
     for (const c of main.filter((c) => c.role === "commander")) {
       // "Time Lord" is the one creature type spelled as two words
       // (Comprehensive Rules 205.3m), so it is kept whole.

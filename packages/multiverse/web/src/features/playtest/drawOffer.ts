@@ -13,8 +13,6 @@ export interface DrawOfferDeps {
   dismiss: (id: number) => void;
   /** The toast's message for the cards drawn. */
   message: (next: PlaytestView, ids: string[]) => string;
-  /** The cards a draw brought into the hand. */
-  drawn: (ids: string[]) => void;
   /** How long the toast offers Undo. */
   duration: number;
 }
@@ -43,7 +41,6 @@ export function drawOffer(deps: DrawOfferDeps) {
       const had = before.session.frame.zones.hand;
       const ids = next.session.frame.zones.hand.filter((id) => !had.includes(id));
       if (!ids.length) return next;
-      deps.drawn(ids);
       retire();
       const frame = offered = frameKey(next);
       toastId = deps.toast(deps.message(next, ids), {

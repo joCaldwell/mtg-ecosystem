@@ -3,6 +3,7 @@ import { DEFAULT_FORMAT, playersFit } from "@mtg-ecosystem/deck-builder/formats"
 import type { GameAdmission, GameCoordinatorOptions, GameDeck, GameIdentity, GameOpening, NativeGameAdapter, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
+import { leaveMatch } from "./match-score.ts";
 import { precon } from "./bot-decks.ts";
 import { replacementKey, withLands } from "./playable.ts";
 
@@ -124,7 +125,7 @@ export function createSharedGames(ctx: SharedContext) {
         const fresh: StoredGame = { ...newRecord(DEFAULT_FORMAT.id, player, others, admission.identity, server), modes: seats.map(({ bot }) => bot ? "bot" as const : "person" as const), shared: true, lobby_id };
         insertLaunch(actor, request_id, inputHash, fresh);
         const sit = db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)");
-        for (const seat of seats) if (!seat.bot) sit.run(fresh.id, seat.seat, seat.user_id, seat.handle);
+        for (const seat of seats) if (!seat.bot) { sit.run(fresh.id, seat.seat, seat.user_id, seat.handle); leaveMatch(db, seat.user_id); }
         lobbies.commit(lobby_id, revision, fresh.id);
         return fresh;
       }));
