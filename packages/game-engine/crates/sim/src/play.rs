@@ -188,7 +188,7 @@ pub fn run_prepared<C: Serialize>(
     record(
         &serde_json::json!({"kind":"header","build_id":build.id,"config":config,"policy":policy,"mulligans":mulligans}),
     )?;
-    let mut strategy = Strategy::new(catalog, policy).with_mulligans(mulligans.clone());
+    let mut strategy = Strategy::new(catalog, policy).with_mulligans(mulligans);
     let mut view_cache = PublicViewCache::default();
     let selected_checkpoints = seed_zero && policy == Policy::Develop;
     let mut checkpoints = vec![];

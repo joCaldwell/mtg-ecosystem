@@ -349,14 +349,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
             || last.passed != txn.state.rules.passes
             || last.turn != turn
             || last.choosing != choosing)
-            .then(|| {
-                last.with_header(
-                    priority,
-                    txn.state.rules.passes.clone(),
-                    turn.clone(),
-                    choosing,
-                )
-            });
+            .then(|| last.with_header(priority, txn.state.rules.passes, turn.clone(), choosing));
         if view.is_none() && knowledge.decision_key() == key {
             // Nothing to write: this viewer's knowledge stays shared.
             continue;

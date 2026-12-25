@@ -239,8 +239,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let decks_path = pod_decks.ok_or("missing --pod-decks")?;
         let decks = bulk_input::read_pod_decks(Path::new(&decks_path))?;
         artifact = bulk_input::load(build, Path::new(&dir), &pin)?;
-        template =
-            DynamicPodTemplate::admit(&artifact, &decks.into()).map_err(|e| format!("{e:?}"))?;
+        template = DynamicPodTemplate::admit(&artifact, &decks).map_err(|e| format!("{e:?}"))?;
         Source::Dynamic(&template)
     } else {
         let name = profile_name

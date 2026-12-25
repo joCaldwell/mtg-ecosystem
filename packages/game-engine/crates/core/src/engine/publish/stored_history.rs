@@ -544,7 +544,7 @@ impl Clone for StoredViewData {
             choosing: self.choosing.clone(),
             turn: self.turn.clone(),
             priority: self.priority,
-            passed: self.passed.clone(),
+            passed: self.passed,
             body: self.body.clone(),
             metadata_len: OnceLock::new(),
             standalone_charge: OnceLock::new(),

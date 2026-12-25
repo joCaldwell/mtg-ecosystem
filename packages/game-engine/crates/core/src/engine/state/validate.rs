@@ -37,7 +37,8 @@ fn seats_fit(txn: &RulesTxn) -> Result<(), RuleError> {
             opening.unwrap_or(seating),
         ] == [seating; 3]
     });
-    let whole = |handles: &[publish::StoredObjectHandle]| handles.len() % seating.len() == 0;
+    let whole =
+        |handles: &[publish::StoredObjectHandle]| handles.len().is_multiple_of(seating.len());
     let mut entries = rules.stack.iter().chain(rules.detached.values());
     let mut effects = rules.effects.iter().chain(&rules.pending_effects);
     if tables.iter().any(|rows| *rows != seating.len())

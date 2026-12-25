@@ -334,7 +334,7 @@ impl ResultRow {
             decision_capped: self.outcome == Outcome::DecisionLimit,
             budget_capped: self.outcome.capped(),
             winner: self.winner,
-            placements: self.placements.clone(),
+            placements: self.placements,
             turns: self.turns,
             decisions: self.decisions,
         }
@@ -842,8 +842,8 @@ pub fn run(
     let mut capped = 0;
     let mut outcomes = BTreeMap::new();
     let mut wins_by_seat = seating.seats(|_| 0);
-    let mut wins_by_turn_order = wins_by_seat.clone();
-    let mut wins_by_deck = wins_by_seat.clone();
+    let mut wins_by_turn_order = wins_by_seat;
+    let mut wins_by_deck = wins_by_seat;
     let mut ranks_by_seat = seating.seats(|_| vec![0; seating.len() + 1]);
     let mut ranks_by_deck = ranks_by_seat.clone();
     for pod in &pods {
