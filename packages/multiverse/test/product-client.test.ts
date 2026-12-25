@@ -335,7 +335,7 @@ test("proposal review counts only main-deck moves, and Recap offers Rematch afte
   const tag = (type: string) => (props: Record<string, unknown>) => ({ type, props });
   const recapData = {
     game: { id: "g1", format: "modern", deck: { deck_id: 99 }, seats: [0, 1], state: "completed" },
-    item: { id: "g1", deckId: 99, outcome: { kind: "win", winner: 0 }, seats: [{ art: [] }, { art: [] }] },
+    item: { id: "g1", viewer: 0, result: "won", deckId: 99, outcome: { kind: "win", winner: 0 }, seats: [{ art: [] }, { art: [] }] },
     rounds: [], cards: [], rematch: true,
   };
   const exports: Record<string, any> = {};
@@ -348,7 +348,8 @@ test("proposal review counts only main-deck moves, and Recap offers Rematch afte
     if (id.endsWith("PlaySetup.tsx")) return { usePlaySetup: () => ({ resetLineup: () => {} }) };
     if (id.endsWith("ui/index.ts")) return { Button: tag("Button"), Dialog: tag("Dialog"), ErrorLine: tag("ErrorLine"), ErrorPanel: tag("ErrorPanel"), Icon: tag("Icon"), IconButton: tag("IconButton"), Loading: tag("Loading"), Segmented: tag("Segmented"), TextField: tag("TextField"), Toolbar: tag("Toolbar"), useToast: () => ({ toast: () => {} }) };
     if (id.endsWith("mtg/index.ts")) return { DeckArt: tag("DeckArt"), ManaCost: tag("ManaCost") };
-    if (id.endsWith("RecapGraph.tsx")) return { RecapGraph: tag("RecapGraph"), seatName: () => "You" };
+    if (id.endsWith("RecapGraph.tsx")) return { RecapGraph: tag("RecapGraph") };
+    if (id.endsWith("GameLaunch.tsx")) return { matchScore: () => null, seatNames: () => [], useReport: () => ({ form: null }) };
     if (id.endsWith("game-host.ts")) return { gameBrowserHost: { gameHref: () => "/games/g1" } };
     return new Proxy({}, { get: () => () => null });
   } });
