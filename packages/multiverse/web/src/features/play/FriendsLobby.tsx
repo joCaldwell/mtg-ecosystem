@@ -176,6 +176,7 @@ function deckNotice(check: Check | undefined) {
   const reason = {
     commanders: "Choose a deck with a commander.", copies: "A commander can only appear once.",
     companion: "Companions can’t be played yet.", size: "Choose a deck with 100 cards.",
+    sideboard: `${DEFAULT_FORMAT.name} decks have no sideboard.`,
     legality: "This deck doesn’t meet the Commander rules.", cards: "These cards can’t be played on this server.",
     refused: "The server couldn’t play this deck.",
   }[check.reason];
