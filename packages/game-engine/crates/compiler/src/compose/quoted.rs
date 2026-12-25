@@ -226,7 +226,10 @@ pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<Vec<GrantedAbil
         })
 }
 
-fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<Vec<GrantedAbility>, Failure> {
+fn quoted_frame(
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<Vec<GrantedAbility>, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
     if let ast::Ability::Static(ability) = ability {
         let given = quoted_static(ability, site)?;

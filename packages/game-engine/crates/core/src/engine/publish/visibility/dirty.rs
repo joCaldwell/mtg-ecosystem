@@ -92,14 +92,6 @@ pub(super) fn compute_dirty_cards(
             .into_iter()
             .filter_map(|rules| face_down::turning_face_up(rules).map(|id| id.card)),
     );
-    if rules.mana_ability_uses != old.rules.mana_ability_uses {
-        for entry in rules
-            .mana_ability_uses
-            .symmetric_difference(&old.rules.mana_ability_uses)
-        {
-            dirty.insert(entry.source.card);
-        }
-    }
     if rules.activation_uses != old.rules.activation_uses {
         let changed = (rules.activation_uses).symmetric_difference(&old.rules.activation_uses);
         dirty.extend(changed.map(|used| used.source.card));

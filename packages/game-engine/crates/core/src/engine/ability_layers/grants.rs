@@ -2,7 +2,7 @@
 
 use super::{GrantEffect, GrantKey, StaticAt, StaticKey, StaticSource};
 use crate::engine::{
-    ActivatedAbility, Definition, GrantedAbilityId, ObjectBefore, ObjectId, ResolvedChange,
+    ActivatedAbility, Definition, EffectId, GrantedAbilityId, ObjectBefore, ObjectId, ResolvedChange,
     ResolvedEffect, ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, Zone, actions,
     copiable_identity, publish,
 };
@@ -70,11 +70,20 @@ fn changes_of(ability: &mtg_contracts::StaticAbility) -> &[Change] {
     }
 }
 
-/// The live resolved effect an effect grant names; none for an emblem.
-fn grant_effect(txn: &RulesTxn, effect: GrantEffect) -> Result<&ResolvedEffect, String> {
-    let GrantEffect::Resolved { id } = effect else {
-        return Err("grant names no resolved effect".into());
-    };
+/// CR 113.7a: a handle for every seat of what installed `effect`; none for
+/// an emblem, which no object still makes last (CR 114.5).
+fn installers(
+    txn: &RulesTxn,
+    effect: GrantEffect,
+) -> Result<Vec<publish::StoredObjectHandle>, String> {
+    Ok(match effect {
+        GrantEffect::Resolved { id } => resolved(txn, id)?.origin.source_handles.clone(),
+        GrantEffect::Emblem { .. } => vec![],
+    })
+}
+
+/// The live resolved effect `id`.
+fn resolved(txn: &RulesTxn, id: EffectId) -> Result<&ResolvedEffect, String> {
     txn.state
         .rules
         .effects
@@ -104,12 +113,17 @@ impl GrantedBy {
     /// 611.2b), and a target trigger's as costs are paid (CR 601.2c, 601.2h).
     pub(in crate::engine) fn read(game: &RulesTxn, grant: GrantKey) -> Result<Self, String> {
         Ok(match grant {
+            // A quote in a quote is a mana ability (`kir::given`), which
+            // never goes on the stack.
+            GrantKey::Static { inner: Some(_), .. } | GrantKey::Effect { inner: Some(_), .. } => {
+                return Err("a quote inside a quote is recorded nowhere".into());
+            }
             GrantKey::Static { grantor, .. } => Self::Object {
                 facts: game.object_before(grantor)?,
             },
             GrantKey::Effect { effect, .. } => Self::Effect {
                 effect,
-                installers: grant_effect(game, effect)?.origin.source_handles.clone(),
+                installers: installers(game, effect)?,
             },
             // CR 113.7a: an activation of one names the card it is printed on
             // (`copiable_identity::activated_origin`).
@@ -148,7 +162,7 @@ impl GrantedBy {
                         inner: None,
                     },
                 ) => {
-                    txn.handles_fit(installers, 1) && valid_effect_grant(txn, effect, step, change)
+                    valid_effect_grant(txn, effect, step, change, installers)
                 }
                 _ => false,
             }
@@ -210,29 +224,45 @@ pub(in crate::engine) fn valid_grant_record(
                 installers,
             }),
         ) => {
-            txn.handles_fit(handles, 1)
-                && txn.handles_fit(installers, 1)
-                && valid_effect_grant(txn, effect, step, change)
+            txn.handles_fit(handles, 1) && valid_effect_grant(txn, effect, step, change, installers)
         }
         _ => false,
     }
 }
 
 /// CR 611.2c: whether a saved effect grant names a resolved effect that has
-/// ended, or one of a live effect's grant changes.
-fn valid_effect_grant(txn: &RulesTxn, effect: GrantEffect, step: u32, change: u32) -> bool {
-    matches!(effect, GrantEffect::Resolved { .. })
-        && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
-            ResolvedEffectKind::Continuous { changes, .. } => matches!(
-                changes.get(change as usize),
-                Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
-            ),
-            ResolvedEffectKind::SpellRule {
-                gives: SpellGift::Trigger { step: saved },
-                ..
-            } => *saved == step && change == 0,
-            _ => false,
-        })
+/// ended, or one of a live effect's or emblem's grant changes, and keeps the
+/// handles of what installed it.
+fn valid_effect_grant(
+    txn: &RulesTxn,
+    effect: GrantEffect,
+    step: u32,
+    change: u32,
+    installers: &[publish::StoredObjectHandle],
+) -> bool {
+    match effect {
+        GrantEffect::Resolved { id } => {
+            txn.handles_fit(installers, 1)
+                && resolved(txn, id).map_or(true, |e| match &e.kind {
+                    ResolvedEffectKind::Continuous { changes, .. } => matches!(
+                        changes.get(change as usize),
+                        Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
+                    ),
+                    ResolvedEffectKind::SpellRule {
+                        gives: SpellGift::Trigger { step: saved },
+                        ..
+                    } => *saved == step && change == 0,
+                    _ => false,
+                })
+        }
+        // CR 800.4a: its owner may have left with it.
+        GrantEffect::Emblem { timestamp } => {
+            installers.is_empty()
+                && txn.emblem(timestamp).map_or(true, |emblem| {
+                    (emblem.source.granted()).is_some_and(|(_, made)| made == step)
+                })
+        }
+    }
 }
 
 /// A grant's place among its face's grants, apart from what granted it.
@@ -286,7 +316,10 @@ pub(in crate::engine) fn grant_origin(
             let from = txn.emblem(timestamp)?.source.granted();
             (from.ok_or("The Ring grants no ability")?.0, grant)
         }
-        GrantKey::Effect { effect, .. } => (grant_effect(txn, effect)?.origin.face_key(), grant),
+        GrantKey::Effect {
+            effect: GrantEffect::Resolved { id },
+            ..
+        } => (resolved(txn, id)?.origin.face_key(), grant),
         GrantKey::Borrowed { member, .. } => (copiable_identity::ValuesKey::of_card(member), grant),
     })
 }
@@ -298,7 +331,10 @@ pub(in crate::engine) fn grant_source(txn: &RulesTxn, grant: GrantKey) -> Option
         return Some(*grantor);
     }
     match grant {
-        GrantKey::Effect { effect, .. } => Some(grant_effect(txn, effect).ok()?.origin.source),
+        GrantKey::Effect {
+            effect: GrantEffect::Resolved { id },
+            ..
+        } => Some(resolved(txn, id).ok()?.origin.source),
         _ => None,
     }
 }
@@ -343,7 +379,9 @@ pub(in crate::engine) fn order_grant_offers<T, H: Ord>(
             } => {
                 let time = match effect {
                     GrantEffect::Emblem { timestamp } => timestamp,
-                    effect => grant_effect(txn, effect).map_or(0, |e| e.timestamp),
+                    GrantEffect::Resolved { id } => {
+                        resolved(txn, id).map_or(0, |e| e.timestamp)
+                    }
                 };
                 ((time, 0), handle, (1, step, change))
             }

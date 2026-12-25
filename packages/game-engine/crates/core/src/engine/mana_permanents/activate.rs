@@ -1320,20 +1320,15 @@ fn settle_mana_ability(
         ability_use: a
             .ability
             .limit
-            .and(a.printed_index())
-            .map(|_| rules_txn.next_mana_use(a.source, a.slot))
-            .transpose()?,
+            .map(|_| rules_txn.first_mana_use(a.source, a.slot))
+            .transpose()?
+            .map(|first| rules_txn.next_activation_use(first)),
         condition: a
             .ability
             .condition
             .as_ref()
             .map(|c| {
-                rules_txn
-                    .activation_condition_check(a.player, a.source, c)
-                    .map(|check| ManaConditionEvidence {
-                        index: a.printed_index().unwrap_or_default(),
-                        check,
-                    })
+                rules_txn.activation_condition_check(a.player, a.source, c)
             })
             .transpose()?,
         credits: vec![],
@@ -1350,6 +1345,12 @@ fn settle_mana_ability(
         counter_removal: None,
         energy_payment: None,
         ability: a.slot.identity(),
+        quoted: match (a.slot, a.printed_index()) {
+            (ManaSlot::Granted(grant), None) => {
+                Some(ability_layers::grant_origin(rules_txn, grant)?)
+            }
+            _ => None,
+        },
         cost_events: vec![],
         replaced: false,
         kept: false,
@@ -1486,7 +1487,7 @@ fn settle_mana_ability(
         receipt.sacrifice_destination()?;
     }
     if let Some(k) = receipt.ability_use {
-        rules_txn.rules_mut().mana_ability_uses.insert(k);
+        rules_txn.rules_mut().activation_uses.insert(k);
     }
     a.paid = Some(Box::new(receipt));
     let question = rules_txn.activation_question(&a)?;

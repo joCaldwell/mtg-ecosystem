@@ -255,7 +255,6 @@ impl Export<'_> {
         } = &*txn.state.rules;
         let ColdRules {
             turn_order,
-            mana_ability_uses,
             activation_uses,
             trigger_uses,
             action_uses,
@@ -359,7 +358,6 @@ impl Export<'_> {
             .filter(|object| object.loyalty_used_turn == Some(*number))
             .map(|object| object.id)
             .collect();
-        used.extend(mana_ability_uses.iter().map(|used| used.source));
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));

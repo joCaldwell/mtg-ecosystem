@@ -495,8 +495,6 @@ state_layout! {
     cold_rules {
         turn_order: TurnOrder,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         activation_uses: Shared<BTreeSet<stack_costs::ActivationUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         trigger_uses: Shared<BTreeSet<triggers::TriggerUse>>,

@@ -271,7 +271,6 @@ impl RulesTxn {
                 next_event_sequence: 0,
                 cold: Shared::new(ColdRules {
                     turn_order: TurnOrder::from_seat(PlayerId(0)),
-                    mana_ability_uses: Shared::default(),
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
                     action_uses: Shared::default(),

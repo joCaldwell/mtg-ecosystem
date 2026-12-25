@@ -692,13 +692,11 @@ fn limited_abilities(
         .map(|(index, _)| Id::Mana { index });
     let mut rows = vec![];
     for ability in activated.chain(copied).chain(mana) {
-        let (key, at, limit, used) = match ability {
+        let first = match ability {
             Id::Mode { .. } => continue,
             Id::Mana { index } => {
                 let slot = mana_permanents::ManaSlot::Printed(index);
-                let row = txn.mana_use_key(object.id, slot)?;
-                let used = txn.mana_slot_used(object.id, slot);
-                (row.key, row.index, txn.mana_limit(&row), used)
+                txn.first_mana_use(object.id, slot)?
             }
             Id::Activated { index } | Id::Gained { index } => {
                 let named = match ability {
@@ -713,27 +711,26 @@ fn limited_abilities(
                 {
                     continue;
                 }
-                let (key, origin) = txn.activated_origin(object.id, named)?;
-                let Some(at) = origin.printed_index() else {
-                    continue;
-                };
-                let limit = txn.activation_limit(key, at)?;
-                let used = limit.is_some_and(|limit| {
-                    txn.activation_use_count(object.id, key, at) >= limit.uses()
-                });
-                (key, at, limit, used)
+                let origin = txn.activated_origin(object.id, named)?;
+                match stack_costs::ActivationUse::first(object.id, origin) {
+                    Some(first) => first,
+                    None => continue,
+                }
             }
         };
+        let limit = txn.activation_limit(&first);
+        let used = limit.is_some_and(|limit| txn.activation_use_count(first) >= limit.uses());
         let once = limit == Some(Limit::Once {});
         if !once && !used {
             continue;
         }
-        let text = (txn.face_definition(key)?.source_labels.as_ref()).and_then(|labels| {
-            let blocks = match ability {
-                Id::Mana { .. } => &labels.mana,
-                _ => &labels.activated,
+        let text = (txn.face_definition(first.key)?.source_labels.as_ref()).and_then(|labels| {
+            let block = match first.ability {
+                stack_costs::UsedAbility::Mana { index } => labels.mana.get(index as usize),
+                stack_costs::UsedAbility::Activated { index } => labels.activated.get(index as usize),
+                stack_costs::UsedAbility::Given { .. } => None,
             };
-            let line = decision_context::block_line(labels, None, *blocks.get(at as usize)?)?;
+            let line = decision_context::block_line(labels, None, *block?)?;
             // CR 207.2: reminder text has no effect on play.
             let bare = line
                 .strip_suffix(')')

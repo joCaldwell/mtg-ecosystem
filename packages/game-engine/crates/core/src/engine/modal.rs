@@ -422,7 +422,7 @@ fn modal_declaration<'txn>(
     if matches!(
         entry.kind,
         StackKind::Triggered {
-            // An emblem's trigger is never modal (`kir::emblem_triggered_supported`).
+            // An emblem's trigger is never modal (`kir::given::emblem_trigger`).
             ability: EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. },
             ..
         }

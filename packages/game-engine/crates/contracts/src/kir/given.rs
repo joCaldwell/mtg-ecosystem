@@ -326,7 +326,10 @@ fn reads_exiled(effect: &StaticEffect) -> bool {
 
 fn names_holder(effect: &StaticEffect) -> bool {
     any_form(effect, &|tag, name| match tag {
-        "ref" => matches!(name, "source" | "attached_to" | "attached_player" | "grantor"),
+        "ref" => matches!(
+            name,
+            "source" | "attached_to" | "attached_player" | "grantor"
+        ),
         "scope" => name == "source",
         _ => false,
     })

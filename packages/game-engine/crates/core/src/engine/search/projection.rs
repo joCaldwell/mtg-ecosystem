@@ -535,9 +535,8 @@ fn project_sampled_world(
     // turn isn't public, and no row says that a permanent without its
     // abilities has used one.
     let unlisted = |source, limit| {
-        let stack = rules.activation_uses.iter().map(|k| k.source);
-        let mana = rules.mana_ability_uses.iter().map(|k| k.source);
-        let uses = stack.chain(mana).filter(|used| *used == source).count();
+        let uses = rules.activation_uses.iter();
+        let uses = uses.filter(|used| used.source == source).count();
         limit != Some(Limit::Once {})
             || txn.handle_for(view.viewer, source).map_or(true, |handle| {
                 let row = view.objects.iter().find(|row| row.handle == handle);
@@ -554,19 +553,12 @@ fn project_sampled_world(
             "cast_uses",
         ),
         (
-            rules.activation_uses.iter().any(|k| {
-                let limit = txn.activation_limit(k.key, k.ability).ok().flatten();
-                unlisted(k.source, limit)
-            }),
+            (rules.activation_uses.iter()).any(|k| unlisted(k.source, txn.activation_limit(k))),
             "activation_uses",
         ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
         (!rules.ability_uses.is_empty(), "ability_uses"),
-        (
-            (rules.mana_ability_uses.iter()).any(|k| unlisted(k.source, txn.mana_limit(k))),
-            "mana_ability_uses",
-        ),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {
         if populated {

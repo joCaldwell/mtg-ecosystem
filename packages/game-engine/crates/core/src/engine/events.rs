@@ -804,7 +804,6 @@ impl CommittedBatch {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FactKey {
-    ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
     Stack(StackId),
@@ -1288,34 +1287,21 @@ fn access(
     // are independent for distinct sources; turn entry clears the current set.
     let keys: Vec<_> = match event {
         ProposedEvent::Move { object, .. } | ProposedEvent::LeaveGame { object, .. } => {
-            vec![
-                FactKey::ManaAbilityUse(object.card),
-                FactKey::ActivationUse(object.card),
-            ]
+            vec![FactKey::ActivationUse(object.card)]
         }
         ProposedEvent::ReverseManaActivation { receipt } => {
-            let mut keys = vec![FactKey::ManaAbilityUse(receipt.source.object.card)];
+            let mut keys = vec![FactKey::ActivationUse(receipt.source.object.card)];
             if let Some(paid) = &receipt.chosen_sacrifice {
-                keys.extend([
-                    FactKey::ManaAbilityUse(paid.object.card),
-                    FactKey::ActivationUse(paid.object.card),
-                ]);
+                keys.push(FactKey::ActivationUse(paid.object.card));
             }
             keys
         }
         ProposedEvent::TurnTransition { .. } => game
             .state
             .rules
-            .mana_ability_uses
+            .activation_uses
             .iter()
-            .map(|k| FactKey::ManaAbilityUse(k.source.card))
-            .chain(
-                game.state
-                    .rules
-                    .activation_uses
-                    .iter()
-                    .map(|k| FactKey::ActivationUse(k.source.card)),
-            )
+            .map(|k| FactKey::ActivationUse(k.source.card))
             .collect(),
         _ => vec![],
     };

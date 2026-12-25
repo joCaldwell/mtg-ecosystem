@@ -1821,7 +1821,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let pend_dmg: PendingInput = j(pd_s);
     let orig_rec = json!({"recipient": "player", "player": 1});
     let eff1 = json!({"effect": "resolved", "id": 1});
-    let st = json!(EffectKey::StaticAbility { ability: StaticKey::printed(obj, 0) });
+    let st = json!(EffectKey::StaticAbility {
+        ability: StaticKey::printed(obj, 0)
+    });
     let app0 = json!({"damage": 0, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
     let perm_rec = json!({"recipient": "permanent", "object": obj});
     let app1 = json!({"damage": 0, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});

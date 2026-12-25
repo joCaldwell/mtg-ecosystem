@@ -597,7 +597,7 @@ fn apply_mana_reversal(
     // The ledger inverse was checked by validate_mana_condition_receipt.
     r.ledger.revert(&mut txn.rules_mut().history)?;
     if let Some(k) = r.ability_use {
-        txn.rules_mut().mana_ability_uses.remove(&k);
+        txn.rules_mut().activation_uses.remove(&k);
     }
     // A reversed cost's triggers never triggered, so their once-each-turn
     // uses are released with them (CR 734.1). Undo synthesizes nothing.
@@ -847,12 +847,7 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             {
                 return Err("snapshot mana tap evidence invariant".into());
             }
-            if a.ability.condition.is_some()
-                != paid
-                    .condition
-                    .as_ref()
-                    .is_some_and(|e| Some(e.index) == a.printed_index())
-            {
+            if a.ability.condition.is_some() != paid.condition.is_some() {
                 return Err("snapshot activation condition evidence invariant".into());
             }
             txn.validate_mana_condition_receipt(a.player, a.source, paid)?;

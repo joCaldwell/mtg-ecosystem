@@ -25,10 +25,41 @@ pub struct ActivationUse {
     pub source: ObjectId,
     /// CR 113.7a: the values the ability was activated from.
     pub key: copiable_identity::ValuesKey,
-    pub ability: u32,
+    pub ability: UsedAbility,
     /// CR 602.5b: the zero-based use of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
+}
+
+/// Which ability of its face an activation used.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "list", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UsedAbility {
+    Activated { index: u32 },
+    Mana { index: u32 },
+    Given { grant: ability_layers::GrantKey },
+}
+
+impl ActivationUse {
+    /// The first use of the stack ability `origin` names on its face
+    /// (`activated_origin`) by `source`; none for a copy exception's.
+    pub(super) fn first(
+        source: ObjectId,
+        (key, ability): (copiable_identity::ValuesKey, ability_layers::ActivatedKey),
+    ) -> Option<Self> {
+        let ability = match ability {
+            ActivatedAbilityIdentity::Printed { index } => UsedAbility::Activated { index },
+            ActivatedAbilityIdentity::Granted { grant } => UsedAbility::Given { grant },
+            _ => return None,
+        };
+        Some(Self {
+            source,
+            key,
+            ability,
+            nth: 0,
+        })
+    }
 }
 
 fn is_zero_use(n: &u32) -> bool {
@@ -102,16 +133,18 @@ impl RulesTxn {
         activation_restriction_allows(self, player, source, ability, restriction)
     }
 
-    /// CR 602.5b: completed activations of one ability of this incarnation's
-    /// values, within its limit's time.
-    #[inline]
-    pub(super) fn activation_use_count(
-        &self,
-        source: ObjectId,
-        key: copiable_identity::ValuesKey,
-        ability: u32,
-    ) -> u32 {
-        activation_use_count(self, source, key, ability)
+    /// CR 602.5b: how often the ability of the use `first` was activated
+    /// while its limit counts.
+    pub(super) fn activation_use_count(&self, first: ActivationUse) -> u32 {
+        use_rows(self, first).count() as u32
+    }
+
+    /// The row the ability's next activation writes. A reversed use leaves
+    /// its number free, which the next one takes.
+    pub(super) fn next_activation_use(&self, first: ActivationUse) -> ActivationUse {
+        let taken = (use_rows(self, first).zip(0..)).take_while(|(row, nth)| row.nth == *nth);
+        let nth = taken.count() as u32;
+        ActivationUse { nth, ..first }
     }
 
     #[inline]
@@ -119,13 +152,10 @@ impl RulesTxn {
         validate_activation_uses(self)
     }
 
+    /// The limit of the ability `used` counts (CR 602.5b).
     #[inline]
-    pub(super) fn activation_limit(
-        &self,
-        source: copiable_identity::ValuesKey,
-        ability: u32,
-    ) -> Result<Option<Limit>, String> {
-        activation_limit(self, source, ability)
+    pub(super) fn activation_limit(&self, used: &ActivationUse) -> Option<Limit> {
+        activation_limit(self, used)
     }
 
     /// CR 601.2i, 602.2b, 602.5b: only a successfully completed activation
@@ -338,86 +368,53 @@ fn activation_restriction_allows(
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.limit.is_none_or(|limit| {
-            // Use rows are keyed by the defining values and printed index
-            // (CR 602.5b, 707.9a).
-            txn.activated_origin(source, ability)
-                .is_ok_and(|(key, stacked)| {
-                    stacked.printed_index().is_some_and(|index| {
-                        txn.activation_use_count(source, key, index) < limit.uses()
-                    })
-                })
+            let origin = txn.activated_origin(source, ability).ok();
+            (origin.and_then(|origin| ActivationUse::first(source, origin)))
+                .is_some_and(|first| txn.activation_use_count(first) < limit.uses())
         })
 }
-fn activation_use_count(
-    txn: &RulesTxn,
-    source: ObjectId,
-    key: copiable_identity::ValuesKey,
-    ability: u32,
-) -> u32 {
-    let uses = txn
-        .state
-        .rules
-        .activation_uses
-        .iter()
-        .filter(|k| k.source == source && k.key == key && k.ability == ability)
-        .count();
-    u32::try_from(uses).unwrap_or(u32::MAX)
+/// The rows of the same ability as `first`, in order.
+fn use_rows(txn: &RulesTxn, first: ActivationUse) -> impl Iterator<Item = &ActivationUse> {
+    let last = ActivationUse {
+        nth: u32::MAX,
+        ..first
+    };
+    txn.state.rules.activation_uses.range(first..=last)
 }
 fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
-    for key in &txn.state.rules.activation_uses {
-        // Uses are numbered from zero without gaps, below the limit.
-        let earlier = key.nth.checked_sub(1).is_none_or(|nth| {
-            txn.state
-                .rules
-                .activation_uses
-                .contains(&ActivationUse { nth, ..*key })
-        });
-        if txn.current(key.source)?.zone != Zone::Battlefield
-            || !earlier
-            || txn
-                .activation_limit(key.key, key.ability)?
-                .is_none_or(|limit| key.nth >= limit.uses())
-        {
+    for used in &txn.state.rules.activation_uses {
+        if txn.current(used.source)?.zone != Zone::Battlefield || !within_limit(txn, used) {
             return Err("snapshot activation use invariant".into());
         }
     }
     Ok(())
 }
-pub(super) fn activation_limit(
-    txn: &RulesTxn,
-    source: copiable_identity::ValuesKey,
-    ability: u32,
-) -> Result<Option<Limit>, String> {
-    Ok(txn
-        .face_definition(source)?
-        .activated
-        .get(ability as usize)
-        .ok_or("missing limited activation slot")?
-        .limit())
+/// Whether a saved use names a limited ability and one of its counted uses.
+pub(super) fn within_limit(txn: &RulesTxn, used: &ActivationUse) -> bool {
+    (txn.activation_limit(used)).is_some_and(|limit| used.nth < limit.uses())
+}
+fn activation_limit(txn: &RulesTxn, used: &ActivationUse) -> Option<Limit> {
+    let face = txn.face_definition(used.key).ok()?;
+    match used.ability {
+        UsedAbility::Activated { index } => face.activated.get(index as usize)?.limit(),
+        UsedAbility::Mana { index } => face.mana_abilities.get(index as usize)?.limit,
+        // CR 113.7a: read from the grant, so what gave it can be gone.
+        UsedAbility::Given { grant } => match crate::query::granted_ability(face, &grant).ok()? {
+            ability_layers::GrantedRef::Activated(ability) => ability.limit(),
+            ability_layers::GrantedRef::Mana(ability) => ability.limit,
+            _ => None,
+        },
+    }
 }
 /// CR 602.5b, 702.177a: what "once each turn" counted is over; "only once"
 /// lasts as long as the object.
 pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
-    let once = |limit| limit == Some(Limit::Once {});
-    let ended = |txn: &RulesTxn, k: &ActivationUse| {
-        !once(txn.activation_limit(k.key, k.ability).ok().flatten())
-    };
-    if txn
-        .state
-        .rules
-        .activation_uses
-        .iter()
-        .any(|k| ended(txn, k))
-    {
+    let ended =
+        |txn: &RulesTxn, used: &_| txn.activation_limit(used) != Some(Limit::Once {});
+    if (txn.state.rules.activation_uses.iter()).any(|used| ended(txn, used)) {
         let mut uses = std::mem::take(&mut txn.rules_mut().activation_uses);
-        uses.retain(|k| !ended(txn, k));
+        uses.retain(|used| !ended(txn, used));
         txn.rules_mut().activation_uses = uses;
-    }
-    let ended = |txn: &RulesTxn, k: &mana_permanents::ManaAbilityUse| !once(txn.mana_limit(k));
-    if (txn.state.rules.mana_ability_uses.iter()).any(|k| ended(txn, k)) {
-        let mut uses = std::mem::take(&mut txn.rules_mut().mana_ability_uses);
-        uses.retain(|k| !ended(txn, k));
-        txn.rules_mut().mana_ability_uses = uses;
     }
 }
 
@@ -430,12 +427,10 @@ pub(super) fn install_use(
     use mtg_view::LimitedAbilityId;
     let named = match ability {
         LimitedAbilityId::Mana { index } => {
-            let used = txn.mana_use_key(source, mana_permanents::ManaSlot::Printed(index))?;
-            let uses = txn.mana_limit(&used).map_or(1, |limit| limit.uses());
-            for nth in 0..uses {
-                let used = mana_permanents::ManaAbilityUse { nth, ..used };
-                txn.rules_mut().mana_ability_uses.insert(used);
-            }
+            let first = txn.first_mana_use(source, mana_permanents::ManaSlot::Printed(index))?;
+            let uses = txn.activation_limit(&first).map_or(1, Limit::uses);
+            let rows = (0..uses).map(|nth| ActivationUse { nth, ..first });
+            txn.rules_mut().activation_uses.extend(rows);
             return Ok(());
         }
         // The world has the modes this keeps with its other choices.
@@ -443,14 +438,9 @@ pub(super) fn install_use(
         LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
         LimitedAbilityId::Gained { index } => ActivatedAbilityIdentity::Gained { index },
     };
-    let (key, origin) = txn.activated_origin(source, named)?;
-    let ability = origin.printed_index().ok_or("unprinted limited ability")?;
-    txn.rules_mut().activation_uses.insert(ActivationUse {
-        source,
-        key,
-        ability,
-        nth: 0,
-    });
+    let first = ActivationUse::first(source, txn.activated_origin(source, named)?);
+    let first = first.ok_or("an exception's ability has no limit")?;
+    txn.rules_mut().activation_uses.insert(first);
     Ok(())
 }
 
@@ -471,21 +461,15 @@ fn record_ability_activated(
         .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
     modal::keep_activated_modes(txn)?;
-    if let Some(index) = ability.printed_index()
-        && let Some(limit) = txn.activation_limit(key, index)?
+    if let Some(first) = ActivationUse::first(source, (key, ability))
+        && let Some(limit) = txn.activation_limit(&first)
         && txn.current(source).is_ok()
     {
-        let nth = txn.activation_use_count(source, key, index);
-        if nth >= limit.uses()
-            || !txn.rules_mut().activation_uses.insert(ActivationUse {
-                source,
-                key,
-                ability: index,
-                nth,
-            })
-        {
+        let next = txn.next_activation_use(first);
+        if next.nth >= limit.uses() {
             return Err("activation limit already used".into());
         }
+        txn.rules_mut().activation_uses.insert(next);
     }
     txn.count_ability_use(stack_id, mtg_contracts::kir::UseMade::Activated)?;
     // CR 602.2b: count completed activations, even if a cost moved the
@@ -891,9 +875,8 @@ fn validate_activated_entry(
     {
         let source = entry.source_id()?;
         let key = entry.program_key()?;
-        let uses = ability
-            .printed_index()
-            .map_or(0, |index| txn.activation_use_count(source, key, index));
+        let uses = ActivationUse::first(source, (key, ability))
+            .map_or(0, |first| txn.activation_use_count(first));
         // Every paid activation of this ability still on the stack
         // recorded one use; resolved ones may account for the rest.
         let paid_waiting = txn

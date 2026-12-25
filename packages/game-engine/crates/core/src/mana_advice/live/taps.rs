@@ -606,13 +606,15 @@ impl<'a> ManaTaps<'a> {
         }
         let you = self.view.viewer;
         let counts = |filter: Option<&Pred>| self.may_match(gone, filter, you, Some(object));
-        // CR 611.3a: a static's grant ends with its holder.
-        let ends = (object.granted_abilities.iter()).any(|grant| match &grant.id {
-            GrantedAbilityId::Static { grantor, .. }
-            | GrantedAbilityId::Borrowed { grantor, .. } => {
-                gone.iter().any(|gone| gone.handle == *grantor)
-            }
-            GrantedAbilityId::Effect { .. } => false,
+        // CR 611.3a: a static's grant ends with its holder, and with what
+        // gave that holder the static.
+        let ends = (object.granted_abilities.iter()).any(|grant| {
+            let giver = match &grant.id {
+                GrantedAbilityId::Static { grantor, .. } => Some(grantor),
+                _ => None,
+            };
+            let mut holders = giver.into_iter().chain(grant.id.grantor());
+            holders.any(|holder| gone.iter().any(|gone| gone.handle == *holder))
         });
         let lands_stay = self.lands_stay(gone, work)?;
         let moves = |ability: &ManaAbility, granted| {

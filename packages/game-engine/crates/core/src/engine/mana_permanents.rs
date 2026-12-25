@@ -241,28 +241,6 @@ fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::GrantEffect
         ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Granted { .. } => None,
     }
 }
-/// CR 602.5b: restriction belongs to the ability on this incarnation, across
-/// control changes. Index zero reserves the eventual
-/// selector without expanding the singleton public action.
-#[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ManaAbilityKind {
-    Mana,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManaAbilityUse {
-    pub source: ObjectId,
-    /// CR 113.7a, 712.15: the values whose ability was used; a transformed
-    /// permanent's other face, or a copy, has different abilities.
-    pub key: copiable_identity::ValuesKey,
-    pub kind: ManaAbilityKind,
-    pub index: u32,
-    /// Which of the counted uses this row records, from 0.
-    #[serde(default, skip_serializing_if = "state::is_zero_count")]
-    pub nth: u32,
-}
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -282,11 +260,11 @@ testkit_fields! {
         pub player: PlayerId,
         pub source: ObjectBefore,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub ability_use: Option<ManaAbilityUse>,
-        /// CR 602.5, 605.3a: printed mana ability `index` read its
-        /// "Activate only if" condition as the activation began.
+        pub ability_use: Option<stack_costs::ActivationUse>,
+        /// CR 602.5, 605.3a: what the ability's "Activate only if"
+        /// condition read as the activation began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub condition: Option<ManaConditionEvidence>,
+        pub condition: Option<ConditionEvidence>,
         pub credits: Vec<ManaCredit>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub pending_triggers: Vec<TriggerId>,
@@ -320,6 +298,10 @@ testkit_fields! {
         pub energy_payment: Option<PaidEnergy>,
         /// CR 605.3a: the ability this receipt's activation used.
         pub ability: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
+        /// CR 113.7a: the face a quoted ability is written on, and the grant
+        /// there, which outlast what gave it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub quoted: Option<(copiable_identity::ValuesKey, ability_layers::GrantKey)>,
         /// CR 734.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
@@ -440,10 +422,6 @@ impl ManaActivationReceipt {
                 .is_some_and(|paid| paid.keeps_departure(self))
     }
 
-    fn printed_index(&self) -> Option<u32> {
-        printed_mana_index(&self.ability)
-    }
-
     pub(super) fn retain_pending(&mut self, pending: &[PendingTrigger]) {
         self.pending_triggers = pending
             .iter()
@@ -525,64 +503,50 @@ fn recorded_choice(ability: &ManaAbility) -> Option<&Things> {
     (ability.cost().terms.things()).filter(|_| cost_reverses(ability))
 }
 
-/// The evidence a conditioned mana ability's receipt keeps.
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ManaConditionEvidence {
-    pub index: u32,
-    pub check: ConditionEvidence,
-}
-
 impl RulesTxn {
-    /// The printed ability the receipt names, read from the source's facts
-    /// as the activation began; none for a granted one, or a source whose
-    /// definition is gone.
+    /// The ability the receipt names, read from the face it is written on;
+    /// none for a basic land type's, or once that definition is gone.
     #[inline]
-    fn mana_receipt_printed_ability(&self, receipt: &ManaActivationReceipt) -> Option<ManaAbility> {
-        mana_receipt_printed_ability(self, receipt)
+    fn mana_receipt_ability(&self, receipt: &ManaActivationReceipt) -> Option<ManaAbility> {
+        mana_receipt_ability(self, receipt)
     }
 
     /// CR 605.3a, 734.1: the receipt names exactly the ability it used:
-    /// that ability's tap evidence and condition evidence hold. A granted
-    /// ability pays its own tap (`granted_mana_supported`).
+    /// that ability's tap evidence and condition evidence hold.
     #[inline]
     fn validate_mana_receipt_ability(&self, receipt: &ManaActivationReceipt) -> Result<(), String> {
         validate_mana_receipt_ability(self, receipt)
     }
 }
 
-/// CR 113.7a: the face a receipt's printed ability is on: its source's as
-/// it was activated, or that of the exiled card it is borrowed from.
-fn mana_receipt_face<'txn>(
-    txn: &'txn RulesTxn,
-    receipt: &ManaActivationReceipt,
-) -> Result<&'txn Definition, String> {
-    match receipt.ability {
+fn mana_receipt_ability(txn: &RulesTxn, receipt: &ManaActivationReceipt) -> Option<ManaAbility> {
+    if let Some((key, grant)) = receipt.quoted {
+        let face = txn.face_definition(key).ok()?;
+        let ability_layers::GrantedRef::Mana(ability) =
+            crate::query::granted_ability(face, &grant).ok()?
+        else {
+            return None;
+        };
+        return Some(ability.clone());
+    }
+    // CR 607.2a: a borrowed ability is on the exiled card's face, a printed
+    // one on its source's as it was activated.
+    let face = match receipt.ability {
         ManaAbilityIdentity::Granted {
             grant: ability_layers::GrantKey::Borrowed { member, .. },
         } => txn.face_definition(copiable_identity::ValuesKey::of_card(member)),
         _ => txn.fact_definition(&receipt.source),
-    }
-}
-fn mana_receipt_printed_ability(
-    txn: &RulesTxn,
-    receipt: &ManaActivationReceipt,
-) -> Option<ManaAbility> {
-    let index = receipt.printed_index()?;
-    mana_receipt_face(txn, receipt)
-        .ok()?
-        .mana_abilities
-        .get(index as usize)
-        .cloned()
+    };
+    let index = printed_mana_index(&receipt.ability)?;
+    (face.ok()?.mana_abilities.get(index as usize)).cloned()
 }
 fn validate_mana_receipt_ability(
     txn: &RulesTxn,
     receipt: &ManaActivationReceipt,
 ) -> Result<(), String> {
-    let printed = txn.mana_receipt_printed_ability(receipt);
+    let ability = txn.mana_receipt_ability(receipt);
     if receipt.energy_payment.as_ref().map(|p| &p.amount)
-        != printed.as_ref().and_then(|a| a.cost().terms.energy())
+        != ability.as_ref().and_then(|a| a.cost().terms.energy())
         || receipt.energy_payment.as_ref().is_some_and(|paid| {
             receipt.player != receipt.source.controller
                 || receipt.source.tapped
@@ -611,77 +575,28 @@ fn validate_mana_receipt_ability(
                 && receipt.written_taps.is_empty()
                 && receipt.chosen_sacrifice.is_none()
         }
-        ManaAbilityIdentity::Printed { index }
-        | ManaAbilityIdentity::Granted {
-            grant:
-                ability_layers::GrantKey::Borrowed {
-                    position: mtg_view::BorrowedPosition::Mana { index },
-                    ..
-                },
-        } => {
-            match mana_receipt_face(txn, receipt) {
-                Ok(definition) => {
-                    definition
-                        .mana_abilities
-                        .get(index as usize)
-                        .is_some_and(|ability| {
-                            ability.taps_source() == receipt.own_tap.is_some()
-                                && ability.cost().terms.source_act(Act::Sacrifice)
-                                    == receipt.sacrificed
-                                && txn.mana_receipt_tap_matches(ability, receipt)
-                                && counter_removal_receipt_matches(ability, receipt)
-                                && if let Some(paid) = &receipt.chosen_sacrifice {
-                                    paid.matches_ability(txn, ability, receipt)
-                                } else {
-                                    recorded_choice(ability)
-                                        .is_none_or(|cost| cost.act != Act::Sacrifice)
-                                }
-                                && receipt.kept == receipt.keeps_payment(ability)
-                        })
+        ManaAbilityIdentity::Printed { .. } | ManaAbilityIdentity::Granted { .. } => {
+            match &ability {
+                Some(ability) => {
+                    ability.taps_source() == receipt.own_tap.is_some()
+                        && ability.cost().terms.source_act(Act::Sacrifice) == receipt.sacrificed
+                        && txn.mana_receipt_tap_matches(ability, receipt)
+                        && counter_removal_receipt_matches(ability, receipt)
+                        && if let Some(paid) = &receipt.chosen_sacrifice {
+                            paid.matches_ability(txn, ability, receipt)
+                        } else {
+                            recorded_choice(ability).is_none_or(|cost| cost.act != Act::Sacrifice)
+                        }
+                        && receipt.kept == receipt.keeps_payment(ability)
+                        && receipt.ability_use.is_some() == ability.limit.is_some()
+                        && receipt.condition.is_some() == ability.condition.is_some()
                 }
                 // A ceased token keeps no definition to compare with.
-                Err(_) => txn.current(receipt.source.object).is_err(),
+                None => txn.current(receipt.source.object).is_err(),
             }
         }
-        // CR 113.7a, 602.2: the grant read from its grantor, never from the
-        // holder, which a sacrifice cost may have moved. A grantor that left
-        // since keeps no definition to compare the holder's sacrifice with.
-        ManaAbilityIdentity::Granted { grant } => {
-            let granted = ability_layers::grant_origin(txn, grant).and_then(|(key, grant)| {
-                crate::query::granted_ability(txn.face_definition(key)?, &grant)
-            });
-            let paid = match granted {
-                Ok(ability_layers::GrantedRef::Mana(ability)) => {
-                    let sacrifice = ability.cost().terms.source_act(Act::Sacrifice);
-                    Some((ability.taps_source(), sacrifice))
-                }
-                _ => None,
-            };
-            let gone = match grant {
-                // CR 611.2a: the effect may have ended since.
-                ability_layers::GrantKey::Effect { .. } => {
-                    ability_layers::grant_source(txn, grant).is_none()
-                }
-                _ => grant.grantor().is_some_and(|g| txn.current(*g).is_err()),
-            };
-            paid.map_or(gone, |paid| {
-                paid == (receipt.own_tap.is_some(), receipt.sacrificed)
-            }) && receipt.counter_removal.is_none()
-                && receipt.written_taps.is_empty()
-                && receipt.chosen_sacrifice.is_none()
-        }
     };
-    // A use row and condition evidence name a printed ability only: no
-    // admitted quote has an activation restriction or condition, so a
-    // quoted ability records neither.
-    if !named
-        || receipt
-            .condition
-            .as_ref()
-            .is_some_and(|e| Some(e.index) != receipt.printed_index())
-        || receipt
-            .ability_use
-            .is_some_and(|k| Some(k.index) != receipt.printed_index())
+    if !named || (receipt.ability_use).is_some_and(|used| !stack_costs::within_limit(txn, &used))
     {
         return Err("mana receipt ability evidence".into());
     }

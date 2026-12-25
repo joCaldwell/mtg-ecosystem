@@ -277,7 +277,10 @@ fn event_trigger(
 
 /// CR 113.10a: whether an object like `holder` may be given this ability, as
 /// [`super::activated::given_activation`] tells it of an activated one.
-pub(in crate::kir) fn given_trigger(holder: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+pub(in crate::kir) fn given_trigger(
+    holder: &Definition,
+    a: &TriggeredAbility,
+) -> Result<(), String> {
     let pattern = a.condition.event().ok_or("cell:trigger:condition")?;
     event_trigger(holder, a, pattern)?;
     trigger_mana(holder, a)

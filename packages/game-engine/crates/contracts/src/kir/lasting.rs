@@ -360,9 +360,7 @@ impl Change {
             // CR 205.4b: apart from every card type and subtype. Restore
             // relies on no effect changing basic or removing legendary.
             Self::AddSupertype { supertype } => match supertype {
-                Supertype::Legendary => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured])
-                }
+                Supertype::Legendary => at(&[H::Source, H::Attached, H::Set, H::Captured]),
                 Supertype::Snow => at(&[H::Source, H::Attached, H::Set, H::Captured]),
                 Supertype::Basic => false,
             },

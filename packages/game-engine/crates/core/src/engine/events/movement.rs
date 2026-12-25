@@ -336,9 +336,6 @@ fn leave_merged(
 /// CR 400.7: nothing remembers how often the object that left was used.
 fn forget_uses(txn: &mut RulesTxn, object: ObjectId) {
     txn.rules_mut()
-        .mana_ability_uses
-        .retain(|k| k.source != object);
-    txn.rules_mut()
         .activation_uses
         .retain(|k| k.source != object);
 }

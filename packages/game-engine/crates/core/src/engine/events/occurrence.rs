@@ -1034,9 +1034,6 @@ fn apply_occurrence_leaf(
                 library.retain(|c| *c != object.card);
             }
             _txn.rules_mut()
-                .mana_ability_uses
-                .retain(|k| k.source != *object);
-            _txn.rules_mut()
                 .activation_uses
                 .retain(|k| k.source != *object);
             _txn.rules_mut().objects.remove(&object.card);

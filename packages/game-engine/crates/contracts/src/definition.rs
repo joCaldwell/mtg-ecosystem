@@ -570,11 +570,12 @@ impl Definition {
                 kir::StaticEffect::EnterAsCopy { exceptions, .. } => exceptions,
                 _ => &[],
             };
-            (s.quotes().into_iter())
-                .chain(exceptions.iter().filter_map(|exception| match exception {
+            (s.quotes().into_iter()).chain(exceptions.iter().filter_map(
+                |exception| match exception {
                     kir::CopyException::Ability { ability } => Some(ability.as_ref()),
                     _ => None,
-                }))
+                },
+            ))
         })
     }
 
