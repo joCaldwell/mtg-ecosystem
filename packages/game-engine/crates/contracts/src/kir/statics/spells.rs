@@ -149,7 +149,7 @@ pub struct PlayerRestriction {
 ///
 /// (D) `spells` reads the spell's characteristics as it became cast, and
 /// its mana value with the announced X (CR 202.3e), so it admits only
-/// [`cast_spell_filter_admitted`] atoms.
+/// [`Acting::Spell`] atoms.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAbilityGrant {
@@ -163,19 +163,6 @@ pub struct SpellAbilityGrant {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nth: Option<u32>,
     pub gives: SpellRuleGift,
-}
-
-/// Whether a spell filter reads only what a spell's reader reads: the
-/// atoms of [`Pred::matches_characteristics`] and a fixed, non-negative
-/// mana value, in any alternative. A granted cast trigger and a stack target share it.
-pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
-    spells.0.iter().all(|atom| match atom {
-        Atom::ManaValue { value, .. } => value.as_fixed().is_some_and(|value| !value.is_negative()),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(cast_spell_filter_admitted)
-        }
-        atom => atom.is_characteristic(),
-    })
 }
 
 impl SpellAbilityGrant {
@@ -209,7 +196,7 @@ impl SpellAbilityGrant {
             && self.nth.is_none_or(|nth| (1..=4).contains(&nth) && steady)
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => {
-                    cast_spell_filter_admitted(&self.spells) && cast_trigger_admitted(ability)
+                    Acting::Spell.reads(&self.spells) && cast_trigger_admitted(ability)
                 }
                 SpellRuleGift::TapPayment { .. } => steady,
                 SpellRuleGift::Option(given) => self.told_live(definition) && given.admitted(),
@@ -403,7 +390,7 @@ pub enum TapKeyword {
 
 impl SpellRule {
     pub fn admitted(&self) -> bool {
-        cast_spell_filter_admitted(&self.spells)
+        Acting::Spell.reads(&self.spells)
             && cast_zone_admitted(self.from)
             && !reads_mana_value(&self.spells)
             && match &self.gives {
@@ -431,8 +418,7 @@ impl SpellRule {
 fn reads_mana_value(spells: &Pred) -> bool {
     spells.0.iter().any(|atom| match atom {
         Atom::ManaValue { .. } => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_mana_value),
-        _ => false,
+        atom => atom.parts().iter().any(reads_mana_value),
     })
 }
 
@@ -760,12 +746,12 @@ fn chosen_scope(scope: &Scope) -> bool {
             member: None,
             zone: ZoneExpr::Battlefield,
             filter,
-        } => declaration_pred_valid(filter),
+        } => Acting::Permanent.reads(filter),
         Scope::Matching {
             member: None,
             zone: ZoneExpr::Stack | ZoneExpr::Graveyards,
             filter,
-        } => cast_spell_filter_admitted(filter),
+        } => Acting::Spell.reads(filter),
         Scope::Matching { .. } => false,
     }
 }
@@ -791,14 +777,8 @@ pub(crate) fn counts_all_counter_kinds(
     multiplier.is_some_and(amount) || condition.is_some_and(cond)
 }
 
-/// CR 601.2f: a spell's keywords are not read; its other values are the
-/// spell's as it is proposed or on the stack.
 fn spell_scope(s: &Scope, definition: &crate::Definition) -> bool {
-    s.attachment().is_none()
-        && action_scope_valid(s, definition)
-        && s.filter().is_none_or(|p| {
-            !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
-        })
+    s.attachment().is_none() && scope_read(s, definition, Acting::Proposal)
 }
 
 /// Whether a static of `definition` can say this of a spell.
@@ -943,7 +923,9 @@ pub(super) fn validate_spell_or_player_rule(
             on_battlefield && action_scope_valid(affects, definition)
         }
         StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
-            on_battlefield && player_is_bound(player) && action.static_admitted(definition)
+            on_battlefield
+                && player_is_affected(player, definition)
+                && action.static_admitted(definition)
         }
         StaticRule::PlayerKeywords { player, keywords } => {
             on_battlefield

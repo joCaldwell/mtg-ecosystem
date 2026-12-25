@@ -75,7 +75,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     } else {
         maximum
     };
-    let filter = crate::operands::lower_card_filter(&filter)?;
+    let filter = cx.cards(&filter)?;
     let var = cx.vars.bind().hold();
     crate::references::inspected(s, var, owner, false);
     if let Some(looker) = crate::references::looker(pool) {
@@ -282,7 +282,7 @@ pub(super) fn keep(
             return Err(reject("pool"));
         }
         let set = public_pool(cx, filter)?.ok_or_else(|| reject("pool"))?;
-        let domain = selected(set.clone(), count, choice.per_permanent_type.as_deref())?;
+        let domain = selected(cx, set.clone(), count, choice.per_permanent_type.as_deref())?;
         return Ok(Some((
             kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain,
@@ -294,7 +294,7 @@ pub(super) fn keep(
             },
         )));
     };
-    let players = pilot_player(cx, members)?;
+    let players = cx.doer(members)?;
     let you_choose = matches!(choice.who.as_ref(), P::You(_));
     if you_choose && !matches!(members, P::EachPlayer(_) | P::EachOpponent(_)) {
         return Err(reject("chooser"));
@@ -306,7 +306,7 @@ pub(super) fn keep(
     {
         return Ok(Some((
             kir::ChoiceBy::decision(players),
-            selected(set.clone(), count, None)?,
+            selected(cx, set.clone(), count, None)?,
             crate::operands::ChosenObjects {
                 rest: Some(set),
                 single: true,
@@ -320,7 +320,7 @@ pub(super) fn keep(
         who: Ref::BoundVar { id: member.id() },
     };
     let (set, rest) = member_pool(cx, filter, members, &players, &subject)?;
-    let domain = selected(set, count, choice.per_permanent_type.as_deref())?;
+    let domain = selected(cx, set, count, choice.per_permanent_type.as_deref())?;
     Ok(Some((
         kir::ChoiceBy::Each {
             member: member.hold(),
@@ -362,7 +362,7 @@ fn one_of(
     }
     let chooser = match printed.members {
         None => PlayerExpr::you(cx.context),
-        Some(who) => pilot_player(cx, who)?,
+        Some(who) => cx.doer(who)?,
     };
     if chooser.is_group() {
         return Err(reject("chooser"));
@@ -371,7 +371,7 @@ fn one_of(
     let up_to = may || pick.up_to.is_some();
     Ok((
         kir::ChoiceBy::decision(chooser),
-        selected(set.clone(), Some((&pick.count, up_to)), None)?,
+        selected(cx, set.clone(), Some((&pick.count, up_to)), None)?,
         crate::operands::ChosenObjects {
             rest: Some(set),
             single: printed.single(),
@@ -387,20 +387,13 @@ pub(super) fn public_pool(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<SetExpr>, Failure> {
-    match filter.zone.as_deref().map(|zone| zone.zone) {
-        None => {}
-        Some(ast::Zone::Battlefield) => {
-            let mut there = filter.clone();
-            there.zone = None;
-            return Ok(Some(SetExpr::battlefield(pilot_filter_relative(
-                cx, &there, None,
-            )?)));
-        }
-        Some(_) => return graveyard_filter(cx, filter, None),
-    }
-    Ok(Some(SetExpr::battlefield(pilot_filter_relative(
-        cx, filter, None,
-    )?)))
+    let set = cx.set(filter, None)?;
+    let parts = match &set {
+        SetExpr::Union { parts } => parts.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    let public = |part: &SetExpr| matches!(part, SetExpr::Matching { zone, .. } if !zone.hidden());
+    Ok(parts.iter().all(public).then_some(set))
 }
 
 /// CR 608.2c: one member's own objects matching `filter`: the permanents
@@ -419,8 +412,10 @@ pub(super) fn member_pool(
         if referent::zone_owner(cx, filter)?.as_ref() != Some(subject) {
             return Err(reject("pool"));
         }
-        let Some(SetExpr::Matching { mut filter, .. }) =
-            graveyard_filter(cx, filter, Some(subject.clone()))?
+        let SetExpr::Matching {
+            mut filter,
+            zone: kir::ZoneExpr::Graveyard { .. },
+        } = cx.set(filter, Some(subject))?
         else {
             return Err(reject("pool"));
         };
@@ -446,42 +441,23 @@ pub(super) fn member_pool(
     let own = Atom::ControlledBy {
         player: subject.clone(),
     };
-    let Some(greatest) = crate::operands::greatest_among(filter)? else {
-        let pool = pilot_filter_relative(cx, filter, Some(subject))?;
-        if !pool.0.contains(&own) {
-            return Err(reject("pool"));
-        }
-        let rest = Pred(
-            pool.0
-                .iter()
-                .filter(|atom| **atom != own)
-                .cloned()
-                .collect(),
-        );
-        return Ok((SetExpr::battlefield(pool), Some(rest)));
-    };
-    // The archive repeats the population on the set, so each chosen object
-    // is a member of it.
-    let Some(copy) = greatest.copy else {
-        return Err(reject("greatest"));
-    };
-    let mut pool = pilot_filter_relative(cx, copy, Some(subject))?;
+    let pool = cx.permanents(filter, Some(subject))?;
     if !pool.0.contains(&own) {
         return Err(reject("pool"));
     }
-    let var = cx.vars.bind().id();
-    let measured = greatest.compare(var, SetExpr::battlefield(pool.clone()))?;
-    for atom in lower_filter(&greatest.rest, cx.context)?.0 {
-        if !pool.0.contains(&atom) {
-            pool.0.push(atom);
-        }
-    }
-    pool.0.push(measured);
-    Ok((SetExpr::battlefield(pool), None))
+    let extreme = crate::operands::names_extreme(filter);
+    let rest = Pred(
+        (pool.0.iter())
+            .filter(|atom| **atom != own)
+            .cloned()
+            .collect(),
+    );
+    Ok((SetExpr::battlefield(pool), (!extreme).then_some(rest)))
 }
 
 /// The printed quantity of a choice among `set`, or one per listed type.
 pub(super) fn selected(
+    cx: &mut StepCx<'_>,
     set: SetExpr,
     count: Option<(&ast::Amount, bool)>,
     per_type: Option<&ast::EffectChooseObjectPerPermanentType>,
@@ -504,28 +480,72 @@ pub(super) fn selected(
             },
         });
     };
-    let count = match count {
-        ast::Amount::Fixed(count) => count,
-        // CR 107.1c: "any number", zero included.
-        ast::Amount::Chosen(any) if any.minimum == 0 && any.maximum.is_none() => {
-            return Ok(kir::ChoiceDomain::Objects {
-                minimum: kir::Amount::fixed(0),
-                maximum: kir::Amount::Count { set: set.clone() },
-                set,
-                together: None,
-            });
-        }
-        _ => return Err(reject("count")),
+    how_many(cx, set, count, up_to)
+}
+
+/// CR 107.1c, 107.3, 608.2c-d: as many members of `set` as a printed count
+/// takes, or fewer when `up_to`.
+fn how_many(
+    cx: &mut StepCx<'_>,
+    set: SetExpr,
+    count: &ast::Amount,
+    up_to: bool,
+) -> Result<kir::ChoiceDomain, Failure> {
+    let (least, most) = match count {
+        ast::Amount::Chosen(any) if !up_to => (
+            Some(Amount::fixed(any.minimum)),
+            match any.maximum.as_deref() {
+                // CR 402.3: how many cards a hand holds is public, how many of
+                // them the filter describes is not.
+                None => Amount::Count {
+                    set: match &set {
+                        SetExpr::Matching { zone, .. } if zone.hidden() => SetExpr::Matching {
+                            zone: zone.clone(),
+                            filter: Pred::default(),
+                        },
+                        set => set.clone(),
+                    },
+                },
+                Some(most) => cx.number(most)?,
+            },
+        ),
+        ast::Amount::Fixed(count) if count.value >= 1 => (None, Amount::fixed(count.value)),
+        ast::Amount::Fixed(_) | ast::Amount::Chosen(_) => return Err(reject("count")),
+        count => (None, cx.number(count)?),
     };
-    if count.value < 1 {
-        return Err(reject("count"));
-    }
+    let least = match up_to {
+        true => Amount::fixed(0),
+        false => least.unwrap_or_else(|| most.clone()),
+    };
     Ok(kir::ChoiceDomain::Objects {
         set,
-        minimum: kir::Amount::fixed(if up_to { 0 } else { count.value }),
-        maximum: kir::Amount::fixed(count.value),
+        minimum: least,
+        maximum: most,
         together: None,
     })
+}
+
+/// CR 608.2c-d, 115.10: a group nobody announced, picked as the instruction
+/// resolves: which objects, how many, and what they have in common.
+pub(super) fn group(
+    cx: &mut StepCx<'_>,
+    selection: &ast::ObjectRefFilter,
+    whose: Option<&PlayerExpr>,
+) -> Result<kir::ChoiceDomain, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints,
+        random: _,
+    } = selection;
+    let set = cx.set(filter, whose)?;
+    let mut domain = how_many(cx, set, count, *up_to == Some(true))?;
+    if let kir::ChoiceDomain::Objects { together, .. } = &mut domain {
+        *together =
+            crate::operands::together(group_constraints.as_deref(), &mut |most| cx.number(most))?;
+    }
+    Ok(domain)
 }
 
 /// CR 608.2d: you, or an opponent you choose as the effect is applied, for

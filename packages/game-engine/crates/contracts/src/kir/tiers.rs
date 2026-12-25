@@ -667,8 +667,7 @@ fn filters_by_unsampled_history(filter: &Pred) -> bool {
         Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
             names_by_unsampled_history(player)
         }
-        Atom::AnyOf { alternatives } => alternatives.iter().any(filters_by_unsampled_history),
-        _ => false,
+        atom => atom.parts().iter().any(filters_by_unsampled_history),
     })
 }
 

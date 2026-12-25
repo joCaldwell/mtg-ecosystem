@@ -1,92 +1,21 @@
 //! "With the greatest [stat] among [population]" (CR 208.1, 202.3, 608.2h).
 use super::*;
 
-/// A set whose members have the greatest or least power, toughness or mana value
-/// among a population.
-pub(crate) struct GreatestAmong<'a> {
-    /// The set's other terms.
-    pub(crate) rest: ast::ObjectFilter,
-    pub(crate) property: &'a ast::PropertyConstraint,
-    stat: kir::Stat,
-    pub(crate) end: kir::Extremum,
-    pub(crate) among: &'a ast::ObjectFilter,
-    /// The archive's repeat of the population on the set itself.
-    pub(crate) copy: Option<&'a ast::ObjectFilter>,
+/// Whether a description or one of its conjuncts says "with the greatest".
+pub(crate) fn names_extreme(filter: &ast::ObjectFilter) -> bool {
+    least_or_greatest(filter).is_some()
 }
 
-impl GreatestAmong<'_> {
-    /// The population, its battlefield left unsaid.
-    pub(crate) fn population(&self) -> ast::ObjectFilter {
-        let mut population = self.among.clone();
-        population.zone = population.zone.filter(|zone| {
-            !crate::compose::condition::is_zone(zone, ast::Zone::Battlefield, false)
-        });
-        population
-    }
-
-    /// A repeated population limits the set too, so the set's other terms
-    /// must already be the population's.
-    pub(crate) fn check_population(&self) -> Result<(), Failure> {
-        if self.copy.is_some() && self.population() != self.rest {
-            return Err(operand("filter", "greatest:population"));
-        }
-        Ok(())
-    }
-
-    /// The comparison with the lowered population's greatest or least stat.
-    pub(crate) fn compare(&self, var: u32, population: SetExpr) -> Result<Atom, Failure> {
-        let measured = Amount::extremum_stat_of(self.end, var, population, self.stat);
-        measured_property(self.property, measured)
-    }
+/// The population and end of such a term.
+pub(super) fn least_or_greatest(
+    filter: &ast::ObjectFilter,
+) -> Option<(kir::Extremum, &ast::ObjectFilter)> {
+    let parts = filter.all_of.iter().flatten();
+    (std::iter::once(filter).chain(parts).find_map(greatest_term))
+        .map(|(_, _, end, among)| (end, among))
 }
 
-/// The set's one "has the greatest (or least) [stat] among [population]" term, which
-/// the archive prints on the set or, after noun alternatives, on a member
-/// of its conjunction. The archive may repeat the population beside it; any
-/// other neighbour rejects.
-pub(crate) fn greatest_among(
-    printed: &ast::ObjectFilter,
-) -> Result<Option<GreatestAmong<'_>>, Failure> {
-    let mut rest = printed.clone();
-    let (holder, (property, stat, end, among)) = if let Some(found) = greatest_term(printed) {
-        rest.properties = None;
-        rest.all_of = None;
-        (printed, found)
-    } else {
-        let mut members = printed.all_of.iter().flatten().enumerate();
-        let Some((index, member, found)) =
-            members.find_map(|(index, member)| Some((index, member, greatest_term(member)?)))
-        else {
-            return Ok(None);
-        };
-        if !present_fields(member)
-            .iter()
-            .all(|field| matches!(*field, "properties" | "all_of"))
-        {
-            return Err(operand("filter", "greatest:term"));
-        }
-        if let Some(members) = rest.all_of.as_mut() {
-            members.remove(index);
-        }
-        rest.all_of = rest.all_of.filter(|members| !members.is_empty());
-        (member, found)
-    };
-    let copy = match holder.all_of.as_deref() {
-        None => None,
-        Some([copy]) if copy == among => Some(copy),
-        Some(_) => return Err(operand("filter", "greatest:population")),
-    };
-    Ok(Some(GreatestAmong {
-        rest,
-        property,
-        stat,
-        end,
-        among,
-        copy,
-    }))
-}
-
-fn greatest_term(
+pub(super) fn greatest_term(
     filter: &ast::ObjectFilter,
 ) -> Option<(
     &ast::PropertyConstraint,

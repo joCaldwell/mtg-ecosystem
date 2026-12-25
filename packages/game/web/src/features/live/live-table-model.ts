@@ -10,6 +10,7 @@ import type { View } from '../../presentation/live-printings.ts';
 import { words } from '../../presentation/live-faces.ts';
 import { isType } from '../../presentation/log-lines.ts';
 import type { TrailStep } from '../../session/read-state.ts';
+import { seatAim } from '../../presentation/seat-names.ts';
 import { pickMarks } from './choosing.ts';
 
 /** The live stack's resolution beats: the session's committed views with
@@ -174,8 +175,8 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     const c = asked.candidates[partner.index];
     if (pairing.role === 'attack') {
       const seat = c?.candidate === 'player' ? seatHandle(c.player) : partner.handle ? seatOf.get(partner.handle) : undefined;
-      const short = `→ ${c?.candidate === 'player' ? c.player + 1 : walkers.get(partner.handle ?? '') ?? commanderShort(partner.label)}`;
-      at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
+      const aim = c?.candidate === 'player' ? seatAim(c.player) : { short: `→ ${walkers.get(partner.handle ?? '') ?? commanderShort(partner.label)}` };
+      at(subject).attack = { seat: seat ?? '', ...aim, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
       if (exerted.includes(subject)) at(subject).marks.push(exertedBadge(['you']));
     } else if (pairing.role === 'block') blocked.set(subject, [...blocked.get(subject) ?? [], partner.label]);
     else {
@@ -218,7 +219,7 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
 }
 
-/** The table with each creature whose fight has its other end on a board not in
+/** The table with each blocker whose attacker is on a board not in
  * `shown`, where no line can go, naming it on its mark. The front row
  * (withFront) is on the viewer's board, and its lines are there until damage. */
 export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, shown: ReadonlySet<string>): PlayTableModel {
@@ -227,10 +228,7 @@ export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<s
   const front = new Set(model.fronted && model.blocks?.length && !crowded && shown.has(seatHandle(view.viewer)) ? model.battlefield[0]!.flatMap((lane) => lane.cards.map((card) => card.id)) : []);
   const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat) && !front.has(id); };
   const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
-  for (const { attacker, blockers } of view.combat) {
-    if (blockers.some(away)) badges.set(attacker, blockedBadge(names(blockers), false, true));
-    if (crowded || away(attacker)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
-  }
+  for (const { attacker, blockers } of view.combat) if (crowded || away(attacker)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
   for (const [id, attackers] of blocking) badges.set(id, blockingBadge(names(attackers), true));
   return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
 }

@@ -277,3 +277,152 @@ pub(crate) fn format_block_history_capture() -> String {
         .unwrap();
     canonical(c.data()).unwrap()
 }
+
+#[test]
+fn payload_charge_and_compact_json_match_serde_json() {
+    use serde::{Serialize, ser::SerializeMap};
+    use std::collections::BTreeMap;
+
+    fn assert_matches_serde_json<T: Serialize>(value: &T) {
+        let want_bytes = serde_json::to_vec(value).expect("serde_json::to_vec");
+        assert_eq!(stored_history::payload_charge(value), want_bytes.len());
+        assert_eq!(
+            compact_json_vec(value).expect("compact_json_vec"),
+            want_bytes
+        );
+    }
+
+    // 1. Real games, stored views, captures, journals, and detailed trace.
+    let profile = match_profile("commander-foundations-v1").expect("embedded profile");
+    let config = MatchConfig::for_profile(&profile.name, [7u8; 32], PlayerId(0)).expect("config");
+    let prepared = Prepared::admit_pod(profile.catalog().clone(), config).expect("admit");
+    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
+    for _ in 0..40 {
+        match game.advance(Budget::unlimited()) {
+            Advance::Suspended { .. } => continue,
+            Advance::AwaitingDecision(req) => {
+                let answer = default_answer(&req);
+                let checked = game
+                    .check_response(req.player, req.id, answer)
+                    .expect("valid default answer");
+                game.submit(checked).expect("submit");
+            }
+            Advance::Finished { .. } | Advance::Draw | Advance::Fault(_) => break,
+        }
+    }
+    let cap = capture(&opening_root(2, true));
+    assert_matches_serde_json(&game.state);
+    assert_matches_serde_json(&game.replay_journal());
+    assert_matches_serde_json(game.trace());
+    assert_matches_serde_json(cap.data());
+    for vis in &game.state.knowledge.visibility {
+        let view = vis.last_view.as_ref().expect("published view");
+        assert_matches_serde_json(view);
+        assert_matches_serde_json(&view.to_public());
+        for row in view.players.iter() {
+            assert_matches_serde_json(row);
+        }
+        for row in view.objects.iter() {
+            assert_matches_serde_json(row);
+        }
+    }
+    let bh = block_history_shape();
+    assert_matches_serde_json(&bh.state);
+    for vis in &bh.state.knowledge.visibility {
+        if let Some(view) = &vis.last_view {
+            assert_matches_serde_json(view);
+            assert_matches_serde_json(&view.to_public());
+        }
+    }
+
+    // 2. Synthetic edge cases: floats, i128/u128, escapes, RawValue, Number, map keys, tags, flatten, errors, Quantity.
+    #[derive(Serialize)]
+    #[serde(tag = "kind")]
+    enum Tagged {
+        Obj { a: i128, b: u128 },
+    }
+    #[derive(Serialize)]
+    enum Variants {
+        Unit,
+        Newtype(i32),
+        Tuple(u8, bool),
+        Struct { s: String },
+    }
+    #[derive(Serialize)]
+    struct UnitStruct;
+    #[derive(Serialize)]
+    struct Flat {
+        #[serde(flatten)]
+        extra: BTreeMap<String, i64>,
+    }
+    #[derive(Serialize)]
+    struct EdgeBag {
+        f32s: Vec<f32>,
+        f64s: Vec<f64>,
+        text: String,
+        raw: Box<serde_json::value::RawValue>,
+        num: serde_json::Number,
+        bool_map: BTreeMap<bool, i32>,
+        int_map: BTreeMap<i128, u128>,
+        char_map: BTreeMap<char, ()>,
+        str_map: BTreeMap<String, UnitStruct>,
+        tagged: Tagged,
+        variants: Vec<Variants>,
+        flat: Flat,
+        bytes: Vec<u8>,
+        small_q: Quantity,
+        big_q: Quantity,
+    }
+    let mut big = Quantity::from(i64::MAX);
+    big.add(&Quantity::from(42));
+    let mut big_clone = big.clone();
+    assert_eq!(big, big_clone);
+    assert!(big > Quantity::from(i64::MAX));
+    big_clone.add(&Quantity::from(1));
+    assert!(big < big_clone);
+    assert_eq!(
+        canonical(&big).unwrap(),
+        format!("\"{}\"", i128::from(i64::MAX) + 42)
+    );
+
+    let bag = EdgeBag {
+        f32s: vec![0.0, -0.0, 1.5, -1e20, f32::NAN, f32::INFINITY],
+        f64s: vec![0.0, -0.0, std::f64::consts::PI, f64::NAN, f64::NEG_INFINITY],
+        text: "\x00\x07\x08\x0c\n\r\t\"\\é🦀".to_owned(),
+        raw: serde_json::value::RawValue::from_string("[1,2,3]".to_owned()).unwrap(),
+        num: serde_json::Number::from_f64(12.5).unwrap(),
+        bool_map: BTreeMap::from([(false, 1), (true, 2)]),
+        int_map: BTreeMap::from([(i128::MIN, u128::MAX), (-1, 0), (i128::MAX, 42)]),
+        char_map: BTreeMap::from([('"', ()), ('\n', ())]),
+        str_map: BTreeMap::from([("a\nb\"\\".to_owned(), UnitStruct)]),
+        tagged: Tagged::Obj {
+            a: i128::MIN,
+            b: u128::MAX,
+        },
+        variants: vec![
+            Variants::Unit,
+            Variants::Newtype(-9),
+            Variants::Tuple(7, true),
+            Variants::Struct { s: "ok".to_owned() },
+        ],
+        flat: Flat {
+            extra: BTreeMap::from([("x".to_owned(), 1), ("y".to_owned(), -2)]),
+        },
+        bytes: vec![0, 9, 10, 99, 100, 255],
+        small_q: Quantity::from(-12345),
+        big_q: big,
+    };
+    assert_matches_serde_json(&bag);
+
+    struct BadKeyMap;
+    impl Serialize for BadKeyMap {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            let mut m = s.serialize_map(Some(1))?;
+            m.serialize_entry(&[1u8, 2u8], &3u8)?;
+            m.end()
+        }
+    }
+    assert_eq!(stored_history::payload_charge(&BadKeyMap), usize::MAX);
+    assert!(compact_json_vec(&BadKeyMap).is_err());
+    assert!(serde_json::to_vec(&BadKeyMap).is_err());
+}

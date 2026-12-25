@@ -27,6 +27,7 @@ use mtg_view::{Ballot, Vote};
 use random_outcomes::CapturedSource;
 
 /// One vote (CR 701.38a).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VoteRecord {

@@ -1,5 +1,6 @@
 import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useDeckList } from "../DeckListStore.tsx";
+import type { CardMark } from "../../../domain/marks.ts";
 import styles from "./Mark.module.css";
 
 export type MarkKind = "memory" | "unplayable" | "illegal";
@@ -19,4 +20,9 @@ export function Mark({ kind, decorative }: { kind: MarkKind; decorative?: boolea
   return decorative
     ? <i className={cls} aria-hidden="true" />
     : <i className={cls} role="img" aria-label={label} title={label} />;
+}
+
+/** Every marker one card carries. */
+export function Marks({ mark }: { mark: CardMark }) {
+  return <>{mark.illegal && <Mark kind="illegal" />}{mark.unplayable && <Mark kind="unplayable" />}{!!mark.memories && <Mark kind="memory" />}</>;
 }

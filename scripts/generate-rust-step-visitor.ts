@@ -1198,18 +1198,18 @@ for (const [, kind, name, body] of source.matchAll(/^pub (struct|enum) (\w+) \{\
 // Custom encoders spell unit variants, tag object variants and pass untagged
 // payloads through. Derived unions only spell unit variants.
 const rustString = (literal: string) => JSON.parse(literal) as string;
-for (const [, name, body] of source.matchAll(/^impl Serialize for (\w+) \{\n([\s\S]+?)^\}/gm)) {
+for (const [, name, body] of source.matchAll(/^impl (\w+) \{\n    #\[inline\(never\)\]\n    fn to_json_value\(&self\) -> Result<Value, String> \{\n([\s\S]+?)^\}/gm)) {
   const variants = unions.get(name);
   if (!variants) continue;
   for (const variant of variants) variant.encoding = undefined;
   for (const [, owner, variant, rest] of body.matchAll(/^ {12}(\w+)::(\w+)(.*)$/gm)) {
     const member = owner === name ? variants.find(v => v.variant === variant) : undefined;
     if (!member) continue;
-    const spelled = rest.match(/^ => serializer\.serialize_str\(("(?:[^"\\]|\\.)*")\),$/);
-    const tagged = rest.match(/^\(member\) => tagged\(member, &\[(.*)\], serializer\),$/);
+    const spelled = rest.match(/^ => Ok\(Value::String\(String::from\(("(?:[^"\\]|\\.)*")\)\)\),$/);
+    const tagged = rest.match(/^\(member\) => tagged_value\(member, &\[(.*)\]\),$/);
     if (spelled) member.encoding = { spelling: rustString(spelled[1]) };
-    else if (/^ => serializer\.serialize_i64\(-?\d+\),$/.test(rest)) member.encoding = { number: true };
-    else if (/^\(member\) => member\.serialize\(serializer\),$/.test(rest)) member.encoding = { untagged: true };
+    else if (/^ => Ok\(Value::Number\(\(-?\d+i64\)\.into\(\)\)\),$/.test(rest)) member.encoding = { number: true };
+    else if (/^\(member\) => serde_json::to_value\(member\)\.map_err\(\|e\| e\.to_string\(\)\),$/.test(rest)) member.encoding = { untagged: true };
     else if (tagged) member.encoding = {
       pairs: [...tagged[1].matchAll(/\(("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)/g)]
         .map(([, key, value]) => [rustString(key), JSON.parse(rustString(value))]),
@@ -1226,9 +1226,9 @@ for (const [name, variants] of unions) {
 // A union's archived discriminant: the literal pair its encoder adds, else
 // its payload's own literal field.
 for (const [name, key] of [["Effect", "effect"], ["Ability", "kind"], ["StaticEffect", "static"]]) {
-  const encoder = source.match(new RegExp(`^impl Serialize for ${name} \\{\\n[\\s\\S]+?^\\}`, "m"));
+  const encoder = source.match(new RegExp(`^impl ${name} \\{\\n    #\\[inline\\(never\\)\\]\\n    fn to_json_value\\(&self\\) -> Result<Value, String> \\{\\n[\\s\\S]+?^\\}`, "m"));
   if (!encoder) throw new Error(`missing ${name} encoder`);
-  const pair = new RegExp(`${name}::(\\w+)\\(member\\) => tagged\\(member, &\\[.*?\\("${key}", ("(?:[^"\\\\]|\\\\.)*")\\)`, "g");
+  const pair = new RegExp(`${name}::(\\w+)\\(member\\) => tagged_value\\(member, &\\[.*?\\("${key}", ("(?:[^"\\\\]|\\\\.)*")\\)`, "g");
   const tags = new Map([...encoder[0].matchAll(pair)]
     .map(([, variant, encodedTag]) => [variant, JSON.parse(encodedTag) as string]));
   for (const variant of unions.get(name) ?? []) {

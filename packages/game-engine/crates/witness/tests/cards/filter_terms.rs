@@ -17,6 +17,214 @@ const WAKKA: &str = record!("fbd37284-35ff-4409-b6d5-f813c06c4931");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
+/// CR 303.4, 400.7, 608.2h: what isn't so, what something is attached to, what
+/// a card has printed, and which object is another.
+#[test]
+fn descriptions_say_what_a_thing_is_not_and_stands_by() {
+    const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
+    run_cases(&[
+        (
+            "creatures that aren't enchanted are destroyed",
+            &[
+                record!(witness_only "a6fd90dc-0ec3-4dce-a77a-4d04f5e254bf"),
+                PACIFISM,
+            ],
+            "any; 0H Winds of Rath; 0H Pacifism; 1B Grizzly Bears*2; 0B Plains*7",
+            "play 1 t=2 pay=4,5; cast 0; pay 6..=10; settle",
+            "zone 1=B; zone 2=B; zone 3=G1",
+        ),
+        (
+            "only an Aura on a creature is an Aura attached to a creature",
+            &[
+                record!(witness_only "f57901c2-80c6-49d6-8de3-c96aaeb72bbf"),
+                record!("706ae742-1807-44b7-a4fa-f2e26f61519a"),
+                PACIFISM,
+            ],
+            "any; 0B Devout Harpist; 0H Wild Growth; 0H Pacifism; 1B Grizzly Bears; 0B Forest; 0B Plains*2",
+            "play 1 t=4 pay=4; play 2 t=3 pay=5,6; act 0; chk offer_objs=2; t 2; settle",
+            "zone 1=B; zone 2=G0",
+        ),
+        (
+            "a creature card with infect",
+            &[record!(witness_only "8f59e4d9-67ba-4dc6-ae3e-183e63673318")],
+            "any; 0H Corpse Cur; 0G Corpse Cur; 0G Grizzly Bears; 0B Island*4",
+            "cast 0; pay 3..=6; to_choice; chk offer_objs=1; t 1; to_choice; flag accept; settle",
+            "zone 1=H0; zone 2=G0",
+        ),
+        (
+            "CR 400.7: Massacre Girl returned is a creature other than the one that left",
+            &[
+                record!(witness_only "63e6cb7d-cc27-4200-85fc-ff6472318c1a"),
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+            ],
+            "any; 0H Massacre Girl; 0H Cloudshift; 1B Colossal Dreadmaw; 0B Swamp*5; 0B Plains",
+            "cast 0; pay 3..=7; pass 4; cast 1; t 0; pay 8; settle",
+            "pt 0=3/3; pt 2=4/4",
+        ),
+        (
+            "cards in a hand and in a graveyard are exiled at once",
+            &[record!(witness_only "0abe0584-d876-4827-972b-589da53dbe96")],
+            "any; 0H Identity Crisis; 0B Plains*2; 0B Swamp*4; 1H Forest; 1G Grizzly Bears; 1B Grizzly Bears; 0G Forest",
+            "cast 0; t p1; pay 1..=6; settle",
+            "zone 7=E; zone 8=E; zone 9=B; zone 10=G0",
+        ),
+        (
+            "CR 107.1c: any number of cards from a hand on the bottom is none too",
+            &[record!(witness_only "e7f735ce-e53b-40c0-b449-1f28fdfb2484")],
+            "any; 0H Into the Fire; 0H Forest*3; 0B Mountain*3; libs Forest*20",
+            "cast 0; to_choice; mode 1; pay 4..=6; to_choice; order -; settle",
+            "hand 0=4",
+        ),
+        (
+            "CR 509.1h: the creatures it's blocking",
+            &[record!(witness_only "7d08d128-863c-4cca-837f-847ff44acef5")],
+            "any; 0B Grizzly Bears; 1B Wall of Vapor",
+            "atk 0->1; blk 1->0; settle; to PostcombatMain",
+            "zone 1=B; life 1=40",
+        ),
+        (
+            "CR 614.1a: what entered this turn deals twice that much",
+            &[
+                record!(witness_only "66290104-ac65-4eb5-bf00-89b944249e07"),
+                record!("5e7e1b23-ac4b-4f95-9388-feb099d6779f"),
+            ],
+            "any; 0B Neriv, Heart of the Storm; 0H Speedway Fanatic; 0B Mountain*2; 0B Grizzly Bears",
+            "play 1 pay=2,3; atk 1->1,4->1; to PostcombatMain",
+            "life 1=34",
+        ),
+        (
+            "CR 608.2h: a creature sacrificed the turn it entered still had",
+            &[
+                record!(witness_only "66290104-ac65-4eb5-bf00-89b944249e07"),
+                record!(witness_only "7efd5d62-6da2-428a-98e3-5b842f668656"),
+            ],
+            "any; 0B Neriv, Heart of the Storm; 0H Mogg Fanatic; 0B Mountain*2",
+            "play 1 pay=2,3; act 1; t p1; settle",
+            "life 1=38; gy 0=1",
+        ),
+        (
+            "CR 406.3a: who owns a card exiled face down is known",
+            &[
+                record!(witness_only "99d8c5f9-ad8f-450e-9a7c-51a4c0ca5043"),
+                record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3"),
+            ],
+            "any; 0B Cosmogoyf; 0H Demon Bolt; 0B Mountain*2",
+            "exile_hand 1; pay 2,3; settle",
+            "pt 0=1/2",
+        ),
+        (
+            "CR 707.8a: a copy of a double-faced artifact isn't one",
+            &[
+                record!(witness_only "e12b38e5-621b-4b2c-8c04-c15c41d4fc70"),
+                record!(witness_only "0b55eac6-a745-4bf4-8926-5ce83bc38d7d"),
+                record!("6c85271c-c711-49b0-a72e-9e576c33714d"),
+            ],
+            "any; 0B Tetzin, Gnome Champion; 0B Treasure Map; 0H Sculpting Steel; 0B Island*3; libs Forest*20",
+            "cast 2; pay 3..=5; choice; pickc 1; settle",
+            "zone 2=B; lib 0=20; gy 0=0",
+        ),
+        (
+            "CR 702.37c, 708.4: a spell cast face down has no flying",
+            &[
+                record!(witness_only "24697554-02fa-48ba-b51d-6bba3f85c293"),
+                record!(witness_only "0f3fff7a-cc46-4c72-9edc-fdbddd3b51b5"),
+            ],
+            "any; 0B Errant and Giada; 0L Aven Liberator; 0B Plains*4",
+            "",
+            "can_cast 1=y; can_cast_down 1=n",
+        ),
+        (
+            "CR 108.3: a spell's owner puts it on the bottom of their library",
+            &[
+                record!(witness_only "565ba85c-bad8-4cbd-a2ff-b4384b886308"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0H Lightning Bolt; 0B Mountain; 1H Sudden Setback; 1B Island*4; libs Forest*4",
+            "play 0 t=p1 pay=1 prio; pass; cast 2; t s0; pay 3..=6; to_choice; inst 1; settle",
+            "zone 0=L0; life 1=40",
+        ),
+        (
+            "damage by a spell, and none by the permanent that says so",
+            &[
+                record!(witness_only "dbf64afa-ace6-44b9-b47f-750c7e52cc29"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Fire Servant; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "play 1 t=p1 pay=2; settle; chk life 1=34; to BeginCombat; atk 0->1; to PostcombatMain",
+            "life 1=30",
+        ),
+        (
+            "CR 603.10a: an attacking creature died, and one at home did not",
+            &[
+                record!(witness_only "8a09d4a2-4796-4a15-ab75-a3a0b717f62d"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Ares, God of War; 0B Grizzly Bears*2; 1B Colossal Dreadmaw; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "to BeginCombat; atk 0->1,1->1; blk 3->1; to PostcombatMain; play 4 t=2 pay=5; settle",
+            "zone 1=H0; zone 2=G0",
+        ),
+        (
+            "a creature that the source damaged this turn is exiled as it dies",
+            &[
+                record!(witness_only "f7f8a186-313e-4a29-bf4e-b6a200dfd1ed"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Kumano's Pupils; 1B Grizzly Bears*2; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "to BeginCombat; atk 0->1; blk 1->0; to PostcombatMain; play 3 t=2 pay=4; settle",
+            "zone 1=E; zone 2=G1",
+        ),
+        (
+            "CR 601.2f: a spell with flying costs less, and so does one cast face down",
+            &[
+                record!(witness_only "f424b5e9-8f02-4491-a7d8-c7e088611c6a"),
+                record!(witness_only "7776c114-c02a-4694-9b9d-00fbfad2d2a2"),
+                record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894"),
+            ],
+            "any; 0B Warden of Evos Isle; 0B Dream Chisel; 0H Warden of Evos Isle; 0H Thelonite Hermit; 0B Island*4",
+            "cast 2; pay 4,5; settle; cast_down 3; pay 6,7; settle",
+            "zone 2=B; zone 3=B; face_down 3=y",
+        ),
+        (
+            "a creature that would die goes on top of its owner's library",
+            &[
+                record!(witness_only "d04a836b-7e42-424d-9600-42a40d0dfccd"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 1B Gravebane Zombie; 0H Lightning Bolt; 0B Mountain; libs Forest*8",
+            "play 1 t=0 pay=2; settle",
+            "zone 0=L1",
+        ),
+        (
+            "CR 608.2b: any number of target players, one of whom has left",
+            &[record!(witness_only "df206fb3-2d98-439e-9f1a-161bdbdc47b2")],
+            "any; 0H Hunters' Feast; 0B Forest*4",
+            "cast 0; t p0,p1,p2; pay 1..=4; concede 2; settle",
+            "life 0=46; life 1=46; life 3=40",
+        ),
+        (
+            "CR 726.3: creatures the monarch controls, whoever that now is",
+            &[record!(witness_only "b39f228f-d146-49c6-bab4-5304e0f742d8")],
+            "any; 0H Azure Fleet Admiral; 1B Azure Fleet Admiral; 1B Grizzly Bears; 0B Grizzly Bears; 0B Island*4; libs Forest*8",
+            "play 0 pay=4..=7; settle; chk monarch=0; to_turn 1; to BeginCombat; atk 1->0; refuse 3->1; blk -; to PostcombatMain; chk monarch=1; to_turn 0; to BeginCombat; atk 0->1; refuse 2->0",
+            "monarch=1",
+        ),
+        (
+            "CR 506.2: of two players attacked, the one this creature attacks",
+            &[record!(witness_only "ce976cb2-2b69-4d00-918c-d4900244ac86")],
+            "any; 0B Keeper of Tresserhorn; 0B Grizzly Bears; libs Forest*8",
+            "to BeginCombat; atk 0->2,1->1; to PostcombatMain",
+            "life 1=38; life 2=38; life 3=40",
+        ),
+        (
+            "enchanted player casts one spell each turn, and others cast more",
+            &[record!(witness_only "6659fae5-09d9-4095-8de3-643afd6ad3be")],
+            "any; 0H Curse of Exhaustion; 1H Lightning Bolt*2; 0H Lightning Bolt; 0B Plains*4; 0B Mountain; 1B Mountain*2",
+            "play 0 t=p1 pay=4..=7; settle; play 3 t=p1 pay=8; settle; pass; play 1 t=p0 pay=9; settle",
+            "attach 0=p1; life 0=37; life 1=37; can_cast 2=n",
+        ),
+    ]);
+}
+
 /// CR 107.1b, 208.3, 603.4, 608.2h: a power, toughness, mana value, counter or hand count bounds
 /// a set, a condition or an amount as it stands when that instruction applies.
 #[test]
@@ -196,6 +404,72 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
             "any; 0B Wakka, Devoted Guardian; 0B Grizzly Bears; 1H Battlegrowth; 1B Forest; libs Island*8",
             "pass; play 2 t=1 pay=3 check; to End; settle_stack",
             "ctr 0:+1=0; ctr 1:+1=1",
+        ),
+        (
+            "Ghalta puts any number of creature cards from hand onto the battlefield",
+            &[record!(witness_only "b8f16311-be5a-4648-b024-849a61dff0bc")],
+            "any; 0H Ghalta, Stampede Tyrant; 0H Grizzly Bears*3; 0H Sol Ring; 0B Forest*8; libs Forest*8",
+            "play 0 pay=5..=12 prio; to_choice; chk no_offer=4; pickc 1,3; settle; restore",
+            "zone 1=B; zone 2=H0; zone 3=B; zone 4=H0",
+        ),
+        (
+            "Technomancer returns cards while their total mana value is 6 or less",
+            &[
+                record!(witness_only "3f97541e-34f3-4f7f-8ac2-7167b2ec9b33"),
+                record!("57fe5c94-ee93-45c6-bf7e-89d177d0fe70"),
+                record!("f90fe86c-5cca-483b-93c2-6e856fa01c88"),
+            ],
+            "any; 0H Technomancer; 0G Metrognome; 0G Darksteel Myr*2; 0G Grizzly Bears; 0B Swamp*7; libs Forest*8",
+            "play 0 pay=5..=11 prio; to_choice; chk no_offer=4; pickc 2; pickc 3; settle; restore",
+            "zone 1=G0; zone 2=B; zone 3=B; zone 4=G0; gy 0=5",
+        ),
+        (
+            "Lullmage's Familiar sees a kicked spell and not one cast without its kicker",
+            &[
+                record!(witness_only "2a56fe0b-f8a9-499c-bce1-cec6cb3b66f0"),
+                record!("a4555bd2-be42-442a-8ead-3398318e91c5"),
+            ],
+            "any; 0B Lullmage's Familiar; 0H Citanul Woodreaders*2; 0B Forest*9; libs Forest*9",
+            "cast 1; add_cost -; pay 3,4,5; settle; chk life 0=40; cast 2; add_cost 0; pay 6..=11; settle; restore",
+            "life 0=42",
+        ),
+        (
+            "Keral Keep Disciples sees a Chandra's loyalty ability and no other ability",
+            &[
+                record!(witness_only "0a865453-ddc8-4403-8f1e-5752e3582458"),
+                record!("0c2a9131-f3d7-4f71-8bcc-3c169574b2e3"),
+                record!("8ad0d89b-beef-40f7-8ce8-65589e3970be"),
+            ],
+            "any; 0B Keral Keep Disciples; 0B Chandra, Flamecaller; 0B Walking Bulwark; 0B Mountain*4; libs Forest*9",
+            "use 2.0 t=2 pay=3,4; settle; chk life 1=40; act 1.0; settle; restore",
+            "life 0=40; life 1=39; life 2=39; life 3=39; tok 0=2",
+        ),
+        (
+            "each player with exactly 13 life loses, then the others gain 1",
+            &[record!(witness_only "d5b131c7-29d4-4745-95e3-70bdf9bf54b3")],
+            "any; life 0=14; life 2=13; 1B Triskaidekaphobia; libs Forest*8",
+            "to_choice; mode 0; settle; restore",
+            "live 0=y; live 2=n; life 0=15; life 1=41",
+        ),
+        (
+            "Forbidden Crypt's owner loses in the middle of a draw and the game goes on",
+            &[
+                record!(witness_only "8b34b211-985b-4934-bb3b-8e6672685ac2"),
+                record!("c6207f6a-a624-4754-88f5-dbe700c841ff"),
+            ],
+            "any; 0B Forbidden Crypt; 0H Sign in Blood; 0B Swamp*2; libs Forest*8",
+            "play 1 t=p0 pay=2,3 prio; settle; restore; to_main 1",
+            "live 0=n; live 1=y; live 2=y",
+        ),
+        (
+            "Kodama of the West Tree sees the modified creature's damage alone",
+            &[
+                record!(witness_only "d69b1e68-8d8e-460b-9eb4-6a68be886197"),
+                BATTLEGROWTH,
+            ],
+            "any; 0B Kodama of the West Tree; 0B Grizzly Bears; 0B Llanowar Elves; 0H Battlegrowth; 0B Forest; empty; libs Forest*8",
+            "play 3 t=1 pay=4 check; atk 1->1,2->1; blk -; to_choice; pick 0; settle; restore",
+            "lib 0=7; shuffles 0=1; life 1=36",
         ),
         (
             "linked name matches the frozen mana producer",

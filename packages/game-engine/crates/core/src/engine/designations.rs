@@ -55,9 +55,9 @@ impl RuleTriggeredAbility {
                 set: SetExpr::Past {
                     of: Past::Step { id: 0 },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::isnt(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             };
             program(Node::Seq(vec![

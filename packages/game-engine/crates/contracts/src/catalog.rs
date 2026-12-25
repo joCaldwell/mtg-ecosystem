@@ -15,7 +15,6 @@ pub const RULES_EDITION: &str = "2026-11-06";
 pub const RULES_SHA256: &str = "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829";
 pub const SCENARIO_PROFILE: &str = "land-return-departure-scenario-v2";
 
-#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {

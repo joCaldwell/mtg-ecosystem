@@ -2,9 +2,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{TurnWindow, kir};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// CR 500.1: a step or main phase a window begins or ends with, in turn order.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -37,6 +38,7 @@ impl WindowStep {
 /// at or in combat but begins before it holds up to that point of the turn's
 /// first combat phase, and one that begins after combat holds from the end of
 /// the first (CR 506.8d).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlayWindow {
@@ -89,6 +91,7 @@ impl PlayWindow {
 /// holds for every way to cast it. Read as the spell begins to be cast, before
 /// its cast is part of the turn's history, and at
 /// [`kir::Asker::ANNOUNCED`].
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CastRestriction {

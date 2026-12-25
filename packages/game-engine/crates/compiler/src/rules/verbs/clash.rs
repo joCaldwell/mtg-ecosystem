@@ -26,7 +26,7 @@ pub(super) fn lower(
             choose_object::decide(cx, with, None, |cx, other| Ok(contest(cx, other)))?
         }
         with @ ast::PlayerRef::DefendingPlayer(_) => {
-            let other = pilot_player(cx, with)?;
+            let other = cx.doer(with)?;
             contest(cx, other)
         }
         _ => return Err(step("clash", "with")),

@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 508.1c, 509.1b: temporary combat restrictions and attacking entrants (CR 508.4).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::{Named, attack_defenders, creatures_of, declared, declared_by_players};
+use crate::rules::{Declaring, attack_defenders, creatures_of, declared, declared_by_players};
 use kir::{CombatAct, CombatRule, CombatSays, CombatScope};
 
 /// CR 508.4, 608.2c: "that player" is the current player-group member
@@ -21,7 +21,7 @@ pub(super) fn entry_defender(
             | Ref::EventPlayer {
                 role: kir::EventPlayerRole::DefendingPlayer,
             }),
-    } = pilot_player(cx, who).ok()?
+    } = cx.doer(who).ok()?
     else {
         return None;
     };
@@ -36,22 +36,13 @@ pub(super) fn entry_defender(
 
 /// CR 109.5, 608.2c: an instruction's "you" is its controller; it can name
 /// any player or permanent the instruction reads.
-impl Named for StepCx<'_> {
+impl Declaring for StepCx<'_> {
     fn gap(&self, detail: &str) -> Failure {
         step("combat-rule", detail)
     }
 
-    fn you(&self) -> PlayerExpr {
-        PlayerExpr::you(self.context)
-    }
-
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        let who = pilot_player(self, who)?;
-        Ok(if who == PlayerExpr::opponents_of(self.you()) {
-            PlayerExpr::each_other_than(self.you())
-        } else {
-            who
-        })
+    fn place(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(self.at(None))
     }
 
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
@@ -103,16 +94,28 @@ fn affected(
         }
     };
     // CR 608.2c: whose creatures they are, and which one they are not.
-    let of = super::printed_controller(cx, printed, None)?;
-    let mut filter = printed.clone();
+    let whose = printed.controlled_by.is_some()
+        || printed.control == Some(ast::ObjectFilterControl::ThatPlayer);
+    let of = match whose {
+        true => crate::operands::printed_controller(printed, &mut cx.at(None))?,
+        false => None,
+    };
+    let except = referent::excluded_other(cx, printed)?;
+    let mut filter = (**printed).clone();
     if of.is_some() {
-        filter.control = None;
-        filter.controlled_by = None;
+        (filter.control, filter.controlled_by) = (None, None);
     }
-    let except = referent::excluded_other(cx, printed, &mut filter)?;
-    let filter = crate::references::copied(printed.as_ref(), *filter);
+    if except.is_some() {
+        filter.other = None;
+    }
+    let filter = crate::references::copied(printed.as_ref(), filter);
+    if crate::operands::ambiguous_nouns(&filter) {
+        return Err(operand("describe", "postmodified_alternatives"));
+    }
     Ok(CombatScope::Matching {
-        filter: lower_declaration_filter(&filter)?,
+        filter: Printed::rule()
+            .lasting_if(false)
+            .describe(&filter, Thing::Permanent)?,
         of,
         except,
     })
@@ -127,9 +130,9 @@ pub(super) fn player_rule(
     duration: &ast::Duration,
 ) -> Result<Instruction, Failure> {
     let turn = next_turn_of(cx, duration)?;
-    let who = pilot_player(cx, who)?;
+    let who = cx.doer(who)?;
     let rules = vec![declared_by_players(cx, rule)?];
-    let (filter, of) = if who == PlayerExpr::opponents_of(cx.you()) {
+    let (filter, of) = if who == PlayerExpr::opponents_of(PlayerExpr::you(cx.context)) {
         // A class's "you" is the saved controller, read at each declaration.
         let you = PlayerExpr::static_controller();
         (creatures_of(PlayerExpr::opponents_of(you)), None)
@@ -177,7 +180,7 @@ fn next_turn_of(
     duration: &ast::Duration,
 ) -> Result<Option<PlayerExpr>, Failure> {
     match duration {
-        ast::Duration::DuringNextTurnOf(turn) => pilot_player(cx, &turn.who).map(Some),
+        ast::Duration::DuringNextTurnOf(turn) => cx.doer(&turn.who).map(Some),
         _ => Ok(None),
     }
 }
@@ -198,7 +201,9 @@ fn lasting(
     };
     let until = match (&turn, &affects) {
         (Some(turn), CombatScope::Matching { of: Some(of), .. })
-            if of == turn && matches!(of, PlayerExpr::Is { .. }) && *of != cx.you() =>
+            if of == turn
+                && matches!(of, PlayerExpr::Is { .. })
+                && *of != PlayerExpr::you(cx.context) =>
         {
             Some(kir::Until::DuringNextTurn)
         }

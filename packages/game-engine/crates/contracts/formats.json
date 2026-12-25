@@ -17,10 +17,10 @@
     "legality": "standard",
     "deck": { "min": 60 },
     "copies": 4,
-    "sideboard": 0,
+    "sideboard": 15,
     "life": 20,
     "players": { "min": 2, "max": 2 },
-    "matches": [1]
+    "matches": [1, 3]
   },
   {
     "id": "pioneer",
@@ -28,10 +28,10 @@
     "legality": "pioneer",
     "deck": { "min": 60 },
     "copies": 4,
-    "sideboard": 0,
+    "sideboard": 15,
     "life": 20,
     "players": { "min": 2, "max": 2 },
-    "matches": [1]
+    "matches": [1, 3]
   },
   {
     "id": "modern",
@@ -39,10 +39,10 @@
     "legality": "modern",
     "deck": { "min": 60 },
     "copies": 4,
-    "sideboard": 0,
+    "sideboard": 15,
     "life": 20,
     "players": { "min": 2, "max": 2 },
-    "matches": [1]
+    "matches": [1, 3]
   },
   {
     "id": "pauper",
@@ -50,10 +50,10 @@
     "legality": "pauper",
     "deck": { "min": 60 },
     "copies": 4,
-    "sideboard": 0,
+    "sideboard": 15,
     "life": 20,
     "players": { "min": 2, "max": 2 },
-    "matches": [1]
+    "matches": [1, 3]
   },
   {
     "id": "legacy",
@@ -61,10 +61,10 @@
     "legality": "legacy",
     "deck": { "min": 60 },
     "copies": 4,
-    "sideboard": 0,
+    "sideboard": 15,
     "life": 20,
     "players": { "min": 2, "max": 2 },
-    "matches": [1]
+    "matches": [1, 3]
   },
   {
     "id": "vintage",
@@ -72,9 +72,9 @@
     "legality": "vintage",
     "deck": { "min": 60 },
     "copies": 4,
-    "sideboard": 0,
+    "sideboard": 15,
     "life": 20,
     "players": { "min": 2, "max": 2 },
-    "matches": [1]
+    "matches": [1, 3]
   }
 ]

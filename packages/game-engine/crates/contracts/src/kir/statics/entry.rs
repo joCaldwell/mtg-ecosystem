@@ -24,24 +24,6 @@ impl EntryCopyCounter {
     }
 }
 
-/// CR 614.12: entry tap and counter replacements read prospective
-/// permanent types, subtypes, identity and control.
-pub fn entry_tap_filter(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::IsNot {
-            object: Ref::Source,
-        } => true,
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-        Atom::AnyType { kinds } => !kinds.is_empty(),
-        Atom::ControlledBy { player } => player_is_bound(player),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(entry_tap_filter)
-        }
-        _ => false,
-    })
-}
-
 /// CR 306.5b, 614.12: printed loyalty additions are reviewed only for
 /// entrants required to be planeswalkers on every branch of the filter.
 pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
@@ -101,12 +83,6 @@ pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) ->
         && counted
         && condition.as_ref().is_none_or(turn)
         && otherwise.as_deref().is_none_or(declined_entry)
-}
-
-/// CR 614.12: a battlefield count the pre-entry reader answers before any
-/// color-changing effect applies to the entrant.
-pub(in crate::kir) fn entry_pred(filter: &Pred) -> bool {
-    Site::permanents(Moment::Below(Layer::Color)).answers(filter)
 }
 
 /// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
@@ -194,7 +170,7 @@ pub(super) fn validate_entry(
             counters,
             ..
         } if on_battlefield
-            && declaration_pred_valid(choices)
+            && Acting::Permanent.reads(choices)
             && counters.iter().all(EntryCopyCounter::valid) =>
         {
             for exception in exceptions {
@@ -224,7 +200,7 @@ pub(super) fn validate_entry(
                 filter,
                 member: None,
                 zone: ZoneExpr::Battlefield,
-            } if on_battlefield && condition.is_none() && entry_tap_filter(filter) => Ok(()),
+            } if on_battlefield && condition.is_none() && Acting::Entrant.reads(filter) => Ok(()),
             _ => invalid("enters-tapped"),
         },
         // CR 723.3a: only a preparation card enters prepared.
@@ -331,7 +307,7 @@ pub(super) fn validate_entry(
                     (fixed || of_cast)
                         && condition.is_none()
                         && otherwise.is_none()
-                        && entry_tap_filter(filter)
+                        && Acting::Entrant.reads(filter)
                 }
                 _ => false,
             };

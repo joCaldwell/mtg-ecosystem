@@ -23,6 +23,7 @@ pub(crate) use rules::{Asked, LiveRule, LiveRules, RuleSource, attacked};
 pub(super) use sba::find_state_based_actions;
 use sba::{loss_reason, present_battlefield};
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Attacker {
@@ -75,6 +76,7 @@ impl DamageRecipient {
         }
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageOccurrence {
@@ -83,6 +85,7 @@ pub struct DamageOccurrence {
     pub recipient: DamageRecipient,
     pub amount: Quantity,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageResult {
@@ -90,6 +93,7 @@ pub struct DamageResult {
     pub previous: Quantity,
     pub current: Quantity,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CreatureLossReason {
@@ -98,6 +102,7 @@ pub enum CreatureLossReason {
     ZeroToughness,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderDamageResult {

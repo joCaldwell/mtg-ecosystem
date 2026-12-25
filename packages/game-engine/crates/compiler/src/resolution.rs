@@ -277,14 +277,8 @@ impl Resolution {
             let operands = typed.get(index).map(reference_operands).unwrap_or_default();
             let mut closed = typed
                 .get(index)
-                .map(crate::compose::attached_player::whole_operands)
+                .map(crate::rules::cast_keyword_operands)
                 .unwrap_or_default();
-            closed.extend(
-                typed
-                    .get(index)
-                    .map(crate::rules::cast_keyword_operands)
-                    .unwrap_or_default(),
-            );
             closed.extend(typed.get(index).map(closed_subtrees).unwrap_or_default());
             closed.extend(crate::compose::linked_exile::read_operands(typed, index));
             if let Some(path) = operands.iter().find(|p| {
@@ -832,7 +826,6 @@ pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
         Role::DrawingPlayer => "draws",
         Role::DefendingPlayer => "defending-player",
         Role::AttackingPlayer => "attacking-player",
-        Role::AttackingOpponent => "attacking-opponent",
         Role::ControllerOfEventObject => "controller-of-event-object",
         Role::ActivePlayer => "active-player",
         Role::TargetingPlayer => "targeting-player",

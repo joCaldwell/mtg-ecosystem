@@ -211,7 +211,7 @@ pub(in crate::rules) fn spell_quality(
     filter: &ast::ObjectFilter,
 ) -> Result<kir::Pred, Failure> {
     let card = crate::references::copied(filter, as_card(filter));
-    selection::picked_filter(cx, &card)
+    cx.cards(&card)
 }
 
 /// `filter` asking a card, in every alternative, what it asks a spell.

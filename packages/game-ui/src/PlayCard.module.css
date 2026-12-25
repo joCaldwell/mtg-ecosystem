@@ -678,6 +678,8 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 [data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
 /* A small attacker's mark pads less, so its seat's name still shows. */
 [data-compact-mat] .badges .attack { --game-mark-frame: .8em; padding-inline: .1875rem; }
+/* So does any mark where the next card covers part of this one: "Blocked" keeps to its own. */
+[data-compact-mat] [data-overlap] .badges .badgeBody { padding-inline: .25em; }
 /* An ability of it is switched off (PlayCard.off): a disc in the free corner under
    standing art's text, above power/toughness that take that corner; among the badges, one of them. */
 .off {
@@ -729,14 +731,34 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 /* The player it is attached to: a link glyph before the seat. */
 .attack[data-attached] { display: inline-flex; align-items: center; gap: .2rem; }
-/* A stack split between seats: each seat's count in its colour. */
-.attack[data-split] { display: inline-flex; gap: .4rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
-.attack[data-split] > [data-tone='0'] { color: var(--game-seat-0); }
-.attack[data-split] > [data-tone='1'] { color: var(--game-seat-1); }
-.attack[data-split] > [data-tone='2'] { color: var(--game-seat-2); }
-.attack[data-split] > [data-tone='3'] { color: var(--game-seat-3); }
-.attack[data-split] > [data-tone='4'] { color: var(--game-seat-4); }
-.attack[data-split] > [data-tone='5'] { color: var(--game-seat-5); }
+/* A stack split between seats: each in its colour. Names, or how many attack each, show
+   whole where the card has room for their letters, else the seats' numbers, on two lines if need be. */
+.slot[data-tone='mixed'] { --game-seat: #8f928d; }
+.attack[data-split] { border-color: rgb(255 255 255 / .3); border-radius: .8em; color: var(--game-soft); }
+.attack { --game-aim-room: max(1.4em, var(--game-mark-room, 100vw) - var(--game-mark-frame, 2.1em) - .8em); }
+.aims { display: inline-flex; flex-wrap: wrap; row-gap: .1em; max-inline-size: calc(var(--game-aim-room) + .3em); vertical-align: top; }
+.aimsLong, .aimsShort { --game-aim-spare: (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999; overflow: clip; }
+.aims > * { padding-inline-start: .3em; }
+.aimsLong > * + * { padding-inline-start: .6em; }
+.aimsLong { flex-wrap: nowrap; max-inline-size: clamp(0px, var(--game-aim-spare), 100vw); max-block-size: clamp(0px, var(--game-aim-spare), 100vh); }
+.aimsShort { max-inline-size: clamp(0px, -1 * var(--game-aim-spare), var(--game-aim-room) + .3em); max-block-size: clamp(0px, -1 * var(--game-aim-spare), 100vh); }
+/* A person's name, cut to the letters that fit the card's visible share. */
+.aimPerson {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: calc(var(--game-aim-room) + .3em);
+  block-size: 1lh;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-all;
+  vertical-align: top;
+}
+.aims > [data-tone='0'] { color: var(--game-seat-0); }
+.aims > [data-tone='1'] { color: var(--game-seat-1); }
+.aims > [data-tone='2'] { color: var(--game-seat-2); }
+.aims > [data-tone='3'] { color: var(--game-seat-3); }
+.aims > [data-tone='4'] { color: var(--game-seat-4); }
+.aims > [data-tone='5'] { color: var(--game-seat-5); }
 /* A token: a folded top-right corner, small enough to leave the card in view. */
 .token {
   position: absolute;

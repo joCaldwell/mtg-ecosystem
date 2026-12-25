@@ -5,6 +5,7 @@ use crate::engine::{
     CopiedValues, ObjectId, PlayerId, RulesTxn, TargetEntity, ability_layers, damage_rules,
     decision_context, replacement,
 };
+use mtg_contracts::kir::nouns::capital;
 use mtg_contracts::kir::{
     CombatScope, DamageEvent, EventChange, HandSizeChange, HistoryZone, ManaChange, Permit,
     PermitHolder, PlayAction, PlayerAction, Pred, ReplacedEvent, Replacement, Scope, SetExpr,
@@ -22,8 +23,8 @@ use super::changes::{compute_unmet_keywords, continuous_mark};
 use super::combat::{combat_mark, combat_rules_text};
 use super::names::{every_player, object_hidden, oracle_display_name, viewer_object_name};
 use super::phrases::{
-    NounBase, capital, cast_zone, controls, damage_kind_prefix, fallback, list, noun_phrase, own,
-    player_inside, player_list, player_name, players_text, signed,
+    cast_zone, controls, damage_kind_prefix, fallback, list, listed, noun_seen, own, player_inside,
+    player_list, player_name, players_text, signed,
 };
 use super::rules::{
     affected_players, changed_amount, counted_event, destination_text, move_event,
@@ -125,14 +126,7 @@ pub(super) fn replacement_effect<O>(
                 .zip(destination_text(instead, ctx.source_name))
                 .map(|(when, dest)| format!("If it would {when}, {dest} instead"))
                 .unwrap_or_else(|| fallback("Replacement", ctx.source_name));
-            let noun = |filter: &Pred| {
-                noun_phrase(
-                    filter,
-                    NounBase::Permanents,
-                    Some(ctx.viewer),
-                    ctx.controller,
-                )
-            };
+            let noun = |filter: &Pred| listed(filter, "permanent", ctx.viewer, ctx.controller);
             match bound.objects().as_slice() {
                 [target] if object.named().is_some_and(|(_, rest)| rest.is_empty()) => {
                     let mut rows = set_views(std::slice::from_ref(target))?;
@@ -184,12 +178,7 @@ pub(super) fn replacement_effect<O>(
                 out.affects = Some(player_list(ctx.viewer, &out.players));
             }
             if let Some(filter) = event.scopes().first().and_then(|scope| scope.filter()) {
-                out.affects = noun_phrase(
-                    &filter,
-                    NounBase::Permanents,
-                    Some(ctx.viewer),
-                    ctx.controller,
-                );
+                out.affects = listed(&filter, "permanent", ctx.viewer, ctx.controller);
                 out.table = true;
             }
         }
@@ -209,7 +198,7 @@ fn damage_replacement_effect<O>(
     target_view: &impl Fn(ObjectId) -> Result<(Option<ObjectId>, O), String>,
 ) -> Result<(), String> {
     // The one object `scope` names, or the noun for what it describes.
-    let described = |scope: &Scope, base: NounBase| match scope.named() {
+    let described = |scope: &Scope, base: &'static str| match scope.named() {
         Some((of, _)) => match bound.get(of) {
             Some(replacement::Bound::One {
                 entity: TargetEntity::Object { object },
@@ -222,7 +211,7 @@ fn damage_replacement_effect<O>(
         None => {
             let noun = scope.filter().and_then(|filter| {
                 let filter = filter.without_named_controllers();
-                noun_phrase(&filter, base, Some(ctx.viewer), ctx.controller)
+                listed(&filter, base, ctx.viewer, ctx.controller)
             });
             let of = (scope.controllers().next()).and_then(|who| bound.player(who));
             let of = of.map_or(String::new(), |of| format!(" {}", controls(ctx.viewer, of)));
@@ -231,7 +220,7 @@ fn damage_replacement_effect<O>(
     };
     let by = match &event.by {
         None => Some(String::new()),
-        Some(by) => (described(by, NounBase::Sources)?.1).map(|by| format!(" dealt by {by}")),
+        Some(by) => (described(by, "source")?.1).map(|by| format!(" dealt by {by}")),
     };
     let mut on = vec![];
     match (&event.to, &event.involving) {
@@ -243,13 +232,13 @@ fn damage_replacement_effect<O>(
                 on.push(player_list(ctx.viewer, &out.players));
             }
             if let Some(scope) = &to.permanents {
-                let (named, noun) = described(scope, NounBase::Permanents)?;
+                let (named, noun) = described(scope, "permanent")?;
                 out.cards = named;
                 on.extend(noun);
             }
         }
         (None, Some(scope)) => {
-            let (named, noun) = described(scope, NounBase::Permanents)?;
+            let (named, noun) = described(scope, "permanent")?;
             out.cards = named;
             on.extend(noun);
         }
@@ -358,13 +347,7 @@ pub(super) fn combat_effect<O>(
         }
         CombatScope::Matching { filter, of, except } => {
             out.table = true;
-            out.affects = noun_phrase(
-                filter,
-                NounBase::Creatures,
-                Some(ctx.viewer),
-                ctx.controller,
-            )
-            .map(|noun| {
+            out.affects = listed(filter, "creature", ctx.viewer, ctx.controller).map(|noun| {
                 let other = if except.is_some() { "other " } else { "" };
                 let theirs = match of {
                     Some(player) if *player == ctx.viewer => " you control".into(),
@@ -619,16 +602,8 @@ pub(super) fn spell_rule_effect<O>(
             format!("{}: {line}", player_name(ctx.viewer, caster))
         };
     } else {
-        let noun = |base| match noun_phrase(spells, base, Some(ctx.viewer), ctx.controller) {
-            None if !spells.is_empty() => None,
-            noun => Some(noun.unwrap_or_else(|| "spells".into())),
-        };
-        let base = if next {
-            NounBase::Spell
-        } else {
-            NounBase::Spells
-        };
-        match noun(base) {
+        let noun = noun_seen(spells, "spell", ctx.viewer, ctx.controller);
+        match noun.map(|noun| if next { noun.single() } else { noun.plural() }) {
             None => out.text = fallback("Rule", ctx.source_name),
             Some(noun) => {
                 let one = |single: &str, many: &str| if next { single } else { many }.to_owned();
@@ -790,10 +765,10 @@ pub(super) fn permit_effect<O: Clone>(
         said.map(|said| said + lasts)
     } else if !permit.spell.is_empty() {
         let base = match action {
-            PlayAction::Cast => NounBase::Spells,
-            PlayAction::Play => NounBase::Cards,
+            PlayAction::Cast => "spell",
+            PlayAction::Play => "card",
         };
-        noun_phrase(&permit.spell, base, Some(ctx.viewer), ctx.controller)
+        listed(&permit.spell, base, ctx.viewer, ctx.controller)
             .map(|noun| format!("{subject} {noun} from {origin_str}"))
     } else {
         None

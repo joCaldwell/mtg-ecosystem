@@ -1,0 +1,32 @@
+.body.body { padding: var(--s-5) var(--s-8) var(--s-8); background: var(--surface); font-variant-numeric: tabular-nums; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-4); margin-inline: calc(-1 * var(--s-4)); }
+.tools { display: flex; align-items: center; gap: var(--s-4); }
+.lead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-6); margin-top: var(--s-5); }
+.lead h2 { font: 600 var(--text-3xl)/1.1 var(--font-heading); margin: 0; }
+.score { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); color: var(--text-soft); margin: 0 auto 0 0; padding-top: var(--s-2); }
+.score b { color: var(--text); margin-left: var(--s-2); }
+.head { margin: var(--s-7) 0 var(--s-5); font-size: var(--text-xl); font-weight: 700; }
+.head span { font-size: var(--text-sm); font-weight: 400; color: var(--text-soft); margin-left: var(--s-3); }
+.head span[data-wrong] { color: var(--warn); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(7rem, 28%), 1fr)); gap: var(--s-5); }
+.tile { position: relative; border-radius: 4.75% / 3.5%; transition: transform var(--base); }
+.tile:hover { transform: translateY(-4px); }
+.tile[aria-disabled], .row[aria-disabled] { opacity: .45; cursor: default; }
+.count, .change { font-size: var(--text-sm); font-weight: 600; border-radius: var(--r-md); padding: 1px var(--s-3); }
+.count { position: absolute; left: var(--s-3); bottom: var(--s-3); background: var(--sel); color: var(--on-ink); }
+.change { background: var(--cut); color: var(--fill-ink); }
+.change[data-in] { background: var(--add); }
+.tile .change { position: absolute; right: var(--s-3); bottom: var(--s-3); }
+.rows { columns: 3 18rem; column-gap: var(--s-7); }
+.row { display: flex; align-items: center; gap: var(--s-4); width: 100%; min-height: 2.25rem; padding: var(--s-1) var(--s-3); border-radius: var(--r-sm); text-align: left; break-inside: avoid; }
+.row:hover { background: var(--hover); }
+.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n { color: var(--muted); min-width: 2ch; text-align: right; }
+.row .change { background: none; color: var(--cut); padding: 0; }
+.row .change[data-in] { color: var(--add); }
+.cost { margin-left: auto; }
+.over { display: grid; justify-items: start; gap: var(--s-5); }
+@media (max-width: 719px), (pointer: coarse) {
+  .body.body { padding-inline: var(--s-6); }
+  .row { min-height: var(--tap); }
+}

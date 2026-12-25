@@ -3,7 +3,9 @@
 //! ([`Holder`]), and the scopes built on both.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Resolved, Scope};
+use mtg_contracts::kir::{
+    Amount, Atom, Cmp, Layer, Needs, PlayerDesignation, Pred, Ref, Relation, Resolved, Scope,
+};
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
 use crate::engine::events::{BaseStats, ObjectBefore};
@@ -68,6 +70,20 @@ impl<'a> Facts<'a> {
         Self {
             settled,
             ..Self::new(Cow::Borrowed(object), Cow::Borrowed(characteristics))
+        }
+    }
+
+    /// CR 601.2f, 601.3e: a spell with these values, and the keywords its
+    /// definition gives it, as it is proposed or on the stack.
+    pub(in crate::engine) fn spell(
+        object: &'a Object,
+        characteristics: &'a Characteristics,
+        definition: &mtg_contracts::Definition,
+    ) -> Self {
+        let printed = definition.keywords.iter().map(|k| k.name);
+        Self {
+            keywords: Some(Cow::Owned(printed.collect())),
+            ..Self::draft(object, characteristics, Layer::PowerToughnessModify)
         }
     }
 
@@ -437,6 +453,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn player_is_live(&self, player: PlayerId) -> crate::query::Tri {
         self.txn.is_live(player).into()
     }
+    fn player_has(&self, player: PlayerId, it: PlayerDesignation) -> crate::query::Tri {
+        self.txn.holds_designation(player, it).into()
+    }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
         match self.facts.before {
             Some(before) => Some(before.combat.attacked),
@@ -508,6 +527,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn transformed(&self) -> crate::query::Tri {
         self.live().transformed()
     }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        self.live().printed_as(layout)
+    }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         match &self.facts.base {
             Some(base) => Some(Cow::Owned(base.within(&self.facts.characteristics))),
@@ -563,6 +585,7 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         let context = history_query::HistoryContext {
             candidate: Some(self.target.id),
             candidate_controller: Some(self.facts.controller),
+            candidate_before: self.facts.before,
             source: self.holder.source,
             ..history_query::HistoryContext::for_controller(self.holder.you)
         };

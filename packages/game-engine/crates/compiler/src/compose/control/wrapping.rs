@@ -1,6 +1,6 @@
 //! Render printed control around its complete lowered instruction range.
 //! CR 608.2c-d, 614.15. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::payments::any_player;
+use super::payments::asked;
 use super::*;
 
 impl Site<'_> {
@@ -158,7 +158,7 @@ impl Site<'_> {
                 });
                 let id = self.vars.names.next();
                 // CR 118.12a: any one of them is enough.
-                if let Some(group) = any_player(&condition.who, self.context) {
+                if let Some(group) = asked(&condition.who, self.context) {
                     let price = self.asked_price(path, condition, x)?;
                     let pay = kir::Pay {
                         first: true,

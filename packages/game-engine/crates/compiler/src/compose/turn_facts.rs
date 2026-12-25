@@ -9,6 +9,7 @@ mod history;
 mod moves;
 
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{
     Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
     HistoryQuery, HistoryWindow, HistoryZone,
@@ -100,11 +101,16 @@ fn turn_window(during: ast::ConditionLifeChangeDuring) -> HistoryWindow {
     }
 }
 
-fn actor(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
-    match who {
-        ast::PlayerRef::You(_) => Some(HistoryPlayer::Controller),
-        ast::PlayerRef::AnOpponent(_) => Some(HistoryPlayer::Opponents),
-        ast::PlayerRef::APlayer(_) => Some(HistoryPlayer::Any),
+/// CR 109.5, 608.2i: whom a look back asks about: "you", "an opponent", "a
+/// player".
+fn one_player(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
+    use crate::operands::Who;
+    match crate::operands::players(who, &mut crate::operands::Printed::rule()).ok()? {
+        Who::One(you) if you.is_you() => Some(HistoryPlayer::Controller),
+        Who::Some(PlayerExpr::EachPlayer) => Some(HistoryPlayer::Any),
+        Who::Some(PlayerExpr::OpponentsOf { player }) if player.is_you() => {
+            Some(HistoryPlayer::Opponents)
+        }
         _ => None,
     }
 }
@@ -121,7 +127,7 @@ fn life(
         during,
         comparison,
     } = clause;
-    let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
+    let player = one_player(who).ok_or_else(|| reject("life_change:who"))?;
     let query = HistoryQuery::life(
         turn_window(*during),
         player,
@@ -150,7 +156,7 @@ fn action(
         comparison,
         during,
     } = clause;
-    let player = actor(who).ok_or_else(|| reject("player_action_history:who"))?;
+    let player = one_player(who).ok_or_else(|| reject("player_action_history:who"))?;
     let event = match action.as_ref() {
         Action::PutCounters(put) => {
             return counters_placed(put, player, comparison, *during, reject);
@@ -219,7 +225,7 @@ fn counters_placed(
     }
     use ast::PlayerHistoryActionPutCountersOn as On;
     let holder = match put.on.as_ref() {
-        On::Filter(on) => crate::operands::lower_event_filter(&on.filter)?,
+        On::Filter(on) => Printed::event().describe(&on.filter, Thing::Permanent)?,
         On::Object(on) if crate::references::names_source(&on.what) => Pred::source(),
         On::Object(_) => return Err(reject("counter_holder")),
     };
@@ -256,7 +262,7 @@ fn sacrificed(
     if player != HistoryPlayer::Controller {
         return Err(reject("sacrificer"));
     }
-    let object = crate::operands::lower_event_filter(what)?;
+    let object = Printed::event().describe(what, Thing::Permanent)?;
     if during != ast::ConditionLifeChangeDuring::ThisTurn {
         return Err(reject("sacrifice_window"));
     }
@@ -321,7 +327,7 @@ fn other(condition: &ast::Condition) -> Option<Check> {
                     if present_fields(f) != ["types"]
                         || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature") =>
                 {
-                    crate::operands::lower_event_filter(f).ok()?
+                    Printed::event().describe(f, Thing::Permanent).ok()?
                 }
                 _ => Pred::default(),
             };

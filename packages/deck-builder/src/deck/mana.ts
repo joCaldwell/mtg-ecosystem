@@ -1,3 +1,4 @@
+import { inDeck } from "../formats.ts";
 // Printed-symbol and narrow direct-source analysis, not a mana/rules simulator.
 // Symbols: https://scryfall.com/docs/api/card-symbols (CR 107.4).
 // Intrinsic Land subtypes: CR 305.6; relative output needs context (CR 106.7):
@@ -43,7 +44,7 @@ export function analyzeMana(cards: readonly ManaCard[]) {
   const first_face = bucket(), other_faces = bucket(), issues: Issue[] = [], recognized: Evidence[] = [];
   const coverage = { included_copies: 0, other_face_copies: 0, recognized_source_copies: 0, partial_source_copies: 0, unresolved_source_copies: 0, no_supported_source_pattern_copies: 0, cost_issue_copies: 0, source_reason_copies: {} as Record<string, number> };
   for (const card of cards) {
-    if (card.maybe || card.role === "companion") continue;
+    if (!inDeck(card) || card.role === "companion") continue;
     const quantity = card.quantity;
     coverage.included_copies += quantity;
     let sourceIssue = false, costIssue = false, hasSource = false;

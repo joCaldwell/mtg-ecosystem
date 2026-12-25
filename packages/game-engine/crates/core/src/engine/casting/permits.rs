@@ -300,8 +300,9 @@ fn played_as(
         return Ok(false);
     }
     let (values, characteristics) = cast_values(txn, player, object, face)?;
-    let layer = mtg_contracts::kir::Layer::PowerToughnessModify;
-    let facts = effects::Facts::draft(&values, &characteristics, layer);
+    // CR 702.37c: face down, it has none of its printed keywords.
+    let definition = txn.proposal_definition(values.id, object.face_down.is_some())?;
+    let facts = effects::Facts::spell(&values, &characteristics, definition);
     txn.static_predicate(spell, holder, &facts)
 }
 

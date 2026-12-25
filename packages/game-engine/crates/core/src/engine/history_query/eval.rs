@@ -10,6 +10,7 @@ use crate::engine::{
     CardFace, Characteristics, Color, ObjectId, PaidOptions, Phase, PlayerId, Quantity, RulesTxn,
     StackInstance, StackKind, TriggerOccurrenceId, Zone, triggers,
 };
+use crate::query::Tri;
 use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
     Atom, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryDamageRole, HistoryEvent,
@@ -89,7 +90,11 @@ pub(super) fn source_successor(
 
 /// CR 702.33d: whether this cast paid one of the options asked about. A
 /// keyword names options of another spell, read from the face it was cast as.
-fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Result<bool, String> {
+pub(super) fn cast_paid(
+    txn: &RulesTxn,
+    cast: &HistoryCastFacts,
+    asked: &PaidOptions,
+) -> Result<bool, String> {
     match asked {
         PaidOptions::Own(keys) => Ok(cast.paid_costs.iter().any(|row| row.option.is_any(keys))),
         PaidOptions::Keyword(_) if cast.paid_costs.is_empty() => Ok(false),
@@ -151,7 +156,13 @@ pub(super) fn read_history(
     } = &query.event
     {
         let candidate = context.candidate.ok_or("no candidate")?;
-        let moved = txn.entered_this_turn(candidate)?;
+        let moved = match context.candidate_before {
+            Some(before) => {
+                before.zone == Zone::Battlefield
+                    && before.battlefield_entry_turn == Some(txn.state.rules.turn.number)
+            }
+            None => txn.entered_this_turn(candidate)?,
+        };
         return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
@@ -401,13 +412,13 @@ pub(super) fn history_matches(
             .flatten()
     };
     let characteristic = |atom: &Atom, characteristics: &Characteristics| {
-        atom.matches_characteristics(characteristics) == Some(true)
+        (atom.matches_characteristics(characteristics)).map_or(Tri::Unknown, Tri::from)
     };
     let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
         let object = object.map(same_incarnation);
         triggers::all_hold(filter, &|atom| {
             triggers::names(atom, object, &identity)
-                .unwrap_or_else(|| characteristic(atom, characteristics).into())
+                .unwrap_or_else(|| characteristic(atom, characteristics))
         })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
@@ -450,14 +461,12 @@ pub(super) fn history_matches(
                 && reached
                 && triggers::all_hold(object, &|atom| match atom {
                     // CR 111.1, 111.7: a token that left is still known as one.
-                    Atom::NotToken => {
-                        (!(appearance.token || txn.is_token_card(appearance.components()))).into()
+                    Atom::Token => {
+                        (appearance.token || txn.is_token_card(appearance.components())).into()
                     }
                     atom => {
                         triggers::names(atom, appearance.object.map(same_incarnation), &identity)
-                            .unwrap_or_else(|| {
-                                characteristic(atom, &appearance.characteristics).into()
-                            })
+                            .unwrap_or_else(|| characteristic(atom, &appearance.characteristics))
                     }
                 })
         }
@@ -577,7 +586,7 @@ pub(super) fn history_matches(
                         })
                         .into(),
                     atom => triggers::names(atom, facts.object.map(same_incarnation), &identity)
-                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics).into()),
+                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics)),
                 })
         }
         (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,

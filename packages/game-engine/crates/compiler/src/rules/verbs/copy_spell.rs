@@ -3,13 +3,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-fn player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    if matches!(who, ast::PlayerRef::ThatPlayer(_) | ast::PlayerRef::They(_)) {
-        return referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"));
-    }
-    lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)
-}
-
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCopyStackObject,
@@ -23,11 +16,9 @@ pub(super) fn lower(
     } else {
         counter::stack_reference(cx, &effect.what)?
     };
-    let copier = player(cx, &effect.who)?;
+    let copier = cx.doer(&effect.who)?;
     let may_retarget = match &effect.retarget {
-        Some(retarget) if retarget.optional.is_some() && player(cx, &retarget.who)? == copier => {
-            true
-        }
+        Some(retarget) if retarget.optional.is_some() && cx.doer(&retarget.who)? == copier => true,
         None => false,
         Some(_) => return Err(step("copy-stack-object", "retarget_chooser")),
     };

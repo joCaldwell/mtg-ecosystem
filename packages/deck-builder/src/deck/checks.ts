@@ -6,7 +6,7 @@ import type { Actor } from "../actor.ts";
 // agent's work and reaches the app as proposals and memories, not here.
 
 import type { Database } from "../sqlite.ts";
-import { formatOf, sizeText, type DeckProblem, type Format } from "../formats.ts";
+import { formatOf, inDeck, sizeText, type DeckProblem, type Format } from "../formats.ts";
 import { getPower } from "./power.ts";
 import { getBrief } from "./brief.ts";
 import { getDeck } from "./service.ts";
@@ -32,6 +32,8 @@ function problemText(format: Format, p: DeckProblem, identity: string): Pick<Fin
         detail: `${cardCount(short ? p.min - p.count : p.count - p.max!)} ${short ? "short of" : "over"} ${short ? p.min : p.max}.` +
           (short && format.commanders ? " Commanders count toward it; companions don't." : "") };
     }
+    case "sideboard_size": return { key: "sideboard_size", title: p.max ? `Sideboard is ${p.count} of ${p.max}` : `${format.name} decks have no sideboard`,
+      detail: p.max ? `${cardCount(p.count - p.max)} over ${p.max}.` : "Move its cards into the deck or cut them." };
     case "commanders": return !format.commanders ? { key: "commander_count", title: `${format.name} decks have no commander`, detail: "Make it an ordinary card." }
       : p.count ? { key: "commander_count", title: `More than ${p.max} commanders`, detail: `The deck has ${p.count}.` }
       : { key: "no_commander", title: "No commander", detail: "The deck has no card in the command zone." };
@@ -53,7 +55,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
   requireDeck(db, actor, deckId);
   const { deck, cards, computed } = getDeck(db, actor, deckId);
   const format = formatOf(deck.format);
-  const inDeck = cards.filter((c) => !c.maybe);
+  const main = cards.filter(inDeck);
   const findings: Finding[] = [];
 
   for (const p of computed.problems) findings.push({ severity: "error", ...problemText(format, p, deck.color_identity),
@@ -65,7 +67,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
     oracle_id: c.oracle_id, card_name: c.name,
   });
 
-  const commanders = inDeck.filter((c) => c.role === "commander");
+  const commanders = main.filter((c) => c.role === "commander");
   const pair = commanders.length === 2 ? commanderPair(commanders[0], commanders[1]) : null;
   for (const c of commanders) {
     if (!roleEligibility(c).can_be_commander && !(pair === "background" && isBackground(c))) {
@@ -111,7 +113,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       });
   }
 
-  for (const c of inDeck.filter((c) => c.role === "companion")) {
+  for (const c of main.filter((c) => c.role === "companion")) {
     findings.push({
       key: `companion_unchecked:${c.oracle_id}`,
       severity: "warn",

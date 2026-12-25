@@ -8,7 +8,7 @@ pub(super) fn enters_tapped(
     only_if: Option<&ast::Condition>,
 ) -> Result<StaticAbility, Failure> {
     use ast::SentenceConditionKind as Kind;
-    let affects = entry_scope(&x.what, "enters-tapped:source")?;
+    let affects = scope(&x.what, false)?;
     let printed = match only_if {
         Some(condition) if x.condition.is_none() => (Some(condition), Some(Kind::If)),
         Some(_) => return Err(gap("enters-tapped:nested-conditional")),
@@ -319,7 +319,7 @@ pub(super) fn enters_with_counters(
     x: EntryCounters<'_>,
     only_if: Option<&ast::Condition>,
 ) -> Result<StaticAbility, Failure> {
-    let affects = entry_scope(x.what, "enters-with-counters:scope")?;
+    let affects = scope(x.what, false)?;
     let own = affects == Scope::Source;
     // CR 702.33d: "if it was kicked, it enters with three additional ...".
     if own == x.additional && !(own && only_if.is_some()) {
@@ -442,15 +442,8 @@ pub(super) fn enters_with_counters(
 
 /// CR 607.2d, 614.12a: a count where "that player" is `who`, just chosen.
 fn of_the_chosen(filter: &ast::ObjectFilter, who: &PlayerExpr) -> Result<Amount, Failure> {
-    let mut terms = filter.clone();
-    let that = terms.control == Some(ast::ObjectFilterControl::ThatPlayer);
-    if that {
-        terms.control = None;
-    }
-    let terms = crate::references::copied(filter, terms);
-    let controller = that.then(|| who.clone());
     Ok(Amount::Count {
-        set: super::numbers::counted_set(&terms, controller)?,
+        set: crate::operands::matching(filter, &mut Printed::rule().whose(Some(who.clone())))?,
     })
 }
 
@@ -510,24 +503,6 @@ fn chosen_on_entry(
     }
 }
 
-/// CR 614.12: the entrant's own rule or an existing permanent's filter.
-fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
-    if crate::references::names_source(what) {
-        return Ok(Scope::Source);
-    }
-    if matches!(what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
-        && let Ok(Scope::Matching {
-            filter,
-            member: None,
-            zone: ZoneExpr::Battlefield,
-        }) = scope(what, false)
-        && kir::entry_tap_filter(&filter)
-    {
-        return Ok(Scope::matching(filter));
-    }
-    Err(gap(reason))
-}
-
 /// CR 614.12, 701.20a: "you may reveal a [filter] card from your hand":
 /// exactly one card, from the entering controller's own hand, by printed
 /// characteristics (the library-card filter vocabulary).
@@ -545,8 +520,8 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
     {
         return Err(gap("entry-choice:reveal:count"));
     }
-    let mut filter = (*what.filter).clone();
-    match filter.zone.take().as_deref() {
+    let zone = what.filter.zone.as_deref();
+    match zone {
         Some(ast::ZoneRef {
             zone: ast::Zone::Hand,
             owner,
@@ -555,10 +530,10 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
         }) if owner.as_deref() == Some(&Owner::Your) => {}
         _ => return Err(gap("entry-choice:reveal:zone")),
     }
-    if filter.cls != Some(ast::ObjectFilterCls::Card) {
+    if what.filter.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(gap("entry-choice:reveal:class"));
     }
-    let pred = lower_card_filter(&filter)?;
+    let pred = Printed::rule().describe(&what.filter, Thing::Card(zone))?;
     if pred.0.is_empty() {
         return Err(gap("entry-choice:reveal:unfiltered"));
     }

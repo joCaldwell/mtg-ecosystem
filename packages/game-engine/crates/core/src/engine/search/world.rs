@@ -1,17 +1,20 @@
 use super::projection::{BattlefieldHistory, PublicEmblemSource};
 use super::*;
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HypotheticalCard {
     pub symbol: String,
     pub oracle_id: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatHypothesis {
     pub hidden_hand: Vec<HypotheticalCard>,
     pub ordered_library: Vec<HypotheticalCard>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorldProposal {

@@ -7,6 +7,7 @@ import ts from "typescript";
 
 import * as admission from "../web/src/hosted/admission.ts";
 import * as statusWords from "../web/src/hosted/status.ts";
+import { matchGame, matchScore } from "../shared/match.ts";
 import { opened, openGame, REPORT_NOTE_MAX } from "../shared/open-game.ts";
 
 // Execute the actual component/effect with deterministic hooks and deferred API
@@ -96,6 +97,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
       if (name === "./admission.ts") return admission;
       if (name === "./status.ts") return statusWords;
       if (name === "@mtg-ecosystem/deck-builder/formats") return { formatOf: () => ({ life: 40 }) };
+      if (name === "../../../shared/match.ts") return { matchGame, matchScore };
       if (name === "../../../shared/open-game.ts") return { opened, openGame, REPORT_NOTE_MAX };
       if (name === "react/jsx-runtime") return { jsx, jsxs: jsx };
       if (name === "../app/session.ts") return { GameSession: "GameSession", LiveTableShell: "LiveTableShell", nameSeats: () => {}, setTable: () => {}, ReportForm: "ReportForm", useReport: () => ({ form: null }), FinalGameTable: "FinalGameTable",
@@ -227,12 +229,13 @@ test("a guest of a shared game is told who is away and whose computer is offline
   const left: string[] = [];
   const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
   const shared = (state: string, more: Record<string, unknown> = {}, online = true) => ({ game: { ...r.status(state).game, pause: null, viewer: 1, owner: false, shared: true,
-    seats: [{ seat: 0, handle: "josh", online }, { seat: 1, handle: "maya", online: true }], ...more } });
+    seats: [{ seat: 0, handle: "josh", online, outcome: null, waited_ms: 42_000 }, { seat: 1, handle: "maya", online: true, outcome: null },
+      { seat: 2, handle: null, online: null, outcome: null }, { seat: 3, handle: "sam", online: true, outcome: "lost" }], ...more } });
   const find = (type: string) => elements(r.render()).find(node => node.type === type);
   try {
     r.grants[0]!.resolve({ deck_id: 7, bootstrap_file: "{}" }); r.reads[0]!.resolve(shared("active", {}, false)); await flush();
-    const { viewer, away, back } = find("GameSession")!.props;
-    assert.deepEqual([viewer, [...away]], [1, [0]]);
+    const { viewer, company, back } = find("GameSession")!.props;
+    assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
     r.nextPoll(); r.reads[1]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
     assert.match(text(r.render()), /josh’s computer is offline/);
@@ -280,7 +283,7 @@ test("LiveGameStarting renders immediate table shell, preserves requestId on unc
   const host = {
     account: "42", backHref: "/play", ApiError: r.ApiError,
     api: { getGame() { const d = deferred(); r.reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); r.grants.push(d); return d.promise; }, listGames: async () => ({ games: [] }) },
-    beginLaunch(_format: string, _s: unknown, reqId: string) { retries.push({ reqId }); return true; },
+    beginLaunch({ requestId: reqId }: { requestId: string }) { retries.push({ reqId }); return true; },
     navigateGame(id: string, _opening: unknown, game: unknown) { navs.push({ id, hasGame: Boolean(game) }); },
     takeLaunch: () => ({ game: r.status("active").game, opening: { bootstrap_file: "{}", client_config: "{}", resume: "{}" } }),
     ui: { ...Object.fromEntries(["Button", "ButtonLink", "ErrorLine", "ErrorPanel", "Loading"].map(key => [key, key])), useErrorToast: () => () => {} },

@@ -51,17 +51,14 @@ export function damageBadge(value: PlayAmount, adjustable = false): PlayBadge {
  * pointed-at creature's show then. Those onto one or two attackers always can. */
 export const linesCrowded = (attackers: readonly string[]) => attackers.length > 8 && new Set(attackers).size > 2;
 
-/** Names a fight's other end where the screen doesn't show it: the one's name, else how many. */
-const awayWords = (word: string, names: readonly string[]) => ({ short: `${word} ${names.length === 1 ? commanderShort(names[0]!) : names.length}`, wraps: true });
-
 /** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown, or its line isn't. */
 export function blockingBadge(names: readonly string[], away = false): PlayBadge {
-  return { key: 'blocking', ...(away ? awayWords('Blocks', names) : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent', choice: true };
+  return { key: 'blocking', ...(away ? { short: `Blocks ${names.length === 1 ? commanderShort(names[0]!) : names.length}`, wraps: true } : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent', choice: true };
 }
 
-/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted, `away` while one of them is on a board not shown. */
-export function blockedBadge(names: readonly string[], will = false, away = false): PlayBadge {
-  return { key: 'blocked', ...(names.length && away ? awayWords('Blocked by', names) : { short: names.length ? `Blocked ×${names.length}` : 'Blocked' }), tone: 'bad', choice: true,
+/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted. */
+export function blockedBadge(names: readonly string[], will = false): PlayBadge {
+  return { key: 'blocked', short: names.length > 1 ? `Blocked ×${names.length}` : 'Blocked', tone: 'bad', choice: true,
     label: `${will ? 'Will be blocked' : 'Blocked'}${names.length ? ` by ${names.join(', ')}` : ''}` };
 }
 

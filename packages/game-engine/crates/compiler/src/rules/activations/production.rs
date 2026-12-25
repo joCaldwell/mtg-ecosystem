@@ -1,5 +1,6 @@
 //! Printed mana production expressions, symbols, amounts, and output wrappers.
 use crate::ast;
+use crate::operands::{Place, Printed, Thing};
 use crate::operands::{fixed_count, fixed_positive_amount, operand};
 use crate::{Failure, unsupported};
 use mtg_contracts::kir::{self, Amount, Atom, PlayerExpr, SetExpr};
@@ -20,11 +21,7 @@ fn repeated_production(
         return Err(unsupported("mana", "repeated mana requires a fixed bundle"));
     };
     let symbols = mana_symbols(&fixed.symbols)?;
-    let count = crate::operands::lower_for_each(
-        for_each,
-        &ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })),
-        context,
-    )?;
+    let count = crate::operands::count(for_each, &mut Printed::of(context))?;
     Ok(ManaProduction::repeated(symbols, count))
 }
 
@@ -101,13 +98,7 @@ pub(super) fn paid_counter_production(
 
 /// A number an activated ability reads of its source and the game.
 pub(super) fn own_number(amount: &ast::Amount) -> Result<Amount, Failure> {
-    crate::operands::lower_number(
-        &mut crate::operands::Printed {
-            context: kir::Context::Activated,
-            vars: &crate::compose::vars::VarIds::default(),
-        },
-        amount,
-    )
+    crate::operands::lower_number(&mut Printed::cost(), amount)
 }
 
 /// CR 608.2h: a printed mana count, read as the mana is added. X is the
@@ -129,20 +120,8 @@ fn mana_amount(amount: &ast::Amount, x: Option<&Amount>) -> Result<Amount, Failu
             if distinct.characteristic == ast::AmountDistinctCountCharacteristic::Power =>
         {
             Ok(Amount::Distinct {
-                set: crate::operands::lower_board_set(
-                    &distinct.among,
-                    kir::Context::Activated,
-                    false,
-                )?,
+                set: Printed::cost().among(&distinct.among)?,
                 characteristic: kir::DistinctCharacteristic::Power,
-            })
-        }
-        // CR 607.2d: "of the chosen type" is what the source chose as it entered.
-        (ast::Amount::Count(count), _) if count.of.chosen_type.is_some() => {
-            let site =
-                crate::operands::FilterSite::linked(PlayerExpr::you(kir::Context::Activated));
-            crate::operands::lower_count_with(&count.of, kir::Context::Activated, None, |filter| {
-                crate::operands::lower_filter_for(filter, &site)
             })
         }
         (amount, _) => own_number(amount),
@@ -151,12 +130,7 @@ fn mana_amount(amount: &ast::Amount, x: Option<&Amount>) -> Result<Amount, Failu
 
 /// The cards or permanents of `filter`, whose colors a production reads.
 fn color_set(filter: &ast::ObjectFilter) -> Result<SetExpr, Failure> {
-    match crate::operands::lower_count_with(filter, kir::Context::Activated, None, |filter| {
-        crate::operands::board_filter(filter, kir::Context::Activated, false)
-    })? {
-        Amount::Count { set } => Ok(set),
-        _ => Err(unsupported("mana", "mana color set")),
-    }
+    crate::operands::matching(filter, &mut Printed::cost())
 }
 
 /// One mana of any color among `set`.
@@ -228,7 +202,7 @@ pub(super) fn production(
         }
         M::EachColorAmong(each) => ManaProduction::of([ManaOutput {
             colors: ManaColors::Among {
-                set: crate::operands::lower_board_set(&each.among, kir::Context::Activated, false)?,
+                set: Printed::cost().among(&each.among)?,
             },
             amount: Amount::fixed(1),
             split: ManaSplit::Each,
@@ -327,7 +301,7 @@ pub(super) fn production(
                 }
                 _ => return Err(unsupported("mana", "could-produce source set")),
             };
-            let mut lands = crate::operands::board_filter(filter, kir::Context::Activated, false)?;
+            let mut lands = Printed::cost().describe(filter, Thing::Permanent)?;
             // CR 106.7 reads lands only: "a Gate you control" is a land.
             let land = Atom::Type {
                 kind: CardKind::Land,

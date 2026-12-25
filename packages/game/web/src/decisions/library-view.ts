@@ -182,7 +182,7 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
     if (shape.min === items.length) return { mode: 'arrange', label, stage, rows: [row], start: { [row.id]: items }, draft, progress: () => null, staged: () => null };
     const from: LibraryRow = items.every(inHand) ? HAND : { ...HAND, label: 'Cards', short: 'Back' };
     const onto = place ? `Put ${place}` : row.id === 'top' ? 'Put on top' : 'Put on bottom';
-    const picks = { submit: onto, ...(from === HAND && items.length >= HAND_GALLERY && { large: { title: onto.replace('Put', `Put ${shape.max}`),
+    const picks = { submit: onto, ...(from === HAND && items.length >= HAND_GALLERY && { large: { title: onto.replace('Put', shape.min === shape.max ? `Put ${shape.max}` : `Put up to ${shape.max}`),
       detail: shape.max < 2 ? null : row.first === TOP.first ? 'Click your next draw first' : 'Click the uppermost first' } }) };
     return { mode: 'arrange', label, stage, picks, rows: [{ ...row, max: shape.max }, from], start: { [row.id]: [], from: items }, draft,
       progress: (p) => tableProgress(request, draft(p)), staged: () => null };

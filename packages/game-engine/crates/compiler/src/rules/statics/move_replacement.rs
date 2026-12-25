@@ -52,7 +52,7 @@ pub(super) fn move_replacement(
     };
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let uncast = uncast_entry(replacement, event);
-    let to = match to.as_deref() {
+    let to = Some(match to.as_deref() {
         _ if uncast => ZoneExpr::Battlefield,
         Some(ast::ZoneRef {
             zone: ast::Zone::Graveyard,
@@ -65,10 +65,18 @@ pub(super) fn move_replacement(
             Some(Owner::AnOpponent) => ZoneExpr::Graveyard {
                 of: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
             },
+            Some(Owner::Your) => ZoneExpr::Graveyard {
+                of: PlayerExpr::static_controller(),
+            },
             _ => return Err(reject("event_qualifier")),
         },
+        None if matches!(from.as_deref(), Some(From::ZoneRef(zone)) if on_battlefield(zone)) => {
+            ZoneExpr::Anywhere
+        }
         _ => return Err(reject("event_qualifier")),
-    };
+    })
+    // CR 603.6c: "would leave the battlefield" names no destination.
+    .filter(|to| *to != ZoneExpr::Anywhere);
     if replacement.optional.is_some()
         || replacement.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Each
     {
@@ -122,7 +130,9 @@ pub(super) fn move_replacement(
             // battlefield; a card moved from anywhere only by its own type.
             let filter = match move_subject(&selection.filter, battlefield) {
                 Some(filter) => filter,
-                None if battlefield => static_filter(&selection.filter)?,
+                None if battlefield => {
+                    Printed::rule().describe(&selection.filter, Thing::Permanent)?
+                }
                 None => return Err(reject("subject")),
             };
             (
@@ -137,7 +147,7 @@ pub(super) fn move_replacement(
         kir::ReplacedEvent::Move {
             object: affects,
             from: origin,
-            to: Some(to),
+            to,
             cause: uncast.then_some(kir::MoveCause::NotCast),
         },
         change,
@@ -397,6 +407,65 @@ fn destination(steps: &[ast::Effect]) -> Option<(&ast::ObjectRef, kir::EventChan
                 Then::Shuffle,
             ))
         }
+        [ast::Effect::ReturnToHand(back)] => {
+            let ast::EffectReturnToHand {
+                what,
+                to: ast::EffectReturnToHandTo::Owner,
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                who: None,
+                from: None,
+            } = back.as_ref()
+            else {
+                return None;
+            };
+            let to = kir::Destination::OwnerHand;
+            Some((
+                what,
+                kir::EventChange::Destination { to, reveal: false },
+                Then::Nothing,
+            ))
+        }
+        [ast::Effect::MoveZone(entry)] => {
+            use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner;
+            let ast::EffectMoveZone {
+                optional: None,
+                decided_by: None,
+                starting_with: None,
+                for_each: None,
+                for_each_beyond: None,
+                for_each_vote: None,
+                duration: None,
+                what,
+                to,
+                from: None,
+                tapped: None,
+                controller: None,
+                order: None,
+                who: None,
+                entry: None,
+            } = entry.as_ref()
+            else {
+                return None;
+            };
+            let top = matches!(to.as_ref(), ast::ZoneRef {
+                zone: ast::Zone::Library,
+                position: Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top),
+                depth: None,
+                owner: Some(owner),
+            } if **owner == ItsOwner);
+            let to = kir::Destination::library(kir::LibraryPlace::Top);
+            top.then_some((
+                what.as_ref(),
+                kir::EventChange::Destination { to, reveal: false },
+                Then::Nothing,
+            ))
+        }
         _ => None,
     }
 }
@@ -412,7 +481,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
         return None;
     }
     let mut atoms = match filter.cls {
-        Some(Class::Card) => vec![Atom::NotToken],
+        Some(Class::Card) => vec![Atom::isnt(Atom::Token)],
         Some(Class::Token) => vec![Atom::Token],
         Some(Class::Permanent) if battlefield => vec![],
         None => vec![],
@@ -420,7 +489,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
     };
     match filter.non_token {
         None => {}
-        Some(true) => atoms.push(Atom::NotToken),
+        Some(true) => atoms.push(Atom::isnt(Atom::Token)),
         Some(false) => return None,
     }
     if let Some(types) = &filter.types {

@@ -4,12 +4,15 @@ use super::*;
 /// CR 101.2: a static "can't". A window ("during ...") is read only by the
 /// player rules (cast and activate); every other prohibition with one
 /// rejects by name.
-pub(super) fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility, Failure> {
+pub(super) fn game_prohibition(
+    x: &ast::GameProhibition,
+    site: &StaticSite<'_>,
+) -> Result<StaticAbility, Failure> {
     Ok(match x {
         ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
             FunctioningZone::Battlefield,
             StaticRule::DamageCantBePrevented {
-                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None)?,
+                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, site)?,
             },
             None,
         ),
@@ -19,7 +22,7 @@ pub(super) fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility
             rule(
                 FunctioningZone::Battlefield,
                 StaticRule::PlayerRestriction(PlayerRestriction {
-                    player: player(who)?,
+                    player: whom(who)?,
                     action,
                 }),
                 your_turn_window(x.when.as_deref())?,
@@ -132,11 +135,8 @@ fn banned_activation(x: &ast::GameProhibitionActivate) -> Result<PlayerAction, S
     let sources = match source {
         None => None,
         Some(ast::ObjectRef::Each(each)) if each.filter.cls.is_none() || by_name(&each.filter) => {
-            let filter = ast::ObjectFilter {
-                cls: None,
-                ..(*each.filter).clone()
-            };
-            let filter = lower_static_filter(&filter)
+            let filter = Printed::rule()
+                .describe(&each.filter, Thing::Source)
                 .map_err(|e| format!("prohibit:activate:sources:{}", e.reason))?;
             if !filter.told_card() {
                 return Err("player_restriction:activate:sources".into());
@@ -265,7 +265,7 @@ pub(super) fn player_keywords(
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerKeywords {
-            player: player(&value.who)?,
+            player: whom(&value.who)?,
             keywords,
         },
         None,
@@ -280,7 +280,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
         return Ok(rule(
             FunctioningZone::Battlefield,
             StaticRule::MaximumHandSize {
-                player: player(&x.who)?,
+                player: whom(&x.who)?,
                 change: hand_size(x)?,
             },
             None,
@@ -299,7 +299,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
         return Ok(rule(
             FunctioningZone::Battlefield,
             StaticRule::UnspentMana {
-                player: player(&kept.who)?,
+                player: whom(&kept.who)?,
                 mana,
                 becomes: None,
             },
@@ -310,7 +310,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
+            player: whom(who)?,
             action,
         }),
         None,
@@ -416,10 +416,9 @@ fn banned_spells(filter: &ast::ObjectFilter) -> Result<Pred, String> {
     if filter.cls != Some(ast::ObjectFilterCls::Spell) {
         return Err("prohibit:cast:spells:class".into());
     }
-    let mut filter = filter.clone();
-    filter.cls = None;
-    let spells =
-        lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
+    let spells = Printed::rule()
+        .describe(filter, Thing::Spell)
+        .map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
     if !spells.told_card() {
         return Err("player_restriction:cast:spell_filter".into());
     }
@@ -445,7 +444,7 @@ pub(super) fn cast_limit(limit: &ast::CastLimit) -> Result<StaticAbility, Failur
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
+            player: whom(who)?,
             action: PlayerAction::Cast {
                 spells,
                 from: None,
@@ -465,7 +464,7 @@ fn cast_prohibition_rule(x: &ast::GameProhibitionVariant0) -> Result<StaticAbili
     Ok(rule(
         FunctioningZone::Battlefield,
         StaticRule::PlayerRestriction(PlayerRestriction {
-            player: player(who)?,
+            player: whom(who)?,
             action,
         }),
         your_turn_window(x.when.as_deref())?,

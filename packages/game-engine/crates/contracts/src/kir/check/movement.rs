@@ -40,6 +40,7 @@ fn player_names(player: &PlayerExpr, named: Ref) -> bool {
             players: player, ..
         } => player_names(player, named),
         PlayerExpr::Union { members } => members.iter().any(|player| player_names(player, named)),
+        PlayerExpr::Targets { slot } => named == Ref::target(*slot),
         PlayerExpr::EachPlayer => false,
     }
 }
@@ -92,20 +93,17 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
             *object == named
         }
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
+        Atom::Not { is } | Atom::Attached { to: is } => pred_names(is, named),
         Atom::Targets { things, .. } => things.iter().any(|kind| pred_names(&kind.is, named)),
         Atom::From { source } => pred_names(source, named),
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
         | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
+        | Atom::Layout { .. }
         | Atom::Named { .. }
-        | Atom::NotNamed { .. }
         | Atom::Color { .. }
-        | Atom::NotColor { .. }
         | Atom::Chosen { .. }
         | Atom::Parity { .. }
         | Atom::History { .. }
@@ -120,9 +118,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Blocking { .. }
         | Atom::Blocked { .. }
         | Atom::Token
-        | Atom::NotToken
         | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
         | Atom::Counters { .. }
         | Atom::Equipped
         | Atom::Enchanted

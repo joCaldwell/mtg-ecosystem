@@ -98,8 +98,9 @@ pub(in super::super) fn intervening(
         unsupported("abilities.condition", format!("intervening_if:{what}"))
     };
     let you = PlayerExpr::you(Context::Triggered);
+    let vars = VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        condition::public_set(filter, &you, controller, || reject("counted_set"))
+        condition::public_set(filter, &you, controller, &vars)
     };
     let event_role = condition::event_role;
     let roles = crate::operands::EventRoles::of(pattern);
@@ -155,7 +156,7 @@ pub(in super::super) fn intervening(
         object: Some(&object),
         asker: Some(kir::Asker::trigger(pattern)),
         leaf: Some(&trigger_leaf),
-        vars: &VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     condition::lower(&site, "/condition", clause)

@@ -9,7 +9,7 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCopyCard,
 ) -> Result<Instruction, Failure> {
-    let copier = lower_player_ref(cx.program, cx.slots, (*effect.who).clone(), cx.context)?;
+    let copier = cx.doer(&effect.who)?;
     if !copier.is_you() {
         return Err(step("copy-card", "who"));
     }

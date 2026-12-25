@@ -4,7 +4,7 @@ use crate::kir::lasting::Lasts;
 use crate::kir::{
     Context, DamageEvent, Env, EventChange, MoveCause, PaidObjects, Past, PlayerExpr, Pred,
     PreventionAmount, Ref, RefKind, ReplacedEvent, Replacement, ReplacementUses, Scope, StepRole,
-    TokenChange, Until, ZoneExpr, damage_source_pred_valid,
+    TokenChange, Until, ZoneExpr,
 };
 use crate::{FunctioningZone, Quantity, TargetRoute};
 
@@ -104,7 +104,7 @@ impl Walk<'_, '_> {
             ReplacedEvent::PutCounters { on, .. } => match &on.permanents {
                 None => on.players.is_some(),
                 Some(scope) => self.installed_scope(scope, false, |rest| {
-                    crate::kir::statics::declaration_pred_valid(rest)
+                    crate::kir::Acting::Permanent.reads(rest)
                 })?,
             },
             _ => true,
@@ -215,7 +215,7 @@ impl Walk<'_, '_> {
                     && named.is_none()
                     && subject
                         .filter()
-                        .is_some_and(|filter| crate::kir::statics::move_subject(&filter)) =>
+                        .is_some_and(|filter| crate::kir::Acting::Mover.reads(&filter)) =>
             {
                 return Ok(());
             }
@@ -372,7 +372,7 @@ impl Walk<'_, '_> {
     }
 
     fn installed_damage_scope(&self, scope: &Scope, entity: bool) -> Result<bool, KirError> {
-        self.installed_scope(scope, entity, damage_source_pred_valid)
+        self.installed_scope(scope, entity, |is| crate::kir::Acting::Permanent.reads(is))
     }
 
     /// CR 608.2h: the permanents an installed effect watches: one it names,
@@ -412,7 +412,7 @@ impl Walk<'_, '_> {
 
 /// What a lasting effect reads of an object as its event would happen.
 fn audit_plain_facts(facts: &Pred) -> Result<(), KirError> {
-    if crate::kir::statics::declaration_pred_valid(facts) && !names_object(facts) {
+    if crate::kir::Acting::Permanent.reads(facts) && !names_object(facts) {
         Ok(())
     } else {
         unaudited("replaced object filter")

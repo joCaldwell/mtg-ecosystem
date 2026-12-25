@@ -256,6 +256,11 @@ impl RulesTxn {
         face_definition(self, key)
     }
 
+    /// CR 707.2, 712.1, 716.2: how the card these are values of is printed.
+    pub(crate) fn card_layout(&self, key: ValuesKey) -> Result<mtg_contracts::FaceLayout, String> {
+        Ok(definition(self, key.card)?.layout)
+    }
+
     /// CR 707.2: the printed definition of a card that is no object on the
     /// battlefield or the stack, which no copy effect changes: a card in a
     /// hand, library, graveyard, exile or the command zone, a card proposed

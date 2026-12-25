@@ -1,15 +1,15 @@
 //! Action, phase, status, counter, target, activation, and sacrifice trigger patterns.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{host_of, only, player_match, subject, tiers, unbound};
+use super::{host_of, only, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, SetExpr, Shape,
-    Subject, attached_host, cast_object, cast_trigger, class, linked_exile, lower_event_filter,
-    present_fields, shared_value, trigger_field, unsupported,
+    Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, Subject,
+    attached_host, cast_object, cast_trigger, class, present_fields, trigger_field, unsupported,
 };
-use crate::operands::{compared_object, one_filter as one};
+use crate::operands::one_filter as one;
 
 pub(super) fn cast(
     trigger: &ast::Trigger,
@@ -40,8 +40,8 @@ pub(super) fn crews(
     if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
         return Err(trigger_field(name, field));
     }
-    let source =
-        lower_event_filter(one(&t.recipient).ok_or_else(|| trigger_field(name, "recipient"))?)?;
+    let source = one(&t.recipient).ok_or_else(|| trigger_field(name, "recipient"))?;
+    let source = Printed::event().describe(source, Thing::Permanent)?;
     Ok(EventPattern::BecomesTapped {
         object: subject(card, &t.what)?,
         activator: None,
@@ -79,21 +79,11 @@ pub(super) fn taps_for_mana(
         ast::ObjectRef::Variant29(host) => attached_host(card, host)?,
         what => {
             let printed = one(what).ok_or_else(|| fail("what"))?;
-            let mut plain = printed.clone();
-            let relation = shared_value(printed, &mut plain, |with| {
-                if linked_exile::read(compared_object(with)?) {
-                    Ok(SetExpr::linked(kir::Pred::default()))
-                } else {
-                    Err(fail("characteristicRelations"))
-                }
-            })?;
-            let mut pred = lower_event_filter(&plain)?;
-            pred.0.extend(relation);
-            pred
+            Printed::event().describe(printed, Thing::Permanent)?
         }
     };
     let activator = match tapped.who.as_deref() {
-        Some(who) => player_match(who).ok_or_else(|| fail("who"))?,
+        Some(who) => crate::operands::event_player(who).ok_or_else(|| fail("who"))?,
         None => PlayerExpr::EachPlayer,
     };
     Ok(EventPattern::BecomesTapped {
@@ -125,8 +115,8 @@ pub(super) fn adds_mana(
     }
     let source = one(&added.ability_source).ok_or_else(|| fail("abilitySource"))?;
     Ok(EventPattern::BecomesTapped {
-        object: lower_event_filter(source)?,
-        activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
+        object: Printed::event().describe(source, Thing::Permanent)?,
+        activator: Some(crate::operands::event_player(&added.who).ok_or_else(|| fail("who"))?),
         produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
         any_ability: true,
         payment: None,
@@ -250,7 +240,7 @@ pub(super) fn phase_begins(
                     ast::PlayerRef::EnchantedPlayer(_) | ast::PlayerRef::ChosenPlayer(_)
                 ) =>
             {
-                player_match(who).ok_or_else(|| trigger_field(name, "whose"))?
+                crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "whose"))?
             }
             // CR 303.4b: "the upkeep of enchanted creature's controller".
             ast::TriggerVariant37Whose::PlayerRef(ref who) if let Some(host) = host_of(who) => {
@@ -281,7 +271,7 @@ pub(super) fn tap_change(
     change: &ast::TriggerVariant25,
 ) -> Result<EventPattern, Failure> {
     let untapped = change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped;
-    let attached = match Subject::of(&change.what, Shape::Event) {
+    let attached = match Subject::of(&change.what) {
         Some(Subject::Source) => Some(EventPattern::BecomesTapped {
             object: Pred::source(),
             activator: None,
@@ -328,10 +318,7 @@ pub(super) fn becomes_monstrous(
 ) -> Result<EventPattern, Failure> {
     tiers(trigger, None, Err(unbound()), || {
         if !only(trigger, &["what", "status"])
-            || !matches!(
-                Subject::of(&change.what, Shape::Event),
-                Some(Subject::Source)
-            )
+            || !matches!(Subject::of(&change.what), Some(Subject::Source))
         {
             return Ok(None);
         }
@@ -370,7 +357,7 @@ pub(super) fn turned_face_up_or_mutates(
         // CR 702.140d: this creature is what a mutating spell merged with.
         ast::TriggerVariant33Trigger::Mutates => kir::ObjectStatus::Mutated,
     };
-    let attached = match Subject::of(&change.what, Shape::Event) {
+    let attached = match Subject::of(&change.what) {
         Some(Subject::Source) => Some(EventPattern::BecomesStatus {
             object: Pred::source(),
             status,
@@ -404,7 +391,7 @@ pub(super) fn transforms(
         match change.into.as_deref() {
             Some(ast::TriggerTransformsInto::Filter(into)) => object
                 .0
-                .extend(crate::operands::lower_linked_event_filter(&into.filter)?.0),
+                .extend(Printed::event().describe(&into.filter, Thing::Permanent)?.0),
             Some(ast::TriggerTransformsInto::Face(_)) if object != Pred::source() => {
                 return Err(trigger_field(name, "into"));
             }
@@ -450,8 +437,8 @@ pub(super) fn targeting(
         {
             TargetingKind::SpellOrAbility
         }
-        _ if of.cls.take_if(|cls| *cls == Spell).is_some() => {
-            let spell = lower_event_filter(&of)?;
+        _ if of.cls == Some(Spell) => {
+            let spell = Printed::event().describe(&of, Thing::Spell)?;
             return Ok(Some((by, TargetingKind::Spell, spell)));
         }
         _ => return Ok(None),
@@ -492,7 +479,8 @@ pub(super) fn player_becomes_target(
     if let Some(field) = trigger.first_unread_field(&["who", "of"]) {
         return Err(trigger_field(name, field));
     }
-    let player = player_match(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
+    let player =
+        crate::operands::event_player(&targeted.who).ok_or_else(|| trigger_field(name, "who"))?;
     let (by, kind, spell) = targeting(&targeted.of)?.ok_or_else(|| trigger_field(name, "of"))?;
     Ok(EventPattern::BecomesTarget {
         player: Some(player),
@@ -530,7 +518,8 @@ pub(super) fn expends(
         return Err(trigger_field(name, field));
     }
     Ok(EventPattern::Expends {
-        player: player_match(&expends.who).ok_or_else(|| trigger_field(name, "who"))?,
+        player: crate::operands::event_player(&expends.who)
+            .ok_or_else(|| trigger_field(name, "who"))?,
         amount: u32::try_from(expends.amount).map_err(|_| trigger_field(name, "amount"))?,
     })
 }
@@ -543,28 +532,56 @@ pub(super) fn activates(
     trigger: &ast::Trigger,
     activated: &ast::TriggerActivate,
 ) -> Result<EventPattern, Failure> {
+    const READ: &[&str] = &[
+        "cls",
+        "ability_source",
+        "mana_ability",
+        "loyalty_ability",
+        "ability_keyword",
+    ];
     tiers(trigger, None, Err(unbound()), || {
         if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
             return activate_reject(field);
         }
-        let Some(player) = player_match(&activated.who) else {
+        let Some(player) = crate::operands::event_player(&activated.who) else {
             return activate_reject("who");
         };
         let what = &activated.what;
         if what.cls != Some(ast::ObjectFilterCls::Ability)
             || present_fields(what)
                 .iter()
-                .any(|field| !["cls", "ability_source", "mana_ability"].contains(field))
+                .any(|field| !READ.contains(field))
         {
             return activate_reject("what");
         }
+        // Closed: an exhaust ability can be a mana ability, which isn't seen.
+        use mtg_contracts::KeywordAbility;
+        let sort = match (what.loyalty_ability, what.ability_keyword.as_deref()) {
+            (None, None) => None,
+            (Some(true), None) => Some(kir::AbilitySort::Loyalty),
+            (None, Some("boast")) => Some(kir::AbilitySort::Keyword(KeywordAbility::Boast)),
+            (None, Some("power-up")) => Some(kir::AbilitySort::Keyword(KeywordAbility::PowerUp)),
+            _ => return activate_reject("sort"),
+        };
         // A mana ability is a mana activation (CR 605.1a), which this
-        // event never sees, so the trigger must print "isn't a mana ability".
-        if what.mana_ability != Some(false) {
+        // event never sees, so the trigger must print "isn't a mana ability"
+        // or name a sort that never is one (CR 606.2).
+        if what.mana_ability != sort.is_none().then_some(false) {
             return activate_reject("mana_ability");
         }
-        let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
-            return activate_reject("source");
+        let mut source = match what.ability_source.as_deref() {
+            None if sort.is_some() => {
+                return Ok(Some(EventPattern::Activates {
+                    player,
+                    source: Pred::default(),
+                    from: None,
+                    sort,
+                }));
+            }
+            source => match source.and_then(one) {
+                Some(source) => source.clone(),
+                None => return activate_reject("source"),
+            },
         };
         let permanent = names_permanent(&source);
         let from = match source.zone.take().as_deref() {
@@ -580,8 +597,15 @@ pub(super) fn activates(
         };
         Ok(Some(EventPattern::Activates {
             player,
-            source: lower_event_filter(&source)?,
+            source: Printed::event().describe(
+                &source,
+                match from {
+                    Some(_) => Thing::Permanent,
+                    None => Thing::Source,
+                },
+            )?,
             from,
+            sort,
         }))
     })
 }
@@ -624,12 +648,14 @@ pub(super) fn sacrifices(
         if !only(trigger, &["who", "what"]) {
             return Ok(None);
         }
-        let Some(player) = player_match(&sacrificed.who) else {
+        let Some(player) = crate::operands::event_player(&sacrificed.who) else {
             return Ok(None);
         };
         let object = match sacrificed.what.as_ref() {
             ast::TriggerCastWhat::ObjectRef(what) => subject(card, what)?,
-            ast::TriggerCastWhat::ObjectFilter(what) => lower_event_filter(&cast_object(what))?,
+            ast::TriggerCastWhat::ObjectFilter(what) => {
+                Printed::event().describe(&cast_object(what), Thing::Permanent)?
+            }
         };
         Ok(Some(EventPattern::Sacrifices {
             player,
@@ -777,7 +803,7 @@ pub(super) fn acts(
     if let Some(field) = trigger.first_unread_field(read) {
         return Err(trigger_field(name, field));
     }
-    let player = player_match(who).ok_or_else(|| trigger_field(name, "who"))?;
+    let player = crate::operands::event_player(who).ok_or_else(|| trigger_field(name, "who"))?;
     // CR 701.54a: each player's own Ring tempts them.
     if action == kir::KeywordAction::Tempt && !player.is_you() {
         return Err(trigger_field(name, "who"));

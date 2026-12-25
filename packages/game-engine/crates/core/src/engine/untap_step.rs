@@ -10,6 +10,7 @@
 use super::*;
 
 /// One limit: the candidates it counts and how many of them may untap.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UntapLimit {
@@ -18,6 +19,7 @@ pub struct UntapLimit {
 }
 
 /// The untap step's saved choice.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UntapChoice {
@@ -26,6 +28,7 @@ pub struct UntapChoice {
 }
 
 /// CR 502.3: what the active player determines, in this order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum UntapQuestion {
@@ -37,6 +40,7 @@ pub enum UntapQuestion {
 
 /// `untaps` untap whatever is chosen; `candidates` are the active player's
 /// permanents some limit counts. `stays` stay tapped by choice.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LimitedUntap {
