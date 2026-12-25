@@ -514,6 +514,26 @@ fn evolve(block: u32) -> TriggeredAbility {
     )
 }
 
+/// CR 702.110a-b: "When this creature enters, you may sacrifice a creature."
+/// The creature exploits the one sacrificed as this resolves.
+fn exploit(block: u32) -> TriggeredAbility {
+    use kir::{Node, Verb};
+    let sacrifice = Node::Perform {
+        actor: 0,
+        participant: kir::Ref::Source,
+        action: kir::KeywordAction::Exploit,
+        body: Box::new(Node::Do(Verb::Sacrifice {
+            player: PlayerExpr::you(Context::Triggered),
+            count: Some(Amount::fixed(1)),
+            up_to: true,
+            what: kir::SetExpr::battlefield(Pred::creatures()),
+        })),
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.instructions.push(kernel(sacrifice, block));
+    trigger_on(EventPattern::self_enters(), program)
+}
+
 pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     use kir::{Atom, Node, Pred, Ref, SetExpr, Verb};
     let block = i.block;
@@ -624,6 +644,7 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         // noncreature permanent is never exceeded, so the source must be a
         // creature at both checks.
         "evolve" => return made(evolve(block)),
+        "exploit" => return made(exploit(block)),
         _ => return Err(i.refuse("source")),
     };
     Ok(vec![

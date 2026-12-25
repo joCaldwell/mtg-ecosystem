@@ -19,9 +19,6 @@ import { PlaySeatTags, type PlaySeatTag } from './PlaySeatTags.tsx';
 import { focusBoardChoice } from './PlayTableZones.tsx';
 import styles from './PlaySeat.module.css';
 
-/** At or below `low` a life total reads as low, whatever the seat. */
-export const SEAT_LIFE = { low: 10 } as const;
-
 /** Poison from here on is close to the ten that lose the game (CR 704.5c). */
 const POISON_NEAR = 7;
 
@@ -178,7 +175,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
-      <LifeTotal life={seat.life} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
+      <LifeTotal life={seat.life} low={seat.low} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
     {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
@@ -297,7 +294,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
       openMenu(e.currentTarget, e.clientX, e.clientY);
     }}>
     {step(-1)}
-    <LifeTotal life={seat.life}>
+    <LifeTotal life={seat.life} low={seat.low}>
       {editing && setLife ? <input className={styles.lifeInput} aria-label={`${seat.name} life total`} type="number" inputMode="numeric" defaultValue={seat.life}
         ref={(el) => { el?.focus(); el?.select(); }}
         onBlur={(e) => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n !== seat.life) setLife(n, handle); setEditing(false); }}
@@ -349,7 +346,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
     {forecast ? <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
       <span className={styles.hidden}>{forecast.label}</span>
       <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}><PlayArrowText text={forecast.lead} /></span>}{forecast.total}</span>
-      <span aria-hidden="true" className={styles.note}>{forecast.note}</span>
+      <span aria-hidden="true" className={styles.note} data-words={forecast.note.includes(' · ') ? undefined : ''}>{forecast.note.includes(' · ') ? forecast.note : forecast.note.split(' ').map((word, i) => <span key={i}>{word}</span>)}</span>
     </div> : forecast === null && candidate && <div className={styles.forecast} />}
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
@@ -372,12 +369,12 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
 }
 
 /** The life total in a fixed box (any total holds still): red numerals at
- * or below SEAT_LIFE.low, faded once the player is out. A string that is not
+ * or below `low`, faded once the player is out. A string that is not
  * a whole number is shown as given. Effect marks sit around the box. */
-function LifeTotal({ life, out = false, children }: { life: PlaySeat['life']; out?: boolean; children: ReactNode }) {
+function LifeTotal({ life, low, out = false, children }: { life: PlaySeat['life']; low: number | undefined; out?: boolean; children: ReactNode }) {
   const total = typeof life === 'number' ? life : /^-?\d+$/.test(life) ? Number(life) : NaN;
   const chars = String(life).length;
-  return <span className={styles.life} data-play-life="" data-low={(!out && Number.isFinite(total) && total <= SEAT_LIFE.low) || undefined} data-out={out || undefined}
+  return <span className={styles.life} data-play-life="" data-low={(!out && Number.isFinite(total) && low !== undefined && total <= low) || undefined} data-out={out || undefined}
     data-long={chars > 4 ? '5' : chars > 3 ? '4' : undefined}>
     {children}
   </span>;

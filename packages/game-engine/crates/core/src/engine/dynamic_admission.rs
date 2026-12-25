@@ -1,49 +1,32 @@
 //! Pure gap inspection and finite headless admission.
-//! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::match_admission::{deck_color_violations, physical_match_rosters};
-use super::*;
-use crate::profile_data::parse_commander_bans;
-use mtg_contracts::bulk_catalog::{
-    BulkArtifact, BulkCardFacts, BulkIndexRow, BulkStatus, CommanderLegality, PartnerAbility,
-    ValidatedCatalog, is_oracle_id,
+//! CR 100.2, 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::match_admission::{
+    ConstructionFault, construction_faults, deck_color_violations, physical_match_rosters,
 };
-use std::sync::LazyLock;
+use super::*;
+use mtg_contracts::{
+    bulk_catalog::{
+        BulkArtifact, BulkCardFacts, BulkIndexRow, BulkStatus, PartnerAbility, ValidatedCatalog,
+        is_oracle_id,
+    },
+    format::{FormatId, Legality},
+};
 
-pub const DYNAMIC_PROFILE: &str = "commander-dynamic-headless-v1";
+pub const DYNAMIC_PROFILE: &str = "dynamic-headless";
 /// The hosted profile over the same bulk catalog and tier: a match's catalog
 /// is the projection of its decks (`validate_pod`).
-pub const HOSTED_DYNAMIC_PROFILE: &str = "commander-dynamic";
-// v4 admits every definition whose cells execute (the `Executes` tier):
+pub const HOSTED_DYNAMIC_PROFILE: &str = "dynamic";
+// Admits every definition whose cells execute (the `Executes` tier):
 // no hand-listed capability set gates headless pods. A runtime fault is a
 // pod's `RulesFault`; analytics, search and hosting require higher tiers.
-pub const ADMISSION_DOMAIN: &str = "commander-dynamic-pair-admission-v4";
+pub const ADMISSION_DOMAIN: &str = "dynamic-admission";
 /// The tier a definition earns to play in a dynamic headless pod.
 pub const HEADLESS_TIER: mtg_contracts::kir::ExecutionTier =
     mtg_contracts::kir::ExecutionTier::Executes;
-pub const DYNAMIC_MAX_DECK_ROWS: usize = 100;
-const DECK_SIZE: u64 = 100;
-pub const POLICY_SHA256: &str = "71b1aa15189c83820fe654933e5ad28d79897b7e46c3f71155a16cd3430424da";
-const POLICY: &str = include_str!("../../../../tests/fixtures/commander-banned-2026-10-15.json");
 
-pub struct DynamicPolicy {
-    /// Banned Oracle ID to printed name.
-    pub(super) banned: BTreeMap<String, String>,
-    pub digest: String,
-}
-static POLICY_STATE: LazyLock<Result<DynamicPolicy, String>> = LazyLock::new(|| {
-    if sha256(POLICY.as_bytes()) != POLICY_SHA256 {
-        return Err("dynamic Commander ban policy pin mismatch".into());
-    }
-    let banned = parse_commander_bans(POLICY)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .map(|ban| (ban.oracle_id, ban.name))
-        .collect();
-    let digest = digest(&(ADMISSION_DOMAIN, POLICY_SHA256, HEADLESS_TIER))?;
-    Ok(DynamicPolicy { banned, digest })
-});
-pub fn policy() -> Result<&'static DynamicPolicy, String> {
-    POLICY_STATE.as_ref().map_err(Clone::clone)
+/// Legality itself is the bulk catalog's, pinned by its manifest.
+pub(super) fn dynamic_policy_digest(format: FormatId) -> Result<String, String> {
+    digest(&(ADMISSION_DOMAIN, &*format, HEADLESS_TIER))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -65,6 +48,7 @@ pub struct DynamicDeckEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicMatchConfig {
+    pub format: FormatId,
     pub decks: Seats<Vec<DynamicDeckEntry>>,
     pub starting_player: PlayerId,
     pub seed: [u8; 32],
@@ -72,6 +56,7 @@ pub struct DynamicMatchConfig {
 impl DynamicMatchConfig {
     pub fn from_match_config(config: &MatchConfig) -> Self {
         Self {
+            format: config.format,
             decks: config.decks.map_ref(|deck| {
                 deck.cards
                     .iter()
@@ -95,7 +80,8 @@ impl DynamicMatchConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeckGapCode {
-    TooManyRows,
+    /// More cards than one player can own in a hosted game.
+    TooManyCards,
     InvalidDeckSize,
     UnsupportedCommanderConfiguration,
     InvalidCommanderPair,
@@ -115,12 +101,13 @@ pub enum CardGapCode {
     Unparsed,
     CompilerUnsupported,
     CompilerInvalid,
-    NotCommanderLegal,
+    NotLegal,
     Banned,
+    /// More than one copy of a restricted card (CR 100.2a).
+    Restricted,
     FinitePoolExclusion,
     UnsupportedCommanderType,
-    SingletonName,
-    UnsupportedRepeatQuantity,
+    TooManyCopies,
     ColorIdentity,
     BasicLandColor,
     CopyCapacityUnreviewed,
@@ -245,15 +232,8 @@ impl DeckInspection {
 
 pub fn inspect_dynamic_deck(
     artifact: &BulkArtifact,
+    format: FormatId,
     rows: &[DynamicDeckEntry],
-) -> Result<DeckInspection, String> {
-    Ok(inspect(artifact, rows, policy()?))
-}
-
-fn inspect(
-    artifact: &BulkArtifact,
-    rows: &[DynamicDeckEntry],
-    policy: &DynamicPolicy,
 ) -> DeckInspection {
     let mut report = DeckInspection {
         total_slots: 0,
@@ -263,15 +243,15 @@ fn inspect(
         commander_color_identity: None,
         card_gaps: Vec::new(),
     };
-    if rows.len() > DYNAMIC_MAX_DECK_ROWS {
-        report.deck_issues.push(DeckGapCode::TooManyRows);
+    if rows.len() > capacities::OWNED_LIMIT {
+        report.deck_issues.push(DeckGapCode::TooManyCards);
         return report;
     }
 
     let catalog = artifact.catalog().catalog();
     let mut identities = BTreeMap::<&str, usize>::new();
     let mut groups = BTreeMap::<(&str, DeckRole), (u64, bool)>::new();
-    let mut names = BTreeMap::<&str, BTreeSet<&str>>::new();
+    let mut cards = BTreeMap::<&str, u64>::new();
     for row in rows {
         let id = row.oracle_id.as_str();
         *identities.entry(id).or_default() += 1;
@@ -280,30 +260,38 @@ fn inspect(
         *zero |= row.quantity == 0;
         if row.role != DeckRole::Companion {
             report.total_slots += u64::from(row.quantity);
-        }
-        if let Some(d) = catalog.definition_by_oracle_id(id)
-            && !d.characteristics.basic
-        {
-            names.entry(&d.name).or_default().insert(id);
+            *cards.entry(id).or_default() += u64::from(row.quantity);
         }
     }
 
-    if report.total_slots != DECK_SIZE {
-        report.deck_issues.push(DeckGapCode::InvalidDeckSize);
-    }
     let commanders: Vec<_> = rows
         .iter()
         .filter(|r| r.role == DeckRole::Commander)
         .collect();
+    let designated: Vec<_> = commanders
+        .iter()
+        .map(|row| row.oracle_id.as_str())
+        .collect();
+    let faults = construction_faults(format, &designated, &cards, |id| {
+        catalog.definition_by_oracle_id(id)
+    });
+    let mut over = BTreeSet::new();
+    for fault in faults {
+        report.deck_issues.push(match fault {
+            ConstructionFault::Size => DeckGapCode::InvalidDeckSize,
+            ConstructionFault::TooManyCards => DeckGapCode::TooManyCards,
+            ConstructionFault::Commanders { .. } => DeckGapCode::UnsupportedCommanderConfiguration,
+            ConstructionFault::Copies { oracle_id, .. } => {
+                over.insert(oracle_id);
+                continue;
+            }
+        });
+    }
     let mut paired_background = None;
-    if !(1..=2).contains(&commanders.len())
-        || commanders
-            .iter()
-            .any(|row| row.quantity != 1 || identities[row.oracle_id.as_str()] != 1)
+    if commanders.is_empty()
+        || (report.deck_issues).contains(&DeckGapCode::UnsupportedCommanderConfiguration)
     {
-        report
-            .deck_issues
-            .push(DeckGapCode::UnsupportedCommanderConfiguration);
+        // No commander, no colour identity (CR 903.4f).
     } else if let Some(records) = commanders
         .iter()
         .map(|row| artifact.lookup(&row.oracle_id))
@@ -329,8 +317,7 @@ fn inspect(
         if allowed_pair
             && records.iter().all(|row| {
                 (row.facts.commander || paired_background == Some(row.oracle_id.as_str()))
-                    && !policy.banned.contains_key(&row.oracle_id)
-                    && row.facts.commander_legality == CommanderLegality::Legal
+                    && row.facts.legalities.of(format).allowed()
                     && !row.facts.conspiracy
                     && !row.facts.ante
             })
@@ -357,19 +344,19 @@ fn inspect(
         } else {
             role
         };
-        if includes_zero || quantity > DECK_SIZE {
+        if includes_zero || quantity > capacities::OWNED_LIMIT as u64 {
             issues.push(CardGapIssue::new(CardGapCode::InvalidQuantity));
         }
         if identities[id] != 1 {
             issues.push(CardGapIssue::new(CardGapCode::DuplicateOracleId));
         }
-        if policy.banned.contains_key(id) {
-            issues.push(CardGapIssue::new(CardGapCode::Banned));
+        if over.contains(id) {
+            issues.push(CardGapIssue::new(CardGapCode::TooManyCopies));
         }
         if !is_oracle_id(id) {
             issues.push(CardGapIssue::new(CardGapCode::InvalidOracleId));
         } else if let Some(row) = artifact.lookup(id) {
-            inspect_index_row(row, checked, &mut issues);
+            inspect_index_row(row, format, checked, quantity, &mut issues);
         } else {
             issues.push(CardGapIssue::new(CardGapCode::ArchiveMissing));
         }
@@ -380,8 +367,6 @@ fn inspect(
             inspect_definition(
                 definition,
                 report.commander_color_identity.as_deref(),
-                quantity,
-                &names,
                 &mut issues,
             );
         }
@@ -400,26 +385,16 @@ fn inspect(
     report
 }
 
-/// Every Oracle ID a deck may hold on its own merits: it executes, is
-/// Commander-legal and unbanned. Deck rules (size, singleton, colors) still apply.
-pub fn playable_oracle_ids(artifact: &BulkArtifact) -> Result<Vec<String>, String> {
-    let policy = policy()?;
-    Ok(artifact
-        .catalog()
-        .catalog()
-        .definitions
-        .iter()
+/// Every Oracle ID whose card executes, legal in a format or not.
+pub fn playable_oracle_ids(artifact: &BulkArtifact) -> Vec<String> {
+    let definitions = artifact.catalog().catalog().definitions.iter();
+    definitions
         .filter(|d| {
-            let mut issues = Vec::new();
-            match artifact.lookup(&d.oracle_id) {
-                Some(row) => inspect_index_row(row, DeckRole::Main, &mut issues),
-                None => return false,
-            }
-            inspect_definition(d, None, 1, &BTreeMap::new(), &mut issues);
-            issues.is_empty() && !policy.banned.contains_key(&d.oracle_id)
+            let row = artifact.lookup(&d.oracle_id);
+            row.is_some_and(|row| compile_gap(row).is_none()) && copy_capacity_gap(d).is_none()
         })
         .map(|d| d.oracle_id.clone())
-        .collect())
+        .collect()
 }
 
 /// Why the row compiled to nothing that executes.
@@ -461,15 +436,21 @@ pub(super) fn compiled_definition<'a>(
     catalog.definition_by_oracle_id(id).ok_or_else(missing)
 }
 
-fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGapIssue>) {
+fn inspect_index_row(
+    row: &BulkIndexRow,
+    format: FormatId,
+    role: DeckRole,
+    quantity: u64,
+    issues: &mut Vec<CardGapIssue>,
+) {
     issues.extend(compile_gap(row));
-    match row.facts.commander_legality {
-        CommanderLegality::Legal => {}
-        CommanderLegality::NotLegal => {
-            issues.push(CardGapIssue::new(CardGapCode::NotCommanderLegal))
-        }
-        CommanderLegality::Banned => issues.push(CardGapIssue::new(CardGapCode::Banned)),
-    }
+    let legality = match row.facts.legalities.of(format) {
+        Legality::Restricted if quantity > 1 => Some(CardGapCode::Restricted),
+        Legality::Legal | Legality::Restricted => None,
+        Legality::NotLegal => Some(CardGapCode::NotLegal),
+        Legality::Banned => Some(CardGapCode::Banned),
+    };
+    issues.extend(legality.map(CardGapIssue::new));
     if row.facts.ante || row.facts.conspiracy {
         issues.push(CardGapIssue::new(CardGapCode::FinitePoolExclusion));
     }
@@ -481,18 +462,8 @@ fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGa
 pub fn inspect_definition(
     d: &Definition,
     commander_colors: Option<&[Color]>,
-    quantity: u64,
-    names: &BTreeMap<&str, BTreeSet<&str>>,
     issues: &mut Vec<CardGapIssue>,
 ) {
-    if !d.characteristics.basic {
-        if quantity > 1 {
-            issues.push(CardGapIssue::new(CardGapCode::UnsupportedRepeatQuantity));
-        }
-        if names.get(d.name.as_str()).is_some_and(|ids| ids.len() > 1) {
-            issues.push(CardGapIssue::new(CardGapCode::SingletonName));
-        }
-    }
     if let Some(colors) = commander_colors {
         let (identity, land) = deck_color_violations(&d.characteristics, colors);
         if identity {
@@ -561,6 +532,7 @@ impl DynamicPod {
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum DynamicAdmissionError {
     InvalidStartingPlayer,
+    InvalidPlayerCount,
     InvalidSeatRotation,
     DeckGaps { decks: Vec<DeckInspection> },
     PodCapacity,
@@ -583,7 +555,7 @@ pub fn admit_dynamic_pod(
     if !config.decks.seating().has(config.starting_player) {
         return Err(DynamicAdmissionError::InvalidStartingPlayer);
     }
-    DynamicPodTemplate::admit(artifact, &config.decks)?.prepare(
+    DynamicPodTemplate::admit(artifact, config.format, &config.decks)?.prepare(
         config.starting_player,
         config.seed,
         0,
@@ -640,6 +612,7 @@ impl NormalizedDeck {
 /// set or physical multiplicities.
 pub struct DynamicPodTemplate<'a> {
     artifact: &'a BulkArtifact,
+    format: FormatId,
     decks: Seats<NormalizedDeck>,
     projection: ValidatedCatalog,
     bulk_manifest_sha256: String,
@@ -651,13 +624,15 @@ impl<'a> DynamicPodTemplate<'a> {
     #[doc(hidden)]
     pub fn new_for_test(
         artifact: &'a BulkArtifact,
+        format: FormatId,
         decks: Seats<NormalizedDeck>,
         projection: ValidatedCatalog,
         bulk_manifest_sha256: String,
-        policy_digest: String,
     ) -> Self {
+        let policy_digest = dynamic_policy_digest(format).unwrap();
         Self {
             artifact,
+            format,
             decks,
             projection,
             bulk_manifest_sha256,
@@ -667,24 +642,27 @@ impl<'a> DynamicPodTemplate<'a> {
 
     pub fn admit(
         artifact: &'a BulkArtifact,
+        format: FormatId,
         decks: &Seats<Vec<DynamicDeckEntry>>,
     ) -> Result<Self, DynamicAdmissionError> {
-        let policy = policy().map_err(unavailable)?;
+        if !format.players.seats(decks.len()) {
+            return Err(DynamicAdmissionError::InvalidPlayerCount);
+        }
         let inspections: Vec<_> = (decks.iter())
-            .map(|deck| inspect(artifact, deck, policy))
+            .map(|deck| inspect_dynamic_deck(artifact, format, deck))
             .collect();
         if inspections.iter().any(|r| !r.admissible()) {
             return Err(DynamicAdmissionError::DeckGaps { decks: inspections });
         }
-        Self::project(artifact, decks, policy)
+        Self::project(artifact, format, decks)
     }
 
     /// Normalize inspected decks and build their shared projection.
     /// Row order never reaches the template.
     fn project(
         artifact: &'a BulkArtifact,
+        format: FormatId,
         decks: &Seats<Vec<DynamicDeckEntry>>,
-        policy: &DynamicPolicy,
     ) -> Result<Self, DynamicAdmissionError> {
         let catalog = artifact.catalog().catalog();
         let decks = decks.map_ref(|rows| NormalizedDeck::new(rows));
@@ -696,7 +674,8 @@ impl<'a> DynamicPodTemplate<'a> {
             projection: ValidatedCatalog::detached(projection).map_err(unavailable)?,
             artifact,
             bulk_manifest_sha256: artifact.manifest_sha256().into(),
-            policy_digest: policy.digest.clone(),
+            policy_digest: dynamic_policy_digest(format).map_err(unavailable)?,
+            format,
         })
     }
 
@@ -755,7 +734,7 @@ impl<'a> DynamicPodTemplate<'a> {
                 quantity,
             })
             .collect();
-        let mut next = Self::admit(self.artifact, &rows)?;
+        let mut next = Self::admit(self.artifact, self.format, &rows)?;
         for (target, original) in next.decks.iter_mut().zip(&self.decks) {
             target.physical.clone_from(&original.physical);
         }
@@ -791,6 +770,7 @@ impl<'a> DynamicPodTemplate<'a> {
         slots.rotate_right(rotation);
 
         let normalized = DynamicMatchConfig {
+            format: self.format,
             decks: slots.map(|slot| self.decks[slot].dynamic_rows()),
             starting_player,
             seed,
@@ -827,6 +807,7 @@ impl<'a> DynamicPodTemplate<'a> {
         let prepared = Prepared {
             config: physical_match_rosters(
                 DYNAMIC_PROFILE,
+                self.format,
                 &slots.map(|slot| {
                     let deck = &self.decks[slot];
                     (deck.commanders.as_slice(), deck.physical.as_slice())

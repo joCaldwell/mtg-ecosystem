@@ -27,6 +27,7 @@ RUN npm run build
 # backend-only edits keep the web build layer cached.
 FROM dependencies AS build
 COPY tsconfig.base.json ./
+COPY packages/game-engine/crates/contracts/formats.json packages/game-engine/crates/contracts/formats.json
 COPY packages/deck-builder/src packages/deck-builder/src
 COPY packages/multiverse/web packages/multiverse/web
 COPY packages/multiverse/tsconfig.json packages/multiverse/vite.config.ts packages/multiverse/
@@ -66,6 +67,7 @@ COPY --from=production-dependencies /app/packages/deck-builder/node_modules ./pa
 COPY --from=production-dependencies /app/packages/multiverse/node_modules ./packages/multiverse/node_modules
 COPY --from=production-dependencies /app/package.json ./package.json
 COPY --from=build /app/packages/deck-builder/package.json ./packages/deck-builder/package.json
+COPY --from=build /app/packages/game-engine/crates/contracts/formats.json ./packages/game-engine/crates/contracts/formats.json
 COPY --from=build /app/packages/deck-builder/src ./packages/deck-builder/src
 COPY --from=build /app/packages/deck-builder/runtime-imports.json ./packages/deck-builder/runtime-imports.json
 COPY --from=build /app/packages/multiverse/package.json ./packages/multiverse/package.json
@@ -81,7 +83,8 @@ COPY --from=build /app/packages/game/server ./packages/game/server
 COPY --from=build /app/packages/game/shared ./packages/game/shared
 # The saved replay format, which the server shares with the browser.
 COPY --from=build /app/packages/game/web/src/presentation/replay-format.ts ./packages/game/web/src/presentation/replay-format.ts
-# Bot precons (Pool B, MTGJSON; NOTICE beside it), read by game/server/precons.ts.
+# Bot decks (MTGJSON; a NOTICE beside each), read by game/server/bot-decks.ts.
+COPY packages/game/data/bot-decks.json packages/game/data/NOTICE ./packages/game/data/
 COPY packages/game-engine/rl/data/poolb-decks.json packages/game-engine/rl/data/NOTICE* ./packages/game-engine/rl/data/
 # Pure public qualification boundary used by the product even with native off.
 COPY --from=build /app/packages/game/package.json ./packages/game/package.json

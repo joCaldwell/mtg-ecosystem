@@ -186,7 +186,6 @@ pub(super) fn visible_components(
     if object.merged.is_empty() {
         return Ok(vec![]);
     }
-    let face_down = object.face_down_component();
     let copy = txn.effective_copy(object);
     let host = (object.id.card, object.face());
     // CR 613.2a: a later copy effect leaves no component its own values.
@@ -203,7 +202,7 @@ pub(super) fn visible_components(
         (!labels.text.is_empty()).then(|| labels.text.clone())
     };
     let row = |id: &ObjectId| {
-        let face_down = face_down == Some(*id);
+        let face_down = object.hides(*id);
         let named = !face_down || txn.component_visible(viewer, object);
         let rules = &txn.state.rules;
         let card = rules.cards.get(&id.card).ok_or("missing component")?;
@@ -368,6 +367,24 @@ fn quality_difference(left: &[Pred], right: &[Pred]) -> Vec<Pred> {
         }
     }
     difference
+}
+
+/// CR 708.2, 708.5: a face-down token says only that it is one to a player
+/// who may not look at it.
+pub(super) fn shown_token(
+    object: &Object,
+    token: Option<VisibleToken>,
+    identified: bool,
+) -> Option<VisibleToken> {
+    token.map(|token| match object.face_down {
+        Some(_) if !identified => VisibleToken {
+            name: String::new(),
+            keywords: vec![],
+            predefined: None,
+            creator_oracle_id: None,
+        },
+        _ => token,
+    })
 }
 
 fn object_core(

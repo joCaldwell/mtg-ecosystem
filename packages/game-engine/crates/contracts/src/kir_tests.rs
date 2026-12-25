@@ -491,7 +491,7 @@ ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
         BTreeSet::from([Capability::PermanentCopyTokensV1])
     );
     let lw: Node = k(
-        r#"{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}"#,
+        r#"{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"source"}}},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"attach","what":{"set":"one","object":{"ref":"source"}},"to":{"ref":"bound_var","id":0}}}}}]}"#,
     );
     assert!(
         check(&lw, &env)
@@ -502,7 +502,7 @@ ua|{"if":{"condition":{"cond":"all","conditions":[]},"then":$G1S}}
     run_table(
         r#"
 ua|{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"matching","zone":{"zone":"graveyard","of":$YT},"filter":[]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":{"token":"copy","original":{"ref":"bound_var","id":0}}}]}}}}
-ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"ref":"source"},"to":{"ref":"bound_var","id":0}}}}}]}
+ua|{"seq":[{"keep":{"id":0,"node":{"do":{"verb":"create_tokens","controller":$YT,"parts":[{"count":{"amount":"fixed","value":"1"},"token":$GERM}]}}}},{"choose":{"var":0,"chooser":{"by":"decision","player":$YT},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"step","id":0}},"minimum":{"amount":"fixed","value":"0"},"maximum":{"amount":"fixed","value":"2"}},"body":{"do":{"verb":"attach","what":{"set":"one","object":{"ref":"source"}},"to":{"ref":"bound_var","id":0}}}}}]}
 "#,
         &env,
     );

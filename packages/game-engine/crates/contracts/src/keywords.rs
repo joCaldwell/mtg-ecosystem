@@ -220,6 +220,7 @@ keywords! {
     Evolve "evolve" made();
     Exalted "exalted" made();
     Exhaust "exhaust" card();
+    Exploit "exploit" made();
     Extort "extort" made();
     Fabricate "fabricate" made();
     ForMirrodin "for mirrodin!" made();
@@ -239,6 +240,7 @@ keywords! {
     Prowess "prowess" made();
     Rampage "rampage" made();
     Ravenous "ravenous" made();
+    Reconfigure "reconfigure" made();
     Reinforce "reinforce" made();
     Riot "riot" made();
     /// Named beside crew by what helps pay; no saddle ability is made.
@@ -353,6 +355,8 @@ impl KeywordAbility {
                 Self::Cycling => self == Self::Typecycling,
                 // CR 702.33c.
                 Self::Kicker => self == Self::Multikicker,
+                // CR 702.37b.
+                Self::Morph => self == Self::Megamorph,
                 _ => false,
             }
     }

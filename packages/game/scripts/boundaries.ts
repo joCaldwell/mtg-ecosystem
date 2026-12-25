@@ -55,7 +55,7 @@ export function boundaryViolations(file: string, source: string): string[] {
       if (!['app', 'fixtures', 'session', 'presentation', 'decisions', 'mana'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');
       return;
     }
-    if (pure || !['react', 'react-dom', 'react-dom/client', 'react-router'].includes(specifier)) issues.push(`Forbidden external import: ${specifier}`);
+    if (pure || !['react', 'react-dom', 'react-dom/client', 'react-router', '@mtg-ecosystem/deck-builder/formats'].includes(specifier)) issues.push(`Forbidden external import: ${specifier}`);
   }
   function visit(node: ts.Node): void {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) checkImport(node.moduleSpecifier.text, node.importClause?.isTypeOnly ?? false);

@@ -11,7 +11,7 @@ use self::board::{
 };
 use self::order::kept_for;
 use self::planner::{Flow, Makes, Planner, Saved, Source, add_mana};
-use self::quote::{departure_stable, plan_quote, stable_departures};
+use self::quote::{Departures, departure_stable, plan_quote, stable_departures};
 use crate::query;
 use crate::query::mana_made::ManaMade;
 use mtg_contracts::kir::{Amount, Past, PickedValue, Pred, Ref, SetExpr, ZoneExpr};
@@ -416,11 +416,16 @@ pub fn plan_quotes(
     allow_sacrifice: bool,
 ) -> Option<std::collections::VecDeque<PlannedMana>> {
     for sacrifices in [false, true] {
-        if sacrifices && (!allow_sacrifice || !stable_departures(catalog, view)) {
+        if sacrifices && !allow_sacrifice {
             break;
         }
+        let departures = match sacrifices {
+            false => Departures::None,
+            true if stable_departures(catalog, view) => Departures::Any,
+            true => Departures::BySteps,
+        };
         for quote in quotes {
-            if let Some(plan) = plan_quote(catalog, view, exclude, eligible, quote, sacrifices) {
+            if let Some(plan) = plan_quote(catalog, view, exclude, eligible, quote, departures) {
                 return Some(plan);
             }
         }

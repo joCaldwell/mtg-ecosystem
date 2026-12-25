@@ -73,6 +73,9 @@ impl RulesTxn {
     /// incarnation, battlefield presence and spell targetability belong to
     /// the caller. In particular, gaining Hexproof/Shroud never ends an
     /// existing attachment.
+    ///
+    /// CR 704.5p: a creature can't stay attached, so the state check asks
+    /// [`Self::may_stay_attached`].
     #[inline]
     pub(crate) fn attachment_legal(
         &self,
@@ -80,6 +83,14 @@ impl RulesTxn {
         target: ObjectId,
     ) -> Result<bool, String> {
         attachment_legal(self, source, target)
+    }
+
+    #[inline]
+    fn may_stay_attached(&self, source: ObjectId, target: ObjectId) -> Result<bool, String> {
+        Ok(
+            !(self.structural_characteristics(source)?).has_type(CardKind::Creature)
+                && attachment_legal(self, source, target)?,
+        )
     }
 
     /// CR 303.4a/c/e/f, 702.5a: whether the enchant restriction of an Aura
@@ -176,6 +187,23 @@ impl RulesTxn {
     ) -> Result<(), String> {
         attachment_sbas(self, occurrences)
     }
+}
+
+/// CR 701.3d, 702.26b: whether `object` is on the battlefield and attached to
+/// something, so it can become unattached.
+pub(super) fn attached(txn: &RulesTxn, object: ObjectId) -> bool {
+    (txn.current(object)).is_ok_and(|row| row.present_on_battlefield() && row.attached_to.is_some())
+}
+
+/// CR 301.5c, 702.151b: whether `object` is an Equipment that can be attached
+/// while it is a creature, which it then stops being.
+pub(super) fn reconfigures(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    txn.has_keyword(object, KeywordAbility::Reconfigure)
+}
+
+/// Whether `definition` has reconfigure of its own.
+pub(super) fn prints_reconfigure(definition: &Definition) -> bool {
+    (definition.keywords.iter()).any(|k| k.name == KeywordAbility::Reconfigure)
 }
 
 /// CR 702.103b: whether `object` is bestowed: a permanent that entered so, or
@@ -329,9 +357,12 @@ fn aura_enchants_player(definition: &Definition) -> bool {
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
     // CR 301.5c, 303.4d: neither a creature nor a permanent that
-    // lost its attachment subtype can attach (no reconfigure admitted).
+    // lost its attachment subtype can attach, but for an Equipment with
+    // reconfigure.
     let current = txn.structural_characteristics(source)?;
-    if current.has_type(CardKind::Creature) {
+    if current.has_type(CardKind::Creature)
+        && !(current.has_subtype("Equipment") && reconfigures(txn, source)?)
+    {
         return Ok(false);
     }
     if current.has_subtype("Equipment") {
@@ -695,7 +726,7 @@ fn attachment_sba_for(
                 && txn
                     .current(target)
                     .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
-                && txn.attachment_legal(o.id, target)?
+                && txn.may_stay_attached(o.id, target)?
                 && !txn.protected_from_object(target, o.id)?
         }
         None => false,

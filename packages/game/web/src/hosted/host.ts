@@ -14,6 +14,7 @@ export interface StashedLaunch {
  * server has minted a game id. Memory only; never stored in URL or storage. */
 export interface StartingLaunch {
   readonly id: number;
+  readonly format: string;
   readonly seats: SeatChoice[];
   readonly server?: string | undefined;
   readonly title?: string | undefined;
@@ -28,6 +29,8 @@ export interface GameBrowserHost {
   startRequestBudget?: () => () => void;
   /** Same-origin card image route (deck-builder `/api/card-images`). */
   cardImages?: string;
+  /** Load the pictures of the deck the viewer plays, their own or a precon, so a drawn card has its picture; returns how to stop. */
+  warmDeck?(deck: number | `precon:${number}`): () => void;
   /** Same-origin token printings route (deck-builder `/api/token-printings`). */
   tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
@@ -41,8 +44,8 @@ export interface GameBrowserHost {
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then each bot's. */
-    gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
-    launchGame(seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
+    gameAdmission(format: string, seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
+    launchGame(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
     branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
@@ -52,6 +55,8 @@ export interface GameBrowserHost {
     humanGameSeat(id: string, signal: AbortSignal): Promise<HostedHumanSeat>;
     /** The owner ends the game with no result. */
     endGame(id: string): Promise<{ game: GameView }>;
+    /** Another player leaves a paused game, which ends it with no result. */
+    leaveGame(id: string): Promise<{ game: GameView }>;
     /** The owner removes an ended game, its host's copy included. */
     removeGame(id: string): Promise<{ removed: true }>;
     /** Opens the report `requestId` names, or with a note, sends it. */
@@ -61,7 +66,7 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
-  beginLaunch?(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
+  beginLaunch?(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
   navigateGame(id: string, opening?: GameOpening, game?: GameView, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */

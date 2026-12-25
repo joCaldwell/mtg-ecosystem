@@ -383,9 +383,11 @@ fn dispatch_reason(
         | Discard
         | ResolveDiscard
         | OrderTriggers => turn::describe(txn, d, rules, ctx, n, name),
-        OptionalAttackCosts | Attackers | Blockers | AttackDestination | CombatDamage { .. } => {
-            declaration::describe_combat(txn, d, ctx, name)
-        }
+        OptionalAttackCosts
+        | Attackers
+        | Blockers
+        | AttackDestination { .. }
+        | CombatDamage { .. } => declaration::describe_combat(txn, d, ctx, name),
         OrderLibraryTop
         | OrderLibraryBottom
         | LibraryPartition { .. }
@@ -450,7 +452,7 @@ fn overflow_prompt(reason: &Reason<Viewer>) -> &'static str {
         CombatDamage { .. } => "Assign combat damage",
         UntapStep { .. } => "Choose the next untap",
         StayTapped => "Keep it tapped?",
-        AttackDestination => "Choose what it attacks",
+        AttackDestination { .. } => "Choose what it attacks",
         ChosenObjectCost { .. } => "Choose what pays the cost",
         OptionalEffect => "Use this effect?",
         _ => "Choose cards",

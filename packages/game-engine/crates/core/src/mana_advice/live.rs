@@ -12,7 +12,7 @@ mod steady;
 mod taps;
 
 use self::limits::{Limit, entry_limit};
-use self::plan::{Planned, Spends, plan};
+use self::plan::{Planned, Spends, picks_hold, plan};
 use self::search::Score;
 use self::steady::{changes_itself, unsteady_sources};
 use self::taps::{ManaTaps, gives_itself_up, made_for, spent_wishes};
@@ -322,6 +322,9 @@ fn advice(
     {
         return None;
     }
+    if !picks_hold(&payment, &mut work)? {
+        return None;
+    }
     work.charge(1 + cost.colored.len() + pool.0.len())?;
     if picked.is_none_or(|picked| picked.debts.is_empty())
         && let Some(spend) = pool.spend(cost)
@@ -579,7 +582,8 @@ impl Payment<'_> {
     /// permanents left. The seat may have tapped or reserved one already.
     fn taps_left(&self, work: &mut Work) -> Option<bool> {
         let steps = self.picked.iter().flat_map(|p| p.staging.steps());
-        let gone = steps.map(|step| &step.source).collect();
+        let gone = steps.flat_map(|step| [&step.source].into_iter().chain(&step.takes));
+        let gone = gone.collect();
         let fits = |cost: &_, o: &VisibleObject| {
             o.controller == self.view.viewer && self.fits(cost, o).is_yes()
         };
@@ -691,7 +695,7 @@ pub fn starves_taps(
     if limit == Limit::Refuse || taps.is_empty() || picked.is_empty() || unplanned {
         return None;
     }
-    let taps_for_mana = ManaTaps::read(catalog, view, &offers, work)?;
+    let taps_for_mana = ManaTaps::read(catalog, view, &offers, &[], work)?;
     // Beyond this screen, only a permanent's own static may change what it is.
     unsteady_sources(
         &taps_for_mana,

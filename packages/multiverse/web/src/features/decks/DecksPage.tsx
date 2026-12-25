@@ -1,3 +1,4 @@
+import { wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { FolderGroups, useDeckDrag } from "../../app/FolderGroups.tsx";
 import { useFolders } from "../../app/Folders.tsx";
 import { DeckFilters, useRosterFilters } from "./DeckFilters.tsx";
@@ -5,7 +6,7 @@ import { FirstRun } from "./FirstRun.tsx";
 import { Fragment, useEffect, useState } from "react";
 import { type DeckSummary } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
-import { CardRef, DeckCard, DeckGrid } from "../../mtg/index.ts";
+import { CardRef, DeckCard, DeckGrid, DeckLead } from "../../mtg/index.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import {
   Button,
@@ -27,7 +28,7 @@ import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 
 function Commanders({ deck }: { deck: DeckSummary }) {
-  if (deck.commanders.length === 0) return <Text tone="faint">none yet</Text>;
+  if (deck.commanders.length === 0) return <DeckLead format={deck.format} />;
   // A card name inside a row would swallow the click; send it to the deck instead.
   const open = () => navigate({ page: "deck", deckId: deck.id });
   return (
@@ -60,7 +61,7 @@ export function RosterFacts({ deck, playable }: { deck: DeckSummary; playable: b
   return <>
     {layout.grouping !== "lifecycle" && <span data-wide>{DECK_CATEGORY_LABELS[deck.category]}</span>}
     {playable && <Text tone="add" size="sm" title="Live games admit every card in this deck">Playable now</Text>}
-    {deck.card_count !== 100 && <Text tone="warn" size="sm">{deck.card_count} of 100</Text>}
+    {wrongSize(deck.format, deck.card_count) && <Text tone="warn" size="sm">{wrongSize(deck.format, deck.card_count)}</Text>}
     {deck.visibility !== "private" && <span data-end role="img" aria-label={VISIBILITY_LABEL[deck.visibility]} title={VISIBILITY_LABEL[deck.visibility]}><Icon name={VISIBILITY_ICON[deck.visibility]} size={14} /></span>}
   </>;
 }

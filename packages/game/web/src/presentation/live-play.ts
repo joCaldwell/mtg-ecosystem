@@ -1,3 +1,4 @@
+import { allByName, byName, lowLife, seatDeck, seatName } from './seat-names.ts';
 import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
@@ -39,7 +40,8 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   const commanderName = (c: { readonly oracle_id: string }) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
-    return names.length ? { commander: names.join(' & ') } : {};
+    const shown = names.join(' & ') || seatDeck(player);
+    return { ...(shown ? { commander: shown } : {}), ...lowLife() };
   };
   // Commander damage on a player, each commander on its own (CR 903.10a): the
   // viewer's always show on other players; any other once it has dealt some.
@@ -65,11 +67,14 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   };
   const inZone = (zone: ZoneName, owner: number) => view.objects.filter((object) => object.zone.zone === zone && object.owner === owner);
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
-  const command = (id: string, owner: number): PlayZone => {
+  /** The command zone, or none in a game without commanders while it is empty. */
+  const command = (id: string, owner: number): PlayZone[] => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
       id: `emblem:${owner}:${index}`, name: emblemMaker(e, printed) ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
-    return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
+    const cards = inZone('command', owner);
+    if (!view.commanders.length && !cards.length && !emblems.length) return [];
+    return [{ ...zone(id, 'Command', cards), ...(emblems.length ? { emblems } : {}) }];
   };
   const viewer = view.players.find((player) => player.player === view.viewer);
   // Why a player is out, after their name, as the log words it.
@@ -79,7 +84,7 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   };
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
-    ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+    ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : seatName(player.player)}, out` } } : {};
   const skips = (player: number) => {
     // Whole turns lead: a narrow seat folds the last tags.
     const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)
@@ -93,7 +98,7 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
       keywords: player.keywords?.map(playerKeywordBadge) ?? [],
       designations: playerDesignations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       // A command zone is public (CR 408.2): shown in the rail with this seat's board.
-      zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
+      zones: command(`command:${seatHandle(player.player)}`, player.player).map((shown) => ({ ...shown, seat: seatHandle(player.player) })),
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
@@ -104,14 +109,14 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   const stack = buildStack({ view, cursor: read.next, byHandle, printed, images, tones, name, card });
   const pileCards = new Map<string, readonly PlayCard[]>();
   const pilesOf = createPileBuilder({ view, byHandle, graveyards, printed, images, inZone, card, pileCards });
-  const { effects } = buildEffects({ view, byHandle, printed, images, name });
+  const effects = allByName(buildEffects({ view, byHandle, printed, images, name }).effects);
   // A seat that has left, or any seat once the game is over, holds no pool.
   const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: manaPool(player.mana.map(unasked)) };
   return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
-      designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
+      designations: viewer ? playerDesignations(viewer) : [], zones: command('command', view.viewer), damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...skips(view.viewer), ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },
@@ -148,7 +153,7 @@ export function liveStackCards(view: View, cursor: string, printed: Printings, i
   return buildStack({ ...shared, cursor, card: createCardBuilder(shared) }).cards;
 }
 
-const playerName = (view: View, player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+const playerName = (view: View, player: number) => player === view.viewer ? 'You' : seatName(player);
 
 /** The band after the viewer's chip: the engine's live turn order from the
  * viewer on, then seats that have left the game, which stay as pills. */
@@ -267,7 +272,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
-    const by = (player: number) => seatWords(view, player);
+    const by = (player: number) => byName(seatWords(view, player));
     const goaders = object.designations?.goaders.map(by) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
     const exerters = object.designations?.exerted?.map(by) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
     const shown = facesOf(object, printed, images);

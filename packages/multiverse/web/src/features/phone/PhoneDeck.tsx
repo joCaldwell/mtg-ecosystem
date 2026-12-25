@@ -1,3 +1,5 @@
+import { deckFace } from "../../domain/commander.ts";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useFolders } from "../../app/Folders.tsx";
 import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
 // A deck on a phone (contract §11): the same read-only composition as a shared
@@ -57,13 +59,13 @@ function Deck() {
             {review}
           </div>
           <div className={styles.lead}>
-            <DeckPlate cards={commanders} identity={deck.color_identity} priority="high" />
+            <DeckPlate cards={deckFace(deck, state!.cards)} identity={deck.color_identity} priority="high" />
             <div className={styles.named}>
               <h1 className={styles.title}>{deck.name}</h1>
               {commanders.length > 0 && <p className={styles.commanders}>
                 {commanders.map((c, i) => <span key={c.oracle_id}>{i > 0 && " and "}<CardRef name={c.name} card={c} /></span>)}
               </p>}
-              <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
+              <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip><Chip>{formatOf(deck.format).name}</Chip>
               {layout.folders.length > 0 && <Button size="sm" variant="ghost" icon={<Icon name="folder" />} onClick={() => edit({ kind: "move", deck: deck.id })}>
                 {folderOf(deck.id)?.name ?? "Unfiled"}
               </Button>}
@@ -71,7 +73,7 @@ function Deck() {
           </div>
           <p className={styles.facts}>
             <ColorIdentity colors={deck.color_identity} />
-            <a href="#deck-list">{model.list.computed.card_count} of 100 cards</a>
+            <a href="#deck-list">{model.list.computed.card_count} of {formatOf(deck.format).deck.min} cards</a>
             {deck.visibility !== "private" && deck.slug && <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>}
           </p>
           {state!.computed.chosen && <PriceLink state={state!} />}

@@ -317,7 +317,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   const play = usePlay();
   const drop = useDrop({ zone: pile.id }, false);
   const top = pile.top;
-  const text = play.settings.textCards || !top?.face.image;
+  const text = play.settings.textCards || !(top && (seenFaceDown(top) ?? top.face).image);
   const empty = pile.count === 0;
   const hasMenu = (play.adapter.pileMenu?.(pile.id).length ?? 0) > 0;
   const choices = pileCandidates([pile], play.adapter);
@@ -376,7 +376,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
         // A face-down top card, such as one exiled face down, shows its back
         // unless the viewer may look at it.
         : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} />
-        : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text || !seenFaceDown(top)!.image} /><FaceDownMark /></>
+        : top && seenFaceDown(top) ? <><PlayFaceView face={seenFaceDown(top)!} textOnly={text} /><FaceDownMark /></>
         : pile.sleeved || top?.sleeved ? <TableSleeve deck />
         : <span className={styles.back} aria-hidden="true" />}
       {choices > 0 && <span className={styles.pileChoices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}

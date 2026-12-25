@@ -560,6 +560,7 @@ pub(super) fn pattern(
         T::Mills(mill) => zones::mills(trigger, mill),
         T::Variant34(done) => actions::keyword_action_object(card, trigger, done),
         T::Exerts(exert) => actions::exerts(card, trigger, exert),
+        T::Exploits(exploit) => actions::exploits(card, trigger, exploit),
         T::PlayerBecomesTarget(targeted) => actions::player_becomes_target(trigger, targeted),
         T::BecomesAttached(event) => {
             actions::attachment(card, trigger, (&event.what, &event.to), false)

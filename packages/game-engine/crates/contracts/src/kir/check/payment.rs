@@ -309,6 +309,7 @@ impl Walk<'_, '_> {
                 Some(EventPattern::Sacrifices {
                     player: pay.who.clone(),
                     object: part.filter.clone(),
+                    during: None,
                 })
             }
             // CR 603.12: only a sacrifice's object has a reader.

@@ -274,7 +274,7 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
     let views = &txn.state.knowledge.visibility;
     // CR 708.9: every seat saw the same departure reveals, each of a
     // departed owner's own card (any card can be face down, CR 701.40a),
-    // under distinct handles.
+    // under distinct handles but for the cards of one merged permanent.
     if views.iter().any(|view| !view.revealed_face_down.is_empty()) {
         fn identities(view: &Knowledge) -> Vec<(PlayerId, &str)> {
             let mut rows: Vec<_> = view
@@ -294,7 +294,7 @@ fn validate_library_position_memory(txn: &RulesTxn) -> Result<(), String> {
             handles
                 .iter()
                 .enumerate()
-                .all(|(i, h)| !handles[..i].contains(h))
+                .all(|(i, h)| i == 0 || handles[i - 1] == *h || !handles[..i].contains(h))
         };
         let base_identities = identities(&views[0]);
         if views

@@ -194,10 +194,12 @@ pub struct ManaUses {
     pub pays: Vec<CostPart>,
     /// It can pay into the own cost now waiting (`paid.funding`).
     pub funds: bool,
-    /// The parts of `pays` for which one click picks it. A side effect, mana
-    /// chosen on activation or a tie needs the menu, but where any mana pays,
-    /// a tie that nothing visible can tell apart goes to a color not
-    /// otherwise owed.
+    /// The parts of `pays` for which one click picks it, as nothing its source
+    /// does instead is better for the rest of the payment. Mana chosen on
+    /// activation or a tie needs the menu, but where any mana pays, a tie that
+    /// nothing visible can tell apart goes to a color not otherwise owed. It
+    /// may cost something, as its option says, where all the source makes costs
+    /// the same.
     pub click: Vec<CostPart>,
 }
 
@@ -387,6 +389,11 @@ impl Production<'_> {
     /// Damage, life, a sacrifice or other step, or an irreversible activation.
     fn harmful(&self) -> bool {
         !self.option.effects.is_empty() || !self.option.reversible
+    }
+
+    /// What using it does besides, apart from a mana cost.
+    fn costs(&self) -> (&[ManaEffect], bool) {
+        (&self.option.effects, self.option.reversible)
     }
 
     /// Whether it may give up a permanent other than its source, and with it
@@ -596,9 +603,10 @@ impl<'a> Staging<'a> {
         self.reserve.is_some()
     }
 
-    /// Whether the seat picked what some of the mana pays.
+    /// Whether the seat picked what some of the mana pays, or what a source's
+    /// cost takes.
     pub fn picked(&self) -> bool {
-        self.staged.iter().any(|step| step.pays.is_some())
+        (self.staged.iter()).any(|step| step.pays.is_some() || !step.takes.is_empty())
             || self.reserve.is_some_and(|picks| !picks.is_empty())
     }
 

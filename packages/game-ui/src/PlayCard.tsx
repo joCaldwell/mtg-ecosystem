@@ -75,7 +75,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   // A battlefield card takes drops where the host asks for them, such as a
   // blocker dropped on the attacker it blocks.
   const drop = useDrop({ zone, card: card.id }, false, play.adapter.cardDrops === 'stack', size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
-  const { textFace, onFail } = useTextFace(card.face.image), showText = textFace(card.face);
+  const { textFace, onFail } = useTextFace((peek ?? card.face).image), showText = textFace(peek ?? card.face);
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
   const stackMenu = zone === play.stackZone && (play.adapter.stackMenu?.has(card.id) ?? false);
@@ -196,7 +196,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       }}
       onPointerUp={() => cancelPress()} onPointerCancel={() => cancelPress()}
       onPointerMove={(e) => { cancelPress(); if (missed.current) enter(e.currentTarget); }}>
-      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText || !!peek && !peek.image} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
+      {body ?? <PlayFaceView face={peek ?? card.face} textOnly={showText} priority={size === 'hand' ? 'high' : size === 'grid' ? 'low' : 'auto'} onFail={onFail} />}
       {!body && !showText && <PlayDoors card={card} open={(half) => play.actable(card.id) ? play.adapter.door?.(card.id, half) ?? null : null}
         onOpen={(half) => play.adapter.openDoor?.(card.id, half)} />}
       {card.faceDown && (peek ? <FaceDownMark /> : card.sleeved ? <TableSleeve /> : <span className={styles.back} aria-hidden="true" />)}

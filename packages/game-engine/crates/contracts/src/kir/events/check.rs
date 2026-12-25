@@ -10,7 +10,7 @@ use super::check_actions;
 use super::check_combat;
 use super::check_damage;
 use super::check_zones;
-use super::{EventGroupBy, EventPattern, HistoryZone, SetExpr};
+use super::{EventGroupBy, EventPattern, HistoryZone, KeywordAction, SetExpr};
 
 /// The player expressions an event pattern may name: "you", each opponent
 /// or each player (CR 109.5, 102.3).
@@ -595,6 +595,23 @@ fn check_primary_object(
             return Err(KirError::Unaudited("event status atom".into()));
         }
         check_actions::check_tap_and_status(pattern, object, attachment)?;
+    }
+    // CR 702.110b: the one action whose sacrifice an event names.
+    if let EventPattern::Sacrifices {
+        during: Some(during),
+        ..
+    } = pattern
+    {
+        if during.action != KeywordAction::Exploit {
+            return Err(KirError::Unaudited("a sacrifice during an action".into()));
+        }
+        let reads = ObjectReads {
+            permanent: true,
+            links,
+            taken,
+            ..ObjectReads::default()
+        };
+        check_event_object(&during.by, attachment, reads)?;
     }
     Ok(())
 }

@@ -1,10 +1,12 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { CenterStage, CountPrompt, PLAY_MANA, PlayManaChooser, PlayManaSplit, departStack, effectBoard, effectLine, Gallery, GalleryBar, galleryDisplay, GameSurface, HotkeySheet, NameCards, nameRule, placeAll, placementSteps, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableDecisionBar, TableKeep, TableMulligan, TableSetAside, type LibraryPlacement, type LibraryRow, type PlayCard, type PlayTableModel, useClickKeepsNoFocus } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { listRevision } from "../../api/guest-client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
+import { deckFace } from "../../domain/commander.ts";
 import { faceOf, ZONE_LABELS } from "../../domain/table.ts";
 import { Dialog, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { EffectDialog } from "./EffectDialog.tsx";
@@ -77,7 +79,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   deck: DeckState;
   onDeckReload: () => void;
 }) {
-  const v = c.view!, s = v.session, f = s.frame;
+  const v = c.view!, s = v.session, f = s.frame, format = formatOf(deck.deck.format);
   // Your own game has begun: the turn counter counts your turns.
   const kept = f.opening.stage === "playing";
   // Only a change the table cannot show yet holds controls back: every
@@ -533,15 +535,16 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   } : null;
   const mode = f.opening.mode;
   const handSize = ownedIds(v, "hand", side).length;
-  // CR 103.5c: with more than two players (CR 100.1b) the first mulligan puts no card on the bottom.
-  const free = mode !== "practice" && seats.length >= 2;
+  // CR 103.5c: with more than two players (CR 100.1b) the first mulligan puts
+  // no card on the bottom. Commander gives it to two players as well.
+  const free = mode !== "practice" && seats.length >= (format.commanders ? 2 : 3);
   const counted = mode === "practice" ? 0 : Math.max(0, opening.mulligans - (free ? 1 : 0));
   const hint = Math.min(counted, handSize);
   const bottomNote = `${seatId(side)}-bottom`;
   const prompt = opening.stage === "choosing" && (
     <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"} backdrop>
       {/* The mode is the table's, changeable until your own hand is kept. */}
-      {!kept && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
+      {!kept && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} format={format} busy={busy} act={act} /></TableActionGroup>}
       <TableSetAside count={opening.mulligans} word={mode === "practice" ? "redraw" : "mulligan"} />
       <TableActionNote id={bottomNote} divided>
         {opening.bottom.length ? <><b>{opening.bottom.length}</b> to bottom</> : "Click cards to put on the bottom"}
@@ -618,7 +621,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const nameIt = () => { if (naming?.name) { setNameAsked(null); naming.give(naming.name); } };
   return (
     <TableAppearance deckId={s.deck_id} own={side === 0}><GameSurface ref={surface} className={styles.page} data-toast-rail="">
-      <PlaytestBar view={v} stackSlot={setStackRoom} commanders={deck.cards.filter((x) => x.role === "commander" && !x.maybe)} deckRevision={s.deck_id < 0 ? listRevision(deck) : deck.deck.revision}
+      <PlaytestBar view={v} format={format} stackSlot={setStackRoom} faces={deckFace(deck.deck, deck.cards)} deckRevision={s.deck_id < 0 ? listRevision(deck) : deck.deck.revision}
         side={side} effects={model.effects?.length ?? 0} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}

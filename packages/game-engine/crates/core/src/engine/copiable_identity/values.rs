@@ -371,7 +371,7 @@ pub(in crate::engine) fn merge_values(
 }
 
 /// The abilities the copy a token's definition was made from had gained.
-pub(super) fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
+pub(in crate::engine) fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
     // CR 707.3: a token's generated definition holds only the base face.
     // Follow earlier tokens until the first saved copy, never past a face-down original.
     while let Some(token) = txn.state.rules.tokens.get(&card) {

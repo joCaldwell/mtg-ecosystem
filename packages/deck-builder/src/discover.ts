@@ -4,10 +4,12 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import type { Actor } from "./actor.ts";
-import { creditedArt, type CardArt } from "./art.ts";
+import type { CardArt } from "./art.ts";
+import { deckFaces } from "./deck/cover.ts";
 import { mapBracket, parseTarget } from "./deck/power.ts";
-import type { DeckCategory } from "./deck/service.ts";
+import { requireFormat, type DeckCategory } from "./deck/service.ts";
 import { ServiceError } from "./errors.ts";
+import { formatOf, sizeFits } from "./formats.ts";
 import { priceResolver } from "./prices.ts";
 import { withheldSql } from "./safety.ts";
 import type { Database } from "./sqlite.ts";
@@ -21,6 +23,7 @@ export interface PublicDeckTile {
   slug: string;
   name: string;
   category: DeckCategory;
+  format: string;
   owner_handle: string;
   color_identity: string;
   commanders: string[];
@@ -43,7 +46,8 @@ export interface PublicDeckQuery {
   include?: string[];
   exclude?: string[];
   complete?: boolean;
-  /** Exact colour identity as WUBRG letters; "C" alone is colourless. */
+  format?: string;
+  /** Exact colours (a commander's identity, or every nonland card's) as WUBRG letters; "C" alone is colourless. */
   colors?: string;
   /** Price at most this, in the viewer's currency's minor unit. */
   max_cents?: number;
@@ -98,6 +102,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     });
   }
   if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
+  if (query.format) { where.push("d.format = :format"); params.format = requireFormat(query.format).id; }
   if (query.commander) {
     where.push("EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 AND dc.oracle_id = :commander)");
     params.commander = query.commander;
@@ -130,15 +135,15 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   };
 
   const rows = db.prepare(
-    `SELECT d.id, d.slug, d.name, d.category, d.color_identity, u.handle AS owner_handle,
+    `SELECT d.id, d.slug, d.name, d.category, d.format, d.color_identity, u.handle AS owner_handle,
        s.at AS public_since, ${VIEWS} AS views, ${COPIES} AS copies${needBracket ? ", (SELECT target_json FROM power_targets t WHERE t.deck_id = d.id) AS target_json" : ""}${needCount ? ", (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count" : ""}
      FROM decks d JOIN users u ON u.id = d.user_id JOIN public_since s ON s.deck_id = d.id
      WHERE ${where.join(" AND ")}`,
   ).all(params) as unknown as Array<Omit<PublicDeckTile, "commanders" | "commander_art" | "price" | "bracket" | "card_count"> & { id: number; target_json?: string | null; card_count?: number }>;
 
   const allPrices = needPrice ? batchDeckPrices(rows.map(r => r.id)) : null;
-  const parseBracket = (json: string | null | undefined) => {
-    const target = json ? parseTarget(JSON.parse(json)) : null;
+  const parseBracket = (format: string, json: string | null | undefined) => {
+    const target = json && formatOf(format).commanders ? parseTarget(JSON.parse(json)) : null;
     const mapping = target ? mapBracket(target.profile, target.game_changers_max, { target: true }) : null;
     return mapping?.bracket != null ? { number: mapping.bracket, name: mapping.name! } : null;
   };
@@ -150,9 +155,9 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
       card_count: r.card_count ?? 0,
       cents: p.cents,
       unpriced: p.unpriced,
-      bracket: needBracket ? parseBracket(r.target_json) : null,
+      bracket: needBracket ? parseBracket(r.format, r.target_json) : null,
     };
-  }).filter(r => (!query.complete || r.card_count === 100) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
+  }).filter(r => (!query.complete || sizeFits(formatOf(r.format), r.card_count)) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
 
   const order = {
     views: ["views", "copies", "public_since"], copies: ["copies", "views", "public_since"], new: ["public_since", "views", "copies"],
@@ -173,7 +178,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   const shownPrices = allPrices ?? batchDeckPrices(shownIds);
   const shownCounts = new Map<number, number>();
   const shownTargets = new Map<number, string | null>();
-  const shownCommanders = new Map<number, CardArt[]>();
+  const faceOf = deckFaces(db, shownIds);
   if (shownIds.length) {
     const marks = shownIds.map(() => "?").join(",");
     if (!needCount) {
@@ -191,29 +196,20 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
         shownTargets.set(r.deck_id, r.target_json);
       }
     }
-    for (const r of db.prepare(
-      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist
-       FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
-    ).all(...shownIds) as unknown as Array<CardArt & { deck_id: number }>) {
-      const list = shownCommanders.get(r.deck_id) ?? [];
-      list.push(r);
-      shownCommanders.set(r.deck_id, list);
-    }
   }
 
   return {
     decks: shown.map(({ id, target_json: _t, cents: _c, unpriced: _u, ...tile }): PublicDeckTile => {
-      const cards = shownCommanders.get(id) ?? [];
+      const { commanders, commander_art } = faceOf(id);
       const p = shownPrices.get(id) ?? { cents: 0, unpriced: 0 };
       const card_count = needCount ? tile.card_count : (shownCounts.get(id) ?? 0);
-      const bracket = needBracket ? tile.bracket : parseBracket(shownTargets.get(id));
+      const bracket = needBracket ? tile.bracket : parseBracket(tile.format, shownTargets.get(id));
       return {
         ...tile,
         card_count,
         bracket,
-        commanders: cards.map(c => c.name),
-        commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
+        commanders,
+        commander_art,
         price: { cents: p.cents, currency: prices.currency, unpriced: p.unpriced },
       };
     }),

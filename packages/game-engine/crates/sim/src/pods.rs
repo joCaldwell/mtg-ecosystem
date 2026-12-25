@@ -927,7 +927,12 @@ mod tests {
     fn sampled_capacity_truncation_proves_its_typed_fault_through_analytics() {
         use crate::play::capacity_witness::{FAULT, drive, krenko_artifact, krenko_pod};
         let (art, decks) = krenko_artifact();
-        let tpl = DynamicPodTemplate::admit(&art, &decks.into()).unwrap();
+        let tpl = DynamicPodTemplate::admit(
+            &art,
+            mtg_contracts::format::FormatId::of_fixed_profiles(),
+            &decks.into(),
+        )
+        .unwrap();
         let (cat, prep) = (tpl.catalog().catalog(), krenko_pod(&tpl).prepared);
         let open = Game::new(prep.clone());
         let mut sink = analytics::AnalyticsSink::new(cat, open.config(), open.turn().number);

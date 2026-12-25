@@ -1,10 +1,11 @@
 import type { GameBrowserHost, GameOpening, ReplayLink, StartingLaunch, StashedLaunch } from "@multiverse/game/browser-host";
 import { lazy, useCallback, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { api, ApiError, type GameLaunchResult, type GameView, type SeatChoice } from "../api/client.ts";
+import type { LobbyView } from "../api/lobbies.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { PHONE_QUERY } from "./breakpoints.ts";
 import { href, navigate } from "./routes.ts";
-import { cancelDeckImagePrefetch, pauseDeckImagePrefetch } from "./deck-image-cache.ts";
+import { cancelDeckImagePrefetch, pauseDeckImagePrefetch, prefetchDeckImages } from "./deck-image-cache.ts";
 import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Toolbar, useToast } from "../ui/index.ts";
 
 export type { ReplayLink };
@@ -31,6 +32,26 @@ function takeLaunch(gameId: string): StashedLaunch | undefined {
   const { launch } = pendingLaunch;
   clearPendingLaunches();
   return launch;
+}
+
+// Never pass a shared opening between routes. Both browsers acquire a fresh
+// authenticated seat on the game page. Only the way back to Play survives.
+export function enterLobbyGame(lobby: LobbyView, account?: number): void {
+  const gameId = lobby.game_id;
+  if (!gameId) return;
+  clearPendingLaunches();
+  try {
+    sessionStorage.setItem(`play.return.${account}`, JSON.stringify({ lobby: lobby.id, gameId }));
+  } catch { /* Back to Play still works without storage. */ }
+  navigate({ page: "live-game", gameId }, { replace: true });
+}
+
+export function lobbyReturn(account: number | undefined, gameId: string) {
+  try {
+    const entry = JSON.parse(sessionStorage.getItem(`play.return.${account}`) ?? "null");
+    if (entry?.gameId === gameId && /^[0-9a-f]{32}$/.test(entry.lobby)) return String(entry.lobby);
+  } catch { /* No return address in this tab. */ }
+  return undefined;
 }
 
 // Saved-games refresh signal when a background or conflicted launch resolves.
@@ -114,12 +135,12 @@ async function withImagesPaused(start: () => Promise<GameLaunchResult>) {
     release();
   }
 }
-const launchGameWithPause = (seats: SeatChoice[], requestId: string, server?: string, title?: string) =>
-  withImagesPaused(() => api.launchGame(seats, requestId, server, title));
+const launchGameWithPause = (format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string) =>
+  withImagesPaused(() => api.launchGame(format, seats, requestId, server, title));
 /** Plays a game's lineup again; the site knows its decks. */
 export const playAgain = (gameId: string, requestId: string) => withImagesPaused(() => api.playAgain(gameId, requestId));
 
-function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
+function beginLaunch(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;
   markStartingCancelled?.();
   const id = ++startingSeq;
@@ -127,7 +148,7 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, ti
   let cancelled = false;
   markStartingCancelled = () => { cancelled = true; };
   void preloadLiveGameModule();
-  const promise = launchGameWithPause(seats, requestId, server, title);
+  const promise = launchGameWithPause(format, seats, requestId, server, title);
   // If the user leaves the starting shell before launch completes, refresh
   // Saved games once the server settles so any created open game surfaces.
   void promise.then(
@@ -138,7 +159,7 @@ function beginLaunch(seats: SeatChoice[], requestId: string, server?: string, ti
     },
     () => {},
   );
-  setStartingLaunch({ id, seats, server, title, onCreated, requestId, promise });
+  setStartingLaunch({ id, format, seats, server, title, onCreated, requestId, promise });
   return true;
 }
 
@@ -171,13 +192,14 @@ export const gameBrowserHost: GameBrowserHost = {
   ApiError, backHref: href({ page: "play" }),
   // Deck-builder serves exact Scryfall card art from this origin.
   cardImages: "/api/card-images",
+  warmDeck: prefetchDeckImages,
   // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
   tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
   beginLaunch,
   navigateGame: (gameId: string, opening?: GameOpening, game?: GameView, hand?: readonly string[]) => {
     cancelDeckImagePrefetch();
-    if (opening || game) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
+    if (!game?.shared && (opening || game)) stashLaunch(gameId, { ...(opening ? { opening } : {}), ...(game ? { game } : {}), hand });
     else clearPendingLaunches();
     markStartingCancelled = null;
     // Leave `startingLaunch` intact until the route commit leaves `/play`

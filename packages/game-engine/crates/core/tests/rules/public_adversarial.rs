@@ -197,7 +197,7 @@ fn structural_ir_validity_never_substitutes_for_definition_or_setup_admission() 
         cmd_muts.into_iter().for_each(|m| check_cat(&cfg, m));
     }
     let cfg_muts: [fn(&mut ScenarioConfig); 11] = [
-        |x| x.mode = Mode::CommanderMatch,
+        |x| x.mode = Mode::Match,
         |x| x.commanders.clear(),
         |x| x.commanders = vec![C(999)],
         |x| x.commanders.push(C(1)),
@@ -533,9 +533,7 @@ fn pod_normalization_constructs_exact_four_hundred_cards_without_scenario_overri
         a.identity_digest("").unwrap(),
         b.identity_digest("").unwrap()
     );
-    assert!(
-        phys == b.physical_config() && phys.cards.len() == 400 && phys.mode == Mode::CommanderMatch
-    );
+    assert!(phys == b.physical_config() && phys.cards.len() == 400 && phys.mode == Mode::Match);
     assert_eq!(phys.commanders, [C(0), C(100), C(200), C(300)]);
     let uniq: BTreeSet<_> = phys.cards.iter().map(|x| x.id).collect();
     assert_eq!(uniq.len(), 400);

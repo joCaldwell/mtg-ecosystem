@@ -18,8 +18,8 @@ const CHECK_FAILED = "Couldn't check these decks. Check your connection and try 
  * meanwhile. The page shows `OpenGame` instead of this while a game is open; a
  * launch that still meets one (opened elsewhere), or that leaves its game
  * paused, calls `onConflict` so the page shows it. */
-export function GameLaunch({ seats, server, title, onCreated, options, host, onLaunching, onConflict }: {
-  title?: string; onCreated?(): void; options?: ReactNode; seats: SeatChoice[]; server?: string; host: GameBrowserHost;
+export function GameLaunch({ format, seats, server, title, onCreated, options, host, onLaunching, onConflict }: {
+  title?: string; onCreated?(): void; options?: ReactNode; format: string; seats: SeatChoice[]; server?: string; host: GameBrowserHost;
   onLaunching?(launching: boolean): void; onConflict?(): void;
 }) {
   const { api } = host;
@@ -31,12 +31,12 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
   const [launchBusy, setLaunchBusy] = useState(false);
   const [game, setGame] = useState<GameView | null>(null);
   const [launching, setLaunching] = useState(false);
-  const selectionKey = JSON.stringify([server ?? null, seats]);
+  const selectionKey = JSON.stringify([server ?? null, format, seats]);
   const mounted = useRef(true), requestId = useRef<string | null>(null), launchInFlight = useRef(false);
   const launchingRef = useRef(false);
-  const latest = useRef({ api, seats, server, onLaunching });
+  const latest = useRef({ api, format, seats, server, onLaunching });
   launchingRef.current = launching;
-  latest.current = { api, seats, server, onLaunching };
+  latest.current = { api, format, seats, server, onLaunching };
 
   useEffect(() => {
     mounted.current = true;
@@ -54,7 +54,7 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
     const controller = new AbortController();
     const delay = checkRetry?.key === selectionKey ? 0 : ADMISSION_DEBOUNCE_MS;
     const timer = setTimeout(() => {
-      void latest.current.api.gameAdmission(latest.current.seats, latest.current.server, controller.signal).then(
+      void latest.current.api.gameAdmission(latest.current.format, latest.current.seats, latest.current.server, controller.signal).then(
         result => {
           if (cancelled || !mounted.current) return;
           setCheckError(null);
@@ -72,13 +72,13 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
   async function start() {
     if (launchInFlight.current) return;
     requestId.current ??= crypto.randomUUID();
-    if (host.beginLaunch?.(seats, requestId.current, server, title, onCreated)) return;
+    if (host.beginLaunch?.(format, seats, requestId.current, server, title, onCreated)) return;
     launchInFlight.current = true;
     setLaunchBusy(true);
     try {
       launchingRef.current = true;
       setLaunching(true);
-      const result: { admission: GameAdmission; game?: GameView; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server, title);
+      const result: { admission: GameAdmission; game?: GameView; opening?: GameOpening } = await api.launchGame(format, seats, requestId.current, server, title);
       if (result.game) onCreated?.();
       if (!mounted.current) return;
       setCheckError(null);

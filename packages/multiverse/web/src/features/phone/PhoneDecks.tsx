@@ -8,7 +8,7 @@ import { useVoice } from "../../app/Preferences.tsx";
 
 import { type DeckSummary } from "../../api/client.ts";
 import { href, navigate, useScrollRestore } from "../../app/routes.ts";
-import { CardRef, DeckArt, DeckCard, DeckGrid } from "../../mtg/index.ts";
+import { CardRef, DeckArt, DeckCard, DeckGrid, DeckLead } from "../../mtg/index.ts";
 import { Button, Icon, IconButton, EmptyState, ErrorPanel, Loading, Text } from "../../ui/index.ts";
 import styles from "./PhoneDecks.module.css";
 
@@ -19,7 +19,7 @@ function PhoneDeckRow({ deck, fork, playable }: { deck: DeckSummary; fork: boole
   return <DeckCard drag={drag(deck.id)} name={deck.name} href={href(route)} actions={<IconButton label={`Move ${deck.name} to folder`} onClick={() => edit({ kind: "move", deck: deck.id })}><Icon name="folder" /></IconButton>} art={deck.commander_art} identity={deck.color_identity}
     commanders={deck.commanders.length ? deck.commanders.map((name, i) => <Fragment key={name}>
       {i > 0 && " + "}<CardRef name={name} onOpen={() => navigate(route)} />
-    </Fragment>) : <Text tone="faint">No commander yet</Text>}
+    </Fragment>) : <DeckLead format={deck.format} />}
     lineage={fork && deck.parent_name ? `Fork of ${deck.parent_name}` : undefined}>
     <RosterFacts deck={deck} playable={playable} />
   </DeckCard>;

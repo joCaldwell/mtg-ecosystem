@@ -7,6 +7,7 @@ import { randomInt } from "node:crypto";
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
 import { creditedArt, type CardArt } from "./art.ts";
+import { deckFaces } from "./deck/cover.ts";
 import { avatar } from "./profile-art.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
@@ -185,7 +186,8 @@ export type JoinState = "ok" | "member" | "full" | "expired" | "used" | "blocked
 
 const live = "revoked_at IS NULL AND expires_at > datetime('now') AND uses < max_uses";
 
-function newCode(): string {
+/** Unpredictable code for a playgroup or lobby invite. */
+export function newLinkCode(): string {
   let code = "";
   for (let i = 0; i < 12; i++) code += BASE62[randomInt(BASE62.length)];
   return code;
@@ -206,7 +208,7 @@ export function createLink(db: Database, actor: Actor, groupId: number, input: {
     for (let attempt = 0; ; attempt++) {
       try {
         const id = db.prepare(`INSERT INTO playgroup_links(playgroup_id, code, created_by, expires_at, max_uses)
-          VALUES (?, ?, ?, datetime('now', ?), ?)`).run(group.id, newCode(), actor.user_id, `+${days} days`, uses).lastInsertRowid;
+          VALUES (?, ?, ?, datetime('now', ?), ?)`).run(group.id, newLinkCode(), actor.user_id, `+${days} days`, uses).lastInsertRowid;
         return { link: linkView(db.prepare("SELECT * FROM playgroup_links WHERE id = ?").get(id) as LinkRow) };
       } catch (e) { if (attempt >= 3) throw e; }
     }
@@ -364,7 +366,7 @@ type DeckRef = { slug: string; name: string; commander_art: CardArt[] };
 type Message = { id: number; at: string; person: Person; body: string; can_delete: boolean; hidden: boolean };
 export type FeedItem =
   | { kind: "joined"; at: string; person: Person }
-  | { kind: "shared"; at: string; person: Person; deck: DeckRef & { card_count: number } }
+  | { kind: "shared"; at: string; person: Person; deck: DeckRef & { format: string; card_count: number } }
   | { kind: "changed"; at: string; person: Person; deck: DeckRef; added: string[]; cut: string[] }
   | { kind: "comment"; at: string; person: Person; deck: DeckRef; excerpt: string };
 
@@ -374,34 +376,25 @@ function hiddenPeople(db: Database, viewer: number, members: number[]): Set<numb
   return new Set(members.filter(m => m !== viewer && blockedEitherWay(db, viewer, m)));
 }
 
-function deckRefs(db: Database, ids: number[]): Map<number, DeckRef & { card_count: number }> {
-  const out = new Map<number, DeckRef & { card_count: number }>();
+function deckRefs(db: Database, ids: number[]): Map<number, DeckRef & { format: string; card_count: number }> {
+  const out = new Map<number, DeckRef & { format: string; card_count: number }>();
   const unique = [...new Set(ids)];
   if (!unique.length) return out;
-  const cmdByDeck = new Map<number, CardArt[]>();
+  const faceOf = deckFaces(db, unique);
   for (let i = 0; i < unique.length; i += 400) {
     const chunk = unique.slice(i, i + 400);
     const marks = chunk.map(() => "?").join(",");
-    for (const c of db.prepare(
-      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
-    ).all(...chunk) as Array<Parameters<typeof creditedArt>[0] & { deck_id: number }>) {
-      const list = cmdByDeck.get(c.deck_id) ?? [];
-      const artItem = creditedArt(c);
-      if (artItem) list.push(artItem);
-      cmdByDeck.set(c.deck_id, list);
-    }
     for (const d of db.prepare(
-      `SELECT d.id, d.slug, d.name, (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
+      `SELECT d.id, d.slug, d.name, d.format, (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
        FROM decks d WHERE d.id IN (${marks})`,
-    ).all(...chunk) as Array<{ id: number; slug: string; name: string; card_count: number }>) {
-      out.set(d.id, { slug: d.slug, name: d.name, card_count: d.card_count, commander_art: cmdByDeck.get(d.id) ?? [] });
+    ).all(...chunk) as Array<{ id: number; slug: string; name: string; format: string; card_count: number }>) {
+      out.set(d.id, { slug: d.slug, name: d.name, format: d.format, card_count: d.card_count, commander_art: faceOf(d.id).commander_art });
     }
   }
   return out;
 }
 
-function timeline(db: Database, viewer: number, group: GroupRow, shown: number[], who: Map<number, Person>, knownRefs: Map<number, DeckRef & { card_count: number }>) {
+function timeline(db: Database, viewer: number, group: GroupRow, shown: number[], who: Map<number, Person>, knownRefs: Map<number, DeckRef & { format: string; card_count: number }>) {
   const marks = shown.map(() => "?").join(",") || "NULL";
   const messages: Message[] = [];
   const posts = db.prepare(`SELECT p.id, p.user_id, p.body, p.created_at, u.standing,
@@ -449,12 +442,12 @@ function timeline(db: Database, viewer: number, group: GroupRow, shown: number[]
   for (const d of decks) items.push({ kind: "shared", at: d.at, person: who.get(d.user_id)!, deck: knownRefs.get(d.id)! });
   for (const c of changes) {
     const cards = JSON.parse(c.cards) as { action: "add" | "cut"; name: string }[];
-    const { card_count: _n, ...deck } = knownRefs.get(c.deck_id)!;
+    const { card_count: _n, format: _f, ...deck } = knownRefs.get(c.deck_id)!;
     items.push({ kind: "changed", at: c.at, person: who.get(c.user_id)!, deck,
       added: [...new Set(cards.filter(x => x.action === "add").map(x => x.name))], cut: [...new Set(cards.filter(x => x.action === "cut").map(x => x.name))] });
   }
   for (const c of comments) {
-    const { card_count: _n, ...deck } = knownRefs.get(c.deck_id)!;
+    const { card_count: _n, format: _f, ...deck } = knownRefs.get(c.deck_id)!;
     items.push({ kind: "comment", at: c.created_at, person: who.get(c.user_id)!, deck, excerpt: c.body.length > 140 ? `${c.body.slice(0, 139)}…` : c.body });
   }
   return {

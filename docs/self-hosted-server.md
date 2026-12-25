@@ -114,13 +114,8 @@ the next offer.
 
 ## Phases
 
-2. **Friends.** Invite links, 2–4 human seats with automated seats filling the
-   rest, lobby and join page, per-seat think-time and leave handling.
+2. **Friends.** Two people with open precons play on the host's server. Next: own
+   decks, bots in the other seats and up to six players.
 3. **Windows and macOS.** Portable equivalents for systemd worker isolation and
    `flock` locks; signed builds.
 4. **Our own servers.** Same download on our machines, listed in the picker.
-
-## Open questions
-
-- Phase 2: how lifecycle binding generalizes to multiple human seats without
-  weakening seat isolation or exact recovery.

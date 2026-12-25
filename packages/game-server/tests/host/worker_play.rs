@@ -1,14 +1,14 @@
 //! Worker gameplay, bot automation, dynamic profiles, board starts, limits and auto-pay tests.
 use crate::worker_support::{
     BEARS, FOREST, Followed, Temp, board_cards, board_seat, board_start, catalog, create, decision,
-    dynamic_match, follow, go_on, keep, last_view, now, pause_and_resume, permanent, pick, request,
-    scripted_answer, settle, told, wastes,
+    dynamic_match, follow, go_on, hosted_match, keep, last_view, now, pause_and_resume, permanent,
+    pick, request, scripted_answer, settle, told, wastes,
 };
 use mtg_contracts::canonical;
 use mtg_core::{Answer, PlayerId};
 use mtg_server::protocol::{
     BoardAnswer, CommandBody, CommandExecutionStatus, Counter, ExecutionStatus, GoOnOffer,
-    LimitKind, Publication, RejectionReason, SubmissionResult,
+    LimitKind, Publication, RejectionReason, RulesResult, SubmissionResult,
 };
 use mtg_server::start::MatchStart;
 use mtg_server::worker::*;
@@ -148,6 +148,60 @@ fn matches_of_two_and_of_six_take_answers_restart_and_play_on() {
     }
 }
 #[test]
+fn two_people_play_to_the_end_each_on_their_own_stream() {
+    let (_temp, _, mut worker) = dynamic_match(2);
+    worker.set_automation(crate::support::seats("person,person"));
+    let mut policy = mtg_server::policy::Scripted::default();
+    let mut answered = [0; 2];
+    for id in 1..40 {
+        while worker.step(now(&worker), Worker::advance).unwrap() == ExecutionStatus::Running {}
+        let seat = (0..2u8)
+            .find(|&seat| observe(&worker.game, seat).unwrap().decision.is_some())
+            .unwrap();
+        let observation = observe(&worker.game, seat).unwrap();
+        let token = observation.decision.as_ref().unwrap().id.clone();
+        let answer = scripted_answer(seat, &observation, &mut policy, id);
+        let command = request(&worker, seat, id, CommandBody::Decision { token, answer });
+        let result = worker.submit(seat, command, now(&worker)).unwrap();
+        assert!(matches!(result, SubmissionResult::Accepted { .. }));
+        answered[usize::from(seat)] += 1;
+    }
+    assert!(answered.iter().all(|&count| count > 1), "{answered:?}");
+    let concede = request(&worker, 1, 40, CommandBody::Concede);
+    worker.submit(1, concede, now(&worker)).unwrap();
+    while worker.step(now(&worker), Worker::advance).unwrap() == ExecutionStatus::Running {}
+    for seat in 0..2u8 {
+        let (mut after, mut outcomes) = (0, vec![]);
+        loop {
+            let page = worker
+                .stream_page(seat, after, 32)
+                .unwrap()
+                .decode()
+                .unwrap();
+            for entry in &page.entries {
+                match &entry.publication {
+                    Publication::ViewReplaced { observation, .. } => {
+                        assert_eq!(observation.view.viewer, PlayerId(seat));
+                        let asked = observation.decision.as_ref();
+                        assert!(asked.is_none_or(|d| d.player == PlayerId(seat)));
+                    }
+                    Publication::Outcome { result } => outcomes.push(result.clone()),
+                    _ => {}
+                }
+            }
+            match page.entries.last() {
+                Some(_) if page.next.get() > after => after = page.next.get(),
+                _ => break,
+            }
+        }
+        let won = RulesResult::Win {
+            player: PlayerId(0),
+        };
+        assert_eq!(outcomes, [won]);
+    }
+}
+
+#[test]
 fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
     let (temp, projection, mut worker) = dynamic_match(4);
     worker.set_automation(crate::support::seats("bot,passive,bot,bot"));
@@ -169,6 +223,43 @@ fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
     drop(worker);
     let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
     assert_eq!(recovered.head, head);
+}
+
+/// Two decks of a format: created, stopped midway, restarted from disk, played to a result.
+#[test]
+fn a_game_of_each_kind_of_format_stops_restarts_and_ends() {
+    let mut commander = crate::support::pod_config();
+    let decks = commander.decks.iter().take(2).cloned().collect();
+    commander.decks = mtg_core::Seats::from_vec(decks).unwrap();
+    let mut pioneer = commander.clone();
+    pioneer.format = mtg_contracts::format::FormatId::parse("pioneer").unwrap();
+    for deck in pioneer.decks.iter_mut() {
+        let row = |oracle_id: &str, count| mtg_core::DeckEntry {
+            oracle_id: oracle_id.into(),
+            count,
+        };
+        deck.commanders.clear();
+        deck.cards = vec![row(FOREST, 56), row(BEARS, 4)];
+    }
+    for (config, life) in [(commander, 40), (pioneer, 20)] {
+        let (temp, projection, mut worker) = hosted_match(config);
+        worker.set_automation(crate::support::seats("bot,bot"));
+        while observe(&worker.game, 0).is_err() {
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        let players = observe(&worker.game, 0).unwrap().view.players;
+        assert!(players.iter().all(|player| player.life == life.into()));
+        while observe(&worker.game, 0).unwrap().view.turn.number < 4 {
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        let head = worker.head.clone();
+        drop(worker);
+        let mut worker = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
+        assert_eq!(worker.head, head);
+        worker.set_automation(crate::support::seats("bot,bot"));
+        while worker.step(Instant::now(), Worker::advance).unwrap() == ExecutionStatus::Running {}
+        assert!(matches!(worker.host.phase, WorkerPhase::Finished { .. }));
+    }
 }
 
 /// The seat drafting an attack reads what every seat's view says once it is declared.

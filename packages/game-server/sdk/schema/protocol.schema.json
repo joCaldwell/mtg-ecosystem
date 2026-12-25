@@ -829,6 +829,23 @@
         }
       ]
     },
+    "AnswerRule": {
+      "additionalProperties": false,
+      "description": "Always answer a trigger's yes-or-no question the same way.",
+      "properties": {
+        "accept": {
+          "type": "boolean"
+        },
+        "question": {
+          "$ref": "#/$defs/TriggerQuestion"
+        }
+      },
+      "required": [
+        "question",
+        "accept"
+      ],
+      "type": "object"
+    },
     "AnyMana": {
       "additionalProperties": false,
       "description": "The symbols a spell owes and which mana may pay them.",
@@ -4071,26 +4088,34 @@
       ]
     },
     "CardGapCode": {
-      "enum": [
-        "invalid_oracle_id",
-        "invalid_quantity",
-        "duplicate_oracle_id",
-        "archive_missing",
-        "archive_excluded",
-        "unparsed",
-        "compiler_unsupported",
-        "compiler_invalid",
-        "not_commander_legal",
-        "banned",
-        "finite_pool_exclusion",
-        "unsupported_commander_type",
-        "singleton_name",
-        "unsupported_repeat_quantity",
-        "color_identity",
-        "basic_land_color",
-        "copy_capacity_unreviewed"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "invalid_oracle_id",
+            "invalid_quantity",
+            "duplicate_oracle_id",
+            "archive_missing",
+            "archive_excluded",
+            "unparsed",
+            "compiler_unsupported",
+            "compiler_invalid",
+            "not_legal",
+            "banned",
+            "finite_pool_exclusion",
+            "unsupported_commander_type",
+            "too_many_copies",
+            "color_identity",
+            "basic_land_color",
+            "copy_capacity_unreviewed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "restricted",
+          "description": "More than one copy of a restricted card (CR 100.2a).",
+          "type": "string"
+        }
+      ]
     },
     "CardGapIssue": {
       "additionalProperties": false,
@@ -5025,7 +5050,8 @@
             "tap",
             "untap",
             "exert",
-            "behold"
+            "behold",
+            "unattach"
           ],
           "type": "string"
         },
@@ -6816,6 +6842,7 @@
             "evolve",
             "exalted",
             "exhaust",
+            "exploit",
             "extort",
             "fabricate",
             "for mirrodin!",
@@ -6835,6 +6862,7 @@
             "prowess",
             "rampage",
             "ravenous",
+            "reconfigure",
             "reinforce",
             "riot",
             "scavenge",
@@ -8034,7 +8062,7 @@
       "description": "What the seat can still pick some mana for.",
       "properties": {
         "click": {
-          "description": "The parts of `pays` for which one click picks it. A side effect, mana\nchosen on activation or a tie needs the menu, but where any mana pays,\na tie that nothing visible can tell apart goes to a color not\notherwise owed.",
+          "description": "The parts of `pays` for which one click picks it, as nothing its source\ndoes instead is better for the rest of the payment. Mana chosen on\nactivation or a tie needs the menu, but where any mana pays, a tie that\nnothing visible can tell apart goes to a color not otherwise owed. It\nmay cost something, as its option says, where all the source makes costs\nthe same.",
           "items": {
             "$ref": "#/$defs/CostPart"
           },
@@ -8218,6 +8246,23 @@
       ],
       "type": "object"
     },
+    "OpenHybrid": {
+      "additionalProperties": false,
+      "description": "A hybrid symbol, and the way it is announced to be paid.",
+      "properties": {
+        "half": {
+          "$ref": "#/$defs/HybridPayment"
+        },
+        "symbol": {
+          "$ref": "#/$defs/ColorHybridSymbol"
+        }
+      },
+      "required": [
+        "symbol",
+        "half"
+      ],
+      "type": "object"
+    },
     "OrderDirection": {
       "description": "Orientation of the submitted order, including complete cost permutations.",
       "enum": [
@@ -8287,7 +8332,8 @@
             "tap",
             "untap",
             "exert",
-            "behold"
+            "behold",
+            "unattach"
           ],
           "type": "string"
         },
@@ -8364,8 +8410,14 @@
     },
     "PassStops": {
       "additionalProperties": false,
-      "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules and this game's\nmuted abilities (an idle stop treats their activations as nothing to play).",
+      "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules, the answers it\nalways gives and this game's muted abilities (an idle stop treats their\nactivations as nothing to play).",
       "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/AnswerRule"
+          },
+          "type": "array"
+        },
         "attacked": {
           "type": "boolean"
         },
@@ -8526,6 +8578,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2b: announce the hybrid symbols anew, one way for each of the\nstep's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set\nagain, and a staged tap payment that can pay none of it is dropped.",
+          "properties": {
+            "halves": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "announce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "halves"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "step": {
               "const": "finish",
@@ -8637,6 +8710,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 601.2b: announce the hybrid symbols anew, one way for each of the\nstep's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set\nagain, and a staged tap payment that can pay none of it is dropped.",
+          "properties": {
+            "halves": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "announce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "halves"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "step": {
               "const": "finish",
@@ -8683,6 +8777,13 @@
           "properties": {
             "equivalent": {
               "type": "boolean"
+            },
+            "hybrid": {
+              "description": "CR 107.4e, 601.2b, 602.2b: the hybrid symbols of the spell or\nability being paid for, in the order of its announcement, while\n`PayAnswer::Announce` may still change how they are paid: until\na mana ability is activated for it.",
+              "items": {
+                "$ref": "#/$defs/OpenHybrid"
+              },
+              "type": "array"
             },
             "sources": {
               "items": {
@@ -9561,6 +9662,29 @@
       ],
       "type": "object"
     },
+    "PilotQuestion": {
+      "additionalProperties": false,
+      "description": "`by`: the first stack entry that asked it; `again`: another has since.",
+      "properties": {
+        "again": {
+          "type": "boolean"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "$ref": "#/$defs/TriggerQuestionOutbound"
+        }
+      },
+      "required": [
+        "question",
+        "again"
+      ],
+      "type": "object"
+    },
     "PilotStackEntry": {
       "additionalProperties": false,
       "description": "A stack entry as the stops see it: the entry's handle, else its\nspell's, so a client keys only the stack it shows; none: not keyable.",
@@ -9617,6 +9741,13 @@
           },
           "type": "array"
         },
+        "questions": {
+          "description": "The questions triggers asked the seat this game: from the second time,\nwhat it may always answer the same.",
+          "items": {
+            "$ref": "#/$defs/PilotQuestion"
+          },
+          "type": "array"
+        },
         "run": {
           "description": "How many identical triggers (one controller, the top's key) are on\ntop, when two or more.",
           "format": "uint32",
@@ -9670,7 +9801,7 @@
       "type": "object"
     },
     "PilotWhy": {
-      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; or the refusal of an optional\npayment the seat has no mana for.",
+      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; the refusal of an optional\npayment the seat has no mana for; or the seat's standing answer.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -9810,6 +9941,27 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "accept": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            },
+            "question": {
+              "$ref": "#/$defs/TriggerQuestionOutbound"
+            }
+          },
+          "required": [
+            "kind",
+            "question",
+            "accept"
           ],
           "type": "object"
         }
@@ -10561,15 +10713,34 @@
         },
         {
           "additionalProperties": false,
-          "description": "The destination of an attack. The shape identifies the legal players and permanents.",
+          "description": "CR 508.4: what an entering creature attacks. The shape identifies the\nlegal players and permanents.",
           "properties": {
+            "previous": {
+              "description": "What those entering with it attack, in the order they were asked.",
+              "items": {
+                "$ref": "#/$defs/PlayerTargetEntity"
+              },
+              "type": "array"
+            },
             "reason": {
               "const": "attack_destination",
               "type": "string"
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TokenOf"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of the several tokens one effect creates asks."
             }
           },
           "required": [
-            "reason"
+            "reason",
+            "previous"
           ],
           "type": "object"
         },
@@ -12862,6 +13033,29 @@
       ],
       "type": "object"
     },
+    "TokenOf": {
+      "additionalProperties": false,
+      "description": "One of the tokens a single effect creates, counted from one.",
+      "properties": {
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "of": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number",
+        "of"
+      ],
+      "type": "object"
+    },
     "TriggerEventRead": {
       "description": "An event operand read by a trigger, as permitted for the chooser.",
       "oneOf": [
@@ -13189,6 +13383,56 @@
           "type": "object"
         }
       ]
+    },
+    "TriggerQuestion": {
+      "additionalProperties": false,
+      "description": "A \"you may\" (CR 608.2d) a trigger asks as it resolves: the trigger, and the\nquestion with both answers as core words them, which tell apart two\nquestions of one trigger.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/TriggerKey"
+        },
+        "no": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "prompt",
+        "yes",
+        "no"
+      ],
+      "type": "object"
+    },
+    "TriggerQuestionOutbound": {
+      "additionalProperties": false,
+      "description": "A \"you may\" (CR 608.2d) a trigger asks as it resolves: the trigger, and the\nquestion with both answers as core words them, which tell apart two\nquestions of one trigger.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/TriggerKeyOutbound"
+        },
+        "no": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "prompt",
+        "yes",
+        "no"
+      ],
+      "type": "object"
     },
     "TriggerSourceRef": {
       "additionalProperties": false,
@@ -14987,6 +15231,11 @@
         {
           "const": "turned_face_up",
           "description": "CR 708.8: turned face up.",
+          "type": "string"
+        },
+        {
+          "const": "turned_face_down",
+          "description": "CR 708.2a: turned face down.",
           "type": "string"
         },
         {
@@ -17853,7 +18102,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "What players chose in secret, shown to everyone at once.",
+          "description": "CR 608.2d: the values and players chosen as an effect resolved, by who\nchose; one entry for each when one player chose several. `secretly`:\nchosen in secret, and shown to everyone now. A choice made as a\npermanent enters is on the permanent instead.",
           "properties": {
             "choices": {
               "items": {
@@ -17862,12 +18111,16 @@
               "type": "array"
             },
             "kind": {
-              "const": "choices_revealed",
+              "const": "choices_made",
               "type": "string"
+            },
+            "secretly": {
+              "type": "boolean"
             }
           },
           "required": [
             "kind",
+            "secretly",
             "choices"
           ],
           "type": "object"

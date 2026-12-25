@@ -11,12 +11,7 @@ pub(crate) fn attached_host(
     card: &crate::compose::Card<'_>,
     host: &ast::ObjectRefVariant29,
 ) -> Result<Pred, Failure> {
-    // The executable tier admits an Equipment only as its sole subtype
-    // (contracts `tiers/executes.rs`); a multi-subtype source waits there.
     if !card.attaches_as(host.r#ref) {
-        if card.attaches_among_others(host.r#ref) {
-            return Err(unsupported("trigger.what", "host_with_other_subtypes"));
-        }
         return Err(unsupported("trigger.what", "host_without_attachment"));
     }
     let mut pred = Pred(vec![Atom::Is {

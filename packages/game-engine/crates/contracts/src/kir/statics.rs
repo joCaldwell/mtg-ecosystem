@@ -161,6 +161,11 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         otherwise: Option<Vec<Keyword>>,
     },
+    /// CR 614.1e, 708.11: the source turns face up with these counters.
+    TurnsUpWithCounters {
+        kind: CounterKind,
+        amount: Amount,
+    },
     Continuous(Lasting<Open>),
     Rule {
         rule: StaticRule,
@@ -602,6 +607,7 @@ impl StaticEffect {
             | Self::EnterAsCopy { .. }
             | Self::EntersDesignated { .. }
             | Self::DayOnEntry {}
+            | Self::TurnsUpWithCounters { .. }
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
             | Self::GiveToEnter { .. } => true,
@@ -640,7 +646,9 @@ impl StaticEffect {
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersDesignated { .. } => Capability::PreparationV1,
             Self::DayOnEntry {} => Capability::DayNightV1,
-            Self::EntersWithCounters { .. } => Capability::EntryCountersV1,
+            Self::EntersWithCounters { .. } | Self::TurnsUpWithCounters { .. } => {
+                Capability::EntryCountersV1
+            }
             Self::Rule {
                 rule:
                     StaticRule::CantBeCountered {
@@ -831,6 +839,7 @@ impl crate::StaticAbility {
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }
+            | StaticEffect::TurnsUpWithCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }

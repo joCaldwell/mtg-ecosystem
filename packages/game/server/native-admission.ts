@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import { seatCountOk } from "../shared/contracts.ts";
+import { commandersFit, findFormat, playersFit, sizeFits, type Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeBoardAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
 import { MAX_BOARD_REQUEST_BYTES, type NativeCatalogService } from "./native-catalog-service.ts";
 
@@ -10,20 +10,20 @@ const unavailable = (): Unavailable => ({ state: "unavailable", reason: "native_
 const samePins = (answer: GameIdentity, pins: GameIdentity) => answer.profile === pins.profile && answer.engine_build_id === pins.engine_build_id && answer.server_build_id === pins.server_build_id && answer.catalog_sha256 === pins.catalog_sha256;
 type NativeDeck = { commanders: string[]; cards: { oracle_id: string; count: number }[] };
 
-function parseAdmissionAnswer(raw: string, pins: GameIdentity, native: readonly (NativeDeck & { fill: boolean })[]): NativeAdmission {
+function parseAdmissionAnswer(raw: string, format: Format, pins: GameIdentity, native: readonly (NativeDeck & { fill: boolean })[]): NativeAdmission {
   try {
     const answer = JSON.parse(raw);
     if (answer.version !== 1) return unavailable();
     if (answer.status === "rejected") {
-      return answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog", seat: 0 } : unavailable();
+      return answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", format: format.id, code: "catalog", seat: 0 } : unavailable();
     }
     if (answer.status !== "answered" || !samePins(answer, pins) || !Array.isArray(answer.seats) || answer.seats.length !== native.length) {
       return { state: "unavailable", reason: "identity_mismatch" };
     }
     const admitted: GameCards[] = [];
     for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; inspection?: unknown }[]).entries()) {
-      if (seat?.status === "rejected") return { state: "unsupported", code: "deck", seat: index, ...gaps(seat.inspection) };
-      const cards = seat?.status === "admitted" ? gameCards(seat.deck, native[index]) : null;
+      if (seat?.status === "rejected") return { state: "unsupported", format: format.id, code: "deck", seat: index, ...gaps(seat.inspection) };
+      const cards = seat?.status === "admitted" ? gameCards(format, seat.deck, native[index]) : null;
       if (!cards) return { state: "unavailable", reason: "identity_mismatch" };
       admitted.push(cards);
     }
@@ -79,20 +79,21 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
   return {
     identity: pins,
     lifecycle_qualified: false,
-    async admit(decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission> {
-      if (!seatCountOk(decks.length)) return unavailable();
+    async admit(id: string, decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission> {
+      const format = findFormat(id);
+      if (!format || !playersFit(format, decks.length)) return unavailable();
       const native: (NativeDeck & { fill: boolean })[] = [];
       for (const [index, deck] of decks.entries()) {
         const seat = index;
-        if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", code: "companion", seat };
+        if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", format: id, code: "companion", seat };
         const commanders = deck.cards.filter(card => card.role === "commander");
-        // CR 903.3, 702.124: one commander, or two that admit-client pairs.
-        if (commanders.length < 1 || commanders.length > 2 || commanders.some(c => c.quantity !== 1)) return { state: "unsupported", code: "deck", seat };
+        // CR 903.3, 702.124: admit-client says whether two commanders pair.
+        if (!commandersFit(format, commanders.length) || commanders.some(c => c.quantity !== 1)) return { state: "unsupported", format: id, code: "deck", seat };
         native.push({ commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), fill: deck.fill });
       }
-      const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, decks: native });
+      const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, format: id, decks: native });
       if (Buffer.byteLength(input) > 65_536 || signal.aborted) return unavailable();
-      return ask(input, signal, raw => parseAdmissionAnswer(raw, pins, native));
+      return ask(input, signal, raw => parseAdmissionAnswer(raw, format, pins, native));
     },
     async checkBoard(board: BoardStart, signal: AbortSignal): Promise<NativeBoardAdmission> {
       const input = JSON.stringify({ version: 1, operation: "check_board", ...pins, board });
@@ -110,7 +111,7 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
     validateHumanBootstrap() { return false; },
   };
 }
-// A rejected 100-card deck lists every card's gaps.
+// A rejected deck lists every card's gaps.
 const OUTPUT_LIMIT = 1 << 20;
 /** Only the library path and the bulk catalog override reach admit-client. */
 export function catalogEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -129,11 +130,11 @@ function gaps(inspection: unknown): { unplayable?: UnplayableCard[]; deck_issues
   return { ...(unplayable.length ? { unplayable } : {}), ...(issues.length ? { deck_issues: issues } : {}) };
 }
 /** An admitted seat's deck as the game records it: the request's own deck,
- * or for a filled precon the same commanders with every card at most once
- * except basic lands, which the host chose. */
-function gameCards(value: unknown, request: NativeDeck & { fill: boolean }): GameCards | null {
+ * or for a filled precon as many cards with the same commanders, the host's
+ * basic lands among them. */
+function gameCards(format: Format, value: unknown, request: NativeDeck & { fill: boolean }): GameCards | null {
   const deck = value as NativeDeck | null;
-  if (!deck || typeof deck !== "object" || !Array.isArray(deck.commanders) || deck.commanders.join("\n") !== request.commanders.join("\n") || !Array.isArray(deck.cards) || deck.cards.length > 100) return null;
+  if (!deck || typeof deck !== "object" || !Array.isArray(deck.commanders) || deck.commanders.join("\n") !== request.commanders.join("\n") || !Array.isArray(deck.cards)) return null;
   const seen = new Set<string>();
   let total = 0;
   for (const card of deck.cards as unknown[]) {
@@ -142,7 +143,7 @@ function gameCards(value: unknown, request: NativeDeck & { fill: boolean }): Gam
     seen.add(row.oracle_id); total += row.count as number;
     if (!request.fill && !request.cards.some(c => c.oracle_id === row.oracle_id && c.count === row.count)) return null;
   }
-  if (total !== 100 || !request.fill && deck.cards.length !== request.cards.length || !request.commanders.every(id => seen.has(id))) return null;
+  if (total !== request.cards.reduce((n, c) => n + c.count, 0) || !sizeFits(format, total) || !request.fill && deck.cards.length !== request.cards.length || !request.commanders.every(id => seen.has(id))) return null;
   return deck.cards.map(c => ({ oracle_id: c.oracle_id, role: request.commanders.includes(c.oracle_id) ? "commander" as const : "card" as const, quantity: c.count }));
 }
 /** Configuration is opt-in and all-or-nothing. There is deliberately no env

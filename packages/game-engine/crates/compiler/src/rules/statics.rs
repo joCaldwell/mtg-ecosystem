@@ -39,7 +39,7 @@ use conditions::*;
 pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
 use costs::{cost_modification, own_targets};
-use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
+use entry::{as_enters, as_turned_up, enters_tapped, enters_with_counters, entry_payment_choice};
 pub(crate) use entry::{kept_by_trigger, kept_domains};
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};
@@ -320,6 +320,9 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             StaticEffect::EntersWithCounters { .. } => {
                 return Err(gap("enters-with-counters:conditional"));
             }
+            StaticEffect::TurnsUpWithCounters { .. } => {
+                return Err(gap("as-turned-face-up:conditional"));
+            }
             StaticEffect::EntersDesignated { .. } => {
                 return Err(gap("enters-prepared:conditional"));
             }
@@ -498,7 +501,7 @@ pub(crate) fn lower_static(
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
         S::AsEnters(x) => return as_enters(x),
-        S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
+        S::AsTurnedFaceUp(x) => return as_turned_up(x),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
         S::PreventDamage(x) => static_prevention(&x.prevention, site)?,

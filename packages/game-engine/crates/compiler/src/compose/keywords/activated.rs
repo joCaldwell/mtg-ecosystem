@@ -71,7 +71,7 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     program.instructions.push(Instruction::Kernel {
         source_block: i.block,
         node: kir::Node::Do(kir::Verb::Attach {
-            what: kir::Ref::Source,
+            what: kir::SetExpr::source(),
             to: kir::Ref::Target {
                 slot: 0,
                 member: None,
@@ -86,6 +86,59 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             .collect::<Result<_, _>>()?,
         ..activation(FunctioningZone::Battlefield, i.cost()?, program)
     })
+}
+
+/// CR 702.151a: two activated abilities, each at sorcery speed. That it stops
+/// being a creature (CR 702.151b) comes with the attaching, whatever does it.
+pub(super) fn reconfigure(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let ability = |target: Option<TargetSpec>, verb, restriction| -> Result<Piece, Failure> {
+        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+        program.targets.extend(target);
+        program.instructions.push(Instruction::Kernel {
+            source_block: i.block,
+            node: kir::Node::Do(verb),
+        });
+        Ok(Piece::Activated(ActivatedAbility {
+            restriction,
+            ..activation(FunctioningZone::Battlefield, i.cost()?, program)
+        }))
+    };
+    let mut creature = Pred::creatures();
+    creature.0.push(kir::Atom::ControlledBy {
+        player: kir::PlayerExpr::you(Context::Activated),
+    });
+    creature.0.push(kir::Atom::IsNot {
+        object: kir::Ref::Source,
+    });
+    let attached = ActivationRestriction {
+        window: None,
+        limit: None,
+        condition: Some(kir::Cond::Satisfies {
+            object: kir::Ref::AttachedTo,
+            filter: Pred::creatures(),
+        }),
+    };
+    Ok(vec![
+        ability(
+            Some(TargetSpec::enchant(kir::TargetKind::permanent(creature))),
+            kir::Verb::Attach {
+                what: kir::SetExpr::source(),
+                to: kir::Ref::Target {
+                    slot: 0,
+                    member: None,
+                },
+            },
+            None,
+        )?,
+        ability(
+            None,
+            kir::Verb::ClearStatus {
+                what: kir::SetExpr::source(),
+                status: kir::ClearedStatus::Attachment,
+            },
+            Some(attached),
+        )?,
+    ])
 }
 
 /// The words of "equip [quality]" and what they ask of the creature.

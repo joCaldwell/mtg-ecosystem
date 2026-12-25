@@ -171,8 +171,8 @@ fn validate_characteristic_identity(
     // CR 708.2: face-down facts have the face-down copiable values. Any
     // card can be manifested face down (CR 701.40a), never transformed.
     if face_down.is_some() && transforms > 0
-        || matches!(face_down, Some(FaceDown::Listed(_)))
-            && (zone != Zone::Battlefield || txn.state.rules.tokens.contains_key(&source.card))
+        || matches!(face_down, Some(FaceDown::Turned | FaceDown::Listed(_)))
+            && zone != Zone::Battlefield
     {
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
@@ -247,6 +247,7 @@ fn frozen_damage_source_matches(
         loyalty_used_turn: frozen.loyalty_used_turn,
         attached_to: frozen.attached_to,
         bestowed: frozen.bestowed,
+        reconfigured: frozen.reconfigured,
         attachment_timestamp: frozen.attachment_timestamp,
         phased_out: frozen.phased_out,
         exiled_face_down: frozen.exiled_face_down,
@@ -289,6 +290,7 @@ fn validate_source_appearance(
             loyalty_used_turn: fact.loyalty_used_turn,
             attached_to: fact.attached_to,
             bestowed: fact.bestowed,
+            reconfigured: fact.reconfigured,
             attachment_timestamp: fact.attachment_timestamp,
             phased_out: fact.phased_out,
             exiled_face_down: fact.exiled_face_down,

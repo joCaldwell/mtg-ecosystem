@@ -9,7 +9,7 @@
 //! - `stack`: assembling, stepping, ordering, and completing stack activation and spell payments.
 use super::*;
 use activation_life::{ActivationLife, LifeNumber, LifeQuote};
-use mtg_contracts::kir::{CounterKind, KeywordAction};
+use mtg_contracts::kir::{CounterKind, KeywordAction, Ref};
 use seat_sample::SeatSampleProgress;
 use std::borrow::Cow;
 
@@ -40,9 +40,10 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
+        grantor: Option<ObjectId>,
         terms: &Terms<A>,
     ) -> Result<(), String> {
-        check_activation_source_terms(self, player, source, terms)
+        check_activation_source_terms(self, player, source, grantor, terms)
     }
 
     #[inline]
@@ -60,9 +61,10 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
+        grantor: Option<ObjectId>,
         term: &CostTerm<A>,
     ) -> Result<(), String> {
-        check_cost_term(self, player, source, term)
+        check_cost_term(self, player, source, grantor, term)
     }
 }
 
@@ -89,26 +91,37 @@ pub(super) fn payment_terms(txn: &RulesTxn) -> Option<Vec<BoundCostTerm>> {
     Some(payment.terms)
 }
 
+/// CR 113.10a: the permanent that gives the source this ability, for a cost
+/// that names it.
+pub(super) fn grantor_of(ability: &ability_layers::ActivatedKey) -> Option<ObjectId> {
+    match ability.granted()? {
+        ability_layers::GrantKey::Static { grantor, .. } => Some(*grantor),
+        _ => None,
+    }
+}
+
 /// The terms of an unpaid activation but its life: mana abilities can still
 /// gain that, and the payment itself checks it (CR 601.2g-h).
 pub(super) fn check_terms_beside_life<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
+    grantor: Option<ObjectId>,
     terms: &Terms<A>,
 ) -> Result<(), String> {
     (terms.0.iter())
         .filter(|term| !matches!(term, CostTerm::Life(_)))
-        .try_for_each(|term| txn.check_cost_term(player, source, term))
+        .try_for_each(|term| txn.check_cost_term(player, source, grantor, term))
 }
 fn check_activation_source_terms<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
+    grantor: Option<ObjectId>,
     terms: &Terms<A>,
 ) -> Result<(), String> {
     for term in &terms.0 {
-        txn.check_cost_term(player, source, term)?;
+        txn.check_cost_term(player, source, grantor, term)?;
     }
     Ok(())
 }
@@ -189,6 +202,7 @@ fn check_cost_term<A: LifeQuote>(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
+    grantor: Option<ObjectId>,
     term: &CostTerm<A>,
 ) -> Result<(), String> {
     match term {
@@ -235,7 +249,11 @@ fn check_cost_term<A: LifeQuote>(
             .loyalty_after_cost(player, source, &term.loyalty().unwrap_or_default())
             .map(|_| ())
             .map_err(|_| ILLEGAL_ORDER.into()),
-        CostTerm::The { act, .. } => {
+        CostTerm::The { act, what } => {
+            let source = match what {
+                Ref::Grantor => grantor.ok_or(ILLEGAL_ORDER)?,
+                _ => source,
+            };
             let allowed = match act {
                 // CR 602.2a, 702.49a: a hand card discards or reveals itself.
                 Act::Discard | Act::Reveal => txn.hand_activation_source_payable(player, source),
@@ -248,6 +266,7 @@ fn check_cost_term<A: LifeQuote>(
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 Act::Untap => txn.source_symbol_payable(player, source, true)?,
+                Act::Unattach => attachments::attached(txn, source),
                 Act::Behold | Act::Tap => false,
             };
             if !allowed {
@@ -335,6 +354,10 @@ pub(in crate::engine) fn object_cost_event(
         Act::Sacrifice => ProposedEvent::Sacrifice { object, player },
         Act::Tap => ProposedEvent::Tap { object },
         Act::Untap => ProposedEvent::Untap { object },
+        Act::Unattach => ProposedEvent::Attach {
+            object,
+            target: None,
+        },
         Act::Exert => paid_action(txn, object, KeywordAction::Exert)?,
         Act::Behold if txn.is_battlefield_object(object) => {
             paid_action(txn, object, KeywordAction::Behold)?

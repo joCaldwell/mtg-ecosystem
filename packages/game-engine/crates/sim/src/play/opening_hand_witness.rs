@@ -129,7 +129,12 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn new(staged: &'static Staged, index: u32, starting: u8) -> Self {
         mtg_core::install_build_identity(*crate::BUILD).unwrap();
-        let tpl = DynamicPodTemplate::admit(&staged.0, &staged.1.clone().into()).unwrap();
+        let tpl = DynamicPodTemplate::admit(
+            &staged.0,
+            mtg_contracts::format::FormatId::of_fixed_profiles(),
+            &staged.1.clone().into(),
+        )
+        .unwrap();
         let pod = tpl
             .prepare(PlayerId(starting), seed_for("cap53-opening-hand", index), 0)
             .unwrap();

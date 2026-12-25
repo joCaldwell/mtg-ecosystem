@@ -68,6 +68,29 @@ pub(in crate::engine::kir::control) fn current_pick(
     Ok(player == chooser && ordered(txn, player, objects) == remaining)
 }
 
+/// CR 608.2d: the members of `from` that `node`'s choice may take now: none
+/// that the action it is for can't affect.
+pub(in crate::engine::kir::control) fn pickable(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    from: &SetExpr,
+) -> Result<Vec<ObjectId>, String> {
+    let mut objects = txn.control_objects(task, from)?;
+    if let (Node::Choose { var, .. }, Some(body)) = (node.unnamed(), node.done_to_pick()) {
+        let mut child = task.child(0);
+        let mut possible = vec![];
+        for object in objects {
+            (child.bindings).insert(*var, Binding::Objects(vec![object]));
+            if txn.performable(&child, body)? {
+                possible.push(object);
+            }
+        }
+        objects = possible;
+    }
+    Ok(objects)
+}
+
 /// A pick of one among exactly one object has one answer, made without
 /// asking: an earlier step's live result ("it", CR 701.3a, 608.2c), or an
 /// object every player sees (CR 400.2): on the battlefield or stack, or face
@@ -378,7 +401,7 @@ pub(super) fn step_object_choice(
         let Some(named) = choosing::named_chooser(txn, &task, chooser)? else {
             return txn.return_kernel(task.resume);
         };
-        (named, txn.control_objects(&task, from)?)
+        (named, pickable(txn, &task, node, from)?)
     };
     if choosing::nobody_chooses(txn, named)? {
         return txn.return_kernel(task.resume);
@@ -471,7 +494,7 @@ fn bind_pick(
     selected: Vec<ObjectId>,
 ) -> Result<(), String> {
     let node = txn.node_at(&task)?.0;
-    let taps = node.tap_choice().is_some();
+    let free = node.free_choice().is_some();
     // CR 118.12: a pick no one was asked for had nothing to pick from.
     if node.decided_choice().is_some() {
         let decision = match &task.stage {
@@ -482,7 +505,7 @@ fn bind_pick(
         txn.record_decision(&task, decision)?;
     }
     // CR 107.1c: choosing zero performs no step.
-    if taps && selected.is_empty() {
+    if free && selected.is_empty() {
         return txn.return_kernel(task.resume);
     }
     // CR 701.54d: save the selection even when the designation already holds.

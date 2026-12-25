@@ -330,6 +330,22 @@ pub(super) fn validate_entry(
                 invalid("entry-counters")
             }
         }
+        StaticEffect::TurnsUpWithCounters { kind, amount } => {
+            // CR 708.11: read as the permanent turns up, already in play.
+            let counted = Counting {
+                site: Site {
+                    links: Links::of(definition),
+                    ..Site::permanents(Moment::Now)
+                },
+                read: Read::Entry(&definition.cast_options),
+            };
+            let steady = matches!(amount, Amount::Fixed { .. } | Amount::Count { .. });
+            if on_battlefield && kind.admitted() && steady && counted.supplies(amount) {
+                Ok(())
+            } else {
+                invalid("turn-up-counters")
+            }
+        }
         _ => unreachable!("non-entry effect passed to validate_entry"),
     }
 }

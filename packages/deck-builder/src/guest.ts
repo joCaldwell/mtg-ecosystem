@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Actor } from "./actor.ts";
 import type { Database } from "./sqlite.ts";
 import { ServiceError } from "./errors.ts";
+import { DEFAULT_FORMAT, FORMAT_IDS, formatOf } from "./formats.ts";
 import { deckState, type DeckState } from "./state.ts";
 import { dealtDeck } from "./playtest/service.ts";
 import { MAX_RESULTS, SEARCH_SORTS, search } from "./search/index.ts";
@@ -34,7 +35,7 @@ const card = fields.extend({ oracle_id: oid, maybe: z.union([z.literal(0), z.lit
   c => c.maybe ? c.role === "card" && c.quantity === 1 : !c.maybe_note,
 );
 const snapshot = z.strictObject({
-  name, category, brief, cards: z.array(card).max(300),
+  name, category, format: z.enum(FORMAT_IDS).default(DEFAULT_FORMAT.id), brief, cards: z.array(card).max(300),
   tags: z.array(z.strictObject({ id: key, name })).max(64),
   slots: z.array(slot.extend({ id: key })).max(64),
 }).refine(deck => deck.cards.reduce((n, c) => n + c.tag_ids.length + c.secondary_slot_ids.length, 0) <= 1500);
@@ -44,6 +45,7 @@ const action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read") }),
   z.strictObject({ kind: z.literal("rename"), name }),
   z.strictObject({ kind: z.literal("category"), category }),
+  z.strictObject({ kind: z.literal("format"), format: z.enum(FORMAT_IDS) }),
   z.strictObject({ kind: z.literal("add"), oid, patch }),
   z.strictObject({ kind: z.literal("patch"), oid, patch }),
   z.strictObject({ kind: z.literal("remove"), oid }),
@@ -96,7 +98,7 @@ export function guestDeck(db: Database, body: unknown) {
   try {
     const user = db.prepare("INSERT INTO users(handle, display_name) VALUES(?, 'Guest')").run(randomBytes(12).toString("hex"));
     const actor: Actor = { user_id: Number(user.lastInsertRowid), via: "ui", label: "ui" };
-    const id = createDeck(db, actor, deck.name);
+    const id = createDeck(db, actor, deck.name, { format: deck.format });
     const tags = new Vocabulary(), slots = new Vocabulary();
     for (const t of deck.tags) tags.bind(t.id, createTag(db, actor, id, t.name));
     for (const s of deck.slots) slots.bind(s.id, createSlot(db, actor, id, s.name, s.target_min, s.target_max));
@@ -137,6 +139,7 @@ export function guestDeck(db: Database, body: unknown) {
       }
       case "rename": renameDeck(db, actor, id, a.name); break;
       case "category": setDeckCategory(db, actor, id, a.category); break;
+      case "format": applyChanges(db, actor, id, [], { kind: "edit", format: formatOf(a.format) }); break;
       case "brief": updateBrief(db, actor, id, a.patch, a.expected); break;
       case "add": addCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
       case "patch": patchCard(db, actor, id, a.oid, { ...a.patch, ...assignments(a.patch) }); break;
@@ -161,7 +164,7 @@ export function guestDeck(db: Database, body: unknown) {
       secondary_slot_ids: c.secondary_slot_ids.map(slots.project), tag_ids: c.tag_ids.map(tags.project),
     }));
     const next = snapshot.safeParse({
-      name: view.deck.name, category: view.deck.category,
+      name: view.deck.name, category: view.deck.category, format: view.deck.format,
       brief: { thesis: view.brief.thesis, constraints_md: view.brief.constraints_md },
       tags: view.tags.map(t => ({ id: tags.project(t.id), name: t.name })),
       slots: view.slots.map(({ id, name, target_min, target_max }) => ({ id: slots.project(id), name, target_min, target_max })),

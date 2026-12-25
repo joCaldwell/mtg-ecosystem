@@ -6,7 +6,7 @@ import { faceOf } from "../../domain/table.ts";
 // `BoardStart`). Every field is what the playtest recorded; a fact with no
 // field goes in `unexplained`, and one the table doesn't know is sent as
 // unknown, so the engine refuses it and the player settles it.
-export type Session = Pick<PlaytestView["session"], "frame" | "cards">;
+export type Session = Pick<PlaytestView["session"], "frame" | "cards" | "starting_life">;
 export type Frame = Session["frame"];
 export type Playing = BoardStart["seats"][number];
 export type Card = Playing["hand"][number];
@@ -164,7 +164,7 @@ export const tokenIds = ({ frame: f, cards }: Session): string[] =>
   }))].sort();
 
 /** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
-export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
+export function boardStart({ frame: f, cards, starting_life }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
   const seats = liveSeats(f);
   const at = (seat: number) => seats.indexOf(seat);
   const held = (zone: Zone) => f.zones[zone].filter((id) => !leftOut(f, choices, id));
@@ -259,7 +259,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     say(own("companion").length, "companion");
     say(state.initiative, "initiative");
     return {
-      life: amount(opponent ? opponent.life : f.life), starting_life: "40", counters: Object.fromEntries(Object.entries(state.counters).flatMap(([name, n]) => (n ? [[name, amount(n)]] : []))),
+      life: amount(opponent ? opponent.life : f.life), starting_life: amount(starting_life), counters: Object.fromEntries(Object.entries(state.counters).flatMap(([name, n]) => (n ? [[name, amount(n)]] : []))),
       mana: Object.fromEntries(Object.entries(state.mana ?? {}).map(([color, n]) => [color, amount(n)])),
       citys_blessing: !!state.citys_blessing, ring_temptations: amount(Math.max(state.temptations ?? 0, ring.length ? 1 : 0)),
       commanders, ...zones, unexplained,

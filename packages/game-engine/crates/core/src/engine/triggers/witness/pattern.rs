@@ -357,11 +357,14 @@ pub(super) fn pattern_holds(
         EventPattern::Sacrifices {
             player,
             object: pred,
+            during,
         } => {
-            matches!(&witness, TriggerEventWitness::Sacrificed { player: actor, object: sacrificed, .. }
+            matches!(&witness, TriggerEventWitness::Sacrificed { player: actor, object: sacrificed, during: done, .. }
                 if player_in(player, Some(*actor), players)
                     && sacrificed.zone == Zone::Battlefield
-                    && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), players, sacrificed.object, &identity))
+                    && holds(pred, Some(&observers.frozen_event_fact(sacrificed)), players, sacrificed.object, &identity)
+                    && during.as_ref().is_none_or(|during| done.as_ref().is_some_and(|done| done.action == during.action
+                        && holds(&during.by, Some(&observers.frozen_event_fact(&done.by)), players, done.by.object, &identity))))
         }
         // CR 509.3b, 509.3d, 509.3f: one pair, both creatures as
         // they were declared.

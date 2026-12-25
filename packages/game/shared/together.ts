@@ -18,6 +18,7 @@ export interface SeatWait { seat: number; since: number; host_since: number }
 export interface HostGameRef { id: string; identity: GameIdentity; catalog_sha256?: string }
 /** What a host needs to create or recover a match: no names, accounts or deck names. */
 export interface HostGame extends HostGameRef {
+  format: string;
   /** Every seat, 0 first. */
   modes: SeatMode[];
   /** The decks as played, seat 0 first; null for a game that begins from a board. */
@@ -33,7 +34,7 @@ export interface SeatCall extends HostGameRef { seat: number }
 export interface SeatRequest extends SeatCall { request: NativeGameProxyRequest }
 
 /** `GET /api/games/:id/recap` for a shared game: its result and nothing else. Any other game's is a `GameRecap`. */
-export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatView, "seat" | "handle" | "commanders" | "outcome">[] }
+export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatView, "seat" | "handle" | "commanders" | "deck_name" | "outcome">[] }
 
 /** The host's answer from `POST /api/games/shared`. */
 export type SharedStart = { problem: LobbyProblem } | { game: GameView; opening?: GameOpening };

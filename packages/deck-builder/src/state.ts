@@ -107,6 +107,8 @@ export function publicDeckState(db: Database, viewer: Actor | null, slug: string
       commander: view.cards.filter(c => c.role === "commander" && !c.maybe).map(c => c.name),
       color_identity: view.deck.color_identity,
       category: view.deck.category,
+      format: view.deck.format,
+      cover_oracle_id: view.deck.cover_oracle_id,
       visibility: row.visibility,
       // Only its owner and admins read a withheld deck; they see why (§19.6).
       withheld: deckWithheld(db, row.id),

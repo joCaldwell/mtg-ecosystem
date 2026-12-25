@@ -3,8 +3,8 @@
 use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
-    Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, LibraryOrder,
-    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Context, Destination, EntryFace, EventObjectRole, EventPattern, LibraryOrder, LibraryPlace,
+    Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -354,7 +354,7 @@ impl Walk<'_, '_> {
                 face_down: true,
                 ..
             }
-        ) || matches!(to, Destination::Battlefield { face, .. } if unlisted(face))
+        ) || matches!(to, Destination::Battlefield { face, .. } if manifests(face))
         {
             return Ok(Tiers::EXECUTES);
         }
@@ -417,6 +417,14 @@ impl Walk<'_, '_> {
                     return unaudited("attached entry face");
                 }
             }
+            // CR 708.5: the order several unseen cards arrive in would tell
+            // something of them.
+            if face.face_down().is_some_and(|entry| !entry.mana_turn_up)
+                && !from
+                    .is_some_and(|from| !matches!(from.at, At::Hand | At::Hidden | At::Unproven))
+            {
+                return unaudited("face-down entry of unseen cards");
+            }
             // CR 611.2e: a stated power and toughness needs a creature card.
             // What a permanent became is the card the text describes.
             if !changes.is_empty()
@@ -425,12 +433,12 @@ impl Walk<'_, '_> {
                 return unaudited("entry characteristics on this move");
             }
         }
-        // CR 701.40a: a member with no listing must belong to the
-        // manifesting player's audited prefix.
+        // CR 701.40a: a manifested card must belong to the manifesting
+        // player's audited prefix.
         if let Destination::Battlefield {
             face, controller, ..
         } = to
-            && unlisted(face)
+            && manifests(face)
         {
             // CR 701.40a: so may one card its player chose from their hand.
             if from.is_some_and(|from| {
@@ -696,10 +704,7 @@ fn named_alive(named: Named) -> bool {
     matches!(named, Named::Taken | Named::Pick)
 }
 
-/// CR 708.2a: a face-down entrant with no listing of its own.
-fn unlisted(face: &EntryFace) -> bool {
-    matches!(
-        face,
-        EntryFace::FaceDown(FaceDownEntry { listing: None, .. })
-    )
+/// CR 701.40a, 701.58a: a card nobody has to have seen enters face down.
+fn manifests(face: &EntryFace) -> bool {
+    face.face_down().is_some_and(|entry| entry.mana_turn_up)
 }

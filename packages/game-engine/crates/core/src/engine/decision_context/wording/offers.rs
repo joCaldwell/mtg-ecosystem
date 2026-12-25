@@ -17,9 +17,9 @@ use mtg_contracts::{
     Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, KeywordAction,
-        LibraryPlace, Node, Past, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn,
+        KeywordAction, LibraryPlace, Node, ObjectDesignation, Past, Pay, PlayPrice, PlayerExpr,
+        Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -249,6 +249,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             face:
                 EntryFace::FaceDown(FaceDownEntry {
                     ward,
+                    mana_turn_up: true,
                     listing: None,
                 }),
             ..
@@ -334,6 +335,11 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 ("Choose where to put counters", "Put counters", "Put none")
             }
             Some(Verb::CreateTokens { .. }) => ("Choose a token to copy", "Copy", "Copy none"),
+            // CR 701.54a: the choice is who becomes the Ring-bearer.
+            Some(Verb::DesignateObjects {
+                designation: ObjectDesignation::RingBearer,
+                ..
+            }) => ("Choose your Ring-bearer", "Choose", "Choose none"),
             Some(Verb::DesignateObjects { .. }) => ("Choose a creature", "Choose", "Choose none"),
             _ => ("Choose cards", "Choose", "Choose none"),
         },
@@ -508,7 +514,11 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Mill { .. }) => ("Mill cards?", "Mill", "Skip milling"),
         Some(Counter { .. }) => ("Counter it?", "Counter", "Skip counter"),
         Some(CopyCard { .. } | CopyStackObject { .. }) => ("Make a copy?", "Copy", "Don't copy"),
-        Some(ChangeFace { .. }) => ("Transform it?", "Transform", "Keep this face"),
+        Some(ChangeFace { to, .. }) => match to {
+            FaceTurn::Other => ("Transform it?", "Transform", "Keep this face"),
+            FaceTurn::Up => ("Turn it face up?", "Turn face up", "Leave face down"),
+            FaceTurn::Down(_) => ("Turn it face down?", "Turn face down", "Leave face up"),
+        },
         _ if step.proliferate_choice() => ("Proliferate?", "Proliferate", "Skip proliferate"),
         _ if choices::counters_on_chosen(step).is_some() => {
             ("Put counters on it?", "Put counters", "Skip counters")
@@ -927,7 +937,9 @@ fn named_prompt(
         } => target_slot(target)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
-            what: Ref::Target { slot, member },
+            what: SetExpr::One {
+                object: Ref::Target { slot, member },
+            },
             ..
         } => TargetUse::of(slot, member),
         _ => return None,

@@ -94,7 +94,7 @@ pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option
     let index = named::instruction(cx, &from)
         .filter(|&index| {
             let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-            node.unnamed().tap_choice().is_some()
+            node.unnamed().free_choice().is_some()
         })
         .ok_or_else(|| operand("tap", "x_scope"))?;
     let id = card_result::keep(cx, index);

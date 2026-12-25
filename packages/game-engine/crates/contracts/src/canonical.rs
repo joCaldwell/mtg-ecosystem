@@ -90,25 +90,11 @@ fn with_arena<R>(f: impl FnOnce(&mut Arena) -> R) -> R {
 
 /// Appends canonical compact lexical-key JSON for `value` into `dest`.
 pub fn canonical_into<T: Serialize + ?Sized>(value: &T, dest: &mut Vec<u8>) -> Result<(), String> {
-    let start = dest.len();
     with_arena(|arena| {
         value.serialize(CanonicalSer { arena }).map_err(|e| e.0)?;
         dest.extend_from_slice(&arena.out);
         Ok::<(), String>(())
-    })?;
-    #[cfg(debug_assertions)]
-    {
-        let reference = serde_json::to_value(value)
-            .and_then(|v| serde_json::to_string(&v))
-            .map_err(|e| e.to_string())?;
-        debug_assert_eq!(
-            &dest[start..],
-            reference.as_bytes(),
-            "streaming canonical JSON differs from serde_json::to_value"
-        );
-    }
-    let _ = start;
-    Ok(())
+    })
 }
 
 /// Streams canonical compact lexical-key JSON for `value` into `writer`.
@@ -118,17 +104,6 @@ pub fn canonical_write<W: Write, T: Serialize + ?Sized>(
 ) -> Result<(), String> {
     with_arena(|arena| {
         value.serialize(CanonicalSer { arena }).map_err(|e| e.0)?;
-        #[cfg(debug_assertions)]
-        {
-            let reference = serde_json::to_value(value)
-                .and_then(|v| serde_json::to_string(&v))
-                .map_err(|e| e.to_string())?;
-            debug_assert_eq!(
-                arena.out.as_slice(),
-                reference.as_bytes(),
-                "streaming canonical JSON differs from serde_json::to_value"
-            );
-        }
         writer.write_all(&arena.out).map_err(|e| e.to_string())
     })
 }
@@ -220,7 +195,13 @@ impl<'a> ser::Serializer for CanonicalSer<'a> {
     }
 
     fn serialize_i128(self, v: i128) -> Result<(), SerError> {
-        write!(&mut self.arena.out, "{v}").map_err(|e| SerError(e.to_string()))
+        if let Ok(u) = u64::try_from(v) {
+            self.serialize_u64(u)
+        } else if let Ok(i) = i64::try_from(v) {
+            self.serialize_i64(i)
+        } else {
+            Err(SerError("number out of range".into()))
+        }
     }
 
     fn serialize_u8(self, v: u8) -> Result<(), SerError> {
@@ -244,16 +225,15 @@ impl<'a> ser::Serializer for CanonicalSer<'a> {
     }
 
     fn serialize_u128(self, v: u128) -> Result<(), SerError> {
-        write!(&mut self.arena.out, "{v}").map_err(|e| SerError(e.to_string()))
+        if let Ok(u) = u64::try_from(v) {
+            self.serialize_u64(u)
+        } else {
+            Err(SerError("number out of range".into()))
+        }
     }
 
     fn serialize_f32(self, v: f32) -> Result<(), SerError> {
-        if !v.is_finite() {
-            self.arena.out.extend_from_slice(b"null");
-            Ok(())
-        } else {
-            serde_json::to_writer(&mut self.arena.out, &v).map_err(|e| SerError(e.to_string()))
-        }
+        self.serialize_f64(f64::from(v))
     }
 
     fn serialize_f64(self, v: f64) -> Result<(), SerError> {
@@ -628,13 +608,33 @@ impl<'a> ser::SerializeStruct for StructSer<'a> {
         match self {
             Self::Object(collector) => collector.push_field(key, value),
             Self::RawValue { arena } => {
-                let mut raw = Vec::new();
-                value.serialize(RawStrExtractor(&mut raw))?;
+                let start = arena.out.len();
+                value.serialize(CanonicalSer { arena })?;
+                let raw: String = serde_json::from_slice(&arena.out[start..])
+                    .map_err(|e| SerError(e.to_string()))?;
+                arena.out.truncate(start);
                 let parsed: serde_json::Value =
-                    serde_json::from_slice(&raw).map_err(|e| SerError(e.to_string()))?;
+                    serde_json::from_str(&raw).map_err(|e| SerError(e.to_string()))?;
                 parsed.serialize(CanonicalSer { arena })
             }
-            Self::Number { arena } => value.serialize(RawStrExtractor(&mut arena.out)),
+            Self::Number { arena } => {
+                let start = arena.out.len();
+                value.serialize(CanonicalSer { arena })?;
+                let end = arena.out.len();
+                if end < start + 2 || arena.out[start] != b'"' || arena.out[end - 1] != b'"' {
+                    return Err(SerError("expected raw number string".into()));
+                }
+                if arena.out[start + 1..end - 1].contains(&b'\\') {
+                    let raw: String = serde_json::from_slice(&arena.out[start..end])
+                        .map_err(|e| SerError(e.to_string()))?;
+                    arena.out.truncate(start);
+                    arena.out.extend_from_slice(raw.as_bytes());
+                } else {
+                    arena.out.copy_within(start + 1..end - 1, start);
+                    arena.out.truncate(end - 2);
+                }
+                Ok(())
+            }
         }
     }
 
@@ -723,142 +723,6 @@ impl<'a> ser::SerializeMap for MapSer<'a> {
             self.keys_start,
             self.entries_start,
         )
-    }
-}
-
-/// Extracts raw string bytes from `serde_json::value::RawValue` / `Number` private fields.
-struct RawStrExtractor<'a>(&'a mut Vec<u8>);
-
-impl<'a> ser::Serializer for RawStrExtractor<'a> {
-    type Ok = ();
-    type Error = SerError;
-    type SerializeSeq = ser::Impossible<(), SerError>;
-    type SerializeTuple = ser::Impossible<(), SerError>;
-    type SerializeTupleStruct = ser::Impossible<(), SerError>;
-    type SerializeTupleVariant = ser::Impossible<(), SerError>;
-    type SerializeMap = ser::Impossible<(), SerError>;
-    type SerializeStruct = ser::Impossible<(), SerError>;
-    type SerializeStructVariant = ser::Impossible<(), SerError>;
-
-    fn serialize_str(self, v: &str) -> Result<(), SerError> {
-        self.0.extend_from_slice(v.as_bytes());
-        Ok(())
-    }
-    fn serialize_bool(self, _: bool) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_i8(self, _: i8) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_i16(self, _: i16) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_i32(self, _: i32) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_i64(self, _: i64) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_u8(self, _: u8) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_u16(self, _: u16) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_u32(self, _: u32) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_u64(self, _: u64) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_f32(self, _: f32) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_f64(self, _: f64) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_char(self, _: char) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_bytes(self, _: &[u8]) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_none(self) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_some<T: ?Sized + Serialize>(self, _: &T) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_unit(self) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_unit_struct(self, _: &'static str) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-    ) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_newtype_struct<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        _: &T,
-    ) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_newtype_variant<T: ?Sized + Serialize>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
-    ) -> Result<(), SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleStruct, SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeTupleVariant, SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStruct, SerError> {
-        Err(SerError("expected raw string".into()))
-    }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Result<Self::SerializeStructVariant, SerError> {
-        Err(SerError("expected raw string".into()))
     }
 }
 

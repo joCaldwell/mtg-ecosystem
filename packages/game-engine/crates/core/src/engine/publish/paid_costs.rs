@@ -44,6 +44,19 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         _ => CostCardZone::Battlefield,
     };
     objects.extend(terms.iter().filter_map(|term| match term {
+        // CR 113.7a: the permanent that granted the ability, as announced.
+        CostTerm::The {
+            act,
+            what: mtg_contracts::kir::Ref::Grantor,
+        } => match entry.kind.grantor_facts() {
+            Some(actions::GrantorFacts::Object { handles, .. }) => Some(VisiblePaidObject {
+                action: PaidAction::new(*act, own_zone),
+                source: false,
+                handle: handles.get(usize::from(viewer.0)).map(O::from),
+                name: None,
+            }),
+            _ => None,
+        },
         CostTerm::The { act, .. } => Some(VisiblePaidObject {
             action: PaidAction::new(*act, own_zone),
             source: true,

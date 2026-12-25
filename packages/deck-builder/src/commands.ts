@@ -18,7 +18,7 @@ export interface CommandMeta {
   global_resources: Resource[];
   deck_ids: number[];
   decks: Array<{ id: number; revision: number | null; edit_version: number | null; deleted: boolean;
-    computed?: { card_count: number; delta_to_100: number; pending: ReturnType<typeof getDeck>["computed"]["pending"] };
+    computed?: { card_count: number; pending: ReturnType<typeof getDeck>["computed"]["pending"] };
     delta?: { card_count: number };
     warnings?: Finding[];
   }>;
@@ -94,7 +94,7 @@ function runCommand<T>(db: Database, actor: Actor, options: CommandOptions, exec
           const row = db.prepare("SELECT revision,edit_version FROM decks WHERE id=? AND user_id=?").get(id, actor.user_id) as { revision: number; edit_version: number } | undefined;
           const view = row && resources.includes("deck") ? getDeck(db, actor, id) : null;
           return { id, revision: row?.revision ?? null, edit_version: row?.edit_version ?? null, deleted: !row,
-            ...(view ? { computed: { card_count: view.computed.card_count, delta_to_100: view.computed.delta_to_100, pending: view.computed.pending }, warnings: checkDeck(db, actor, id) } : {}),
+            ...(view ? { computed: { card_count: view.computed.card_count, pending: view.computed.pending }, warnings: checkDeck(db, actor, id) } : {}),
             ...(id === deckId && before !== undefined ? { delta: { card_count: (view?.computed.card_count ?? (row ? before : 0)) - before } } : {}),
           };
         }),

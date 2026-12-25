@@ -1,3 +1,4 @@
+import { byName, seatName } from './seat-names.ts';
 import type { PrintedCard } from '@multiverse/game-server-sdk';
 import type { PlayLogCard, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair } from '@multiverse/game-ui/badges';
@@ -5,20 +6,21 @@ import { facesOf } from './live-faces.ts';
 import { lit } from './live-log-details.ts';
 import { turnOf } from './live-log-drafts.ts';
 import type { LiveLog, ShownTurns } from './live-log.ts';
+import type { Vote } from './reveal-feed.ts';
 import { faceSaying, isRoom, printedCards, printedFaces, seatHandle, seatTones, textOnlyImages, type CardImages, type Printings, type TokenPrintings, type View } from './live-printings.ts';
 import { cardKey, type LogEntry, type LogPart, type Shows, type VisibleObject } from './log-lines.ts';
 
 export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
+/** The ballots of a vote, one line each. */
+export const voteLines = (vote: Vote, nameOf: (player: number) => string): string[] => (vote.ballots ?? []).flatMap(({ voter, choice }) => {
+  const option = vote.options[choice];
+  return option === undefined ? [] : [`${nameOf(voter)} → ${option}`];
+});
 /** The ballots cast so far in the vote a question names (`DecisionContext.vote`). */
 export function voteProgress(view: View, id: number, names: ReadonlyMap<string, string>): string | null {
   const vote = view.votes?.find((v) => v.id === id);
-  if (!vote?.ballots?.length) return null;
-  return vote.ballots.flatMap(({ voter, choice }) => {
-    const option = vote.options[choice];
-    const name = names.get(seatHandle(voter)) ?? `Seat ${voter + 1}`;
-    return option === undefined ? [] : [`${name} → ${option}`];
-  }).join(' · ') || null;
+  return vote && voteLines(vote, (voter) => names.get(seatHandle(voter)) ?? seatName(voter)).join(' · ') || null;
 }
 
 /** The log as the shared panel (PlayLog) shows it: turns, runs by player,
@@ -69,7 +71,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, cards: readonly Pr
     };
   };
   const named = (oracle_id: string, shows?: Shows) => oracleCard(printed, images, oracle_id, shows);
-  const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object, first, p.half) : 'word' in p ? { word: p.word, seat: seat(p.player) }
+  const part = (p: LogPart, first?: Map<string, string>): PlayLogPart => (typeof p === 'string' ? byName(p) : 'object' in p ? card(p.object, first, p.half) : 'word' in p ? { word: byName(p.word), seat: seat(p.player) }
     : 'more' in p ? ` and ${p.count + p.rest} more` : named(p.oracle_id, p.shows));
   const parts = (ps: readonly LogPart[], first?: Map<string, string>) => ps.flatMap((p): PlayLogPart[] => {
     if (typeof p !== 'object' || !('oracle_id' in p) || !p.lead) return [part(p, first)];
@@ -101,7 +103,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, cards: readonly Pr
   const rows = groups.map(({ turn, entries: lines }): PlayLogTurn => {
     return {
       key: `${turn}-${lines[0]!.key}`,
-      label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : `Seat ${owner(turn)! + 1}`,
+      label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : seatName(owner(turn)!),
       ...(turn && owner(turn) !== undefined ? { seat: seat(owner(turn)!) } : {}),
       runs: () => {
         const runs: { player: number; seat: number; name: string; lines: PlayLogLine[]; hidden: number }[] = [], first = new Map<string, string>();
@@ -110,7 +112,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, cards: readonly Pr
           // A player's lines read unnamed only as the first run of their own
           // turn, under its label; any later run is named, as all of the opening are.
           const own = !runs.length && !!turn && (owner(turn) ?? view.viewer) === e.player;
-          const name = own ? '' : e.player !== view.viewer ? `Seat ${e.player + 1}` : 'You';
+          const name = own ? '' : e.player !== view.viewer ? seatName(e.player) : 'You';
           if (!run || run.player !== e.player) runs.push(run = { player: e.player, seat: seat(e.player), name, lines: [], hidden: 0 });
           // Consecutive unnamed draws read as one line ("Drew 3 cards").
           if (e.hidden && run.hidden) {
@@ -130,7 +132,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, cards: readonly Pr
   const since = log?.since ?? null, from = since === null ? null : view.players.length < 2 ? `turn ${since}` : `round ${roundOf(since)}`;
   return {
     turns: view.players.length < 2 ? rows : rounds(groups.map((g) => g.turn), rows, roundOf),
-    seats: view.players.filter((p) => p.player !== view.viewer).map((p) => [`Seat ${p.player + 1}`, tones.get(p.player) ?? 0] as const),
+    seats: view.players.filter((p) => p.player !== view.viewer).map((p) => [seatName(p.player), tones.get(p.player) ?? 0] as const),
     follow: entries.at(-1)?.key ?? null,
     empty: 'Nothing yet',
     since: from && `Since ${from}`,

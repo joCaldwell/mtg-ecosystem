@@ -12,6 +12,7 @@ import { requireDeckOwner } from "../actor.ts";
 
 import type { Database } from "../sqlite.ts";
 import { ServiceError } from "../errors.ts";
+import { formatOf } from "../formats.ts";
 import { withTransaction } from "../db.ts";
 import type { Actor } from "../actor.ts";
 import { copyPowerTarget } from "./power.ts";
@@ -31,7 +32,11 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
     // Forking one's own deck by its link is the ordinary fork.
     const foreign = parent.user_id !== actor.user_id;
     return withTransaction(db, () => {
-      const forkId = createDeck(db, actor, name, foreign ? {} : { parentId: deckId });
+      const forkId = createDeck(db, actor, name, { format: parent.format, ...(foreign ? {} : { parentId: deckId }) });
+      // A choice the shared deck doesn't show, its card since cut or its format
+      // since led by a commander, stays its owner's (§18.4).
+      db.prepare("UPDATE decks SET cover_oracle_id = (SELECT oracle_id FROM deck_cards WHERE deck_id = ? AND oracle_id = ? AND maybe = 0) WHERE id = ?")
+        .run(deckId, foreign && formatOf(parent.format).commanders ? null : parent.cover_oracle_id, forkId);
       if (foreign) {
         const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(parent.user_id) as { handle: string }).handle;
         // Lineage by snapshot only: the other user's numeric id is theirs (§18.3)
