@@ -45,7 +45,7 @@ pub(in crate::engine) struct CardIndexData {
     /// one, and every copy takes the values of one of those cards, so without
     /// one no object ever has a state trigger.
     pub(in crate::engine) state_triggers: bool,
-    pub(in crate::engine) has_automatic_marks: bool,
+    pub(in crate::engine) automatic_marks: BTreeSet<KeywordAbility>,
     /// CR 702.145: some such card prints daybound or nightbound.
     pub(in crate::engine) has_day_night: bool,
     /// [`RulesTxn::source_marks_asked`].
@@ -249,7 +249,7 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
         }
     }
     let mut state_triggers = false;
-    let mut has_automatic_marks = false;
+    let mut automatic_marks = BTreeSet::new();
     let mut has_day_night = false;
     for &row in rows.values() {
         if let Some(def) = catalog.definitions.get(row as usize) {
@@ -259,24 +259,16 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             {
                 state_triggers = true;
             }
-            if marks::automatic(&def.keywords)
-                || def
-                    .back_face
-                    .as_ref()
-                    .is_some_and(|b| marks::automatic(&b.keywords))
-                || def
-                    .fused
-                    .as_ref()
-                    .is_some_and(|f| marks::automatic(&f.keywords))
-            {
-                has_automatic_marks = true;
+            automatic_marks.extend(marks::automatic(&def.keywords));
+            if let Some(back) = &def.back_face {
+                automatic_marks.extend(marks::automatic(&back.keywords));
+            }
+            if let Some(fused) = &def.fused {
+                automatic_marks.extend(marks::automatic(&fused.keywords));
             }
             // Each is printed with the other on the card's other face.
             has_day_night |= def.keywords.has(KeywordAbility::Daybound)
                 || def.keywords.has(KeywordAbility::Nightbound);
-            if state_triggers && has_automatic_marks && has_day_night {
-                break;
-            }
         }
     }
     CardIndex {
@@ -285,7 +277,7 @@ fn card_index(prepared: &Prepared, cards: &Arc<BTreeMap<CardId, Card>>) -> CardI
             definitions: definitions.into_boxed_slice(),
             owners: owners.into_boxed_slice(),
             state_triggers,
-            has_automatic_marks,
+            automatic_marks,
             has_day_night,
             source_marks: Default::default(),
         }),

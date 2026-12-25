@@ -15,6 +15,7 @@ use mtg_contracts::kir::{
 };
 
 use super::super::{Binding, Task, attach};
+use super::choose::pickable;
 use crate::engine::kir::exec::exchange_life;
 use crate::engine::{EventGroup, ProposedEvent, Quantity, RulesTxn, counter_placement, marks};
 
@@ -124,7 +125,7 @@ fn choice(
             let Some(set) = in_view(set) else {
                 return Ok(true);
             };
-            let pool = txn.control_objects(task, set)?;
+            let pool = pickable(txn, task, node, set)?;
             let least = (minimum.as_fixed().cloned()).unwrap_or_else(|| Quantity::from(1));
             if pool.is_empty() || Quantity::from(pool.len() as i64) < least {
                 return Ok(false);
@@ -160,6 +161,15 @@ fn choice(
             Ok(!txn.control_objects(task, set)?.is_empty())
         }
     }
+}
+
+/// Whether counters come off one object, which then needs all of them.
+fn takes_from_one(txn: &RulesTxn, task: &Task, from: &SetExpr) -> Result<bool, String> {
+    Ok(match from {
+        SetExpr::One { .. } => true,
+        SetExpr::Pool { .. } => txn.control_objects(task, from)?.len() == 1,
+        _ => false,
+    })
 }
 
 fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
@@ -250,7 +260,7 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
                         proposed: ProposedEvent::RemoveCounters { counters, .. },
                     }),
                     Some(amount),
-                ) if matches!(from, SetExpr::One { .. }) => {
+                ) if takes_from_one(txn, task, from)? => {
                     counters.iter().all(|taken| taken.amount == *amount)
                 }
                 (removed, _) => removed.is_some(),

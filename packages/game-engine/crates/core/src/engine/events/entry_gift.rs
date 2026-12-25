@@ -132,12 +132,21 @@ pub(in crate::engine) fn settle(
     objects.retain(|id| {
         id.card != object.card
             && !leaving.contains(id)
-            && !txn.settled_entries.iter().any(|e| e.given.contains(id))
+            // A revealed card stays where it is, for the next one too.
+            && (matches!(cost.act, Act::Reveal)
+                || !txn.settled_entries.iter().any(|e| e.given.contains(id)))
     });
     objects.sort();
     // CR 609.3: a player who must give more than there is gives all of it.
-    // CR 400.2: a "may" is asked even with nothing to give.
-    settled.given = if !optional && objects.len() <= required {
+    // CR 400.2: a "may" is asked even with nothing to give, and so is what a
+    // hidden hand could have shown.
+    let hidden = matches!(cost.act, Act::Reveal)
+        && (txn.state.rules.objects.values()).any(|card| {
+            card.zone == (Zone::Hand { owner: player })
+                && card.id.card != object.card
+                && !leaving.contains(&card.id)
+        });
+    settled.given = if !optional && !hidden && objects.len() <= required {
         objects
     } else {
         let question = kir::EntryQuestion::Give {

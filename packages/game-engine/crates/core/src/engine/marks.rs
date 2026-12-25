@@ -155,30 +155,32 @@ const AUTOMATIC: [Automatic; 2] = [
     },
 ];
 
-/// Whether a card printing one of `keywords` can ever give its controller a
-/// mark.
-pub(super) fn automatic(keywords: &[mtg_contracts::Keyword]) -> bool {
+/// The keywords among `printed` that can give a permanent's controller a mark.
+pub(super) fn automatic(
+    printed: &[mtg_contracts::Keyword],
+) -> impl Iterator<Item = KeywordAbility> + '_ {
     (AUTOMATIC.iter().map(|one| one.keyword))
         .chain([KeywordAbility::StartYourEngines])
-        .any(|keyword| keywords.has(keyword))
+        .filter(|keyword| printed.has(*keyword))
 }
 
-/// Whether no card or effect in this game can give a permanent such a keyword.
-fn none_automatic(txn: &RulesTxn) -> bool {
-    let summary = txn.static_summary();
-    Arc::ptr_eq(&txn.state.rules.cards, &txn.card_index.cards)
-        && !txn.card_index.data.has_automatic_marks
-        && txn.state.rules.tokens.is_empty()
-        && txn.state.rules.effects.is_empty()
-        && txn.state.rules.emblems.is_empty()
-        && !summary.unresolved
-        && !summary.layer_ability
+/// Whether a card in this game prints `keyword`. No effect gives one of these.
+fn in_game(txn: &RulesTxn, keyword: KeywordAbility) -> bool {
+    txn.card_index.data.automatic_marks.contains(&keyword)
+}
+
+/// Whether `permanent` prints `keyword` and still has it.
+fn keeps(txn: &RulesTxn, permanent: ObjectId, keyword: KeywordAbility) -> Result<bool, String> {
+    Ok(txn.copiable_definition(permanent)?.keywords.has(keyword)
+        && txn.has_keyword(permanent, keyword)?)
 }
 
 /// CR 704.5aa: who has no speed and controls a permanent that starts it.
 pub(super) fn starting_engines(txn: &RulesTxn) -> Result<Vec<ProposedEvent>, String> {
     let without = |player: PlayerId| !txn.player(player).marks.has(MarkName::Speed);
-    if none_automatic(txn) || !txn.live_players().into_iter().any(without) {
+    if !in_game(txn, KeywordAbility::StartYourEngines)
+        || !txn.live_players().into_iter().any(without)
+    {
         return Ok(vec![]);
     }
     let mut starts = BTreeSet::new();
@@ -188,7 +190,7 @@ pub(super) fn starting_engines(txn: &RulesTxn) -> Result<Vec<ProposedEvent>, Str
             && txn.is_live(player)
             && without(player)
             && !starts.contains(&player)
-            && txn.has_keyword(permanent.id, KeywordAbility::StartYourEngines)?
+            && keeps(txn, permanent.id, KeywordAbility::StartYourEngines)?
         {
             starts.insert(player);
         }
@@ -207,12 +209,11 @@ pub(super) fn starting_engines(txn: &RulesTxn) -> Result<Vec<ProposedEvent>, Str
 pub(super) fn grant_automatic(txn: &mut RulesTxn) -> Result<(), String> {
     loop {
         let wants = |player: PlayerId, one: &Automatic| {
-            txn.is_live(player) && !txn.player(player).marks.has(one.name)
+            in_game(txn, one.keyword)
+                && txn.is_live(player)
+                && !txn.player(player).marks.has(one.name)
         };
         if !(txn.seating().all()).any(|p| AUTOMATIC.iter().any(|one| wants(p, one))) {
-            return Ok(());
-        }
-        if none_automatic(txn) {
             return Ok(());
         }
         let mut held = txn.seating().seats(|_| Vec::new());
@@ -230,7 +231,7 @@ pub(super) fn grant_automatic(txn: &mut RulesTxn) -> Result<(), String> {
                 }
                 let mut keyword = false;
                 for &permanent in permanents {
-                    if txn.has_keyword(permanent, one.keyword)? {
+                    if keeps(txn, permanent, one.keyword)? {
                         keyword = true;
                         break;
                     }

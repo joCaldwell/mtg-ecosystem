@@ -203,5 +203,26 @@ fn permanents_enter_with_counters_for_what_came_before() {
             "play 0 pay=4..=10 prio; choice; chk offer_objs=1,2; restore; pickc 1; settle; recover",
             "ctr 0:+1=3; pt 0=8/8; hand 0=3; known 1=1/",
         ),
+        (
+            "CR 701.20a: a revealed card stays in the hand, so it serves both that enter at once",
+            &[
+                record!(witness_only "e5223a09-f732-4747-8914-e6546ab0ef4c"),
+                record!(witness_only "5cb73cd3-2cd2-45e2-a593-a498a73b2cf5"),
+                record!("05a6a571-643e-429e-8e5c-1c3f8b0dc746"),
+            ],
+            "any; 0H Rise of the Dark Realms; 0G Kilnmouth Dragon*2; 0H Utvara Hellkite; 0B Swamp*9; libs Forest*8",
+            "play 0 pay=4..=12 prio; choice; pickc 3; choice; restore; chk offer_objs=3; pickc 3; settle; recover",
+            "ctr 1:+1=3; ctr 2:+1=3; hand 0=1",
+        ),
+        (
+            "CR 400.2: a hand with nothing to show is asked all the same",
+            &[
+                record!(witness_only "5cb73cd3-2cd2-45e2-a593-a498a73b2cf5"),
+                BEARS,
+            ],
+            "any; 0H Kilnmouth Dragon; 0H Grizzly Bears; 0B Mountain*7; libs Forest*8",
+            "play 0 pay=2..=8 prio; choice; chk offer_objs=-; restore; pickc -; settle; recover",
+            "ctr 0:+1=0; zone 0=B; hand 0=1",
+        ),
     ]);
 }

@@ -491,5 +491,16 @@ fn counters_are_handed_on_and_their_changes_are_watched() {
             "pass; play 1 t=0 pay=2 prio; choice; restore; t p2; settle; recover",
             "ctr 0:loyalty=1; life 2=37",
         ),
+        (
+            "CR 608.2d: only creatures with such a counter are picked, and one alone is no offer",
+            &[
+                record!(witness_only "618a2272-62e0-4d0e-834d-7b81719eba12"),
+                record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+            ],
+            "any; 0B Dyadrine, Synthesis Amalgam; 0B Grizzly Bears*3; 0H Battlegrowth*3; 0B Forest*3; libs Forest*9",
+            "play 4 t=1 pay=7; settle; play 5 t=2 pay=8; settle; to DeclareAttackers; atk 3->1; choice; opt y; settle; chk ctr 1:+1=0; chk ctr 2:+1=0; chk tok 0:Robot Token=1; to_main 0; play 6 t=1 pay=9; settle; to DeclareAttackers; atk 3->1; settle; recover",
+            "ctr 1:+1=1; ctr 2:+1=0; tok 0:Robot Token=1",
+        ),
     ]);
 }

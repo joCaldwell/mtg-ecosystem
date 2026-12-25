@@ -1066,8 +1066,8 @@ impl Node {
             }) if on == objects && who == players)
     }
 
-    /// CR 608.2d: the attaching, unattaching or turning over that is all this
-    /// choice does with the permanents picked.
+    /// CR 608.2d: the attaching, unattaching, turning over or taking of
+    /// counters that is all this choice does with the permanents picked.
     pub fn done_to_pick(&self) -> Option<&Node> {
         let Self::Choose { var, body, .. } = self.unnamed() else {
             return None;
@@ -1079,7 +1079,8 @@ impl Node {
                 | Verb::ClearStatus {
                     what,
                     status: super::super::ClearedStatus::Attachment,
-                },
+                }
+                | Verb::RemoveCounters { from: what, .. },
             ) if matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } } if id == var) => {
                 Some(body)
             }
