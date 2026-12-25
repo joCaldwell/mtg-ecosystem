@@ -164,3 +164,44 @@ fn counters_of_several_kinds_are_put_and_removed() {
         ),
     ]);
 }
+
+#[test]
+fn permanents_enter_with_counters_for_what_came_before() {
+    const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+    run_cases(&[
+        (
+            "CR 614.12: each giver reads itself for the number and the entrant for the kind",
+            &[
+                record!(witness_only "c0891157-f3dd-4866-866f-fd13e9be9633"),
+                record!(witness_only "6cf8a502-6620-460f-8fab-b4ede28beb11"),
+                record!(witness_only "1f91297a-ec2b-4ea8-9198-aa1daac20ff8"),
+                BEARS,
+            ],
+            "any; 0B Arwen, Weaver of Hope; 0B Curator Beastie; 0H Metallic Mimic; 0H Grizzly Bears; 0B Forest*4; libs Forest*8",
+            "play 2 pay=4..=5 prio; choice; ctype Bear; settle; chk ctr 2:+1=3; play 3 pay=6..=7; settle; recover",
+            "ctr 3:+1=2; pt 3=4/4",
+        ),
+        (
+            "CR 614.12, 700.4: a death earlier this turn counts, one still to come doesn't",
+            &[
+                record!(witness_only "be1fc2cf-00b8-424f-b683-3743fba285c9"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+                BEARS,
+            ],
+            "any; 0H Festerhide Boar*2; 0H Lightning Bolt; 1B Grizzly Bears; 0B Forest*8; 0B Mountain; libs Forest*8",
+            "play 0 pay=4..=7; settle; play 2 t=3 pay=12; settle; play 1 pay=8..=11; settle",
+            "ctr 0:+1=0; ctr 1:+1=2; pt 1=5/5",
+        ),
+        (
+            "CR 702.38a: any number of cards sharing a creature type, each shown and worth three",
+            &[
+                record!(witness_only "5cb73cd3-2cd2-45e2-a593-a498a73b2cf5"),
+                record!("05a6a571-643e-429e-8e5c-1c3f8b0dc746"),
+                BEARS,
+            ],
+            "any; 0H Kilnmouth Dragon; 0H Utvara Hellkite*2; 0H Grizzly Bears; 0B Mountain*7; libs Forest*8",
+            "play 0 pay=4..=10 prio; choice; chk offer_objs=1,2; restore; pickc 1; settle; recover",
+            "ctr 0:+1=3; pt 0=8/8; hand 0=3; known 1=1/",
+        ),
+    ]);
+}

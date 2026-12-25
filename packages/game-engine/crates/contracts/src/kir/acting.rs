@@ -91,7 +91,11 @@ impl Knows for Acting {
     fn answer(&self, _: ValueKind, of: &Ref) -> bool {
         matches!(
             self,
-            Self::Permanent | Self::Block | Self::Proposal | Self::Payment { battlefield: true }
+            Self::Permanent
+                | Self::Block
+                | Self::Entrant
+                | Self::Proposal
+                | Self::Payment { battlefield: true }
         ) && of.answer_link().is_some()
     }
     /// CR 608.2i: "dealt damage by this creature this turn".
@@ -126,6 +130,11 @@ impl Knows for Acting {
                 Atom::Type { .. }
                     | Atom::AnyType { .. }
                     | Atom::Subtype { .. }
+                    | Atom::Supertype { .. }
+                    | Atom::Color { .. }
+                    | Atom::Chosen { .. }
+                    | Atom::Token
+                    | Atom::Layout { .. }
                     | Atom::IsNot { .. }
                     | Atom::ControlledBy { .. }
             ),

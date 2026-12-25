@@ -374,6 +374,19 @@ impl Atom {
         )
     }
 
+    /// CR 702.38a: "that shares a creature type with it", of the source.
+    pub fn shares_source_type(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::CreatureType,
+                set: SetExpr::One {
+                    object: Ref::Source
+                }
+            }
+        )
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(

@@ -97,6 +97,22 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         Some(filter) => Printed::cost().describe(filter, Thing::Permanent)?,
     };
     let cost = kir::Things::new(kir::Act::Sacrifice, filter, 1).number(CostN::Any);
+    given_for_counters(i, cost)
+}
+
+/// CR 702.38a: "As this object enters, reveal any number of cards from your
+/// hand that share a creature type with it. This permanent enters with N
+/// +1/+1 counters on it for each card revealed this way."
+pub(super) fn amplify(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let shares = Pred(vec![kir::Atom::SharesValue {
+        characteristic: kir::SharedCharacteristic::CreatureType,
+        set: kir::SetExpr::source(),
+    }]);
+    let cost = kir::Things::new(kir::Act::Reveal, shares, 1).number(CostN::Any);
+    given_for_counters(i, cost)
+}
+
+fn given_for_counters(i: &Instance<'_>, cost: kir::Things) -> Result<Vec<Piece>, Failure> {
     Ok(vec![Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: kir::StaticEffect::GiveToEnter {

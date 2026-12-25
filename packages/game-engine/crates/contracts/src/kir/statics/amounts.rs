@@ -37,12 +37,11 @@ pub(in crate::kir) fn condition_supported(condition: &Cond, moment: Moment) -> b
     Counting::condition(Site::permanents(moment)).asks(condition)
 }
 
-/// CR 614.12: whether an entry can ask it, before any color-changing effect
-/// applies to the entrant.
+/// CR 614.12: whether an entry can ask it of what is there before it.
 pub(super) fn entry_condition(condition: &Cond) -> bool {
     Counting::condition(Site {
         entering: true,
-        ..Site::permanents(Moment::Below(Layer::Color))
+        ..Site::permanents(Moment::Now)
     })
     .asks(condition)
 }
@@ -69,6 +68,9 @@ pub(in crate::kir) enum Read<'a> {
     /// CR 614.12: how many counters a permanent enters with, read as it
     /// enters, with the cast options of its card.
     Entry(&'a [crate::CastOption]),
+    /// CR 614.12: how many counters a permanent gives another that enters,
+    /// read of the giver as it stands.
+    Give,
     /// CR 604.3, 613.4a: power or toughness its card defines.
     Define,
     /// CR 613.4c: a change to power or toughness, for the member bound as
@@ -140,7 +142,7 @@ impl<'a> Counting<'a> {
         match self.read {
             // CR 400.7: a card entering from the graveyard isn't the entrant,
             // so "other" there can't leave it out.
-            Read::Entry(_) => {
+            Read::Entry(_) | Read::Give => {
                 matches!(set, SetExpr::Matching { .. })
                     && (self.site.counts(set) || all_hands(set))
                     && !graveyard_other(set)
@@ -185,9 +187,9 @@ impl<'a> Counting<'a> {
             }
             (Read::Define | Read::Modify(_), OfThings::Greatest(stat)) => stat == Stat::ManaValue,
             (Read::Condition, OfThings::Alike(_)) => board,
-            (Read::Cost | Read::Entry(_), OfThings::Total(Stat::ManaValue)) => true,
-            (Read::Cost | Read::Entry(_), OfThings::Total(_)) => board,
-            (Read::Cost | Read::Entry(_), OfThings::Greatest(stat)) => {
+            (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(Stat::ManaValue)) => true,
+            (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Total(_)) => board,
+            (Read::Cost | Read::Entry(_) | Read::Give, OfThings::Greatest(stat)) => {
                 board && stat != Stat::ManaValue
             }
             _ => false,
@@ -208,11 +210,17 @@ impl<'a> Counting<'a> {
                 (member
                     || *object == Ref::Source
                         && !self.site.entering
-                        && matches!(self.read, Read::Condition | Read::Cost | Read::Modify(_)))
+                        && matches!(
+                            self.read,
+                            Read::Condition | Read::Cost | Read::Give | Read::Modify(_)
+                        ))
                     && kind.is_some()
             }
             // CR 202.3b: settled before any effect in layer 7.
-            OfThing::Stat(stat) => member && stat == Stat::ManaValue,
+            OfThing::Stat(stat) => match self.read {
+                Read::Give => *object == Ref::Source,
+                _ => member && stat == Stat::ManaValue,
+            },
             OfThing::Blockers | OfThing::Merged | OfThing::Upkeeps(_) => false,
         }
     }
@@ -223,7 +231,10 @@ impl<'a> Counting<'a> {
         match fact {
             // CR 119.1: your life total is public.
             OfPlayer::Life | OfPlayer::StartingLife => {
-                you && matches!(self.read, Read::Condition | Read::Define | Read::Entry(_))
+                you && matches!(
+                    self.read,
+                    Read::Condition | Read::Define | Read::Entry(_) | Read::Give
+                )
             }
             OfPlayer::Counters => {
                 !entry && (you || *who == PlayerExpr::opponents_of(PlayerExpr::static_controller()))
@@ -237,7 +248,10 @@ impl<'a> Counting<'a> {
             OfPlayer::CommanderColors => false,
             OfPlayer::Number => {
                 (who.is_opponents_of_you() || *who == PlayerExpr::EachPlayer)
-                    && matches!(self.read, Read::Condition | Read::Cost | Read::Modify(_))
+                    && matches!(
+                        self.read,
+                        Read::Condition | Read::Cost | Read::Give | Read::Modify(_)
+                    )
             }
         }
     }
@@ -275,7 +289,7 @@ impl Knows for Counting<'_> {
     fn fixed(&self, value: &Quantity) -> Result<(), KirError> {
         read(match self.read {
             Read::Condition | Read::Cost => true,
-            Read::Entry(_) => value.is_positive(),
+            Read::Entry(_) | Read::Give => value.is_positive(),
             Read::Define | Read::Modify(_) => !value.is_negative(),
         })
     }
@@ -331,10 +345,13 @@ impl Knows for Counting<'_> {
             (_, Math::Among(players)) => player_is_bound(players),
             // CR 613.4c: "-1/-1 for each" is a change of its own.
             (Read::Modify(_), Math::Times(factor)) => !factor.is_zero(),
-            (Read::Define | Read::Entry(_), Math::Times(factor)) => factor.is_positive(),
-            (Read::Condition | Read::Define | Read::Modify(_) | Read::Entry(_), Math::Sum(n)) => {
-                n >= 2
+            (Read::Define | Read::Entry(_) | Read::Give, Math::Times(factor)) => {
+                factor.is_positive()
             }
+            (
+                Read::Condition | Read::Define | Read::Modify(_) | Read::Entry(_) | Read::Give,
+                Math::Sum(n),
+            ) => n >= 2,
             (Read::Condition, Math::Fraction | Math::Difference) => true,
             _ => false,
         })

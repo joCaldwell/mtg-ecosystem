@@ -313,6 +313,7 @@ fn row(name: K) -> Option<Row> {
             &[&["amount"], &["filter", "amount"], &["amount", "filter"]],
             devour,
         ),
+        K::Amplify => permanent(NUMBER, amplify),
         K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Tribute => permanent(NUMBER, tribute),
         K::Evolve | K::Exploit | K::Ravenous => permanent(NONE, entry_trigger),

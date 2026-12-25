@@ -335,7 +335,11 @@ impl Site {
                     object: Ref::Source,
                 };
         };
-        let members = self.within(zone);
+        // CR 614.12: an entrant counts what was there before it.
+        let members = Self {
+            entering: false,
+            ..self.within(zone)
+        };
         match zone {
             ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {
                 members.answers(filter)

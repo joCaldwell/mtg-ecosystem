@@ -26,7 +26,6 @@ pub use combat::{
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
-pub use entry::EntryCopyCounter;
 pub(super) use entry::granted_entry_supported;
 use entry::validate_entry;
 pub(super) use entry::{answers_linked, words_linked};
@@ -103,7 +102,7 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         exceptions: Vec<CopyException>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        counters: Vec<EntryCopyCounter>,
+        counters: Vec<EntryCounter>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

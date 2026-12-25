@@ -307,8 +307,7 @@ pub(in crate::engine) fn entry_rules(
                 Some(view) => view,
                 None => {
                     let preview = battlefield_entry::entry_preview(txn, draft, token)?;
-                    let characteristics =
-                        preview.structural_characteristics(draft.id)?.into_owned();
+                    let characteristics = preview.color_layer(draft.id)?.into_owned();
                     let controller = preview
                         .derived_controllers()?
                         .get(&draft.id)
@@ -319,7 +318,7 @@ pub(in crate::engine) fn entry_rules(
             };
             // CR 614.12: as the permanent would be on the battlefield.
             let entering =
-                effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Type)
+                effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Color)
                     .under(*controller);
             if !preview.static_matches(affects, source, &entering)?
                 || preview.printed_abilities_lost(source.id)?
@@ -333,27 +332,42 @@ pub(in crate::engine) fn entry_rules(
                         None => true,
                     };
                 }
-                StaticEffect::EntersWithCounters { kind, amount, .. } => {
+                StaticEffect::EntersWithCounters {
+                    kind,
+                    amount,
+                    condition,
+                    ..
+                } => {
                     // Own amounts and recipient filters must agree on "you".
                     if *controller != draft.controller {
                         return Err("entry counter controller differs from the proposal".into());
                     }
                     if !self_entry {
+                        // CR 614.12: the giver asks of itself, as it stands.
+                        let now = effects::ReadAt::Now;
+                        if let Some(condition) = condition
+                            && !txn.static_condition(source, condition, now)?
+                        {
+                            continue;
+                        }
                         let count = match amount {
-                            mtg_contracts::kir::Amount::History { query } => txn.read_history(
-                                query,
-                                history_query::HistoryContext {
-                                    cast,
-                                    entrant: Some(draft),
-                                    ..history_query::HistoryContext::for_controller(
-                                        draft.controller,
-                                    )
-                                },
-                            )?,
-                            _ => (amount.as_fixed().cloned())
-                                .ok_or("nonfixed external entry addition")?,
+                            mtg_contracts::kir::Amount::History { query }
+                                if query.cast_number() =>
+                            {
+                                txn.read_history(
+                                    query,
+                                    history_query::HistoryContext {
+                                        cast,
+                                        entrant: Some(draft),
+                                        ..history_query::HistoryContext::for_controller(
+                                            draft.controller,
+                                        )
+                                    },
+                                )?
+                            }
+                            amount => Binder::holding(source, now).amount(txn, amount)?,
                         };
-                        if count == Quantity::zero() {
+                        if count <= Quantity::zero() {
                             continue;
                         }
                         rules.givers.push(EntryGiver {

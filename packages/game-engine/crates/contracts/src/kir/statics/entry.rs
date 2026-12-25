@@ -1,24 +1,10 @@
 use super::*;
 
-/// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
-/// copy, read without them, has card type `if_type`. They join the
-/// entrant's one placement of each kind.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EntryCopyCounter {
-    pub entry: EntryCounter,
-    pub if_type: CardKind,
-}
-
-impl EntryCopyCounter {
-    /// A fixed positive count of an admitted kind.
-    pub fn valid(&self) -> bool {
-        self.entry
-            .amount
-            .as_fixed()
-            .is_some_and(|value| *value >= Quantity::from(1))
-            && self.entry.counter.valid()
-    }
+/// CR 122.6, 707.9f: a fixed positive count of a kind, for each entrant
+/// `only` describes.
+fn fixed_counters(entry: &EntryCounter) -> bool {
+    entry.counter.valid()
+        && (entry.amount.as_fixed()).is_some_and(|value| *value >= Quantity::from(1))
 }
 
 /// What an entrant can have instead of counters: haste with no end is all
@@ -68,6 +54,11 @@ pub(in crate::kir) fn answers_linked(pred: &Pred, definition: &crate::Definition
     pred.answers_read(&mut read);
     let links = Links::of(definition);
     read.iter().all(|(of, what)| links.answers(of, *what))
+}
+
+/// CR 614.12: whether `filter` can be asked of a permanent about to enter.
+fn entrant_read(filter: &Pred, definition: &crate::Definition) -> bool {
+    Acting::Entrant.reads(filter) && answers_linked(filter, definition)
 }
 
 /// CR 607.2d: whether each word `condition` reads is one `definition` chooses.
@@ -148,7 +139,10 @@ pub(super) fn validate_entry(
             ..
         } if on_battlefield
             && Acting::Permanent.reads(choices)
-            && counters.iter().all(EntryCopyCounter::valid) =>
+            && counters.iter().all(|entry| {
+                fixed_counters(entry)
+                    && (entry.only.as_ref()).is_none_or(Pred::characteristics_only)
+            }) =>
         {
             for exception in exceptions {
                 match exception {
@@ -177,7 +171,9 @@ pub(super) fn validate_entry(
                 filter,
                 member: None,
                 zone: ZoneExpr::Battlefield,
-            } if on_battlefield && condition.is_none() && Acting::Entrant.reads(filter) => Ok(()),
+            } if on_battlefield && condition.is_none() && entrant_read(filter, definition) => {
+                Ok(())
+            }
             _ => invalid("enters-tapped"),
         },
         // CR 723.3a: only a preparation card enters prepared.
@@ -210,7 +206,8 @@ pub(super) fn validate_entry(
                 invalid("entry-reveal")
             }
         }
-        // CR 702.82a, c: any number of permanents, and counters for each.
+        // CR 702.38a, 702.82a, c: any number of permanents, or of cards in
+        // hand that share a creature type with it, and counters for each.
         StaticEffect::GiveToEnter {
             cost,
             optional,
@@ -218,14 +215,15 @@ pub(super) fn validate_entry(
         } => {
             if on_battlefield
                 && !optional
-                && cost.act == crate::kir::Act::Sacrifice
                 && matches!(cost.n, crate::kir::CostN::Any)
-                && cost.valid_counting_x()
-                && each.counter.valid()
-                && each
-                    .amount
-                    .as_fixed()
-                    .is_some_and(|n| *n > Quantity::zero())
+                && match cost.act {
+                    crate::kir::Act::Sacrifice => cost.valid_counting_x(),
+                    crate::kir::Act::Reveal => (cost.filter())
+                        .is_some_and(|is| matches!(&is.0[..], [one] if one.shares_source_type())),
+                    _ => false,
+                }
+                && fixed_counters(each)
+                && each.only.is_none()
             {
                 Ok(())
             } else {
@@ -272,6 +270,7 @@ pub(super) fn validate_entry(
                                 .paid_options()
                                 .is_none_or(|paid| definition.declares_paid(paid))
                         })
+                        || entry_condition(c)
                 }),
                 Scope::Matching {
                     filter,
@@ -281,10 +280,16 @@ pub(super) fn validate_entry(
                     // CR 400.7d, 614.12: what the entrant's own cast recorded.
                     let of_cast = matches!(amount, Amount::History { query }
                         if query.cast_number() && query.named_cast().is_none());
-                    (fixed || of_cast)
-                        && condition.is_none()
+                    // CR 614.12: anything else is read of this permanent,
+                    // already on the battlefield.
+                    let given = Counting {
+                        site: Site::permanents(Moment::Now),
+                        read: Read::Give,
+                    };
+                    (fixed || of_cast || given.supplies(amount))
+                        && (condition.as_ref()).is_none_or(|c| condition_supported(c, Moment::Now))
                         && otherwise.is_none()
-                        && Acting::Entrant.reads(filter)
+                        && entrant_read(filter, definition)
                 }
                 _ => false,
             };
@@ -292,15 +297,16 @@ pub(super) fn validate_entry(
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
                 && kind.valid()
-                && ((Counting {
-                    site: Site {
-                        links: Links::of(definition),
-                        ..Site::permanents(Moment::Now)
-                    },
-                    read: Read::Entry(&definition.cast_options),
-                })
-                .supplies(amount)
-                    || *affects == Scope::Source && *amount == Amount::announced_x())
+                && (*affects != Scope::Source
+                    || (Counting {
+                        site: Site {
+                            links: Links::of(definition),
+                            ..Site::permanents(Moment::Now)
+                        },
+                        read: Read::Entry(&definition.cast_options),
+                    })
+                    .supplies(amount)
+                    || *amount == Amount::announced_x())
             {
                 Ok(())
             } else {

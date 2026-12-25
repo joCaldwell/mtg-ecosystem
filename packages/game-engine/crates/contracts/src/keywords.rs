@@ -205,6 +205,7 @@ keywords! {
 
     Afflict "afflict" made();
     Afterlife "afterlife" made();
+    Amplify "amplify" made();
     Annihilator "annihilator" made();
     BattleCry "battle cry" made();
     Bloodthirst "bloodthirst" made();

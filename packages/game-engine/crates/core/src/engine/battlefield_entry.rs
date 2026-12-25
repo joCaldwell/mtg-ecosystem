@@ -89,7 +89,7 @@ pub(super) struct EntryModifiers<'a> {
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
 /// tapped.
-pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCopyCounter>, bool);
+pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCounter>, bool);
 
 pub(super) enum EntryCopy {
     Entered(Option<CopyAdditions>),
