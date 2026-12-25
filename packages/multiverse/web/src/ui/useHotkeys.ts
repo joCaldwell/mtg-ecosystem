@@ -83,7 +83,7 @@ export function useHotkeys(bindings: Record<string, Handler>, opts: HotkeyOption
       // listener. Leave it to that layer rather than also closing its inspector.
       // A list only peeked at (`data-play-peek`) and a dropped card still
       // landing (`data-play-landing`) are no layers: shortcuts go on.
-      if (Object.hasOwn(HTMLElement.prototype, "popover") && document.querySelector("[popover]:popover-open:not([data-play-peek], [data-play-landing])")) return;
+      if (Object.hasOwn(HTMLElement.prototype, "popover") && document.querySelector("[popover]:popover-open:not([aria-hidden], [data-play-peek], [data-play-landing])")) return;
       for (const [combo, handler] of Object.entries(ref.current)) {
         if (matches(parse(combo), e)) {
           handler(e);

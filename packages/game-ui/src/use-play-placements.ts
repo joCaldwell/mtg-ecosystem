@@ -258,7 +258,7 @@ export function useTableStage({ root, layout, stageRef, listedRef, givenStage }:
       const target = e.target as Element | null;
       if (e.key !== 'Escape' || e.defaultPrevented || !toggleStage.current || listedRef.current
         || target?.closest?.('input:not([data-esc-stage]), textarea, select, [role="menu"], [role="dialog"], dialog')
-        || doc.querySelector('dialog[open], [popover]:popover-open, [data-play-overlay]')) return;
+        || doc.querySelector('dialog[open], [popover]:popover-open:not([aria-hidden]), [data-play-overlay]')) return;
       e.preventDefault();
       e.stopPropagation();
       toggleStage.current();

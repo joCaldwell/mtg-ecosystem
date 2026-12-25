@@ -16,7 +16,11 @@ const NUDGE_AFTER_MS = 30_000;
 /** The people the table waits for and since when, once that is worth saying. */
 export function useWaiting(view: View, company: Company | undefined, cursor: string, over: boolean): readonly Waiting[] {
   const waited = company && !over ? waitedFor(view, company) : [];
-  const clocks = useRef(new Map<number, Clock>()), opened = useRef(cursor);
+  const clocks = useRef(new Map<number, Clock>()), opened = useRef(cursor), stood = useRef(false);
+  // A paused game names nobody. Going on, the decision it stood at is one this page finds open, as after a reload.
+  const stands = company?.people.length === 0;
+  if (stands && !stood.current) opened.current = cursor;
+  stood.current = stands;
   clocks.current = new Map(waited.map((person) => [person.seat, waitClock(clocks.current.get(person.seat),
     waitKey(view, person.seat, cursor), person, company!.at, Date.now(), opened.current === cursor)]));
   const key = waited.map(({ seat }) => seat).join();

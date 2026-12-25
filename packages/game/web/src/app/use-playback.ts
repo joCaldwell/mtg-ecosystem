@@ -11,7 +11,7 @@ const CONTROLS = 'header :is(button, a, input), [role="menu"], [role="dialog"], 
 const bareFelt = ({ target }: Event) => !!((target as Element).matches?.('[data-play-layout]') || (target as Element).closest?.('[data-play-field]'))
   && !(target as Element).closest('button, a, input, [data-play-slot], [data-play-id]')
   // A press that closes a menu or a zone viewer does only that.
-  && !document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing]), [data-play-overlay]');
+  && !document.querySelector('dialog[open], [popover]:popover-open:not([aria-hidden], [data-play-peek], [data-play-landing]), [data-play-overlay]');
 
 /** The viewer's open question: none, one the host answers itself, one it has
  * not judged yet, one the viewer answers, or the pause at a limit. */

@@ -60,7 +60,7 @@ export function useLiveDrawers({
   useEffect(() => {
     if (!current || paymentRunning || hasChoices) return;
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek]), [data-play-overlay]')) return;
+      if (e.defaultPrevented || e.repeat || e.altKey || document.querySelector('dialog[open], [popover]:popover-open:not([aria-hidden], [data-play-peek]), [data-play-overlay]')) return;
       const typing = (e.target as Element | null)?.closest?.('input, textarea, [contenteditable]');
       // An empty find box has nothing of its own to clear.
       const holds = typing && !(typing instanceof HTMLInputElement && typing.type === 'search' && !typing.value);
@@ -77,7 +77,7 @@ export function useLiveDrawers({
     const onKey = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'v' || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
       if ((e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="textbox"], [role="menu"], [role="dialog"], dialog')) return;
-      if (document.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing]), [data-play-overlay], [data-stage="open"], [data-dragging]:not([data-drag-settling])')) return;
+      if (document.querySelector('dialog[open], [popover]:popover-open:not([aria-hidden], [data-play-peek], [data-play-landing]), [data-play-overlay], [data-stage="open"], [data-dragging]:not([data-drag-settling])')) return;
       e.preventDefault();
       toggleLayout();
     };
