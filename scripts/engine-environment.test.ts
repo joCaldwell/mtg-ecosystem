@@ -430,6 +430,7 @@ test("engine-dev selects unified per-package features without invalid flags", t 
     [["check", "-p", "mtg-de"], ["check", "--locked", "-p", "mtg-de"]],
     [["check", "-p", "mtg-view"], ["check", "--locked", "--features", "mtg-view/test-intents", "-p", "mtg-view"]],
     [["check", "-p", "mtg-compiler"], ["check", "--locked", "--features", "mtg-compiler/frozen-witness", "-p", "mtg-compiler"]],
+    [["build", "-p", "mtg-catalog"], ["build", "--locked", "--features", "mtg-compiler/frozen-witness", "-p", "mtg-catalog"]],
     [["check", "-p", "mtg-sim"], ["check", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-sim"]],
     [["test", "-p", "mtg-sim", "--lib", "--no-default-features"], ["test", "--locked", "--features", "mtg-sim/testkit,mtg-compiler/frozen-witness", "-p", "mtg-sim", "--lib", "--no-default-features"]],
     [["test", "-p", "mtg-core", "--lib", "--features", "extra"], ["test", "--locked", "--features", "mtg-core/testkit", "-p", "mtg-core", "--lib", "--features", "extra"]],

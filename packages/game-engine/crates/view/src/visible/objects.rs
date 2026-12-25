@@ -202,7 +202,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// CR 602.5b, 702.177a: the activated abilities, mana abilities
     /// included, this permanent has now that can be used only once while it
     /// is this permanent, used or not, and any other it can't use again this
-    /// turn. Public to every player.
+    /// turn; then the modes that can be chosen only once, by the same rule.
+    /// Public to every player.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limited_abilities: Vec<VisibleLimitedAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -565,9 +566,12 @@ pub enum LimitedAbilityId {
     Gained { index: u32 },
     /// The index of `ManaAbilityIdentity::Printed`.
     Mana { index: u32 },
+    /// CR 607.2d: a mode, from zero as printed, of the modal ability that
+    /// keeps what it chose under `link`.
+    Mode { link: u32, index: u32 },
 }
 
-/// CR 602.5b, 702.177a: an ability with a limit on how often it is used.
+/// CR 602.5b, 607.2d, 702.177a: an ability or mode with a limit on how often it is used.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleLimitedAbility {
@@ -577,7 +581,8 @@ pub struct VisibleLimitedAbility {
     pub once: bool,
     /// Whether it can't be used again within its limit.
     pub used: bool,
-    /// The line it is printed in, without its reminder text.
+    /// The line it is printed in, without its reminder text; for a mode, its
+    /// own line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }

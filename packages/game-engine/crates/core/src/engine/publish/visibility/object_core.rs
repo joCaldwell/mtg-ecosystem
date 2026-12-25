@@ -647,7 +647,8 @@ fn object_core(
 }
 
 /// CR 602.5b: the object's abilities that can be used only once while it is
-/// this object, used or not, and those it can't use again this turn. The
+/// this object, used or not, and those it can't use again this turn; and
+/// CR 607.2d: its modes that can be chosen only once, by the same rule. The
 /// caller has made sure that the object has its printed abilities.
 fn limited_abilities(
     txn: &RulesTxn,
@@ -668,6 +669,7 @@ fn limited_abilities(
     let mut rows = vec![];
     for ability in activated.chain(copied).chain(mana) {
         let (key, at, limit, used) = match ability {
+            Id::Mode { .. } => continue,
             Id::Mana { index } => {
                 let slot = mana_permanents::ManaSlot::Printed(index);
                 let row = txn.mana_use_key(object.id, slot)?;
@@ -720,6 +722,21 @@ fn limited_abilities(
             used,
             text,
         });
+    }
+    for (modal, rule) in modal::limited_modals(definition) {
+        let kept = txn.kept_modes(object.id, rule);
+        rows.extend((0..).zip(&modal.labels).filter_map(|(index, line)| {
+            let used = kept & (1 << index) != 0;
+            (used || !rule.this_turn).then(|| VisibleLimitedAbility {
+                ability: Id::Mode {
+                    link: rule.link,
+                    index,
+                },
+                once: !rule.this_turn,
+                used,
+                text: Some(line.clone()),
+            })
+        }));
     }
     Ok(rows)
 }

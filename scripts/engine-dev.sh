@@ -32,7 +32,7 @@ mark_package_features() {
     case $1 in
         mtg-de|mtg-build-id|mtg-oracle-ast|mtg-contracts) ;;
         mtg-view|mtg-observe) need_view=yes ;;
-        mtg-compiler) need_compiler=yes ;;
+        mtg-compiler|mtg-catalog) need_compiler=yes ;;
         mtg-core|mtg-core-tests) need_core=yes ;;
         mtg-witness) need_core=yes; need_compiler=yes ;;
         mtg-sim) need_core=yes; need_compiler=yes; need_sim=yes ;;

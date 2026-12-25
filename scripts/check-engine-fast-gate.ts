@@ -72,7 +72,7 @@ const GATE_CACHE_KEEP = 200;
 // do not depend on any changed crate can reuse Stage 0's compiled artifacts
 // without running clippy-driver again. Any change outside known crate trees
 // (root manifests, lockfile, toolchain, scripts) runs Clippy on the full workspace.
-const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
+export const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-de": [],
   "mtg-build-id": [],
   "mtg-oracle-ast": [],
@@ -81,8 +81,9 @@ const CRATE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "mtg-observe": ["mtg-view", "mtg-contracts"],
   "mtg-core": ["mtg-view", "mtg-contracts", "mtg-de"],
   "mtg-compiler": ["mtg-contracts", "mtg-oracle-ast"],
+  "mtg-catalog": ["mtg-compiler", "mtg-contracts"],
   "mtg-core-tests": ["mtg-core", "mtg-contracts", "mtg-view"],
-  "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-compiler", "mtg-core"],
+  "mtg-sim": ["mtg-contracts", "mtg-build-id", "mtg-catalog", "mtg-compiler", "mtg-core"],
   "mtg-witness": ["mtg-compiler", "mtg-contracts", "mtg-core", "mtg-observe", "mtg-sim"],
   "mtg-env": ["mtg-core", "mtg-sim", "mtg-observe", "mtg-contracts"],
   "mtg-server": ["mtg-core", "mtg-contracts", "mtg-de", "mtg-build-id", "mtg-sim"],
@@ -98,6 +99,7 @@ const CRATE_PATH_PREFIXES: readonly [string, readonly string[]][] = [
   ["packages/game-engine/crates/observe/", ["mtg-observe"]],
   ["packages/game-engine/crates/core/", ["mtg-core"]],
   ["packages/game-engine/crates/compiler/", ["mtg-compiler"]],
+  ["packages/game-engine/crates/catalog/", ["mtg-catalog"]],
   ["packages/game-engine/crates/sim/", ["mtg-sim"]],
   ["packages/game-engine/crates/witness/", ["mtg-witness"]],
   ["packages/game-engine/crates/env/", ["mtg-env"]],

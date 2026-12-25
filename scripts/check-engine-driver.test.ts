@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { cargoRuntimeEnv, changedPaths, clippyExclusions, gateSelection, parsePackageId, runFastGate, rustGateCacheKey } from "./check-engine-fast-gate.ts";
+import { cargoRuntimeEnv, changedPaths, clippyExclusions, CRATE_DEPS, gateSelection, parsePackageId, runFastGate, rustGateCacheKey } from "./check-engine-fast-gate.ts";
 
 const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"];
 
@@ -288,7 +288,7 @@ test("cancellation cannot become success when a command handles the signal", asy
 });
 
 test("Cargo must execute each named harness and both authority doctests", async () => {
-  const names = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"];
+  const names = ["cards", "host", "mtg_catalog", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"];
   const summary = (passed: number, ignored = 0) =>
     `test result: ok. ${passed} passed; 0 failed; ${ignored} ignored; 0 measured; 0 filtered out`;
   const harness = (name: string, passed = 1) => [
@@ -361,7 +361,7 @@ test("gate selection: guards always run; Rust and other phases run only when the
     clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", "scripts/sym.py", "scripts/test-sym.py"]),
     clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]),
   );
-  assert.equal(clippyExclusions(["scripts/sym.py"]).length, 13);
+  assert.deepEqual(clippyExclusions(["scripts/sym.py"]), Object.keys(CRATE_DEPS).sort());
   for (const cfg of ["clippy.toml", ".clippy.toml"]) {
     assert.equal(gateSelection([cfg]).rust, true, cfg);
     assert.deepEqual(clippyExclusions([cfg, "scripts/sym.py"]), [], cfg);
