@@ -1,16 +1,16 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, ReportForm, unpackReplay, useReport } from "../app/session.ts";
-import type { GameOpeningReads, GameRecord } from "../../../shared/contracts.ts";
+import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { opened, openGame, REPORT_NOTE_MAX, reportable, starting } from "../../../shared/open-game.ts";
+import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
 import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
 export { REPLAY_LIMITS } from "../app/session.ts";
 
 type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
-type Saved = { gameId: string; attempt: number; game?: GameRecord; error?: string; denied?: boolean };
-function savedStatus(game: GameRecord): string {
+type Saved = { gameId: string; attempt: number; game?: GameView; error?: string; denied?: boolean };
+function savedStatus(game: GameView): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "The game ended in a draw."
     : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You won." : `Seat ${game.outcome.winner + 1} won.` : "The game is complete.";
   if (game.state === "provisioning") return "";
@@ -30,7 +30,7 @@ function savedStatus(game: GameRecord): string {
 /** Seat requests refused while the site calls the game live, one a status read, before the page says so. */
 const REFUSALS = 12;
 /** The table bar's word for a game that is not live. */
-function stoppedLabel(game: GameRecord): string {
+function stoppedLabel(game: GameView): string {
   if (game.state === "completed") return game.outcome?.kind === "draw" ? "Draw"
     : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You win" : `Seat ${game.outcome.winner + 1} wins` : "Game over";
   return game.state === "provisioning" ? "Starting" : game.pause === "rule_fault" ? "Stopped" : game.state === "paused" ? "Paused" : "Ended";
@@ -195,7 +195,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       waiting = initialReplay === undefined;
     } else if (stashedOpening && typeof stashedOpening.bootstrap_file === "string" && new TextEncoder().encode(stashedOpening.bootstrap_file).length <= 4096 && stashedOpening.bootstrap_file.length > 0) {
       const file = new File([stashedOpening.bootstrap_file], "human-seat.json", { type: "application/json" });
-      const opening: GameOpeningReads = { client_config: stashedOpening.client_config, resume: stashedOpening.resume, presentation_descriptor: stashedOpening.presentation_descriptor, presentation_body: stashedOpening.presentation_body };
+      const opening: GameOpeningReads = { client_config: stashedOpening.client_config, resume: stashedOpening.resume };
       setGrant({ gameId, attempt, file, opening, hand: stashed?.hand });
     } else {
       void takeSeat();
@@ -209,7 +209,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const current = grant?.gameId === gameId && grant.attempt === attempt ? grant : null;
   const record = saved?.gameId === gameId && saved.attempt === attempt ? saved : null;
   const game = record?.game;
-  const waitingStart = !!game && starting(game), inactive = !!game && game.state !== "active" && !waitingStart;
+  const waitingStart = !!game && game.starting, inactive = !!game && game.state !== "active" && !waitingStart;
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
   const denied = record?.denied === true;
   const wantArchived = !current?.file && !denied && game?.state === "completed" && !game.practice && typeof api.getReplay === "function";
@@ -253,7 +253,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const practice = game?.practice;
   // A game begun from a playtest's board leads back to it, which starting left as it was.
   const deckId = game ? ("deck_id" in game.deck ? game.deck.deck_id : undefined) : current?.deckId;
-  const playtest = game && !practice && game.bots === null && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
+  const playtest = game && !practice && game.from_board && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   const fault = game?.pause === "rule_fault";
   const keepBoard = rulesOff && deckId !== undefined ? { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, deckId), ask: () => setKeeping(true) } : undefined;
@@ -326,11 +326,11 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     }
   }
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
-  const report = game && !denied && reportable(game) ? reporting : undefined;
+  const report = game && !denied && game.reportable ? reporting : undefined;
   function recap(winner: number | undefined, replay?: ReplayLink) {
     host.onRecap?.(winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
   }
-  const canBranch = !!api.branchGame && game?.state === "completed" && reportable(game) && !denied;
+  const canBranch = !!api.branchGame && game?.state === "completed" && game.reportable && !denied;
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }
@@ -343,27 +343,28 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     ...(endable ? { end: () => setEnding({ busy: false }) } : {}), rulesOff, keepBoard };
   const showShell = (!current?.file && !inactive && !denied && !current?.error && !(initialReplay !== undefined && game)) || loadingReplay;
   // A reload or revisit after the end shows the server-archived replay or tab-kept final board, read-only.
-  const finalData = archivedReplay ? { read: archivedReplay.read, metadata: archivedReplay.metadata } : kept;
+  const finalData = archivedReplay ? { read: archivedReplay.read, cards: archivedReplay.cards } : kept;
   const final = !!finalData && !loadingReplay && !current?.file && game?.state === "completed";
+  const hasTable = !!current?.file || final;
   return <TableAppearance deckId={deckId}><div className={styles.page}>
-    {current?.file || showShell || final ? <h1 className={styles.hidden}>Game</h1>
+    {hasTable || showShell ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
-    {/* Over a table that shows, its bar already says who won: a notice would only push the board down. */}
-    {inactive && !loadingReplay && <section className={!current?.file && !final ? styles.summary : game.state === "completed" ? styles.hidden : styles.notice} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
+    {/* The table announces its own result after playback. The saved outcome can arrive before lethal damage is shown. */}
+    {inactive && !loadingReplay && (!hasTable || game.state !== "completed") && <section className={hasTable ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
       {initialReplay !== undefined && stored?.status === "missing" && !final && <p className={styles.stateDetail}>A replay isn’t available for this game.</p>}
-      {(game.state === "paused" || !current?.file && !final && (endable || playtest || report || host.onRecap)) && <div className={styles.actions}>
+      {(game.state === "paused" || !hasTable && (endable || playtest || report || host.onRecap)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
         {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask()}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
-        {!current?.file && !final && host.onRecap && !practice && (game.state === "completed" || game.state === "interrupted") &&
+        {!hasTable && host.onRecap && !practice && (game.state === "completed" || game.state === "interrupted") &&
           <Button variant="primary" onClick={() => host.onRecap?.(null)}>View recap</Button>}
-        {!current?.file && !final && practice && leavePractice &&
+        {!hasTable && practice && leavePractice &&
           <Button variant="primary" onClick={leavePractice}>Back to replay</Button>}
-        {!current?.file && !final && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
+        {!hasTable && report && <Button variant="ghost" onClick={report.open}>Report a problem</Button>}
       </div>}
-      {!current?.file && !final && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
+      {!hasTable && report?.form && <div className={styles.report}><ReportForm report={report} /></div>}
       {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {/* An open table says itself that it is reconnecting. */}
     {record?.error && (denied ? current?.file || inactive : !current?.file) && <div className={styles.notice}>

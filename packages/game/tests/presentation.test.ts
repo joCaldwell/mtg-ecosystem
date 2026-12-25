@@ -3,21 +3,19 @@ import test from 'node:test';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
 import { usedMarks } from '../../game-ui/src/play-badges.ts';
 import type { LimitStop, SeatResume, Decision } from '@multiverse/game-server-sdk';
-import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from '../fixtures/foundations-opening/opening-seat0.json' with { type: 'json' };
-import presentation from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { decisionSurface, xCost } from '../web/src/decisions/controls.ts';
 import { combatForecast, walkerForecast, type CombatForecast } from '../web/src/presentation/combat-forecast.ts';
 import { faceOf, facesOf } from '../web/src/presentation/live-faces.ts';
 import { goingOnWords, limitWords } from '../web/src/presentation/limit-stop.ts';
 import { livePlayModel } from '../web/src/presentation/live-play.ts';
 import { decisionImage, departedSource, ownOriginImages, printedCards, printedSources, type NamedSource, type VisibleKeyword } from '../web/src/presentation/live-printings.ts';
-import { askedBy, sentenceTargets, stackAliases, triggerDoes } from '../web/src/presentation/live-stack.ts';
+import { abilitySays, askedBy, sentenceTargets, stackAliases, triggerDoes } from '../web/src/presentation/live-stack.ts';
 
 const kw = (name: string) => ({ name, text: name }) as VisibleKeyword;
 
 const resume = opening.resume as SeatResume;
-const metadata = presentation as PresentationArtifact;
+const metadata = resume.cards!;
 test('a basic land moves straight from hand into its matching stack before confirmation', () => {
   const changed = structuredClone(resume);
   if (changed.state.status !== 'available') assert.fail();
@@ -61,6 +59,10 @@ test('a trigger says what it does, and each target the sentence it belongs to, o
   assert.deepEqual(sentenceTargets('Explosion deals X damage to any target. Target player draws X cards.', 2),
     [{ text: 'Explosion deals X damage to any target', targets: [0] }, { text: 'Target player draws X cards', targets: [1] }]);
   assert.equal(sentenceTargets('Destroy up to two target creatures. Target player draws a card.', 2), undefined);
+  assert.deepEqual([
+    ["Dispeller's Capsule", '{2}{W}, {T}, Sacrifice this artifact: Destroy target artifact or enchantment.', ['Midnight Clock']], ['Hammer', 'Equip {1} ({1}: Attach to target creature you control.)', ['Bear']],
+    ['Arena', "{3}: Target creature you control fights target creature you don't control.", ['Bear', 'Ox']], ['Archive', '{2}: Target player shuffles their graveyard into their library.', ['Seat 2']], ['Bow', '{3}: Target player draws a card.', ['You']], ['Drum', '{2}: Up to two target creatures get +1/+1.', ['Bear', 'Ox']],
+  ].map((row) => abilitySays(...row as [string, string, string[]])), ["Dispeller's Capsule: destroy Midnight Clock", 'Hammer: equip Bear', 'Arena: Bear fights Ox', 'Archive: Seat 2 shuffles their graveyard into their library', 'Bow → You', 'Drum → Bear, Ox']);
 });
 
 test('a permanent says when another seat owns it, an ability of it is switched off, and its basic land types changed', () => {
@@ -72,7 +74,7 @@ test('a permanent says when another seat owns it, an ability of it is switched o
   assert.ok(card('stolen').facts!.includes('Owned by Seat 2'));
   // CR 305.7: a land whose basic land types were set says so, in place of its lost abilities; an added type stands beside what it has or lost.
   const nonbasic = structuredClone(metadata);
-  Object.assign(nonbasic.cards.find(c => c.oracle_id === land.oracle_id)!.faces[0]!, { type_line: 'Land' });
+  Object.assign(nonbasic.find(c => c.oracle_id === land.oracle_id)!.faces[0]!, { type_line: 'Land' });
   const typed = (subtypes: string[], told: Partial<typeof land> = {}, cards = metadata) => {
     objects[objects.length - 1] = { ...land, handle: 'mine', zone: { zone: 'battlefield' }, characteristics: { ...land.characteristics!, subtypes }, ...told };
     return livePlayModel(changed, cards)!.battlefield.flat().flatMap(lane => lane.cards).find(c => c.id === 'mine')!.marks!.map(m => m.label);
@@ -112,7 +114,7 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   for (const other of [`https://cards.scryfall.io/png/front/0/9/${id}.png`, `https://evil.example/normal/front/0/9/${id}.jpg`, `https://cards.scryfall.io/normal/front/0/9/${id}.jpg?x=1`]) assert.equal(route(other, 'battlefield'), null);
   for (const bad of ['/api/card-images/public', 'https://evil.example/api', '//evil.example/api', '/\\evil.example', 'api/card-images', '/api/card-images/', '/api/../x', '/api?x', '/api#x', '']) assert.equal(ownOriginImages(bad)(`https://cards.scryfall.io/normal/front/0/9/${id}.jpg?1791578423`, 'hand'), null);
   assert.equal(livePlayModel({ ...changed, state: { status: 'pending' } }, metadata), null);
-  assert.ok(livePlayModel(changed, null)!.hand.cards.every(v => v.face.name === 'Unidentified card' && !v.face.image));
+  assert.ok(livePlayModel(changed, [])!.hand.cards.every(v => v.face.name === 'Unidentified card' && !v.face.image));
 });
 
 test('graveyard follows exact engine pile order and rejects missing, repeated or omitted handles', () => {
@@ -157,7 +159,7 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
   const v = changed.state.observation.view;
   const dead = v.objects.find(o => o.zone.zone === 'hand')!;
   Object.assign(dead, { owner: 1, controller: 1, zone: { zone: 'graveyard', owner: 1 } }); v.players[1]!.graveyard = [dead.handle];
-  const known = metadata.cards.find(c => c.faces.length === 1)!;
+  const known = metadata.find(c => c.faces.length === 1)!;
   v.known_library_positions = [{ library_owner: 1, position: 1, oracle_id: known.oracle_id }, { library_owner: 0, position: 2, oracle_id: known.oracle_id }];
   v.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ entity: 'object', object: { announced: dead.handle, current: dead.handle } }], handle: 'k1',
     triggered: { handle: 't1', ability: { origin: 'rule', label: 'A trigger' } } }];
@@ -205,7 +207,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // CR 308.1: the execution type is primary, but Kindred prints first.
   const kindred = facesOf({ ...obj, oracle_id: '', characteristics: {
     ...obj.characteristics!, kind: 'enchantment', additional_types: ['kindred'], subtypes: ['Treefolk', 'Aura'], legendary: false, basic: false, snow: false,
-  } }, printedCards(null), route);
+  } }, printedCards([]), route);
   assert.equal(kindred.face.typeLine, 'Kindred Enchantment — Treefolk Aura');
   obj.face_down = true; obj.characteristics = null;
   const hidden = findCard(livePlayModel(fd, metadata, route)!);
@@ -229,7 +231,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   exView.turn.number += 1;
   assert.deepEqual([exiled().hiddenFace, exiled().marks?.map(m => m.tone)], [undefined, ['accent']], 'an opponent sees only the mark, ready from the next turn');
   // CR 707.9: a copy shows the copied card as its exceptions change it.
-  const legend = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
+  const legend = metadata.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: {
     added_types: ['artifact'], removed_supertypes: ['legendary'], added_keywords: ['haste'], no_mana_cost: true, recolored: ['B'] } });
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'printed', index: 0 } }];
@@ -295,7 +297,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const wurm = { name: 'Wurm', type_line: 'Token Artifact Creature — Wurm', colors: '', power: '3', toughness: '3' };
   const lifelink = '/api/card-images/private/grid/front/a6ee0db9-ac89-4ab6-ac2e-8a7527d9ecbd@1783930224';
   const deathtouch = '/api/card-images/private/grid/front/1f27a3e2-bfd6-4d01-aef1-0bdb09e41ee0@1783938791';
-  const prints = printedCards(null, new Map([[engine, [
+  const prints = printedCards([], new Map([[engine, [
     { ...wurm, oracle_id: '1b9ccdd7-4935-45e2-bb16-b09870dd965d', keywords: ['Lifelink'], oracle_text: 'Lifelink', image_normal: lifelink },
     { ...wurm, oracle_id: '5e3f41f7-9b42-437a-a9f9-f09250b083db', keywords: ['Deathtouch'], oracle_text: 'Deathtouch', image_normal: deathtouch },
   ]]]));
@@ -331,7 +333,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
       { kind: 'object', label: 'Attacked', object: 'gone-4', role: 'attacked', gone: true, was: { name: 'Bear', power: '3', toughness: '3' } }], triggered: { handle: 'curse', text: 'Rule.', ability: { origin: 'intrinsic', index: 0 }, oracle_id: cmd.oracle_id, source: { announced: cmd.handle, current: cmd.handle } } },
     { spell: null, controller: 0, cast_complete: true, targets: [], handle: 'back', triggered: { handle: 'back', text: 'Return those cards.', ability: { origin: 'followup', about: [cmd.handle, cmd.handle] }, oracle_id: 'other', source: { announced: 'gone-6', current: null } } },
   ];
-  const grantor = metadata.cards.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
+  const grantor = metadata.find((c) => c.oracle_id !== spell.oracle_id && c.faces.length === 1)!;
   v.stack[0]!.permission_oracle_id = grantor.oracle_id;
   const bloods = new Map([[creator, [{ ...soldier, name: 'Blood', type_line: 'Token Artifact — Blood' }]]]);
   const stTable = livePlayModel(st, metadata, route, bloods)!;
@@ -382,10 +384,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];
   const kept = [['activated', false, 'Exhaust — {U}: Draw.'], ['mana', true, 'Exhaust — {G}: Add.']] as const, bearing = (handle: string, limited_abilities: object[]) => unit(handle, { ...bear, limited_abilities });
   at.objects = [bearing('c1', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c2', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c3', kept.map(([kind, , text]) => row(kind, false, text))),
-    bearing('c4', [row('activated', true, undefined, false)])] as typeof at.objects;
+    bearing('c4', [row('activated', true, undefined, false)]),
+    // CR 607.2d: and which modes.
+    bearing('c5', [0, 1, 2].map((index) => ({ ability: { kind: 'mode', link: 0, index }, once: true, used: index === 1, text: ['Draw.', 'Tap it.', 'Gain 3 life.'][index] })))] as typeof at.objects;
   const piles = livePlayModel(spent, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(piles.map(({ ids, card }) => [ids, usedMarks(card.limited).map((m) => [m.short, m.value, m.label])]), [[['c1', 'c2'], [['Exhaust', '1/2 used', 'Used: Exhaust — green: Add']]],
-    [['c3'], []], [['c4'], [['Ability used', undefined, 'Used this turn: Ability 1']]]]);
+    [['c3'], []], [['c4'], [['Ability used', undefined, 'Used this turn: Ability 1']]],
+    [['c5'], [['Mode', '1/3 used', 'Used: Mode — Tap it']]]]);
   // A blocked attacker says so on its card.
   seen.combat[0] = { ...seen.combat[0]!, blocked: true, blockers: ['jace'] };
   const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));
@@ -394,13 +399,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(stTable.stack!.cards.map(c => c.onStack!.kind), [undefined, undefined, undefined, 'ability', 'trigger', undefined]);
   // A pass the host logged names the same token once its ability has left, and a borrowed ability's own source, by the face it showed.
   const face = grantor.faces[0]!, twoFaced: typeof grantor = { ...grantor, oracle_id: 'two-faced', faces: [{ ...face, name: 'Day' }, { ...face, name: 'Night' }] };
-  const passed = (named: NamedSource) => departedSource(named, printedCards({ ...metadata, cards: [...metadata.cards, twoFaced] }, bloods), route);
+  const passed = (named: NamedSource) => departedSource(named, printedCards([...metadata, twoFaced], bloods), route);
   const blood = passed({ oracle_id: '', source_name: 'Blood Token', creator_oracle_id: creator });
   assert.deepEqual([blood?.name, blood?.image], ['Blood Token', art]);
   assert.equal(passed({ oracle_id: grantor.oracle_id, source_oracle_id: 'two-faced', names: ['Night'] })?.name, 'Night');
   // CR 709.5: a Room with both doors locked has no name.
   const half = { ...face, type_line: 'Enchantment — Room' }, locked: typeof grantor = { ...grantor, oracle_id: 'room', faces: [{ ...half, name: 'Attic' }, { ...half, name: 'Cellar' }] };
-  assert.equal(departedSource({ oracle_id: 'room', names: [] }, printedCards({ ...metadata, cards: [locked] }), route)?.name, 'Locked Room');
+  assert.equal(departedSource({ oracle_id: 'room', names: [] }, printedCards([locked]), route)?.name, 'Locked Room');
   // An emblem's trigger is named by the card that made the emblem, never by its text.
   assert.equal(departedSource({ oracle_id: '', emblem: 'Lose 2 life.' }, printedCards(metadata), route, [{ owner: 0, creator: grantor.oracle_id, abilities: ['Lose 2 life.'] }])?.name, `${face.name} emblem`);
   assert.deepEqual(stTable.stack!.cards[3]!.onStack!.lines, ['Discarded Back Name']);
@@ -423,11 +428,11 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   turn.state.observation.view.viewer = 2;
   turn.state.observation.view.players.find(p => p.player === 3)!.status = 'left';
   turn.state.observation.view.live_turn_order = [0, 1, 2];
-  const seats = livePlayModel(turn, null)!.opponents!;
+  const seats = livePlayModel(turn, [])!.opponents!;
   assert.deepEqual(seats.map(s => s.id), ['seat:0', 'seat:1', 'seat:3']);
   assert.ok(seats[2]!.out);
   Object.assign(turn.state.observation.view.players.find(p => p.player === 2)!, { status: 'left', lost: 'conceded' });
-  const gone = livePlayModel(turn, null)!;
+  const gone = livePlayModel(turn, [])!;
   assert.deepEqual(gone.player.out, { label: 'You conceded', short: 'You, out' });
   // A seat that has left holds no pool.
   assert.equal(gone.player.pool, undefined);
@@ -443,12 +448,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const ability = { kind: 'activated', oracle_id: '', text: '{B}, Sacrifice X Squirrels: Target creature gets +X/-X until end of turn.' } as const;
   assert.deepEqual([xCost({ ...ability, kind: 'spell' }, '{X}{R}'), xCost({ ...ability, kind: 'spell' }, '{X}{X}{R}', [{ label: 'Surge {X}{R}', instead: true }]), xCost({ ...ability, kind: 'spell' }, '{2}{B}'), xCost({ ...ability, kind: 'spell', text: 'As an additional cost to cast this spell, pay X life.\nAll creatures get -X/-X until end of turn.' }, '{2}{B}'), xCost(ability, '{2}{G}'), xCost({ ...ability, text: 'Cycling {X}{U} ({X}{U}, Discard this card: Draw a card.)' }, null)],
     ['{X}{R}', '{X}{R}', null, 'X life', '{B}, Sacrifice X Squirrels', null]);
-  const imaged = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.image_url)!;
+  const imaged = metadata.find(c => c.faces[0]!.name === 'Plains')!;
   assert.equal(printedSources(metadata).get(imaged.oracle_id)?.image, null);
-  const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]!, face_index: 1 }] };
-  assert.equal(printedSources({ ...metadata, cards: [...metadata.cards, twoFace] }, route).has('synthetic-two-face'), false);
+  const twoFace: (typeof metadata)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]! }] };
+  assert.equal(printedSources([...metadata, twoFace], route).has('synthetic-two-face'), false);
   // CR 709.4: a split card off the stack is both halves; the preview turns to the other one.
-  const halves: typeof twoFace = { ...twoFace, faces: [{ ...imaged.faces[0]!, name: 'Left' }, { ...imaged.faces[0]!, face_index: 1, name: 'Right' }] };
+  const halves: typeof twoFace = { ...twoFace, faces: [{ ...imaged.faces[0]!, name: 'Left' }, { ...imaged.faces[0]!, name: 'Right' }] };
   const sp = structuredClone(resume);
   if (sp.state.status !== 'available') assert.fail();
   const inHand = sp.state.observation.view.objects.find(o => o.zone.zone === 'hand')!;
@@ -459,14 +464,14 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   sp.state.observation.view.effects = [{ kind: 'prevent_damage', handle: 'fog', text: 'Prevent all combat damage', affects: 'everyone', table: true,
     origin: { source: { announced: 'gone', current: null }, oracle_id: imaged.oracle_id, controller: 0 },
     duration: { duration: 'end_of_turn', turn: sp.state.observation.view.turn.number }, mark: { icon: 'shield', tone: 'good' } }];
-  const spModel = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!;
+  const spModel = livePlayModel(sp, [...metadata, halves], route)!;
   const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
   // CR 702.102b: a fused split spell on the stack is both halves.
   const fused = { ...inHand, zone: { zone: 'stack' }, faces: { ...inHand.faces!, active_face: 'fused' } } as typeof inHand;
   const worded: typeof halves = { ...halves, faces: [{ ...halves.faces[0]!, oracle_text: 'Left text.\nFuse', mana_cost: '{1}{R}' }, { ...halves.faces[1]!, oracle_text: 'Right text.\nFuse', mana_cost: '{W}' }] };
   const roomPrint: typeof halves = { ...worded, faces: [{ ...worded.faces[0]!, type_line: 'Enchantment — Room' }, { ...worded.faces[1]!, type_line: 'Enchantment — Room' }] };
-  const fusedFace = facesOf(fused, printedCards({ ...metadata, cards: [...metadata.cards, worded] }), route).face;
+  const fusedFace = facesOf(fused, printedCards([...metadata, worded]), route).face;
   assert.deepEqual([fusedFace.name, fusedFace.text, fusedFace.manaCost], ['Left // Right', 'Left text.\nRight text.\nFuse', '{1}{R} // {W}']);
   // CR 709.5: a Room is named by the doors core lists unlocked; each locked one is marked with its printed cost, and Rooms locked apart never group.
   const door = (unlocked: string[], handle: string) => ({ ...inHand, handle, zone: { zone: 'battlefield' }, names: unlocked.map((h) => h === 'left' ? 'Left' : 'Right'),
@@ -476,7 +481,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // A one-faced card that became a copy of the Room sends no faces of its own, and is named the same (CR 707.2).
   const roomCopy = { ...door([], 'copy-1'), faces: null, oracle_id: imaged.oracle_id, copied_oracle_id: halves.oracle_id };
   rooms.state.observation.view.objects.push(door(['right'], 'room-1'), door([], 'room-2'), door(['left', 'right'], 'room-3'), roomCopy);
-  const fielded = livePlayModel(rooms, { ...metadata, cards: [...metadata.cards, roomPrint] }, route)!.battlefield.flat().flatMap((l) => l.cards);
+  const fielded = livePlayModel(rooms, [...metadata, roomPrint], route)!.battlefield.flat().flatMap((l) => l.cards);
   const roomCards = fielded.filter((c) => c.id.startsWith('room-')), mirrored = fielded.find((c) => c.id === 'copy-1')!;
   assert.deepEqual([mirrored.face.name, mirrored.doors?.map((d) => d.locked), mirrored.facts?.[0]], ['Locked Room', [true, true], `${imaged.faces[0]!.name}, as a copy`]);
   assert.deepEqual(roomCards.map((c) => [c.face.name, c.face.manaCost, c.doors?.map((d) => `${d.name} ${d.locked ? `locked ${d.cost}` : 'open'}`)]),
@@ -485,12 +490,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   // Urza, Prince of Kroog copying a transformed card: named by the face that is up, its added type stated beside art that lacks it.
   Object.assign(inHand, { oracle_id: '', copied_oracle_id: halves.oracle_id, zone: { zone: 'battlefield' }, token: { name: 'Left', keywords: [] }, names: ['Right'], copy_exceptions: { added_subtypes: ['Soldier'] },
     faces: { layout: 'transforming', front_name: 'Left', back_name: 'Right', active_face: 'back' }, characteristics: { kind: 'creature', colors: ['W', 'B'], subtypes: ['Gargoyle', 'Soldier'], power: '1', toughness: '1' } });
-  const turned = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] }, route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === inHand.handle)!;
+  const turned = livePlayModel(sp, [...metadata, halves], route)!.battlefield.flat().flatMap(l => l.cards).find(c => c.id === inHand.handle)!;
   assert.deepEqual([turned.face.name, turned.otherFace?.name, turned.facts?.includes(turned.imageFact!), turned.imageFact, turned.face.typeLine], ['Right', 'Left', true, 'Now: white and black creature — Gargoyle Soldier', 'Creature — Gargoyle Soldier']);
   // CR 707.2: a two-faced card that became a copy still sends its own faces, and is named as what it copies.
   const { token: _, copy_exceptions: __, ...plain } = inHand;
   const became = (copied: string, name: string) => faceOf({ ...plain, faces: { ...plain.faces!, active_face: 'front' }, oracle_id: halves.oracle_id, copied_oracle_id: copied, names: [name] },
-    printedCards({ ...metadata, cards: [...metadata.cards, halves] }), route).name;
+    printedCards([...metadata, halves]), route).name;
   // Another card, and the same card's other face.
   assert.deepEqual([became(imaged.oracle_id, imaged.faces[0]!.name), became(halves.oracle_id, 'Right')], [imaged.faces[0]!.name, 'Right']);
   const privatePrint = printed.get(imaged.oracle_id)!.image!;

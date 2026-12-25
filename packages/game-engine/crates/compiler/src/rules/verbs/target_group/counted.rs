@@ -68,7 +68,9 @@ pub(in super::super) fn lower(
     };
     let slot =
         *(cx.slots.get(selection)).ok_or_else(|| operand("target", format!("{code}:shape")))?;
-    cx.program.targets[slot as usize].number = number.clone();
+    let target = &mut cx.program.targets[slot as usize];
+    target.number = number.clone();
+    crate::operands::share_graveyard(target, &printed)?;
     // CR 608.2f, 603.2c, 120.3, 613.7b: one instruction over several targets
     // affects every legal one at once, as one event or one effect with one
     // timestamp.

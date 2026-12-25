@@ -474,6 +474,28 @@ impl Things {
         matches!(self.n, CostN::All)
     }
 
+    /// CR 601.2h: later reservations express counts only. A weighted cost
+    /// must precede other choices that can consume its pool.
+    pub(crate) fn totals_first<'a>(costs: impl Iterator<Item = &'a Self>) -> bool {
+        let mut graveyard = false;
+        let mut tapping = false;
+        for cost in costs {
+            if let Some((stat, _)) = cost.total()
+                && (stat == Stat::ManaValue && graveyard || stat == Stat::Power && tapping)
+            {
+                return false;
+            }
+            graveyard |= cost.any_of.iter().any(|part| {
+                matches!(
+                    part.zone,
+                    CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard
+                )
+            });
+            tapping |= cost.act == Act::Tap;
+        }
+        true
+    }
+
     /// CR 701.59a, 702.122a: "any number with total [stat] N or greater".
     pub fn total(&self) -> Option<(Stat, u32)> {
         match &self.together {

@@ -41,6 +41,13 @@ fn how_often_this_ability_was_activated_or_has_resolved() {
             "hand 0=1",
         ),
         (
+            "Each source counts its own, so their order is asked",
+            &[record!(witness_only "3ceca713-38de-4428-a4f1-2146f6e98393")], // Rumor Gatherer
+            "any; 0B Rumor Gatherer*2; 0H Llanowar Elves; 0B Forest; libs Island*6",
+            "cast 2; pay 3; choice",
+            "reason=0:OrderTriggers",
+        ),
+        (
             // Four resolved, and three were activated.
             "A copy of an ability was not activated",
             &[

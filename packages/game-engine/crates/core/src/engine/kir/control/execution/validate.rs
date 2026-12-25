@@ -169,13 +169,15 @@ fn validate_finding_stage(
         && (remaining.iter().any(gone)
             || finding::pick_bounds(txn, task, domain, remaining)? == (*minimum, *maximum))
         && match node.found_together() {
+            // A found card whose owner has left the game is gone too.
+            None => (picked.iter().filter(|card| !gone(card)).copied())
+                .eq(finding::found_first(txn, task, domain, remaining)?),
             _ if picked.is_empty() => true,
             Some(together) => {
                 picked.len() < *maximum
                     && picked.iter().all(|card| remaining.contains(card))
                     && (picked.iter().any(gone) || finding::fits(txn, task, together, picked)?)
             }
-            None => false,
         };
     if lawful {
         Ok(())

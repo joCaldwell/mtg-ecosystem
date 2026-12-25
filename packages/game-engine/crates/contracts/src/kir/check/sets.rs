@@ -55,6 +55,14 @@ impl Walk<'_, '_> {
             self.partial_operand(|part| part.set(set))?;
         }
         match set {
+            // An event's members are read whole.
+            SetExpr::Past {
+                of: Past::Event { .. },
+                filter,
+                reached,
+            } if !filter.0.is_empty() || reached.is_some() => {
+                unaudited("event members by description")
+            }
             SetExpr::Past {
                 of: Past::Event { role },
                 ..

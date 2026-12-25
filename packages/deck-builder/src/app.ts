@@ -860,9 +860,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     // Only project browser card fields. Native presentation bytes, stored
     // snapshots, agent responses and idempotency records keep source facts.
     let backdrop: ReturnType<typeof visitBackdrop> = null;
-    const json = (status: number, data: unknown, publicImages = false, omit?: ReadonlySet<string>) => {
+    const json = (status: number, data: unknown, publicImages = false) => {
       const body = JSON.stringify(data, function (field, value) {
-        if (omit?.has(field)) return undefined;
         if (typeof value !== "string" || !field.startsWith("image_")) return value;
         switch (field) {
           case "image_normal": case "image_small": case "image_back": case "image_art_crop":
@@ -971,8 +970,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }
         res.setHeader("Cache-Control", "no-store");
-        return await application.handle({ req, res, url, actor, readJson, readRequestBody,
-          json: (status, data) => json(status, data, false, application.privateFields) });
+        return await application.handle({ req, res, url, actor, readJson, readRequestBody, json });
       }
       return await withDatabase(async () => {
       if (req.method === "GET" && url.pathname === "/api/session") {

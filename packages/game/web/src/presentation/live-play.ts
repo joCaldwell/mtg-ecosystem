@@ -1,7 +1,6 @@
-import type { SeatResume } from '@multiverse/game-server-sdk';
+import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { manaPool, unasked } from '../mana/cost.ts';
@@ -30,11 +29,10 @@ export interface LiveTableModel extends PlayTableModel {
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
  * only places what it supplies. Seats are `seat:N`; cards are core handles. */
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
+export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], images: CardImages = textOnlyImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
-  if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
-  const printed = printedCards(metadata, tokens, read.state.observation.card_looks);
+  const printed = printedCards(cards, tokens, read.state.observation.card_looks);
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
   const name = (player: number) => playerName(view, player);
@@ -319,7 +317,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
       ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
-        const source = printed.cards.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
+        const source = printed.cards.get(oracle_id)?.faces[face === 'back' ? 1 : 0];
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
       now,

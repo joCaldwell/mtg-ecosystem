@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
+import { gameView } from "../server/game-view.ts";
 import { REPLAY_SCHEMA_VERSION, type StoredReplay } from "../web/src/presentation/replay-format.ts";
 import { gameStatus } from "../web/src/hosted/status.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
@@ -270,7 +271,7 @@ test("a game at a limit stays active with no think time counted, and every list 
     for (const [limit_stop, words] of [["paused", "Paused"], ["stopped", "Stopped"], [null, "In progress"]] as const) {
       f.setStatus({ limit_stop }); f.advance(150); await f.coordinator.tick();
       const game = await f.coordinator.get(OWNER, id);
-      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(game)], ["active", null, limit_stop, words]);
+      assert.deepEqual([game.state, game.pause, game.limit_stop ?? null, gameStatus(gameView(game))], ["active", null, limit_stop, words]);
     }
     assert.deepEqual(f.stops, []);
   } finally { await f.coordinator.close(); f.db.close(); }
@@ -388,14 +389,14 @@ test("the playable list is served only as release.json pins it, and marks the de
     assert.deepEqual(marked.blocked, [{ deck_id: other, reason: "cards", count: 1 }, { deck_id: twice, reason: "copies", count: 2 }]);
   } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
-test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
+test("a seat read still requires owner UI, active identity and post-I/O authority", async () => {
   for (const change of ["identity", "state", "owner"]) {
     const f = fixture();
     try {
       const game = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
-      const request = { method: "GET" as const, path: `/presentation/${"a".repeat(64)}.json`, body: "", authorization: "" };
+      const request = { method: "GET" as const, path: `/v1/matches/${game.id}/resume`, body: "", authorization: "" };
       let calls = 0;
-      f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"public":"catalog-facts"}' }; };
+      f.adapter.proxy = async () => { calls++; return { status: 200, body: '{"seat":"view"}' }; };
       await assert.rejects(f.coordinator.nativeProxy({ ...OWNER, user_id: 999 }, game.id, request), { status: 404 });
       await assert.rejects(f.coordinator.nativeProxy(agent("artifact-agent"), game.id, request), { status: 403 });
       assert.equal(calls, 0);
@@ -422,7 +423,7 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
       f.ensured.push(game);
       return {
         status: await f.adapter.status(game, AbortSignal.timeout(100)),
-        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}', presentation_descriptor: null, presentation_body: null },
+        opening: { bootstrap_file: "human-seat-only", client_config: '{"v":1}', resume: '{"ok":true}' },
       };
     };
     f.adapter.claim = async id => { claims.push(id); return true; };
@@ -466,12 +467,36 @@ test("speculative pre-creation requires all-bot opponents, seals state until lau
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
+test("the same lineup plays again from the game alone: a retry finds its game, and a refusal never describes another seat's deck", async () => {
+  const f = fixture();
+  try {
+    const first = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
+    const over = async () => { f.setStatus({ outcome: { kind: "win", winner: 1 } }); await f.coordinator.tick(); f.advance(60 * 60_000); await f.coordinator.tick(); f.setStatus({ outcome: null }); };
+    await over();
+    const again = (await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!;
+    assert.notEqual(again.id, first.id);
+    assert.deepEqual([again.deck, again.bots], [first.deck, first.bots]);
+    await over();
+    const unplayable = [{ oracle_id: "id-atraxa", reasons: ["archive_missing"] }];
+    // A new coordinator remembers no earlier check of these decks.
+    const later = createGameCoordinator(applicationPorts(f.db), { native: f.adapter, browser_session_qualified: true, now: () => 500 });
+    for (const seat of [0, 2]) {
+      f.adapter.admit = async () => ({ state: "unsupported", code: "deck", seat, unplayable });
+      const { admission } = await later.rematch(OWNER, first.id, `again_refused_00${seat}`);
+      assert.equal(admission.state === "unsupported" && !!admission.unplayable, seat === 0);
+    }
+    await later.close();
+    f.db.prepare("UPDATE decks SET revision=revision+1 WHERE id=?").run(f.id);
+    assert.equal((await f.coordinator.recap(OWNER, first.id)).rematch, false);
+    await assert.rejects(f.coordinator.rematch(OWNER, first.id, "again_request_002"), { status: 409 });
+    assert.equal((await f.coordinator.rematch(OWNER, first.id, "again_request_001")).game!.id, again.id);
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
 test("archived replay: owner/UI boundary, late completion, untrusted rejection, non-lossy update, reopen and cascade", async () => {
   const f = fixture(), foreign = { ...OWNER, user_id: 2 };
   try {
     f.db.exec("INSERT INTO users(id,handle,display_name) VALUES (2,'other','Other')");
     const opening = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/opening-seat0.json", import.meta.url), "utf8")).resume;
-    const pres = JSON.parse(readFileSync(new URL("../fixtures/foundations-opening/presentation.json", import.meta.url), "utf8"));
     const { id } = (await f.coordinator.launch(OWNER, f.seats(), key)).game!;
     const obs0 = opening.state.observation;
     const obs1 = { ...obs0, view: { ...obs0.view, setup: null, turn: { ...obs0.view.turn, number: 1, round: 1 } }, decision: { ...obs0.decision, token: "tok-final" } };
@@ -479,12 +504,12 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     const { objects, stack, players, commanders } = obs0.view;
     const indices = (items: unknown[]) => items.map((_, i) => i);
     const refs = { objects: indices(objects), stack: indices(stack), players: indices(players), commanders: indices(commanders) };
-    const meta = { ...pres, catalog_sha256: "c".repeat(64), cards: pres.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) })) };
+    const cards: StoredReplay["cards"] = opening.cards.map((c: any) => ({ ...c, faces: c.faces.map((face: any) => ({ ...face, image_url: null })) }));
     const packed: StoredReplay = {
       schema_version: REPLAY_SCHEMA_VERSION,
-      read: { match_id: id, viewer: 0, profile: identity.profile, catalog_sha256: "c".repeat(64), protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
+      read: { match_id: id, viewer: 0, profile: identity.profile, protocol_version: 2, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, next: "3", outcome: { outcome: "win", player: 0 } },
       partial: false,
-      metadata: meta,
+      cards,
       pools: { objects, stack, players, commanders, looks: [[objects[0].handle, "art"]] },
       steps: [
         { cursor: "1", observation: { ...obs0, view: { ...obs0.view, ...refs } }, events: [] },
@@ -510,7 +535,7 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     await assert.rejects(f.coordinator.saveReplay(foreign, id, gz(packed), true), { status: 404 });
     await assert.rejects(f.coordinator.getReplay(agent("a"), id), { status: 403 });
     // Reject external art URL, other-seat observation, and mismatched outcome.
-    const extArt = structuredClone(packed); (extArt.metadata!.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
+    const extArt = structuredClone(packed); (extArt.cards[0]!.faces[0]! as any).image_url = "https://evil.example/a.jpg";
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(extArt), true), { status: 400 });
     const otherSeat = structuredClone(packed); (otherSeat.steps[0]!.observation.view as any).viewer = 1;
     await assert.rejects(f.coordinator.saveReplay(OWNER, id, gz(otherSeat), true), { status: 400 });
@@ -530,7 +555,9 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
     assert.equal(stored.steps[1]!.observation.decision?.token, "tok-final");
     assert.deepEqual([stored.pools.looks, stored.steps.map(s => s.looks)], [[[objects[0].handle, "art"]], [undefined, [0], undefined]]);
     assert.deepEqual(stored.choices, [["tok-final", "Pass"]]);
-    assert.equal(typeof exportAccount(f.db, OWNER).tables.game_replays[0]!.payload, "string");
+    const exported = exportAccount(f.db, OWNER).tables;
+    assert.equal(typeof exported.game_replays[0]!.payload, "string");
+    assert.doesNotMatch(String(exported.game_launches[0]!.record_json), /bots|catalog/);
     // HTTP replay route enforces owner/UI/no-store boundary and gzip round-trip.
     const { createApp } = await import("../../deck-builder/src/app.ts");
     let actor: typeof OWNER | null = OWNER;
@@ -542,9 +569,10 @@ test("archived replay: owner/UI boundary, late completion, untrusted rejection, 
       const printing = "01234567-89ab-cdef-0123-456789abcdef";
       f.db.prepare("UPDATE cards SET artist='Artist', image_art_crop=? WHERE oracle_id='id-atraxa'").run(`https://cards.scryfall.io/art_crop/front/0/1/${printing}.jpg?123`);
       f.db.prepare("UPDATE game_launches SET record_json=json_set(record_json,'$.bots[0].deck_looks',json('{}'),'$.board_looks',json('{}'),'$.board_seats',json('[]')) WHERE id=?").run(id);
+      // The browser hears of the others' decks only their commanders.
+      for (const path of ["", `/${id}`, "/history", `/${id}/recap`]) assert.doesNotMatch(await (await fetch(`${base}/api/games${path}`)).text(), /bots|sha256|looks|board_seats/, path);
       const history = await (await fetch(`${base}/api/games/history`)).json() as { games: GameHistoryItem[] };
       const recap = await (await fetch(`${base}/api/games/${id}/recap`)).json() as GameRecap;
-      assert.ok(!("deck_looks" in recap.game.bots![0]) && !("board_looks" in recap.game) && !("board_seats" in recap.game));
       for (const item of [history.games[0]!, recap.item])
         assert.equal(item.seats[1]!.art[0]?.image_art_crop, `/api/card-images/private/art/front/${printing}@123`);
       const got = await fetch(`${base}/api/games/${id}/replay`);

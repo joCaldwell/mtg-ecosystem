@@ -104,6 +104,11 @@ pub(super) fn compute_dirty_cards(
         let changed = (rules.activation_uses).symmetric_difference(&old.rules.activation_uses);
         dirty.extend(changed.map(|used| used.source.card));
     }
+    // CR 607.2d: a mode chosen this turn can be chosen again in the next.
+    if rules.turn.number != old.rules.turn.number {
+        let keeps = rules.objects.iter().filter(|(_, o)| o.keeps_modes());
+        dirty.extend(keeps.map(|(card, _)| card));
+    }
     if rules.cast_uses != old.rules.cast_uses {
         let uses = [&rules.cast_uses, &old.rules.cast_uses];
         dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));

@@ -172,6 +172,18 @@ pub(super) fn members(
         1 => body.remove(0),
         _ => kir::Node::Seq(body),
     };
+    // CR 608.2f, 118.12a: what isn't paid for leaves the battlefield together,
+    // after everyone has decided.
+    if body.any_node(&mut |node| matches!(node, kir::Node::Pay(_)))
+        && body.any_verb(&mut |verb| {
+            matches!(
+                verb,
+                kir::Verb::Move { .. } | kir::Verb::Destroy { .. } | kir::Verb::Sacrifice { .. }
+            )
+        })
+    {
+        return Err(step("for_each", "unpaid_together"));
+    }
     let var = member.id();
     let node = match body {
         // CR 611.2c: a permission for each of them is one permission that

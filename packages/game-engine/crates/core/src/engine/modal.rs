@@ -240,6 +240,34 @@ fn announced_count(
     Ok(Quantity::from(i64::from(key.count_ones())) <= paid)
 }
 
+/// CR 607.2d: the modal abilities of `definition` that choose each mode only
+/// once, with the rule each keeps them under.
+pub(super) fn limited_modals(
+    definition: &Definition,
+) -> impl Iterator<Item = (&ModalSpell, Unchosen)> {
+    (definition.activated.iter().map(|a| &a.modal))
+        .chain(definition.triggered.iter().map(|a| &a.modal))
+        .filter_map(|modal| modal.as_ref().and_then(|m| Some((m, m.unchosen?))))
+}
+
+/// CR 607.2d: the modes the ability being announced can't choose again, in
+/// words.
+pub(super) fn used_words(txn: &RulesTxn) -> Option<String> {
+    let entry = txn.top().ok()?;
+    let modal = txn.modal_declaration(entry).ok()??;
+    let used = used_modes(txn, modal, entry.source).ok()?;
+    let lines: Vec<_> = (0..)
+        .zip(&modal.labels)
+        .filter(|(mode, _)| used & (1 << mode) != 0)
+        .map(|(_, line)| line.trim_end_matches('.'))
+        .collect();
+    let when = match modal.unchosen?.this_turn {
+        true => "Already chosen this turn",
+        false => "Already chosen",
+    };
+    (!lines.is_empty()).then(|| format!("{when}: {}", lines.join(" · ")))
+}
+
 /// CR 607.2d: as bits, the modes of `modal` that `source` can't choose again.
 /// Those of an entry still on the stack count though `source` may be gone.
 fn used_modes(txn: &RulesTxn, modal: &ModalSpell, source: Option<ObjectId>) -> Result<u8, String> {

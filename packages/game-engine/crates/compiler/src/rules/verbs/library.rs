@@ -302,18 +302,28 @@ fn searched_zones(
 }
 
 /// CR 608.2d, 701.23a: "your graveyard, hand, and/or library": `player` first
-/// says whether their library, which is then shuffled, is one of the zones.
-/// The others cost nothing to look through.
+/// says whether to leave out their library, which is then not shuffled, or
+/// their graveyard, where a card must be found (CR 701.23b). A hand costs
+/// nothing to look through.
 fn choose_zones(cx: &StepCx<'_>, player: PlayerExpr, all: kir::Node) -> kir::Node {
-    let mut others = all.clone();
-    if let kir::Node::Inspect {
-        source: kir::InspectSource::Search { zones, .. },
-        ..
-    } = &mut others
-    {
-        zones.retain(|zone| *zone != kir::SearchZone::Library);
-    }
-    choices::either(cx, player, vec![all, others])
+    use kir::SearchZone::{Graveyard, Library};
+    let without = |left_out: &[kir::SearchZone]| {
+        let mut others = all.clone();
+        let kir::Node::Inspect {
+            source: kir::InspectSource::Search { zones, .. },
+            ..
+        } = &mut others
+        else {
+            return None;
+        };
+        let printed = zones.len();
+        zones.retain(|zone| !left_out.contains(zone));
+        (zones.len() + left_out.len() == printed && !zones.is_empty()).then_some(others)
+    };
+    let fewer = [&[Library][..], &[Graveyard], &[Library, Graveyard]];
+    let mut options: Vec<_> = fewer.into_iter().filter_map(without).collect();
+    options.insert(0, all.clone());
+    choices::either(cx, player, options)
 }
 
 /// What a step that puts the found cards somewhere moves, and who it says

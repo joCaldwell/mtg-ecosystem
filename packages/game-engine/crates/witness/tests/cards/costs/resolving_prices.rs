@@ -62,6 +62,13 @@ fn resolving_prices() {
             "live 0=n; live 1=y",
         ),
         (
+            "mana already in the pool must pay for the Pact, and only mana not yet made may be kept",
+            &[PACT],
+            "any; 0H Pact of Negation; 0H Grizzly Bears; 0B Forest*2; 0B Island*5; libs Forest*9",
+            "cast 1; pay 2,3; cast 0; t s0; settle_stack; chk zone 1=G0; to_turn 3; to_choice; opt y; mana 2; mana 4; mana 5; mana 6; chk cancel=y; mana 7; recover; chk cancel=n; pay; req",
+            "live 0=y; tap 7=y",
+        ),
+        (
             "a price nobody can pay is \"if you can't\"",
             &[record!("c63a17b8-d183-48c7-bb04-edbfffba1e03")],
             "any; 0H Greenbelt Rampager; 0B Forest*2; libs Forest*9",

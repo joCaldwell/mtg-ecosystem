@@ -336,8 +336,17 @@ pub(in crate::engine::kir::control) fn offered_pick(
         let owed = usize::from(finding::owes(txn, task, domain, picked, &fit)?);
         return Ok((fit, owed, one));
     }
+    // CR 701.23b: what must be found is not asked about.
+    let found = task.found_so_far().map_or(&[][..], |(found, _)| found);
+    // CR 701.23a: a search for no cards still looks, and is asked alike
+    // whatever is there.
+    let none = maximum == 0 && task.finds(node);
+    let objects: Vec<_> = (objects.into_iter())
+        .filter(|card| !none && !found.contains(card))
+        .collect();
     let size = objects.len();
-    Ok((objects, minimum.min(size), maximum.min(size)))
+    let left = |bound: usize| bound.saturating_sub(found.len()).min(size);
+    Ok((objects, left(minimum), left(maximum)))
 }
 
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {

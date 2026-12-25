@@ -16,16 +16,16 @@ fn modes_are_chosen_as_the_card_says() {
             "each mode once a turn: a waiting trigger counts, the fourth is removed, a new turn starts again",
             &[MONUMENT_TO_ENDURANCE, FAITHLESS_LOOTING],
             "any; 0B Monument to Endurance; 0H Faithless Looting*3; 0B Mountain*3; 0H Island*5; libs Island*12",
-            "cast 1; pay 4; choice; pickc 7,8; choice; chk offer_modes=3; mode 0; choice; chk offer_modes=2; recover; mode 1; \
-             settle; cast 2; pay 5; choice; pickc 9,10; settle; chk life 1=37; chk tok 0:Treasure Token=1; chk hand 0=7; \
-             to_main 0; cast 3; pay 4; choice; pick 0,1; choice; chk offer_modes=3; mode 2; choice; mode 1; settle",
+            "cast 1; pay 4; choice; pickc 7,8; choice; chk offer_modes=3; mode 0; choice; chk offer_modes=2; chk detail 0=Already chosen this turn: Draw a card; chk limited 0=used; recover; mode 1; \
+             settle; cast 2; pay 5; choice; pickc 9,10; settle; chk life 1=37; chk tok 0:Treasure Token=1; chk hand 0=7; chk limited 0=used,used,used; \
+             to_main 0; chk limited 0=-; cast 3; pay 4; choice; pick 0,1; choice; chk offer_modes=3; mode 2; choice; mode 1; settle",
             "life 1=34",
         ),
         (
             "each mode once: an activation keeps its mode when it is paid for",
             &[THREE_BOWLS],
             "any; 0B Three Bowls of Porridge; 0B Mountain*2; 1B Grizzly Bears; libs Island*8",
-            "act 0; mode 1; t 3; pay 1,2; settle; to_main 0; act 0; chk offer_modes=2; recover; mode 2; pay 1,2; settle",
+            "chk limited 0=ready,ready,ready; act 0; mode 1; t 3; pay 1,2; settle; to_main 0; act 0; req; chk offer_modes=2; chk limited 0=ready,used,ready; chk detail 0=Already chosen: Tap target creature; recover; mode 2; pay 1,2; settle",
             "life 0=43; tap 3=n",
         ),
         (

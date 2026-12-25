@@ -16,7 +16,8 @@ pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, life_price, split_sou
 pub struct Pay {
     pub who: PlayerExpr,
     pub price: Price,
-    /// A player who can pay must start to.
+    /// A player who can pay must start to. Mana is due only from the pool:
+    /// no one is made to activate a mana ability (CR 118.3c).
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub must: bool,
     /// CR 702.24a, 107.3f: how often it is paid, all or none, counted as it

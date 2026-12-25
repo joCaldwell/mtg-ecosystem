@@ -574,7 +574,8 @@ impl Pred {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. }
-                    if value.as_fixed().is_none() =>
+                    // What reads the thing described is read for each one.
+                    if value.as_fixed().is_none() && value.described_stat().is_none() =>
                 {
                     match read(value)? {
                         Some(Resolved::Present(bound)) => *value = Amount::fixed(bound),

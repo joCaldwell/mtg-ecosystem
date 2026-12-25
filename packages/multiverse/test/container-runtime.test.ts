@@ -100,7 +100,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   const missingQualifier = spawnSync(process.execPath, [...sandbox, "--input-type=module", "-e", qualificationProbe], { cwd: runtime, env, encoding: "utf8" });
   writeFileSync(join(evidence, "missing-qualification.log"), missingQualifier.stdout + missingQualifier.stderr);
   assert.notEqual(missingQualifier.status, 0); writeFileSync(qualifier, qualifierBytes);
-  for (const path of ["game-server/sdk/dist/presentation.schema.json", "game-server/sdk/generated/validators.js"]) {
+  for (const path of ["game-server/sdk/generated/validators.js"]) {
     const file = join(runtime, "packages", path), bytes = readFileSync(file); unlinkSync(file);
     const broken = spawnSync(process.execPath, [...sandbox, "packages/game/scripts/check-sdk-runtime.mjs"], { cwd: runtime, env, encoding: "utf8" });
     writeFileSync(join(evidence, `missing-${path.replaceAll("/", "-")}.log`), broken.stdout + broken.stderr);
@@ -125,7 +125,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
     assert.ok(existsSync(join(data, "deck-builder.db")));
     assert.equal(lstatSync(join(data, "deck-builder.db")).mode & 0o777, 0o600);
     child.kill("SIGTERM"); assert.equal(await closed, 0);
-    writeFileSync(join(evidence, "report.json"), JSON.stringify({ result: "passed", native: "disabled", context, runtime, sdk: JSON.parse(checked), actual_entrypoint: "packages/multiverse/src/server.ts", qualification_source: qualificationSource, qualification_sources: qualificationSources, public_qualifier_import: "passed from final runtime layout", filesystem_reads_confined_to_runtime: true, background_children: "denied by Node permission boundary; no refresh/download", http: ["health", "session", "games", "product"], negative_missing_files: ["qualification.ts", "presentation.schema.json", "validators.js"] }, null, 2) + "\n");
+    writeFileSync(join(evidence, "report.json"), JSON.stringify({ result: "passed", native: "disabled", context, runtime, sdk: JSON.parse(checked), actual_entrypoint: "packages/multiverse/src/server.ts", qualification_source: qualificationSource, qualification_sources: qualificationSources, public_qualifier_import: "passed from final runtime layout", filesystem_reads_confined_to_runtime: true, background_children: "denied by Node permission boundary; no refresh/download", http: ["health", "session", "games", "product"], negative_missing_files: ["qualification.ts", "validators.js"] }, null, 2) + "\n");
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await closed;
     writeFileSync(join(evidence, "server.stdout.log"), stdout); writeFileSync(join(evidence, "server.stderr.log"), stderr);

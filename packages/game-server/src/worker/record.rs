@@ -213,8 +213,10 @@ pub(super) fn publications(
             }
             after.decisions[index] = decision;
             // Exact equality with this seat's previously published observation
-            // proves identical canonical bytes and safe-integer check.
-            if previous.view(index) == Some(&committed) {
+            // proves identical canonical bytes and safe-integer check. What the
+            // table saw happen meanwhile is still told.
+            let told = (events.as_ref()).is_some_and(|events| !events[index].is_empty());
+            if !told && previous.view(index) == Some(&committed) {
                 if committed.decision.is_some() {
                     output.ready_observations[index] = Some(committed);
                 }

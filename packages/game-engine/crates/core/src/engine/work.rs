@@ -110,22 +110,32 @@ impl HistoryReplay {
             verified: false,
         }
     }
-    fn take_new_view(
-        &mut self,
+    fn take_seat_view(
+        &self,
+        seat: usize,
+        emitted: &mut u64,
     ) -> Result<Option<publish::stored_history::StoredPermittedView>, QueryRejection> {
-        let knowledge = &self.replay.state.knowledge.visibility[self.viewer.0 as usize];
-        if knowledge.history_len == self.emitted {
+        let knowledge = &self.replay.state.knowledge.visibility[seat];
+        if knowledge.history_len == *emitted {
             return Ok(None);
         }
-        if knowledge.history_len != self.emitted + 1 {
+        if knowledge.history_len != *emitted + 1 {
             return Err(QueryRejection::Invariant);
         }
-        self.emitted = knowledge.history_len;
+        *emitted = knowledge.history_len;
         knowledge
             .last_view
             .clone()
             .ok_or(QueryRejection::Invariant)
             .map(Some)
+    }
+    fn take_new_view(
+        &mut self,
+    ) -> Result<Option<publish::stored_history::StoredPermittedView>, QueryRejection> {
+        let mut emitted = self.emitted;
+        let view = self.take_seat_view(self.viewer.0 as usize, &mut emitted)?;
+        self.emitted = emitted;
+        Ok(view)
     }
     /// Executes at most one rules step, concession or decision so each call
     /// invokes `refresh_visibility` at most once (`history_len` grows by <= 1).
@@ -231,26 +241,41 @@ impl HistoryReplay {
         Ok(())
     }
 }
-/// Computes each seat's domain-separated rolling SHA-256 view-history digest on
-/// demand by replaying from `Prepared` and `audit.journal`, verifying each
+/// Computes every seat's domain-separated rolling SHA-256 view-history digest
+/// in a single replay from `Prepared` and `audit.journal`, verifying each
 /// seat's whole `Knowledge` at the current boundary.
 pub(in crate::engine) fn view_history_sha256(txn: &RulesTxn) -> Result<Seats<String>, String> {
-    let mut digests = txn.seating().seats(|_| String::new());
-    for viewer in txn.seating().all() {
-        let seat = usize::from(viewer.0);
-        let expected_len = txn.state.knowledge.visibility[seat].history_len;
-        let mut replay = HistoryReplay::new(txn, viewer);
-        let mut digest = String::new();
-        for _ in 0..expected_len {
-            let view = replay
-                .next_view()
-                .map_err(|e| format!("view history replay failed for seat {seat}: {e:?}"))?;
-            digest = visibility::next_history_digest(&digest, &view)?;
+    let seating = txn.seating();
+    let mut digests = seating.seats(|_| String::new());
+    let mut emitted = seating.seats(|_| 0u64);
+    let mut replay = HistoryReplay::new(txn, PlayerId(0));
+    loop {
+        for viewer in seating.all() {
+            let seat = usize::from(viewer.0);
+            if let Some(view) = replay
+                .take_seat_view(seat, &mut emitted[viewer])
+                .map_err(|e| format!("view history replay failed for seat {seat}: {e:?}"))?
+            {
+                digests[viewer] = visibility::next_history_digest(&digests[viewer], &view)?;
+            }
         }
-        replay
-            .finish_and_verify(txn)
-            .map_err(|e| format!("view history verify failed for seat {seat}: {e:?}"))?;
-        digests[viewer] = digest;
+        if !replay
+            .step_one()
+            .map_err(|e| format!("view history replay failed: {e:?}"))?
+        {
+            break;
+        }
+    }
+    for viewer in seating.all() {
+        let seat = usize::from(viewer.0);
+        let expected = &txn.state.knowledge.visibility[seat];
+        let actual = &replay.replay.state.knowledge.visibility[seat];
+        if emitted[viewer] != expected.history_len || actual != expected {
+            return Err(format!(
+                "view history verify failed for seat {seat}: {:?}",
+                QueryRejection::Invariant
+            ));
+        }
     }
     Ok(digests)
 }

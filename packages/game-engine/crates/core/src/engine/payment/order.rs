@@ -1,6 +1,6 @@
 //! Binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 use super::{ILLEGAL_ORDER, PaymentBinding, has_cards_on_top, life_cost_event, object_cost_event};
-use crate::engine::history_query::{HistoryId, HistoryLedger};
+use crate::engine::history_query::{HistoryFact, HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
     Act, BatchCause, Candidate, CommittedBatch, CounterAmount, CounterCost, Decision, EventGroup,
@@ -524,17 +524,28 @@ impl BoundPayment {
                             erase_position(&mut id.occurrence);
                             id.member = 0;
                         }
+                        // CR 122.1: what was counted reads what the holder is,
+                        // never whether another cost had already tapped it.
+                        if let HistoryFact::CountersPlaced {
+                            holder: Some(holder),
+                            ..
+                        } = &mut row.fact
+                        {
+                            holder.tapped = false;
+                        }
                     }
                     // Evidence bytes vary with the order of otherwise equal
                     // occurrences. The fork already checked the capacity,
                     // so that trace accounting is not a payment outcome.
                     fork.rules_mut().retained_auxiliary_charge =
                         txn.state.rules.retained_auxiliary_charge;
-                    // CR 111.7, 704.5d: a token there ceases to exist before
-                    // anything reads its place. Cards keep theirs (CR 404.2).
+                    // CR 404.2: a card keeps its place in a graveyard, but no
+                    // admitted text reads it. CR 111.7, 704.5d: a token there
+                    // ceases to exist.
                     let tokens = fork.state.rules.tokens.clone();
                     for pile in fork.rules_mut().graveyards.iter_mut() {
                         pile.retain(|id| !tokens.contains_key(&id.card));
+                        pile.sort_unstable();
                     }
                     let outcome = OrderOutcome {
                         state: fork.state.rules,

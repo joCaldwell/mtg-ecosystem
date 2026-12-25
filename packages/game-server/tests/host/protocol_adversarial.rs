@@ -139,7 +139,7 @@ fn exported_schemas_are_self_contained_draft7_public_contracts() {
     );
     let defs = unified["$defs"].as_object().expect("unified $defs object");
     let roots = unified["roots"].as_object().expect("unified roots object");
-    assert_eq!(roots.len(), 16);
+    assert_eq!(roots.len(), 14);
     for (root_name, target) in roots {
         let reference = target
             .get("$ref")
@@ -249,6 +249,7 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         entries,
         next: Counter::new(next),
         has_more: false,
+        cards: vec![],
     };
     let expected = StreamPage {
         protocol_version: 2,
@@ -258,6 +259,7 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         }],
         next: Counter::new(1),
         has_more: false,
+        cards: vec![],
     };
     assert_eq!(stored, expected);
     let reply = ReplyFrame {

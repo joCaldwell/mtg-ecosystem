@@ -217,6 +217,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
             member,
             fate: choice.fate.filter(|_| !picks.is_empty()).map(Into::into),
             answers: choice.answers,
+            named: choice.named,
             picks,
             paying,
         })
@@ -231,6 +232,7 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
             chooser: decider.player,
             member: decider.player,
             answers: vec![],
+            named: vec![],
             picks,
             fate: None,
             paying,

@@ -946,6 +946,13 @@
       "additionalProperties": false,
       "description": "`paying`: the auto-pay started and the payment moved past the decision\nit was asked from; false when it was not asked for, the decision,\nrevision or advice did not allow it, or its first answer was refused.\n`status`: the seat's autopilot after the request; absent when the host\nholds no stops for it (a restarted worker forgets them: send them again).",
       "properties": {
+        "cards": {
+          "description": "The cards this answer names (`printed.rs`), added as it leaves the host.",
+          "items": {
+            "$ref": "#/$defs/PrintedCard"
+          },
+          "type": "array"
+        },
         "paying": {
           "type": "boolean"
         },
@@ -5517,48 +5524,6 @@
       ],
       "type": "string"
     },
-    "DeckEntry": {
-      "additionalProperties": false,
-      "properties": {
-        "count": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "oracle_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "oracle_id",
-        "count"
-      ],
-      "type": "object"
-    },
-    "Decklist": {
-      "additionalProperties": false,
-      "properties": {
-        "cards": {
-          "items": {
-            "$ref": "#/$defs/DeckEntry"
-          },
-          "type": "array"
-        },
-        "commanders": {
-          "description": "CR 903.3, 702.124: one commander, or two joined by a partner ability.\nEach designation is also one of the hundred cards below.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "commanders",
-        "cards"
-      ],
-      "type": "object"
-    },
     "Declaration": {
       "description": "CR 508, 509: which creatures a player is declaring.",
       "enum": [
@@ -7222,6 +7187,34 @@
             "index"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 607.2d: a mode, from zero as printed, of the modal ability that\nkeeps what it chose under `link`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "link": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "link",
+            "index"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -7782,6 +7775,17 @@
           "description": "With `restricted`: what the mana may be spent on or does when spent, as\nthe pool says it ([`VisibleManaRule::label`]).",
           "type": "string"
         },
+        "takes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaTakes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 118.3, 601.2h: the objects its cost may take, where the seat\nchooses them; `effects` say what happens to them."
+        },
         "taps": {
           "description": "CR 106.12: activating it taps its source for mana.",
           "type": "boolean"
@@ -7883,6 +7887,45 @@
           "type": "string"
         }
       ]
+    },
+    "ManaTakes": {
+      "additionalProperties": false,
+      "description": "The pick `PayAnswer::Activate.takes` makes for a mana ability's cost.",
+      "properties": {
+        "count": {
+          "description": "How many it takes, each another.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "Indices of object candidates.",
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TakeLimit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the rest of the payment needs of them."
+        }
+      },
+      "required": [
+        "count",
+        "from"
+      ],
+      "type": "object"
     },
     "ManaTest": {
       "additionalProperties": false,
@@ -8418,7 +8461,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front,\nand with `takes` the objects its cost takes ([`ManaTakes`]). Without\neither, the engine asks.",
           "properties": {
             "option": {
               "format": "uint32",
@@ -8444,6 +8487,14 @@
             "step": {
               "const": "activate",
               "type": "string"
+            },
+            "takes": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -8517,7 +8568,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front,\nand with `takes` the objects its cost takes ([`ManaTakes`]). Without\neither, the engine asks.",
           "properties": {
             "option": {
               "format": "uint32",
@@ -8546,6 +8597,15 @@
             "step": {
               "const": "activate",
               "type": "string"
+            },
+            "takes": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -9824,6 +9884,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "takes": {
+          "description": "The objects the seat picked for the option's `takes`; empty leaves the\npick to the seat when the source is activated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -9871,6 +9938,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "takes": {
+          "description": "The objects the seat picked for the option's `takes`; empty leaves the\npick to the seat when the source is activated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -9972,106 +10046,63 @@
       ],
       "type": "string"
     },
-    "PresentationDescriptor": {
+    "PrintedCard": {
       "additionalProperties": false,
-      "description": "Artifact location/integrity only; the offline producer owns its JSON shape.",
+      "description": "A card a seat's answer names, as its card prints it, front face first.",
       "properties": {
-        "catalog_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
-          "type": "string"
+        "faces": {
+          "items": {
+            "$ref": "#/$defs/PrintedFace"
+          },
+          "type": "array"
         },
-        "path": {
-          "maxLength": 83,
-          "minLength": 83,
-          "pattern": "^/presentation/[0-9a-f]{64}\\.json$",
-          "type": "string"
-        },
-        "presentation_schema_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
-          "type": "string"
-        },
-        "presentation_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
-          "type": "string"
-        },
-        "presentation_version": {
-          "format": "uint32",
-          "maximum": 1,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "producer_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
+        "oracle_id": {
           "type": "string"
         }
       },
       "required": [
-        "presentation_version",
-        "catalog_sha256",
-        "presentation_sha256",
-        "presentation_schema_sha256",
-        "producer_sha256",
-        "path"
+        "oracle_id",
+        "faces"
       ],
       "type": "object"
     },
-    "PublicManifest": {
+    "PrintedFace": {
       "additionalProperties": false,
-      "description": "Only public open-decklist facts. No seed, private profile digest or state ID.",
       "properties": {
-        "catalog_sha256": {
+        "image_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mana_cost": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
           "type": "string"
         },
-        "decks": {
-          "items": {
-            "$ref": "#/$defs/Decklist"
-          },
-          "maxItems": 6,
-          "minItems": 2,
-          "type": "array"
+        "oracle_text": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "engine_build_id": {
-          "type": "string"
-        },
-        "match_id": {
-          "type": "string"
-        },
-        "profile": {
-          "type": "string"
-        },
-        "protocol_version": {
-          "format": "uint32",
-          "maximum": 2,
-          "minimum": 2,
-          "type": "integer"
-        },
-        "server_build_id": {
-          "type": "string"
-        },
-        "starting_player": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "type_line": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "protocol_version",
-        "match_id",
-        "engine_build_id",
-        "server_build_id",
-        "catalog_sha256",
-        "profile",
-        "decks",
-        "starting_player"
+        "name",
+        "oracle_text",
+        "mana_cost",
+        "type_line",
+        "image_url"
       ],
       "type": "object"
     },
@@ -11302,7 +11333,7 @@
     },
     "RevealedChoice": {
       "additionalProperties": false,
-      "description": "One answer given in secret and now public.",
+      "description": "One answer everyone knows, and the player it is about.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/ChoiceAnswer"
@@ -11420,8 +11451,12 @@
       "additionalProperties": false,
       "description": "One coherent committed own-stream boundary. No query is run to refresh it.",
       "properties": {
-        "catalog_sha256": {
-          "type": "string"
+        "cards": {
+          "description": "The cards this answer names (`printed.rs`), added as it leaves the host.",
+          "items": {
+            "$ref": "#/$defs/PrintedCard"
+          },
+          "type": "array"
         },
         "engine_build_id": {
           "type": "string"
@@ -11497,7 +11532,6 @@
         "viewer",
         "engine_build_id",
         "server_build_id",
-        "catalog_sha256",
         "profile",
         "next",
         "state",
@@ -12471,6 +12505,13 @@
     "StreamPage": {
       "additionalProperties": false,
       "properties": {
+        "cards": {
+          "description": "The cards this answer names (`printed.rs`), added as it leaves the host.",
+          "items": {
+            "$ref": "#/$defs/PrintedCard"
+          },
+          "type": "array"
+        },
         "entries": {
           "items": {
             "$ref": "#/$defs/StreamEntry"
@@ -12677,6 +12718,37 @@
           "type": "object"
         }
       ]
+    },
+    "TakeLimit": {
+      "additionalProperties": false,
+      "description": "CR 601.2h: all mana abilities of a payment together, their own sources\ncounted, may use up at most `most` of the candidates `among`; its other\ncosts need the rest. The same for every option of a decision.",
+      "properties": {
+        "among": {
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "most": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tapped": {
+          "description": "Whether tapping one uses it up, as giving it up does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "among",
+        "most",
+        "tapped"
+      ],
+      "type": "object"
     },
     "TapPay": {
       "additionalProperties": false,
@@ -14093,6 +14165,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "named": {
+          "description": "CR 101.4b: what was named for each earlier player of the same choice,\nsuch as \"top\", in the order asked. A choice made in secret lists none.",
+          "items": {
+            "$ref": "#/$defs/RevealedChoice"
+          },
+          "type": "array"
+        },
         "paying": {
           "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
           "type": "boolean"
@@ -15081,7 +15160,7 @@
     },
     "VisibleLimitedAbility": {
       "additionalProperties": false,
-      "description": "CR 602.5b, 702.177a: an ability with a limit on how often it is used.",
+      "description": "CR 602.5b, 607.2d, 702.177a: an ability or mode with a limit on how often it is used.",
       "properties": {
         "ability": {
           "$ref": "#/$defs/LimitedAbilityId"
@@ -15091,7 +15170,7 @@
           "type": "boolean"
         },
         "text": {
-          "description": "The line it is printed in, without its reminder text.",
+          "description": "The line it is printed in, without its reminder text; for a mode, its\nown line.",
           "type": [
             "string",
             "null"
@@ -15417,7 +15496,7 @@
           "type": "array"
         },
         "limited_abilities": {
-          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn. Public to every player.",
+          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn; then the modes that can be chosen only once, by the same rule.\nPublic to every player.",
           "items": {
             "$ref": "#/$defs/VisibleLimitedAbility"
           },
@@ -18699,17 +18778,11 @@
     "execution": {
       "$ref": "#/$defs/CommandExecution"
     },
-    "manifest": {
-      "$ref": "#/$defs/PublicManifest"
-    },
     "payment_advice": {
       "$ref": "#/$defs/PaymentAdviceResponse"
     },
     "payment_advice_request": {
       "$ref": "#/$defs/PaymentAdviceRequest"
-    },
-    "presentation_descriptor": {
-      "$ref": "#/$defs/PresentationDescriptor"
     },
     "resume": {
       "$ref": "#/$defs/SeatResume"
@@ -18727,12 +18800,6 @@
       "operation": "get_client_config",
       "path": "/client-config.json",
       "response_schema": "client_config"
-    },
-    {
-      "method": "GET",
-      "operation": "get_presentation",
-      "path": "/v1/matches/{match_id}/presentation",
-      "response_schema": "presentation_descriptor"
     },
     {
       "method": "GET",
@@ -18763,12 +18830,6 @@
       "operation": "set_autopilot",
       "path": "/v1/matches/{match_id}/autopilot",
       "response_schema": "autopilot"
-    },
-    {
-      "method": "GET",
-      "operation": "get_manifest",
-      "path": "/v1/matches/{match_id}/manifest",
-      "response_schema": "manifest"
     },
     {
       "method": "POST",

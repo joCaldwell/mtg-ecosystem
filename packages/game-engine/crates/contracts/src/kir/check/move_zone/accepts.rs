@@ -643,7 +643,7 @@ impl Walk<'_, '_> {
                 true
             }
             Named::Shown | Named::Taken | Named::Earlier => {
-                matches!(from.at, At::Hidden | At::Public)
+                matches!(from.at, At::Hidden | At::Hand | At::Public)
                     && (you
                         || from.viewer.as_ref() == Some(controller)
                         || matches!(

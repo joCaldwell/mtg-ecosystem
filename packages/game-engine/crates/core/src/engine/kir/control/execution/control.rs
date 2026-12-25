@@ -334,13 +334,15 @@ pub(super) fn step_inspect_node(
             // CR 701.23a-b: the player searches their library, whatever they
             // find.
             if owners == [player] && zones.contains(&mtg_contracts::kir::SearchZone::Library) {
+                if !txn.record_search(&task, player)? {
+                    continue;
+                }
                 let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
                 let searched = ProposedEvent::PlayerActed {
                     player,
                     action: KeywordAction::Search,
                 };
                 txn.commit(searched, cause)?;
-                txn.record_search(&task, player)?;
             }
             publish::table_events::push_search(txn, player, &owners, zones);
         }

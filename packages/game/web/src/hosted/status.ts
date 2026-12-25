@@ -1,9 +1,9 @@
-import type { GameRecord } from "../../../shared/contracts.ts";
+import type { GameView } from "../../../shared/contracts.ts";
 
 /** The words for a game standing still at a limit, while its record stays active. */
 const AT_LIMIT = { paused: "Paused", stopped: "Stopped" };
 /** A saved game's state in a few words. */
-export function gameStatus(game: GameRecord): string {
+export function gameStatus(game: GameView): string {
   if (game.outcome?.kind === "draw") return "Draw";
   if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Seat ${game.outcome.winner + 1} won`;
   if (game.pause === "human_timeout") return "Interrupted · decision timed out";

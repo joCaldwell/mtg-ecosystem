@@ -250,7 +250,11 @@ pub(super) fn step_object_pick_answer(
         let found = std::mem::take(picked);
         return bind_pick(txn, task, *var, chooser, found);
     }
-    bind_pick(txn, task, *var, chooser, objects)
+    let mut found = task
+        .found_so_far()
+        .map_or(vec![], |(found, _)| found.to_vec());
+    found.extend(objects);
+    bind_pick(txn, task, *var, chooser, found)
 }
 
 pub(super) fn step_pick_inspected_answer(
@@ -401,8 +405,6 @@ pub(super) fn step_object_choice(
     let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
         && maximum.as_fixed() == Some(&Quantity::from_u64(1));
     let (min, max) = finding::pick_bounds(txn, &task, domain, &objects)?;
-    // CR 701.23a: a search for no cards still looks, and finds nothing.
-    let finds = task.finds(node);
     // CR 700.3, 701.20e: one question forms a public pile or
     // selects among privately seen cards, however many qualify.
     if let Some(shown) = from.shown_cards()
@@ -432,7 +434,7 @@ pub(super) fn step_object_choice(
     let ordered = max > 1 && node.card_pick().is_some_and(|pick| pick.ordered());
     let forced = match hidden_pick(txn, &task, from, objects.len(), min)? {
         _ if ordered => false,
-        Some(asked) => !asked || finds && max == 0 && !objects.is_empty(),
+        Some(asked) => !asked,
         None => {
             max == 0
                 || (single && forced_pick(txn, &task, from, &objects)?)
@@ -448,11 +450,11 @@ pub(super) fn step_object_choice(
         choosing::name_stand_in(txn, task, named);
     } else {
         task.stage = Stage::Ask(AskKind::Pick {
+            picked: finding::found_first(txn, &task, domain, &objects)?,
             chooser: player,
             remaining: objects,
             minimum: min,
             maximum: max,
-            picked: vec![],
         });
         txn.install_kernel(task);
     }

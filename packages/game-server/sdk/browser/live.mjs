@@ -14,11 +14,8 @@ document.getElementById('bootstrap').addEventListener('change', async event => {
     const config = await (await fetch('/configuration.json', { cache: 'no-store' })).json();
     assert(new URL(bootstrap.server_origin).origin === config.upstream, 'Bootstrap origin is not the allowlisted upstream');
     const sdk = new GameClient({ baseURL: location.origin, matchId: bootstrap.match_id, capability: bootstrap.capability });
-    const manifest = await sdk.manifest();
     const resume = await sdk.resume();
-    for (const value of [manifest, resume]) {
-      for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256', 'protocol_version']) assert(value[key] === bootstrap[key], 'Host identity mismatch');
-    }
+    for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'protocol_version']) assert(resume[key] === bootstrap[key], 'Host identity mismatch');
     assert(resume.viewer === bootstrap.viewer, 'Authenticated viewer mismatch');
     assert(resume.state.status === 'available', 'Opening observation unavailable');
     assert(resume.state.observation.view.viewer === bootstrap.viewer, 'Observation viewer mismatch');
@@ -31,10 +28,10 @@ document.getElementById('bootstrap').addEventListener('change', async event => {
     // or raw response is emitted to the DOM, runner, console or persistent storage.
     output.textContent = JSON.stringify({ status: 'passed', viewer: resume.viewer,
       engine_build_id: resume.engine_build_id, server_build_id: resume.server_build_id,
-      catalog_sha256: resume.catalog_sha256, next: resume.next,
+      next: resume.next,
       observation_version: resume.state.observation.observation_version,
       decision: resume.state.observation.decision?.request ?? null,
-      profile: manifest.profile, stream_entries: page.entries.length, csp_violations: violations.length }, null, 2);
+      profile: resume.profile, stream_entries: page.entries.length, csp_violations: violations.length }, null, 2);
     output.dataset.status = 'passed';
   } catch {
     // Never echo file data, network error bodies, browser request objects or secrets.

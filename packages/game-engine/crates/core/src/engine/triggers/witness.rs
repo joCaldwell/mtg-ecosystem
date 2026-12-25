@@ -287,6 +287,7 @@ fn collect_pass(
         .filter_map(|&id| observers.current(id).ok());
     let seen = EventSeen {
         observers,
+        after,
         witness,
         look_back,
         enters,
@@ -950,6 +951,8 @@ fn collect_pass(
 #[derive(Clone, Copy)]
 pub(super) struct EventSeen<'a> {
     observers: &'a RulesTxn,
+    /// The game just after the event.
+    after: &'a RulesTxn,
     witness: &'a TriggerEventWitness,
     /// CR 603.10a: the observers are the game before the event.
     look_back: bool,

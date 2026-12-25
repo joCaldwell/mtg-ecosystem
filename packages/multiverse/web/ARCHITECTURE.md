@@ -34,4 +34,5 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 
 - One human vs one to five automated opponents (bots for deck matches; bots or passive for boards).
 - Coordinator hashes and freezes deck capture before provisioning.
-- Proxy serves `/api/games/:id/native/{client-config.json,presentation/<sha256>.json,v1/...}`.
+- Proxy serves `/api/games/:id/native/{client-config.json,v1/...}`, every game held to `game/server/native-routes.ts`.
+- Browsers get `GameView`, never the game record: their own deck and the player count. A rematch names only the game. A refusal names cards of the player’s own deck, or of decks the same request chose.

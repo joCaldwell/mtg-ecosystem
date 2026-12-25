@@ -7,11 +7,9 @@ import { protocolRootNames, protocolRootSchema } from '../scripts/protocol-schem
 
 const protocol = JSON.parse(fs.readFileSync(new URL('../generated/protocol.schema.json', import.meta.url), 'utf8'));
 const bootstrap = JSON.parse(fs.readFileSync(new URL('../generated/bootstrap.schema.json', import.meta.url), 'utf8'));
-const presentation = JSON.parse(fs.readFileSync(new URL('../generated/presentation.schema.json', import.meta.url), 'utf8'));
 const schemas = {
   ...Object.fromEntries(protocolRootNames.map(name => [name, protocolRootSchema(protocol, name)])),
   bootstrap,
-  presentation,
 };
 // Independent copy of the pre-standalone SDK validator configuration is the
 // oracle here; importing the generator's format implementation would mask drift.
@@ -38,7 +36,7 @@ function witness(schema, root) {
     case 'boolean': return false;
     case 'integer': case 'number': return schema.minimum ?? 0;
     case 'string': {
-      const candidates = ['0', 'a'.repeat(32), 'a'.repeat(64), 'a', '', 'http://127.0.0.1:18741', '/presentation/' + 'a'.repeat(64) + '.json'];
+      const candidates = ['0', 'a'.repeat(32), 'a'.repeat(64), 'a', '', 'http://127.0.0.1:18741'];
       const result = candidates.find(s => s.length >= (schema.minLength ?? 0) && s.length <= (schema.maxLength ?? Infinity) && (!schema.pattern || new RegExp(schema.pattern).test(s)));
       assert.notEqual(result, undefined, `unhandled witness pattern ${schema.pattern}`);
       return result;
@@ -93,8 +91,8 @@ test('standalone parity with previous runtime Ajv on every response/request vari
       comparisons += parity('stream', [sample, ...mutations(sample)]);
     }
   }
-  for (const name of ['submission', 'execution', 'manifest', 'resume', 'draft_check_request', 'draft_check', 'payment_advice_request', 'payment_advice', 'autopilot_request', 'autopilot', 'bootstrap', 'client_config', 'presentation_descriptor', 'presentation']) {
-    const root = name === 'bootstrap' || name === 'presentation' ? schemas[name] : protocol;
+  for (const name of ['submission', 'execution', 'resume', 'draft_check_request', 'draft_check', 'payment_advice_request', 'payment_advice', 'autopilot_request', 'autopilot', 'bootstrap', 'client_config']) {
+    const root = name === 'bootstrap' ? schemas[name] : protocol;
     const sample = witness(schemas[name], root);
     assert(reference[name](sample), JSON.stringify(reference[name].errors));
     comparisons += parity(name, [sample, ...mutations(sample)]);

@@ -25,10 +25,9 @@ export function boundaryViolations(file: string, source: string): string[] {
   function checkImport(specifier: string, typeOnly: boolean) {
     if (layer === 'hosted' && typeOnly && specifier === '../../../shared/contracts.ts') return;
     if (layer === 'hosted' && specifier === '../../../shared/open-game.ts') return;
-    if (typeOnly && ['app', 'fixtures', 'presentation', 'session'].includes(layer) && specifier === '../../../generated/presentation.d.ts') return;
     // The build's protocol identity is a generated constant.
     if (file === 'session/qualification.ts' && specifier === '@multiverse/game-server-sdk') return;
-    if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(specifier)) return;
+    if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/opening-seat0\.json$/.test(specifier)) return;
     if (specifier.startsWith('.')) {
       const path = file.split('/').slice(0, -1);
       for (const part of specifier.split('/')) {

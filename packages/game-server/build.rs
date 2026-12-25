@@ -22,17 +22,11 @@ fn main() {
     let mut files = vec![
         root.join("Cargo.toml"),
         root.join("build.rs"),
-        root.join("tools/client-artifacts.ts"),
         root.join("tools/pool-symbols.json"),
-        root.join("tools/presentation.schema.json"),
     ];
     collect(&root.join("src"), &mut files);
     files.sort();
     println!("cargo:rerun-if-changed=src");
-    println!(
-        "cargo:rustc-env=MTG_PRESENTATION_PRODUCER_SHA256={:x}",
-        Sha256::digest(fs::read(root.join("tools/client-artifacts.ts")).unwrap())
-    );
     let mut hash = Sha256::new();
     for path in files {
         println!("cargo:rerun-if-changed={}", path.display());

@@ -381,27 +381,31 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
     for (id, abilities) in sources {
         source_ceiling_groups(txn, player, id, abilities, &whole, &mut rules, &mut groups)?;
     }
-    // CR 601.2h, 602.2b: mana that floats, or that sources already started
-    // add, starts the next one. Two that wait for each other never start.
-    let mut waiting = groups;
-    let mut groups = vec![];
+    // CR 601.2h, 602.2b: mana that floats, or that the others already make,
+    // starts the next ability. Two that wait for each other never start,
+    // whatever else their sources make alone.
+    let mut started = vec![Bound::default(); groups.len()];
     loop {
-        let before = groups.len();
-        for row in std::mem::take(&mut waiting) {
-            if row.2.best(Some(startable), true)?.best(|_| true) == Bound::default() {
-                waiting.push(row);
-            } else {
-                startable.add(row.3)?;
-                groups.push(row);
+        let mut grew = false;
+        for ((_, _, group), made) in groups.iter().zip(&mut started) {
+            let others = startable.without(*made);
+            let most = group.best(Some(others), true)?.best(|_| true);
+            if most != *made {
+                (startable, grew) = (others, true);
+                startable.add(most)?;
+                *made = most;
             }
         }
-        if groups.len() == before {
+        if !grew {
             break;
         }
     }
     let mut funds_mana = vec![false; rules.len()];
     let mut outputs = vec![];
-    for (id, taps, group, best) in groups {
+    for ((id, taps, group), made) in groups.into_iter().zip(started) {
+        if made == Bound::default() {
+            continue;
+        }
         if !rules.is_empty() && !group.priced.is_empty() {
             let use_on = txn.activation_mana_use(player, id);
             for (funds, rule) in funds_mana.iter_mut().zip(&rules) {
@@ -410,7 +414,7 @@ pub(in crate::engine) fn mana_ceiling(txn: &RulesTxn, player: PlayerId) -> Optio
         }
         // CR 605.3a,c: exclude every alternative using this same tap or
         // sacrifice. Any other that can start may fund it, whatever the order.
-        let others = Some(startable.without(best));
+        let others = Some(startable.without(made));
         let made = [group.best(others, false)?, group.best(others, true)?];
         outputs.push((id, taps, made));
     }
@@ -435,7 +439,7 @@ fn source_ceiling_groups(
     abilities: Vec<(mana_permanents::ManaSlot, ManaAbility)>,
     whole: &BoardProduction<'_>,
     rules: &mut Vec<ManaUnitRule>,
-    groups: &mut Vec<(ObjectId, bool, Alternatives, Bound)>,
+    groups: &mut Vec<(ObjectId, bool, Alternatives)>,
 ) -> Option<()> {
     // CR 602.5: a published ban outlasts this payment, unless its holder
     // can leave (below), and only an ability usable now can take it first.
@@ -472,12 +476,16 @@ fn source_ceiling_groups(
             return None;
         }
         // A step may do anything; one that only the player can judge may make
-        // more mana, and any may end what holds the rest back.
-        if ability.then.is_some()
-            && (!whole.holding.is_empty()
-                || mana_permanents::step_effects(ability.instructions()).0 == ManaSteps::Unknown)
-        {
-            return None;
+        // more mana, and any but damage or life lost may end what holds the
+        // rest back.
+        if ability.then.is_some() {
+            let (then, steps) = mana_permanents::step_effects(ability.instructions());
+            let hurts = |step: &ManaEffect| {
+                matches!(step, ManaEffect::Damage { .. } | ManaEffect::Life { .. })
+            };
+            if then == ManaSteps::Unknown || !whole.holding.is_empty() && !steps.iter().all(hurts) {
+                return None;
+            }
         }
         let mut output = production_bound(txn, player, id, &ability.production, &[], whole)?;
         let mut uses = 1;
@@ -544,9 +552,8 @@ fn source_ceiling_groups(
         .into_iter()
         .chain(stays.into_iter().map(|group| (false, group)))
     {
-        let best = group.best(None, false)?.best(|_| true);
-        if best != Bound::default() {
-            groups.push((id, taps, group, best));
+        if group.best(None, false)?.best(|_| true) != Bound::default() {
+            groups.push((id, taps, group));
         }
     }
     Some(())

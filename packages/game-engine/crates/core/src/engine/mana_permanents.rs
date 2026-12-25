@@ -101,6 +101,10 @@ pub struct ManaActivation {
     /// Color stage while it is still offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preset: Option<Vec<Color>>,
+    /// CR 601.2h: the objects named with the activation for its cost, used
+    /// once that cost is paid while they are still offered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    takes: Vec<ObjectId>,
 }
 impl ManaActivation {
     /// CR 605.3: bind the selected subjects and announced quantities at the order choice.

@@ -685,7 +685,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
         &root.join("operator.json"),
         &epoch.join("seat-0.json"),
     )?;
-    // The seat file, manifest and resume name this match's own catalog.
+    // Only the site learns this match's own catalog; a seat could check a guessed deck with it.
     let match_catalog = item.metadata.catalog_sha256.clone();
     let spawn = crate::process::SpawnConfig {
         expected_identity: crate::worker::WorkerIdentity {
@@ -715,11 +715,6 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .snapshot_auth()?
         .remove(&binding.id)
         .ok_or("missing native auth")?;
-    let manifest = crate::protocol::PublicManifest::with_catalog_sha256(
-        binding.id.clone(),
-        item.metadata.catalog_sha256.clone(),
-        &item.config,
-    )?;
     // A torn projection from a power loss restarts the wait.
     let mut waiting: Wait = read(&root.join("wait.json")).unwrap_or_default();
     let (mut wait_written, mut status_written) = (None, None);
@@ -741,7 +736,6 @@ pub async fn run(root: &Path) -> Result<(), String> {
     let (broker, mut task) = Broker::start(process);
     let host = crate::http::Host::new(vec![crate::http::HostedMatch::new(
         auth,
-        manifest,
         item.catalog,
         broker.clone(),
     )?])?;
