@@ -103,7 +103,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
         <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={PLAYERS}
           onChange={value => setPlayers(Number(value))} />
       </div>
-      {host?.server && !gameOpen && !custom && <InviteFriends server={host.server} disabled={!!frozen}
+      {host?.server && !gameOpen && !custom && <InviteFriends server={host.server} disabled={!!frozen || loading} bots={lineup.slice(1)} precons={precons.data?.precons ?? []}
         precon={player && !("revision" in player) && player.commanders_playable !== false ? player.id : undefined} />}
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>

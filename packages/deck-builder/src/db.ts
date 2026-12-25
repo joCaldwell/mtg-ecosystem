@@ -13,7 +13,13 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 39;
+export const SCHEMA_VERSION = 40;
+
+// A bot belongs to the host's setup. A person occupying its seat takes
+// precedence until they leave, including through a block, ban or deletion.
+const LOBBY_BOTS = `ALTER TABLE game_lobbies ADD COLUMN bots TEXT NOT NULL DEFAULT '{}' CHECK (json_type(bots) = 'object');
+CREATE TRIGGER lobby_bots_changed AFTER UPDATE OF bots ON game_lobbies WHEN OLD.bots <> NEW.bots
+  BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.id; END;`;
 
 // Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
 // a row of game_people a person's seat in a shared game. starting_revision is
@@ -1061,6 +1067,7 @@ ${COMMENTS}
 ${PERFORMANCE_INDEXES}
 ${GAME_REPLAYS}
 ${TOGETHER}
+${LOBBY_BOTS}
 `;
 
 /** Thrown when the file on disk is not a supported schema version. */
@@ -1216,6 +1223,7 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (version !== null && Number(version) < 37) keepSeenReplayCards(db);
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== null && Number(version) < 39) addFormats(db);
+      if (version !== null && Number(version) < 40) db.exec(LOBBY_BOTS);
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));

@@ -106,16 +106,16 @@ export type BotDeck = { precon: number } | { deck_id: number; deck_revision: num
 export interface LobbyRequests {
   /** Two to six seats, as in `size`. */
   create: { server_id: string; players: number; bots?: ({ seat: number } & BotDeck)[]; request_id: string };
-  /** Takes a free seat, or else the bot's with the highest number: that bot is
-   * gone. Either way the revision rises and nobody is Ready any more. */
+  /** Take a free seat first, then the highest numbered bot. The bot returns
+   * when the person leaves. Either change clears everyone's Ready. */
   join: { code: string };
   /** For one's own seat. `revision` is the lobby's, as everywhere here; an own deck says its own beside it. */
   deck: { revision: number; precon: number } | { revision: number; deck_id: number; deck_revision: number };
   /** The host's: a bot with this deck takes a free seat or changes its deck; null takes it away.
-   * Refused for a person's seat. Seats keep their numbers, so one a person left is free for a bot. */
+   * Refused for a person's seat. */
   bot: { revision: number; seat: number } & (BotDeck | { precon: null });
-  /** The host's. Refused while somebody, a bot too, sits in a seat that would go. */
-  size: { revision: number; players: number };
+  /** The host can add bots with new seats. Removing seats never removes people. */
+  size: { revision: number; players: number; bots?: ({ seat: number } & BotDeck)[] };
   /** `lands`: the `key` of the replacements they were shown, which they agree to.
    * Refused as stale if their deck needs others by now, or needs some and none are named. */
   ready: { revision: number; ready: boolean; lands?: string };
@@ -145,14 +145,15 @@ const solo = (method: TogetherRoute["method"], path: string): TogetherRoute => (
 /** Who may call what. Anyone a row does not name gets 404, as if the thing did
  * not exist. Before that, as everywhere: signed out 401, an agent 403, and a
  * native call without a seat's bearer 401.
- * Still to come with their handlers: `POST /api/lobbies/:id/bot` and `…/size`, the
- * host's. `create` stays the administrators' until Josh opens it. */
+ * Only administrators may create lobbies. */
 export const LOBBY_ROUTES = {
   create: route("POST", "/api/lobbies", ["admin"]),
   preview: route("GET", "/api/public/lobby-links/:code", ["anyone"]),
   join: route("POST", "/api/lobbies/join", ["link"]),
   read: route("GET", "/api/lobbies/:id", ["host", "guest"]),
   deck: route("POST", "/api/lobbies/:id/deck", ["host", "guest"]),
+  bot: route("POST", "/api/lobbies/:id/bot", ["host"]),
+  size: route("POST", "/api/lobbies/:id/size", ["host"]),
   ready: route("POST", "/api/lobbies/:id/ready", ["host", "guest"]),
   leave: route("POST", "/api/lobbies/:id/leave", ["host", "guest"]),
   link: route("POST", "/api/lobbies/:id/link", ["host"]),
