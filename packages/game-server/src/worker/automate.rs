@@ -83,7 +83,7 @@ impl Worker {
                         .seating()
                         .all()
                         .any(|s| seats.automated(s.0) && self.host.ready[s])
-                }));
+                }) && !self.deserted());
         Ok(if pending {
             ExecutionStatus::Running
         } else {
@@ -165,6 +165,9 @@ impl Worker {
             else {
                 break;
             };
+            if self.deserted() {
+                break;
+            }
             if !pace.is_zero() && answered > 0 {
                 // Paced: one decision per step, so each one is published.
                 break;

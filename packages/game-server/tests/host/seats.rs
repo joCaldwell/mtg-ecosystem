@@ -182,6 +182,15 @@ fn a_seat_is_passed_for_and_given_back_and_every_restart_agrees() {
     play(&mut worker, &mut id, |w| waits(w, 0));
     assert_eq!(change(&mut worker, 2, SeatMode::Passive), SeatOutcome::Out);
 
+    // The last who played their own seat concedes: no bot plays on to a result.
+    let concede = request(&worker, 0, id, CommandBody::Concede);
+    worker.submit(0, concede, now(&worker)).unwrap();
+    let mut status = ExecutionStatus::Running;
+    for _ in 0..50 {
+        status = worker.step(now(&worker), Worker::advance).unwrap();
+    }
+    assert_eq!(status, ExecutionStatus::Waiting);
+
     let played = state(&worker);
     drop(worker);
     sql().execute("DELETE FROM snapshot", []).unwrap();

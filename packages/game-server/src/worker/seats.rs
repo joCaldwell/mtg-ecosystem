@@ -117,6 +117,22 @@ impl Worker {
         let players = observe_rules(&self.game, 0)?.view.players;
         Ok(players.iter().filter(gone).map(|p| p.player.0).collect())
     }
+    /// Whether nobody plays their own seat while one that was handed over is
+    /// still in the game. The site ends such a game: bots play it to no result.
+    pub(super) fn deserted(&self) -> bool {
+        let handed = &self.host.handed;
+        if handed.iter().all(|h| h.player == SeatMode::Person) {
+            return false;
+        }
+        let Ok(left) = self.left() else {
+            return false;
+        };
+        let mut still = (self.game.seating().all().map(|s| s.0))
+            .filter(|&s| !self.automated_seats[usize::from(s)] && !left.contains(&s))
+            .map(|s| self.host.handed(s).player)
+            .peekable();
+        still.peek().is_some() && still.all(|player| player != SeatMode::Person)
+    }
     /// The person who is asked whether to go on at a limit, once `change` is
     /// made: the first still playing.
     pub(super) fn asked(&self, change: Option<(u8, SeatMode)>) -> Result<u8, String> {
