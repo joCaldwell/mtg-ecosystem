@@ -123,6 +123,77 @@ pub(super) fn lower(
     lower_step(cx, &copy)
 }
 
+/// The objects a loop goes through one at a time: its body is more than the
+/// one token creation or draw [`lower`] does for all of them at once.
+pub(super) fn by_member(e: &ast::EffectForEach) -> Option<&ast::ObjectRef> {
+    let ast::AmountCounterCountOn::ObjectRef(each) = &*e.each else {
+        return None;
+    };
+    let at_once = matches!(e.effects.as_slice(), [ast::Sentence { condition: None, steps, .. }]
+        if matches!(steps.as_slice(), [ast::Effect::CreateToken(_) | ast::Effect::Draw(_)]));
+    (matches!(**each, ast::ObjectRef::Each(_)) && !at_once).then_some(each)
+}
+
+/// CR 608.2c, 608.2f: "for each [object], [sentences]", performed for one
+/// object after the other. The body keeps its own "unless" and "you may".
+pub(super) fn members(
+    cx: &mut StepCx<'_>,
+    each: &ast::ObjectRef,
+    effects: &[ast::Sentence],
+    lower: impl Fn(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<Instruction, Failure> {
+    use crate::compose::control;
+    let path = crate::references::path(each).ok_or_else(|| step("for_each", "member_reference"))?;
+    let step_path = path.strip_suffix("/each").expect("a loop's objects");
+    let (resolution, index, typed) = (cx.vars.block).ok_or_else(|| step("for_each", "block"))?;
+    let set = referent::board_set(cx, each)?;
+    let member = cx.vars.bind_named(&path);
+    let peeled = control::peel_at(effects, step_path)?;
+    let site = control::Site {
+        resolution,
+        index,
+        typed,
+        context: cx.context,
+        optional_sentence: false,
+        vars: cx.vars,
+        trigger: None,
+        targets: &[],
+    };
+    let from = crate::compose::lower_controlled(cx.program, cx.slots, &peeled, &site, lower)?;
+    let mut body: Vec<_> = (cx.program.instructions.drain(from..))
+        .map(|Instruction::Kernel { node, .. }| node)
+        .collect();
+    crate::references::enclosed(from);
+    let body = match body.len() {
+        1 => body.remove(0),
+        _ => kir::Node::Seq(body),
+    };
+    // CR 608.2f, 118.12a: what isn't paid for leaves the battlefield together,
+    // after everyone has decided.
+    if body.any_node(&mut |node| matches!(node, kir::Node::Pay(_)))
+        && body.any_verb(&mut |verb| {
+            matches!(
+                verb,
+                kir::Verb::Move { .. } | kir::Verb::Destroy { .. } | kir::Verb::Sacrifice { .. }
+            )
+        })
+    {
+        return Err(step("for_each", "unpaid_together"));
+    }
+    Ok(Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Objects { set },
+            body: Box::new(body),
+        },
+        source_block: cx.source_block,
+    })
+}
+
 fn player_body(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,

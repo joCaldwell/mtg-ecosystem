@@ -6,7 +6,7 @@ use super::copy::held_amount;
 use super::queries::object;
 use super::{BLOCK, HeldAmount, KeptX, Node, Owned, PrintedX, Resolved, Table, typed_node};
 use crate::ast;
-use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 /// `step`, a step of the block lowering now, lowered to the program
 /// instruction at `instruction`.
@@ -401,23 +401,16 @@ pub(crate) fn remainder(what: &ast::ObjectRef) -> Option<Vec<PrefixPick>> {
     let RefEntry::Ref(entry) = object(what)?.entry else {
         return None;
     };
-    let ResolvedRef::StepResult(result) = *entry.r#ref else {
-        return None;
-    };
-    (result.role == crate::resolution::vocabulary::StepResultRole::Remainder).then(prefix_picks)
+    matches!(*entry.r#ref, ResolvedRef::Past(Past::Rest(_))).then(prefix_picks)
 }
 
 /// CR 608.2c: the step path the account resolved `what` to, when `what`
 /// names the objects of an earlier step ("from among them").
 pub(crate) fn objects_step(what: &ast::ObjectRef) -> Option<String> {
-    use crate::resolution::vocabulary::StepResultRole;
-    let RefEntry::Ref(entry) = object(what)?.entry else {
-        return None;
-    };
-    let ResolvedRef::StepResult(result) = *entry.r#ref else {
-        return None;
-    };
-    (result.role == StepResultRole::Objects).then_some(result.step)
+    match super::step_result(what)? {
+        Past::Step(at) => Some(at),
+        _ => None,
+    }
 }
 
 /// CR 608.2c, 701.20a: the inspection variable of the step the account
@@ -479,26 +472,15 @@ pub(crate) fn hand_inspection(
 }
 
 fn inspected_entry(what: &ast::ObjectRef) -> Option<(u32, mtg_contracts::kir::PlayerExpr, bool)> {
-    use crate::resolution::vocabulary::StepResultRole;
-    let RefEntry::Ref(entry) = object(what)?.entry else {
-        return None;
-    };
-    let ResolvedRef::StepResult(result) = *entry.r#ref else {
-        return None;
-    };
-    if !matches!(
-        result.role,
-        StepResultRole::Objects | StepResultRole::Selection
-    ) {
-        return None;
-    }
+    let past = super::step_result(what)?;
+    let at = past.objects()?;
     BLOCK.with(|block| {
         block
             .borrow()
             .as_ref()
             // The cards a step picks at random are its operand's own.
             .and_then(|table| {
-                let step = result.step.strip_suffix("/what").unwrap_or(&result.step);
+                let step = at.strip_suffix("/what").unwrap_or(at);
                 table.inspected.get(step).cloned()
             })
     })
@@ -558,9 +540,20 @@ pub(crate) fn slot_of_selection(selection: &str) -> Option<i64> {
     BLOCK.with(|block| {
         let block = block.borrow();
         let table = block.as_ref()?;
-        let mut slots = table.selections.iter().filter(|(_, id)| *id == selection);
-        let (&slot, _) = slots.next()?;
+        let mut slots = (table.selections.iter())
+            .filter(|((quoted, _), id)| *quoted == super::in_quoted() && *id == selection);
+        let (&(_, slot), _) = slots.next()?;
         slots.next().is_none().then_some(slot)
+    })
+}
+
+/// CR 601.2c: the player target the account's `slot` announces, for a
+/// mention lowered before the phrase that prints it.
+pub(crate) fn target_player(slot: i64) -> Option<ast::PlayerRef> {
+    let selection = selection_of(slot)?;
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        block.as_ref()?.target_players.get(&selection).cloned()
     })
 }
 
@@ -571,6 +564,6 @@ pub(crate) fn selection_of(slot: i64) -> Option<String> {
         block
             .borrow()
             .as_ref()
-            .and_then(|table| table.selections.get(&slot).cloned())
+            .and_then(|table| table.selections.get(&(super::in_quoted(), slot)).cloned())
     })
 }

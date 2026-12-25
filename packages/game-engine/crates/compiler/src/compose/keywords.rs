@@ -161,9 +161,7 @@ fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Inst
             waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
-                from: kir::TakeFrom::Past {
-                    of: kir::Past::Kept { id: of },
-                },
+                from: kir::Past::Step { id: of },
             }],
         },
         block,

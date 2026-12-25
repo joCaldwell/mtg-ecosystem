@@ -149,7 +149,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     let mut action = None;
     let mut operands = Vec::with_capacity(members.len());
     // CR 115.3, 120.2: damage clauses of one source are hits of one event.
-    let mut damage: Option<(Ref, Vec<kir::DamageHit>)> = None;
+    let mut damage: Option<(Ref, Vec<kir::DamageHit>, bool)> = None;
     // CR 122.6, 608.2c: counter clauses are parts of one placement.
     let mut counters: Option<Vec<kir::CounterPart>> = None;
     let mut creation = None;
@@ -218,13 +218,21 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         if counters.is_some() {
             return Err(step("simultaneous", "mixed_verbs"));
         }
-        if let Verb::Damage { source, hits } = verb {
+        if let Verb::Damage {
+            source,
+            hits,
+            unpreventable,
+        } = verb
+        {
             if action.is_some() {
                 return Err(step("simultaneous", "mixed_verbs"));
             }
             match &mut damage {
-                None => damage = Some((source, hits)),
-                Some((first, all)) if *first == source => all.extend(hits),
+                None => damage = Some((source, hits, unpreventable)),
+                Some((_, _, first)) if *first != unpreventable => {
+                    return Err(step("simultaneous", "damage_unpreventable"));
+                }
+                Some((first, all, _)) if *first == source => all.extend(hits),
                 Some(_) => return Err(step("simultaneous", "mixed_sources")),
             }
             continue;
@@ -249,8 +257,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             counters: vec![],
         }));
     }
-    if let Some((source, hits)) = damage {
-        return Ok(cx.act(Verb::Damage { source, hits }));
+    if let Some((source, hits, unpreventable)) = damage {
+        return Ok(cx.act(Verb::Damage {
+            source,
+            hits,
+            unpreventable,
+        }));
     }
     if let Some(parts) = counters {
         return Ok(cx.act(Verb::PutCounters { parts }));

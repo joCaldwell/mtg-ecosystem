@@ -7,7 +7,7 @@ import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPass
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
-import { castPool, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { castPool, emptySearch, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -379,6 +379,12 @@ test('a hybrid symbol stays open to either color until mana pays it', () => {
   // The printed red symbol is paid before the open one.
   assert.equal(owedHybrids(open, { generic: '0', colored: ['R'] } as never).length, 1);
   assert.deepEqual(openHybrids([{ colors: ['R', 'pay_two_life'] }] as never, ['R'] as never), []);
+});
+
+test('a search of another player\'s library that finds nothing still shows it', () => {
+  const none = { reason: { reason: 'search_library' }, candidates: [] } as unknown as Decision;
+  const of = (owner: number) => emptySearch(none, { viewer: 0, objects: [...['a', 'b'].map((handle) => ({ handle, owner, zone: { zone: 'library' } })), { handle: 'top', owner: 0, zone: { zone: 'library' } }] }, () => true);
+  assert.deepEqual([of(1), of(0)], [['a', 'b'], []]);
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {

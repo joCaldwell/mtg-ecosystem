@@ -42,7 +42,7 @@ fn tap_hit(ability: &mtg_contracts::TriggeredAbility) -> Option<TapHit<'_>> {
     };
     let [
         Instruction::Kernel {
-            node: kir::Node::Do(kir::Verb::Damage { source, hits }),
+            node: kir::Node::Do(kir::Verb::Damage { source, hits, .. }),
             ..
         },
     ] = steps

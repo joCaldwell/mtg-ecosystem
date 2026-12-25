@@ -1,6 +1,7 @@
 use super::costs::{cost_conditions, paid_cost_reads};
 use super::programs::{modal_links, modal_shape, validate_program};
 use super::{attachment_source, cell};
+use crate::kir::PaidObjects;
 use crate::*;
 
 /// The event row: an admitted event pattern and intervening condition
@@ -301,7 +302,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
                 a.condition.event(),
                 d.trigger_reads_x(a),
                 a.modal.is_some(),
-                false,
+                PaidObjects::None,
                 false,
                 false,
                 a.condition.only_in_combat(),

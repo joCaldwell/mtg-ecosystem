@@ -11,6 +11,12 @@ fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failur
             Ok(Ref::Source)
         }
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object),
+        // CR 608.2d: "attach it to a creature you control".
+        ast::ObjectRef::Filter(choice)
+            if crate::operands::fixed_count(&choice.count) == Some(1) && choice.up_to.is_none() =>
+        {
+            choose_permanents(cx, choice, PlayerExpr::you(cx.context), false)
+        }
         _ => Err(step("attach", "permanent")),
     }
 }
@@ -65,8 +71,10 @@ pub(super) fn entry_host(cx: &mut StepCx<'_>, host: &ast::ObjectRef) -> Result<S
 /// permanent of an earlier step as their host.
 fn attach(cx: &mut StepCx<'_>, what: Ref, host: &ast::ObjectRef) -> Result<kir::Node, Failure> {
     Ok(match named::live(cx, host)? {
-        Some(hosts) => attach_to_result(what, cx.vars.bind().id(), hosts),
-        None => kir::Node::Do(Verb::Attach {
+        Some(hosts) if hosts.kept_id().is_some() => {
+            attach_to_result(what, cx.vars.bind().id(), hosts)
+        }
+        _ => kir::Node::Do(Verb::Attach {
             what,
             to: permanent(cx, host)?,
         }),
@@ -83,6 +91,7 @@ pub(crate) fn attach_to_result(what: Ref, var: u32, hosts: SetExpr) -> kir::Node
             set: hosts,
             minimum: kir::Amount::fixed(1),
             maximum: kir::Amount::fixed(1),
+            together: None,
         },
         body: Box::new(kir::Node::Do(Verb::Attach {
             what,

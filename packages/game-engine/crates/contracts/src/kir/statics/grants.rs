@@ -44,7 +44,7 @@ pub(in crate::kir) fn borrowed_abilities_supported(
     definition: &crate::Definition,
 ) -> bool {
     affects.filter().is_none_or(|filter| !untap_status(&filter))
-        && matches!(of, SetExpr::LinkedExile { filter } if filter
+        && matches!(of, SetExpr::Past { of: Past::Linked { .. }, filter, .. } if filter
             .0
             .iter()
             .all(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. })))
@@ -108,10 +108,16 @@ pub(in crate::kir) fn reads_linked(condition: &Cond) -> bool {
         matches!(
             condition,
             Cond::Exists {
-                set: SetExpr::LinkedExile { .. },
+                set: SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                },
             } | Cond::Compare {
                 left: Amount::Count {
-                    set: SetExpr::LinkedExile { .. },
+                    set: SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    },
                 },
                 ..
             }
@@ -126,7 +132,10 @@ pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
             matches!(
                 ask,
                 Ask::Things {
-                    set: SetExpr::LinkedExile { .. },
+                    set: SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    },
                     fact: OfThings::Total(_)
                 }
             )
@@ -271,7 +280,7 @@ pub(in crate::kir) fn held_trigger_supported(
                         node: Node::Delayed { take, .. },
                         ..
                     }] if matches!(take.as_slice(), [Take {
-                        from: TakeFrom::Event { role: EventObjectRole::CombatCounterpart },
+                        from: Past::Event { role: EventObjectRole::CombatCounterpart },
                         ..
                     }])
                 )

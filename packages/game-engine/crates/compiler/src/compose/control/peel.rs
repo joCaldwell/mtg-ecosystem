@@ -123,10 +123,7 @@ pub(in super::super) fn peel_triggered(
 
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
 /// sentences are read where the static's account certified them.
-pub(in super::super) fn peel_at<'e>(
-    effects: &'e [ast::Sentence],
-    root: &str,
-) -> Result<Peeled<'e>, Failure> {
+pub(crate) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     peel_capped(effects, root, None, None)
 }
 

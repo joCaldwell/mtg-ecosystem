@@ -536,7 +536,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                         Instruction::act(
                             Verb::GrantPlay {
                                 what: kir::SetExpr::Past {
-                                    of: kir::Past::Kept { id: 0 },
+                                    of: kir::Past::Step { id: 0 },
                                     reached: Some(kir::ZoneExpr::Exile),
                                     filter: kir::Pred(vec![]),
                                 },
@@ -559,38 +559,42 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         // CR 111.10u.
         row(
             P::Lander,
-            TokenRecipe::of(Artifact, &["Lander"]).with(activated(
-                2,
-                [CostTerm::Tap, sacrifice()],
-                SpellTiming::Instant,
-                vec![],
-                [
-                    Verb::Search {
-                        player: you(),
-                        search: kir::SearchSpec {
-                            filter: kir::Pred(vec![
-                                kir::Atom::Type {
-                                    kind: CardKind::Land,
+            TokenRecipe::of(Artifact, &["Lander"]).with(PrintedAbilities {
+                activated: vec![activated_ability(
+                    2,
+                    [CostTerm::Tap, sacrifice()],
+                    SpellTiming::Instant,
+                    vec![],
+                    vec![
+                        Instruction::Kernel {
+                            node: kir::Search::library(
+                                you(),
+                                kir::Pred(vec![
+                                    kir::Atom::Type {
+                                        kind: CardKind::Land,
+                                    },
+                                    kir::Atom::BASIC,
+                                ]),
+                            )
+                            .put(
+                                [0, 1, 2],
+                                kir::Destination::Battlefield {
+                                    controller: you(),
+                                    tapped: true,
+                                    counters: vec![],
+                                    attacking: None,
+                                    face: kir::EntryFace::Front,
+                                    attached: None,
+                                    changes: vec![],
                                 },
-                                kir::Atom::BASIC,
-                            ]),
-                            maximum: Amount::fixed(1),
-                            to: kir::Destination::Battlefield {
-                                controller: you(),
-                                tapped: true,
-                                counters: vec![],
-                                attacking: None,
-                                face: kir::EntryFace::Front,
-                                attached: None,
-                                changes: vec![],
-                            },
-                            group: None,
-                            reveal: false,
+                            ),
+                            source_block: 0,
                         },
-                    },
-                    Verb::Shuffle { player: you() },
-                ],
-            )),
+                        Instruction::act(Verb::shuffle(you()), 0),
+                    ],
+                )],
+                ..PrintedAbilities::default()
+            }),
             &[
                 "{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
             ],

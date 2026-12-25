@@ -109,7 +109,7 @@ pub(super) fn perform_counters(
     let mut recipients = Vec::with_capacity(parts.len());
     for part in parts {
         let objects = txn.counter_recipients(&task, &part.on)?;
-        if part.amount.reads_per_recipient(&part.counter) {
+        if part.amount.reads_per_recipient() {
             for &object in &objects {
                 amounts.push(own_amount(txn, &task, part, object)?);
             }
@@ -174,7 +174,7 @@ fn counter_members(
     let mut amounts = amounts.iter();
     let mut rows = vec![];
     for (part, objects) in parts.iter().zip(recipients) {
-        if part.amount.reads_per_recipient(&part.counter) {
+        if part.amount.reads_per_recipient() {
             for object in objects {
                 rows.push((
                     &part.counter,

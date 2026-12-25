@@ -265,7 +265,7 @@ impl kir::Node {
     pub fn delayed_permanent_move(
         block: u32,
         step: crate::BeginningStep,
-        from: kir::TakeFrom,
+        from: kir::Past,
         to: kir::Destination,
     ) -> Self {
         let what = kir::SetExpr::kept(0);
@@ -282,7 +282,7 @@ impl kir::Node {
     fn delayed_act(
         block: u32,
         (step, active): (crate::BeginningStep, kir::PlayerExpr),
-        from: kir::TakeFrom,
+        from: kir::Past,
         body: Vec<kir::Node>,
     ) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -314,7 +314,14 @@ impl kir::Node {
         });
         let you = kir::PlayerExpr::you(kir::Context::Triggered);
         let upkeep = (crate::BeginningStep::Upkeep, you);
-        Self::delayed_act(block, upkeep, kir::TakeFrom::Became, vec![play])
+        Self::delayed_act(
+            block,
+            upkeep,
+            kir::Past::Next {
+                of: kir::Next::Resolving,
+            },
+            vec![play],
+        )
     }
 }
 
@@ -352,7 +359,7 @@ impl PermanentCompletion {
         };
         let warped = kir::Verb::DesignateObjects {
             on: kir::SetExpr::Past {
-                of: kir::Past::Kept { id: 1 },
+                of: kir::Past::Step { id: 1 },
                 reached: Some(kir::ZoneExpr::Exile),
                 filter: kir::Pred::default(),
             },
@@ -374,7 +381,9 @@ impl PermanentCompletion {
             delayed: Some(kir::Node::delayed_act(
                 block,
                 end,
-                kir::TakeFrom::Became,
+                kir::Past::Next {
+                    of: kir::Next::Resolving,
+                },
                 body,
             )),
         }

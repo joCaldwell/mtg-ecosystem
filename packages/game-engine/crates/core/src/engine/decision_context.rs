@@ -25,8 +25,6 @@ mod stopped;
 mod triggers;
 mod wording;
 
-#[cfg(feature = "testkit")]
-pub use wording::PickRoute;
 pub(super) use wording::declared_options;
 pub use wording::refusal_reason;
 pub(crate) use wording::verb_words;

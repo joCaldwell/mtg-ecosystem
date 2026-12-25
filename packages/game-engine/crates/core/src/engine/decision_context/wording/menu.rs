@@ -8,9 +8,9 @@ use mtg_contracts::kir::{
     CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
     Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
     Lasting, LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
-    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr,
-    SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
-    ZoneExpr,
+    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SearchZone,
+    SetExpr, SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
+    ValueDomain, Verb, ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -239,6 +239,9 @@ pub(super) fn action_words(step: &Node, targets: &[TargetSpec], limit: usize) ->
     if let Some(verb) = step.verb() {
         return verb_words(verb, targets, limit);
     }
+    if let Some(zones) = step.searched_zones() {
+        return Some(search_words(zones));
+    }
     let pick = step.card_pick()?;
     let to = choices::destination(pick.to?);
     let words = chosen_cards(&pick, to).into_iter().flatten().flatten();
@@ -248,6 +251,25 @@ pub(super) fn action_words(step: &Node, targets: &[TargetSpec], limit: usize) ->
             .find(|words| words.chars().count() <= limit)
             .unwrap_or_else(|| to.into()),
     )
+}
+
+/// CR 701.23a: a search names every zone it looks through, as two that differ
+/// only there may be offered side by side.
+fn search_words(zones: &[SearchZone]) -> String {
+    let names = [
+        (SearchZone::Graveyard, "graveyard"),
+        (SearchZone::Hand, "hand"),
+        (SearchZone::Library, "library"),
+    ];
+    let named: Vec<_> = (names.iter())
+        .filter(|(zone, _)| zones.contains(zone))
+        .map(|(_, name)| *name)
+        .collect();
+    match named.split_last() {
+        Some((last, [])) => format!("Search {last}"),
+        Some((last, first)) => format!("Search {} and {last}", first.join(", ")),
+        None => "Search".into(),
+    }
 }
 
 /// The menu words for one instruction, or `None` when no short words are
@@ -409,8 +431,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Sacrifice { player, .. } => player_action(player, targets, "Sacrifice", "sacrifices")
             .unwrap_or_else(|| "Make a player sacrifice".into()),
         Verb::AddMana { .. } => "Add mana".into(),
-        Verb::Search { .. } => "Search library".into(),
-        Verb::Counter { what } => match what {
+        Verb::Counter { what, .. } => match what {
             Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
         }
@@ -733,7 +754,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                     },
                 },
                 InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
-                InspectSource::Objects { .. } => return None,
+                InspectSource::Objects { .. } | InspectSource::Search { .. } => return None,
             }
         }
         Node::Perform { action, body, .. } => match action {

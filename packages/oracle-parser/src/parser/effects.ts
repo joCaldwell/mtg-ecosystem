@@ -102,7 +102,7 @@ import { parseInvertedBattlefieldMove } from "./inverted-moves.ts";
 import { parseElidedCounterRemoval } from "./counter-alternatives.ts";
 import { foldEntrySentence } from "./entry-sentences.ts";
 import { carriesFreshChoice, parseCoordinatedSubjects, parseCopyPairFollowup } from "./subject-lists.ts";
-import { withConditionDifference } from "./condition-differences.ts";
+import { defineChosenDifference, withConditionDifference } from "./condition-differences.ts";
 import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseThirdOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
@@ -193,7 +193,7 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
     const sentences: Sentence[] = [];
     const recorder = new SentenceRecorder(c, sentences, ctx.modalOptions);
     while (!c.done()) {
-      recorder.step();
+      if (!recorder.step()) return c.fail("a sentence that states something of the instruction it completes");
       const lastSentence = sentences.at(-1);
       const clauseStart = c.pos;
       // Outcome clauses of a coin flip (CR 705.2) belong to that flip.
@@ -206,6 +206,8 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
       if (lastSentence) {
         const replacement = parseSelfReplacement(c, lastSentence, body => parseSentences(body, { modalOptions: ctx.modalOptions }));
         if (replacement) {
+          // The step prints the instruction it replaces too.
+          c.fold(replacement, recorder.lastStart());
           sentences[sentences.length - 1] = withSelfReplacement(lastSentence, replacement);
           continue;
         }
@@ -782,6 +784,7 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     const steps = withConditionDifference(sentence.condition, () => parseSteps(c, ctx, leadingDuration ?? undefined), true)
       ?? (leadingDuration || leadingVote || leadingScale ? null : parseStartingWith(c, () => withConditionDifference(sentence.condition, () => parseSteps(c, ctx), true)));
     if (!steps) return null;
+    if (steps.length === 1 && !sentence.condition) defineChosenDifference(steps[0]);
     if (leadingScale) {
       if (leadingHistory && (steps.length !== 1 || steps[0].effect !== "create-token")) return c.fail("one token creation scaled by the leading count");
       if (!steps.every(step => canScaleQuantity(step) && !step.forEach && !step.forEachVote && !step.optional)) return c.fail("a quantity scaled by the leading unit");
@@ -1953,7 +1956,7 @@ function parseDamageTarget(c: Cursor): DamageTarget | null {
     if (sharedScope) return c.fail("represented shared qualifier of coordinated 'each' nouns");
     if (refs.length > 1) return { to: "each", refs };
     if ("player" in first) return { to: "player", ref: first };
-    if (first.ref === "them") return { to: "them" };
+    if (first.ref === "them") return { to: "player", ref: { player: "they" } };
     return first.ref === "any-target" && !first.count && !first.other && !first.chosenBy && !first.excluding
       ? { to: "any-target", ...(first.selectionId ? { selectionId: first.selectionId } : {}) }
       : { to: "object", ref: first };
@@ -2054,8 +2057,14 @@ const parseReturn: StepParser = transactionalStep((c, ctx) => {
     const died = ctx.triggerScope === "dies-self" && refs.length === 1 && refs[0].ref === "it" ? refs[0] : undefined;
     const details = parseBattlefieldEntryDetails(c, died);
     if (!details || implicitBattlefield && !details.controller || details.from && (from || refs.some(hasExplicitSourceZone))) return null;
-    return refs.map((what, index): Effect => ({ effect: "move-zone", what, to: index === 0 ? to : c.alias(to),
-      ...details, ...(from ? { from } : {}), ...actor }));
+    // "Return this card and target land card from your graveyard": the one
+    // stated zone is where both are.
+    const shared = refs.flatMap(ref => ref.ref === "target" && ref.filter.zone ? [ref.filter.zone] : []);
+    const origin = (what: ObjectRef) => from ?? (what.ref === "this" && what.noun === "card" && shared.length === 1 ? c.alias(shared[0]) : null);
+    return refs.map((what, index): Effect => {
+      const zone = origin(what);
+      return { effect: "move-zone", what, to: index === 0 ? to : c.alias(to), ...details, ...(zone ? { from: zone } : {}), ...actor };
+    });
   }
   // "Return it to the command zone" / "to its owner's graveyard": the same
   // move as "put", to the stated zone (CR 400.3: always its owner's zone).

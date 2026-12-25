@@ -119,7 +119,9 @@ impl Walk<'_, '_> {
             // Its text reads its own event, never the creator's.
             return self.scan_takes(take);
         }
-        if in_control {
+        // A created trigger's record names a printed ability, not another
+        // created one.
+        if in_control || self.nested_trigger {
             return unaudited("nested delayed trigger");
         }
         let taken = self.taken_entries(take, None)?;
@@ -143,16 +145,22 @@ impl Walk<'_, '_> {
     fn scan_takes(&mut self, take: &[Take]) -> Result<(), KirError> {
         for take in take {
             match take.from {
-                TakeFrom::Past { of } => {
+                of @ Past::Step { .. } => {
                     self.past_reads.insert(of);
                 }
-                TakeFrom::Target { slot, member } => {
+                Past::Target { slot, member } => {
                     self.reference(&Ref::Target { slot, member })?;
                 }
-                TakeFrom::SourceSuccessor => {
-                    self.reference(&Ref::SourceSuccessor)?;
+                Past::Next { of: Next::Source } => {
+                    self.reference(&Ref::NEXT_OF_SOURCE)?;
                 }
-                TakeFrom::Event { .. } | TakeFrom::Became => {}
+                Past::Event { .. }
+                | Past::Next {
+                    of: Next::Resolving,
+                }
+                | Past::Cost
+                | Past::Shown { .. }
+                | Past::Linked { .. } => {}
             }
         }
         Ok(())
@@ -180,28 +188,27 @@ impl Walk<'_, '_> {
     fn taken_entry(
         &mut self,
         id: u32,
-        from: TakeFrom,
+        from: Past,
         performed: Option<Past>,
     ) -> Result<TakenEntry, KirError> {
         match from {
-            TakeFrom::Past { of } => {
-                let proved = of.kept_id().and_then(|id| {
-                    let exiled = || {
-                        let zone = (self.producer(id)?.reaches()).filter(|_| performed == Some(of));
-                        (zone? == &ZoneExpr::Exile).then_some((true, Home::Public))
-                    };
-                    self.names.provable(id).or_else(exiled)
-                });
+            Past::Step { id: step } => {
+                let exiled = || {
+                    let performed = performed == Some(from);
+                    let zone = (self.producer(step)?.reaches()).filter(|_| performed);
+                    (zone? == &ZoneExpr::Exile).then_some((true, Home::Public))
+                };
+                let proved = self.names.provable(step).or_else(exiled);
                 let Some((one, home)) = proved else {
                     return unaudited("delayed trigger takes an unproved step");
                 };
                 Ok(TakenEntry::objects(id, one, home))
             }
-            TakeFrom::Event { role } => {
+            Past::Event { role } => {
                 let home = self.event_entry(role)?;
                 Ok(TakenEntry::objects(id, true, home))
             }
-            TakeFrom::Target { slot, member } => {
+            Past::Target { slot, member } => {
                 self.reference(&Ref::Target { slot, member })?;
                 let target = self.target(slot)?;
                 // CR 603.7c, 608.2h: a permanent is taken as the incarnation
@@ -213,13 +220,18 @@ impl Walk<'_, '_> {
                     TakenEntry::facts(id, target.records_controller())
                 })
             }
-            TakeFrom::SourceSuccessor => {
-                self.reference(&Ref::SourceSuccessor)?;
+            Past::Next { of: Next::Source } => {
+                self.reference(&Ref::NEXT_OF_SOURCE)?;
                 Ok(TakenEntry::objects(id, true, Home::Public))
             }
             // Only a keyword's own trigger takes it ([`Node::rebound`],
             // [`Node::delayed_permanent_move`]).
-            TakeFrom::Became => unaudited("delayed trigger takes its own spell"),
+            Past::Next {
+                of: Next::Resolving,
+            } => unaudited("delayed trigger takes its own spell"),
+            Past::Cost | Past::Shown { .. } | Past::Linked { .. } => {
+                unaudited("delayed trigger takes no proved objects")
+            }
         }
     }
 
@@ -263,7 +275,7 @@ impl Walk<'_, '_> {
             }
             return Ok(());
         }
-        if in_control {
+        if in_control || self.nested_trigger {
             return unaudited("reflexive trigger control scope");
         }
         let ReflexiveWhen { of, filter } = when;
@@ -388,7 +400,7 @@ impl Walk<'_, '_> {
             event,
             announced_x,
             divided: program.division.is_some(),
-            single_cost_object: false,
+            paid: PaidObjects::None,
             exiles_source: false,
             chosen_counter_removal: false,
         };

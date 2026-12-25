@@ -54,6 +54,9 @@ pub enum Together {
         stat: kir::Stat,
         amount: kir::Amount,
     },
+    /// "A white card, a blue card, and a black card": each one fits a
+    /// description of its own.
+    Each { of: Vec<kir::Pred> },
 }
 
 /// What two members of a group are compared by.
@@ -63,6 +66,8 @@ pub enum Compared {
     Owner,
     Controller,
     Name,
+    /// CR 205.3i: any two share one.
+    LandType,
     Power,
     ManaValue,
 }
@@ -245,6 +250,12 @@ impl TargetSpec {
         self.only()
             .filter(|kind| kind.place == Place::Battlefield)
             .map(|kind| &kind.is)
+    }
+
+    /// CR 109.2, 115.4: whether every object this group can name is a
+    /// permanent; a pick may still be a player.
+    pub fn on_battlefield(&self) -> bool {
+        self.permanent().is_some() || self.route() == Some(TargetRoute::Entity)
     }
 
     /// CR 404.1: the graveyards this group's cards are in and what they must

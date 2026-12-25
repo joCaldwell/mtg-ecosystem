@@ -196,7 +196,6 @@ fn viewer_reason(
         },
         Reason::ResolveDiscard => Reason::ResolveDiscard,
         Reason::SearchLibrary => Reason::SearchLibrary,
-        Reason::SearchSplitBattlefield => Reason::SearchSplitBattlefield,
         Reason::ChooseInspected => Reason::ChooseInspected,
         Reason::SeparatePiles => Reason::SeparatePiles,
         Reason::ResolveCardChoice => Reason::ResolveCardChoice,

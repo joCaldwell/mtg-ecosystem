@@ -42,7 +42,7 @@ impl Supply {
             Home::Hidden => return None,
         };
         Some(SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached,
             filter: Pred::default(),
         })
@@ -259,10 +259,7 @@ impl Producer<'_> {
 /// unknown in a hidden zone unless they were shown.
 pub(crate) fn moved_from_view(verb: &Verb) -> Option<u32> {
     match verb {
-        Verb::Move {
-            what: SetExpr::Revealed { var, .. },
-            ..
-        } => Some(*var),
+        Verb::Move { what, .. } => what.shown_cards().map(|shown| shown.var),
         _ => None,
     }
 }
@@ -277,13 +274,16 @@ fn holds_one(set: &SetExpr, singles: Singles<'_>) -> bool {
     match set {
         SetExpr::One { .. } => true,
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             ..
         } => (singles.kept)(*id),
         SetExpr::Pool {
             pool: Ref::BoundVar { id },
         }
-        | SetExpr::Revealed { var: id, .. } => (singles.var)(*id),
+        | SetExpr::Past {
+            of: Past::Shown { var: id },
+            ..
+        } => (singles.var)(*id),
         _ => false,
     }
 }
@@ -303,8 +303,6 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
         Verb::Move { what, to } => Supply {
             one: one(what),
             home: match to {
-                // CR 608.2c: one step, two destinations.
-                Destination::OneTappedRestOwnerHand => return None,
                 Destination::OwnerGraveyard => Home::Public,
                 to => move_result_zone(to).map_or(Home::Hidden, Home::Reached),
             },
@@ -339,10 +337,6 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
             one: until.is_none() && !player.is_group() && fixed_one(amount),
             home: Home::Reached(ZoneExpr::Exile),
         },
-        Verb::Search { player, search } if let Some(zone) = search.result_zone() => Supply {
-            one: !player.is_group() && fixed_one(&search.maximum),
-            home: Home::Reached(zone),
-        },
         // CR 111.1: a singular word needs exactly one printed token.
         Verb::CreateTokens { parts, .. } => Supply {
             one: single_token(parts),
@@ -352,7 +346,7 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
         // checker keeps to exile.
         // The linked ability exiled the one card its text names (CR 607.2a).
         Verb::CopyCard { what, count } => Supply {
-            one: (one(what) || matches!(what, SetExpr::LinkedExile { .. })) && fixed_one(count),
+            one: (one(what) || what.reads_links()) && fixed_one(count),
             home: Home::Reached(ZoneExpr::Exile),
         },
         // CR 400.7h, 608.2g: the spell one resolution cast put on the stack.

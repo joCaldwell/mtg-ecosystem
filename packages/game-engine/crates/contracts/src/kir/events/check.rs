@@ -104,7 +104,7 @@ impl Knows for ObjectReads<'_> {
             Ref::Source | Ref::AttachedTo => names != Compared::Related,
             // CR 603.7c: by identity, whatever the object is by then.
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 side: None,
             } => names == Compared::Same && self.taken.contains(id),
@@ -114,9 +114,14 @@ impl Knows for ObjectReads<'_> {
     fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
         match (what, set) {
             (SharedCharacteristic::CreatureType, set) if self.spent_on => type_comparison_set(set),
-            (SharedCharacteristic::Name, SetExpr::LinkedExile { filter }) => {
-                self.produced && filter.is_empty()
-            }
+            (
+                SharedCharacteristic::Name,
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    filter,
+                    ..
+                },
+            ) => self.produced && filter.is_empty(),
             _ => false,
         }
     }

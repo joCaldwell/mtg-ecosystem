@@ -1,5 +1,6 @@
 use super::cell;
 use super::programs::validate_program;
+use crate::kir::PaidObjects;
 use crate::*;
 
 pub(super) fn check_printed_mana(d: &Definition) -> Result<(), String> {
@@ -14,7 +15,7 @@ pub(super) fn check_printed_mana(d: &Definition) -> Result<(), String> {
                 None,
                 false,
                 false,
-                false,
+                PaidObjects::None,
                 false,
                 false,
                 false,

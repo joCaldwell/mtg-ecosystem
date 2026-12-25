@@ -48,8 +48,8 @@ pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
-use numbers::counted_set;
 pub(super) use numbers::number;
+use numbers::{counted_beside, counted_set};
 use permissions::{
     cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
     look_permission, play_or_cast,
@@ -119,7 +119,7 @@ pub(crate) struct StaticSite<'a> {
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
     /// The binders of the block's own instructions.
-    pub vars: &'a crate::compose::vars::VarIds,
+    pub vars: &'a crate::compose::vars::VarIds<'a>,
     /// Lowers the event an additional-triggers static names (CR 603.2d),
     /// through the one trigger-event lowering.
     pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,

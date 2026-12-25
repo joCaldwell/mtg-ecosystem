@@ -9,6 +9,11 @@ fn within(path: &str, parent: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+fn is_step(path: &str) -> bool {
+    path.rsplit_once('/')
+        .is_some_and(|(list, _)| list.ends_with("/steps"))
+}
+
 pub(crate) struct SpanFields<'a> {
     pub block: PrintedBlock<'a>,
     fields: BTreeSet<String>,
@@ -54,6 +59,12 @@ impl<'a> SpanFields<'a> {
 
     pub fn contains(&self, path: &str) -> bool {
         self.fields.contains(path)
+    }
+
+    /// Whether a sentence of its own can print the field at `path`. A whole
+    /// step is its sentence's, except a replacement of another (CR 614.15).
+    pub fn completes(&self, path: &str) -> bool {
+        self.contains(path) && (self.replacements.contains(path) || !is_step(path))
     }
 
     /// The one outermost options array with the printed number of bullets.

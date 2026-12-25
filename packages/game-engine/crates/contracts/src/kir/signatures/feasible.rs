@@ -2,7 +2,7 @@
 use crate::Quantity;
 use crate::kir::{
     Amount, Change, ChangeOp, ChoiceDomain, CombatScope, Edges, Fixed, InspectSource,
-    InspectVisibility, Lasting, Node, SetExpr, SubtypeFamily, Verb, ZoneExpr, bound_reads,
+    InspectVisibility, Lasting, Node, Past, SetExpr, SubtypeFamily, Verb, ZoneExpr, bound_reads,
 };
 
 use super::{Evaluated, EvaluatedVerb, kept_step};
@@ -61,6 +61,8 @@ pub fn optional_feasible(node: &Node) -> bool {
             visibility: InspectVisibility::Public | InspectVisibility::Private,
             ..
         } => !player.is_group(),
+        // CR 701.23a: a player may search an empty library.
+        node if node.searches() => true,
         // CR 701.20a: revealing cards already looked at is possible
         // exactly when what is done with them is.
         Node::Inspect {
@@ -88,7 +90,10 @@ pub fn optional_feasible(node: &Node) -> bool {
                 Fixed {
                     what:
                         SetExpr::One { .. }
-                        | SetExpr::Past { .. }
+                        | SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        }
                         | SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             ..
@@ -221,7 +226,6 @@ fn optional_feasible_evaluated(verb: &Verb) -> bool {
                 | V::ExchangeControl
                 | V::ClearStatus
                 | V::Destroy
-                | V::Search
                 | V::Shuffle
                 | V::Counter
                 | V::PartitionLibrary,

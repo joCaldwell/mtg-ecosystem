@@ -15,15 +15,16 @@ mod counts;
 mod players;
 mod zones;
 
+pub(crate) use counts::{acting, count_this_way};
 pub(super) use counts::{
     counted, counters_removed, greatest_discarded, last_controlled_count, linked_count,
-    member_quantity_sequence,
+    member_quantity_sequence, paid_group,
 };
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};
 pub(super) use zones::{
-    counted_group, excluded_result, exiled_by_each, given_counters, linked_capture, public_cards,
-    recipient_result, uncast_exiled,
+    counted_group, excluded_result, exiled_by_each, linked_capture, public_cards, recipient_result,
+    set_this_way, uncast_exiled,
 };
 
 /// An unqualified mention of a card, with no characteristic or relation.
@@ -89,17 +90,10 @@ pub(crate) fn keep(cx: &mut StepCx<'_>, index: usize) -> u32 {
 /// The live objects of the entry `id` that reached `zone`.
 pub(super) fn reached(id: u32, zone: kir::ZoneExpr) -> SetExpr {
     SetExpr::Past {
-        of: kir::Past::Kept { id },
+        of: kir::Past::Step { id },
         reached: Some(zone),
         filter: Pred::default(),
     }
-}
-
-/// The step result the block account resolved `object` to.
-pub(super) fn account_step_result(
-    object: &ast::ObjectRef,
-) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
-    crate::references::step_result(object)
 }
 
 /// The action whose result a printed "this way" names.
@@ -124,6 +118,8 @@ pub(crate) enum ResultFamily {
     PutCounters,
     /// CR 400.3, 614.6: any action that puts its objects into a graveyard.
     ToGraveyard,
+    /// CR 120.1: the objects an instruction dealt damage to.
+    Damage,
 }
 
 impl ResultFamily {
@@ -138,7 +134,8 @@ impl ResultFamily {
                     to:
                         Destination::Exile {
                             face_down: false, ..
-                        },
+                        }
+                        | Destination::ExileUntilSourceLeaves,
                     ..
                 },
             ) => verb.is_evaluated(),
@@ -147,6 +144,7 @@ impl ResultFamily {
             | (Self::Sacrifice, Verb::Sacrifice { .. })
             | (Self::RemoveCounters, Verb::RemoveCounters { .. })
             | (Self::Tap, Verb::Tap { .. })
+            | (Self::Damage, Verb::Damage { .. })
             | (Self::PutCounters, Verb::PutCounters { .. })
             | (
                 Self::ToGraveyard,
@@ -194,6 +192,16 @@ pub(crate) struct ThisWay<'a> {
 pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::{Any, Your};
     use ast::ObjectRelationEventResultEvent as Event;
+    if referent::dealt_this_way(filter).is_some() {
+        let mut filter = filter.clone();
+        filter.damage_history = None;
+        return Ok(Some(ThisWay {
+            family: ResultFamily::Damage,
+            filter,
+            reached: None,
+            who: None,
+        }));
+    }
     let (family, reached, who) = match filter.relation.as_deref() {
         Some(ast::ObjectRelation::EventResult(relation)) => {
             let family = match relation.event {
@@ -328,15 +336,17 @@ impl ThisWay<'_> {
         };
         // CR 608.2h: a permanent that left the battlefield is read as it last
         // existed there, so its filter is a permanent's.
-        let permanents = matches!(step.verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
-            || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
-                && matches!(
-                    step.out_of(),
-                    Some(SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield,
-                        ..
-                    })
-                );
+        let permanents = matches!(
+            step.verb,
+            Verb::Destroy { .. } | Verb::Sacrifice { .. } | Verb::Damage { .. }
+        ) || self.filter.cls == Some(ast::ObjectFilterCls::Permanent)
+            && matches!(
+                step.out_of(),
+                Some(SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    ..
+                })
+            );
         let mut filter = if permanents {
             crate::operands::lower_permanent_filter(&self.filter, &you)?
         } else {
@@ -391,24 +401,56 @@ fn produced<'a>(cx: &'a StepCx<'_>, index: usize) -> &'a Verb {
         .verb
 }
 
+/// CR 608.2c: the steps that stand before a word, which it names as it reads
+/// them: those of the block a verb is in, or those before an "if".
+pub(crate) trait Steps {
+    fn nodes(&self) -> Vec<&kir::Node>;
+    /// The entry of the step at `at` of [`Self::nodes`], named now if it has
+    /// no name.
+    fn past(&mut self, at: usize) -> kir::Past;
+}
+
+/// CR 700.2: a chosen mode reads only its own instructions, never an
+/// earlier chosen mode's in the shared program.
+fn block(cx: &StepCx<'_>) -> usize {
+    (cx.program.instructions.iter())
+        .rposition(|instruction| instruction.source_block() != cx.source_block)
+        .map_or(0, |index| index + 1)
+        .max(cx.floor.instructions)
+}
+
+impl Steps for StepCx<'_> {
+    fn nodes(&self) -> Vec<&kir::Node> {
+        let own = self.program.instructions[block(self)..].iter();
+        own.map(|Instruction::Kernel { node, .. }| node).collect()
+    }
+    fn past(&mut self, at: usize) -> kir::Past {
+        let id = keep(self, block(self) + at);
+        kir::Past::Step { id }
+    }
+}
+
 /// The block's one step of `family`, whose result the step now lowering
 /// reads: its instruction and its name.
 fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<(usize, u32), Failure> {
-    // CR 700.2: a chosen mode reads only its own instructions, never an
-    // earlier chosen mode's in the shared program.
-    let instructions = &cx.program.instructions;
-    let base = instructions
-        .iter()
-        .rposition(|instruction| instruction.source_block() != cx.source_block)
-        .map_or(0, |index| index + 1)
-        .max(cx.floor.instructions);
-    let index = base
-        + producer(
-            instructions[base..]
-                .iter()
-                .map(|Instruction::Kernel { node, .. }| node),
-            family,
-        )?;
+    let index = block(cx) + producer(cx.nodes(), family)?;
     let id = keep(cx, index);
     Ok((index, id))
+}
+
+/// CR 608.2c, 608.2h: `filter` with its "this way" read as "is one of the
+/// objects of that step", for a rule about permanents.
+pub(super) fn among_this_way(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Pred, Failure> {
+    let way = this_way(filter)?.ok_or_else(|| operand("result", "unbound_event_result"))?;
+    if way.reached.is_some() || way.who.is_some() {
+        return Err(operand("result", "qualified_event_result"));
+    }
+    let mut members = crate::operands::lower_declaration_filter(&way.filter)?;
+    let (_, id) = link(cx, way.family)?;
+    let object = Ref::kept(id, kir::StepRole::Objects);
+    members.0.insert(0, Atom::Is { object });
+    Ok(members)
 }

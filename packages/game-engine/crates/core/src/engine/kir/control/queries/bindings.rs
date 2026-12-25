@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{
+    Cond, Domain, Node, Past, PlayerExpr, Ref, Resolved, SetExpr, ShownCards, ZoneExpr,
+};
 
 use super::super::{Binding, Task};
-use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone};
+use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, StackKind, TargetUse, Zone};
 
 impl RulesTxn {
     #[inline]
@@ -21,11 +23,9 @@ impl RulesTxn {
     pub(in crate::engine) fn revealed_objects(
         &self,
         task: &Task,
-        var: u32,
-        filter: &Pred,
-        except: Option<u32>,
+        shown: ShownCards<'_>,
     ) -> Result<Vec<ObjectId>, String> {
-        revealed_objects(self, task, var, filter, except)
+        revealed_objects(self, task, shown)
     }
 
     /// CR 800.4a: the eligible inspected cards that are still in the game.
@@ -152,7 +152,10 @@ fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, St
         let zone = match txn.node_at(&prefix)?.0 {
             Node::BindObjects { var, set, .. } if *var == id => match set {
                 SetExpr::Matching { zone, .. } => zone,
-                SetExpr::LinkedExile { .. } => return Ok(Some(Zone::Exile)),
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                } => return Ok(Some(Zone::Exile)),
                 _ => continue,
             },
             _ => continue,
@@ -185,11 +188,7 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             }
             objects
         }
-        SetExpr::Revealed {
-            var,
-            filter,
-            except,
-        } => txn.revealed_objects(task, *var, filter, *except)?,
+        set if let Some(shown) = set.shown_cards() => txn.revealed_objects(task, shown)?,
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],
@@ -198,6 +197,15 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         } => (frame.legal_object(entry, TargetUse::of(slot, member)))
             .into_iter()
             .collect(),
+        SetExpr::Past {
+            of: Past::Event { role },
+            ..
+        } => {
+            let StackKind::Triggered { witness, .. } = &entry.kind else {
+                return Err("event members outside a triggered ability".into());
+            };
+            witness.live_event_members(txn, *role)?
+        }
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {
@@ -231,8 +239,10 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         // the cards this object's linked abilities exiled (CR 607.2a), or
         // one object the event or an earlier choice names.
         SetExpr::Matching { .. }
-        | SetExpr::Past { .. }
-        | SetExpr::LinkedExile { .. }
+        | SetExpr::Past {
+            of: Past::Step { .. } | Past::Linked { .. },
+            ..
+        }
         | SetExpr::One { .. } => match txn.evaluated_objects(task, set)? {
             Resolved::Present(objects) => objects,
             Resolved::Absent(_) => vec![],
@@ -244,9 +254,11 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
 fn revealed_objects(
     txn: &RulesTxn,
     task: &Task,
-    var: u32,
-    filter: &Pred,
-    except: Option<u32>,
+    ShownCards {
+        var,
+        filter,
+        except,
+    }: ShownCards<'_>,
 ) -> Result<Vec<ObjectId>, String> {
     let objects = |var| match task.bindings.get(&var) {
         Some(Binding::Inspected { cards, .. }) => Ok(cards.as_slice()),
@@ -262,11 +274,14 @@ fn revealed_objects(
     let mut selected = vec![];
     for &id in objects(var)? {
         // CR 400.7: a current incarnation is still where it was inspected,
-        // a library position or a hand.
+        // a library position, a hand or a graveyard.
         if excluded.contains(&id)
-            || !txn
-                .current(id)
-                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. } | Zone::Hand { .. }))
+            || !txn.current(id).is_ok_and(|obj| {
+                matches!(
+                    obj.zone,
+                    Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+                )
+            })
         {
             continue;
         }

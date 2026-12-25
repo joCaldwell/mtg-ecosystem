@@ -3,7 +3,8 @@
 //! took exactly that.
 use super::*;
 use crate::engine::kir::{NamedStep, Taken};
-use mtg_contracts::kir::TakeFrom;
+use mtg_contracts::kir::Next;
+use mtg_contracts::kir::Past;
 
 /// What the creator's named step did, by what the checker lets a trigger
 /// take of it (`Walk::provable`).
@@ -135,23 +136,20 @@ pub(super) fn take_entries(
     let mut found = take.is_empty();
     for &Take { id, from } in take {
         let taken = match from {
-            TakeFrom::Target { slot, member } => {
+            Past::Target { slot, member } => {
                 target_entry(txn, frame, id, TargetUse { slot, member })?
             }
-            TakeFrom::Event { role } => {
+            Past::Event { role } => {
                 let binding = txn.entry(frame.stack_id)?.kind.event_binding()?;
                 Some(event_entry(txn, id, binding, role).ok_or("missing taken event object")?)
             }
-            TakeFrom::Past { of } => {
-                let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
-                step_entry(txn, frame, id, of)?
-            }
-            TakeFrom::SourceSuccessor => {
+            Past::Step { id: of } => step_entry(txn, frame, id, of)?,
+            Past::Next { of: Next::Source } => {
                 let entry = txn.entry(frame.stack_id)?;
                 let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
                 (txn.source_successor(entry)?).map(|card| Taken::objects(id, [(card, owner(card))]))
             }
-            TakeFrom::Became => return Err("only a resolving spell becomes an object".into()),
+            _ => return Err("a trigger takes none of these".into()),
         };
         found |= taken.is_some();
         entries.push(taken.unwrap_or_else(|| Taken::objects(id, [])));
@@ -230,7 +228,6 @@ fn recorded_exile(
         }
         found.extend_from_slice(&receipt.successors);
     }
-    found.sort();
     Ok(found)
 }
 
@@ -287,9 +284,12 @@ fn step_holds(
             created_members_match(txn, &origin, &created)
         }
         Producer::Exiled { source_block, .. } => {
-            let mut exiled: Vec<_> = taken.members().collect();
-            exiled.sort();
-            !recorded || exiled == recorded_exile(txn, creator, cursor, row, source_block)?
+            // The ledger tells of the permanents; replay proves the cards that
+            // came from a hand, a library or a graveyard.
+            let exiled: Vec<_> = taken.members().collect();
+            !recorded
+                || (recorded_exile(txn, creator, cursor, row, source_block)?.iter())
+                    .all(|permanent| exiled.contains(permanent))
         }
         Producer::Entered => !recorded || recorded_entries(txn, row, taken),
     })
@@ -312,7 +312,9 @@ pub(super) fn validate_taken(
         taken.validate(txn, row.first_batch)?;
         let holds = match take.from {
             // CR 400.7a, 702.88a: the resolved spell's next object.
-            TakeFrom::Became => {
+            Past::Next {
+                of: Next::Resolving,
+            } => {
                 let reached = match row.creator_program {
                     CreatorProgram::SpellStatic => Zone::Exile,
                     CreatorProgram::PermanentCompletion => Zone::Battlefield,
@@ -330,7 +332,7 @@ pub(super) fn validate_taken(
                     && members.next().is_none()
             }
             // CR 400.7f: the Aura's next object, while it was still there.
-            TakeFrom::SourceSuccessor => {
+            Past::Next { of: Next::Source } => {
                 let source = row.card_source()?;
                 taken.reached().is_none()
                     && (taken.members().next().is_some() || may_be_empty(row, trigger))
@@ -340,7 +342,7 @@ pub(super) fn validate_taken(
                     })
             }
             // CR 603.7c: the bound target while the creator is on the stack.
-            TakeFrom::Target { slot, member } => {
+            Past::Target { slot, member } => {
                 let mut members = taken.members();
                 let object = members.next();
                 taken.reached().is_none()
@@ -356,7 +358,7 @@ pub(super) fn validate_taken(
             // The creator's binding is available on the stack or while
             // detached. After its release, accepted-input replay proves the
             // registration.
-            TakeFrom::Event { role } => {
+            Past::Event { role } => {
                 let emblem = match &row.origin {
                     Origin::Emblem(invocation) => Some(&**invocation),
                     Origin::Card(_) => None,
@@ -369,10 +371,8 @@ pub(super) fn validate_taken(
                 }
                 held
             }
-            TakeFrom::Past { of } => {
-                let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
-                step_holds(txn, creator, row, trigger, taken, of)?
-            }
+            Past::Step { id: of } => step_holds(txn, creator, row, trigger, taken, of)?,
+            Past::Cost | Past::Shown { .. } | Past::Linked { .. } => false,
         };
         if !holds {
             return Err("delayed trigger taken entry invariant".into());
@@ -398,11 +398,10 @@ fn validate_taken_from(txn: &RulesTxn, frame: &Resolving) -> Result<(), String> 
         let trigger = txn.resolution_trigger_node(row)?;
         for (taken, take) in row.taken.iter().zip(trigger.takes()) {
             let holds = match take.from {
-                TakeFrom::Target { slot, member } if !taken.players().is_empty() => {
+                Past::Target { slot, member } if !taken.players().is_empty() => {
                     stack_target(frame, take.id, TargetUse { slot, member }).as_ref() == Some(taken)
                 }
-                TakeFrom::Past { of } => {
-                    let of = of.kept_id().ok_or("a trigger takes no cost's entry")?;
+                Past::Step { id: of } => {
                     let program = creator_program(txn, row)?;
                     match Producer::find(program, row.cursor, of)?.1 {
                         Producer::Created(path) if !path.is_empty() => true,

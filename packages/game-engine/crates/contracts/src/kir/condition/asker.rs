@@ -6,8 +6,8 @@ use crate::kir::history::Recall;
 use crate::kir::{
     Amount, Answer, Ask, Atom, Cond, CounterKind, DistinctCharacteristic, EventObjectRole,
     EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings,
-    PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked, described,
-    numbered,
+    Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked,
+    described, numbered,
 };
 use crate::{Color, FunctioningZone};
 
@@ -177,13 +177,20 @@ impl<'a> Asker<'a> {
                 | ZoneExpr::NotBattlefield => return Err(unread("set")),
             },
             // CR 406.3, 607.2a: a face-down card is counted, unseen.
-            SetExpr::LinkedExile { .. } => open(self.source != Source::Unknown, "set")?,
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => open(self.source != Source::Unknown, "set")?,
             SetExpr::One { object } => return open(self.thing(object).is_some(), "set"),
             _ => return Err(unread("set")),
         }
         let (here, filter) = match set {
             SetExpr::Matching { zone, filter } => (FoundOn::within(zone), filter),
-            SetExpr::LinkedExile { filter } => (FoundOn::CARD, filter),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => (FoundOn::CARD, filter),
             _ => return Ok(()),
         };
         described(&self.within(here), filter)
@@ -241,9 +248,12 @@ impl Knows for Asker<'_> {
                 };
                 // CR 208.3: only a creature has power or toughness.
                 let creatures = match set {
-                    SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter } => {
-                        filter.only_creatures()
-                    }
+                    SetExpr::Matching { filter, .. }
+                    | SetExpr::Past {
+                        of: Past::Linked { .. },
+                        filter,
+                        ..
+                    } => filter.only_creatures(),
                     _ => true,
                 };
                 open(!stat || creatures, "stat_of_noncreatures")

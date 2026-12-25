@@ -54,7 +54,7 @@ pub(in crate::rules) fn with_body(
 pub(super) fn body_program<'a>(
     replacement: &kir::Replacement,
     block: u32,
-    vars: &'a crate::compose::vars::VarIds,
+    vars: &'a crate::compose::vars::VarIds<'a>,
     spell_source: bool,
 ) -> impl Fn(&[ast::Sentence]) -> Result<SpellProgram, Failure> + 'a {
     let event = replacement

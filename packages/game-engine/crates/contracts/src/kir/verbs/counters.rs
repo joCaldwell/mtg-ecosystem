@@ -18,6 +18,9 @@ pub struct CounterPart {
 pub struct EntryCounter {
     pub counter: CounterKind,
     pub amount: Amount,
+    /// CR 614.12: only if the object is one of these as it enters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<Pred>,
 }
 
 #[mtg_de::via_value(crate)]

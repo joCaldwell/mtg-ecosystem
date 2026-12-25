@@ -48,7 +48,7 @@ impl Binder<'_> {
             }),
             // CR 118.12: an earlier step's does / doesn't / can't.
             Cond::Past { of, is } => {
-                let (Past::Kept { id }, Some(task)) = (of, self.task) else {
+                let (Past::Step { id }, Some(task)) = (of, self.task) else {
                     return Err("a decision outside its steps".into());
                 };
                 Some(txn.kept_decision(task, *id)? == Some(*is))
@@ -226,7 +226,7 @@ impl Binder<'_> {
             // CR 608.2c, 608.2h: what an earlier step acted on, as it was on
             // that side of it.
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 side,
                 ..
             } => {

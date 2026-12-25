@@ -6,7 +6,7 @@ pub(super) fn trigger_player_mentions(
     paths: &AbilityPaths<'_>,
     trigger: &ast::Trigger,
     at: &str,
-) -> Vec<PlayerRow> {
+) -> Vec<(Participant, String)> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     use mtg_contracts::kir::EventPlayerRole as Role;
     let named = |who: &PlayerRef| {
@@ -41,12 +41,12 @@ pub(super) fn trigger_player_mentions(
             named.is_ok()
                 && branches
                     .iter()
-                    .all(|branch| branch.iter().any(|row| row.named == *named))
+                    .all(|branch| branch.iter().any(|(player, _)| player.who == *named))
         };
         return branches
             .iter()
             .flatten()
-            .filter(|row| common(&row.named))
+            .filter(|(player, _)| common(&player.who))
             .cloned()
             .collect();
     }
@@ -152,10 +152,13 @@ pub(super) fn trigger_player_mentions(
         .into_iter()
         .chain(attacked)
         .chain(controller)
-        .map(|(field, role)| PlayerRow {
-            at: format!("{at}/{field}"),
-            named: Ok(Candidate::Named(kernel_player_ref(role))),
-            member: false,
+        .map(|(field, role)| {
+            let who = Ok(Candidate::Named(kernel_player_ref(role)));
+            let player = Participant {
+                who,
+                reach: Reach::Text,
+            };
+            (player, format!("{at}/{field}"))
         })
         .collect()
 }

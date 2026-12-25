@@ -147,7 +147,7 @@ impl Walk<'_, '_> {
             _ => false,
         };
         let continues_on_taken = matches!(again, Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         } if signatures::kept_step(nodes, *id).and_then(crate::kir::decided_step)
                 .is_some_and(|(decided, _)| acts_on_taken(decided)));
@@ -184,7 +184,7 @@ impl Walk<'_, '_> {
         let graveyard = matches!(set, SetExpr::Matching { zone: ZoneExpr::Graveyard { of }, .. } if of.is_you());
         // CR 607.2a, 608.2f: the linked exiled cards are bound only for
         // their owners to create tokens.
-        let linked = matches!(set, SetExpr::LinkedExile { .. });
+        let linked = set.reads_links();
         if linked && !matches!(body, Node::Do(verb) if verb.creates_for_owners_of(var)) {
             return unaudited("linked exile bound for another step than its owners' creation");
         }
@@ -265,6 +265,7 @@ impl Walk<'_, '_> {
         }
         if graveyard {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand: false,
                 command: false,
@@ -421,6 +422,20 @@ impl Walk<'_, '_> {
         self.control_body(child, true)
     }
 
+    /// CR 608.2c: "for each creature", "for each of those tokens": each
+    /// member is one permanent. [`Self::for_each`] checked any targets.
+    fn loops_permanents(&self, set: &SetExpr) -> bool {
+        self.earlier_permanents(set)
+            || matches!(
+                set,
+                SetExpr::Targets { .. }
+                    | SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }
+            )
+    }
+
     pub(super) fn for_each(
         &mut self,
         node: &Node,
@@ -445,7 +460,16 @@ impl Walk<'_, '_> {
                 RefKind::Player
             }
             Domain::Objects { set } => {
-                self.control_set(set)?;
+                self.set(set)?;
+                match set {
+                    // CR 608.2b-c: "for each of those creatures": the legal
+                    // targets, or what an earlier step acted on or made.
+                    SetExpr::Targets { slots } if !self.scan => {
+                        self.battlefield_target_set(slots)?;
+                    }
+                    set if set.kept_id().is_some() => {}
+                    set => self.audit_control_set(set)?,
+                }
                 RefKind::Object
             }
         };
@@ -520,23 +544,32 @@ impl Walk<'_, '_> {
             (Domain::Objects { set }, body)
                 if !in_control && signatures::distributes_object_actions(var, body) =>
             {
-                let board = matches!(
-                    set,
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    }
-                );
+                let board = self.loops_permanents(set);
                 if board {
                     self.permanent_choices.push((var, set.clone(), true));
                 }
+                self.linked_pool = set.reads_links().then_some(var);
                 let result = self.nested(body, false);
+                self.linked_pool = None;
                 if board {
                     self.permanent_choices.pop();
                 }
                 result
             }
-            (Domain::Objects { .. }, _) => self.nested(body, true),
+            // CR 608.2f: one member at a time, each still that permanent.
+            (Domain::Objects { set }, _) => {
+                let board = self.loops_permanents(set);
+                if board {
+                    self.permanent_choices.push((var, set.clone(), true));
+                }
+                self.linked_pool = set.reads_links().then_some(var);
+                let result = self.nested(body, true);
+                self.linked_pool = None;
+                if board {
+                    self.permanent_choices.pop();
+                }
+                result
+            }
         };
         self.bound.pop();
         if result.is_ok()

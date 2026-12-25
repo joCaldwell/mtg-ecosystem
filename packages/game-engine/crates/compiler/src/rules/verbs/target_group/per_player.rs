@@ -131,6 +131,7 @@ fn chosen_entry(
             set: picks.clone(),
             minimum: Amount::fixed(0),
             maximum: Amount::Count { set: picks },
+            together: None,
         },
         body: Box::new(kir::Node::Do(Verb::Move {
             what: SetExpr::Pool {

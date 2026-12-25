@@ -2,12 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb,
-};
+use mtg_contracts::kir::{Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, SetExpr, Verb};
 
 use super::super::{
-    AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, in_turn,
+    AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, finding, in_turn,
 };
 use super::choose::{capped, current_pick, inspected_pick};
 use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, RulesTxn, Zone};
@@ -143,6 +141,56 @@ fn validate_pick_stage(
     Ok(())
 }
 
+/// CR 701.23a-b: the cards on offer are the ones the search shows that fit,
+/// and those found so far are among them, fit together and leave room.
+fn validate_finding_stage(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    chooser: PlayerId,
+    named: &PlayerExpr,
+    domain: &ChoiceDomain,
+) -> Result<(), String> {
+    chosen_by(txn, task, named, chooser)?;
+    let (
+        Stage::Ask(AskKind::Pick {
+            remaining,
+            minimum,
+            maximum,
+            picked,
+            ..
+        }),
+        ChoiceDomain::Objects { set, .. },
+    ) = (&task.stage, domain)
+    else {
+        return Err("missing search".into());
+    };
+    let gone = |card: &ObjectId| txn.current(*card).is_err();
+    let offered = txn.control_objects(task, set)?;
+    let lawful = remaining
+        .iter()
+        .all(|card| gone(card) || offered.contains(card))
+        && offered.iter().all(|card| remaining.contains(card))
+        && (remaining.iter().any(gone)
+            || finding::pick_bounds(txn, task, domain, remaining)? == (*minimum, *maximum))
+        && match node.found_together() {
+            // A found card whose owner has left the game is gone too.
+            None => (picked.iter().filter(|card| !gone(card)).copied())
+                .eq(finding::found_first(txn, task, domain, remaining)?),
+            _ if picked.is_empty() => true,
+            Some(together) => {
+                picked.len() < *maximum
+                    && picked.iter().all(|card| remaining.contains(card))
+                    && (picked.iter().any(gone) || finding::fits(txn, task, together, picked)?)
+            }
+        };
+    if lawful {
+        Ok(())
+    } else {
+        Err("invalid search progress".into())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn validate_pick_inspected_stage(
     txn: &RulesTxn,
@@ -154,8 +202,6 @@ fn validate_pick_inspected_stage(
     maximum: usize,
     named: &PlayerExpr,
     from: &SetExpr,
-    pool_var: u32,
-    except: Option<u32>,
     admitted_minimum: &Amount,
     admitted_maximum: &Amount,
 ) -> Result<(), String> {
@@ -166,8 +212,9 @@ fn validate_pick_inspected_stage(
     let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(eligible.len());
     // CR 800.4a: a concession may remove inspected cards after the
     // question was installed; the rest are still the eligible ones.
-    let pool = txn.revealed_objects(task, pool_var, &Pred::default(), except)?;
-    if !inspected_pick(task, node, pool_var)
+    let shown = from.shown_cards().ok_or("missing inspected pool")?;
+    let pool = txn.revealed_objects(task, shown.any())?;
+    if !inspected_pick(task, node, shown.var)
         || eligible
             .iter()
             .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
@@ -227,23 +274,30 @@ fn validate_ask_stage(
                 remaining,
                 minimum,
                 maximum,
-                ..
+                picked,
             },
             Node::Choose {
                 chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
-                    ChoiceDomain::Objects {
+                    domain @ ChoiceDomain::Objects {
                         set: from,
                         minimum: admitted_minimum,
                         maximum: admitted_maximum,
+                        ..
                     },
                 ..
             },
-        ) if !matches!(from, SetExpr::Revealed { var, .. } if inspected_pick(task, node, *var))
+        ) if !(from.shown_cards()).is_some_and(|shown| inspected_pick(task, node, shown.var))
             && minimum <= maximum
-            && (*maximum > 0 || node.card_pick().is_some_and(|pick| pick.hidden()))
+            && (*maximum > 0
+                || node.card_pick().is_some_and(|pick| pick.hidden())
+                || task.finds(node))
+            && (picked.is_empty() || task.finds(node))
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {
+            if task.finds(node) {
+                return validate_finding_stage(txn, task, node, *chooser, named, domain);
+            }
             validate_pick_stage(
                 txn,
                 task,
@@ -271,14 +325,10 @@ fn validate_ask_stage(
                 chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
-                        set:
-                            from @ SetExpr::Revealed {
-                                var: pool_var,
-                                except,
-                                ..
-                            },
+                        set: from,
                         minimum: admitted_minimum,
                         maximum: admitted_maximum,
+                        together: None,
                     },
                 ..
             },
@@ -292,8 +342,6 @@ fn validate_ask_stage(
             *maximum,
             named,
             from,
-            *pool_var,
-            *except,
             admitted_minimum,
             admitted_maximum,
         ),
@@ -327,11 +375,6 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     let resumed = txn.state.rules.frame.parent() == Some(FrameLink(depth));
     let active = depth == txn.state.rules.frames.len() || resumed;
     match (&task.stage, node) {
-        (Stage::Step(StepProgress::Search { search: progress }), Node::Do(Verb::Search { .. }))
-            if active =>
-        {
-            txn.validate_search(task, progress)
-        }
         (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_)) if active => {
             txn.validate_partition(task, captured)
         }

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{self, Destination, EntryFace, Ref, Resolved, SetExpr, Verb};
+use mtg_contracts::kir::{self, Destination, EntryFace, Past, Ref, Resolved, SetExpr, Verb};
 
 use super::super::super::{Binding, Stage, Task};
 use super::super::StepProgress;
@@ -212,7 +212,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         SetExpr::Past { of, .. } => taken_past(txn, *of)?,
         _ => None,
     };
-    let linked = if matches!(what, SetExpr::LinkedExile { .. }) {
+    let linked = if what.reads_links() {
         linked_members(txn)?
     } else {
         vec![]
@@ -251,15 +251,18 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         } => task
             .objects(*id)
             .is_some_and(|members| members[..] == [*object]),
-        SetExpr::Past { .. } => result.as_ref().is_some_and(|result| {
+        SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        } => result.as_ref().is_some_and(|result| {
             result.objects.iter().any(|member| {
                 member.destination.is_none() && member.prior == *object
                     || (member.arrivals()).any(|arrival| arrival.successor == *object)
             })
         }),
-        SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
+        what if let Some(shown) = what.shown_cards() => matches!(task.bindings.get(&shown.var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
-        SetExpr::LinkedExile { .. } => linked.contains(object),
+        what if what.reads_links() => linked.contains(object),
         // CR 400.7e: the card the event object became, and only it.
         SetExpr::One {
             object:

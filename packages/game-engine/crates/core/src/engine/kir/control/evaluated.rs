@@ -21,8 +21,7 @@ mod perform;
 mod play;
 use play::PlayProgress;
 mod random_choice;
-mod search;
-pub(super) use search::SearchProgress;
+mod shuffle;
 mod taken;
 pub(in crate::engine) use taken::Taken;
 
@@ -166,9 +165,6 @@ pub(super) struct DamageRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
-    Search {
-        search: SearchProgress,
-    },
     /// CR 608.2g: casting cards of the step one at a time while resolving.
     Plays {
         play: PlayProgress,

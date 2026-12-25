@@ -5,7 +5,8 @@ use crate::Capability;
 use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{
-    Atom, CardTypeName, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
+    Atom, CardTypeName, ChoiceDomain, Node, Past, PlayerExpr, Ref, SetExpr, ValueDomain, Verb,
+    ZoneExpr,
 };
 
 impl Walk<'_, '_> {
@@ -107,6 +108,7 @@ impl Walk<'_, '_> {
                 set,
                 minimum,
                 maximum,
+                together: None,
             } => {
                 let result = self
                     .nonnegative_question_amount(minimum)
@@ -209,6 +211,26 @@ impl Walk<'_, '_> {
                 cards = Some(true);
                 self.set(set).and_then(|()| self.reads_cards(filter))
             }
+            // CR 701.23i: or among the cards of that member's zones, which
+            // only they see while each searches.
+            SetExpr::Past {
+                of: Past::Shown { var },
+                reached: None,
+                filter,
+            } if decider.is_none()
+                && self
+                    .inspected_zone(*var)
+                    .is_some_and(|zone| zone.searched && zone.viewer.as_ref() == Some(players))
+                && filter.0.last()
+                    == Some(&Atom::OwnedBy {
+                        player: PlayerExpr::Is {
+                            who: Ref::BoundVar { id: member },
+                        },
+                    }) =>
+            {
+                cards = Some(true);
+                self.set(set)
+            }
             _ => Err(KirError::Unaudited(
                 "a choice for each player is among that player's own objects".into(),
             )),
@@ -226,6 +248,7 @@ impl Walk<'_, '_> {
         self.pick(var, one && players.names_one(), false);
         if let Some(hand) = cards {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand,
                 command: false,

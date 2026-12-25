@@ -8,7 +8,7 @@ import type { CommandSnapshot } from '../../session/command.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
-import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
+import { emptyLook, emptySearch, libraryCards } from '../../decisions/library-view.ts';
 import { canonical, nothingToChoose, paymentOf, sourceName, spendsItself, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
@@ -181,7 +181,7 @@ export function useLiveAutopilot({
   const spending = saidPay && request && request.player === view.viewer ? spendsItself(request, saidPay.payment) : null;
   const sayPay = (at: DecisionRequest | null) => setSaidPay(at && { payment: paymentOf(at), token: at.token });
   const forced = !hostPass && !!request && request.player === view.viewer && (!!spending || (nothingToChoose(request)
-    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length)));
+    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length) && !emptySearch(request, view, (id) => !!cardAt(id)).length));
   // A search that finds nothing says so for a moment before it is answered.
   const fruitless = forced && request.reason.reason === 'search_library';
   const [read, setRead] = useState('');

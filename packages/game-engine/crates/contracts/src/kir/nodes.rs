@@ -3,12 +3,14 @@
 //! - `walk`: tree walking, child addressing, and continuation provenance for `Cond` and `Node`.
 //! - `helpers`: helper methods and pattern queries on control nodes and choice types.
 use super::*;
-use crate::{ModalSpell, SpellProgram, TriggeredAbility};
+use crate::{ModalSpell, SpellProgram, Together, TriggeredAbility};
 
 mod helpers;
+mod search;
 mod walk;
 
 pub use helpers::{CardPick, colors_within};
+pub use search::Search;
 
 // ---------------------------------------------------------------------------
 // Control
@@ -204,6 +206,9 @@ pub enum ChoiceDomain {
         set: SetExpr,
         minimum: Amount,
         maximum: Amount,
+        /// What the picked objects have to have in common.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        together: Option<Together>,
     },
     /// CR 608.2d: between `minimum` and `maximum` of the live players
     /// `players` denotes, chosen together and bound as one set.
@@ -423,6 +428,22 @@ pub enum InspectSource {
     Hand { player: PlayerExpr },
     /// Cards an enclosing inspection already bound ("reveal it").
     Objects { set: SetExpr },
+    /// CR 701.23a: every card of these zones of the player, or of each
+    /// player of a group, who then each see only their own.
+    Search {
+        of: PlayerExpr,
+        zones: Vec<SearchZone>,
+    },
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchZone {
+    Library,
+    Hand,
+    Graveyard,
 }
 
 /// CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
@@ -447,7 +468,7 @@ pub enum Node {
     Seq(Vec<Node>),
     /// CR 608.2c: performs `node` and saves what happened as the entry
     /// `id`, which later instructions of the resolution read through
-    /// [`Past::Kept`]. It names a member of a sequence or an instruction of
+    /// [`Past::Step`]. It names a member of a sequence or an instruction of
     /// the program, adds no node address, and is unique in the program.
     Keep {
         id: u32,
@@ -568,37 +589,13 @@ pub enum Node {
 }
 
 /// CR 603.7c: one entry a created trigger takes as it is created. Its text
-/// reads the entry like one of its own steps', as `Past::Kept { id }`.
+/// reads the entry like one of its own steps', as `Past::Step { id }`.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Take {
     pub id: u32,
-    pub from: TakeFrom,
-}
-
-/// Where the creator finds what the trigger takes.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "take", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TakeFrom {
-    /// The objects an earlier step made or moved (CR 400.7j), those of every
-    /// pass of a loop (CR 111.1).
-    Past { of: Past },
-    /// The enclosing trigger's object in this role.
-    Event { role: EventObjectRole },
-    /// The creator's announced target in this slot.
-    Target {
-        slot: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        member: Option<u32>,
-    },
-    /// The card the enclosing trigger's Aura became ([`Ref::SourceSuccessor`]).
-    #[serde(deserialize_with = "no_operands")]
-    SourceSuccessor,
-    /// The object this resolving spell becomes (CR 400.7a, 608.3a).
-    #[serde(deserialize_with = "no_operands")]
-    Became,
+    pub from: Past,
 }
 
 /// CR 603.12, 603.12a: the step saved as `of` was performed: its result

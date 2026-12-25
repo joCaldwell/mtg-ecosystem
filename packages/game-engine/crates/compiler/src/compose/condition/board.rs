@@ -181,7 +181,11 @@ pub(super) fn about(
     let mut set = (site.set)(&some.filter, None)?;
     match &mut set {
         kir::SetExpr::Matching { zone, filter } if !zone.hidden() => filter.0.extend(is.0),
-        kir::SetExpr::LinkedExile { filter } => filter.0.extend(is.0),
+        kir::SetExpr::Past {
+            of: kir::Past::Linked { .. },
+            filter,
+            ..
+        } => filter.0.extend(is.0),
         _ => return Err((site.reject)("some_object")),
     }
     Ok(Cond::Exists { set })
@@ -318,11 +322,7 @@ pub(super) fn characteristic_relation(
     let does = match (inspected, object) {
         // CR 701.20e: with no card looked at, nothing is shared.
         (Some((var, _)), _) => Cond::Exists {
-            set: kir::SetExpr::Revealed {
-                var,
-                filter,
-                except: None,
-            },
+            set: kir::SetExpr::shown(var, filter),
         },
         (None, Some(object)) => Cond::Satisfies { object, filter },
         (None, None) => return Err(reject()),
