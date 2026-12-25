@@ -2,18 +2,40 @@ use num_bigint::{BigInt, Sign};
 use num_traits::ToPrimitive;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize, de};
-use std::{borrow::Cow, cmp::Ordering, fmt, str::FromStr};
+use std::{
+    borrow::Cow,
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+    str::FromStr,
+};
 
 use QuantityRepr::{Big, Small};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Quantity(QuantityRepr);
 
-#[derive(Eq, Hash)]
+#[derive(Eq)]
 enum QuantityRepr {
     Small(i64),
     // Always outside the i64 range, so each quantity has one representation.
     Big(Box<BigInt>),
+}
+
+impl Hash for QuantityRepr {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Small(value) => {
+                0u8.hash(state);
+                value.hash(state);
+            }
+            Big(value) => {
+                1u8.hash(state);
+                value.hash(state);
+            }
+        }
+    }
 }
 
 #[cold]
