@@ -4,11 +4,12 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import type { Actor } from "./actor.ts";
-import { creditedArt, type CardArt } from "./art.ts";
+import type { CardArt } from "./art.ts";
+import { deckFaces } from "./deck/cover.ts";
 import { mapBracket, parseTarget } from "./deck/power.ts";
-import type { DeckCategory } from "./deck/service.ts";
+import { requireFormat, type DeckCategory } from "./deck/service.ts";
 import { ServiceError } from "./errors.ts";
-import { FORMATS, formatOf, sizeFits } from "./formats.ts";
+import { formatOf, sizeFits } from "./formats.ts";
 import { priceResolver } from "./prices.ts";
 import { withheldSql } from "./safety.ts";
 import type { Database } from "./sqlite.ts";
@@ -45,7 +46,8 @@ export interface PublicDeckQuery {
   include?: string[];
   exclude?: string[];
   complete?: boolean;
-  /** Exact colour identity as WUBRG letters; "C" alone is colourless. */
+  format?: string;
+  /** Exact colours (a commander's identity, or every nonland card's) as WUBRG letters; "C" alone is colourless. */
   colors?: string;
   /** Price at most this, in the viewer's currency's minor unit. */
   max_cents?: number;
@@ -60,8 +62,6 @@ export interface PublicDeckQuery {
 const utcDay = (at: Date) => at.toISOString().slice(0, 10);
 const windowStart = (at: Date) => utcDay(new Date(at.getTime() - (VIEW_WINDOW_DAYS - 1) * 86_400_000));
 
-/** Colours are a commander's identity, so only its formats have them (CR 903.4f). */
-const LED = JSON.stringify(FORMATS.filter((format) => format.commanders).map((format) => format.id));
 /** Copies are the people who forked it across owners (§18.4); a fork keeps its parent's slug. */
 const COPIES = "(SELECT COUNT(DISTINCT f.user_id) FROM decks f WHERE f.parent_slug = d.slug AND f.user_id != d.user_id)";
 const VIEWS = "(SELECT COUNT(*) FROM deck_views v WHERE v.deck_id = d.id AND v.day >= :since)";
@@ -101,7 +101,8 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
         WHERE dc.deck_id = d.id AND dc.maybe = 0 AND c.name = :${key} COLLATE NOCASE)`);
     });
   }
-  if (colors !== null) { where.push("d.color_identity = :colors AND d.format IN (SELECT value FROM json_each(:led))"); params.led = LED; params.colors = colors === "C" ? "" : colors; }
+  if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
+  if (query.format) { where.push("d.format = :format"); params.format = requireFormat(query.format).id; }
   if (query.commander) {
     where.push("EXISTS (SELECT 1 FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role = 'commander' AND dc.maybe = 0 AND dc.oracle_id = :commander)");
     params.commander = query.commander;
@@ -177,7 +178,7 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
   const shownPrices = allPrices ?? batchDeckPrices(shownIds);
   const shownCounts = new Map<number, number>();
   const shownTargets = new Map<number, string | null>();
-  const shownCommanders = new Map<number, CardArt[]>();
+  const faceOf = deckFaces(db, shownIds);
   if (shownIds.length) {
     const marks = shownIds.map(() => "?").join(",");
     if (!needCount) {
@@ -195,20 +196,11 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
         shownTargets.set(r.deck_id, r.target_json);
       }
     }
-    for (const r of db.prepare(
-      `SELECT dc.deck_id, c.oracle_id, c.name, c.image_art_crop, c.artist
-       FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-       WHERE dc.deck_id IN (${marks}) AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY dc.deck_id, c.name`,
-    ).all(...shownIds) as unknown as Array<CardArt & { deck_id: number }>) {
-      const list = shownCommanders.get(r.deck_id) ?? [];
-      list.push(r);
-      shownCommanders.set(r.deck_id, list);
-    }
   }
 
   return {
     decks: shown.map(({ id, target_json: _t, cents: _c, unpriced: _u, ...tile }): PublicDeckTile => {
-      const cards = shownCommanders.get(id) ?? [];
+      const { commanders, commander_art } = faceOf(id);
       const p = shownPrices.get(id) ?? { cents: 0, unpriced: 0 };
       const card_count = needCount ? tile.card_count : (shownCounts.get(id) ?? 0);
       const bracket = needBracket ? tile.bracket : parseBracket(shownTargets.get(id));
@@ -216,8 +208,8 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
         ...tile,
         card_count,
         bracket,
-        commanders: cards.map(c => c.name),
-        commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
+        commanders,
+        commander_art,
         price: { cents: p.cents, currency: prices.currency, unpriced: p.unpriced },
       };
     }),

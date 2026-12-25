@@ -6,9 +6,11 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createApp } from "../src/app.ts";
 import { openDb } from "../src/db.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
-import { createDeck, getDeck } from "../src/deck/service.ts";
+import { createDeck, getDeck, listDecks, setDeckCover } from "../src/deck/service.ts";
+import { listPublicDecks } from "../src/discover.ts";
 import { deckProblems, FORMATS, type CheckedCard } from "../src/formats.ts";
 import { ingestCards, type ScryfallCard } from "../src/ingest.ts";
+import { setVisibility } from "../src/sharing.ts";
 import { dealtDeck } from "../src/playtest/service.ts";
 import { newSession } from "../src/playtest/session.ts";
 import { search } from "../src/search/index.ts";
@@ -70,7 +72,7 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
     assert.match(await call("edit_cards", { deck: led, format: "modern" }), /format Modern[^]*Checks: no problems/);
     const { deck: after, cards } = getDeck(db, OWNER, led);
     assert.deepEqual([after.format, after.color_identity, after.revision > before, cards.map(c => [c.name, c.role, c.quantity])],
-      ["modern", "", true, [["Isamaru, Hound of Konda", "card", 1], ["Plains", "card", 59]]]);
+      ["modern", "W", true, [["Isamaru, Hound of Konda", "card", 1], ["Plains", "card", 59]]]);
     undo(db, OWNER, (db.prepare("SELECT max(id) id FROM log WHERE deck_id = ?").get(led) as { id: number }).id);
     const undone = getDeck(db, OWNER, led);
     assert.deepEqual([undone.deck.format, undone.cards.map(c => [c.name, c.role])], ["commander", [["Isamaru, Hound of Konda", "commander"], ["Plains", "card"]]]);
@@ -88,4 +90,20 @@ test("over MCP a deck is made in a format, its banned card named and a legal one
     undo(db, OWNER, left);
     assert.deepEqual(shape(), whole);
   } finally { await client.close(); await app.close(); db.close(); }
+});
+
+test("a deck without commanders goes by its chosen cover or its rarest legend, and Browse finds it by format and colours", () => {
+  const db = cardDb(), deck = createDeck(db, OWNER, "Dogs", { format: "pioneer" }), id = (name: string) => table.cards[name]!;
+  applyChanges(db, OWNER, deck, [["Lightning Bolt", 4], ["Isamaru, Hound of Konda", 1], ["Forest", 20]].map(([name, quantity]) =>
+    ({ action: "add", oracle_id: id(name as string), quantity: quantity as number })), { kind: "edit" });
+  const shown = () => listDecks(db, OWNER)[0]!.commander_art.map(art => art.name);
+  assert.deepEqual(shown(), ["Isamaru, Hound of Konda"]);
+  setDeckCover(db, OWNER, deck, id("Lightning Bolt"));
+  assert.deepEqual([shown(), getDeck(db, OWNER, deck).deck.cover_oracle_id], [["Lightning Bolt"], id("Lightning Bolt")]);
+  applyChanges(db, OWNER, deck, [{ action: "cut", oracle_id: id("Lightning Bolt"), quantity: 4 }], { kind: "edit" });
+  assert.deepEqual(shown(), ["Isamaru, Hound of Konda"]);
+  setVisibility(db, OWNER, deck, "public");
+  const found = (query: object) => listPublicDecks(db, null, query).decks.map(tile => [tile.name, tile.commander_art[0]?.name]);
+  assert.deepEqual([found({ format: "pioneer", colors: "W" }), found({ format: "commander" })], [[["Dogs", "Isamaru, Hound of Konda"]], []]);
+  db.close();
 });

@@ -8,7 +8,8 @@ in inputs.lock.json, and our own lists in data/own-decks.txt. A deck is kept if
 some format without commanders allows all of it today and at most MISSING of its
 main-deck cards can't be played yet, which the host replaces with basic lands.
 It names no format: the site asks the card data where it is legal. Ids start at
-10,000, and a deck already in the file keeps its own."""
+10,000, and a deck already in the file keeps its own. `kind` is the line under
+a deck's name; `strong` decks are the ones a shuffled bot takes first."""
 import json, re, sys, tarfile
 from collections import Counter
 from pathlib import Path
@@ -25,6 +26,7 @@ MISSING, FIRST_ID = 8, 10_000
 SOLD = ['Challenger Deck', 'Pioneer Challenger Deck', 'Event Deck', 'Modern Event Deck', 'Clash Pack', 'Premium Deck', 'Guild Kit',
         'Duel Deck', 'Planeswalker Deck', 'Starter Kit', 'Spellslinger Starter Kit', 'Challenge Deck', 'Game Night Deck',
         'Enhanced Deck', 'Advanced Deck', 'Intro Pack', 'Theme Deck']
+STRONG = 5  # up to Clash Packs, and our own
 RARITY = ['common', 'uncommon', 'rare', 'mythic']
 LINE = re.compile(r'(\d+) (.+)')
 
@@ -54,7 +56,7 @@ def fits(main, side, row):
                     for i, n in every.items()))
 
 
-def deck(name, main, side, rarity, cover=None):
+def deck(name, kind, strong, main, side, rarity, cover=None):
     spells = [i for i in main if 'Land' not in oracle[i]['type_line'].split(' // ')[0]]
     if any(i not in oracle for i in main + side) or not any(fits(main, side, row) for row in formats):
         return None
@@ -63,7 +65,7 @@ def deck(name, main, side, rarity, cover=None):
     colors = {c for i in spells for c in oracle[i].get('color_identity', [])}
     cover = cover or max(spells, key=lambda i: (rarity[i], main[i], oracle[i]['name']))
     cards = lambda board: [{'oracle_id': i, 'quantity': n} for i, n in sorted(board.items(), key=lambda kv: oracle[kv[0]]['name'])]
-    return {'name': name, 'cover': cover, 'colors': ''.join(c for c in 'WUBRG' if c in colors), 'cards': cards(main), 'sideboard': cards(side)}
+    return {'name': name, 'kind': kind, 'strong': strong, 'cover': cover, 'colors': ''.join(c for c in 'WUBRG' if c in colors), 'cards': cards(main), 'sideboard': cards(side)}
 
 
 def sold():
@@ -81,7 +83,8 @@ def sold():
                     oracle_id = card['identifiers'].get('scryfallOracleId')
                     board[oracle_id] += card['count']
                     rarity[oracle_id] = RARITY.index(card['rarity']) if card.get('rarity') in RARITY else 0
-            if all(i in oracle for i in rarity) and (made := deck(f"{data['name']} ({data['code']})", *boards, rarity)):
+            if all(i in oracle for i in rarity) and (made := deck(
+                    data['name'].removesuffix(f" - {data['type']}"), f"{data['type']}, {data['releaseDate'][:4]}", SOLD.index(data['type']) < STRONG, *boards, rarity)):
                 found.append(((SOLD.index(data['type']), data['releaseDate'], member.name), made))
     return [made for _, made in sorted(found, key=lambda pair: pair[0])]
 
@@ -96,25 +99,27 @@ def own():
             for count, card in LINE.findall(part):
                 cover = cover or by_name[card]
                 board[by_name[card]] += int(count)
-        made = deck(name.strip(), *boards, {}, cover)
-        if not made or not any(name.startswith(row['name']) and fits(*boards, row) for row in formats):
+        row = next(row for row in formats if name.startswith(row['name']))
+        made = deck(name.strip().removeprefix(row['name'] + ' '), f"{row['name']} deck", True, *boards, {}, cover)
+        if not made or not fits(*boards, row):
             raise SystemExit(f'{name}: not a legal, playable deck of its format')
         decks.append(made)
     return decks
 
 
-ids = {old['name']: old['id'] for old in json.loads(OUT.read_bytes())['decks']} if OUT.exists() else {}
+ids = {(old['name'], old['kind']): old['id'] for old in json.loads(OUT.read_bytes())['decks']} if OUT.exists() else {}
 following = max(ids.values(), default=FIRST_ID - 1)
 decks, seen = [], set()
 for made in own() + sold():
     key = json.dumps(made['cards'])
-    if key in seen or made['name'] in {d['name'] for d in decks}:
+    label = (made['name'], made['kind'])
+    if key in seen or label in {(d['name'], d['kind']) for d in decks}:
         continue
     seen.add(key)
-    if made['name'] not in ids:
+    if label not in ids:
         following += 1
-        ids[made['name']] = following
-    decks.append({'id': ids[made['name']], **made})
+        ids[label] = following
+    decks.append({'id': ids[label], **made})
 OUT.write_text('{"decks":[\n' + ',\n'.join(json.dumps(d, ensure_ascii=False, separators=(',', ':')) for d in decks) + '\n]}\n')
 boards = [(Counter({c['oracle_id']: c['quantity'] for c in d['cards']}), Counter({c['oracle_id']: c['quantity'] for c in d['sideboard']})) for d in decks]
 print(len(decks), 'decks', {row['id']: sum(fits(*b, row) for b in boards) for row in formats})

@@ -13,7 +13,7 @@ export const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DATA_DIR = resolve(process.env.DECKBUILDER_DATA ?? join(PKG_ROOT, "data"));
 export const DEFAULT_DB_PATH = resolve(process.env.DECKBUILDER_DB ?? join(DATA_DIR, "deck-builder.db"));
 
-export const SCHEMA_VERSION = 39;
+export const SCHEMA_VERSION = 40;
 
 // Step 38, from 37: playing together. A row of lobby_seats is a taken seat and
 // a row of game_people a person's seat in a shared game. starting_revision is
@@ -429,6 +429,7 @@ const LOG_FORMAT = "format_json TEXT CHECK (json_valid(format_json))";
 const DECK_FORMAT = "format TEXT NOT NULL DEFAULT 'commander'";
 const DECK_COVER = "cover_oracle_id TEXT REFERENCES cards(oracle_id)";
 const CARD_LEGALITIES = "legalities TEXT NOT NULL DEFAULT '{}'";
+const CARD_RARITY = "rarity TEXT";
 const EDIT_VERSION_DECKS = `CREATE TRIGGER edit_version_decks AFTER UPDATE OF name,category,parent_id,visibility,publish_decisions,format,cover_oracle_id ON decks
       BEGIN UPDATE decks SET edit_version=edit_version+1 WHERE id=NEW.id; END;`;
 const SCHEMA = `
@@ -478,7 +479,7 @@ CREATE TABLE cards (
   search_text      TEXT NOT NULL,
   -- oracle text including reminder text; what fo: searches
   full_search_text TEXT NOT NULL
-, artist TEXT, search_name TEXT NOT NULL DEFAULT '', ${CARD_LEGALITIES});
+, artist TEXT, search_name TEXT NOT NULL DEFAULT '', ${CARD_LEGALITIES}, ${CARD_RARITY});
 
 -- Exact-resolution table (contract §4.3): full name plus each face name,
 -- normalized. Never used for fuzzy matching.
@@ -1216,6 +1217,8 @@ export function openDb(path: string = DEFAULT_DB_PATH): Database {
       if (version !== null && Number(version) < 37) keepSeenReplayCards(db);
       if (version !== null && Number(version) < 38) { seatModes(db); db.exec(TOGETHER); }
       if (version !== null && Number(version) < 39) addFormats(db);
+      // Step 40, from 39: each card's rarity, unknown until the next full card refresh.
+      if (version !== null && Number(version) < 40) db.exec(`ALTER TABLE cards ADD COLUMN ${CARD_RARITY}`);
       if (version !== String(SCHEMA_VERSION))
         db.prepare("INSERT INTO meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .run(String(SCHEMA_VERSION));

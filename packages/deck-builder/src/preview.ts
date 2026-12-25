@@ -66,7 +66,7 @@ export function linkPreview(db: Database, viewer: Actor | null, pathname: string
       const target = shared.power.target?.mapping;
       const bracket = target?.bracket != null ? `Bracket ${target.bracket}${target.provisional ? " (provisional)" : ""}${target.name ? ` · ${target.name}` : ""} target` : null;
       // Art only with its credit (contract §18.5); an unrefreshed database has none.
-      const credited = commanders.map(creditedArt).find(c => c !== null);
+      const credited = (format.commanders ? commanders : shared.cards.filter((c) => c.oracle_id === shared.deck.cover_oracle_id)).map(creditedArt).find(c => c !== null);
       const art = credited?.image_art_crop ?? null;
       const artist = credited?.artist ?? null;
       const description = [

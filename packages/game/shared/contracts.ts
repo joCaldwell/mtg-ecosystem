@@ -37,7 +37,12 @@ export interface PreconSummary {
   name: string;
   commanders: string[];
   color_identity: string | null;
+  /** The cover card's, for a deck without commanders. */
   commander_art: CommanderArt[];
+  /** What a deck without commanders is: "Challenger Deck, 2019". */
+  kind?: string;
+  /** Built for tournament play, so shuffled bots take it first. */
+  strong?: boolean;
 }
 /** Why live games do not admit a deck, and how many commanders, copies
  * of one commander, companions, cards, cards its format does not allow or
@@ -147,6 +152,8 @@ export interface GameSeatView {
   online: boolean | null;
   /** Empty for a game that began from a board. */
   commanders: string[];
+  /** What a deck without commanders goes by; null beside commanders and for another person's deck. */
+  deck_name: string | null;
   art: CommanderArt[];
   /** Null until the game has a result. */
   outcome: "won" | "lost" | "draw" | null;
@@ -400,7 +407,7 @@ export interface GameHistoryItem {
   round: number | null;
   deckId?: number;
   preconName?: string;
-  seats: { commanders: string[]; art: PreconSummary["commander_art"] }[];
+  seats: Pick<GameSeatView, "commanders" | "deck_name" | "art">[];
 }
 /** A solo game's; a shared one's is `SharedRecap`. */
 export interface GameRecap {

@@ -70,6 +70,7 @@ import {
   requireViewableDeck,
   renameTag,
   setDeckCategory,
+  setDeckCover,
   setDeckParent,
   updateSlot,
   requireFormat,
@@ -367,6 +368,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   route("PATCH", /^\/api\/decks\/(\d+)$/, (actor, [id], body) => withTransaction(db, () => {
     if (body.name !== undefined) renameDeck(db, actor, num(id), String(body.name));
     if (body.category !== undefined) setDeckCategory(db, actor, num(id), body.category);
+    if (body.cover_oracle_id !== undefined) setDeckCover(db, actor, num(id), body.cover_oracle_id === null ? null : String(body.cover_oracle_id));
     if (body.format !== undefined) applyChanges(db, actor, num(id), [], { kind: "edit", format: requireFormat(String(body.format)) });
     if (body.parent_id !== undefined)
       setDeckParent(db, actor, num(id), body.parent_id == null ? null : num(body.parent_id));
@@ -403,7 +405,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   publicRoute(/^\/api\/public\/decks$/, (viewer, _p, _b, url) => {
     const q = url.searchParams, int = (key: string, min = 0) => q.get(key) ? num(q.get(key), key, min) : undefined;
     return listPublicDecks(db, viewer, {
-      q: q.get("q") ?? undefined, colors: q.get("colors") ?? undefined, commander: q.get("commander") ?? undefined,
+      q: q.get("q") ?? undefined, colors: q.get("colors") ?? undefined, commander: q.get("commander") ?? undefined, format: q.get("format") ?? undefined,
       name: q.get("name") ?? undefined, creator: q.get("creator") ?? undefined,
       include: q.getAll("include"), exclude: q.getAll("exclude"), complete: q.get("complete") === "true",
       sort: (q.get("sort") ?? undefined) as PublicDeckSort | undefined,
