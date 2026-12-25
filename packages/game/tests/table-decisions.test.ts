@@ -1,13 +1,14 @@
+import { usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
 import { costText } from '../web/src/mana/cost.ts';
 import { adviceAt, autoPayState, loadAdvice, openHybrids, openSymbols, otherHalf, owedHybrids, paymentAnchor, paymentSources, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse, type PaymentAnchor, productions, spentUses } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type PassRule } from '../web/src/decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPassStep, dropRule, hostPassStops, migrateStops, parseRules, parseStops, presetName, putRule, sawAim, stackAims, stopPreset, toggleStop, type AnswerRule, type PassRule } from '../web/src/decisions/priority-stops.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, countTablePick, emptyTableDraft, modeSlotNames, namedSlots, choiceNote, openingTableDraft, offeredPass, onTableHandles, playOffers, promptTableOptions, seatHandle, shortCasts, tableAnswer, tableDraftComplete, tiedTo, tablePick, tableProgress, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { pairChoose, undeclared, withPairs, withUncrossed } from '../web/src/features/live/live-table-model.ts';
 import { groupCards } from '../../game-ui/src/play-groups.ts';
-import { castPool, emptySearch, libraryLayout, stagedOrder } from '../web/src/decisions/library-view.ts';
+import { castPool, emptySearch, libraryLayout, pickedPlaces, pickFromHand, stagedOrder, type LibraryPlacement } from '../web/src/decisions/library-view.ts';
 import { fromTop } from '../web/src/presentation/library-words.ts';
 import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-printings.ts';
@@ -362,6 +363,19 @@ test('scry 3 in the library panel: one bottom pick, then core\'s follow-up order
   assert.deepEqual([deep.rows[0]!.label, deep.rows[0]!.first], ['Third from the top', 'Third from the top']);
 });
 
+test('Brainstorm with a large hand picks in the Gallery: the first click is the next draw, and a card given back moves the next one up', () => {
+  const hand = (n: number): Decision => ({ reason: { reason: 'order_library_top' }, player: 0, token: 'b', candidates: Array.from({ length: n }, (_, i) => ({ candidate: 'object' as const, object: `h${i}` })),
+    shape: { shape: 'order', items: Array.from({ length: n }, (_, i) => i), min: 2, max: 2 } });
+  const of = (n: number) => { const layout = libraryLayout(hand(n), () => true, () => true, () => false)!; assert.ok(layout.mode === 'arrange'); return layout; };
+  assert.equal(of(8).picks?.large, undefined);
+  const { rows, start, draft, picks } = of(24), click = (from: LibraryPlacement, ...ids: string[]) => ids.reduce((at, id) => pickFromHand(rows, at, id) ?? at, from);
+  assert.ok(picks?.large);
+  const two = click(start, 'h7', 'h3', 'h5');
+  assert.deepEqual([...pickedPlaces(rows[0]!, two)], [['h7', 'Next draw'], ['h3', 'Top 2']]);
+  assert.deepEqual(tableAnswer(hand(24), draft(two)), { answer: 'order', order: [7, 3] });
+  assert.deepEqual(tableAnswer(hand(24), draft(click(two, 'h7', 'h5'))), { answer: 'order', order: [3, 5] });
+});
+
 test('an offer to cast shows the cards core says it is over, never a guess, and leaves the table\'s own where they are', () => {
   const offer = (...cards: string[]) => ({ reason: { reason: 'optional_effect' }, candidates: [{ candidate: 'flag', flag: 'decline' }, ...cards.map((card) => ({ candidate: 'action', action: { action: 'cast', card } }))] }) as unknown as Decision;
   const pool = (cards: string[], among?: string[]) => castPool(offer(...cards), { ...among && { among } }, (id) => id.startsWith('hand'), () => true);
@@ -441,7 +455,12 @@ test('stop presets, yields and rules the client keeps, and what the host gets', 
   const key = { origin: 'intrinsic', oracle: 'o-tremors', index: 0 } as const;
   const rule = (whose: PassRule['whose']): PassRule => ({ key, name: 'Impact Tremors', whose, stopIfTargeted: true });
   assert.deepEqual(putRule(putRule([], rule('anyone')), rule('mine')), [rule('mine')]);
-  assert.deepEqual(dropRule([rule('anyone')], key), []);
+  // A standing answer is apart from the same trigger's passes, and kept, sent and read back beside them.
+  const said: AnswerRule = { key, name: 'Impact Tremors', prompt: 'Draw?', yes: 'Draw', no: 'Skip draw', accept: true };
+  assert.deepEqual(putRule(putRule([rule('anyone')], said), { ...said, accept: false }), [rule('anyone'), { ...said, accept: false }]);
+  assert.deepEqual(dropRule([rule('anyone'), said], said), [rule('anyone')]);
+  assert.deepEqual(parseRules([said, { ...said, yes: 1 }]), [said]);
+  assert.deepEqual(hostPassStops(MINIMAL, [], [said], false).answers, [{ question: { key, prompt: 'Draw?', yes: 'Draw', no: 'Skip draw' }, accept: true }]);
   const yields = addYield(addYield([], { kind: 'turn', turn: 1 }), { kind: 'object', id: 's1', name: 'Card A', covers: ['s1'], at: 'd1' });
   assert.deepEqual(hostPassStops(MINIMAL, yields, [rule('mine')], true), { ...MINIMAL, full: true,
     yields: [{ until: { kind: 'turn', turn: 1 } }, { until: { kind: 'object', id: 's1', covers: ['s1'] }, at: 'd1' }],
@@ -572,4 +591,24 @@ test('a source used several times keeps its later uses after core asks which cre
   // One creature sacrificed: one black mana is new, and it pays the black symbol the Altar was picked for.
   assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
     [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
+});
+
+test('between people the table waits for people only, each on a clock that a late fact never sets back', () => {
+  const company = { at: 100_000, people: [{ seat: 1, online: true, waited_ms: 42_000 }, { seat: 2, online: false }] };
+  const base = { viewer: 0, priority: null, setup: null, choosing: null, turn: { step: 'upkeep' }, combat: [], objects: [], effects: [] };
+  const seats = (more: object) => waitedFor({ ...base, ...more } as unknown as Observation['view'], company).map((person) => person.seat);
+  const setup = (kept: boolean[]) => ({ setup: { players: kept.map((kept, player) => ({ player, kept, mulligans_taken: 0 })) } });
+  assert.deepEqual([seats({ priority: 1 }), seats({ priority: 3 }), seats({ priority: 0 }), seats({ choosing: { chooser: 2, member: 2 } })], [[1], [], [], [2]]);
+  // Hands: whoever has yet to keep; then, as the view names nobody, whoever the site says has a question open.
+  assert.deepEqual([seats(setup([true, false, false, false])), seats(setup([false, false, true, true])), seats(setup([true, true, true, true]))], [[1, 2], [], [1]]);
+  const maya = company.people[0]!;
+  // Opened in the middle of a wait, the page takes the site's word; it saw a later decision open itself.
+  assert.equal(waitClock(undefined, 'a', maya, 100_000, 100_100, true).start, 58_000);
+  const seen = waitClock(undefined, 'b', maya, 100_000, 99_000, false);
+  assert.deepEqual([seen.start, waitClock(seen, 'b', maya, 105_000, 105_000, false).start], [99_000, 99_000]);
+  assert.equal(waitClock({ ...seen, start: 120_000 }, 'b', maya, 150_000, 150_000, false).start, 108_000);
+  // One used card of an opening hand is the one confirmation.
+  const used = (more: object) => usedOpeningHand({ ...base, ...more } as unknown as Observation['view']);
+  assert.deepEqual([used({}), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 1 }] }), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 0 }] }),
+    used({ effects: [{ kind: 'delayed_trigger', origin: { controller: 0 } }] })], [false, false, true, true]);
 });

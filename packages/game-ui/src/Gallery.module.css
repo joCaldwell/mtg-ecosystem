@@ -64,6 +64,10 @@
 .list[data-target] { outline: 1px solid #ffd28b99; outline-offset: -1px; border-radius: 8px; }
 .gap { display: contents; }
 
+/* Where a picked card goes: over its art, or at its row's end. */
+.place { position: absolute; z-index: 2; inset-block-start: 45%; inset-inline-start: 50%; translate: -50% -50%; padding: .3em .8em; border: 2px solid #ffc857; border-radius: 999px; background: #171512; color: #ffdb94; font-size: .95em; font-weight: 650; white-space: nowrap; pointer-events: none; }
+.gallery[data-view='list'] .place { inset: 50% .8em auto auto; translate: 0 -50%; }
+
 /* Cards: no ring but the gold one a selected card wears. A card the
    decision may not take dims until it is pointed at; it inspects. */
 .list [data-play-card] { --game-ring: transparent; transition: transform .16s, box-shadow .16s; }

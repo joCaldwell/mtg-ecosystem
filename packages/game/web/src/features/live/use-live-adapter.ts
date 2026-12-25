@@ -228,6 +228,7 @@ export function useLiveAdapter({
         return { label: 'Activate mana ability', grouped: true, ...(suggest.length > 0 && { suggest }), ...(suggested && { locked: !!suggested.effect }) };
       }
       if (payment.follow === id) return { label: 'Choose mana', grouped: true };
+      if (stage.handPick) return stage.handPick.candidate(id);
       if (!current || !pick || ordering) return null;
       const here = offered(id), forbidden = stopped(id), said = stopped(id, banned.get(id)?.activation_bans).map((label) => ({ label, quiet: true }));
       // A card core forbids casting is dark and says why; another use of it keeps it lit, saying both.
@@ -283,6 +284,7 @@ export function useLiveAdapter({
       if (payment.taking) { payment.take(id); return; }
       if (payment.sources) { if (payment.givenUp.has(id) || !payment.tapsOnClick(id)) payment.chooseSource(id); else payment.tapFor(id); return; }
       if (payment.follow === id) { payment.resetEdit(); return; }
+      if (stage.handPick) { stage.handPick.choose(id); return; }
       if (!current || !pick || !asked) return;
       if (pile) { pile.click(); return; }
       const here = offered(id);
@@ -298,5 +300,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, stage.handPlaces, form.formDraft, goHome]);
 }

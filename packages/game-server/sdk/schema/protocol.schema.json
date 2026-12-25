@@ -829,6 +829,23 @@
         }
       ]
     },
+    "AnswerRule": {
+      "additionalProperties": false,
+      "description": "Always answer a trigger's yes-or-no question the same way.",
+      "properties": {
+        "accept": {
+          "type": "boolean"
+        },
+        "question": {
+          "$ref": "#/$defs/TriggerQuestion"
+        }
+      },
+      "required": [
+        "question",
+        "accept"
+      ],
+      "type": "object"
+    },
     "AnyMana": {
       "additionalProperties": false,
       "description": "The symbols a spell owes and which mana may pay them.",
@@ -8393,8 +8410,14 @@
     },
     "PassStops": {
       "additionalProperties": false,
-      "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules and this game's\nmuted abilities (an idle stop treats their activations as nothing to play).",
+      "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules, the answers it\nalways gives and this game's muted abilities (an idle stop treats their\nactivations as nothing to play).",
       "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/AnswerRule"
+          },
+          "type": "array"
+        },
         "attacked": {
           "type": "boolean"
         },
@@ -9639,6 +9662,29 @@
       ],
       "type": "object"
     },
+    "PilotQuestion": {
+      "additionalProperties": false,
+      "description": "`by`: the first stack entry that asked it; `again`: another has since.",
+      "properties": {
+        "again": {
+          "type": "boolean"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "$ref": "#/$defs/TriggerQuestionOutbound"
+        }
+      },
+      "required": [
+        "question",
+        "again"
+      ],
+      "type": "object"
+    },
     "PilotStackEntry": {
       "additionalProperties": false,
       "description": "A stack entry as the stops see it: the entry's handle, else its\nspell's, so a client keys only the stack it shows; none: not keyable.",
@@ -9695,6 +9741,13 @@
           },
           "type": "array"
         },
+        "questions": {
+          "description": "The questions triggers asked the seat this game: from the second time,\nwhat it may always answer the same.",
+          "items": {
+            "$ref": "#/$defs/PilotQuestion"
+          },
+          "type": "array"
+        },
         "run": {
           "description": "How many identical triggers (one controller, the top's key) are on\ntop, when two or more.",
           "format": "uint32",
@@ -9748,7 +9801,7 @@
       "type": "object"
     },
     "PilotWhy": {
-      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; or the refusal of an optional\npayment the seat has no mana for.",
+      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; the refusal of an optional\npayment the seat has no mana for; or the seat's standing answer.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -9888,6 +9941,27 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "accept": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            },
+            "question": {
+              "$ref": "#/$defs/TriggerQuestionOutbound"
+            }
+          },
+          "required": [
+            "kind",
+            "question",
+            "accept"
           ],
           "type": "object"
         }
@@ -13309,6 +13383,56 @@
           "type": "object"
         }
       ]
+    },
+    "TriggerQuestion": {
+      "additionalProperties": false,
+      "description": "A \"you may\" (CR 608.2d) a trigger asks as it resolves: the trigger, and the\nquestion with both answers as core words them, which tell apart two\nquestions of one trigger.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/TriggerKey"
+        },
+        "no": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "prompt",
+        "yes",
+        "no"
+      ],
+      "type": "object"
+    },
+    "TriggerQuestionOutbound": {
+      "additionalProperties": false,
+      "description": "A \"you may\" (CR 608.2d) a trigger asks as it resolves: the trigger, and the\nquestion with both answers as core words them, which tell apart two\nquestions of one trigger.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/TriggerKeyOutbound"
+        },
+        "no": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "prompt",
+        "yes",
+        "no"
+      ],
+      "type": "object"
     },
     "TriggerSourceRef": {
       "additionalProperties": false,
