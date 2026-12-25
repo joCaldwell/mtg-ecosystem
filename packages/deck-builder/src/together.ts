@@ -83,7 +83,8 @@ const route = (method: TogetherRoute["method"], path: string, callers: readonly 
 const solo = (method: TogetherRoute["method"], path: string): TogetherRoute => ({ method, path, callers: ["host"], in_shared_game: 409 });
 
 /** Who may call what. Anyone a row does not name gets 404, as if the thing did
- * not exist. Before that, as everywhere: signed out 401, an agent 403. */
+ * not exist. Before that, as everywhere: signed out 401, an agent 403, and a
+ * native call without a seat's bearer 401. */
 export const LOBBY_ROUTES = {
   create: route("POST", "/api/lobbies", ["admin"]),
   preview: route("GET", "/api/public/lobby-links/:code", ["anyone"]),
@@ -116,6 +117,12 @@ export const GAME_ROUTES = {
   board_ready: solo("GET", "/api/games/:id/board/ready"),
   report: solo("POST", "/api/games/:id/report"),
   branch: solo("POST", "/api/games/:id/branch"),
+  /** One's own servers: `host` is the server's owner. */
+  servers: route("GET", "/api/games/servers", ["host"]),
+  server_pause: route("POST", "/api/games/servers/:id/pause", ["host"]),
+  server_restart: route("POST", "/api/games/servers/:id/restart", ["host"]),
 } as const satisfies Record<string, TogetherRoute>;
+/** Every row of both: their names overlap, so never spread one over the other. */
+export const TOGETHER_ROUTES: readonly TogetherRoute[] = [...Object.values(LOBBY_ROUTES), ...Object.values(GAME_ROUTES)];
 /** A row's path as a pattern whose groups are its segments, in order. */
 export const routePattern = (path: string): RegExp => new RegExp(`^${path.replace(/:\w+/g, "([0-9A-Za-z]+)").replace(/\*$/, "(.+)")}$`);

@@ -29,7 +29,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 - Private streams are revisioned per seat. Cap pages at 64 entries and polls at 20 seconds. Resume and expired cursors return latest publications by kind. Recovery retains stream entries only after the snapshot.
 - Expect `view_replaced` initially and each turn. Accept it mid-turn too. Apply `view_changed` to that seat’s previous permitted view. Verify canonical JSON SHA-256 of the result or resume. Missing `events` means unknown, including replay, resume, expired cursors and oversized payloads. An empty list means none.
 
-- The site's coordinator names the seat in every call for a person (`SeatCall`, [together.ts](../packages/game/shared/together.ts)), taken from `game_grants` and never from the browser. The host gets a `HostGame`: modes, decks and pins, no account, handle or title. It refuses every seat but 0.
+- The site's coordinator names the seat in every call for a person (`SeatCall`, [together.ts](../packages/game/shared/together.ts)), never the browser. Today that is seat 0, after the owner check. The host gets a `HostGame`: modes, decks and pins, no account, handle or title. It refuses every seat but 0.
 
 ## Automated seats
 

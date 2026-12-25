@@ -94,14 +94,14 @@ Max 20 members; owner manages, removes members and disables links; seniority inh
 
 ### 18.9 Playing together
 
-Types, tables and routes stand; every lobby and shared-game route still answers `404`.
+No lobby or shared game can be made yet: their routes answer `404` and the port refuses. The next stage is held to these rules.
 
 - [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
 - Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.
 - Ready holds for one revision. Any change of people, decks, server or size raises it (`db.ts` triggers).
-- `game_grants` alone says who acts for which seat. A game never stops being shared.
+- `game_grants` alone says who holds which seat, and views of a game read it. Until guests play, the coordinator admits only a game's owner, as seat 0. A game never stops being shared.
 - A block parts two people at one table in the lobby and in unfinished games: the guest goes if the other is its host, otherwise the blocker. A ban removes the person everywhere and closes their lobbies. A deleted account's seat stays as `deleted_account`.
-- The coordinator starts a lobby only through `ApplicationPorts.lobbies`: `freeze`, then `commit` in one transaction with the game's rows, or `release`.
+- The coordinator is to start a lobby only through `ApplicationPorts.lobbies`: `freeze`, then `commit` in one transaction with the game's rows, or `release`.
 
 ## 19. Community safety
 

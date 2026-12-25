@@ -30,7 +30,8 @@ type Person = { seat: number; handle: string; online: boolean };
  * so a new field of the record stays private until someone adds it. */
 function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof commanderFacts>): GameView {
   const { limit_stop, completed_at, server, absent_since, practice, title, pause_seat, outcome } = game;
-  const decks = game.others && [game.deck, ...game.others], deck = decks?.[grant.seat] ?? game.deck;
+  const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
+  if (!deck) throw new ServiceError("This game is no longer available.", 404);
   return {
     id: game.id, viewer: grant.seat, owner: grant.owner, shared: game.shared === true,
     ...(grant.owner && title && { title }),

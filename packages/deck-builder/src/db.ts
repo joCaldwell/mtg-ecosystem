@@ -73,8 +73,9 @@ CREATE TABLE game_people (
 CREATE INDEX idx_game_people_user ON game_people(user_id);
 CREATE VIEW game_grants AS
   SELECT id AS game_id, user_id, 0 AS seat, 1 AS owner FROM game_launches WHERE NOT shared
-  UNION ALL SELECT p.game_id, p.user_id, p.seat, p.user_id = g.user_id FROM game_people p JOIN game_launches g ON g.id = p.game_id
-    WHERE p.user_id IS NOT NULL AND p.revoked_at IS NULL;
+  UNION ALL SELECT p.game_id, p.user_id, p.seat, p.seat = 0 FROM game_people p JOIN game_launches g ON g.id = p.game_id AND g.shared
+    WHERE p.user_id IS NOT NULL AND p.revoked_at IS NULL AND (p.seat = 0) = (p.user_id = g.user_id)
+      AND json_extract(g.record_json, '$.modes[' || p.seat || ']') = 'person';
 CREATE TRIGGER lobby_seat_taken AFTER INSERT ON lobby_seats
   BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
 CREATE TRIGGER lobby_seat_left AFTER DELETE ON lobby_seats
@@ -82,6 +83,8 @@ CREATE TRIGGER lobby_seat_left AFTER DELETE ON lobby_seats
 CREATE TRIGGER lobby_seat_changed AFTER UPDATE ON lobby_seats
   WHEN OLD.seat IS NOT NEW.seat OR OLD.user_id IS NOT NEW.user_id OR OLD.precon IS NOT NEW.precon
   BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.lobby_id; END;
+CREATE TRIGGER lobby_seat_stays BEFORE UPDATE OF lobby_id ON lobby_seats WHEN OLD.lobby_id IS NOT NEW.lobby_id
+  BEGIN SELECT RAISE(ABORT, 'Leave one lobby and join the other'); END;
 CREATE TRIGGER lobby_changed AFTER UPDATE ON game_lobbies
   WHEN OLD.server_id IS NOT NEW.server_id OR OLD.players IS NOT NEW.players OR OLD.state = 'starting' AND NEW.state = 'open'
   BEGIN UPDATE game_lobbies SET revision = revision + 1 WHERE id = NEW.id; END;

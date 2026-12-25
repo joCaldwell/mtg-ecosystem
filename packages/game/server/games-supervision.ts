@@ -142,7 +142,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // so read it before their exit looks like a consumer failure.
       const timedOut = async (seat: number) => { record.pause_seat = seat; await pause(native, record, "human_timeout"); return record; };
       const expired = status.people.find(person => person.clock_expired);
-      if (expired) return timedOut(expired.seat);
+      if (expired) return await timedOut(expired.seat);
       // A rules error stops the game for good; resuming would only replay it.
       if (status.rule_fault) { await pause(native, record, "rule_fault"); return record; }
       if (status.consumers.some(v => v !== "running")) { await pause(native, record, "consumer_failed"); return record; }
@@ -152,7 +152,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
       const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0) >= thinkTime);
-      if (late) return timedOut(late.seat);
+      if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
       if (wantOpening) {

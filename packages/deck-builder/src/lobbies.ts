@@ -45,7 +45,7 @@ export function lobbyCaller(db: Database, actor: Actor, id: string): "host" | "g
 /** The caller a request comes from, as the route table names them. */
 function callerOf(db: Database, name: keyof typeof LOBBY_ROUTES, actor: Actor, id: string | undefined, body: Body): Caller | null {
   if (name === "create") return isAdmin(db, actor) ? "admin" : null;
-  if (name === "join") return db.prepare("SELECT 1 FROM game_lobbies WHERE code = ? AND code_expires_at > ?").get(String(body.code), Date.now()) ? "link" : null;
+  if (name === "join") return typeof body.code === "string" && db.prepare("SELECT 1 FROM game_lobbies WHERE code = ? AND code_expires_at > ?").get(body.code, Date.now()) ? "link" : null;
   return lobbyCaller(db, actor, id ?? "");
 }
 export function handleLobby(db: Database, name: keyof typeof LOBBY_ROUTES, actor: Actor | null, id: string | undefined, body: Body): never {
@@ -58,7 +58,8 @@ export function handleLobby(db: Database, name: keyof typeof LOBBY_ROUTES, actor
 }
 
 /** The coordinator's side. Nothing can be frozen, so nothing is ever starting. */
-export const lobbyPort = (_db: Database): LobbyPort => ({
+export const lobbyPort = (db: Database): LobbyPort => ({
+  caller: (actor, id) => lobbyCaller(db, actor, id),
   freeze: (): FrozenLobby => { throw gone(); },
   commit: () => { throw new ServiceError("The table changed while the game was starting.", 409); },
   release: () => {},

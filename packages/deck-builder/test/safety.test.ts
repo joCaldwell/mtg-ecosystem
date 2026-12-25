@@ -222,7 +222,7 @@ test("playing together: a block, a ban and a deleted account take people out of 
     db.prepare("INSERT INTO game_servers(id,user_id,name,key_hash,platform,version) VALUES('home',?,'Home','k','linux','1')").run(host.user_id);
     db.prepare("INSERT INTO game_lobbies(id,user_id,server_id,players,code,code_expires_at,request_id,used_at) VALUES('lobby',?,'home',4,'secret-code',9,'r',1)").run(host.user_id);
     for (const [id, state] of [["now", "active"], ["over", "completed"]] as const) {
-      db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,'h',?)").run(id, host.user_id, id, JSON.stringify({ id, state, shared: true, private: "every deck" }));
+      db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,'h',?)").run(id, host.user_id, id, JSON.stringify({ id, state, shared: true, modes: all.map(() => "person"), private: "every deck" }));
       all.forEach((who, seat) => db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)").run(id, seat, who.user_id, `p${seat}`));
     }
     const revision = () => (db.prepare("SELECT revision FROM game_lobbies").get() as { revision: number }).revision;

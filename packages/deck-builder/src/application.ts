@@ -36,6 +36,8 @@ export interface FrozenLobby {
  * coordinator checks what only it knows: the server is online, and nobody has
  * another open game. Whoever sits in the lobby is told that something changed. */
 export interface LobbyPort {
+  /** Who the actor is to a lobby, asked before anything else about a request. */
+  caller(actor: Actor, id: string): "host" | "guest" | null;
   /** Throws 404 unless the actor hosts this lobby. Otherwise everything the
    * lobby knows is checked: open, this revision, every seat taken, a deck and
    * Ready for it, nobody suspended, banned, blocked by another or in another

@@ -206,7 +206,7 @@ export interface NativePerson {
   /** The native host paused because this seat's own clock ran out. */
   clock_expired: boolean;
 }
-/** `consumers` is every seat but 0, which the native worker plays. No credential is returned by status. */
+/** `consumers` is every seat no person plays, in seat order: none in a game of people only. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
   /** The match's own catalog ; no seat is told it. */

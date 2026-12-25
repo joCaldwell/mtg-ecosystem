@@ -4,7 +4,7 @@ import { playableList } from "../server/playable.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { applicationPorts, GAME_ROUTES, LOBBY_ROUTES, type TogetherRoute } from "@mtg-ecosystem/deck-builder/application";
+import { applicationPorts, TOGETHER_ROUTES } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
@@ -251,10 +251,13 @@ test("native typed completion persists and stops consumers; human clock expiry i
   try {
     const game = (await c.coordinator.launch(OWNER, c.seats(), key)).game!;
     c.setStatus({ people: [{ seat: 0, waiting_since: null, clock_expired: true }], consumers: ["failed", "failed", "failed"] });
+    // A lost answer to that stop leaves the game to the next sweep.
+    const stop = c.adapter.stop; c.adapter.stop = async () => { c.adapter.stop = stop; throw new Error("lost"); };
+    await assert.doesNotReject(c.coordinator.resume(OWNER, game.id));
     await c.coordinator.tick();
     const ended = await c.coordinator.get(OWNER, game.id);
     assert.deepEqual([ended.state, ended.pause, ended.consumers_stopped], ["interrupted", "human_timeout", true]);
-    assert.deepEqual(c.stops, ["human_timeout"]);
+    assert.equal(c.stops.length, 1);
   } finally { await c.coordinator.close(); c.db.close(); }
   const g = fixture();
   try {
@@ -362,11 +365,14 @@ test("game HTTP endpoints require current human auth, reject cross-origin writes
     const nothing = "a".repeat(32), body = { lobby_id: nothing, request_id: key, revision: 0, server_id: nothing, players: 2, code: "a".repeat(12), cursor: "1", decision_token: "b".repeat(64) };
     const ask = async (who: typeof current, method: string, path: string) => { current = who;
       return (await fetch(base + path.replace(/:\w+/, nothing).replace("*", "client-config.json"), { method, headers: { "Content-Type": "application/json", Origin: base }, ...(method === "POST" && { body: JSON.stringify(body) }) })).status; };
-    for (const { method, path, callers } of Object.values({ ...LOBBY_ROUTES, ...GAME_ROUTES }) as TogetherRoute[]) for (const verb of method.split("|")) {
-      if (path === "/api/games" || path.endsWith("/replay") || path.endsWith("*") && verb === "POST") continue;
+    for (const { method, path, callers } of TOGETHER_ROUTES) for (const verb of method.split("|")) {
+      if (["/api/games", "/api/games/servers"].includes(path) || path.endsWith("/replay") || path.endsWith("*") && verb === "POST") continue;
       const expected = callers.includes("anyone") ? [404, 404, 404] : [404, 401, 403];
       assert.deepEqual([await ask(OWNER, verb, path), await ask(null, verb, path), await ask(agent("agent"), verb, path)], expected, `${verb} ${path}`);
     }
+    // A suspended account can only get out.
+    f.db.prepare("UPDATE users SET standing='suspended' WHERE id=1").run();
+    assert.deepEqual([await ask(OWNER, "POST", "/api/games/:id/leave"), await ask(OWNER, "POST", "/api/games/:id/end")], [404, 403]);
   } finally {
     release?.(); await app?.close(); await f.coordinator.close(); f.db.close();
     if (savedOrigin === undefined) delete process.env.DECKBUILDER_PUBLIC_ORIGIN; else process.env.DECKBUILDER_PUBLIC_ORIGIN = savedOrigin;

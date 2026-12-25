@@ -1,7 +1,7 @@
 /** Games with several people, from the game's side. The lobby, its problems
  * and the table of who may call what are deck-builder's `./together`. */
 import type { LobbyProblem } from "@mtg-ecosystem/deck-builder/together";
-import type { GameCards, GameIdentity, GameOpening, GameView, NativeGameProxyRequest } from "./contracts.ts";
+import type { GameCards, GameIdentity, GameOpening, GameSeatView, GameView, NativeGameProxyRequest } from "./contracts.ts";
 
 /** Who plays a seat, in the game server's own words. `passive` does nothing. */
 export type SeatMode = "person" | "bot" | "passive";
@@ -33,7 +33,7 @@ export interface SeatCall extends HostGameRef { seat: number }
 export interface SeatRequest extends SeatCall { request: NativeGameProxyRequest }
 
 /** `GET /api/games/:id/recap` for a shared game: its result and nothing else. Any other game's is a `GameRecap`. */
-export interface SharedRecap { shared: true; game: GameView }
+export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatView, "seat" | "handle" | "commanders" | "outcome">[] }
 
 /** The host's answer from `POST /api/games/shared`. */
 export type SharedStart = { problem: LobbyProblem } | { game: GameView; opening?: GameOpening };

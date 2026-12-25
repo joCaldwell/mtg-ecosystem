@@ -61,10 +61,10 @@ function seats(value: unknown): SeatChoice[] {
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision"), controller };
   });
 }
-/** The host names a lobby and what they saw of it; its people and decks come from the site. */
-function sharedStart(body: Record<string, unknown>): LobbyRequests["start"] {
+/** Only the lobby's host may ask. They name it and what they saw of it; its people and decks come from the site. */
+function sharedStart(isHost: (lobby: string) => boolean, body: Record<string, unknown>): LobbyRequests["start"] {
   const { lobby_id, request_id } = body;
-  if (typeof lobby_id !== "string" || !/^[a-f0-9]{32}$/.test(lobby_id)) throw new ServiceError("This table is no longer available.", 404);
+  if (typeof lobby_id !== "string" || !/^[a-f0-9]{32}$/.test(lobby_id) || !isHost(lobby_id)) throw new ServiceError("This table is no longer available.", 404);
   if (typeof request_id !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(request_id)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
   return { lobby_id, revision: num(body.revision, "revision"), request_id };
 }
@@ -148,7 +148,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   // Games with friends don't start yet; nobody is a guest in one either.
   if (req.method === "POST" && (url.pathname === "/api/games/shared" || /^\/api\/games\/[a-f0-9]{32}\/leave$/.test(url.pathname))) {
     playable.ports.authorizeHuman(actor);
-    if (url.pathname.endsWith("/shared")) sharedStart(body);
+    if (url.pathname.endsWith("/shared")) await playable.ports.sql(() => sharedStart(lobby => playable.ports.lobbies.caller(actor, lobby) === "host", body));
     throw new ServiceError("This game is no longer available.", 404);
   }
   if (req.method === "POST" && url.pathname === "/api/games" && body.again !== undefined) {

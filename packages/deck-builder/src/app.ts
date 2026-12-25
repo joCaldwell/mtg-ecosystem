@@ -973,7 +973,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (mode === "hosted") {
           // A live game's moves and reads are many and cheap, like table writes.
           rateLimit(GAME_NATIVE.test(url.pathname) ? "game" : "ui", String(actor.user_id));
-          if (!["GET", "HEAD"].includes(req.method ?? "")) await withDatabase(() => requireWritable(db, actor));
+          if (!["GET", "HEAD"].includes(req.method ?? "") && !stillWritable(req.method ?? "", url.pathname, {})) await withDatabase(() => requireWritable(db, actor));
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }
         res.setHeader("Cache-Control", "no-store");
