@@ -23,6 +23,8 @@ pub(crate) enum Source {
     Target(kir::TargetUse),
     /// The card the creator's own Aura became.
     Successor,
+    /// CR 118.10: what a term of the creator's cost took.
+    Cost(Option<u8>),
 }
 
 /// What a step of the creator leaves.

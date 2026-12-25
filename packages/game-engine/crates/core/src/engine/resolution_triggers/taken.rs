@@ -173,6 +173,14 @@ pub(super) fn take_entries(
                 let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
                 (txn.source_successor(entry)?).map(|card| Taken::objects(id, [(card, owner(card))]))
             }
+            Past::Cost { term } => {
+                let entry = txn.entry(frame.stack_id)?;
+                let owner = |id: ObjectId| txn.state.rules.cards[&id.card].owner;
+                let paid = txn.paid_cost_objects(entry, term)?;
+                let cards = paid.filter_map(|paid| txn.became(paid.object));
+                Some(Taken::objects(id, cards.map(|card| (card, owner(card)))))
+                    .filter(|taken| taken.members().next().is_some())
+            }
             _ => return Err("a trigger takes none of these".into()),
         };
         found |= taken.is_some();
@@ -413,7 +421,23 @@ pub(super) fn validate_taken(
                 held
             }
             Past::Step { id: of } => step_holds(txn, creator, row, trigger, taken, of)?,
-            Past::Cost { .. } | Past::Shown { .. } | Past::Linked { .. } => false,
+            Past::Cost { term } => {
+                let paid = |next: ObjectId| match entry {
+                    None => Ok(true),
+                    Some(entry) => txn.paid_cost_objects(entry, term).map(|mut paid| {
+                        paid.any(|paid| {
+                            paid.object.card == next.card
+                                && paid.object.incarnation.checked_add(1) == Some(next.incarnation)
+                        })
+                    }),
+                };
+                let some = taken.members().next().is_some() || may_be_empty(row, trigger);
+                let mut paid = taken.members().map(paid);
+                taken.reached().is_none()
+                    && some
+                    && paid.try_fold(true, |all, paid| paid.map(|paid| all && paid))?
+            }
+            Past::Shown { .. } | Past::Linked { .. } => false,
         };
         if !holds {
             return Err("delayed trigger taken entry invariant".into());

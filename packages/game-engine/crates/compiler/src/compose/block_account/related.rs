@@ -111,6 +111,9 @@ impl Walker<'_> {
                     ([], Some(cost)) => linked_choice(cost).ok_or_else(|| no("cost:block"))?,
                     _ => return Err(no("related:sacrificed")),
                 };
+                if matches!(reference, ResolvedRef::Past(Past::Linked { .. })) {
+                    (self.mentions).push((Named::Paid(reference.clone()), path.to_owned()));
+                }
                 self.refer(path.to_owned(), reference);
             }
             // CR 601.2h, 608.2h: "the sacrificed creatures" that no

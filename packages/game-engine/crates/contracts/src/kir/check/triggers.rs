@@ -216,7 +216,16 @@ impl Walk<'_, '_> {
             Past::Next {
                 of: Next::Resolving,
             } => unaudited("delayed trigger takes its own spell"),
-            Past::Cost { .. } | Past::Shown { .. } | Past::Linked { .. } => {
+            Past::Cost { term } => {
+                let one = self.env.paid.one(term);
+                self.set(&SetExpr::Past {
+                    of: from,
+                    reached: None,
+                    filter: Pred::default(),
+                })?;
+                Ok(TakenEntry::objects(id, one, Home::Public))
+            }
+            Past::Shown { .. } | Past::Linked { .. } => {
                 unaudited("delayed trigger takes no proved objects")
             }
         }

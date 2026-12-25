@@ -387,7 +387,7 @@ impl Walker<'_> {
                 .partition(|(named, at)| {
                     // "Cards equal to the mana value of target permanent"
                     // moves the cards, not the permanent it measures.
-                    !matches!(named, Named::Player(_))
+                    !matches!(named, Named::Player(_) | Named::Paid(_))
                         && at.starts_with(&inside)
                         && !(matches!(named, Named::Target(_))
                             && at[inside.len()..].starts_with("amount/"))

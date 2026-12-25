@@ -212,6 +212,7 @@ fn takes(
             }
             Source::Event(role) => kir::Past::Event { role },
             Source::Target(kir::TargetUse { slot, member }) => kir::Past::Target { slot, member },
+            Source::Cost(term) => kir::Past::Cost { term },
             Source::Successor => kir::Past::Next {
                 of: kir::Next::Source,
             },

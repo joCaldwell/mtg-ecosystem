@@ -243,6 +243,9 @@ pub enum PaidObjects {
         count: u8,
         /// A bit for each term that takes exactly one.
         single: u32,
+        /// CR 400.7j: a bit for each term that puts what it takes into a
+        /// public zone, where the invocation finds it.
+        found: u32,
     },
     /// Admission of the whole definition decides it.
     Undecided,
@@ -253,15 +256,23 @@ impl PaidObjects {
     pub const None: Self = Self::Terms {
         count: 0,
         single: 0,
+        found: 0,
     };
 
     pub(crate) fn of<'c>(costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
-        let (mut count, mut single) = (0, 0);
+        use crate::kir::Act;
+        let (mut count, mut single, mut found) = (0, 0, 0);
         for cost in costs {
             single |= u32::from(cost.single()) << count;
+            let public = matches!(cost.act, Act::Sacrifice | Act::Discard | Act::Exile);
+            found |= u32::from(public) << count;
             count += 1;
         }
-        Self::Terms { count, single }
+        Self::Terms {
+            count,
+            single,
+            found,
+        }
     }
 
     /// CR 601.2h: whether it records what `term` took, and whether that is
@@ -269,8 +280,13 @@ impl PaidObjects {
     fn took(self, term: Option<u8>) -> Option<bool> {
         match (self, term) {
             (Self::Undecided, _) => Some(true),
-            (Self::Terms { count: 1, single }, None) => Some(single == 1),
-            (Self::Terms { count, single }, Some(term)) if count > 1 && term < count => {
+            (
+                Self::Terms {
+                    count: 1, single, ..
+                },
+                None,
+            ) => Some(single == 1),
+            (Self::Terms { count, single, .. }, Some(term)) if count > 1 && term < count => {
                 Some(single >> term & 1 == 1)
             }
             _ => None,
@@ -279,6 +295,15 @@ impl PaidObjects {
 
     fn one(self, term: Option<u8>) -> bool {
         self.took(term) == Some(true)
+    }
+
+    /// CR 400.7j: whether the invocation finds what `term` took.
+    fn finds(self, term: Option<u8>) -> bool {
+        self.took(term).is_some()
+            && match self {
+                Self::Undecided => true,
+                Self::Terms { found, .. } => found >> term.unwrap_or(0) & 1 == 1,
+            }
     }
 }
 

@@ -324,7 +324,9 @@ impl Walker<'_> {
                         // CR 109.2: "a creature you control" is a permanent.
                         None => matches!(named, Named::Target(_)),
                     }),
-                Named::Produced { .. } | Named::Attached | Named::Player(_) => false,
+                Named::Produced { .. } | Named::Attached | Named::Player(_) | Named::Paid(_) => {
+                    false
+                }
             };
             if !stack {
                 return false;
@@ -552,6 +554,7 @@ impl Walker<'_> {
         Ok(Some(match named {
             // CR 601.2h, 602.2b: an object a cost names.
             Named::Target(slot) if cost => referent(Ok(target_ref(*slot)), Tier::Cost),
+            Named::Paid(paid) => referent(Ok(paid.clone()), Tier::Cost),
             Named::Selection if cost => {
                 referent(Ok(ResolvedRef::Past(Past::Picked(at.into()))), Tier::Cost)
             }
@@ -656,7 +659,7 @@ impl Walker<'_> {
                 && order(at) < order(path)
                 && !path.starts_with(&format!("{step}/"))
         });
-        let earlier = direct(at)
+        let earlier = direct(mode_split(at).1)
             && !at.ends_with("/source")
             && (earlier_step
                 || (sentence(at) != sentence(path)

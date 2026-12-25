@@ -489,6 +489,9 @@ impl Walk<'_, '_> {
         let SetExpr::Past { of, reached, .. } = what else {
             return false;
         };
+        if let Past::Cost { term } = of {
+            return self.env.paid.finds(*term);
+        }
         (of.kept_id().and_then(|id| self.producer(id))).is_some_and(|step| {
             step.finds(reached.as_ref())
                 && (step.supply.as_ref()).is_some_and(|supply| {

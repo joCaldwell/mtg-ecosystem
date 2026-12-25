@@ -521,7 +521,7 @@ impl Place for Printed<'_> {
                 Some(of) => Ok(Ref::Past {
                     of,
                     role: kir::StepRole::Objects,
-                    side: None,
+                    side: Some(kir::Side::Was),
                 }),
                 None => Err(operand("object", variant(what))),
             },

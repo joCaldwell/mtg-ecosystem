@@ -146,6 +146,17 @@ impl Walk<'_, '_> {
                 union_shape(parts)?;
                 parts.iter().try_for_each(|part| self.set(part))
             }
+            // CR 400.7j: the cards what the cost took became.
+            SetExpr::Past {
+                of: of @ Past::Cost { term },
+                reached: None,
+                filter,
+            } if self.scan
+                || self.env.context != Context::Triggered && self.env.paid.finds(*term) =>
+            {
+                self.past_reads.insert(*of);
+                self.pred(filter)
+            }
             SetExpr::Past {
                 of,
                 reached,
@@ -180,8 +191,7 @@ impl Walk<'_, '_> {
                 // CR 400.7j, 701.17c: where they went tells what kind of
                 // object the filter reads.
                 let cards = producer.left_cards();
-                let told_apart =
-                    filter.is_empty() || reached.is_some() || cards || producer.stay();
+                let told_apart = filter.is_empty() || reached.is_some() || cards || producer.stay();
                 if !told_apart || !producer.finds(reached.as_ref()) {
                     return unaudited("live result destination");
                 }

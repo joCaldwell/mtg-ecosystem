@@ -428,6 +428,18 @@ pub(super) fn live(
     if !mention && !this_card {
         return Ok(None);
     }
+    // CR 400.7j: the card the invocation's cost put somewhere.
+    if let Some(paid @ kir::Past::Cost { term }) = references::paid_as(object) {
+        let takes = &cx.vars.takes;
+        return Ok(Some(Referent::Group(match takes.created() {
+            true => SetExpr::kept(takes.take(crate::compose::takes::Source::Cost(term))),
+            false => SetExpr::Past {
+                of: paid,
+                reached: None,
+                filter: kir::Pred::default(),
+            },
+        })));
+    }
     let of = referent(&resolved)?;
     if this_card && !matches!(of, ResolvedRef::EventObject(_)) {
         return Ok(None);
@@ -823,6 +835,16 @@ pub(super) fn facts(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
     let Some(resolved) = references::object(object) else {
         return Err(operand("object", "unresolved"));
     };
+    // CR 601.2h: what the invocation's cost took.
+    if let Some(of) = references::paid_as(object)
+        && !cx.vars.takes.created()
+    {
+        return Ok(Ref::Past {
+            of,
+            role: kir::StepRole::Objects,
+            side: Some(kir::Side::Was),
+        });
+    }
     let of = referent(&resolved)?;
     // CR 201.5a: the card's name inside a quoted ability.
     if matches!(of, ResolvedRef::Source(_)) && references::grantor(object) {

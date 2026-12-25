@@ -103,6 +103,9 @@ pub(super) enum Named {
     Player(Participant),
     /// CR 301.5, 303.4: the permanent the source is attached to.
     Attached,
+    /// CR 601.2h: what the spell's additional cost took, named by what the
+    /// cost did ("the sacrificed creature").
+    Paid(ResolvedRef),
 }
 
 /// A player "that player" may name (CR 603.2, 608.2h).

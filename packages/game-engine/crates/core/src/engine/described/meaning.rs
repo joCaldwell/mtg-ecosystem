@@ -626,6 +626,25 @@ impl<'a> Binder<'a> {
         txn: &RulesTxn,
         set: &SetExpr,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
+        if let SetExpr::Past {
+            of: Past::Cost { term },
+            filter,
+            ..
+        } = set
+        {
+            let paid = self.found_paid(txn, *term, filter)?;
+            return Ok(match paid {
+                Resolved::Present(paid) => Resolved::Present(
+                    (paid.iter())
+                        .filter_map(|paid| match paid {
+                            Found::Last(paid) => txn.became(paid.object),
+                            Found::Now(row) => Some(row.id),
+                        })
+                        .collect(),
+                ),
+                Resolved::Absent(reason) => Resolved::Absent(reason),
+            });
+        }
         Ok(match self.found(txn, set)? {
             Resolved::Present(found) => Resolved::Present(
                 (found.into_iter())
