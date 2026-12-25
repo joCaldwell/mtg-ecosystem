@@ -25,7 +25,9 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
 export interface LiveBack {
   readonly recap?: (result: number | 'draw' | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
-  readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
+  readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null, options?: { final?: boolean }) => Promise<boolean>;
+  /** Loads this player's own stored replay checkpoint in the background after a reload. */
+  readonly loadReplay?: (signal: AbortSignal) => Promise<ReturnType<typeof import('../../presentation/replay.ts').unpackReplay>>;
   /** The match this is a game of: the score by seat before it, and the way on
    * to the next game, there until the match is known to be over. */
   readonly match?: { readonly title: string; readonly number: number; readonly length: number; readonly wins: readonly number[]; readonly sideboard?: () => void } | undefined;

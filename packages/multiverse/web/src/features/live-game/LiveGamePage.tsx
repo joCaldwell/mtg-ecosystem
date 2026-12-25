@@ -73,19 +73,18 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   const settle = useMemo(() => () => briefly(flush()), [flush]);
   const saveReplay = useMemo(() => {
     type Packer = (startIndex?: number) => StoredReplay | null;
-    let latest: Packer | null = null;
+    let latest: { pack: Packer; final: boolean } | null = null;
     let inflight: Promise<boolean> | null = null;
+    const take = () => { const cur = latest; latest = null; return cur; };
     const drain = async (): Promise<boolean> => {
       let ok = false;
-      while (latest) {
-        const pack = latest;
-        latest = null;
-        let res = await api.saveReplay(gameId, pack, REPLAY_LIMITS);
-        // Retry once if the host still needs to confirm the result or the upload was interrupted.
-        if (res.status === 409 || res.status === 0 || res.status >= 500) {
+      for (let current = take(); current; current = take()) {
+        let res = await api.saveReplay(gameId, current.pack, REPLAY_LIMITS);
+        // Retry once on final saves if the host still needs to confirm the result or the upload was interrupted.
+        // Mid-game checkpoints skip retrying and simply try again at the next moment.
+        if (current.final && (res.status === 409 || res.status === 0 || res.status >= 500)) {
           await new Promise(resolve => setTimeout(resolve, 2500));
-          const retry = latest ?? pack;
-          latest = null;
+          const retry = take()?.pack ?? current.pack;
           res = await api.saveReplay(gameId, retry, REPLAY_LIMITS);
         }
         if (res.status === 200 && (res.data?.saved || res.data?.kept)) ok = true;
@@ -94,8 +93,9 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
       if (ok) setRecap(current => current?.replay ? { ...current, replay: { ...current.replay, saved: true } } : current);
       return ok;
     };
-    return (pack: Packer): Promise<boolean> => {
-      latest = pack;
+    return (pack: Packer, options?: { final?: boolean }): Promise<boolean> => {
+      const final = options?.final !== false;
+      latest = { pack, final: final || Boolean(latest?.final) };
       if (!inflight) {
         inflight = drain().finally(() => { inflight = null; });
         trackUpload(gameId, Promise.allSettled([inflight, flush()]));
