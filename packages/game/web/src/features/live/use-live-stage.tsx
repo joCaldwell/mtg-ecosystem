@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CenterStage, Gallery, NameCards, nameRule, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { castPool, emptyLook, emptySearch, evenSplit, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
+import { castPool, emptyLook, emptySearch, evenSplit, libraryCards, searchedCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, choiceNote, listNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
@@ -129,7 +129,7 @@ export function useLiveStage({
     }
     // A search whose every choice is outside the library still shows the library.
     const inLibrary = (id: string) => view.objects.some((o) => o.handle === id && o.zone.zone === 'library');
-    if (asked.reason.reason === 'search_library' && seen.size && ![...seen].some(inLibrary)) for (const id of libraryCards(view, (h) => !!cardAt(h))) seen.add(id);
+    if (asked.reason.reason === 'search_library' && seen.size && ![...seen].some(inLibrary)) for (const id of searchedCards(view, (h) => !!cardAt(h))) seen.add(id);
     return [...seen];
   }, [pick, asked, request, passing, forcing, pairing, sources, running, aliases, reachable, cards]);
   // Core's identical search candidates (one oracle card and face) show as

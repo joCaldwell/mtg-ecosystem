@@ -59,8 +59,10 @@ impl Walk<'_, '_> {
             SetExpr::Past {
                 of: Past::Event { .. },
                 filter,
-                ..
-            } if !filter.0.is_empty() => unaudited("event members by description"),
+                reached,
+            } if !filter.0.is_empty() || reached.is_some() => {
+                unaudited("event members by description")
+            }
             SetExpr::Past {
                 of: Past::Event { role },
                 ..

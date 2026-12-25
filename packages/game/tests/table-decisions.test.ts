@@ -518,7 +518,7 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
 
 test('a search of another player\'s library that finds nothing still shows it', () => {
   const none = { reason: { reason: 'search_library' }, candidates: [] } as unknown as Decision;
-  const of = (owner: number) => emptySearch(none, { viewer: 0, objects: ['a', 'b'].map((handle) => ({ handle, owner, zone: { zone: 'library' } })) }, () => true);
+  const of = (owner: number) => emptySearch(none, { viewer: 0, objects: [...['a', 'b'].map((handle) => ({ handle, owner, zone: { zone: 'library' } })), { handle: 'top', owner: 0, zone: { zone: 'library' } }] }, () => true);
   assert.deepEqual([of(1), of(0)], [['a', 'b'], []]);
 });
 

@@ -122,6 +122,16 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "zone 6=E; zone 7=E; zone 8=L1; shuffles 1=1",
         ),
         (
+            "CR 800.4a: the searched player leaves while the search is asked",
+            &[
+                record!(witness_only "90f01e9f-68f1-4e41-97dc-8de990a91504"),
+                record!(witness_only "7432fbe1-dce6-4b3c-a6b4-764f4612a6b6"),
+            ],
+            "empty; 0H Splinter; 0B Forest*4; 0B Myr Landshaper; 1B Swamp; 1G Swamp; 1L Swamp",
+            "use 5 t=6; cast 0; t 6; pay 1..=4; choice; concede 1; recover; pickc -; settle_stack",
+            "zone 0=G0",
+        ),
+        (
             "a search finds only cards with mana value at most the announced X",
             &[
                 record!("152b91c9-cc07-4ca8-944f-9bc2242a2283"),

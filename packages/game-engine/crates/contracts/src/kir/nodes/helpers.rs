@@ -913,9 +913,18 @@ impl Node {
 
     /// CR 701.23a: whether this shows whole zones to whoever searches them.
     pub fn searches(&self) -> bool {
-        let search =
-            |source: &super::InspectSource| matches!(source, super::InspectSource::Search { .. });
-        matches!(self.unnamed(), Self::Inspect { source, .. } if search(source))
+        self.searched_zones().is_some()
+    }
+
+    /// CR 701.23a: the zones this node searches.
+    pub fn searched_zones(&self) -> Option<&[super::SearchZone]> {
+        match self.unnamed() {
+            Self::Inspect {
+                source: super::InspectSource::Search { zones, .. },
+                ..
+            } => Some(zones),
+            _ => None,
+        }
     }
 
     /// CR 701.23a: whether anyone searches their own library here.

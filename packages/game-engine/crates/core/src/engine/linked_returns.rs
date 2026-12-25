@@ -495,7 +495,8 @@ impl RulesTxn {
 impl RulesTxn {
     /// Whether the resolving trigger, if it is `source`'s own, was printed on
     /// another card its source was then a copy of. An activated ability
-    /// borrowed from another card reads the same, so it isn't asked.
+    /// borrowed from another card reads the same, so it isn't asked. `None` if
+    /// its source has the same words now: what it is now says.
     fn running_as_copy(&self, source: ObjectId) -> Option<bool> {
         let running = self.entry(self.kernel_root().ok()?.stack_id).ok()?;
         let own = matches!(
@@ -505,8 +506,10 @@ impl RulesTxn {
                 ..
             }
         );
-        (own && running.source == Some(source)).then_some(())?;
-        Some(self.program_face(running)?.card() != source.card)
+        let printed = self.program_face(running)?.card();
+        // The words alone can't tell a copy of its own card from the original.
+        (own && running.source == Some(source) && self.values_key(source).ok()?.card() != printed)
+            .then_some(printed != source.card)
     }
 }
 
