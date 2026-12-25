@@ -657,6 +657,9 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
     let what = match step {
         ast::Effect::MoveZone(movement) if movement.decided_by.is_none() => &movement.what,
         ast::Effect::Reveal(shown) => &shown.what,
+        ast::Effect::Simultaneous(both) if both.decided_by.is_none() => {
+            return (both.steps.iter()).all(|step| prefix_choice(step, prefixes));
+        }
         _ => return false,
     };
     let pool = match what.as_ref() {

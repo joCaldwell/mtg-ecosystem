@@ -379,13 +379,13 @@ impl Walk<'_, '_> {
             if !own {
                 return unaudited("up to N needs the chooser's fixed draw");
             }
-            self.control_player(chooser, false)?;
-        } else if self.target_controller_chooser(chooser) {
+        }
+        if self.target_controller_chooser(chooser) {
             // CR 608.2h, 800.4a: the target's last controller; one who has
             // left the game does nothing.
             self.player(chooser)?;
         } else {
-            self.control_player(chooser, true)?;
+            self.control_player(chooser, !up_to)?;
         }
         self.control_body(child, true)
     }

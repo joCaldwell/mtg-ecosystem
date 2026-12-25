@@ -2,8 +2,11 @@
 //! damage group from their powers. A creature fighting itself deals one
 //! occurrence for twice its power.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use mtg_contracts::kir::{Ref, Resolved, Verb};
+
+use super::super::super::{Stage, Task};
+use super::super::StepProgress;
 use crate::engine::*;
-use mtg_contracts::kir::{Past, Ref, StepRole};
 
 fn strikes(
     fighters: &[ObjectBefore; 2],
@@ -24,81 +27,35 @@ fn strikes(
         })
 }
 
-impl RulesTxn {
-    #[inline]
-    pub(in crate::engine) fn fight_participant(
-        &self,
-        frame: &Resolving,
-        fighter: &Ref,
-    ) -> Result<Option<ObjectId>, String> {
-        fight_participant(self, frame, fighter)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn execute_fight(
-        &mut self,
-        frame: Resolving,
-        first: &Ref,
-        second: &Ref,
-        block: u32,
-    ) -> Result<(), String> {
-        execute_fight(self, frame, first, second, block)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn validate_fight_damage(
-        &self,
-        tx: &DamageGroup,
-        cause: &BatchCause,
-        frame: &Resolving,
-        first: &Ref,
-        second: &Ref,
-        block: u32,
-    ) -> Result<(), String> {
-        validate_fight_damage(self, tx, cause, frame, first, second, block)
-    }
-}
-
-fn fight_participant(
+/// CR 701.14b: a fighter that left the battlefield or isn't a creature stops
+/// the fight.
+pub(in crate::engine::kir::control) fn fighters(
     txn: &RulesTxn,
-    frame: &Resolving,
-    fighter: &Ref,
-) -> Result<Option<ObjectId>, String> {
-    let entry = txn.entry(frame.stack_id)?;
-    Ok(match fighter {
-        Ref::Source => Some(entry.source_id()?),
-        Ref::Target { slot, member } => frame.legal_object(entry, TargetUse::of(slot, member)),
-        Ref::AttachedTo => txn.source_host(entry)?,
-        Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role)?,
-        // CR 400.7j, 603.7c: the permanent an earlier step left, or a created
-        // trigger took.
-        Ref::Past {
-            of: Past::Step { id },
-            role: StepRole::Objects,
-            ..
-        } => txn.earlier_permanent(frame, *id)?,
-        _ => return Err("unsupported fight participant".into()),
-    })
+    task: &Task,
+    fighters: [&Ref; 2],
+) -> Result<Option<(ObjectId, ObjectId)>, String> {
+    let creature = |fighter| {
+        Ok::<_, String>(match txn.evaluated_object(task, fighter)? {
+            Resolved::Present(object) if txn.is_battlefield_creature(object)? => Some(object),
+            _ => None,
+        })
+    };
+    let [first, second] = fighters;
+    Ok(creature(first)?.zip(creature(second)?))
 }
-fn execute_fight(
+
+pub(in crate::engine::kir::control) fn perform(
     txn: &mut RulesTxn,
-    mut frame: Resolving,
+    mut task: Task,
     first: &Ref,
     second: &Ref,
     block: u32,
 ) -> Result<(), String> {
-    // CR 701.14b: a fighter that left the battlefield or isn't a creature stops the fight.
-    let current_creature = |fighter| {
-        Ok::<_, String>(match txn.fight_participant(&frame, fighter)? {
-            Some(object) if txn.is_battlefield_creature(object)? => Some(object),
-            _ => None,
-        })
-    };
-    let (Some(first), Some(second)) = (current_creature(first)?, current_creature(second)?) else {
-        return txn.finish_instruction(frame, InstructionOutcome::Damage { actual: None });
+    let mut entries = vec![];
+    let Some((first, second)) = fighters(txn, &task, [first, second])? else {
+        return txn.complete_evaluated(&task, None, [InstructionOutcome::Damage { actual: None }]);
     };
     let fighters = Box::new([txn.object_before(first)?, txn.object_before(second)?]);
-    let mut entries = vec![];
     for (source, target, amount) in strikes(&fighters) {
         entries.push(effects::PreparedDamage {
             source_appearance: None,
@@ -115,35 +72,35 @@ fn execute_fight(
         });
     }
     if entries.is_empty() {
-        return txn.finish_instruction(frame, InstructionOutcome::Damage { actual: None });
+        return txn.complete_evaluated(&task, None, [InstructionOutcome::Damage { actual: None }]);
     }
-    let cause = txn.instruction_cause(&frame, block)?;
-    frame.fight = Some(fighters);
+    let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+    task.stage = Stage::Step(StepProgress::Fight { fighters });
+    let resume = txn.save_frame(Frame::Kernel {
+        task: Box::new(task),
+    });
     txn.propose_damage(
         DamageKind::Noncombat,
         entries,
         cause,
-        BatchCompletion::Fight {
-            frame: Box::new(frame),
-        },
+        BatchCompletion::Evaluated { resume },
     )
 }
-fn validate_fight_damage(
+
+pub(super) fn validate(
     txn: &RulesTxn,
     tx: &DamageGroup,
     cause: &BatchCause,
-    frame: &Resolving,
-    first: &Ref,
-    second: &Ref,
-    block: u32,
+    task: &Task,
+    fighters: &[ObjectBefore; 2],
 ) -> Result<(), String> {
-    let fighters = frame
-        .fight
-        .as_ref()
-        .ok_or("missing frozen fight participants")?;
+    let (node, block) = txn.node_at(task)?;
+    let Some(Verb::Fight { first, second }) = node.verb() else {
+        return Err("fight damage requires a fight instruction".into());
+    };
     for (reference, frozen) in [first, second].into_iter().zip(fighters.iter()) {
         // CR 701.14a-b: each fighter is a creature on the battlefield.
-        if txn.fight_participant(frame, reference)? != Some(frozen.object)
+        if txn.evaluated_object(task, reference)? != Resolved::Present(frozen.object)
             || frozen.zone != Zone::Battlefield
             || !frozen.characteristics.has_type(CardKind::Creature)
             || frozen.characteristics.power.is_none()
@@ -170,7 +127,7 @@ fn validate_fight_damage(
         return Err("inconsistent self-fight participant".into());
     }
     let expected = strikes(fighters).collect::<Vec<_>>();
-    if *cause != txn.instruction_cause(frame, block)?
+    if *cause != txn.instruction_cause(txn.kernel_root()?, block)?
         || tx.entries.len() != expected.len()
         || tx
             .entries

@@ -417,11 +417,14 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         // A specialist transaction holds this saved task as its parent.
-        (Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }), Node::Do(_))
-            if txn.specialist_resumes(depth) =>
-        {
-            Ok(())
-        }
+        (
+            Stage::Step(
+                StepProgress::Damage { .. }
+                | StepProgress::Fight { .. }
+                | StepProgress::Counters { .. },
+            ),
+            Node::Do(_),
+        ) if txn.specialist_resumes(depth) => Ok(()),
         (Stage::Complete { outcomes, .. }, _)
             if task.resume == FrameLink(0)
                 && task.path.is_empty()

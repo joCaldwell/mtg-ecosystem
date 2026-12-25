@@ -437,7 +437,6 @@ fn resolve(body: StackId) -> Frame {
         frame: Resolving {
             procedure: None,
             entrant_draw: None,
-            fight: None,
             target_facts: vec![],
             condition_check: None,
             stack_id: body,

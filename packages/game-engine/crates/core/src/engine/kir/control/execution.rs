@@ -268,6 +268,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         Node::Do(verb @ (Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. })) => {
             return verbs::step_designation(txn, task, verb);
         }
+        Node::Do(Verb::Fight { first, second }) => {
+            return super::evaluated::fight(txn, task, first, second, block);
+        }
         Node::Do(Verb::GiveCounters {
             player,
             counter,

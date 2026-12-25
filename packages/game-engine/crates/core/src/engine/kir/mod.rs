@@ -177,7 +177,6 @@ fn announcement_amount(
     let frame = Resolving {
         procedure: None,
         entrant_draw: None,
-        fight: None,
         condition_check: None,
         stack_id: entry.id,
         cursor: 0,
@@ -217,6 +216,7 @@ fn execute_kernel(
         Node::Do(
             Verb::Attach { .. }
                 | Verb::AddMana { .. }
+                | Verb::Fight { .. }
                 | Verb::GiveCounters { .. }
                 | Verb::RemovePlayerCounters { .. }
                 | Verb::RemoveCounters { .. }
@@ -231,12 +231,8 @@ fn execute_kernel(
     if !matches!(node, Node::Do(_)) {
         return txn.begin_kernel_control(frame);
     }
-    // CR 608.2c: only the control route reads what an earlier step did, but a
-    // fight finds its own fighters.
-    if frame.cursor > 0
-        && !matches!(node, Node::Do(Verb::Fight { .. }))
-        && mtg_contracts::kir::reads_past(&node)
-    {
+    // CR 608.2c: only the control route reads what an earlier step did.
+    if frame.cursor > 0 && mtg_contracts::kir::reads_past(&node) {
         return txn.begin_kernel_control(frame);
     }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
@@ -317,7 +313,6 @@ fn execute_kernel(
             txn.end_turn(&frame, source_block)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
-        Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
         _ => Err("kernel verb has no audited executor".into()),
     }
 }

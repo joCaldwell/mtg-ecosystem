@@ -18,6 +18,7 @@ mod movement;
 mod partition;
 use partition::CapturedPartition;
 mod perform;
+pub(super) use perform::{fight, fighters};
 mod play;
 use play::PlayProgress;
 mod random_choice;
@@ -184,6 +185,11 @@ pub(super) enum StepProgress {
         settled_counts: Vec<Option<DrawProgress>>,
         result: StepResult,
         last: Option<InstructionOutcome>,
+    },
+    /// CR 701.14a: the two creatures as the fight began, while its one damage
+    /// event settles.
+    Fight {
+        fighters: Box<[ObjectBefore; 2]>,
     },
     /// CR 120.3, 120.4: the step's one damage event is resolving in its
     /// damage transaction. Each hit's amount (in hit order) and the merged

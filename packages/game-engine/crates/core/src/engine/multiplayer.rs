@@ -295,7 +295,6 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     let frame = Resolving {
         procedure: None,
         entrant_draw: None,
-        fight: None,
         target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
         condition_check,
         stack_id: stack.id,

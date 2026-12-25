@@ -261,9 +261,7 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
             stat,
         } => exchange_life::exchanged(txn, txn.kernel_root()?, player, object, *stat)?.is_some(),
         Verb::Fight { first, second } => {
-            let frame = txn.kernel_root()?;
-            txn.fight_participant(frame, first)?.is_some()
-                && txn.fight_participant(frame, second)?.is_some()
+            super::super::evaluated::fighters(txn, task, [first, second])?.is_some()
         }
         Verb::GiveCounters { player, .. }
         | Verb::AddMana { player, .. }

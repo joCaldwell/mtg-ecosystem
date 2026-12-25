@@ -49,7 +49,6 @@ macro_rules! frame_walk {
                     }
                     match & $($mutability)? batch.completion {
                         BatchCompletion::Instruction { frame } => visit($Held::Invocation(frame.stack_id)),
-                        BatchCompletion::Fight { frame } => visit($Held::Invocation(frame.stack_id)),
                         BatchCompletion::StateBased { resume: _, checked: _, kept: _ }
                         | BatchCompletion::Combat { toughness_sources: _ }
                         | BatchCompletion::Evaluated { resume: _ } => {}
@@ -186,7 +185,7 @@ macro_rules! frame_parent {
                 BatchCompletion::StateBased { resume, .. } => Some(resume),
                 BatchCompletion::Instruction { frame } => procedure_link!($($mutable)? frame),
                 BatchCompletion::Evaluated { resume } => Some(resume),
-                BatchCompletion::Combat { .. } | BatchCompletion::Fight { .. } => None,
+                BatchCompletion::Combat { .. } => None,
             },
             Self::CommanderReturn {
                 continuation:
