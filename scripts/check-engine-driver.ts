@@ -93,10 +93,11 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"] as const;
+export const ordinaryHarnesses = ["cards", "host", "mtg_catalog", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"] as const;
 // Every test target `cargo test --tests` builds, keyed by package: a target
 // name alone could be satisfied by another package's target of that name.
 export const expectedTestTargets = [
+  ["mtg-catalog", "mtg_catalog"],
   ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
   ["mtg-core-tests", "recovery"], ["mtg-core-tests", "rules"],
   ["mtg-env", "mtg_env"],

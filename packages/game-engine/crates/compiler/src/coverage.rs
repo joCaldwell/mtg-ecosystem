@@ -82,32 +82,240 @@ fn verified_rows(
 }
 
 pub struct InspectedRecord {
+    pub oracle_id: String,
     pub name: String,
     pub oracle_text: Option<String>,
     pub result: CompileResult,
 }
 
-/// Verify the registered current archive and lower only the named cards.
+pub struct TriedRecord {
+    pub oracle_id: String,
+    pub name: String,
+    pub commander_legal: bool,
+    pub oracle_text: Option<String>,
+    pub status: String,
+    pub reason: String,
+    pub blockers: Vec<Blocker>,
+    pub result: CompileResult,
+}
+
+/// Extract a JSON string literal immediately following `key` (e.g. `"\"name\":"`).
+fn json_string_after<'a>(haystack: &'a str, key: &str) -> Option<std::borrow::Cow<'a, str>> {
+    let after = haystack.find(key)? + key.len();
+    let rest = haystack[after..].trim_start();
+    let bytes = rest.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let mut i = 1;
+    let mut escaped = false;
+    let mut has_escape = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+            has_escape = true;
+        } else if b == b'"' {
+            return if has_escape {
+                serde_json::from_str::<String>(&rest[..=i])
+                    .ok()
+                    .map(std::borrow::Cow::Owned)
+            } else {
+                Some(std::borrow::Cow::Borrowed(&rest[1..i]))
+            };
+        }
+        i += 1;
+    }
+    None
+}
+
+fn source_oracle_text(source: &Value) -> Option<String> {
+    if let Some(text) = source["oracle_text"].as_str() {
+        return Some(text.to_owned());
+    }
+    let faces = source["card_faces"].as_array()?;
+    let joined: Vec<&str> = faces
+        .iter()
+        .filter_map(|face| face["oracle_text"].as_str())
+        .collect();
+    (!joined.is_empty()).then(|| joined.join("\n//\n"))
+}
+
+/// Stream the registered archive, verify its SHA-256 against the pinned header,
+/// and verify + lower only rows whose exact card name or Oracle ID is in `selectors`.
+/// Returns `(matched_records, missing_selectors)`.
+pub fn try_records(
+    archive: &Path,
+    selectors: &[String],
+    with_blockers: bool,
+) -> Result<(Vec<TriedRecord>, Vec<String>), CoverageError> {
+    use std::io::{BufRead, BufReader};
+    let file = fs::File::open(archive).map_err(io)?;
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let mut sink = Sha256Sink::new();
+    let mut line_buf = String::new();
+    let header_len = reader.read_line(&mut line_buf).map_err(io)?;
+    if header_len == 0 {
+        return Err(CoverageError::UnknownArchive {
+            reason: "empty archive".into(),
+        });
+    }
+    sink.update(line_buf.as_bytes());
+    let header = line_buf.trim_end_matches(['\r', '\n']);
+    let accepted = crate::ingest::current_manifest(header)
+        .map_err(|reason| CoverageError::UnknownArchive { reason })?;
+
+    let want: BTreeSet<&str> = selectors.iter().map(String::as_str).collect();
+    let mut candidates: Vec<(usize, String, usize)> = Vec::new();
+    let mut number = 1usize;
+    loop {
+        line_buf.clear();
+        let read = reader.read_line(&mut line_buf).map_err(io)?;
+        if read == 0 {
+            break;
+        }
+        number += 1;
+        sink.update(line_buf.as_bytes());
+        let raw = line_buf
+            .strip_suffix('\n')
+            .ok_or_else(|| CoverageError::InvalidRecord {
+                line: number,
+                reason: "schema-5 row is missing LF".into(),
+            })?;
+        let id = json_string_after(raw, "\"oracleIdentity\":");
+        let name = raw
+            .find("\"source\":")
+            .and_then(|pos| json_string_after(&raw[pos..], "\"name\":"));
+        let maybe_match = match (&id, &name) {
+            (Some(id), Some(name)) => want.contains(id.as_ref()) || want.contains(name.as_ref()),
+            (Some(id), None) => want.contains(id.as_ref()) || raw.contains("\"name\":"),
+            _ => true,
+        };
+        if maybe_match {
+            candidates.push((number, raw.to_owned(), read));
+        }
+    }
+    if sink.finalize_hex() != accepted.file_sha256 {
+        return Err(CoverageError::ArchiveHashMismatch);
+    }
+
+    let mut matched_selectors = BTreeSet::new();
+    let mut records = Vec::with_capacity(candidates.len());
+    for (line_number, raw, line_bytes) in candidates {
+        let row = CurrentEvidence::verify_one(accepted, &raw, line_bytes, line_number).map_err(
+            |reason| CoverageError::InvalidRecord {
+                line: line_number,
+                reason,
+            },
+        )?;
+        let id = row.origin.oracle_identity.as_str();
+        let name = row.source["name"].as_str().unwrap_or_default();
+        let id_hit = want.contains(id);
+        let name_hit = want.contains(name);
+        if !id_hit && !name_hit {
+            continue;
+        }
+        if id_hit {
+            matched_selectors.insert(id.to_owned());
+        }
+        if name_hit {
+            matched_selectors.insert(name.to_owned());
+        }
+        let commander_legal = row.source["legalities"]["commander"].as_str() == Some("legal");
+        let oracle_text = source_oracle_text(&row.source);
+        let (status, reason, result, blockers) = if let Some(excluded) = exclusion(&row) {
+            (
+                BulkStatus::Unparsed.as_str().to_owned(),
+                excluded.clone(),
+                CompileResult::Unsupported {
+                    path: "exclusion".into(),
+                    reason: excluded,
+                },
+                vec![],
+            )
+        } else {
+            let compiled = compile_result(compose::lower(accepted, &row));
+            match &compiled {
+                CompileResult::Lowered { .. } => (
+                    BulkStatus::LoweredValidated.as_str().to_owned(),
+                    String::new(),
+                    compiled,
+                    vec![],
+                ),
+                CompileResult::Unsupported { path, .. } if path == "status" => {
+                    let blockers = if with_blockers {
+                        unparsed_blockers(&row)
+                    } else {
+                        vec![]
+                    };
+                    (
+                        BulkStatus::Unparsed.as_str().to_owned(),
+                        "status:unparsed".into(),
+                        compiled,
+                        blockers,
+                    )
+                }
+                CompileResult::Unsupported { path, reason } => {
+                    let code = reason_code(path, reason, None);
+                    let blockers = if with_blockers {
+                        blocker_probe::blockers(accepted, &row, &code)
+                    } else {
+                        vec![]
+                    };
+                    (
+                        BulkStatus::Unsupported.as_str().to_owned(),
+                        code,
+                        compiled,
+                        blockers,
+                    )
+                }
+                CompileResult::Invalid { path, reason } => (
+                    BulkStatus::Invalid.as_str().to_owned(),
+                    reason_code(path, reason, None),
+                    compiled,
+                    vec![],
+                ),
+            }
+        };
+        records.push(TriedRecord {
+            oracle_id: id.to_owned(),
+            name: name.to_owned(),
+            commander_legal,
+            oracle_text,
+            status,
+            reason,
+            blockers,
+            result,
+        });
+    }
+
+    let mut missing = Vec::new();
+    let mut seen_missing = BTreeSet::new();
+    for sel in selectors {
+        if !matched_selectors.contains(sel) && seen_missing.insert(sel.as_str()) {
+            missing.push(sel.clone());
+        }
+    }
+    Ok((records, missing))
+}
+
+/// Verify the registered current archive and lower only the named cards or Oracle IDs.
 pub fn inspect_records(
     archive: &Path,
     names: &[String],
 ) -> Result<Vec<InspectedRecord>, CoverageError> {
-    let bytes = fs::read(archive).map_err(io)?;
-    let (text, accepted, _) = pinned_archive(&bytes)?;
-    let mut records = Vec::new();
-    verified_rows(accepted, text, |_, row| {
-        if let Some(name) = row.source["name"].as_str()
-            && names.iter().any(|wanted| wanted == name)
-        {
-            records.push(InspectedRecord {
-                name: name.into(),
-                oracle_text: row.source["oracle_text"].as_str().map(str::to_owned),
-                result: compile_result(compose::lower(accepted, row)),
-            });
-        }
-        Ok(())
-    })?;
-    Ok(records)
+    let (records, _) = try_records(archive, names, false)?;
+    Ok(records
+        .into_iter()
+        .map(|r| InspectedRecord {
+            oracle_id: r.oracle_id,
+            name: r.name,
+            oracle_text: r.oracle_text,
+            result: r.result,
+        })
+        .collect())
 }
 
 #[derive(Debug, Serialize)]

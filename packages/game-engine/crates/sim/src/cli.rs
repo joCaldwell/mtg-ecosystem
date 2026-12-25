@@ -1,19 +1,10 @@
-use crate::{coverage_cli, play, pod_cli, policy::Policy};
+use crate::{play, pod_cli, policy::Policy};
 use mtg_contracts::{canonical, strict_read};
 use mtg_core::PlayerId;
 use std::{fs, path::Path, time::Instant};
 
 const USAGE: &str = "usage: mtg-sim COMMAND
-  catalog coverage ARCHIVE [--out DIR] [--only-oracle-ids FILE | --only-deck-snapshot FILE]
-  catalog build-ir ARCHIVE --out NEW_DIR
-  catalog identity --inputs FROZEN_MANIFEST --cache DIR
-  catalog compile --inputs FROZEN_MANIFEST --cache DIR --out NEW_DIR [--fresh-reader ROOT | --reader-if-missing ROOT]
-  catalog stages [PARENT]
-  catalog stages --remove STAGE
-  catalog build MANIFEST [--write]
-  catalog build --promotion MANIFEST
-  catalog extract [--promotion] ARCHIVE PROVENANCE EXACT_NAME_OR_ORACLE_ID...
-  catalog verify [--promotion] ARCHIVE PROVENANCE
+  catalog SUBCOMMAND [ARGS...]  (delegates to mtg-catalog; run `mtg-catalog --help`)
   schema
   deck-inspect --artifact DIR --manifest-sha SHA --decks JSON
   pod-match --bulk-artifact DIR --manifest-sha SHA --pod-decks JSON COMMAND
@@ -22,137 +13,6 @@ const USAGE: &str = "usage: mtg-sim COMMAND
   match-replay-live PROFILE JOURNAL
   bench-pair --help
   bench-pods (PROFILE | --bulk-artifact DIR --manifest-sha SHA --pod-decks JSON) [OPTIONS]";
-
-/// `catalog identity|compile`: exact named options, each once. Usage errors
-/// exit 2; located compile failures print `KIND: REASON` and exit 1.
-fn frozen_compile(args: &[String]) -> ! {
-    let compile = args[0] == "compile";
-    let names: &[&str] = if compile {
-        &["--inputs", "--cache", "--out"]
-    } else {
-        &["--inputs", "--cache"]
-    };
-    let mut options = std::collections::BTreeMap::new();
-    let parsed = args[1..].chunks(2).all(|pair| {
-        matches!(pair, [name, value] if (names.contains(&name.as_str())
-            || compile && matches!(name.as_str(), "--fresh-reader" | "--reader-if-missing"))
-            && options.insert(name.as_str(), Path::new(value)).is_none())
-    }) && names.iter().all(|name| options.contains_key(name));
-    use mtg_compiler::compile::ReaderMode;
-    let reader = match (
-        options.get("--fresh-reader"),
-        options.get("--reader-if-missing"),
-    ) {
-        (Some(root), None) => Some(ReaderMode::Fresh(root)),
-        (None, Some(root)) => Some(ReaderMode::Auto(root)),
-        (None, None) => Some(ReaderMode::Cached),
-        (Some(_), Some(_)) => None,
-    };
-    let Some(reader) = reader.filter(|_| parsed) else {
-        eprintln!("{USAGE}");
-        std::process::exit(2);
-    };
-    let (inputs, cache) = (options["--inputs"], options["--cache"]);
-    let build = *crate::SIM_BUILD;
-    let result = if compile {
-        mtg_compiler::compile::compile_with_reader(
-            inputs,
-            cache,
-            options["--out"],
-            build.id,
-            reader,
-        )
-        .map(|report| canonical(&report))
-    } else {
-        mtg_compiler::compile::identity(inputs, cache, build.id).map(|report| canonical(&report))
-    };
-    match result {
-        Ok(Ok(report)) => {
-            println!("{report}");
-            std::process::exit(0)
-        }
-        Ok(Err(error)) => eprintln!("compiler: {error}"),
-        Err(error) => eprintln!("{error}"),
-    }
-    std::process::exit(1)
-}
-
-fn catalog(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let build = *crate::SIM_BUILD;
-    Ok(match args.first().map(String::as_str) {
-        Some("coverage") => {
-            let cli = coverage_cli::parse(&args[1..])?;
-            let only = cli
-                .selection
-                .as_ref()
-                .map(coverage_cli::Selection::load)
-                .transpose()?;
-            serde_json::to_value(mtg_compiler::coverage::coverage_selected(
-                &cli.archive,
-                &cli.out,
-                only.as_ref(),
-            )?)?
-        }
-        Some("build-ir") if args.len() == 4 && args[2] == "--out" => serde_json::to_value(
-            mtg_compiler::bulk::build_ir(Path::new(&args[1]), Path::new(&args[3]), build.id)?,
-        )?,
-        Some("stages") => match &args[1..] {
-            [] => serde_json::to_value(mtg_compiler::bulk::list_stages(Path::new("."))?)?,
-            [parent] if !parent.starts_with("--") => {
-                serde_json::to_value(mtg_compiler::bulk::list_stages(Path::new(parent))?)?
-            }
-            [flag, path] if flag == "--remove" => {
-                mtg_compiler::bulk::remove_stage(Path::new(path))
-                    .map_err(|e| format!("cannot remove stage {path}: {e}"))?;
-                serde_json::json!({"removed": path})
-            }
-            _ => return Err(USAGE.into()),
-        },
-        Some("build") if matches!(args.len(), 2 | 3) => {
-            let result = match &args[1..] {
-                [flag, path] if flag == "--promotion" => {
-                    mtg_compiler::generate_promotion_catalog(Path::new(path))
-                }
-                [path] => mtg_compiler::generate_catalog(Path::new(path), false),
-                [path, flag] if flag == "--write" => {
-                    mtg_compiler::generate_catalog(Path::new(path), true)
-                }
-                _ => return Err(USAGE.into()),
-            };
-            match result {
-                Ok(report) => report,
-                // The typed compiler diagnostic is the only error format.
-                Err(error) => {
-                    eprintln!("{}", canonical(&error)?);
-                    std::process::exit(1);
-                }
-            }
-        }
-        Some("verify" | "extract") => {
-            let (promotion, operands) = match &args[1..] {
-                [flag, rest @ ..] if flag == "--promotion" => (true, rest),
-                rest => (false, rest),
-            };
-            match (args[0].as_str(), operands) {
-                ("verify", [archive, provenance]) => mtg_compiler::catalog::verify_fixture_archive(
-                    Path::new(archive),
-                    Path::new(provenance),
-                    promotion,
-                )?,
-                ("extract", [archive, provenance, selectors @ ..]) if !selectors.is_empty() => {
-                    mtg_compiler::catalog::extract_fixture_records(
-                        Path::new(archive),
-                        Path::new(provenance),
-                        selectors,
-                        promotion,
-                    )?
-                }
-                _ => return Err(USAGE.into()),
-            }
-        }
-        _ => return Err(USAGE.into()),
-    })
-}
 
 pub(crate) fn recorded_game<C: serde::Serialize>(
     directory: &Path,
@@ -224,15 +84,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     mtg_core::install_build_identity(build)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("catalog")
-            if matches!(
-                args.get(1).map(String::as_str),
-                Some("identity" | "compile")
-            ) =>
-        {
-            frozen_compile(&args[1..])
-        }
-        Some("catalog") => println!("{}", canonical(&catalog(&args[1..])?)?),
+        Some("catalog") => mtg_catalog::run(build.id, &args[1..])?,
         Some("schema") if args.len() == 1 => println!(
             "{}",
             serde_json::to_string_pretty(&mtg_contracts::catalog_schema())?
