@@ -20,7 +20,7 @@ export interface ReadTransport {
   resume(signal: AbortSignal): Promise<SeatResume>;
   /** Entries with changes applied to `base`; null when they do not reach the
    *  host's digest, so the caller reads a full view. */
-  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<ResolvedPage | null>;
+  poll(after: string, signal: AbortSignal, base: Observation | null, waitMs?: number): Promise<ResolvedPage | null>;
   /** Optional browser effect called right after the validated opening read
    * arrives, before durable journal recovery and React commit. */
   onOpening?(read: SeatResume, cards: readonly PrintedCard[]): void;
@@ -57,9 +57,32 @@ export interface ReadSnapshot {
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], cards: [], retry: 0, failure: null });
 let nextIncarnation = 0;
 const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
+export type BackfillOutcome = 'complete' | 'gap' | 'aborted';
+export interface BackfillRequest {
+  readonly after: string;
+  readonly base: Observation | null;
+  readonly until: string;
+  onPage(steps: readonly TrailStep[], cards: readonly PrintedCard[]): void;
+  onDone(outcome: BackfillOutcome): void;
+}
+interface BackfillJob {
+  after: string;
+  base: Observation | null;
+  readonly until: string;
+  readonly onPage: BackfillRequest['onPage'];
+  readonly onDone: BackfillRequest['onDone'];
+  retries: number;
+  retryAt: number;
+  cancelled: boolean;
+}
 interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
   pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
+  pollPreempted: boolean;
+  bfInFlight: boolean;
+  backfill: BackfillJob | null;
+  backfillHolds: number;
+  wakeHold: (() => void) | null;
   release: (() => void) | null;
   commands: CommandLifecycle | null;
   transport?: ReadTransport;
@@ -88,10 +111,54 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (run.finishing) return;
     run.finishing = true;
     if (this.#run === run) this.#run = null;
+    if (run.backfill) {
+      const bf = run.backfill;
+      run.backfill = null;
+      if (!bf.cancelled) { bf.cancelled = true; bf.onDone('aborted'); }
+    }
+    run.wakeHold?.();
+    run.wakeHold = null;
     run.pollCancel?.abort();
     run.cancel.abort();
     run.release?.();
     run.release = null;
+  };
+  /** Keeps the poll loop open across an outcome while an async restore is still
+   * fetching a stored checkpoint before calling `backfill`, capped at 10 s. */
+  holdForBackfill = (): (() => void) => {
+    const run = this.#run;
+    if (!run || !this.#current(run)) return () => {};
+    run.backfillHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      run.backfillHolds = Math.max(0, run.backfillHolds - 1);
+      if (run.backfillHolds === 0) { run.wakeHold?.(); run.wakeHold = null; }
+    };
+  };
+  /** Pages historical entries from the host's recent ring inside this session's
+   * single poll loop (never opening a second concurrent poll on the host). */
+  backfill = (request: BackfillRequest): (() => void) => {
+    const run = this.#run;
+    if (!run || !this.#current(run)) { request.onDone('aborted'); return () => {}; }
+    if (run.backfill) {
+      const prev = run.backfill;
+      run.backfill = null;
+      if (!prev.cancelled) { prev.cancelled = true; prev.onDone('aborted'); }
+    }
+    const job: BackfillJob = { ...request, retries: 0, retryAt: 0, cancelled: false };
+    run.backfill = job;
+    run.wakeHold?.();
+    run.wakeHold = null;
+    if (run.pollCancel) {
+      run.pollPreempted = true;
+      run.pollCancel.abort();
+    }
+    return () => {
+      job.cancelled = true;
+      if (run.backfill === job) run.backfill = null;
+    };
   };
   commandContext = (): CommandContext | null => {
     const run = this.#run, snapshot = this.#snapshot;
@@ -128,7 +195,10 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (this.#current(run) && cards !== this.#snapshot.cards) this.#update({ cards });
     return result;
   };
-  submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
+  submitIntent = async (intent: DecisionIntent): Promise<void> => {
+    if (this.#run?.bfInFlight) this.#run.pollCancel?.abort();
+    await this.#run?.commands?.submitIntent(intent);
+  };
   /** The read a concession would answer, while the seat may concede: a live
    * game with no command on its way; null otherwise. */
   concedeAt = (): string | null => {
@@ -138,6 +208,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
   };
   /** Concedes the game at `revision` (CR 104.3a), on the player's confirmation only. */
   concede = async (revision: string): Promise<void> => {
+    if (this.#run?.bfInFlight) this.#run.pollCancel?.abort();
     const intent: ConcedeIntent = { kind: 'concede', source: 'human', revision };
     await this.#run?.commands?.submitIntent(intent);
   };
@@ -165,7 +236,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     this.stop();
     const intent = this.#joinIntent;
     if (intent !== this.#joinIntent) return;
-    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
+    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, pollPreempted: false, bfInFlight: false, backfill: null, backfillHolds: 0, wakeHold: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
     this.#run = run;
     this.#update({ connection: 'importing' });
     const signal = run.cancel.signal;
@@ -179,6 +250,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (!release) { this.#update({ connection: 'blocked' }); return; }
       run.release = release;
       let initialized = false;
+      let endDeadline: number | null = null;
       let consecutiveFailures = 0;
       // A successful empty poll does not reset a collision/rate-limit budget.
       let rateLimitFailures = 0;
@@ -186,6 +258,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       while (this.#current(run)) {
         const polling = initialized;
         let empty = false;
+        let backfillRan = false;
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
@@ -200,20 +273,135 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               run.commandsBinding = journalBinding(binding, commands.protocol);
               run.commands = new CommandLifecycle({ effects: commands, binding: run.commandsBinding, signal,
                 active: () => this.#current(run), context: this.commandContext,
-                publish: command => this.#update({ command }), position: () => this.#snapshot.read && position(this.#snapshot.read) });
+                publish: command => {
+                  this.#update({ command });
+                  if (command.phase !== 'sending' && command.phase !== 'unresolved') { run.wakeHold?.(); run.wakeHold = null; }
+                }, position: () => this.#snapshot.read && position(this.#snapshot.read) });
               await run.commands.recover();
               if (!this.#current(run)) return;
             }
             initialized = true;
           } else {
             const current = this.#snapshot.read!;
+            if (current.outcome && endDeadline === null) endDeadline = Date.now() + 10_000;
+            const endRemaining = endDeadline !== null ? endDeadline - Date.now() : null;
+            if (endRemaining !== null && endRemaining <= 0) {
+              const pending = run.backfill;
+              if (pending && !pending.cancelled) {
+                run.backfill = null;
+                pending.cancelled = true;
+                pending.onDone('aborted');
+              }
+              await run.commands?.awaitInFlight(3_000);
+              return;
+            }
+            const bf = run.backfill;
+            const commandBusy = this.#snapshot.command.phase === 'sending' || this.#snapshot.command.phase === 'unresolved';
+            if (bf && !bf.cancelled && !commandBusy && Date.now() >= bf.retryAt) {
+              let page: ResolvedPage | null = null;
+              let failed = false;
+              const bfCancel = this.#effects.cancellation();
+              const pageLimit = endRemaining !== null ? Math.min(3_000, endRemaining) : 3_000;
+              const bfTimer = setTimeout(() => bfCancel.abort(), pageLimit);
+              run.pollCancel = bfCancel;
+              run.bfInFlight = true;
+              try { page = await transport.poll(bf.after, bfCancel.signal, bf.base, 0); }
+              catch { if (!this.#current(run)) return; failed = true; }
+              finally {
+                clearTimeout(bfTimer);
+                run.bfInFlight = false;
+                if (run.pollCancel === bfCancel) run.pollCancel = null;
+              }
+              if (!this.#current(run)) return;
+              if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
+              if (failed) {
+                // Retry the same page up to 3 times with 1 s between; live reads run in between only while live.
+                if (bf.retries < 3 && (endDeadline === null || Date.now() + 1_000 < endDeadline)) {
+                  bf.retries += 1;
+                  bf.retryAt = Date.now() + 1_000;
+                  if (current.outcome) continue;
+                } else {
+                  if (run.backfill === bf) run.backfill = null;
+                  bf.onDone('aborted');
+                  continue;
+                }
+              } else if (!page) {
+                if (run.backfill === bf) run.backfill = null;
+                bf.onDone('gap');
+                continue;
+              } else {
+                bf.retries = 0;
+                bf.retryAt = 0;
+                // Evicted ring fallback returns `latest()` whose `view_replaced` carries no `events`;
+                // genuine ring entries carry `events` (except cursor 1). Stop cleanly so gaps stay honest.
+                const evicted = page.entries.some(entry =>
+                  entry.publication.kind === 'view_replaced' && entry.events === undefined && BigInt(entry.cursor) > 1n);
+                if (evicted) {
+                  if (run.backfill === bf) run.backfill = null;
+                  bf.onDone('gap');
+                  continue;
+                }
+                const untilBig = BigInt(bf.until);
+                const steps: TrailStep[] = page.entries.flatMap((entry) =>
+                  entry.publication.kind === 'view_replaced' && BigInt(entry.cursor) <= untilBig
+                    ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }]
+                    : []);
+                if (steps.length) {
+                  bf.onPage(steps, page.cards ?? []);
+                  bf.base = steps[steps.length - 1]!.observation;
+                }
+                bf.after = page.next;
+                if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
+                  if (run.backfill === bf) run.backfill = null;
+                  bf.onDone(BigInt(page.next) >= untilBig ? 'complete' : 'gap');
+                  if (current.outcome && run.backfillHolds === 0) { await run.commands?.awaitInFlight(3_000); return; }
+                  continue;
+                }
+                if (current.outcome) continue;
+                backfillRan = true;
+              }
+            } else if (current.outcome) {
+              if (bf && !bf.cancelled && !commandBusy && Date.now() < bf.retryAt) {
+                await this.#effects.wait(Math.min(endRemaining!, Math.max(100, bf.retryAt - Date.now())), signal);
+                continue;
+              }
+              if ((bf && !bf.cancelled && commandBusy) || run.backfillHolds > 0) {
+                const holdCancel = this.#effects.cancellation();
+                await new Promise<void>(resolve => {
+                  const done = () => {
+                    if (run.wakeHold === done) run.wakeHold = null;
+                    holdCancel.abort();
+                    resolve();
+                  };
+                  run.wakeHold = done;
+                  signal.addEventListener('abort', done, { once: true });
+                  void this.#effects.wait(endRemaining!, holdCancel.signal).then(done, done);
+                });
+                if (!this.#current(run)) return;
+                continue;
+              }
+              await run.commands?.awaitInFlight(3_000);
+              return;
+            }
             const pollCancel = this.#effects.cancellation();
             run.pollCancel = pollCancel;
+            run.pollPreempted = false;
             // Changes apply to the current view; when they do not lead to the
             // host's digest, a full view (resume) replaces it.
             const base = current.state.status === 'available' ? current.state.observation : null;
+            // Only use a non-blocking live check right after a backfill page ran with more pages ready.
+            // While a command is busy, use the ordinary long poll; while waiting to retry a failed
+            // backfill page, bound the live long poll to the remaining retry delay.
+            const liveWaitMs = commandBusy ? undefined
+              : backfillRan ? 0
+              : run.backfill && run.backfill.retryAt > Date.now() ? Math.max(100, Math.min(20_000, run.backfill.retryAt - Date.now()))
+              : undefined;
             let full: ResolvedPage | null;
-            try { full = await transport.poll(current.next, pollCancel.signal, base); }
+            try { full = await transport.poll(current.next, pollCancel.signal, base, liveWaitMs); }
+            catch (error) {
+              if (run.pollPreempted && this.#current(run)) { run.pollPreempted = false; continue; }
+              throw error;
+            }
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;
             empty = full?.entries.length === 0;
@@ -233,17 +421,18 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             if (cooledDown) { rateLimitFailures = 0; cooledDown = false; }
           }
           const read = this.#snapshot.read!;
+          if (read.outcome && endDeadline === null) endDeadline = Date.now() + 10_000;
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
           await run.commands?.read();
           if (!this.#current(run)) return;
-          if (read.outcome) {
+          if (read.outcome && !run.backfill && run.backfillHolds === 0) {
             await run.commands?.awaitInFlight(3_000);
             return;
           }
           // Long poll is bounded at 20s in the adapter. An empty page (the
           // bound elapsed, or a host that answers at once) waits 100ms first;
-          // a page with news goes straight back to the open poll.
-          if (empty) await this.#effects.wait(100, signal);
+          // a page with news — or a live check right after a backfill page — goes straight on.
+          if (empty && !backfillRan) await this.#effects.wait(100, signal);
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);

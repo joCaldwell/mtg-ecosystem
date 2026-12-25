@@ -146,6 +146,8 @@ export function exportAccount(db: Database, actor: Actor, sharedGame?: (actor: A
     return { ...rest, record_json: JSON.stringify({ deck, state, outcome, created_at, updated_at, completed_at }) };
   });
   // One's own record of a game, without the account numbers its other seats are looked up by.
+  const finishedGames = new Set(tables.game_records!.filter(row => row.done_at !== null).map(row => row.game_id));
+  tables.game_replays = tables.game_replays!.filter(row => finishedGames.has(row.game_id));
   tables.game_records = tables.game_records!.map(row => ({ ...row, facts: JSON.stringify(JSON.parse(String(row.facts)), (key, value) => key === "person" ? undefined : value) }));
   // As do a match's registered decks.
   tables.game_matches = tables.game_matches!.map(({ request_id: _, registered, ...row }) => ({ ...row, registered: JSON.stringify(JSON.parse(String(registered)).slice(0, 1)) }));

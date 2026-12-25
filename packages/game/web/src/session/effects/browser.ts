@@ -182,8 +182,8 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, view
         retryAfter: () => Math.max(0, retryNotBefore - performance.now()),
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
         onOpening,
-        poll: async (after, readSignal, base) => {
-          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: PAGE_ENTRIES, waitMs: 20_000, signal: deadline }));
+        poll: async (after, readSignal, base, waitMs = 20_000) => {
+          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: PAGE_ENTRIES, waitMs, signal: deadline }));
           return resolved(base, page);
         },
         async checkDraft(request, readSignal) {
