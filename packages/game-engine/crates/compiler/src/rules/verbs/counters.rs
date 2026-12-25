@@ -172,37 +172,13 @@ pub(super) fn lower(
         set
     } else if is_set(on) {
         pilot_board_set(cx, on, None)?
-    } else if matches!(on, ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
-        && crate::references::names_source(on)
-        && cx.context != Context::Spell
-    {
-        kir::SetExpr::source()
     } else if matches!(on, ast::ObjectRef::SelfObject(_)) && crate::references::in_quoted() {
         // CR 201.5a: the card's name inside a quoted ability is its grantor,
         // which takes no counters here.
         return Err(operand("object", "quoted:self"));
-    } else if let Some(set) = card_result::linked_capture(cx, crate::references::object(on)) {
-        set
-    } else if let Some(object) = attached_host(cx, on, TargetRequirement::Permanent)? {
-        SetExpr::One { object }
-    } else if let Some(set) = named::live(cx, on)? {
-        set
-    } else if let Some(set) = referent::target_group(cx, on)? {
-        set
-    } else if let Some(set) = referent::event_members(on)? {
-        set
-    } else if matches!(
-        on,
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::PreventionEventObject(_)
-    ) {
-        // CR 608.2c: the one permanent the pronoun names.
-        match referent::permanent(cx, on)? {
-            Ref::Target { slot, .. } => SetExpr::target(slot),
-            object => SetExpr::One { object },
-        }
     } else {
-        // CR 122.1: every kind goes on any permanent the target admits.
-        printed_set(cx, on, TargetRequirement::Permanent)?
+        // CR 122.1: every kind goes on any permanent.
+        named::acts_on(cx, on, TargetRequirement::Permanent)?
     };
     Ok(cx.act(Verb::put_counters(on, counter, amount)))
 }
@@ -246,22 +222,7 @@ pub(super) fn remove(
                 Some(object_counter_kind(&spec.r#type).map_err(|_| reject())?)
             }
         };
-        let from = if is_set(from) {
-            referent::board_set(cx, from)?
-        } else if cx.context != Context::Spell && crate::references::names_source(from) {
-            SetExpr::One {
-                object: kir::Ref::Source,
-            }
-        } else if let Some(pronoun) = referent::pronoun(cx, from)? {
-            pronoun
-        } else if matches!(from, ast::ObjectRef::Target(_)) {
-            let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
-            SetExpr::One {
-                object: kir::Ref::Target { slot, member: None },
-            }
-        } else {
-            return Err(reject());
-        };
+        let from = named::acts_on(cx, from, TargetRequirement::Permanent)?;
         return Ok(cx.act(Verb::RemoveCounters {
             from,
             counter,
@@ -306,26 +267,17 @@ pub(super) fn transfer(
         return divided_transfer(cx, e, count);
     }
     let amount = fixed_positive_amount(count)?;
-    let from = if cx.context != Context::Spell && crate::references::names_source(&e.from) {
-        Ref::Source
-    } else if matches!(&*e.from, ast::ObjectRef::Target(_)) {
-        Ref::Target {
-            slot: printed_target(cx, &e.from, TargetRequirement::Permanent)?,
-            member: None,
-        }
-    } else {
-        return Err(step("move-counters", "from"));
+    // CR 122.5, 608.2c: each side is one permanent, however it is named.
+    let mut one = |object: &ast::ObjectRef, side| match named::acts_on(
+        cx,
+        object,
+        TargetRequirement::Permanent,
+    )? {
+        SetExpr::One { object } => Ok(object),
+        _ => Err(step("move-counters", side)),
     };
-    // CR 608.2c: "that creature" names the one permanent the pronoun
-    // names, as a placement's recipient does.
-    let to = if matches!(&*e.to, ast::ObjectRef::It(_) | ast::ObjectRef::That(_)) {
-        referent::permanent(cx, &e.to)?
-    } else {
-        Ref::Target {
-            slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
-            member: None,
-        }
-    };
+    let from = one(&e.from, "from")?;
+    let to = one(&e.to, "to")?;
     match &*e.counter {
         Kind::CounterSpec(spec) => Ok(cx.act(Verb::TransferCounters {
             from,

@@ -129,7 +129,7 @@ impl VerbDesc for Counters {
                     {
                         return scope("divided share outside its division's placement");
                     }
-                    if !amount.reads_per_recipient(counter) || amount.divided_share().is_some() {
+                    if !matches!(amount, Amount::Share { .. }) {
                         // CR 601.2d: a pick's announced share is put only on
                         // that pick.
                         walk.divided_hit = match on {
@@ -139,7 +139,7 @@ impl VerbDesc for Counters {
                             SetExpr::Targets { slots } => super::damage::sole_slot(slots),
                             _ => None,
                         };
-                        let read = walk.amount(amount);
+                        let read = walk.per_recipient(|walk| walk.amount(amount));
                         walk.divided_hit = None;
                         read?;
                     }
@@ -147,7 +147,7 @@ impl VerbDesc for Counters {
                 walk.part_reads(
                     &parts
                         .iter()
-                        .filter(|part| !part.amount.reads_per_recipient(&part.counter))
+                        .filter(|part| !part.amount.reads_per_recipient())
                         .map(|part| &part.amount)
                         .collect::<Vec<_>>(),
                 )
@@ -183,6 +183,7 @@ impl VerbDesc for Counters {
                                 crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
                         },
                         SetExpr::Past {
+                            of: Past::Step { .. },
                             reached: Some(ZoneExpr::Exile),
                             ..
                         },
@@ -228,9 +229,20 @@ impl VerbDesc for Counters {
                     ) if filter.only_creatures() => {}
                     // CR 608.2c, 701.15a: "goad each creature that had
                     // counters put on it this way" reads the placement.
-                    (ObjectDesignation::Goaded, on @ SetExpr::Past { .. })
-                        if walk.acted_creatures(on) => {}
-                    (ObjectDesignation::Goaded, SetExpr::Past { .. }) => {
+                    (
+                        ObjectDesignation::Goaded,
+                        on @ SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        },
+                    ) if walk.acted_creatures(on) => {}
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        },
+                    ) => {
                         return unaudited("goaded set of noncreatures");
                     }
                     // `bind_objects` proves a goaded snapshot is of creatures.
@@ -250,7 +262,7 @@ impl VerbDesc for Counters {
                     amount,
                 } in parts
                 {
-                    if !amount.reads_per_recipient(counter) {
+                    if !amount.reads_per_recipient() || amount.reads_recipient() {
                         walk.counts(Read::Step, amount)?;
                     }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
@@ -281,14 +293,17 @@ impl VerbDesc for Counters {
                 Ok(Tiers::EXECUTES)
             }
             (Verb::RemovePlayerCounters { .. }, _) => unaudited("player counter removal"),
-            // CR 122.5: the recipient is an announced permanent, or the
-            // permanent the trigger event names (CR 603.2, 608.2c).
+            // CR 122.5: the recipient is an announced permanent, the
+            // source, or the permanent the trigger event names (CR 603.2, 608.2c).
             (
                 Verb::TransferCounters {
                     from, to, counter, ..
                 },
                 None,
             ) if match to {
+                SetExpr::One {
+                    object: Ref::Source,
+                } => own(walk),
                 SetExpr::One {
                     object: Ref::Target { slot, .. },
                 } => walk.permanent_target(*slot)?,
@@ -309,10 +324,7 @@ impl VerbDesc for Counters {
                 }
                 _ => false,
             } && match from {
-                Ref::Source => {
-                    walk.env.context != Context::Spell
-                        && walk.env.source_zone == FunctioningZone::Battlefield
-                }
+                Ref::Source => own(walk),
                 Ref::Target { slot: other, .. } => walk.permanent_target(*other)?,
                 _ => false,
             } && match counter {
@@ -491,7 +503,10 @@ impl Walk<'_, '_> {
                 pool: Ref::BoundVar { .. },
             } => {}
             on if self.earlier_permanents(on) => {}
-            SetExpr::EventMembers { role } => self.event_members(*role)?,
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } => self.event_members(*role)?,
             SetExpr::TappedFor { .. } => {}
             SetExpr::Targets { .. } => self.audit_counter_targets(on)?,
             _ => return unaudited("counter recipient"),
@@ -584,4 +599,9 @@ pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Cap
             out.insert(Capability::NamedCountersV1);
         }
     }
+}
+
+/// Whether the source is a permanent its own ability can name.
+fn own(walk: &Walk<'_, '_>) -> bool {
+    walk.env.context != Context::Spell && walk.env.source_zone == FunctioningZone::Battlefield
 }

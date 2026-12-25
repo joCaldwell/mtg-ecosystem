@@ -101,7 +101,6 @@ impl VerbDesc for Player {
                                         | Verb::Discard { .. }
                                         | Verb::Sacrifice { .. }
                                         | Verb::Move { .. }
-                                        | Verb::Search { .. }
                                         | Verb::Shuffle { .. }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }
@@ -161,7 +160,7 @@ impl VerbDesc for Player {
                     if amount.is_some() {
                         return kind("discard of named cards takes no count");
                     }
-                    if !matches!(what, SetExpr::Revealed { .. }) {
+                    if what.shown_cards().is_none() {
                         return unaudited("discarded set");
                     }
                 }

@@ -502,7 +502,7 @@ pub(crate) fn lower_number(at: &mut dyn Place, amount: &ast::Amount) -> Result<A
 /// earlier instruction did.
 pub(crate) struct Printed<'a> {
     pub(crate) context: Context,
-    pub(crate) vars: &'a crate::compose::vars::VarIds,
+    pub(crate) vars: &'a crate::compose::vars::VarIds<'a>,
 }
 
 impl Place for Printed<'_> {

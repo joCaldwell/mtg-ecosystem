@@ -188,7 +188,7 @@ pub(in crate::engine) fn bind(
     for of in named {
         let entity = match of {
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 ..
             } => {
@@ -197,7 +197,7 @@ pub(in crate::engine) fn bind(
                 let task = task.ok_or("missing instruction sequence")?;
                 let objects = if departs {
                     let permanents = SetExpr::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         reached: Some(ZoneExpr::Battlefield),
                         filter: Pred::default(),
                     };

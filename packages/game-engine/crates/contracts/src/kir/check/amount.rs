@@ -90,6 +90,8 @@ impl Walk<'_, '_> {
                 RefKind::Votes { words } if (*word as usize) < words => Ok(()),
                 _ => kind("a vote's tally names one of its words"),
             },
+            // CR 113.7: an ability's uses are counted for its own source.
+            Amount::AbilityUses { .. } if self.scan => self.reference(&Ref::Source).map(drop),
             // [`Counting`] says which ability can ask it.
             Amount::AbilityUses { .. } => Ok(()),
             // CR 608.2d: read only as a division's per-recipient counter
@@ -118,7 +120,7 @@ impl Walk<'_, '_> {
             Amount::StatOf {
                 object:
                     pool @ Ref::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         role: StepRole::Objects,
                         side,
                     },

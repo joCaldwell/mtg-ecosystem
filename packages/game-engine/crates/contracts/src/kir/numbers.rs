@@ -259,7 +259,7 @@ impl Ask<'_> {
         matches!(
             self,
             Self::Held(Held::Number(Ref::Past {
-                of: Past::Kept { .. },
+                of: Past::Step { .. },
                 role: StepRole::Amount,
                 ..
             }))

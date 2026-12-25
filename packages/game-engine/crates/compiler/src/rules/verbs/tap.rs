@@ -45,6 +45,7 @@ pub(super) fn choose_permanents(
             None => Amount::Count { set: set.clone() },
         },
         set,
+        together: None,
     };
     let id = cx.vars.bind().hold();
     cx.choice = Some((id, chooser, domain));
@@ -67,7 +68,7 @@ fn free_tap(choice: &ast::ObjectRefFilter) -> bool {
         ast::Amount::Chosen(n) => n.minimum == 0 && n.maximum.is_none(),
         ast::Amount::X(_) => matches!(references::amount(&choice.count).map(|r| r.entry),
             Some(crate::resolution::RefEntry::Ref(row)) if matches!(&*row.r#ref,
-                crate::resolution::ResolvedRef::StepResult(from) if row.path == format!("{}/what/count", from.step))),
+                crate::resolution::ResolvedRef::Past(from) if from.path().is_some_and(|at| row.path == format!("{at}/what/count")))),
         _ => false,
     }
 }
@@ -96,22 +97,21 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
 
 /// CR 608.2h: every X reader reads the tap at the account's step address.
 pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let mut result = None;
     step.visit_operands(|_, node| {
         if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
             && let Some(references::Resolved {
                 entry: RefEntry::Ref(row),
             }) = references::amount(x)
-            && let ResolvedRef::StepResult(from) = *row.r#ref
-            && from.role == StepResultRole::Quantity
-            && from.step.starts_with("/effects/")
+            && let ResolvedRef::Past(Past::Number(from)) = *row.r#ref
+            && from.starts_with("/effects/")
         {
             result = Some(from);
         }
     });
     let Some(from) = result else { return Ok(None) };
-    let index = named::instruction(cx, &from.step)
+    let index = named::instruction(cx, &from)
         .filter(|&index| {
             let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
             node.unnamed().tap_choice().is_some()
@@ -133,35 +133,14 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             what: SetExpr::Pool { pool },
         }));
     }
-    let what = permanents(cx, what)?;
+    let what = named::acts_on(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Tap { what }))
 }
 
 /// Untap the named or selected permanents (CR 701.26b).
 pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    let what = permanents(cx, what)?;
+    let what = named::acts_on(cx, what, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::Untap { what }))
-}
-
-/// The permanents a status verb names or selects: a printed set, the source
-/// or its host, an earlier step's objects, targets, or a choice made now.
-pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    if is_set(what) {
-        return referent::board_set(cx, what);
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(SetExpr::source());
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(SetExpr::One { object });
-    }
-    if let Some(what) = referent::target_group(cx, what)? {
-        return Ok(what);
-    }
-    match referent::pronoun(cx, what)? {
-        Some(set) => Ok(set),
-        None => printed_set(cx, what, TargetRequirement::Permanent),
-    }
 }
 
 /// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.

@@ -221,6 +221,9 @@ pub(super) fn part_line(
             .iter()
             .filter_map(|(key, at)| Some((rooted(key)?, *at)))
             .collect(),
+        stops: (line.stops.range(offset..=offset + text.len()))
+            .filter_map(|(at, owner)| Some((*at - offset, rooted(owner)?)))
+            .collect(),
         reminders: line.reminders.clone(),
         printed_names: line
             .printed_names

@@ -86,13 +86,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             var,
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Revealed {
-                    var: pool,
-                    filter,
-                    except: None,
-                },
+                set: SetExpr::shown(pool, filter),
                 minimum: kir::Amount::fixed(minimum),
                 maximum: kir::Amount::fixed(maximum),
+                together: None,
             },
             body: Box::new(kir::Node::Seq(vec![])),
             keep: None,
@@ -125,9 +122,22 @@ impl ObjectChoice<'_> {
                     | P::ThatPlayer(_)
             )
         };
+        let count = match self.what {
+            ast::ObjectRef::Filter(selection) => Some(selection.count.as_ref()),
+            ast::ObjectRef::FromPool(pick) => Some(pick.count.as_ref()),
+            _ => None,
+        };
         self.members.is_none_or(one)
-            && matches!(self.what, ast::ObjectRef::Filter(selection)
-                if matches!(selection.count.as_ref(), ast::Amount::Fixed(count) if count.value == 1))
+            && matches!(count, Some(ast::Amount::Fixed(count)) if count.value == 1)
+    }
+
+    /// CR 608.2c: "one of them": the objects it is chosen from, when the
+    /// text named them before.
+    pub(crate) fn pool(&self) -> Option<&ast::ObjectRef> {
+        match self.what {
+            ast::ObjectRef::FromPool(pick) => Some(&pick.pool),
+            _ => None,
+        }
     }
 
     /// The filter the chosen objects satisfy.
@@ -211,9 +221,10 @@ fn printed_choice(effect: &ast::Effect) -> Option<(&ast::EffectChooseObject, Obj
     };
     let found = ObjectChoice { what, members, at };
     (choice.secret.is_none()
-        && found
-            .filter()
-            .is_some_and(|filter| filter.from_among.is_none()))
+        && (found.pool().is_some()
+            || found
+                .filter()
+                .is_some_and(|filter| filter.from_among.is_none())))
     .then_some((choice, found))
 }
 
@@ -249,6 +260,9 @@ pub(super) fn keep(
         if choice.optional.is_some() || choice.decided_by.is_some() || choice.for_each.is_some() {
             return Err(reject("selection"));
         }
+    }
+    if let ast::ObjectRef::FromPool(pick) = printed.what {
+        return one_of(cx, s, &printed, pick, may).map(Some);
     }
     let filter = printed.filter().ok_or_else(|| reject("object"))?;
     let count = match (printed.what, choice.per_permanent_type.as_deref()) {
@@ -326,6 +340,46 @@ pub(super) fn keep(
             ..Default::default()
         },
     )))
+}
+
+/// CR 608.2c-d: "choose one of them", by you or one other player, among the
+/// objects an earlier instruction left where every player sees them.
+fn one_of(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+    printed: &ObjectChoice<'_>,
+    pick: &ast::ObjectRefFromPool,
+    may: bool,
+) -> Result<
+    (
+        kir::ChoiceBy,
+        kir::ChoiceDomain,
+        crate::operands::ChosenObjects,
+    ),
+    Failure,
+> {
+    if !printed.at.is_empty() || pick.random.is_some() || pick.group_constraints.is_some() {
+        return Err(reject("selection"));
+    }
+    let chooser = match printed.members {
+        None => PlayerExpr::you(cx.context),
+        Some(who) => pilot_player(cx, who)?,
+    };
+    if chooser.is_group() {
+        return Err(reject("chooser"));
+    }
+    let set = named::live(cx, &pick.pool)?.ok_or_else(|| reject("pool"))?;
+    let up_to = may || pick.up_to.is_some();
+    Ok((
+        kir::ChoiceBy::decision(chooser),
+        selected(set.clone(), Some((&pick.count, up_to)), None)?,
+        crate::operands::ChosenObjects {
+            rest: Some(set),
+            single: printed.single(),
+            step: crate::references::step_path(s),
+            ..Default::default()
+        },
+    ))
 }
 
 /// CR 400.2, 608.2d: the permanents or graveyard cards `filter` describes,
@@ -459,6 +513,7 @@ pub(super) fn selected(
                 minimum: kir::Amount::fixed(0),
                 maximum: kir::Amount::Count { set: set.clone() },
                 set,
+                together: None,
             });
         }
         _ => return Err(reject("count")),
@@ -470,6 +525,7 @@ pub(super) fn selected(
         set,
         minimum: kir::Amount::fixed(if up_to { 0 } else { count.value }),
         maximum: kir::Amount::fixed(count.value),
+        together: None,
     })
 }
 

@@ -133,6 +133,7 @@ fn lower_amass(
                     set: armies,
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(kir::Node::Seq(vec![
                     kir::Node::Do(Verb::put_counters(
@@ -322,6 +323,22 @@ fn lower_sentence_steps<'a>(
             let _names = vars.names.scope();
             let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
+            })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        // CR 608.2c, 608.2f: a loop whose body has sentences of its own.
+        if let ast::Effect::ForEach(e) = s
+            && let Some(each) = for_each::by_member(e)
+        {
+            if reads(at..at + 1) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let _names = vars.names.scope();
+            let instruction = for_each::members(&mut cx, each, &e.effects, |p, slots, effects| {
+                append_spell_effects(p, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);

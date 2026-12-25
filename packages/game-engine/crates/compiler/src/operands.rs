@@ -31,8 +31,8 @@ pub(crate) use extremum::{GreatestAmong, greatest_among};
 pub(crate) use filters::{
     FilterSite, attacked_planeswalker, attacked_player, board_filter, held_keyword,
     lower_board_set, lower_counter_comparison, lower_filter, lower_filter_for,
-    lower_fixed_property, lower_object_filter, measured_property, one_filter, present_fields,
-    relations, standing_object, take_relations, type_alternatives,
+    lower_fixed_property, lower_object_filter, measured_property, one_filter, own_stat,
+    present_fields, relations, standing_object, take_relations, type_alternatives,
 };
 use filters::{
     excluded_object, filter_property, lower_color_cardinality, lower_control,
@@ -49,11 +49,11 @@ pub(crate) use printed::{
 };
 pub(crate) use scope::{
     CHOSEN_TERMS, ChoiceScope, ChosenObjects, EventRoles, Floor, Named, Scope, as_member,
-    chosen_card_type, chosen_cards_of, chosen_color, chosen_number, chosen_objects, chosen_one,
-    chosen_player, chosen_result, chosen_subtype, chosen_terms, counters_put_set, each_of,
-    given_word, is_pile, is_set, kept_link, kept_links, kept_player_link, kept_rest, kept_word,
-    names_chosen, next_link, open_choice, open_kept, open_value, picked_rest, read_die_result,
-    read_vote_count, reads_chosen, the_chosen_player,
+    chosen_card_type, chosen_cards_of, chosen_color, chosen_from, chosen_number, chosen_objects,
+    chosen_one, chosen_player, chosen_result, chosen_subtype, chosen_terms, counters_put_set,
+    each_of, given_word, is_pile, is_set, kept_link, kept_links, kept_player_link, kept_rest,
+    kept_word, names_chosen, next_link, open_choice, open_kept, open_value, picked_rest,
+    read_die_result, read_vote_count, reads_chosen, the_chosen_player,
 };
 pub(crate) use stack_objects::stack_kinds;
 use stack_objects::{aimed, aims};

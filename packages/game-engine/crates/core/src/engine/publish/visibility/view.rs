@@ -257,7 +257,6 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
     Ok(PermittedView {
         known_searched_hand: txn.known_hand_rows(viewer)?,
         known_library_positions: txn.known_library_positions(viewer)?,
-        revealed_library_cards: txn.revealed_library_cards()?,
         revealed_face_down: txn.state.knowledge.visibility[viewer.0 as usize]
             .revealed_face_down
             .clone(),

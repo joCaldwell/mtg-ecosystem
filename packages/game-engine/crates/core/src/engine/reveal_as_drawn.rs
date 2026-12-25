@@ -140,7 +140,7 @@ fn step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
     // CR 701.20a: the revealed card is shown to every player.
     if input.flag(Flag::Accept)? {
         txn.commit(
-            ProposedEvent::RevealFound {
+            ProposedEvent::RevealFromHand {
                 player,
                 objects: vec![object],
                 source: Some(object),

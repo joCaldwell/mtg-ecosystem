@@ -107,11 +107,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             body: Box::new(kir::Node::ForEach {
                 var: member.id(),
                 over: kir::Domain::Objects {
-                    set: SetExpr::Revealed {
-                        var,
-                        filter: kir::Pred(vec![]),
-                        except: None,
-                    },
+                    set: SetExpr::shown(var, kir::Pred(vec![])),
                 },
                 body: Box::new(kir::Node::Do(Verb::Move {
                     what: SetExpr::One {
@@ -160,11 +156,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let player = PlayerExpr::Is {
         who: Ref::BoundVar { id: actor.id() },
     };
-    let revealed = |var| SetExpr::Revealed {
-        var,
-        filter: kir::Pred(vec![]),
-        except: None,
-    };
+    let revealed = |var| SetExpr::shown(var, kir::Pred(vec![]));
     let entry = Node::ForEach {
         var: member.id(),
         over: Domain::Objects {
@@ -194,6 +186,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                     set: revealed(pool.id()),
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(entry),
                 keep: None,

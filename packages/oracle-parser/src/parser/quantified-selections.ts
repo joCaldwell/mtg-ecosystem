@@ -104,8 +104,9 @@ export function parseBareTargets(c: Cursor, startsNoun: (c: Cursor) => boolean):
 export function parseTheOther(c: Cursor): Extract<ObjectRef, { ref: "rest" }> | null {
   return c.attempt(c => {
     if (!c.words("the", "other")) return null;
+    c.word("one");
     const next = c.peek();
-    if (next?.kind === "word" && !["into", "onto", "on", "in", "to", "from"].includes(next.value)) return null;
+    if (next?.kind === "word" && !["into", "onto", "on", "in", "to", "from", "with"].includes(next.value)) return null;
     if (next && next.kind !== "word" && next.kind !== "punct") return null;
     return { ref: "rest" };
   });

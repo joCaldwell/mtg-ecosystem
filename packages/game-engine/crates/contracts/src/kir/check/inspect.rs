@@ -15,13 +15,21 @@ impl Walk<'_, '_> {
         visibility: InspectVisibility,
         body: &Node,
     ) -> Result<(), KirError> {
-        self.single_player(viewer)?;
-        if visibility == InspectVisibility::Unshown {
-            return self.manifest_prefix(var, viewer, source, body);
+        // CR 701.23i: several players search their own zones at once.
+        if let InspectSource::Search { of, .. } = source
+            && of.is_group()
+            && viewer == of
+        {
+            self.control_player(viewer, false)?;
+        } else {
+            self.single_player(viewer)?;
+            if visibility == InspectVisibility::Unshown {
+                return self.manifest_prefix(var, viewer, source, body);
+            }
+            // CR 701.20e: a look shows cards to one player, who stays the one
+            // viewer while the body is performed.
+            self.inspected_player(viewer)?;
         }
-        // CR 701.20e: a look shows cards to one player, who stays the one
-        // viewer while the body is performed.
-        self.inspected_player(viewer)?;
         let until = match source {
             InspectSource::LibraryTop {
                 player,
@@ -80,7 +88,7 @@ impl Walk<'_, '_> {
                     return unaudited("inspected objects");
                 }
                 match set {
-                    SetExpr::Revealed { .. } => self.control_set(set)?,
+                    set if set.shown_cards().is_some() => self.control_set(set)?,
                     SetExpr::Pool {
                         pool: Ref::BoundVar { id },
                     } if self.scan || self.card_pool(*id).is_some_and(|pool| pool.hand) => {
@@ -90,12 +98,24 @@ impl Walk<'_, '_> {
                 }
                 None
             }
+            InspectSource::Search { of, zones } => {
+                if of != viewer {
+                    self.inspected_player(of)?;
+                }
+                if visibility != InspectVisibility::Private
+                    || zones.is_empty()
+                    || zones.iter().collect::<BTreeSet<_>>().len() != zones.len()
+                {
+                    return unaudited("searched zones");
+                }
+                None
+            }
         };
         self.bind(var, RefKind::Inspected)?;
         let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
             if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
             || matches!(source, InspectSource::Objects {
-                set: SetExpr::Revealed { var, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
+                set: SetExpr::Past { of: Past::Shown { var }, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
             } if self.single_vars.contains(var));
         self.pick(var, single, visibility == InspectVisibility::Public);
         // CR 701.20a: the found cards are revealed library cards;
@@ -113,8 +133,14 @@ impl Walk<'_, '_> {
         let zone = match source {
             InspectSource::LibraryTop { player, .. } => Some((player.clone(), false)),
             InspectSource::Hand { player } => Some((player.clone(), true)),
-            InspectSource::Objects { set } => match set {
-                SetExpr::Revealed { var, .. } => self
+            InspectSource::Search { of, zones } => {
+                Some((of.clone(), zones[..] == [SearchZone::Hand]))
+            }
+            InspectSource::Objects { set } => match set.whole() {
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                } => self
                     .inspected_zone(*var)
                     .map(|zone| (zone.player.clone(), zone.hand)),
                 SetExpr::Pool {
@@ -125,19 +151,24 @@ impl Walk<'_, '_> {
                 _ => None,
             },
         };
-        if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
+        let searched = matches!(source, InspectSource::Search { .. });
+        if let Some((player, hand)) = zone.filter(|(player, _)| searched || !player.is_group()) {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
                     var,
                     player: player.clone(),
                     hand,
+                    searched,
                     viewer: (visibility == InspectVisibility::Private).then(|| viewer.clone()),
                 });
             }
         }
         let looked = visibility == InspectVisibility::Private
             && viewer.is_you()
-            && matches!(source, InspectSource::LibraryTop { .. });
+            && matches!(
+                source,
+                InspectSource::LibraryTop { .. } | InspectSource::Search { .. }
+            );
         if looked {
             self.looked.push(var);
         }
@@ -215,15 +246,34 @@ impl Walk<'_, '_> {
         if !actor || !library || fixed_count(count).is_none() {
             return unaudited("unshown inspection subject");
         }
+        // CR 406.3: or cards exiled from there face down.
+        if let Node::Do(Verb::Move {
+            what,
+            to:
+                Destination::Exile {
+                    counters,
+                    face_down: true,
+                },
+        }) = body
+            && counters.is_empty()
+            && *what == SetExpr::shown(var, Pred::default())
+        {
+            return Ok(());
+        }
+        if matches!(body, Node::Do(Verb::Move { what, to: Destination::ExileLinkedToSource { face_down: true } })
+            if *what == SetExpr::shown(var, Pred::default()))
+        {
+            return Ok(());
+        }
         let Node::ForEach {
             var: member,
             over:
                 Domain::Objects {
                     set:
-                        SetExpr::Revealed {
-                            var: pool,
+                        SetExpr::Past {
+                            of: Past::Shown { var: pool },
                             filter,
-                            except: None,
+                            ..
                         },
                 },
             body: step,

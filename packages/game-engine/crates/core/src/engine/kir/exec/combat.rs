@@ -130,7 +130,7 @@ fn combat_rule_kinds(
         Scope::Target {
             target:
                 SetExpr::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     ..
                 },
         } => {

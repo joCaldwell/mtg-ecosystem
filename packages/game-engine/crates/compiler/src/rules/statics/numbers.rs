@@ -10,10 +10,45 @@ pub(super) fn counted_set(
     filter: &ast::ObjectFilter,
     controller: Option<PlayerExpr>,
 ) -> Result<SetExpr, Failure> {
+    counted_beside(filter, controller, None)
+}
+
+/// CR 611.3a, 613.4c: the same, counted for a permanent the effect changes:
+/// "for each other creature that shares a creature type with it".
+pub(super) fn counted_beside(
+    filter: &ast::ObjectFilter,
+    controller: Option<PlayerExpr>,
+    changed: Option<&kir::Ref>,
+) -> Result<SetExpr, Failure> {
     // Another object is read from the printed node, not from a copy.
     let related = relations(filter, standing_object).map_err(|_| gap("count:relation"))?;
     let mut terms = filter.clone();
     take_relations(&mut terms);
+    let mut beside = vec![];
+    if let Some(changed) = changed {
+        if let Some(ast::ObjectFilterOtherThan::AffectedObject(_)) = terms.other_than.as_deref() {
+            terms.other_than = None;
+            beside.push(Atom::IsNot { object: *changed });
+        }
+        let shared = crate::operands::shared_value(filter, &mut terms, |with| match with {
+            ast::CharacteristicOperand::Object(object)
+                if matches!(
+                    &*object.what,
+                    ast::CharacteristicOperandObjectWhat::AffectedObject(_)
+                ) =>
+            {
+                Ok(SetExpr::One { object: *changed })
+            }
+            ast::CharacteristicOperand::Object(object)
+                if let ast::CharacteristicOperandObjectWhat::ObjectRef(what) = &*object.what
+                    && standing_object(what).is_ok_and(|named| named == *changed) =>
+            {
+                Ok(SetExpr::One { object: *changed })
+            }
+            _ => Err(gap("count:characteristic")),
+        })?;
+        beside.extend(shared);
+    }
     let you = PlayerExpr::static_controller();
     let zone = terms.zone.take();
     let owner = zone.as_deref().and(controller.clone());
@@ -44,6 +79,7 @@ pub(super) fn counted_set(
         .0
         .extend(controller.map(|player| Atom::ControlledBy { player }));
     filter.0.extend(related);
+    filter.0.extend(beside);
     Ok(SetExpr::Matching { zone, filter })
 }
 

@@ -340,7 +340,7 @@ pub(in crate::engine) fn object_cost_event(
             paid_action(txn, object, KeywordAction::Behold)?
         }
         // CR 701.20a: shown to every player.
-        Act::Reveal | Act::Behold => ProposedEvent::RevealFound {
+        Act::Reveal | Act::Behold => ProposedEvent::RevealFromHand {
             player,
             objects: vec![object],
             source,

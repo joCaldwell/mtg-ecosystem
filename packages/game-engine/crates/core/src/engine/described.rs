@@ -129,14 +129,6 @@ impl<'a> Binder<'a> {
         })
     }
 
-    /// The same description where "you" is `player`, who chooses.
-    pub(super) fn for_player(self, player: PlayerId) -> Self {
-        Self {
-            you: player,
-            ..self
-        }
-    }
-
     /// CR 604.1, 611.3a, 613: a static ability of `source`, at a moment.
     pub(super) fn holding(source: &'a Object, at: ReadAt<'a>) -> Self {
         Self {
@@ -279,7 +271,7 @@ impl<'a> Binder<'a> {
 
     /// CR 112.1, 113.1c, 605.3b: whether `entry` is a complete spell or ability
     /// of the sorts `holds` names that `is` describes.
-    fn is_stack_object(
+    pub(super) fn is_stack_object(
         &self,
         txn: &RulesTxn,
         entry: &StackInstance,

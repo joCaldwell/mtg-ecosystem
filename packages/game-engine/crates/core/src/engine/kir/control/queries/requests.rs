@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, Pred, SetExpr, ValueDomain, ValueKind};
+use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, ValueDomain, ValueKind};
 
-use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
+use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, finding, in_turn};
 use crate::engine::{
     Candidate, Decision, Flag, Frame, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape,
     kept, stored_history,
@@ -214,13 +214,18 @@ fn object_pick_request(
         )));
     }
     Ok(
-        if candidates.is_empty() && !cards.as_ref().is_some_and(CardPick::hidden) {
+        if candidates.is_empty()
+            && !cards.as_ref().is_some_and(CardPick::hidden)
+            && !task.finds(node)
+        {
             None
         } else {
             Some(txn.pick(
                 player,
                 if node.separated().is_some() {
                     Reason::SeparatePiles
+                } else if task.finds(node) {
+                    Reason::SearchLibrary
                 } else if cards.is_some() {
                     Reason::ResolveCardChoice
                 } else if minimum == 1 && maximum == 1 {
@@ -271,9 +276,6 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
         return txn.collect_request(task);
     }
-    if let Some(progress) = task.search_progress() {
-        return txn.search_request(task, progress);
-    }
     if let Stage::Step(StepProgress::PartitionCaptured { captured }) = &task.stage {
         return txn.partition_request(task, captured).map(Some);
     }
@@ -319,7 +321,7 @@ pub(in crate::engine::kir::control) fn offered_pick(
     maximum: usize,
 ) -> Result<(Vec<ObjectId>, usize, usize), String> {
     let Node::Choose {
-        domain: ChoiceDomain::Objects { set, .. },
+        domain: domain @ ChoiceDomain::Objects { set, .. },
         ..
     } = node
     else {
@@ -331,8 +333,27 @@ pub(in crate::engine::kir::control) fn offered_pick(
         .copied()
         .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
         .collect();
+    if let (Some(together), Some((picked, maximum))) = (node.found_together(), task.found_so_far())
+    {
+        let fit = match picked.len() < maximum {
+            true => finding::fitting(txn, task, together, &objects, picked)?,
+            false => vec![],
+        };
+        let one = usize::from(!fit.is_empty());
+        let owed = usize::from(finding::owes(txn, task, domain, picked, &fit)?);
+        return Ok((fit, owed, one));
+    }
+    // CR 701.23b: what must be found is not asked about.
+    let found = task.found_so_far().map_or(&[][..], |(found, _)| found);
+    // CR 701.23a: a search for no cards still looks, and is asked alike
+    // whatever is there.
+    let none = maximum == 0 && task.finds(node);
+    let objects: Vec<_> = (objects.into_iter())
+        .filter(|card| !none && !found.contains(card))
+        .collect();
     let size = objects.len();
-    Ok((objects, minimum.min(size), maximum.min(size)))
+    let left = |bound: usize| bound.saturating_sub(found.len()).min(size);
+    Ok((objects, left(minimum), left(maximum)))
 }
 
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
@@ -346,16 +367,12 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (
             Stage::Ask(AskKind::PickInspected { .. }),
             Node::Choose {
-                domain:
-                    ChoiceDomain::Objects {
-                        set: SetExpr::Revealed { var, except, .. },
-                        ..
-                    },
+                domain: ChoiceDomain::Objects { set, .. },
                 ..
             },
-        ) => Ok(!txn
-            .revealed_objects(task, *var, &Pred::default(), *except)?
-            .is_empty()),
+        ) if let Some(shown) = set.shown_cards() => {
+            Ok(!txn.revealed_objects(task, shown.any())?.is_empty())
+        }
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
         }

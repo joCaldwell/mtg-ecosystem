@@ -81,11 +81,10 @@ pub(super) fn lower(
             {
                 let var = crate::references::shown_hand(&player)
                     .ok_or_else(|| step("discard", "whole_hand_filter"))?;
-                let what = Some(SetExpr::Revealed {
+                let what = Some(SetExpr::shown(
                     var,
-                    filter: crate::operands::lower_card_filter(&cards.filter)?,
-                    except: None,
-                });
+                    crate::operands::lower_card_filter(&cards.filter)?,
+                ));
                 return Ok(cx.act(Verb::Discard {
                     player,
                     amount: None,

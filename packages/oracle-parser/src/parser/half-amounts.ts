@@ -100,6 +100,7 @@ export function parseWithSentenceRounding<T extends object>(c: Cursor, body: () 
     c.fold(node, start);
     unresolved.delete(node);
   }
+  c.complete(result, c.tokens.slice(start, c.pos));
   return result;
 }
 

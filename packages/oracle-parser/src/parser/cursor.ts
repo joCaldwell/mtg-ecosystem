@@ -121,6 +121,16 @@ export class Cursor {
     }
   }
 
+  /** Attribute a completing clause to `node`, which may have been rebuilt
+   * and so carry no production of its own. */
+  complete(node: object, tokens: readonly Token[]): void {
+    if (!this.printed) return;
+    if (this.printed.origin(node)) return this.foldTokens(node, tokens);
+    const checkpoint = this.printed.checkpoint();
+    this.printed.hull(node, tokens);
+    this.noteWrite(checkpoint);
+  }
+
   foldOrigin(node: object, clause: object): void {
     if (this.printed) {
       const checkpoint = this.printed.checkpoint();

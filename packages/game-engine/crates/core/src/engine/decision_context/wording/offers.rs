@@ -18,7 +18,8 @@ use mtg_contracts::{
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
         CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, KeywordAction,
-        LibraryPlace, Node, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
+        LibraryPlace, Node, Past, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        ZoneExpr,
     },
 };
 
@@ -434,9 +435,7 @@ fn plain_words(step: &Node) -> Option<Selection> {
             | Destination::ExileLinkedToSource { .. } => "Exile?",
             Destination::OwnerHand => "Put into hand?",
             Destination::OwnerGraveyard => "Put into the graveyard?",
-            Destination::OneTappedRestOwnerHand | Destination::Battlefield { .. } => {
-                "Put into play?"
-            }
+            Destination::Battlefield { .. } => "Put into play?",
             Destination::Library { at, .. } => match at {
                 LibraryPlace::Shuffled { .. } => "Shuffle into the library?",
                 LibraryPlace::Top => "Put on top?",
@@ -447,12 +446,14 @@ fn plain_words(step: &Node) -> Option<Selection> {
         };
         (prompt, choices::destination(to), choices::unmoved(to))
     };
+    if step.searches() {
+        return Some(("Search your library?", "Search", "Skip search"));
+    }
     Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
             ("Draw a card?", "Draw", "Skip draw")
         }
         Some(Draw { .. }) => ("Draw cards?", "Draw", "Skip draw"),
-        Some(Search { .. }) => ("Search your library?", "Search", "Skip search"),
         Some(Discard { .. }) => ("Discard?", "Discard", "Skip discard"),
         Some(Sacrifice {
             what: SetExpr::One { .. },
@@ -613,6 +614,7 @@ pub(super) fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
             chooser: ChoiceBy::Decision { player, .. },
             ..
         } => return player == chooser,
+        Node::Inspect { viewer, .. } if step.searches() => return viewer == chooser,
         _ => return false,
     };
     match verb {
@@ -623,8 +625,7 @@ pub(super) fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
         | SetLife { player, .. }
         | Mill { player, .. }
         | Sacrifice { player, .. }
-        | Search { player, .. }
-        | Shuffle { player }
+        | Shuffle { player, .. }
         | CreateTokens {
             controller: player, ..
         }
@@ -722,8 +723,7 @@ pub(super) fn steps(node: &Node) -> Vec<&Node> {
 pub(super) fn printed_steps<'a>(steps: impl IntoIterator<Item = &'a Node>) -> Vec<&'a Node> {
     let mut steps: Vec<_> = steps.into_iter().collect();
     steps.dedup_by(|next, prior| {
-        matches!(prior.verb(), Some(Verb::Search { .. }))
-            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
+        prior.searches() && matches!(next.verb(), Some(Verb::Shuffle { .. }))
     });
     steps
 }
@@ -886,10 +886,10 @@ fn named_prompt(
             return None;
         }
         let id = match what {
-            SetExpr::Revealed {
-                var,
+            SetExpr::Past {
+                of: Past::Shown { var },
                 filter,
-                except: None,
+                ..
             } if filter.is_empty() => task.sole_inspected(*var)?,
             SetExpr::One {
                 object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
@@ -960,13 +960,15 @@ fn named_prompt(
 /// what the first one moved ("exile it, then return it").
 fn moves_one(node: &Node) -> bool {
     let steps = steps(node);
-    let is_move =
-        |step: &&&Node| matches!(step.verb(), Some(Verb::Move { .. } | Verb::Search { .. }));
+    let is_move = |step: &&&Node| step.searches() || matches!(step.verb(), Some(Verb::Move { .. }));
     let again = |step: &&Node| {
         matches!(
             step.verb(),
             Some(Verb::Move {
-                what: SetExpr::Past { .. },
+                what: SetExpr::Past {
+                    of: Past::Step { .. },
+                    ..
+                },
                 ..
             })
         )
@@ -1148,10 +1150,7 @@ pub(super) fn optional(
         let tapped = forced
             || matches!(
                 node.and_then(choices::movement),
-                Some(
-                    Destination::Battlefield { tapped: true, .. }
-                        | Destination::OneTappedRestOwnerHand
-                )
+                Some(Destination::Battlefield { tapped: true, .. })
             );
         replacement::entry(choice, tapped, d, ctx)
     } else {
@@ -1193,7 +1192,11 @@ pub(super) fn optional(
                     // What happens to the card it would have cast (CR 701.57a).
                     let no = match next_step(txn, task).and_then(Node::verb) {
                         Some(Verb::Move {
-                            what: kept @ SetExpr::Past { .. },
+                            what:
+                                kept @ SetExpr::Past {
+                                    of: Past::Step { .. },
+                                    ..
+                                },
                             to: Destination::OwnerHand,
                         }) if node.verb().is_some_and(
                             |verb| matches!(verb, Verb::Play { what, .. } if what == kept),

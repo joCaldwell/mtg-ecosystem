@@ -23,6 +23,8 @@ import { extname, join, resolve, sep } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import type { Database } from "./sqlite.ts";
 import { type Actor, PermissionError, requireAdmin, requireDeckOwner } from "./actor.ts";
+import { handleLobby } from "./lobbies.ts";
+import { LOBBY_ROUTES, routePattern, type TogetherRoute } from "./together.ts";
 import { commentInbox, deckComments, deleteComment, markCommentsSeen, postComment, setCommentsOff } from "./comments.ts";
 import { readRequestBody } from "./http-body.ts";
 import { databaseGate } from "./auth-database.ts";
@@ -174,7 +176,7 @@ const GAME_NATIVE = /^\/api\/games\/[a-f0-9]{32}\/native\//;
 /** What a suspended account may still write (§19.6): leave, cut off its
  * agents and servers, block people, leave a playgroup, mark mentions and
  * comments read, delete comments, report focus, make a deck private and turn its comments off. */
-const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
+const SUSPENDED_WRITES = /^(?:DELETE \/api\/(?:account|account\/oauth|settings\/tokens\/\d+|servers\/[a-f0-9]{32}|blocks\/[a-z0-9_-]+)|POST \/api\/(?:blocks|playgroups\/\d+\/leave|(?:lobbies|games)\/[a-f0-9]{32}\/leave|playgroups\/mentions\/seen|comments\/seen)|DELETE \/api\/comments\/\d+|(?:PUT|POST) \/api\/focus)$/;
 function stillWritable(method: string, path: string, body: Record<string, unknown>): boolean {
   if (SUSPENDED_WRITES.test(`${method} ${path}`)) return true;
   if (method === "PATCH" && /^\/api\/public\/decks\/[0-9A-Za-z]+\/comments$/.test(path)) return body.off === true;
@@ -246,7 +248,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
     // Profile art must be a printing the lookup below offered; saving reads only its cache.
     route("PATCH", /^\/api\/account\/profile$/, (actor,_p,body) => updateProfile(db,actor,body,id => artPrintings.cached(actor.user_id, id)));
-    route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor));
+    route("GET", /^\/api\/account\/export$/, actor => exportAccount(db,actor,application?.tables?.game));
     route("DELETE", /^\/api\/account$/, (actor,_p,body) => {
       deleteAccount(db,actor,String(body.handle ?? ""));
       for (const stream of listeners.get(actor.user_id) ?? []) stream.end();
@@ -308,6 +310,11 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   });
   route("DELETE", /^\/api\/playgroups\/posts\/(\d+)$/, (actor, [id]) => (tell(deletePost(db, actor, num(id)).members), { ok: true }));
   route("POST", /^\/api\/playgroups\/mentions\/seen$/, (actor, _p, body) => markMentionsSeen(db, actor, body));
+  // ---------- playing with friends (contract §18.9); UI only, no MCP tool ----------
+  for (const [name, { method, path }] of Object.entries(LOBBY_ROUTES) as [keyof typeof LOBBY_ROUTES, TogetherRoute][]) {
+    if (name === "preview") publicRoute(routePattern(path), (viewer, [code], body) => handleLobby(db, name, viewer, code, body));
+    else route(method, routePattern(path), (actor, [id], body) => handleLobby(db, name, actor, id, body));
+  }
   // ---------- deck comments and suggestions (contract §19.1, §19.3); UI only, no MCP tool ----------
   // Told: the deck's owner and people mentioned (their Inbox), and fellow members whose feed shows it.
   const told = (inboxes: number[], feeds: number[]) => {
@@ -966,7 +973,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         if (mode === "hosted") {
           // A live game's moves and reads are many and cheap, like table writes.
           rateLimit(GAME_NATIVE.test(url.pathname) ? "game" : "ui", String(actor.user_id));
-          if (!["GET", "HEAD"].includes(req.method ?? "")) await withDatabase(() => requireWritable(db, actor));
+          if (!["GET", "HEAD"].includes(req.method ?? "") && !stillWritable(req.method ?? "", url.pathname, {})) await withDatabase(() => requireWritable(db, actor));
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }
         res.setHeader("Cache-Control", "no-store");

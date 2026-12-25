@@ -3,14 +3,14 @@
 //! cast keeps them until it can no longer be reversed.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use linked_returns::ExileLink;
+use linked_returns::LinkRow;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CastFrom {
     object: Object,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    links: Vec<ExileLink>,
+    links: Vec<LinkRow>,
     /// CR 903.9a: its owner could still put this commander into the command
     /// zone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

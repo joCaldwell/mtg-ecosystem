@@ -160,14 +160,17 @@ pub(super) fn outcome(
 ) -> Result<kir::Node, Failure> {
     use crate::compose::names::nodes;
     let timing = cx.program.timing;
-    let mut program = SpellProgram::instructions(timing);
+    // CR 601.2c: an outcome may read what the program already targets.
+    let mut fresh = SpellProgram::instructions(timing);
+    fresh.targets.clone_from(&cx.program.targets);
+    let mut program = fresh.clone();
     // CR 608.2c: each outcome's names stay clear of the program's and of the
     // other outcomes'.
     cx.vars.names.reserve(nodes(&cx.program.instructions));
     references::own_program(|| branch(&mut program, cx.slots, effects))?;
     let instructions = std::mem::take(&mut program.instructions);
     cx.vars.names.reserve(nodes(&instructions));
-    if program != SpellProgram::instructions(timing) {
+    if program != fresh {
         return Err(reject("outcome_program"));
     }
     let mut nodes: Vec<kir::Node> = instructions

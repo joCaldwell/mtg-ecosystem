@@ -402,17 +402,21 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
         .values()
         .any(|o| o.copy_ends.is_some())
     {
+        let objects = &txn.state.rules.objects;
+        let ending = (objects.iter()).filter(|(_, o)| o.copy_ends.is_some());
+        let ending: Vec<_> = ending.map(|(card, _)| card).collect();
         txn.rules_mut().objects.mutate_where(
             |o| o.copy_ends.is_some(),
             |object| {
                 if let Some(CopyEnd { then }) = object.copy_ends.take() {
                     let merges = object.merged.len().saturating_sub(1);
                     object.copy = CopiedValues::rebased(object.copy.take(), merges, then);
-                    // CR 607.2d: what the ended copy's abilities asked goes with it.
-                    object.choices.retain(|row| !row.copied);
                 }
             },
         );
+        for card in ending {
+            txn.forget_copied_choices(card);
+        }
     }
     let mut previous = Vec::new();
     if txn

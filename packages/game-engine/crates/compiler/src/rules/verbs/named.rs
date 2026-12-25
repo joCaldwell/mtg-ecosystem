@@ -1,13 +1,13 @@
-//! CR 400.7j, 608.2c, 608.2h: the objects of an earlier step, as the block
-//! account named them. The account decides which step a mention names; what
-//! that step leaves to find is `kir::supplies`. One read for every verb: an
-//! action takes the live objects, a value takes the facts of the one object.
+//! CR 400.7j, 608.2c, 608.2h: the one reader of what a word names ([`name`]).
+//! The block account decides which target, event object or step a mention
+//! means; what a step leaves to find is `kir::supplies`. Every verb asks here
+//! what to act on ([`acts_on`]), and refuses only what a rule forbids it.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::compose::linked_exile;
 use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
-use crate::resolution::vocabulary::{RefEntry, ResolvedRef, ResolvedRefStepResult, StepResultRole};
+use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 /// An earlier step whose objects a mention names.
 pub(super) struct Earlier {
@@ -18,6 +18,8 @@ pub(super) struct Earlier {
     /// Whether the step copied the source's linked cards, which may be one or
     /// several (CR 607.3).
     linked: bool,
+    /// Whether they are cards from the top of your library.
+    pub(super) yours: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +31,10 @@ enum At {
 }
 
 impl Earlier {
+    pub(super) fn permanents(&self) -> bool {
+        self.supply.permanents()
+    }
+
     /// The step's name, given now if it has none.
     pub(super) fn name(&self, cx: &mut StepCx<'_>) -> u32 {
         match self.at {
@@ -43,49 +49,89 @@ impl Earlier {
 /// one (CR 603.7c). A selection names the step that printed it as its own
 /// operand. `None` when it is no instruction of its own, or records no
 /// objects.
-pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Earlier> {
+pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
     let selected = ["/on", "/what", "/to/ref"].iter();
-    let steps: Vec<_> = match result.role {
-        StepResultRole::Objects => vec![result.step.as_str()],
-        StepResultRole::Selection => selected
-            .filter_map(|field| result.step.strip_suffix(field))
+    let steps: Vec<_> = match result {
+        Past::Step(at) => vec![at.as_str()],
+        Past::Picked(at) => selected
+            .filter_map(|field| at.strip_suffix(field))
             .collect(),
         _ => return None,
     };
     let find = |step: &&str| references::instruction_of(step);
     let Some(index) = steps.iter().find_map(find) else {
         let taken = |step: &&str| cx.vars.takes.step(step);
-        let (index, supply, made) = steps.iter().find_map(taken)?;
+        let (index, left) = steps.iter().find_map(taken)?;
         return Some(Earlier {
             at: At::Creator(index),
-            supply,
-            made,
-            linked: false,
+            supply: left.supply,
+            made: left.made,
+            linked: left.linked,
+            yours: left.yours,
         });
     };
     let index = own(cx, index)?;
     let supply = supply(&cx.program.instructions, index)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
-    let creates = matches!(
-        kir::step_producer_verb(node),
-        Some(kir::Producer {
-            verb: Verb::CreateTokens { .. },
-            ..
-        })
-    );
-    let linked = matches!(
-        node.verb(),
-        Some(Verb::CopyCard {
-            what: SetExpr::LinkedExile { .. },
-            ..
-        })
-    );
     Some(Earlier {
-        linked,
+        linked: copies_linked(node),
+        yours: from_your_library(node),
         at: At::Own(index),
-        made: supply.enters() || creates,
+        made: makes(node, &supply),
         supply,
     })
+}
+
+/// CR 607.3: whether the step `node` copies "the exiled card", which may be
+/// several, and then so are its copies.
+pub(crate) fn copies_linked(node: &kir::Node) -> bool {
+    match node.unnamed() {
+        kir::Node::Do(Verb::CopyCard { what, .. })
+        | kir::Node::ForEach {
+            over: kir::Domain::Objects { set: what },
+            ..
+        } => what.reads_links(),
+        _ => false,
+    }
+}
+
+/// CR 400.3: whether the step `node` took its cards from the top of your
+/// library, so "your hand" is their owner's.
+pub(crate) fn from_your_library(node: &kir::Node) -> bool {
+    match node.unnamed() {
+        kir::Node::Do(Verb::ExileLibraryTop { player, .. })
+        | kir::Node::Inspect {
+            source: kir::InspectSource::LibraryTop { player, .. },
+            ..
+        } => player.is_you(),
+        _ => false,
+    }
+}
+
+/// Whether the step `node` put or made its objects where they are.
+fn makes(node: &kir::Node, supply: &kir::Supply) -> bool {
+    let verb = kir::step_producer_verb(node).map(|step| step.verb);
+    supply.enters() || matches!(verb, Some(Verb::CreateTokens { .. }))
+}
+
+/// CR 400.7j, 608.2h: the facts read of a thing a step left as `supply`:
+/// what the step made of it, or what it was; `card` when the text calls it a
+/// card.
+fn side(supply: &kir::Supply, made: bool, card: bool) -> kir::Side {
+    match made || card && supply.home != kir::Home::Hidden {
+        true => kir::Side::Became,
+        false => kir::Side::Was,
+    }
+}
+
+/// CR 608.2c, 608.2h: the one object the step `node`, called `of`, left, as
+/// an "if" after it reads it.
+pub(crate) fn left(node: &kir::Node, of: kir::Past, supply: &kir::Supply, card: bool) -> Ref {
+    Ref::Past {
+        of,
+        role: kir::StepRole::Objects,
+        side: Some(side(supply, makes(node, supply), card)),
+    }
 }
 
 /// CR 608.2c, 700.2: the instruction the archive path `step` lowered to: one
@@ -121,19 +167,23 @@ pub(super) fn acted_object(cx: &StepCx<'_>, id: u32) -> Option<Ref> {
 
 /// What the instruction at `index` supplies, given those before it.
 pub(crate) fn supply(instructions: &[Instruction], index: usize) -> Option<kir::Supply> {
-    let earlier = &instructions[..index];
+    let nodes = instructions[..=index].iter();
+    let nodes: Vec<_> = nodes.map(|Instruction::Kernel { node, .. }| node).collect();
+    supplied(&nodes, index)
+}
+
+/// What the step at `index` of `nodes` supplies, given those before it.
+pub(crate) fn supplied(nodes: &[&kir::Node], index: usize) -> Option<kir::Supply> {
+    let earlier = &nodes[..index];
     let kept = |id: u32| {
         (earlier.iter())
-            .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-            .and_then(|at| supply(instructions, at))
+            .position(|node| node.kept() == Some(id))
+            .and_then(|at| supplied(nodes, at))
             .is_some_and(|supply| supply.one)
     };
-    let var = |id: u32| {
-        (earlier.iter()).any(|Instruction::Kernel { node, .. }| holds_one(node.unnamed(), id))
-    };
-    let Instruction::Kernel { node, .. } = &instructions[index];
+    let var = |id: u32| (earlier.iter()).any(|node| holds_one(node.unnamed(), id));
     kir::supplies(
-        node,
+        nodes[index],
         kir::Singles {
             kept: &kept,
             var: &var,
@@ -180,12 +230,12 @@ pub(crate) fn plural(object: &ast::ObjectRef) -> Option<bool> {
 }
 
 /// The step result an answer of the account names.
-pub(super) fn step_result(resolved: Resolved) -> Option<ResolvedRefStepResult> {
+pub(super) fn step_result(resolved: Resolved) -> Option<Past> {
     let RefEntry::Ref(entry) = resolved.entry else {
         return None;
     };
     match *entry.r#ref {
-        ResolvedRef::StepResult(result) => Some(*result),
+        ResolvedRef::Past(past) if past.own() => Some(past),
         _ => None,
     }
 }
@@ -206,15 +256,15 @@ pub(super) fn earlier(
 }
 
 fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
-    if found.supply.one == plural && !(plural && found.linked) {
+    if found.supply.one == plural && !found.linked {
         return Err(operand("result", "movement_cardinality"));
     }
     Ok(found)
 }
 
-/// CR 607.2a: the cards exiled with the source that match `cards`. Once this
-/// ability has moved one of them, every one still in exile is another; what
-/// it exiled itself would have to be left out, which no reader does.
+/// CR 607.2a: the cards exiled with the source that match `cards`. "Other"
+/// ones are not those this ability exiled just now. Once it has moved one of
+/// them, every one still in exile is another.
 pub(super) fn linked(
     cx: &mut StepCx<'_>,
     mut cards: ast::ObjectFilter,
@@ -224,40 +274,156 @@ pub(super) fn linked(
             node.unnamed(),
             kir::Node::Choose {
                 domain: kir::ChoiceDomain::Objects {
-                    set: SetExpr::LinkedExile { .. },
+                    set: SetExpr::Past {
+                        of: kir::Past::Linked { .. },
+                        ..
+                    },
                     ..
                 },
                 ..
             }
         )
     };
-    if cards.other.take().is_some() && !cx.program.instructions.last().is_some_and(took) {
-        return Err(operand("filter", "linked_exile_other"));
+    let other = cards.other.take().is_some();
+    let set = SetExpr::linked(crate::operands::lower_card_filter(&cards)?);
+    if !other || cx.program.instructions.last().is_some_and(took) {
+        return Ok(set);
     }
-    Ok(SetExpr::LinkedExile {
-        filter: crate::operands::lower_card_filter(&cards)?,
-    })
+    let mut own = vec![];
+    for index in cx.floor.instructions..cx.program.instructions.len() {
+        let exiled = supply(&cx.program.instructions, index)
+            .filter(|supply| supply.home == kir::Home::Reached(kir::ZoneExpr::Exile));
+        if let Some(exiled) = exiled {
+            let id = card_result::keep(cx, index);
+            own.extend(exiled.live(id));
+        }
+    }
+    match own.is_empty() {
+        true => Err(operand("filter", "linked_exile_other")),
+        false => Ok(set.without(own)),
+    }
 }
 
-/// CR 400.7j, 603.7c, 608.2c: the live objects of the earlier step `object`
-/// names, or the one its creator's event or target was, for an action on them.
+/// What the reader of a word does with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Want {
+    /// CR 400.7j: the object as it is now, or the one it became.
+    Act,
+    /// CR 608.2h: what it is, or last was.
+    Measure,
+}
+
+/// What a word names.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Referent {
+    One(Ref),
+    Group(SetExpr),
+}
+
+impl Referent {
+    pub(super) fn set(self) -> SetExpr {
+        match self {
+            Self::One(object) => SetExpr::One { object },
+            Self::Group(set) => set,
+        }
+    }
+}
+
+/// CR 400.7, 603.7c, 608.2c, 608.2h: what `object` names: the source, a
+/// target, the event's object, or what an earlier step, the cost or the
+/// ability that created this one acted on. `None` for a description, which
+/// names nothing yet.
+pub(super) fn name(
+    cx: &mut StepCx<'_>,
+    object: &ast::ObjectRef,
+    want: Want,
+) -> Result<Option<Referent>, Failure> {
+    if want == Want::Measure {
+        return referent::facts(cx, object).map(|facts| Some(Referent::One(facts)));
+    }
+    if let Some(all) = crate::operands::each_of(object) {
+        return name(cx, all, want);
+    }
+    let group = |set| Ok(Some(Referent::Group(set)));
+    if let Some(cards) = linked_exile::cards(object) {
+        return group(linked(cx, cards)?);
+    }
+    if is_set(object) {
+        return Ok(card_result::set_this_way(cx, object)?.map(Referent::Group));
+    }
+    if let Some((set, _)) = referent::inspection(object) {
+        return group(set);
+    }
+    if let Some(set) = card_result::counted_group(cx, object)
+        .or_else(|| card_result::linked_capture(cx, references::object(object)))
+    {
+        return group(set);
+    }
+    referent::live(cx, object)
+}
+
+/// CR 608.2c, 611.2c: the objects an instruction acts on together: a set, the
+/// source, its host, what a pronoun names, or a target or choice of its own.
+pub(super) fn acts_on(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<SetExpr, Failure> {
+    if is_set(what) {
+        return referent::board_set(cx, what);
+    }
+    if references::names_source(what) && cx.context != Context::Spell {
+        return Ok(SetExpr::source());
+    }
+    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
+        return Ok(SetExpr::One { object });
+    }
+    if let Some(named) = name(cx, what, Want::Act)? {
+        if requirement == TargetRequirement::Permanent {
+            referent::on_battlefield(cx, &named)?;
+        }
+        return Ok(named.set());
+    }
+    printed_set(cx, what, requirement)
+}
+
+/// CR 400.7j, 608.2c: the live objects a back reference names.
 pub(super) fn live(
     cx: &mut StepCx<'_>,
     object: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
-    if let Some(cards) = linked_exile::cards(object) {
-        return linked(cx, cards).map(Some);
-    }
-    if let Some(set) = referent::taken(cx, object) {
-        return Ok(Some(set));
-    }
-    let Some(found) = earlier(cx, object)? else {
-        return Ok(None);
-    };
-    acted(cx, &found).map(Some)
+    Ok(name(cx, object, Want::Act)?.map(Referent::set))
 }
 
-/// CR 608.2c, 611.2c: [`live`], for a recipient's "they".
+/// CR 608.2c, 700.2: the one step of this mode before `end` that acted on
+/// `named` and moved it, which is where a later mention finds it (CR 400.7j).
+pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Earlier>, Failure> {
+    let start = cx.floor.instructions;
+    let steps = cx.program.instructions.get(start..end).unwrap_or_default();
+    let moved = |at: &usize| kir::references_moved_object(std::slice::from_ref(&steps[*at]), named);
+    let Some(at) = (0..steps.len()).rev().find(moved) else {
+        return Ok(None);
+    };
+    // CR 400.7: its cards are found only where that step alone put them.
+    let whole = |Instruction::Kernel { node, .. }: &Instruction| {
+        kir::step_producer_verb(node)
+            .is_some_and(|step| step.on() == Some(&SetExpr::One { object: named }))
+    };
+    let gone = || operand("object", "CR 400.7:moved");
+    if !whole(&steps[at]) {
+        return Err(gone());
+    }
+    let supply = supply(&cx.program.instructions, start + at).ok_or_else(gone)?;
+    Ok(Some(Earlier {
+        at: At::Own(start + at),
+        made: supply.enters(),
+        supply,
+        linked: false,
+        yours: false,
+    }))
+}
+
+/// CR 608.2c, 611.2c: [`name`], for a recipient's "they".
 pub(super) fn recipients(
     cx: &mut StepCx<'_>,
     what: &ast::EffectGainAbilitiesWhat,
@@ -267,7 +433,12 @@ pub(super) fn recipients(
         .and_then(|result| step(cx, &result));
     match found {
         Some(found) => acted(cx, &agreed(found, true)?).map(Some),
-        None => Ok(None),
+        None => match references::recipient(what).map(|they| they.entry) {
+            Some(RefEntry::Ref(row)) if matches!(*row.r#ref, ResolvedRef::Together(_)) => {
+                referent::together(cx, &row.r#ref).map(Some)
+            }
+            _ => Ok(None),
+        },
     }
 }
 
@@ -300,7 +471,7 @@ pub(super) fn measured(
 /// text calls it a card.
 pub(super) fn facts(
     cx: &mut StepCx<'_>,
-    result: &ResolvedRefStepResult,
+    result: &Past,
     card: bool,
 ) -> Result<Option<Ref>, Failure> {
     let past = |of, side| Ref::Past {
@@ -308,44 +479,20 @@ pub(super) fn facts(
         role: kir::StepRole::Objects,
         side: Some(side),
     };
-    if result.step.starts_with("/costs/")
-        && matches!(
-            result.role,
-            StepResultRole::Objects | StepResultRole::Selection
-        )
-    {
+    if (result.objects()).is_some_and(|at| at.starts_with("/costs/")) {
         return Ok(Some(past(kir::Past::Cost, kir::Side::Was)));
     }
     let Some(found) = step(cx, result) else {
         return Ok(None);
     };
     let found = agreed(found, false)?;
-    let side = if found.made || card && found.supply.home != kir::Home::Hidden {
-        kir::Side::Became
-    } else {
-        kir::Side::Was
-    };
+    let side = side(&found.supply, found.made, card);
     let id = found.name(cx);
-    Ok(Some(past(kir::Past::Kept { id }, side)))
-}
-
-/// CR 400.7j, 608.2c: the one live object of the step `result` names, for an
-/// operand that is a single object.
-pub(super) fn one(
-    cx: &mut StepCx<'_>,
-    result: &ResolvedRefStepResult,
-) -> Result<Option<Ref>, Failure> {
-    let Some(found) = step(cx, result) else {
-        return Ok(None);
-    };
-    let set = acted(cx, &agreed(found, false)?)?;
-    Ok(set
-        .kept_id()
-        .map(|id| Ref::kept(id, kir::StepRole::Objects)))
+    Ok(Some(past(kir::Past::Step { id }, side)))
 }
 
 /// Whether a mention's noun is "card".
-pub(super) fn names_card(object: &ast::ObjectRef) -> bool {
+pub(crate) fn names_card(object: &ast::ObjectRef) -> bool {
     let filter = match object {
         ast::ObjectRef::That(mention) => &mention.filter,
         ast::ObjectRef::Related(mention) => &mention.filter,

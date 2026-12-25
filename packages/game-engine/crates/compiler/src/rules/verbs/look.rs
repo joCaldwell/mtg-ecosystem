@@ -111,7 +111,9 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         kir::InspectSource::LibraryTop { player, .. } | kir::InspectSource::Hand { player } => {
             player.clone()
         }
-        kir::InspectSource::Objects { .. } => return Err(reject("object")),
+        kir::InspectSource::Objects { .. } | kir::InspectSource::Search { .. } => {
+            return Err(reject("object"));
+        }
     };
     // CR 608.2d: a choice among the looked-at cards is its own step inside
     // this inspection: `choose_object` for a hand, `selection` for a

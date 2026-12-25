@@ -120,6 +120,7 @@ pub(super) fn death_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                         counters: vec![kir::EntryCounter {
                             counter,
                             amount: kir::Amount::fixed(1),
+                            only: None,
                         }],
                         attacking: None,
                         attached: None,

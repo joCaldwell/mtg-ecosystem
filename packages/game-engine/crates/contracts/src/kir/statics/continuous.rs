@@ -122,9 +122,13 @@ pub(super) fn validate_continuous(
             Change::PowerToughness { power, toughness } => {
                 [power, toughness].into_iter().any(|amount| {
                     amount.any_ask(|ask| {
-                        matches!(ask, Ask::Thing { object: Ref::BoundVar { id }, .. }
-                        if Some(*id) == affects.member())
-                    })
+                    matches!(ask, Ask::Thing { object: Ref::BoundVar { id }, .. }
+                            if Some(*id) == affects.member())
+                        || matches!(ask, Ask::Things { set: SetExpr::Matching { filter, .. }, .. }
+                        if filter.any_object(&|object| {
+                            matches!(object, Ref::BoundVar { id } if Some(*id) == affects.member())
+                        }))
+                })
                 })
             }
             Change::SetPowerToughness { power, toughness } => [power, toughness]

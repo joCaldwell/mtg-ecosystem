@@ -149,6 +149,7 @@ pub(super) fn move_replacement(
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Source,
                 },
+                except: None,
             })));
         }
         Then::Steps(steps) => {

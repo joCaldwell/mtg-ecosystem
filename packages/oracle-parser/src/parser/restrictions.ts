@@ -149,7 +149,9 @@ export function parseActivationRules(c: Cursor): ActivationRules | null {
         return true;
       })) { /* every restriction is retained */ }
       if (c.isWord("and", "but") || c.isPunct(",")) return null;
+      const end = c.pos;
       if (!c.punct(".") && !c.done()) return null;
+      c.fold(allowed ?? restrictions.at(-1)!, end);
     } while (!c.done());
     const restriction: ActivationRestriction | undefined = restrictions.length === 0 ? undefined
       : restrictions.length === 1 ? restrictions[0] : { restriction: "all-of", restrictions };

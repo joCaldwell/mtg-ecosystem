@@ -240,6 +240,13 @@ fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
             "life 1=40; life 0=38",
         ),
         (
+            "beside Inkshield it is a choice only for the hit both can stop",
+            &[INKSHIELD, PALM],
+            "any; 0B Grizzly Bears; 0B Llanowar Elves; 1H Inkshield; 1H Deflecting Palm; 1B Plains*4; 1B Swamp*2; 1B Mountain; libs Forest*6",
+            "atk 0->1,1->1; pass; play 2 pay=4,5,6,8,9 check; pass; play 3 pay=7,10 prio; to_choice; pickc 0; settle; blk -; to_choice; chk offer_count=2; recover; pick 1; to Main2",
+            "life 1=40; life 0=38; tok 1:Inkling Token=1",
+        ),
+        (
             "but not for damage that can't be prevented",
             &[PALM, FRENZIED_BALOTH],
             "0B Grizzly Bears; 1H Deflecting Palm; 1B Mountain; 1B Plains; 0B Frenzied Baloth; libs Forest*6",

@@ -1,4 +1,6 @@
 use super::*;
+use crate::resolution::vocabulary::Past as Left;
+use mtg_contracts::kir::Past;
 
 /// What an ability's resolving instructions may refer back to besides their
 /// own steps: the trigger's event roles (CR 603.2, 608.2h) and whether the
@@ -26,6 +28,7 @@ pub(crate) struct EventRoles {
     objects: u32,
     battlefield_objects: u32,
     source_objects: u32,
+    members: u32,
     /// CR 400.3: every permanent the event sees die is a card you own.
     your_dead: bool,
     source_card: bool,
@@ -43,8 +46,12 @@ impl EventRoles {
         let mut objects = 0;
         let mut battlefield_objects = 0;
         let mut source_objects = 0;
+        let mut members = 0;
         for role in kir::EventObjectRole::ALL {
             let bit = 1 << role as u32;
+            if pattern.supplies_members(role) {
+                members |= bit;
+            }
             if pattern.supplies_battlefield_object(role) {
                 battlefield_objects |= bit;
             }
@@ -63,6 +70,7 @@ impl EventRoles {
             objects,
             battlefield_objects,
             source_objects,
+            members,
             your_dead: pattern.alternatives().all(|leaf| {
                 leaf.object_role_predicate(kir::EventObjectRole::Died)
                     .is_some_and(|object| {
@@ -100,6 +108,10 @@ impl EventRoles {
         ]
         .into_iter()
         .find(|&role| self.supplies_object(role))
+    }
+
+    pub(crate) fn supplies_members(self, role: kir::EventObjectRole) -> bool {
+        self.members & (1 << role as u32) != 0
     }
 
     pub(crate) fn supplies_battlefield_object(self, role: kir::EventObjectRole) -> bool {
@@ -605,10 +617,10 @@ fn without_chosen(mut set: SetExpr, var: u32) -> Option<SetExpr> {
         SetExpr::Matching { filter, .. } => filter.0.push(Atom::IsNot {
             object: Ref::BoundVar { id: var },
         }),
-        SetExpr::Revealed {
-            except: except @ None,
+        SetExpr::Past {
+            of: Past::Shown { .. },
             ..
-        } => *except = Some(var),
+        } => set = set.without([SetExpr::shown(var, Pred::default())]),
         _ => return None,
     }
     Some(set)
@@ -640,12 +652,8 @@ pub(crate) fn chosen_objects(what: &ast::ObjectRef) -> Option<SetExpr> {
         return None;
     }
     let (var, chosen) = read_objects()?;
-    if let Some(SetExpr::Revealed { .. }) = chosen.rest {
-        return Some(SetExpr::Revealed {
-            var,
-            filter: Pred::default(),
-            except: None,
-        });
+    if (chosen.rest.as_ref()).is_some_and(|rest| rest.shown_cards().is_some()) {
+        return Some(SetExpr::shown(var, Pred::default()));
     }
     Some(SetExpr::Pool {
         pool: Ref::BoundVar { id: var },
@@ -700,8 +708,6 @@ fn pile(what: &ast::ObjectRef) -> bool {
 }
 
 pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
-    use crate::resolution::vocabulary::StepResultRole;
-
     if pile(what) {
         return open_objects(|chosen| chosen.pile) == Some(true);
     }
@@ -717,28 +723,26 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
             | ast::ObjectRef::Them(_)
             | ast::ObjectRef::ChoiceResult(_)
     ) && crate::references::step_result(what).is_some_and(|result| {
-        result.role == StepResultRole::Selection
-            && open_objects(|chosen| chosen.at(&result.step)) == Some(true)
+        matches!(result, Left::Picked(at) if open_objects(|chosen| chosen.at(&at)) == Some(true))
     })
 }
 
 /// CR 608.2c: the open choice's own object, when the block account resolved a
 /// mention of one object to that choice's step.
-pub(crate) fn chosen_one(
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-) -> Option<Ref> {
+pub(crate) fn chosen_one(result: &Left) -> Option<Ref> {
     chosen_result(result, true)
 }
 
+/// The set the open choice of objects was made from.
+pub(crate) fn chosen_from() -> Option<SetExpr> {
+    open_objects(|chosen| chosen.rest.clone()).flatten()
+}
+
 /// CR 608.2c: what "other" leaves out after a choice: every chosen object.
-pub(crate) fn chosen_result(
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-    single: bool,
-) -> Option<Ref> {
-    use crate::resolution::vocabulary::StepResultRole as Role;
-    let named = matches!(result.role, Role::Selection | Role::Objects)
-        && open_objects(|chosen| (chosen.single || !single) && chosen.at(&result.step))
-            == Some(true);
+pub(crate) fn chosen_result(result: &Left, single: bool) -> Option<Ref> {
+    let named = result.objects().is_some_and(|at| {
+        open_objects(|chosen| (chosen.single || !single) && chosen.at(at)) == Some(true)
+    });
     let (id, _) = named.then(read_objects)??;
     Some(Ref::BoundVar { id })
 }

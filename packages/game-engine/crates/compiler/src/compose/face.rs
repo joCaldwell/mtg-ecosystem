@@ -27,7 +27,7 @@ struct BlockCtx<'a> {
     installed: &'a ast::Ability,
     refs: &'a [crate::resolution::RefEntry],
     segments: &'a [(Vec<String>, usize, usize)],
-    vars: &'a VarIds,
+    vars: &'a VarIds<'a>,
     producer: bool,
 }
 
@@ -161,7 +161,8 @@ pub(super) fn compose_face(
         };
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
-        let vars = VarIds::default();
+        let mut vars = VarIds::default();
+        vars.block = Some((resolution, block, &typed_blocks[block]));
         // CR 614.12c: an anchor option may only add its abilities.
         let before = matches!(anchors[block], Some(anchor_words::Anchor::Option { .. }))
             .then(|| definition.clone());

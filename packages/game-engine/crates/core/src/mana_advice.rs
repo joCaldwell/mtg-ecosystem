@@ -14,7 +14,7 @@ use self::planner::{Flow, Makes, Planner, Saved, Source, add_mana};
 use self::quote::{departure_stable, plan_quote, stable_departures};
 use crate::query;
 use crate::query::mana_made::ManaMade;
-use mtg_contracts::kir::{Amount, PickedValue, Pred, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{Amount, Past, PickedValue, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{
     Act, CardKind, Catalog, Color, CostTerm, ManaAbility, ManaColors, ManaCost, ManaProduction, On,
     Quantity,
@@ -242,7 +242,10 @@ fn view_condition(
                 .map(|p| i64::from(p.hand_count)),
             // CR 607.2a: the face-up exiled rows the view links to the source,
             // without those only exiled until it leaves (CR 610.3).
-            SetExpr::LinkedExile { .. } => {
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => {
                 let source = &source?.handle;
                 i64::try_from(
                     view.objects

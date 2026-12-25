@@ -2,6 +2,26 @@
 use super::*;
 
 impl Walker<'_> {
+    /// The one "any target" accounted so far (CR 115.4).
+    fn any_target(&self) -> Option<i64> {
+        let mut slots = self.out.iter().filter_map(|entry| match entry {
+            RefEntry::Ref(row) => match row.r#ref.as_ref() {
+                ResolvedRef::Target(target)
+                    if matches!(
+                        entry_path(entry).strip_suffix("/to").and_then(|at| self.paths.effect(at)),
+                        Some(ast::Effect::Damage(damage))
+                            if matches!(*damage.to, ast::DamageTarget::AnyTarget(_))
+                    ) =>
+                {
+                    Some(target.slot)
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        slots.next().filter(|_| slots.next().is_none())
+    }
+
     /// Account a player reference at `path`. Returns `Ok(true)` when the
     /// caller should return early without walking the player node's children.
     pub(super) fn player_reference(&mut self, path: &str, printed: &str, you: You) -> Proof<bool> {
@@ -18,7 +38,7 @@ impl Walker<'_> {
             matches!(self.paths.effect(step), Some(ast::Effect::ChooseOption(_)))
         }) {
             self.evaluated(path.to_owned());
-            self.member_row(path);
+            self.member_mention(path);
             return Ok(true);
         }
         let Some(player) = self.paths.player(path) else {
@@ -33,8 +53,7 @@ impl Walker<'_> {
             P::TargetPlayer(_) | P::TargetOpponent(_) => {
                 let slot = self.target(path)?;
                 self.refer(path.to_owned(), target_ref(slot));
-                self.named.push((Named::Player, path.to_owned()));
-                self.player_row(path, Ok(Candidate::Named(target_ref(slot))));
+                self.player_mention(path, Ok(Candidate::Named(target_ref(slot))));
             }
             // CR 608.2c: "the owner of target permanent" is one player
             // a later "that player" or "they" may name.
@@ -52,7 +71,7 @@ impl Walker<'_> {
                     PlayerRelation::Controller
                 };
                 let slot = self.target(&format!("{path}/of"))?;
-                self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
+                self.player_mention(path, Ok(Candidate::Related(relation, target_ref(slot))));
             }
             // CR 608.2c-d: "choose an opponent" binds the player that the
             // following instructions name.
@@ -64,7 +83,7 @@ impl Walker<'_> {
                 }) =>
             {
                 self.evaluated(path.to_owned());
-                self.player_row(path, Ok(Candidate::Named(bound_var(path))));
+                self.player_mention(path, Ok(Candidate::Named(bound_var(path))));
             }
             // CR 400.3: a permanent is returned to its owner's hand.
             P::APlayer(_)
@@ -74,7 +93,7 @@ impl Walker<'_> {
                             if super::super::events::leave_destination(put).is_some()) =>
             {
                 self.evaluated(path.to_owned());
-                self.player_row(
+                self.player_mention(
                     path,
                     Ok(Candidate::Related(
                         PlayerRelation::Owner,
@@ -92,18 +111,16 @@ impl Walker<'_> {
                 } else {
                     "ref:evaluated"
                 };
-                self.player_row(path, Err(code));
+                self.player_mention(path, Err(code));
             }
             // A member of the group an instruction evaluates is in
             // scope only within that instruction.
             P::EachOpponent(_) | P::EachPlayer(_) => {
                 self.evaluated(path.to_owned());
                 if !path.strip_suffix("/base").is_some_and(|set| {
-                    self.player_rows
-                        .iter()
-                        .any(|row| row.member && row.at == set)
+                    (self.player_mentioned(set)).is_some_and(|player| player.reach == Reach::Member)
                 }) {
-                    self.member_row(path);
+                    self.member_mention(path);
                 }
             }
             // CR 118.12: "any opponent may": each of them decides.
@@ -114,13 +131,23 @@ impl Walker<'_> {
             {
                 self.evaluated(path.to_owned());
             }
+            // CR 608.2h: one target read both ways; its own mention names it.
+            // CR 115.4: after "any target" that is the target itself.
+            P::ThatPlayerOrController(_) => {
+                self.evaluated(path.to_owned());
+                if let Some(slot) = self.any_target() {
+                    self.refer(format!("{path}/of"), target_ref(slot));
+                    self.player_mention(path, Err("ref:evaluated"));
+                    return Ok(true);
+                }
+            }
             P::EachOpponentOf(_) => {
                 self.evaluated(path.to_owned());
-                self.member_row(path);
+                self.member_mention(path);
             }
             P::Group(group) if listed_player_group(group) => {
                 self.evaluated(path.to_owned());
-                self.member_row(path);
+                self.member_mention(path);
             }
             // CR 502.3: "each other player's untap step" is every player
             // but the static's controller, fixed by the typed untap
@@ -149,7 +176,7 @@ impl Walker<'_> {
             player if each_other_player(player) => {
                 self.evaluated(path.to_owned());
                 self.evaluated(format!("{path}/base"));
-                self.member_row(path);
+                self.member_mention(path);
                 return Ok(true);
             }
             // CR 608.2c: resolved once every mention is recorded.
@@ -195,13 +222,13 @@ impl Walker<'_> {
                         self.derive(path.to_owned(), *relation, of.clone());
                     }
                 }
-                self.player_row(path, Ok(candidate));
+                self.player_mention(path, Ok(candidate));
             }
             P::AttackingPlayer(_) if !in_trigger => {
                 let player =
                     kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingPlayer);
-                if !self.player_rows.iter().any(|row| {
-                    event_mention(&row.at) && row.named == Ok(Candidate::Named(player.clone()))
+                if !self.players().any(|(named, at)| {
+                    event_mention(at) && named.who == Ok(Candidate::Named(player.clone()))
                 }) {
                     return Err(no("player:attacking-player"));
                 }
@@ -255,7 +282,7 @@ impl Walker<'_> {
                 if let Some(read) = crate::rules::card_result::player_result_read(filtered) =>
             {
                 let prior = self.player_result_antecedent(path, filtered, read)?;
-                self.refer(path.to_owned(), step_result(prior, StepResultRole::Player));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Player(prior)));
             }
             // CR 102.2-102.3, 608.2h: the players a count reads, each by
             // its own measure; the base and filter are walked as members.
@@ -306,7 +333,7 @@ impl Walker<'_> {
                     _ => return Err(Decline(format!("player:filtered:{}", fields.join("+")))),
                 }
                 self.evaluated(path.to_owned());
-                self.member_row(path);
+                self.member_mention(path);
             }
             P::ReplacementEventPlayer(player)
                 if let Some(affected) = self
@@ -330,8 +357,7 @@ impl Walker<'_> {
             // "a player of choice" (S2); the enchanted player (S4); the
             // attacking player (S3); an event's player in a replacement
             // or prevention (S5); the monarch and the initiative
-            // (designations); "your team" (CR 102.3-102.4); "that player
-            // or that permanent's controller" (a union of sorts); the
+            // (designations); "your team" (CR 102.3-102.4); the
             // active player and a definite player (no accounted role).
             P::Filtered(_)
             | P::ThosePlayers(_)
@@ -345,7 +371,6 @@ impl Walker<'_> {
             | P::TheMonarch(_)
             | P::TheInitiativeHolder(_)
             | P::YourTeam(_)
-            | P::ThatPlayerOrController(_)
             | P::ActivePlayer(_)
             | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
             // A definite player whose tie a player breaks by choice.
@@ -360,14 +385,14 @@ impl Walker<'_> {
     /// CR 115.1, 608.2c: whom "the chosen player" names after "choose target
     /// opponent": the one player an earlier step declared.
     fn declared_player(&self, path: &str) -> Option<ResolvedRef> {
-        let mut declared = self.player_rows.iter().filter_map(|row| {
-            let step = row.at.strip_suffix("/what")?;
+        let mut declared = self.players().filter_map(|(player, at)| {
+            let step = at.strip_suffix("/what")?;
             if !matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
-                || self.before(&row.at, path) != Some(true)
+                || self.before(at, path) != Some(true)
             {
                 return None;
             }
-            match &row.named {
+            match &player.who {
                 Ok(Candidate::Named(player)) => Some(player.clone()),
                 _ => None,
             }

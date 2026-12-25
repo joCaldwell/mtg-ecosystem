@@ -263,10 +263,14 @@ impl Walk<'_, '_> {
                         set: from,
                         minimum,
                         maximum,
+                        together,
                     },
                 body,
                 ..
-            } => self.choose_objects(node, *var, chooser, from, minimum, maximum, body),
+            } => {
+                self.picked_together(from, together.as_ref(), minimum, maximum)?;
+                self.choose_objects(node, *var, chooser, from, minimum, maximum, body)
+            }
             Node::Choose {
                 var,
                 chooser:

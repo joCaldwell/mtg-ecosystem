@@ -49,7 +49,9 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         }
         Atom::Power { value, .. }
         | Atom::Toughness { value, .. }
-        | Atom::ManaValue { value, .. } => value.as_fixed().is_some(),
+        | Atom::ManaValue { value, .. } => {
+            value.as_fixed().is_some() || value.described_stat().is_some()
+        }
         // CR 122.1: the count of a named counter kind, or of every counter.
         Atom::Counters { counter, value, .. } => counter_test_valid(counter.as_ref(), value),
         Atom::IsNot { object } => *object == Ref::Source,

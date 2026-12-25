@@ -113,8 +113,15 @@ impl VerbDesc for Tokens {
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
-                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
-                    SetExpr::LinkedExile { .. } => true,
+                    SetExpr::Past {
+                        of: Past::Step { .. },
+                        reached,
+                        ..
+                    } => *reached == Some(ZoneExpr::Exile),
+                    SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    } => true,
                     _ => false,
                 };
                 if !exiled || count.as_fixed().is_none() {
@@ -270,7 +277,9 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
             } => {}
-            player if player.is_group() => self.names(player)?,
+            player if player.is_group() || player.target_or_controller_slot().is_some() => {
+                self.names(player)?
+            }
             _ => return unaudited("token controller"),
         }
         if let TokenSpec::Copy { original, .. } = token {
@@ -332,6 +341,10 @@ impl Walk<'_, '_> {
     /// answer.
     pub(super) fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
+            // CR 607.2a: a card exiled with the source.
+            Ref::BoundVar { id } if self.linked_pool == Some(*id) => {
+                copy_original(OriginalDomain::Reference)
+            }
             Ref::BoundVar { id } => self
                 .permanent_choices
                 .iter()
@@ -374,7 +387,7 @@ impl Walk<'_, '_> {
                 ..
             } => copy_original(OriginalDomain::Reference),
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 side,
             } if (self.producer(*id)).is_some_and(|step| step.copied(*side)) => {
@@ -437,7 +450,9 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
         } else {
             CopyOriginal::Permanent
         }),
-        OriginalDomain::Reference => Some(CopyOriginal::Permanent),
+        // "For each of those creatures, create a copy of that creature".
+        OriginalDomain::Chosen(SetExpr::Targets { .. } | SetExpr::Past { .. })
+        | OriginalDomain::Reference => Some(CopyOriginal::Permanent),
         _ => None,
     }
 }

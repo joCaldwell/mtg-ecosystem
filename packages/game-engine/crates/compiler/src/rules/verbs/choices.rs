@@ -282,8 +282,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
             .all(|(i, next)| names_value(next) == (i == 0) && (i > 0 || next.bindings.is_none())),
     };
     // "Choose a card of that color from it. That player discards that card."
+    // A search is several steps too.
     let picks = |sentence: &&ast::Sentence| {
-        (sentence.steps.iter()).any(|step| matches!(step, ast::Effect::ChooseObject(_)))
+        (sentence.steps.iter())
+            .any(|step| matches!(step, ast::Effect::ChooseObject(_) | ast::Effect::Search(_)))
     };
     let nearest = nearest && !sentences.peek().is_some_and(picks);
     // Only conditions read a name: `compose::inspection` folds the steps
@@ -379,7 +381,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
     drop(scope);
     let reads_placement = |node: &kir::Node| {
         kir::past_reads(node)
-            .is_some_and(|reads| reads.contains(&kir::Past::Kept { id: placement }))
+            .is_some_and(|reads| reads.contains(&kir::Past::Step { id: placement }))
     };
     if body.iter().skip(1).any(reads_placement) {
         let own = body.remove(0);
@@ -398,7 +400,8 @@ pub(super) fn try_lower_resolution_choice<'a>(
     };
     // An earlier step's result is proved against the program, which does
     // not hold this body's own steps yet.
-    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+    let proved = |of: &kir::Past| of.kept_id().is_some_and(|id| cx.kept(id).is_some());
+    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.iter().all(proved)) {
         return Err(step(verb, "unlowered"));
     }
     let source_block = cx.source_block;
@@ -453,6 +456,7 @@ pub(super) fn tied(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Instru
                 set,
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(node),
             keep: None,
@@ -551,19 +555,24 @@ pub(super) fn choose_one<'c, T>(
     }
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            // The choice binds nothing (its body is empty), so no later
-            // node can read this id and its guard is released at once.
-            var: cx.vars.bind().id(),
-            chooser: kir::ChoiceBy::decision(chooser),
-            domain: kir::ChoiceDomain::Instructions {
-                options,
-                may_be_impossible: false,
-            },
-            body: Box::new(kir::Node::Seq(vec![])),
-            keep: None,
-        },
+        node: either(cx, chooser, options),
     })
+}
+
+/// CR 608.2d: `chooser` performs one of `options`.
+pub(super) fn either(cx: &StepCx<'_>, chooser: PlayerExpr, options: Vec<kir::Node>) -> kir::Node {
+    kir::Node::Choose {
+        // The choice binds nothing (its body is empty), so no later
+        // node can read this id and its guard is released at once.
+        var: cx.vars.bind().id(),
+        chooser: kir::ChoiceBy::decision(chooser),
+        domain: kir::ChoiceDomain::Instructions {
+            options,
+            may_be_impossible: false,
+        },
+        body: Box::new(kir::Node::Seq(vec![])),
+        keep: None,
+    }
 }
 
 /// CR 701.55a, 701.55d: a player faces a villainous choice, or each member of

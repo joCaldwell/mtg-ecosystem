@@ -7,9 +7,10 @@ use mtg_contracts::kir::{
 
 use super::super::super::{Binding, Task};
 use super::super::Taken;
+use super::library::library_depth;
 use crate::engine::{
-    AttachmentHost, Object, ObjectId, PlayerId, Resolving, RulesTxn, StackInstance, TargetUse,
-    Zone, faces::EnteringFace, kir::EntryTerms,
+    AttachmentHost, Object, ObjectId, PlayerId, ProposedEvent, Resolving, RulesTxn, StackInstance,
+    TargetUse, Zone, faces::EnteringFace, kir::EntryTerms,
 };
 
 impl RulesTxn {
@@ -24,6 +25,22 @@ impl RulesTxn {
     }
 
     /// The destination zone of `object` for this step (CR 400.3).
+    #[inline]
+    /// The event that puts `object` where `to` says.
+    pub(in crate::engine) fn moving_event(
+        &self,
+        object: ObjectId,
+        to: &Destination,
+    ) -> Result<ProposedEvent, String> {
+        Ok(match library_depth(to) {
+            Some(depth) => ProposedEvent::PutInOwnerLibrary { object, depth },
+            None => ProposedEvent::Move {
+                object,
+                destination: move_zone(self, object, to)?,
+            },
+        })
+    }
+
     #[inline]
     pub(in crate::engine::kir::control::evaluated) fn move_zone(
         &self,
@@ -79,9 +96,6 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
         Destination::Command => Zone::Command { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
-        Destination::OneTappedRestOwnerHand => {
-            return Err("search destination outside a search".into());
-        }
     })
 }
 
@@ -164,7 +178,14 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     ) {
         return Ok(MoveOrigin::Hand);
     }
-    if matches!(what, SetExpr::Past { .. }) {
+    if matches!(
+        what,
+        SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        }
+    ) || what.event_cards()
+    {
         return Ok(MoveOrigin::Result);
     }
     if let Some(origin) = picked_from(txn, task, what)? {
@@ -199,8 +220,12 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     zone: ZoneExpr::Command { .. },
                     ..
                 } => Some(MoveOrigin::Command),
-                SetExpr::LinkedExile { .. } => Some(MoveOrigin::Exile),
-                SetExpr::Past { .. } => Some(MoveOrigin::Result),
+                set if set.reads_links() => Some(MoveOrigin::Exile),
+                SetExpr::Past {
+                    of: Past::Step { .. },
+                    ..
+                } => Some(MoveOrigin::Result),
+                set if set.event_cards() || set.shown_cards().is_some() => Some(MoveOrigin::Result),
                 _ => None,
             });
         }
@@ -260,7 +285,7 @@ fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrig
             .is_some_and(|fact| matches!(fact.zone, Zone::Graveyard { .. })),
         // CR 400.7f: an Aura's successor is found only in its owner's graveyard.
         SetExpr::One {
-            object: Ref::SourceSuccessor,
+            object: Ref::NEXT_OF_SOURCE,
         } => true,
         SetExpr::Targets { slots } => {
             let mut origins = slots.iter().map(|slot| announced(*slot as usize));
@@ -364,7 +389,11 @@ pub(super) fn manifest_member(
             var,
             over:
                 Domain::Objects {
-                    set: SetExpr::Revealed { var: pool, .. },
+                    set:
+                        SetExpr::Past {
+                            of: Past::Shown { var: pool },
+                            ..
+                        },
                 },
             ..
         } = txn.node_at(&binder)?.0
@@ -393,7 +422,7 @@ pub(super) fn exiled_source_move(
     what: &SetExpr,
 ) -> Result<bool, String> {
     if let SetExpr::One {
-        object: Ref::SourceSuccessor,
+        object: Ref::NEXT_OF_SOURCE,
     } = what
     {
         let entry = txn.entry(txn.kernel_root()?.stack_id)?;
@@ -508,6 +537,26 @@ pub(super) fn surviving_move_members(
     what: &SetExpr,
     objects: &[ObjectId],
 ) -> Result<Vec<ObjectId>, String> {
+    let live = survivors(txn, task, what, objects)?;
+    debug_assert!(passed_over_only_gone(txn, objects, &live), "{what:?}");
+    Ok(live)
+}
+
+fn survivors(
+    txn: &RulesTxn,
+    task: &Task,
+    what: &SetExpr,
+    objects: &[ObjectId],
+) -> Result<Vec<ObjectId>, String> {
+    // CR 608.2c, 700.1: a union's members are each where their part was read.
+    if let SetExpr::Union { parts } = what {
+        let survivors = (parts.iter())
+            .map(|part| survivors(txn, task, part, objects))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok((objects.iter().copied())
+            .filter(|o| survivors.iter().any(|part| part.contains(o)))
+            .collect());
+    }
     let origin = txn.move_origin(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let manifested = manifest_member(txn, task, what)?;
@@ -522,26 +571,29 @@ pub(super) fn surviving_move_members(
         SetExpr::One {
             object: Ref::BoundVar { .. },
         } => txn.taken_members()?,
-        SetExpr::LinkedExile { .. } => linked_members(txn)?,
+        set if set.reads_links() => linked_members(txn)?,
         _ => vec![],
     };
-    let live: Vec<_> = objects
+    let live = objects
         .iter()
         .copied()
         .filter(|o| {
             (match what {
                 _ if taken.is_some() => captured.contains(o),
                 // CR 400.7: still where it was inspected.
-                SetExpr::Revealed { .. } => txn.current(*o).is_ok_and(|object| {
-                    matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                what if what.shown_cards().is_some() => txn.current(*o).is_ok_and(|object| {
+                    matches!(
+                        object.zone,
+                        Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+                    )
                 }),
                 _ if manifested.is_some() => {
                     captured.contains(o) && manifest_member_present(txn, *o)
                 }
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
-                }
-                | SetExpr::LinkedExile { .. } => captured.contains(o),
+                } => captured.contains(o),
+                set if set.reads_links() => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -558,6 +610,5 @@ pub(super) fn surviving_move_members(
             }) && txn.is_live(txn.state.rules.cards[&o.card].owner)
         })
         .collect();
-    debug_assert!(passed_over_only_gone(txn, objects, &live), "{what:?}");
     Ok(live)
 }

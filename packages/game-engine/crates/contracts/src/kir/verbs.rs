@@ -21,7 +21,7 @@ pub use counters::{
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
-    LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
+    LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
 pub use play::{PlayAction, PlayHolder, PlayPrice, PlayZone, SpendAs, TurnUseLimit};
 pub use rules::{
@@ -173,6 +173,9 @@ pub enum Verb {
     Damage {
         source: Ref,
         hits: Vec<DamageHit>,
+        /// CR 615.12: "The damage can't be prevented."
+        #[serde(default, skip_serializing_if = "is_false")]
+        unpreventable: bool,
     },
     /// CR 701.8.
     Destroy {
@@ -385,14 +388,14 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
         until: crate::ManaUntil,
     },
-    /// CR 701.23.
-    Search {
-        player: PlayerExpr,
-        search: SearchSpec,
-    },
-    /// CR 701.6.
+    /// CR 701.6a: a countered spell goes to its owner's graveyard, or `to`
+    /// instead if it is `only`.
     Counter {
         what: Ref,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Destination>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<Pred>,
     },
     /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
     AdditionalLandPlays {
@@ -438,9 +441,12 @@ pub enum Verb {
         amount: Amount,
         destination: LibraryPartitionDestination,
     },
-    /// CR 701.24.
+    /// CR 701.24. CR 701.24b: a card found and put back afterwards is no
+    /// part of it.
     Shuffle {
         player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<SetExpr>,
     },
 }
 
@@ -497,6 +503,14 @@ impl TurnPart {
 }
 
 impl Verb {
+    /// CR 701.24a: `player` shuffles their whole library.
+    pub const fn shuffle(player: PlayerExpr) -> Self {
+        Self::Shuffle {
+            player,
+            except: None,
+        }
+    }
+
     /// CR 607.2a: whether the exiled cards are linked to the source.
     pub fn exiles_linked(&self) -> bool {
         self.linked_exile_face_down().is_some()
@@ -522,14 +536,10 @@ impl Verb {
 
     fn linked_exile_face_down(&self) -> Option<bool> {
         match self {
-            Self::Move { to, .. }
-            | Self::Search {
-                search: SearchSpec { to, .. },
+            Self::Move {
+                to: Destination::ExileLinkedToSource { face_down },
                 ..
-            } => match to {
-                Destination::ExileLinkedToSource { face_down } => Some(*face_down),
-                _ => None,
-            },
+            } => Some(*face_down),
             Self::ExileLibraryTop { linked: true, .. } => Some(false),
             _ => None,
         }
@@ -566,6 +576,7 @@ impl Verb {
                 to: vec![to],
                 amount,
             }],
+            unpreventable: false,
         }
     }
 
@@ -766,7 +777,7 @@ impl Verb {
             } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
-            Self::Damage { source, hits } if matches!(hits.as_slice(), [DamageHit { to, .. }]
+            Self::Damage { source, hits, .. } if matches!(hits.as_slice(), [DamageHit { to, .. }]
                 if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
             {
                 let reads = Node::Do(Self::damage(
@@ -783,6 +794,7 @@ impl Verb {
             Self::Damage {
                 source: Ref::Source,
                 hits,
+                ..
             } if hits.len() >= 2 => {
                 let reads = Node::Do(Self::damage(
                     Ref::Source,
@@ -861,7 +873,6 @@ impl Verb {
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
             Self::Mill { .. }
             | Self::ExileLibraryTop { .. }
-            | Self::Search { .. }
             | Self::Shuffle { .. }
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,

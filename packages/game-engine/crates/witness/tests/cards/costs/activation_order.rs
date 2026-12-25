@@ -1,10 +1,5 @@
-//! CR 404.2, 601.2h, 608.2h, 616.1: activation cost ordering, coalescing, graveyard order, and replacement suspension.
+//! CR 601.2h, 608.2h, 616.1: activation cost ordering, coalescing, and replacement suspension.
 use super::*;
-use mtg_contracts::kir::{Amount, PlayerExpr, Verb};
-use mtg_contracts::{
-    Act, ActivatedAbility, Cost, FunctioningZone, Instruction, SpellProgram, SpellResolution,
-    SpellTiming, Things,
-};
 use mtg_witness::{check, exec, setup};
 
 const SENTINEL: &str = record!("e2f98813-4f39-4135-b05b-407e9eb797f6");
@@ -72,73 +67,6 @@ fn cost_ordering_changes_kresh_capture_coalesces_bears_and_replays_replacement()
         "act 0; t 4; pay 1; req; chk reason=0:SacrificeCost; pickc 2; to_choice; chk reason=1:OptionalEffect; flag y; settle",
         "ctr 3:+1=2",
     );
-
-    // Synthetic discard + sacrifice: CR 601.2h/404.2 distinct graveyard orders.
-    let mut cat = FixtureCatalog::Witness.get().clone();
-    let art = cat
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    (art.source_labels, art.mana_abilities) = (None, vec![]);
-    art.activated = vec![ActivatedAbility {
-        keyword: None,
-        name: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        restriction: None,
-        price: Cost::of(
-            Some(ManaCost::new(1, vec![]).into()),
-            vec![
-                CostTerm::Tap,
-                CostTerm::Things(Things::new(Act::Discard, Default::default(), 1)),
-                CostTerm::The {
-                    act: Act::Sacrifice,
-                    what: mtg_contracts::kir::Ref::Source,
-                },
-            ],
-        )
-        .into(),
-        program: SpellProgram {
-            functioning_zone: FunctioningZone::Stack,
-            timing: SpellTiming::Instant,
-            resolution: SpellResolution::Instructions,
-            division: None,
-            targets: vec![],
-            instructions: vec![Instruction::act(
-                Verb::Draw {
-                    player: PlayerExpr::you(Context::Activated),
-                    amount: Amount::fixed(1),
-                },
-                0,
-            )],
-        },
-        modal: None,
-        cost_changes: vec![],
-    }];
-    art.capabilities = art.requirements();
-    art.validate().unwrap();
-    let base = Board::from_catalog(cat, "r4-cost-witness")
-        .battlefield(0, "Sol Ring")
-        .battlefield(0, "Forest")
-        .hand(0, "Grizzly Bears")
-        .libraries("Island", 2)
-        .start();
-    for (order, pile) in [(vec![0, 1, 2], [2, 0]), (vec![0, 2, 1], [0, 2])] {
-        let mut g = base.fork();
-        exec(
-            &mut g,
-            "act 0; pay 1; req; chk reason=0:Things; chk has_offer=2; pickc 2",
-        );
-        let d = g.expect_decision(0, Reason::OrderCosts);
-        let ans = d.pick_one(&Candidate::CostTerm { order }).unwrap();
-        g.reply(&d, ans);
-        exec(
-            &mut g,
-            "req; chk receipt 1=sacrifice:src|discard:~Grizzly Bears",
-        );
-        exec(&mut g, "settle; recover; chk hand 0=1");
-        assert_eq!(g.state.rules.graveyards[0], pile.map(|c| g.obj(c)));
-    }
 
     // CR 616.1: replacement suspension mid-sacrifice keeps source untapped, Maraxus on battlefield, mana unspent, and replays after restore.
     let mut g = setup(

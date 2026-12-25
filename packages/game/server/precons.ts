@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import type { ApplicationPorts, PublicDeck } from "@mtg-ecosystem/deck-builder/application";
+import { commanderFacts } from "./game-view.ts";
 import type { GameCards, PreconDeck, PreconSummary } from "../shared/contracts.ts";
 
 interface Source { id: number; name: string; commanders: string[]; cards: { oracle_id: string; quantity: number; is_commander: boolean }[] }
@@ -36,4 +37,11 @@ export function precons(display: ApplicationPorts["commanderDisplay"], playable?
 export function precon(id: number): PreconDeck | undefined {
   const found = load().get(id);
   return found && { precon: id, name: found.summary.name, cards: found.cards, sha256: createHash("sha256").update(JSON.stringify(found.cards)).digest("hex") };
+}
+/** A precon with its whole list, as everyone in a lobby sees it. Callers hold `sql`. */
+export function openPrecon(ports: ApplicationPorts, id: number): PublicDeck | undefined {
+  const deck = precon(id);
+  if (!deck) return undefined;
+  return { kind: "precon", precon: id, name: deck.name, ...commanderFacts(ports)(deck),
+    cards: deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role: role === "commander" ? "commander" : "card" })) };
 }

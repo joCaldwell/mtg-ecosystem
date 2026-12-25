@@ -2,14 +2,14 @@
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
     EntryCounter, Fixed, Lasting, LibraryPartitionDestination, PlayAction, PlayHolder, PlayPrice,
-    PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until, Verb,
+    PlayerExpr, Pred, Ref, SetExpr, SpendAs, TokenPart, Until, Verb,
 };
 
 use super::slots::{
     CHANGE_FACE, CLEAR_STATUS, COPY_CARD, COUNTER, COUNTERS, DAMAGE, DESTROY, DISCARD, DRAW,
     EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, LAND_PLAYS, LOSS,
-    MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SEARCH, SEARCH_ENTRY,
-    SEARCH_ENTRY_GROUP, SEARCH_GROUP, SET_LIFE, SHUFFLE, SHUFFLE_GROUP, TAP_STATUS, TOKENS,
+    MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SET_LIFE, SHUFFLE, SHUFFLE_GROUP,
+    TAP_STATUS, TOKENS,
 };
 use super::{OperandClass, OperandSlot, VerbSignature};
 
@@ -83,13 +83,12 @@ pub enum Evaluated<'a> {
     },
     Counter {
         what: &'a Ref,
+        to: Option<&'a Destination>,
+        only: Option<&'a Pred>,
     },
     Shuffle {
         player: &'a PlayerExpr,
-    },
-    Search {
-        player: &'a PlayerExpr,
-        search: &'a SearchSpec,
+        except: Option<&'a SetExpr>,
     },
     PartitionLibrary {
         player: &'a PlayerExpr,
@@ -129,7 +128,6 @@ impl<'a> Evaluated<'a> {
             | Self::CopyCard { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
             Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
-            Self::Search { search, .. } => Some(&search.maximum),
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
@@ -175,17 +173,11 @@ impl<'a> Evaluated<'a> {
         let slot = |index: usize| &signature.slots[index];
         match *self {
             Self::PlayerAmount { player, amount }
-            | Self::PartitionLibrary { player, amount, .. }
-            | Self::Search {
-                player,
-                search: SearchSpec {
-                    maximum: amount, ..
-                },
-            } => vec![
+            | Self::PartitionLibrary { player, amount, .. } => vec![
                 (slot(0), OperandClass::player(player)),
                 (slot(1), OperandClass::amount(amount)),
             ],
-            Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
+            Self::Shuffle { player, .. } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
             | Self::ChangeFace { what }
@@ -202,7 +194,7 @@ impl<'a> Evaluated<'a> {
                 (slot(0), OperandClass::set(what)),
                 (slot(1), OperandClass::amount(count)),
             ],
-            Self::Counter { what } => vec![(slot(0), OperandClass::reference(what))],
+            Self::Counter { what, .. } => vec![(slot(0), OperandClass::reference(what))],
             Self::Discard { player, amount, .. } => {
                 let mut out = vec![(slot(0), OperandClass::player(player))];
                 if let Some(amount) = amount {
@@ -322,8 +314,10 @@ impl Verb {
                     object: Ref::Source,
                 },
                 to,
-            } if matches!(to, Destination::Exile { .. } | Destination::OwnerHand)
-                || to.shuffles().is_some() =>
+            } if matches!(
+                to,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::Library { .. }
+            ) =>
             {
                 Some(to)
             }
@@ -366,24 +360,25 @@ impl Verb {
                 },
             )),
             Self::ChangeFace { what } => Some((&CHANGE_FACE, Evaluated::ChangeFace { what })),
-            Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
-            Self::Shuffle { player } => Some((
+            Self::Counter { what, to, only } => Some((
+                &COUNTER,
+                Evaluated::Counter {
+                    what,
+                    to: to.as_ref(),
+                    only: only.as_ref(),
+                },
+            )),
+            Self::Shuffle { player, except } => Some((
                 if player.is_group() {
                     &SHUFFLE_GROUP
                 } else {
                     &SHUFFLE
                 },
-                Evaluated::Shuffle { player },
+                Evaluated::Shuffle {
+                    player,
+                    except: except.as_ref(),
+                },
             )),
-            Self::Search { player, search } => {
-                let signature = match (search.result_zone().is_some(), player.is_group()) {
-                    (true, false) => &SEARCH_ENTRY,
-                    (false, false) => &SEARCH,
-                    (true, true) => &SEARCH_ENTRY_GROUP,
-                    (false, true) => &SEARCH_GROUP,
-                };
-                Some((signature, Evaluated::Search { player, search }))
-            }
             Self::PartitionLibraryTop {
                 player,
                 amount,
@@ -472,7 +467,9 @@ impl Verb {
             Self::SetLife { player, amount } => {
                 Some((&SET_LIFE, Evaluated::PlayerAmount { player, amount }))
             }
-            Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
+            Self::Damage { source, hits, .. } => {
+                Some((&DAMAGE, Evaluated::Damage { source, hits }))
+            }
             Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
             Self::AddExistingCounters {
                 on,

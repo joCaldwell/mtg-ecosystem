@@ -254,7 +254,7 @@ fn append_effects(
 /// never reaching the instructions before them. A non-modal spell's block
 /// and each chosen mode of a modal spell lower here. Returns the first
 /// instruction appended.
-fn lower_controlled(
+pub(crate) fn lower_controlled(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     peeled: &control::Peeled<'_>,
@@ -300,7 +300,10 @@ fn control_env<'a>(
         announced_x: true,
         // Definition admission decides it, as for X.
         divided: true,
-        single_cost_object: context != Context::Triggered,
+        paid: match context {
+            Context::Triggered => kir::PaidObjects::None,
+            _ => kir::PaidObjects::Undecided,
+        },
         exiles_source: false,
         chosen_counter_removal: false,
         granted: false,

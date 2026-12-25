@@ -94,10 +94,27 @@ pub fn requires_target(node: &Node, target: TargetUse) -> bool {
             ..
         } => requires_target(then, target),
         Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, target),
+        // CR 701.23a: with no one to search, or no one's cards to search,
+        // nothing is found.
+        Node::Inspect {
+            viewer,
+            source: InspectSource::Search { of, .. },
+            ..
+        } => [viewer, of].into_iter().any(|player| {
+            let player = player.clone();
+            target_uses(&Node::Do(Verb::shuffle(player))).contains(&target)
+        }),
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,
     }
+}
+
+/// [`Amount::reads_recipient`].
+pub(crate) fn reads_recipient(amount: &Amount) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.amount(amount).is_ok() && walk.reads.contains(&Ref::Recipient)
 }
 
 /// CR 608.2b: a batch condition must not depend on an absent target.
@@ -107,26 +124,32 @@ pub(crate) fn target_free_condition(condition: &Cond) -> bool {
     walk.condition(condition).is_ok() && walk.out.target_slots.is_empty()
 }
 
+impl Walk<'_, '_> {
+    /// Whether all the scan met is its controller, its event and the game.
+    pub(super) fn source_free(&self) -> bool {
+        !self.reads_links
+            && self.reads.iter().all(|reference| {
+                matches!(
+                    reference,
+                    Ref::Controller { .. }
+                        | Ref::ActivePlayer
+                        | Ref::EventObject { .. }
+                        | Ref::EventPlayer { .. }
+                        | Ref::EventStackObject
+                        | Ref::EventAmount
+                        | Ref::BoundVar { .. }
+                )
+            })
+    }
+}
+
 /// CR 113.6m, 603.4: whether a trigger's condition reads nothing of its
 /// source: only its controller, its event and the game. An operand the scan
 /// cannot inspect has no such proof.
 pub(crate) fn source_free_condition(condition: &Cond) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
-    walk.condition(condition).is_ok()
-        && !walk.reads_links
-        && walk.reads.iter().all(|reference| {
-            matches!(
-                reference,
-                Ref::Controller { .. }
-                    | Ref::ActivePlayer
-                    | Ref::EventObject { .. }
-                    | Ref::EventPlayer { .. }
-                    | Ref::EventStackObject
-                    | Ref::EventAmount
-                    | Ref::BoundVar { .. }
-            )
-        })
+    walk.condition(condition).is_ok() && walk.source_free()
 }
 
 /// What a node reads of what happened before it (CR 608.2c, 118.12):
@@ -208,7 +231,7 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
         matches!(
             reference,
             Ref::Past {
-                of: Past::Kept { .. },
+                of: Past::Step { .. },
                 role: StepRole::Objects,
                 ..
             }
@@ -234,13 +257,16 @@ pub(crate) fn reads_source(node: &Node) -> bool {
 /// Whether a zone-changing verb explicitly names this reference (CR 400.7).
 /// Delayed and reflexive bodies also count for compiler antecedent admission.
 pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool {
-    instructions.iter().any(|Instruction::Kernel { node, .. }| {
-        let mut found = false;
-        visit_verbs_in(node, true, &mut |verb| {
-            found = found || movement::names(verb, named)
-        });
-        found
-    })
+    (instructions.iter()).any(|Instruction::Kernel { node, .. }| moves_object(node, named))
+}
+
+/// Whether `node` moves the object `named` (CR 400.7).
+pub fn moves_object(node: &Node, named: Ref) -> bool {
+    let mut found = false;
+    visit_verbs_in(node, true, &mut |verb| {
+        found = found || movement::names(verb, named)
+    });
+    found
 }
 
 pub(super) fn scan_env() -> Env<'static> {
@@ -258,7 +284,7 @@ pub(super) fn scan_env() -> Env<'static> {
         event: None,
         announced_x: false,
         divided: false,
-        single_cost_object: false,
+        paid: PaidObjects::None,
         exiles_source: false,
         chosen_counter_removal: false,
     }
@@ -294,7 +320,7 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                     out.insert(Capability::ResolutionCardChoiceV1);
                 }
                 (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
-                    if !matches!(set, SetExpr::Revealed { .. }) =>
+                    if set.shown_cards().is_none() =>
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }

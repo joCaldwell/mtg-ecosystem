@@ -1,6 +1,7 @@
 use super::costs::hybrid_symbol;
 use super::programs::{modal_links, modal_shape, program, validate_program};
 use super::{attachment_source, cell};
+use crate::kir::PaidObjects;
 use crate::*;
 
 fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
@@ -253,7 +254,7 @@ fn try_off_battlefield_activation(
             None,
             false,
             false,
-            false,
+            PaidObjects::None,
             d.characteristics.kind == CardKind::Creature,
             false,
             false,

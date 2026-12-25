@@ -1146,7 +1146,7 @@ test("hull and rider clause runs exclude every child extent", () => {
   assert.deepEqual(rider.clauses?.map(run => spelling(land, boseiju, run)), ["If that mana is spent on an", ","]);
 });
 
-test("Polymorph and Pongify attach the regeneration sentence to the destruction", () => {
+test("a sentence about a destruction or a countered spell belongs to that action", () => {
   const instruction = "Destroy target creature. It can't be regenerated.";
   const examples = [
     ["Polymorph", "Sorcery", instruction + " Its controller reveals cards from the top of their library until they reveal a creature card. The player puts that card onto the battlefield, then shuffles all other cards revealed this way into their library."],
@@ -1161,6 +1161,9 @@ test("Polymorph and Pongify attach the regeneration sentence to the destruction"
   const clause = "Destroy target creature and it can't be regenerated.";
   const face = read(clause, "Test", "Instant");
   assert.deepEqual(folds(face, clause, block(face), step), ["and it can't be regenerated"]);
+  const exile = "If that spell is countered this way, exile it instead of putting it into its owner's graveyard.";
+  const dissipate = read("Counter target spell. " + exile, "Dissipate", "Instant");
+  assert.deepEqual(folds(dissipate, "Counter target spell. " + exile, block(dissipate), step), [exile]);
 });
 
 test("unpreventable damage folds supported riders and retains Banefire's failed paragraph", () => {

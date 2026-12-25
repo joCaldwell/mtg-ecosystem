@@ -143,26 +143,15 @@ fn names_recipient(cx: &mut StepCx<'_>, mention: &ast::ObjectRef, recipient: &Se
             pool: Ref::BoundVar { .. },
         } => crate::operands::names_chosen(mention),
         SetExpr::One { object } => referent::permanent(cx, mention).is_ok_and(|o| o == *object),
-        SetExpr::Past { .. } => {
-            named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient))
-        }
+        SetExpr::Past {
+            of: kir::Past::Step { .. },
+            ..
+        } => named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient)),
         _ => false,
     }
 }
 
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    if is_set(what) {
-        return referent::board_set(cx, what);
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(SetExpr::source());
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(SetExpr::One { object });
-    }
-    if let Some(set) = referent::pronoun(cx, what)? {
-        return Ok(set);
-    }
     // A plain creature mention of an already announced occurrence uses
     // that slot's filter, including any printed qualifiers on its declaration.
     if let Ok((filter, selection)) = target_occurrence(what)
@@ -174,7 +163,7 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
     // admits which changes may.
-    printed_set(cx, what, TargetRequirement::Object)
+    named::acts_on(cx, what, TargetRequirement::Object)
 }
 
 pub(super) fn control(
@@ -594,7 +583,7 @@ pub(super) fn on_entry(
                     kir::Fixed {
                         what:
                             SetExpr::Past {
-                                of: kir::Past::Kept { id },
+                                of: kir::Past::Step { id },
                                 reached: Some(kir::ZoneExpr::Battlefield),
                                 ..
                             },

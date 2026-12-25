@@ -98,6 +98,7 @@ pub(super) fn lower<'a>(
                 minimum: Amount::fixed(0),
                 maximum: Amount::Count { set: set.clone() },
                 set: set.clone(),
+                together: None,
             },
             body: Box::new(body),
             keep: None,
@@ -151,9 +152,5 @@ fn separated(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fail
         _ => return Err(reject("whole_reveal")),
     }
     let (var, _) = crate::references::inspection(what).ok_or_else(|| reject("inspection"))?;
-    Ok(SetExpr::Revealed {
-        var,
-        filter: Pred::default(),
-        except: None,
-    })
+    Ok(SetExpr::shown(var, Pred::default()))
 }

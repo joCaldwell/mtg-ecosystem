@@ -8,8 +8,8 @@ use crate::kir::{
 use crate::{CardKind, Color, Quantity, SpellProgram};
 
 use super::{
-    CardTypeName, ChoiceBy, ChoiceDomain, Cond, Node, PickedValue, StepDecision, Take, TakeFrom,
-    ValueDomain, ValueKind,
+    CardTypeName, ChoiceBy, ChoiceDomain, Cond, Node, PickedValue, StepDecision, Take, ValueDomain,
+    ValueKind,
 };
 
 impl ChoiceBy {
@@ -296,10 +296,7 @@ pub fn colors_within(colors: &[Color], minimum: u32, maximum: u32) -> bool {
 impl Take {
     /// The entry, and the creator's name of the step that saved it.
     pub fn kept(&self) -> Option<(u32, u32)> {
-        match self.from {
-            TakeFrom::Past { of } => Some((self.id, of.kept_id()?)),
-            _ => None,
-        }
+        Some((self.id, self.from.kept_id()?))
     }
 }
 
@@ -404,7 +401,7 @@ impl Node {
                         Amount::Var {
                             of:
                                 Ref::Past {
-                                    of: Past::Kept { id: read },
+                                    of: Past::Step { id: read },
                                     role: StepRole::Amount,
                                     side: None,
                                 },
@@ -513,7 +510,7 @@ impl Node {
     /// it was not.
     pub fn paying(id: u32, pay: Pay, paid: bool, reader: Self) -> [Self; 2] {
         let accepted = Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         };
         let reader = Self::If {
@@ -579,6 +576,8 @@ impl Node {
             {
                 &[0]
             }
+            // CR 608.2d: a copy of the one object chosen.
+            Self::Choose { body, .. } if matches!(**body, Self::Do(_)) => &[0],
             _ => return None,
         };
         match self.performed_once_at(path)?.verb()? {
@@ -797,7 +796,7 @@ impl Node {
                         !alone(part.clone()) || on(&part.on) && !alone(elsewhere)
                     })
             }
-            Some(Verb::Damage { source, hits }) => {
+            Some(Verb::Damage { source, hits, .. }) => {
                 let one = |to: DamageTo, amount: &Amount| {
                     reads(Verb::damage(*source, to, amount.clone()))
                 };
@@ -837,6 +836,7 @@ impl Node {
                     set,
                     minimum,
                     maximum: Amount::Count { set: counted },
+                    together: None,
                 },
             body,
             ..
@@ -878,6 +878,7 @@ impl Node {
                     set: SetExpr::Matching { zone, filter },
                     minimum,
                     maximum,
+                    together: None,
                 },
             body,
             ..
@@ -908,6 +909,41 @@ impl Node {
             maximum,
             to,
         })
+    }
+
+    /// CR 701.23a: whether this shows whole zones to whoever searches them.
+    pub fn searches(&self) -> bool {
+        self.searched_zones().is_some()
+    }
+
+    /// CR 701.23a: the zones this node searches.
+    pub fn searched_zones(&self) -> Option<&[super::SearchZone]> {
+        match self.unnamed() {
+            Self::Inspect {
+                source: super::InspectSource::Search { zones, .. },
+                ..
+            } => Some(zones),
+            _ => None,
+        }
+    }
+
+    /// CR 701.23a: whether anyone searches their own library here.
+    pub fn searches_library(&self) -> bool {
+        self.any_along(super::Edges::ALL, &mut |node| {
+            matches!(node, Self::Inspect { viewer, source: super::InspectSource::Search { of, zones }, .. }
+                if viewer == of && zones.contains(&super::SearchZone::Library))
+        })
+    }
+
+    /// What the objects a choice takes must have in common.
+    pub fn found_together(&self) -> Option<&crate::targets::Together> {
+        match self {
+            Self::Choose {
+                domain: ChoiceDomain::Objects { together, .. },
+                ..
+            } => together.as_ref(),
+            _ => None,
+        }
     }
 
     /// CR 101.4a, 402.3: a choice of cards from a hand, whoever makes it.
@@ -941,6 +977,7 @@ impl Node {
                         },
                     minimum,
                     maximum,
+                    together: None,
                 },
             ..
         } = self.unnamed()

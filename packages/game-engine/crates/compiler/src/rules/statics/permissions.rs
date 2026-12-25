@@ -304,7 +304,7 @@ fn permission_rider(
             let counter =
                 object_counter_kind(&one.counter.r#type).map_err(|_| refuse("counter-kind"))?;
             let count = u32::try_from(fixed_value(&one.count)?).map_err(|_| refuse("counters"))?;
-            if one.entrant_type.is_some() {
+            if one.entrant.is_some() {
                 return Err(refuse("counters"));
             }
             Ok(kir::PermissionRider::EntryCounters {
