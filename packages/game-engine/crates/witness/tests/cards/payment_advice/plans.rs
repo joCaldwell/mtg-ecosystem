@@ -490,8 +490,9 @@ fn payment_advice_pays_what_it_names() {
         let done = match anchor {
             PaymentAnchor::Stack { stack } => (view.view.stack.iter())
                 .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete),
-            PaymentAnchor::Object { object } => (view.view.objects.iter())
-                .any(|o| o.handle == object && o.marks.halves().any(|half| half == SplitHalf::Right)),
+            PaymentAnchor::Object { object } => (view.view.objects.iter()).any(|o| {
+                o.handle == object && o.marks.halves().any(|half| half == SplitHalf::Right)
+            }),
             PaymentAnchor::Declaration => false,
         };
         assert!(done, "{board}");

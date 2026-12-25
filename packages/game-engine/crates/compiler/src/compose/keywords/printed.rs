@@ -72,6 +72,12 @@ pub(in crate::compose) fn printed(
                 kind: kir::CounterKind::Keyword { keyword }, .. } if *keyword == name)
         })
     };
+    // CR 702.131a: a spell's ascend is one of its steps.
+    let ascends = (faces().flat_map(Definition::spell_programs))
+        .flat_map(|program| &program.instructions)
+        .any(
+            |step| matches!(step, Instruction::Kernel { node, .. } if *node == kir::Node::ascend()),
+        );
     let protection = |k: KeywordAbility| {
         k.is_color_protection() || k == KeywordAbility::ProtectionFromEverything
     };
@@ -85,6 +91,7 @@ pub(in crate::compose) fn printed(
         if observed != lowered.iter().any(|k| k.counts_as(*name))
             && !(observed
                 && (counted(*name)
+                    || (*name == KeywordAbility::Ascend && ascends)
                     || given(&|change| {
                         change.grants_keywords() && change.possible_keywords().contains(name)
                     })))

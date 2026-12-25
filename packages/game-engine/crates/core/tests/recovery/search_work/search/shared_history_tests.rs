@@ -188,13 +188,7 @@ pub(crate) fn format_projection_capture() -> String {
         .find(|o| o.zone == Zone::Battlefield)
         .unwrap()
         .id;
-    let marks = &mut g
-        .state
-        .rules
-        .objects
-        .get_mut(&id.card)
-        .unwrap()
-        .marks;
+    let marks = &mut g.state.rules.objects.get_mut(&id.card).unwrap().marks;
     marks.give(Mark::number(MarkName::Level, 2));
     marks.give(Mark::flag(MarkName::Monstrous));
     marks.give(Mark::by(MarkName::Goaded, PlayerId(1)));

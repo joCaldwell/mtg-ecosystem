@@ -164,12 +164,7 @@ fn a_skipped_next_turn_may_be_an_extra_one_and_ends_no_goad() {
         "0H Meditate; 0H Final Fortune; 0H Disrupt Decorum; 0B Island*3; 0B Mountain*6; \
          1B Fog Bank; libs Island*9",
     );
-    let goaded = |g: &Game| {
-        g.current(g.obj(12))
-            .unwrap()
-            .marks
-            .has(MarkName::Goaded)
-    };
+    let goaded = |g: &Game| g.current(g.obj(12)).unwrap().marks.has(MarkName::Goaded);
     let skip = VisibleScheduleChange::Skip {
         what: TurnPart::Turn,
         times: SkipTimes::Next { count: 1 },

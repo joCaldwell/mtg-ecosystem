@@ -65,13 +65,6 @@ pub enum PlayPermissionId {
     Resolution(StackId),
 }
 
-impl ExilePermission {
-    /// Whether an exiled card carries `designation`.
-    pub(super) fn has(grant: Option<Self>, designation: ExileDesignation) -> bool {
-        grant.is_some_and(|grant| grant.designation == designation)
-    }
-}
-
 /// The words of a cast offer.
 pub(super) struct CastOfferRoute<'a> {
     /// The word for the option, or the grant, that opens the zone.

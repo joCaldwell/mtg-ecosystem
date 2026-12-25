@@ -304,6 +304,27 @@ impl kir::Node {
         }
     }
 
+    /// CR 702.131a: ascend on an instant or sorcery, checked once.
+    pub fn ascend() -> Self {
+        let you = || kir::PlayerExpr::you(kir::Context::Spell);
+        let set = kir::SetExpr::Matching {
+            filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you() }]),
+            zone: kir::ZoneExpr::Battlefield,
+        };
+        Self::If {
+            condition: kir::Cond::Compare {
+                left: kir::Amount::Count { set },
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(10),
+            },
+            then: Box::new(kir::Node::Do(kir::Verb::Mark {
+                on: kir::MarkHolder::Player(you()),
+                name: kir::MarkName::CitysBlessing,
+                change: kir::MarkChange::Give,
+            })),
+            otherwise: None,
+        }
+    }
     /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
     /// card from exile without paying its mana cost." The keyword line
     /// `block` prints it; the card it takes is the exiled one (CR 400.7).

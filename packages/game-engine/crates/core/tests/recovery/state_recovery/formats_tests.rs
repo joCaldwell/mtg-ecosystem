@@ -1537,13 +1537,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         "0:Grizzly Bears;0:Darksteel Relic",
         None,
     ));
-    let marks = &mut g
-        .state
-        .rules
-        .objects
-        .get_mut(&CardId(0))
-        .unwrap()
-        .marks;
+    let marks = &mut g.state.rules.objects.get_mut(&CardId(0)).unwrap().marks;
     marks.give(Mark::number(MarkName::Level, 2));
     marks.give(Mark::flag(MarkName::Monstrous));
     marks.give(Mark::by(MarkName::Goaded, PlayerId(1)));

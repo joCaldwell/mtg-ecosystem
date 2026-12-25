@@ -101,7 +101,8 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
     assert_eq!(intervening(&g, captain), [(true, true)]);
     exec(&mut g, "use 7 pay=8,9,10,11 prio");
     drive(&mut g, &[], |g| {
-        mtg_witness::player_with(g, MarkName::Monarch) == Some(PlayerId(1)) && matches!(g.state.rules.frame, Frame::Priority)
+        mtg_witness::player_with(g, MarkName::Monarch) == Some(PlayerId(1))
+            && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert!(triggered(&g));
     assert_recoverable_pending(&g);

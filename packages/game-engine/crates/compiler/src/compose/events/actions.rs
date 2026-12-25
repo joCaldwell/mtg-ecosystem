@@ -325,7 +325,13 @@ pub(super) fn mark_gained(
                     cmp: kir::Cmp::Exactly,
                     number: level.into(),
                 };
-                gained(&["what", "level"], source(), MarkName::Level, Some(is), None)
+                gained(
+                    &["what", "level"],
+                    source(),
+                    MarkName::Level,
+                    Some(is),
+                    None,
+                )
             })
         }
         T::BecomesStatus(change) if let Some(mark) = became(change.status) => {
@@ -345,9 +351,7 @@ pub(super) fn mark_gained(
             ),
             _ => Err(trigger_field(name, "who")),
         },
-        T::Variant59(change)
-            if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch =>
-        {
+        T::Variant59(change) if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch => {
             match crate::operands::event_player(&change.who) {
                 Some(who) => {
                     let who = ActionSubject::Player(who);

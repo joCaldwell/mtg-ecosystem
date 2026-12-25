@@ -108,6 +108,17 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let count = g.tokens(parse_u8(seat), name).len();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
+        "marks" => {
+            let marks = g.state.rules.players[usize::from(parse_u8(arg))]
+                .marks
+                .iter();
+            let names: Vec<_> = marks.map(|mark| json!(mark.name)).collect();
+            assert_eq!(
+                names,
+                values(rhs).map(|v| json!(v)).collect::<Vec<_>>(),
+                "{raw}"
+            );
+        }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
             assert_eq!(player_with(g, MarkName::Monarch), want, "{raw}");
@@ -187,7 +198,8 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                 assert_eq!(row.marks.has(MarkName::Prepared), parse_bool(rhs), "{raw}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
-                let level = (row.marks.iter()).find_map(|mark| mark.number);
+                let level = (row.marks.iter()).find(|mark| mark.name == MarkName::Level);
+                let level = level.and_then(|mark| mark.number);
                 assert_eq!(level.map(|level| level as u8), expected, "{raw}");
             } else if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();

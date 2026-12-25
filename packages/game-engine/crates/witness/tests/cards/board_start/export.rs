@@ -23,7 +23,9 @@ fn a_board_kept_after_a_player_left_has_only_the_others() {
                   2H Tectonic Hazard; 2C Isamaru, Hound of Konda; libs Island*3";
     let (cards, mut board) = on_board(&[TECTONIC_HAZARD], places);
     player(&mut board, 1).life = 1.into();
-    player(&mut board, 2).marks.give(Mark::flag(MarkName::Monarch));
+    player(&mut board, 2)
+        .marks
+        .give(Mark::flag(MarkName::Monarch));
     let [dreadmaw, bears, ..] = &mut board.battlefield[..] else {
         panic!()
     };
@@ -41,7 +43,10 @@ fn a_board_kept_after_a_player_left_has_only_the_others() {
     assert_eq!((kept.seats.len(), kept.active), (2, PlayerId(1)));
     assert_eq!(kept.round, 2);
     let crown = |row: &BoardPlayer| row.marks.has(MarkName::Monarch);
-    assert_eq!(kept.seats.iter().map(crown).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(
+        kept.seats.iter().map(crown).collect::<Vec<_>>(),
+        [false, true]
+    );
     let [dreadmaw, bears, mountain] = &kept.battlefield[..] else {
         panic!("Sol Ring left with its owner");
     };
@@ -77,7 +82,9 @@ fn a_loaded_board_exports_as_it_was_sent() {
                   2C Isamaru, Hound of Konda; 0G Realmwalker; 0G Forest; libs Mountain*3";
     let (cards, mut board) = on_board(&raws, places);
     board.lands_played = 1;
-    player(&mut board, 3).marks.give(Mark::flag(MarkName::Monarch));
+    player(&mut board, 3)
+        .marks
+        .give(Mark::flag(MarkName::Monarch));
     let maker = oracle_id(&cards, "Spiked Corridor");
     let dies = "When this token dies, it deals 1 damage to any target.";
     add_token(&mut board, ("Devil", Color::R), Some(1), dies, &[maker]);
@@ -228,7 +235,9 @@ fn piles_load_by_their_top_and_only_as_a_game_makes_them() {
 
     let mut prepared = built("Blazing Firesinger");
     cover(&mut prepared, 0);
-    prepared.battlefield[0].marks.give(Mark::flag(MarkName::Prepared));
+    prepared.battlefield[0]
+        .marks
+        .give(Mark::flag(MarkName::Prepared));
     let g = loaded_as_sent(&cards, &prepared);
     let singer = id(&g, &cards, 2, "Blazing Firesinger");
     check(
@@ -540,7 +549,9 @@ fn a_token_copy_has_all_of_its_cards_text() {
     }
     board.battlefield[0].exiled_with = exiled(&["4"]);
     board.battlefield[1].counters = vec![("ice".into(), 1.into())];
-    board.battlefield[2].marks.give(Mark::flag(MarkName::Prepared));
+    board.battlefield[2]
+        .marks
+        .give(Mark::flag(MarkName::Prepared));
     board.battlefield[3].back_face = true;
     let mut g = loaded_as_sent(&cards, &board);
     let other = oracle_id(&cards, "Naturalize");

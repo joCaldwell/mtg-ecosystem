@@ -1,7 +1,6 @@
 //! CR 120.4b, 120.8–9, 510.2, 603.2c/g, 903.3d: committed damage groups and commander event roles.
 use mtg_contracts::kir::{
-    Atom, Context, CounterKind, EventObjectRole, EventPattern, PlayerExpr, Pred,
-    Ref, SetExpr, Verb,
+    Atom, Context, CounterKind, EventObjectRole, EventPattern, PlayerExpr, Pred, Ref, SetExpr, Verb,
 };
 use mtg_core::testkit::triggers::GroupMember;
 use mtg_core::testkit::*;

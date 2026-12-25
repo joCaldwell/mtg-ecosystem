@@ -565,6 +565,21 @@ impl PlayerExpr {
     }
 
     /// CR 726.3: "the monarch", the one player with this mark, if any.
+    pub fn the_marked(name: MarkName, var: u32) -> Self {
+        Self::Where {
+            players: Box::new(Self::EachPlayer),
+            var,
+            condition: Box::new(Cond::Marked {
+                name,
+                is: None,
+                players: Self::Is {
+                    who: Ref::BoundVar { id: var },
+                },
+            }),
+        }
+    }
+
+    /// The mark a [`PlayerExpr::the_marked`] names.
     pub fn marked(&self) -> Option<MarkName> {
         match self {
             Self::Where {

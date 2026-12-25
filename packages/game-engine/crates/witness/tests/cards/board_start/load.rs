@@ -211,10 +211,14 @@ fn the_ring_and_its_bearer_play_on() {
     for (seat, count) in [(3, 3), (2, 1), (0, 4)] {
         player(&mut board, seat).ring_temptations = count.into();
     }
-    board.battlefield[0].marks.give(Mark::flag(MarkName::RingBearer));
+    board.battlefield[0]
+        .marks
+        .give(Mark::flag(MarkName::RingBearer));
     // CR 701.54b, 702.26d: a bearer needs no creature type and can be
     // phased out.
-    board.battlefield[1].marks.give(Mark::flag(MarkName::RingBearer));
+    board.battlefield[1]
+        .marks
+        .give(Mark::flag(MarkName::RingBearer));
     board.battlefield[1].phased_out = true;
     player(&mut board, 2).mana = [(Color::U, 5.into())].into();
     let mut g = start(&cards, &board);
@@ -353,8 +357,12 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     player(&mut board, 1).unexplained.push(fact);
     let name: String = "generic".into();
     board.battlefield[0].counters = vec![(name.clone(), 1.into())];
-    board.battlefield[0].marks.give(Mark::flag(MarkName::Prepared));
-    board.battlefield[3].marks.give(Mark::flag(MarkName::Prepared));
+    board.battlefield[0]
+        .marks
+        .give(Mark::flag(MarkName::Prepared));
+    board.battlefield[3]
+        .marks
+        .give(Mark::flag(MarkName::Prepared));
     assert_eq!(
         refused(&cards, &board),
         [
@@ -374,7 +382,9 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let mut board = sound.clone();
     player(&mut board, 1).ring_temptations = 1.into();
     for at in 0..3 {
-        board.battlefield[at].marks.give(Mark::flag(MarkName::RingBearer));
+        board.battlefield[at]
+            .marks
+            .give(Mark::flag(MarkName::RingBearer));
     }
     let rows = ["0", "2"].map(|at| (card(at), BadValue));
     assert_eq!(refused(&cards, &board), rows);
