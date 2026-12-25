@@ -749,7 +749,7 @@ fn spent_colors_read(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
             continue;
         }
         let text = txn.copiable_definition(object.id).ok()?;
-        if reads_others_mana(&text) {
+        if reads_others_mana(text) {
             return Some(true);
         }
     }
