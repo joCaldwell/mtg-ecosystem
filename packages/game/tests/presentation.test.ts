@@ -382,10 +382,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spent = structuredClone(field), at = spent.state.status === 'available' ? spent.state.observation.view : assert.fail(); at.combat = [];
   const kept = [['activated', false, 'Exhaust — {U}: Draw.'], ['mana', true, 'Exhaust — {G}: Add.']] as const, bearing = (handle: string, limited_abilities: object[]) => unit(handle, { ...bear, limited_abilities });
   at.objects = [bearing('c1', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c2', kept.map(([kind, used, text]) => row(kind, used, text))), bearing('c3', kept.map(([kind, , text]) => row(kind, false, text))),
-    bearing('c4', [row('activated', true, undefined, false)])] as typeof at.objects;
+    bearing('c4', [row('activated', true, undefined, false)]),
+    // CR 607.2d: and which modes.
+    bearing('c5', [0, 1, 2].map((index) => ({ ability: { kind: 'mode', link: 0, index }, once: true, used: index === 1, text: ['Draw.', 'Tap it.', 'Gain 3 life.'][index] })))] as typeof at.objects;
   const piles = livePlayModel(spent, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => groupCards(lane.cards)));
   assert.deepEqual(piles.map(({ ids, card }) => [ids, usedMarks(card.limited).map((m) => [m.short, m.value, m.label])]), [[['c1', 'c2'], [['Exhaust', '1/2 used', 'Used: Exhaust — green: Add']]],
-    [['c3'], []], [['c4'], [['Ability used', undefined, 'Used this turn: Ability 1']]]]);
+    [['c3'], []], [['c4'], [['Ability used', undefined, 'Used this turn: Ability 1']]],
+    [['c5'], [['Mode', '1/3 used', 'Used: Mode — Tap it']]]]);
   // A blocked attacker says so on its card.
   seen.combat[0] = { ...seen.combat[0]!, blocked: true, blockers: ['jace'] };
   const marked = livePlayModel(field, metadata, route)!.opponents!.flatMap(seat => seat.battlefield!.flat().flatMap(lane => lane.cards));
