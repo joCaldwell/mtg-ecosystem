@@ -33,6 +33,40 @@ pub(super) fn double(
     }))
 }
 
+/// CR 122.8: "put its counters on [permanent]", "put those counters on
+/// [permanent]": as many of each kind as the object last had.
+pub(super) fn put_of(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectPutCountersOf,
+) -> Result<Instruction, Failure> {
+    use ast::EffectPutCountersOfCounters as Of;
+    let held = match e.counters.as_ref() {
+        Of::Variant0(its) => referent::resolve(cx, &its.of)?,
+        // The ones the trigger's event says the object had.
+        Of::ThoseCounters(_) if cx.program.instructions.is_empty() => {
+            match kir::EventObjectRole::ALL
+                .into_iter()
+                .find(|role| role.departed() && cx.event.supplies_object(*role))
+            {
+                Some(role) => Ref::EventObject { role },
+                None => return Err(step("put-counters-of", "those_counters")),
+            }
+        }
+        Of::ThoseCounters(_) => return Err(step("put-counters-of", "those_counters")),
+        Of::SameNumberAndKind(_) => return Err(step("put-counters-of", "event_counters")),
+        Of::Select(_) => return Err(step("put-counters-of", "chosen_kind")),
+    };
+    let on = named::acts_on(cx, &e.on, TargetRequirement::Permanent)?;
+    Ok(cx.act(Verb::AddExistingCounters {
+        on,
+        players: None,
+        amount: Amount::CountersOn {
+            object: held,
+            counter: None,
+        },
+    }))
+}
+
 /// What each member of a printed group chooses to put counters on.
 pub(crate) fn member_placement(put: &ast::EffectPutCounters) -> Option<&ast::ObjectRefFilter> {
     let ast::ObjectRef::Filter(selection) = put.on.as_ref() else {

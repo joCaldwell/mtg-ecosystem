@@ -438,15 +438,20 @@ impl Amount {
             of: Box::new(of),
         }
     }
-    /// CR 701.10e: the per-kind amount inside AddExistingCounters.
-    pub fn reads_held_kind(&self) -> bool {
-        matches!(
-            self,
+    /// CR 122.8, 701.10e: the object whose own number of each kind is the
+    /// amount inside AddExistingCounters.
+    pub fn kinds_held_by(&self) -> Option<&Ref> {
+        match self {
             Self::CountersOn {
-                object: Ref::Recipient,
-                counter: None
-            }
-        )
+                object,
+                counter: None,
+            } => Some(object),
+            _ => None,
+        }
+    }
+    /// CR 122.8: [`Self::kinds_held_by`] another object than the recipient.
+    pub fn kinds_given_by(&self) -> Option<&Ref> {
+        self.kinds_held_by().filter(|held| **held != Ref::Recipient)
     }
     /// "Its power" in "toughness greater than its power": the described
     /// thing's own power or toughness, and what is added to it.

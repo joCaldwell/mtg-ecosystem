@@ -88,11 +88,13 @@ impl VerbDesc for Counters {
                 amount,
             } => {
                 walk.set(on)?;
-                if players.is_none() != amount.reads_held_kind() {
-                    return kind("only per-kind doubling omits players");
+                if players.is_none() != amount.kinds_held_by().is_some() {
+                    return kind("only a number of each kind omits players");
                 }
                 if let Some(players) = players {
                     walk.player(players)?;
+                }
+                if amount.kinds_held_by() != Some(&Ref::Recipient) {
                     walk.amount(amount)?;
                 }
                 Ok(())
@@ -308,18 +310,25 @@ impl VerbDesc for Counters {
             // CR 701.34a, 701.10e: proliferate adds a fixed amount to
             // bound holders. Doubling adds each target's own balance.
             (_, Some((_, Evaluated::ExistingCounters { on, amount, .. }))) => {
-                if amount.reads_held_kind() {
-                    walk.audit_counter_targets(on)?;
-                } else {
-                    if !matches!(
-                        on,
-                        SetExpr::Pool {
-                            pool: Ref::BoundVar { .. }
-                        }
-                    ) {
-                        return unaudited("existing counter recipients");
+                match amount.kinds_held_by() {
+                    Some(Ref::Recipient) => walk.audit_counter_targets(on)?,
+                    // CR 122.8, 608.2h: the counters on an object as it last was.
+                    Some(Ref::Source | Ref::EventObject { .. }) => {
+                        walk.audit_counter_holder(on)?;
+                        walk.counts(Read::Step, amount)?;
                     }
-                    Walk::fixed_at_least(amount, 1, "existing counter amount")?;
+                    Some(_) => return unaudited("whose counters"),
+                    None => {
+                        if !matches!(
+                            on,
+                            SetExpr::Pool {
+                                pool: Ref::BoundVar { .. }
+                            }
+                        ) {
+                            return unaudited("existing counter recipients");
+                        }
+                        Walk::fixed_at_least(amount, 1, "existing counter amount")?;
+                    }
                 }
                 Ok(Tiers::EXECUTES)
             }

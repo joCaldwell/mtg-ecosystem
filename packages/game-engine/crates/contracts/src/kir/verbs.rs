@@ -231,9 +231,10 @@ pub enum Verb {
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.
-    /// CR 701.10e: omit players only for doubling. Here alone,
-    /// CountersOn { Recipient, None } reads each kind's own balance
-    /// on the recipient. Elsewhere an unnamed kind counts all kinds.
+    /// Without players the amount is CountersOn { object, None }, which here
+    /// alone reads each kind on its own: the recipient's to double them (CR
+    /// 701.10e), or another object's, as it last was, to put its counters
+    /// on each of `on` (CR 122.8).
     AddExistingCounters {
         on: SetExpr,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -760,7 +761,7 @@ impl Verb {
                 on,
                 players: None,
                 amount,
-            } => amount.reads_held_kind() && whole(on),
+            } => amount.kinds_held_by().is_some() && whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
             Self::InstallRule {
                 rule:

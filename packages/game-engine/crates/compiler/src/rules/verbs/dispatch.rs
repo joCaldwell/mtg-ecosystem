@@ -83,6 +83,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::Fight(_)
         | E::GetCounters(_)
         | E::DoubleCounters(_)
+        | E::PutCountersOf(_)
         | E::MoveCounters(_)
         | E::RemoveCounters(_)
         | E::Pump(_)
@@ -178,7 +179,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::DoubleManaPool(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
-        | E::PutCountersOf(_)
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
         | E::ScanLibrary(_)
@@ -752,6 +752,10 @@ fn dispatch_combat_and_counters(
         E::DoubleCounters(e) => {
             reads_only(s, &["counter", "on"])?;
             counters::double(cx, e)
+        }
+        E::PutCountersOf(e) => {
+            reads_only(s, &["counters", "on"])?;
+            counters::put_of(cx, e)
         }
         E::MoveCounters(e) => {
             reads_only(s, &["counter", "count", "from", "to", "split"])?;

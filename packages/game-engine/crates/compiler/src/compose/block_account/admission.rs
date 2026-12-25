@@ -192,6 +192,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Recruit(_)
                 | E::Connive(_)
                 | E::DoubleCounters(_)
+                | E::PutCountersOf(_)
                 | E::MoveCounters(_)
                 | E::Goad(_)
                 | E::Variant31(_)

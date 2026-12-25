@@ -177,6 +177,12 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         }
         Evaluated::Damage { .. } => unreachable!("damage returns early"),
         Evaluated::Counters { .. } => unreachable!("counters return early"),
+        Evaluated::ExistingCounters { on, amount, .. }
+            if let Some(held) = amount.kinds_given_by() =>
+        {
+            let objects = txn.counter_recipients(task, on)?;
+            !perform::counters::given_counters(txn, task, held, &objects)?.is_empty()
+        }
         Evaluated::ExistingCounters { on, players, .. } => {
             let (objects, players) = txn.existing_counter_holders(task, on, players)?;
             !objects.is_empty() || !players.is_empty()

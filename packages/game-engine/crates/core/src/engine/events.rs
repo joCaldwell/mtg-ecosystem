@@ -535,6 +535,13 @@ impl ObjectBefore {
                     && attached.characteristics.has_subtype("Aura")
             })
     }
+    pub(super) fn counter_kinds(&self) -> Vec<mtg_contracts::kir::CounterKind> {
+        use mtg_contracts::kir::CounterKind;
+        [CounterKind::PlusOnePlusOne, CounterKind::Loyalty]
+            .into_iter()
+            .chain(self.counters.iter().map(|stack| stack.kind.clone()))
+            .collect()
+    }
     pub(super) fn counter_balance(
         &self,
         kind: Option<&mtg_contracts::kir::CounterKind>,

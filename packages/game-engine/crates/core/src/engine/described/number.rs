@@ -500,6 +500,32 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// CR 122.8, 608.2h: every kind of counter on `object`, as it is or as it
+    /// last was, with its number.
+    pub(in crate::engine) fn counters_of_each(
+        &self,
+        txn: &RulesTxn,
+        object: &Ref,
+    ) -> Result<Vec<(CounterKind, Quantity)>, String> {
+        let each = |kinds: Vec<CounterKind>, count: &dyn Fn(&CounterKind) -> Quantity| {
+            let all = kinds.into_iter().map(|kind| (count(&kind), kind));
+            (all.filter(|(n, _)| n.is_positive())
+                .map(|(n, kind)| (kind, n)))
+            .collect()
+        };
+        if let Some(row) = self.live(txn, object)? {
+            return Ok(each(row.counter_kinds().collect(), &|kind| {
+                row.counter_count(kind)
+            }));
+        }
+        Ok(match self.measured(txn, object)? {
+            Some(facts) => each(facts.counter_kinds(), &|kind| {
+                facts.counter_balance(Some(kind))
+            }),
+            None => vec![],
+        })
+    }
+
     /// An object this moment reads from the game as it is, so that a read in
     /// the layers asks for no later one.
     pub(super) fn live<'t>(
