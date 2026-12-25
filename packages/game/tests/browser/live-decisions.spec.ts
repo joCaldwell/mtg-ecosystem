@@ -571,7 +571,8 @@ test('when core counts less mana than its own plan makes, the player can continu
   const pay = page.getByRole('button', { name: 'Pay', exact: true });
   await page.getByRole('button', { name: /^Choosable: Activate/ }).first().click();
   await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
-  await expect(pay).toBeDisabled();
+  // Continue stands in Pay's place: no keyword of the spell (convoke) has a button of its own.
+  await expect(pay).toHaveCount(0);
 });
 test('Pay names the creatures it taps, all but those with mana of their own, and Auto keeps them when its mana is taken back', async ({ page }) => {
   const proof = await host(page, 'produce', { creatures: true });
