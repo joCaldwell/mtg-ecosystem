@@ -71,7 +71,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   } = input;
 
   const waiting = useWaiting(view, company, cursor, input.over !== null);
-  const away = useAway(view, company, input.over === null && !limit && !asked);
+  const away = useAway(view, company, input.over === null && !limit && request?.player !== view.viewer);
   const { row: own, refusal, stepNote } = useDecisionRow(input);
   // One bar at a time: who the table waits for stands in for the words of a row that asks nothing.
   const row = own?.setup && waiting.length || (own?.setup || own?.passive) && away.length ? null : own;
