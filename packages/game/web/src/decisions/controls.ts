@@ -1,4 +1,3 @@
-import { seatName } from '../presentation/seat-names.ts';
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { parseQuantity } from './quantity.ts';
 import { costTotal } from '../mana/cost.ts';
@@ -188,7 +187,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
   if (!label?.source) return '';
   const twins = all.filter((other) => other !== label && other.text === label.text && other.source?.text === label.source?.text);
   return players(label).filter((read) => twins.some((twin) => !players(twin).some((p) => p.role === read.role && p.player === read.player)))
-    .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? seatName(read.player)}`).join(', ');
+    .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
 const LAND_MANA: Partial<Record<string, 'W' | 'U' | 'B' | 'R' | 'G'>> = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
@@ -219,7 +218,7 @@ export function candidateOption(
   const object = label?.hit ? label.hit.damage_source.current : c?.candidate === 'stack' ? c.stack : candidateObject(c) ?? source?.object;
   const seat = c?.candidate === 'player' ? nameOf(seatHandle(c.player)) : null;
   // CR 702.174a: one row for each opponent a gift can be promised to.
-  const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? seatName(c.player) : null;
+  const promised = c?.candidate === 'cast_option' && c.player != null ? nameOf(seatHandle(c.player)) ?? `Seat ${c.player + 1}` : null;
   const gift = promised && (/^Gift (.+)$/.exec(label?.text ?? '')?.[1] ?? label?.text);
   // CR 708.7: turning up names the card, and its way only where the card has two.
   const turnsUp = (i: number) => { const c = request.candidates[i]; return c?.candidate === 'action' && c.action.action === 'turn_face_up' ? c.action.object : null; };
