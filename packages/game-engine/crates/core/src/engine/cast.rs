@@ -376,6 +376,14 @@ impl StackInstance {
         self.cast.as_ref().map(|cast| cast.from)
     }
 
+    /// CR 608.2g: what the instruction casting this spell asks for it.
+    pub(super) fn effect_price(&self) -> Option<&PlayPrice> {
+        match &self.cast.as_ref()?.base {
+            BasePrice::Effect(price) => Some(price),
+            _ => None,
+        }
+    }
+
     pub(super) fn permission(&self) -> Option<&casting::PlayPermissionId> {
         self.cast.as_ref()?.permission.as_ref()
     }

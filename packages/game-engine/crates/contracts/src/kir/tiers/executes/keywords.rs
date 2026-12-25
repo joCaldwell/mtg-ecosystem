@@ -67,7 +67,7 @@ fn graveyard_route(d: &Definition, option: &CastOption) -> bool {
         && option.opens == [CastZone::Graveyard]
         && option.usable_from == [CastZone::Graveyard]
         && terms.len() == option.cost().terms.len()
-        && alternative_mana(option)
+        && alternative_mana(option.cost())
         && option.less == harmonize.then_some(PaidReduction::Power)
         && match option.keyword {
             // CR 702.34a: mana, one life payment or one fixed cohort
@@ -366,7 +366,7 @@ fn alternative(
         Mutate, Overload, Prowl, Sneak, Spectacle, Surge, Warp, WebSlinging,
     };
     let c = &d.characteristics;
-    let mana = || option.cost().mana_only().is_some() && alternative_mana(option);
+    let mana = || option.cost().mana_only().is_some() && alternative_mana(option.cost());
     let announced = |condition: &kir::Cond| kir::Asker::ANNOUNCED.check(condition).is_ok();
     // CR 118.9: a printed alternative is there wherever the card is cast,
     // under any permission without an alternative cost of its own.

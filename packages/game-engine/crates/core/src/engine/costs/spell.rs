@@ -272,7 +272,7 @@ fn base_mana(
     Ok(match &cast.base {
         BasePrice::Printed => printed(),
         BasePrice::Effect(_) if txn.is_face_down(source) || !no_mana_x => {
-            return Err("a resolution cast's alternative pays no X or face-down cost".into());
+            return Err("a resolution cast pays an unasked X or a face-down cost".into());
         }
         BasePrice::Effect(price) => price.cost().base_mana(),
         BasePrice::FaceDown if !no_mana_x => {

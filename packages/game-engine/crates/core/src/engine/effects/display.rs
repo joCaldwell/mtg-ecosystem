@@ -2344,15 +2344,16 @@ where
                 None => "",
             };
             // CR 702.34a: a granted flashback is more than a permission to cast.
-            let flashback = cost.as_ref().is_some_and(|cost| cost.own_mana_flashback());
+            let flashback = cost.as_ref().is_some_and(|cost| cost.exiles());
             let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
-            let price = cost
-                .as_ref()
-                .filter(|cost| **cost != mtg_contracts::kir::PlayPrice::free())
-                .and_then(|cost| cost.stated_mana())
-                .map_or_else(String::new, |mana| {
-                    format!(" for {}", decision_context::mana_symbols(mana))
-                });
+            let price =
+                cost.as_ref()
+                    .map_or_else(String::new, |cost| {
+                        match decision_context::price_words(cost) {
+                            words if words.is_empty() || cost.own_mana() => String::new(),
+                            words => format!(" for {words}"),
+                        }
+                    });
             text =
                 perm_text.unwrap_or_else(|| fallback("Permission", &source_name)) + &price + paid;
         }

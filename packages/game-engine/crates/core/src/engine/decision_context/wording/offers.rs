@@ -18,8 +18,7 @@ use mtg_contracts::{
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
         CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, KeywordAction,
-        LibraryPlace, Node, Past, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
-        ZoneExpr,
+        LibraryPlace, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
     },
 };
 
@@ -1177,8 +1176,10 @@ pub(super) fn optional(
                 show_instruction = task.candidate(node).is_none();
                 if let Some(Verb::Play { permit }) = node.verb() {
                     let cost = &permit.price;
-                    let stated = cost.as_ref().and_then(PlayPrice::stated_mana);
-                    mana = stated.filter(|mana| !mana.is_zero()).cloned();
+                    mana = (cost.as_ref())
+                        .filter(|cost| cost.replaces() && cost.cost().terms.is_empty())
+                        .map(|cost| cost.cost().base_mana())
+                        .filter(|mana| !mana.is_zero());
                     if cost.is_some() {
                         say_x_is_zero(txn, d, ctx);
                     }

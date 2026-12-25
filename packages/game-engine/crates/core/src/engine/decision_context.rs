@@ -427,6 +427,23 @@ fn same_mana(a: &ManaCost, b: &ManaCost) -> bool {
 }
 
 /// Printed symbol text for a mana cost, generic first; empty for no mana.
+/// "{1}{U} and 2 life": what a permission asks for a cast; empty if free.
+pub(super) fn price_words(price: &mtg_contracts::kir::PlayPrice) -> String {
+    let cost = price.cost();
+    let mana = Some(cost.base_mana()).filter(|mana| !mana.is_zero() || cost.xs() > 0);
+    let mana = mana.map(|mana| "{X}".repeat(cost.xs().into()) + &mana_symbols(&mana));
+    let life = (cost.terms.computed_life()).map(|_| "life equal to its mana value".to_owned());
+    let terms = mtg_contracts::kir::LockedCost {
+        mana: None,
+        terms: cost.terms.fixed(),
+    };
+    let terms = Some(wording::cost_words(&terms)).filter(|words| !words.is_empty());
+    let parts: Vec<_> = (mana.into_iter().chain(life))
+        .chain(terms.map(|words| words[..1].to_lowercase() + &words[1..]))
+        .collect();
+    parts.join(" and ")
+}
+
 pub(super) fn mana_symbols(mana: &ManaCost) -> String {
     mana.symbols()
 }

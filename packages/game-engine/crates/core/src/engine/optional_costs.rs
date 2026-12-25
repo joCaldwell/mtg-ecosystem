@@ -77,6 +77,9 @@ pub(super) fn alternative_cost_in_zone<'d>(
     zone: Zone,
     permission: Option<&casting::PlayPermissionId>,
 ) -> Option<PrintedOption<'d>> {
+    if let Some(keyword) = casting::permission_keyword(txn, permission) {
+        return (definition.alternative()).filter(|(_, cost)| cost.keyword == Some(keyword));
+    }
     let own = (permission.and_then(|id| txn.permission_cost(id))).is_some_and(PlayPrice::replaces);
     definition.alternative().filter(|(_, cost)| {
         matches!(zone, Zone::Hand { .. })
@@ -496,6 +499,10 @@ fn required_option(
     };
     if entry.cast.as_ref().is_some_and(|cast| cast.late) {
         return declared(&|(_, option)| proposals::allows_late(option));
+    }
+    // CR 118.9a: the way its permission says it is cast.
+    if let Some(keyword) = casting::permission_keyword(txn, entry.permission()) {
+        return declared(&|(_, option)| option.keyword == Some(keyword));
     }
     let (player, source) = (entry.controller, entry.source_id()?);
     if let Some((key, _)) = other_program(definition) {

@@ -18,8 +18,8 @@ pub(super) use announcement::{
 };
 pub(super) use permits::{
     Route, cast_permissions, casts_face_down, designates, grant_routes, land_permission,
-    land_permission_source, others_graveyards_open, permission_mana_payable, permission_oracle_id,
-    permission_then, route_life_payable, statics_open,
+    land_permission_source, others_graveyards_open, permission_keyword, permission_mana_payable,
+    permission_oracle_id, permission_then, route_life_payable, statics_open,
 };
 
 /// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored
@@ -217,8 +217,9 @@ impl RulesTxn {
         definition: &Definition,
         from: Zone,
         permission: Option<&PlayPermissionId>,
+        effect: Option<&PlayPrice>,
     ) -> Vec<LockedTerm> {
-        permits::route_terms(self, definition, from, permission)
+        permits::route_terms(self, definition, from, permission, effect)
     }
 
     #[inline]

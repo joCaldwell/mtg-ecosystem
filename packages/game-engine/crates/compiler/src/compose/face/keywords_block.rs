@@ -311,18 +311,16 @@ fn lower_casting_keyword(
             let (Some(_), Ok(ability)) = (&definition.spell, ability) else {
                 return Err(unsupported("keyword", format!("keyword:{name}:source")));
             };
-            let (rule, trigger) = if name == "madness" {
-                let mana = keywords::madness(one, text)?;
-                (
+            let cost = keywords::later_cost(one, line, definition.announces_x())?;
+            let (rule, trigger) = match name {
+                "madness" => (
                     StaticAbility::madness(),
-                    TriggeredAbility::madness(ability, mana, label),
-                )
-            } else {
-                let mana = keywords::miracle(one, text)?;
-                (
+                    TriggeredAbility::madness(ability, cost, label),
+                ),
+                _ => (
                     StaticAbility::miracle(),
-                    TriggeredAbility::miracle(ability, mana, label),
-                )
+                    TriggeredAbility::miracle(ability, cost, label),
+                ),
             };
             definition.static_abilities.push(rule);
             labels.statics.push(label);

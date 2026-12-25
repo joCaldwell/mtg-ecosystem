@@ -55,9 +55,13 @@ impl<'d> PriceSymbols<'d> {
     }
 
     fn option(option: &'d CastOption) -> Self {
+        Self::of(option.cost())
+    }
+
+    fn of(cost: &'d mtg_contracts::kir::Cost) -> Self {
         Self {
-            x: option.cost().xs(),
-            hybrid: option.cost().hybrid(),
+            x: cost.xs(),
+            hybrid: cost.hybrid(),
         }
     }
 }
@@ -74,6 +78,11 @@ pub(in crate::engine) fn base_symbols<'d>(
             PriceSymbols::option(base_option(txn, source, definition, (*face, option))?)
         }
         _ if base.is_mana_cost(txn, permission) => PriceSymbols::mana_cost(definition),
+        BasePrice::Effect(price) => PriceSymbols::of(price.cost()),
+        BasePrice::Permission => (permission.and_then(|id| txn.permission_cost(id)))
+            .map_or_else(PriceSymbols::default, |price| {
+                PriceSymbols::of(price.cost())
+            }),
         _ => PriceSymbols::default(),
     })
 }

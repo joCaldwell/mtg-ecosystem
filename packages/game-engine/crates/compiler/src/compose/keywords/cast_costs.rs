@@ -113,20 +113,29 @@ fn printed_keyword_mana(
     crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())
 }
 
-/// CR 702.35a: "Madness [cost]"'s one fixed mana cost.
-pub(in crate::compose) fn madness(
+/// CR 702.35a, 702.94a: the cost of "Madness [cost]" or "Miracle [cost]", with
+/// an {X} the card announces (CR 107.3a).
+pub(in crate::compose) fn later_cost(
     keyword: &ast::KeywordInstance,
-    text: &str,
-) -> Result<ManaCost, Failure> {
-    keyword_mana(keyword, "Madness", text)
-}
-
-/// CR 702.94a: "Miracle [cost]"'s one fixed mana cost.
-pub(in crate::compose) fn miracle(
-    keyword: &ast::KeywordInstance,
-    text: &str,
-) -> Result<ManaCost, Failure> {
-    keyword_mana(keyword, "Miracle", text)
+    line: &SourceLine,
+    announces_x: bool,
+) -> Result<kir::Cost, Failure> {
+    let cost = match single_mana(keyword) {
+        Some(_) => {
+            let name = &keyword.keyword;
+            let prefix = format!("{}{} ", name[..1].to_uppercase(), &name[1..]);
+            let mana = printed_keyword_mana(keyword, &prefix, &line.text)?;
+            kir::Cost::of(Some(mana), vec![])
+        }
+        None => costs::keyword(keyword, line)?,
+    };
+    if cost.mana.is_none() || cost.xs() > 0 && !announces_x {
+        return Err(unsupported(
+            "keyword",
+            format!("keyword:{}:cost", keyword.keyword),
+        ));
+    }
+    Ok(cost)
 }
 
 /// CR 702.143a: "Foretell [cost]" means "During your turn, you may pay {2}

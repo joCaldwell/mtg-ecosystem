@@ -35,9 +35,8 @@ pub(super) fn lower(
         }
     }
     let until = until(cx, duration)?;
-    if permission.timing.is_some() {
-        return install::flash(cx, permission, until)
-            .unwrap_or_else(|| Err(operand("play_permission", "timing")));
+    if let Some(given) = install::given_to_casts(cx, permission, until.clone()) {
+        return given;
     }
     // "For as long as each of them remains exiled" is one permission per
     // card, which an incarnation-bound grant already is (CR 400.7).

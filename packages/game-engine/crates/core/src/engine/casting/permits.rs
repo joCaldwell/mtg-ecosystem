@@ -10,9 +10,10 @@ use crate::engine::{
     ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments, cast_uses,
     described::Binder, effects, proposals, tokens,
 };
+use mtg_contracts::HandExiled;
 use mtg_contracts::kir::{
-    Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule, Then, UsesPer,
-    ZoneExpr,
+    CastBy, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, SetExpr, StaticRule, Then,
+    UsesPer, ZoneExpr,
 };
 use std::borrow::Cow;
 
@@ -209,6 +210,7 @@ impl<'a> Leave<'a> {
                 self.id,
                 PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Foretold)
             ) && face != CardFace::Front)
+            || !self.by_own_way(txn, object, face)?
             || (self.after_turn).is_some_and(|turn| txn.state.rules.turn.number <= turn)
             || (self.permit.uses.as_ref())
                 .is_some_and(|uses| uses.per == UsesPer::Turn { yours: true } && !mine)
@@ -216,6 +218,25 @@ impl<'a> Leave<'a> {
             return Ok(false);
         }
         self.quality(txn, player, object, face)
+    }
+
+    /// CR 118.9a, 601.2b, 716.3a: whether `face` has the way of being cast it
+    /// asks for.
+    fn by_own_way(&self, txn: &RulesTxn, object: &Object, face: CardFace) -> Result<bool, String> {
+        let Some(by) = self.permit.by else {
+            return Ok(true);
+        };
+        let root = txn.card_definition(object.id.card)?;
+        Ok(object.face_down.is_none()
+            && match by {
+                CastBy::Keyword(keyword) => (root.face(face))
+                    .and_then(|definition| definition.alternative())
+                    .is_some_and(|(_, option)| option.keyword == Some(keyword)),
+                CastBy::Adventure => {
+                    face == CardFace::Back && root.layout == FaceLayout::Adventurer
+                }
+                CastBy::Suspend => face == CardFace::Front && suspend_price(root).is_some(),
+            })
     }
 
     fn quality(
@@ -251,6 +272,13 @@ impl<'a> Leave<'a> {
             ),
         )
     }
+}
+
+/// CR 118.9, 702.62a: what casting a card for its suspend cost pays.
+pub(super) fn suspend_price(root: &Definition) -> Option<PlayPrice> {
+    let action = (root.hand_exile.as_ref())
+        .filter(|action| matches!(action.exiled, HandExiled::WithCounters { .. }))?;
+    Some(PlayPrice::instead(action.cost.clone()))
 }
 
 /// CR 702.170d.
@@ -492,6 +520,17 @@ pub(super) fn permission_cost<'a>(
         id => permit(txn, id)?.price.as_ref(),
     }
 }
+/// CR 118.9a, 601.2b: the keyword of the card's own whose cost a cast under
+/// this permission has to pay.
+pub(in crate::engine) fn permission_keyword(
+    txn: &RulesTxn,
+    permission: Option<&PlayPermissionId>,
+) -> Option<CastKeyword> {
+    match permit(txn, permission?)?.by? {
+        CastBy::Keyword(keyword) => Some(keyword),
+        CastBy::Adventure | CastBy::Suspend => None,
+    }
+}
 /// CR 609.4b, 118.14: how freely mana pays for a spell cast under this
 /// permission.
 pub(super) fn permission_spend(
@@ -509,21 +548,24 @@ pub(in crate::engine) fn permission_then(
         .and_then(|id| permit(txn, id))
         .map_or_else(Vec::new, |permit| permit.then.clone())
 }
-/// CR 601.2f-h: the nonmana terms of the route a cast takes from `from`: its
-/// permission's, else those of the option that opens its graveyard.
+/// CR 601.2f-h: the nonmana terms of the route a cast takes from `from`: what
+/// the instruction casting it states, its permission's, else those of the
+/// option that opens its graveyard.
 pub(super) fn route_terms(
     txn: &RulesTxn,
     definition: &Definition,
     from: Zone,
     permission: Option<&PlayPermissionId>,
+    effect: Option<&PlayPrice>,
 ) -> Vec<LockedTerm> {
-    match permission {
-        Some(id) => {
-            (txn.permission_cost(id)).map_or_else(Vec::new, |cost| cost.cost().terms.fixed().0)
-        }
-        None if matches!(from, Zone::Graveyard { .. }) => (definition.opening(CastZone::Graveyard))
-            .map_or_else(Vec::new, |(_, option)| option.fixed_terms().0),
-        None => vec![],
+    let stated = effect.or_else(|| permission.and_then(|id| txn.permission_cost(id)));
+    match (stated, permission) {
+        // CR 107.3b, 118.9: nothing here pays for the {X} of its mana cost.
+        (Some(price), _) => price.terms_for(&definition.characteristics.printed_mana_value()),
+        (None, None) if matches!(from, Zone::Graveyard { .. }) => (definition
+            .opening(CastZone::Graveyard))
+        .map_or_else(Vec::new, |(_, option)| option.fixed_terms().0),
+        (None, _) => vec![],
     }
 }
 /// CR 118.6, 202.1b, 712.6d: "equal to that card's mana cost" pays nothing
@@ -551,7 +593,7 @@ pub(in crate::engine) fn route_life_payable(
     }
     let definition = txn.proposal_definition(cast.source(), cast.face_down)?;
     let permission = cast.play_permission.as_ref();
-    (txn.route_terms(definition, cast.cast_from, permission)
+    (txn.route_terms(definition, cast.cast_from, permission, cast.price.as_ref())
         .iter())
     .find_map(|term| term.life()?.fixed())
     .map_or(Ok(true), |amount| {
@@ -626,7 +668,8 @@ pub(in crate::engine) fn casts_face_down(
         PlayPermissionId::Static { .. }
         | PlayPermissionId::Resolved(_)
         | PlayPermissionId::Exile(ExileDesignation::Adventure | ExileDesignation::Warped) => {
-            (txn.permission_cost(id)).is_none_or(|cost| !cost.replaces())
+            permit(txn, id).is_none_or(|permit| permit.by.is_none())
+                && (txn.permission_cost(id)).is_none_or(|cost| !cost.replaces())
         }
         // The foretell cost, no cost, or what the resolving instruction says.
         PlayPermissionId::Exile(ExileDesignation::Foretold | ExileDesignation::Plotted)

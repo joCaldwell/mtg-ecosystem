@@ -383,9 +383,7 @@ impl SpellRule {
             && match &self.gives {
                 SpellRuleGift::Trigger { ability } => cast_trigger_admitted(ability),
                 SpellRuleGift::CantBeCountered | SpellRuleGift::TapPayment { .. } => self.next,
-                SpellRuleGift::Option(given) => {
-                    self.next && given.option.alternative() && given.admitted()
-                }
+                SpellRuleGift::Option(given) => given.option.alternative() && given.admitted(),
                 SpellRuleGift::AsThoughFlash => true,
                 SpellRuleGift::Follows { does } => {
                     self.next && matches!(does, Follows::Enters { .. })

@@ -12,7 +12,7 @@ use crate::engine::{
     attachments, cast, cast_from, costs, history_query, optional_costs, play_window, publish,
     spell_gifts, stack_costs, triggers,
 };
-use mtg_contracts::kir::{Follows, Permit};
+use mtg_contracts::kir::{CastBy, Follows, Permit};
 use std::borrow::Cow;
 
 /// CR 601.3, 702.62c: permission to start casting precedes the
@@ -171,7 +171,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        terms: txn.route_terms(definition, from, permission).into(),
+        terms: (txn.route_terms(definition, from, permission, cast.price.as_ref())).into(),
     })
 }
 pub(super) fn resolution_spell_announcement(
@@ -238,7 +238,10 @@ pub(super) fn resolution_spell_announcement(
         face,
         face_down: false,
         play_permission: Some(leave.id),
-        price: permit.price.clone(),
+        price: match permit.by {
+            Some(CastBy::Suspend) => super::permits::suspend_price(root),
+            _ => permit.price.clone(),
+        },
         then: permit.then.clone(),
         late: false,
         as_printed,

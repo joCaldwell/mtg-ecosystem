@@ -23,6 +23,9 @@ pub struct Permit {
     /// CR 601.3e: the spell as it would be cast; for a land, the land.
     #[serde(default, skip_serializing_if = "Pred::is_empty")]
     pub spell: Pred,
+    /// CR 118.9a: the one way of its own a card is cast under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<CastBy>,
     /// CR 118.9, 601.2f-h: what a cast under it pays; its own costs if none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<PlayPrice>,
@@ -33,6 +36,20 @@ pub struct Permit {
     pub uses: Option<Uses>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub then: Vec<Then>,
+}
+
+/// CR 118.9a, 601.2b: "using its blitz ability", "as an Adventure", "by
+/// paying its suspend cost": a card without that is not one the permit is for.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CastBy {
+    /// The card's alternative cost with this keyword.
+    Keyword(crate::CastKeyword),
+    /// CR 716.3a.
+    Adventure,
+    /// CR 702.62a: for its suspend cost.
+    Suspend,
 }
 
 /// CR 109.5, 601.3: who a permit lets play its cards.
@@ -105,6 +122,7 @@ impl Permit {
             action,
             when: None,
             spell: Pred::default(),
+            by: None,
             price: None,
             spend: None,
             uses: None,
@@ -315,10 +333,9 @@ impl PlayPrice {
         self.then == Some(crate::CastDeparture::Exile)
     }
 
-    /// CR 118.9, 601.2f-h: own or stated mana (no X, hybrid or {C}), or
-    /// added terms only; then at most one positive life payment and one
-    /// chosen sacrifice or discard, the terms such a cast pays. Only
-    /// an alternative exiles the spell (CR 702.34a).
+    /// CR 118.9, 601.2f-h: mana in place of the mana cost, its own or stated,
+    /// or added terms only, and what else such a cast pays. Only an
+    /// alternative exiles the spell (CR 702.34a).
     pub(crate) fn valid(&self) -> bool {
         let Some(cost) = self.price.sole() else {
             return false;
@@ -326,31 +343,29 @@ impl PlayPrice {
         let mana = match (&cost.mana, self.replaces()) {
             (None, false) => *self == Self::extra(cost.clone()) && !cost.terms.is_empty(),
             (Some(mana), true) if mana.own => *mana == ManaPrice::own(),
-            (Some(mana), true) => {
-                *mana == ManaPrice::from(mana.base.clone())
-                    && !mana.base.generic.is_negative()
-                    && !mana.base.colored.contains(&crate::Color::C)
-            }
+            (Some(_), true) => tiers::alternative_mana(cost),
             _ => false,
         };
-        let (mut life, mut chosen) = (0, 0);
+        let (value, terms): (Vec<_>, Vec<_>) =
+            (cost.terms.iter()).partition(|term| **term == Self::life_of_spell());
+        let terms = Terms::from(terms.into_iter().cloned().collect::<Vec<_>>());
         mana && self.then.is_none_or(|_| self.exiles())
-            && cost.terms.iter().all(|term| match term {
-                CostTerm::Life(n) => {
-                    life += 1;
-                    n.fixed().is_some_and(crate::Quantity::is_positive)
-                }
-                CostTerm::Things(things) => {
-                    chosen += 1;
-                    things.valid()
-                        && !things.excludes_source()
-                        && things.together.is_none()
-                        && matches!(things.act, Act::Sacrifice | Act::Discard)
-                }
-                _ => false,
-            })
-            && life <= 1
-            && chosen <= 1
+            && value.len() <= 1
+            && tiers::given_terms(&terms)
+    }
+
+    /// CR 118.9, 202.3: "pay life equal to its mana value". The source of a
+    /// cast's price is the spell.
+    pub fn life_of_spell() -> CostTerm {
+        CostTerm::Life(CostN::Is(Amount::Total {
+            set: SetExpr::source(),
+            stat: Stat::ManaValue,
+        }))
+    }
+
+    /// CR 601.2f: what it pays besides mana for a spell with this mana value.
+    pub fn terms_for(&self, mana_value: &crate::Quantity) -> Vec<LockedTerm> {
+        (self.cost().terms.locked(Some(mana_value), None)).map_or_else(|_| vec![], |terms| terms.0)
     }
 
     /// CR 702.34a, 118.9: flashback for the recipient's own mana cost.
@@ -364,15 +379,5 @@ impl PlayPrice {
     /// CR 118.9: "without paying its mana cost".
     pub fn free() -> Self {
         Self::instead(crate::ManaCost::default())
-    }
-
-    /// The mana paid in place of the mana cost, when that is all it states.
-    pub fn stated_mana(&self) -> Option<&crate::ManaCost> {
-        (self.price.fixed_mana()).filter(|_| self.replaces() && self.then.is_none())
-    }
-
-    /// CR 702.34a: the granted flashback, "equal to that card's mana cost".
-    pub fn own_mana_flashback(&self) -> bool {
-        *self == Self::granted_flashback()
     }
 }

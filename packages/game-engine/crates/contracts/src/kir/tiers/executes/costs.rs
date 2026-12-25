@@ -9,8 +9,8 @@ pub(super) fn fixed_mana(mana: &ManaCost) -> bool {
 
 /// CR 118.9, 107.3a, 107.4e-f: the mana of an alternative cost, with the
 /// symbols its caster announces. Other options state fixed mana only.
-pub(super) fn alternative_mana(option: &CastOption) -> bool {
-    (option.cost().mana.as_ref()).is_none_or(|mana| {
+pub(in crate::kir) fn alternative_mana(cost: &Cost) -> bool {
+    (cost.mana.as_ref()).is_none_or(|mana| {
         !mana.base.generic.is_negative() && mana.hybrid.iter().all(hybrid_symbol)
     })
 }
@@ -88,11 +88,7 @@ pub(in crate::kir) fn given_cost_admitted(option: &CastOption) -> bool {
     }
     match option.role {
         CastRole::Instead => {
-            let terms = option.fixed_terms();
-            terms.len() == option.cost().terms.len()
-                && option.cost().base().is_some_and(fixed_mana)
-                && terms.iter().all(alternative_term)
-                && terms.iter().filter(|term| term.things().is_some()).count() <= 1
+            option.cost().base().is_some_and(fixed_mana) && given_terms(&option.cost().terms)
         }
         _ => optional_cost_terms(option),
     }
@@ -307,6 +303,15 @@ fn alternative_term(term: &CostTerm<Quantity>) -> bool {
     }
 }
 
+/// CR 118.9, 601.2f-h: what else a price pays that another card, or a
+/// permission, gives a cast.
+pub(in crate::kir) fn given_terms(terms: &kir::Terms) -> bool {
+    let fixed = terms.fixed();
+    fixed.len() == terms.len()
+        && fixed.iter().all(alternative_term)
+        && fixed.iter().filter(|term| term.things().is_some()).count() <= 1
+}
+
 /// CR 118.9, 119.4, 601.2h: the terms a printed alternative cost pays in
 /// place of the mana cost. If they choose objects, no other option the caster
 /// announces does.
@@ -315,7 +320,7 @@ pub(super) fn printed_alternative_terms(d: &Definition, option: &CastOption) -> 
     let chosen = terms.iter().filter(|term| term.things().is_some()).count();
     terms.len() == option.cost().terms.len()
         && terms.iter().all(alternative_term)
-        && alternative_mana(option)
+        && alternative_mana(option.cost())
         && !option.opponent
         && chosen <= 1
         && (chosen == 0

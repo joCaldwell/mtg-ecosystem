@@ -29,6 +29,7 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
         action: _,
         when,
         spell: _,
+        by,
         price,
         spend: _,
         uses,
@@ -36,6 +37,14 @@ pub(in crate::kir) fn permit(permit: &Permit, stands: Stands<'_>) -> Result<(), 
     } = permit;
     if price.as_ref().is_some_and(|price| !price.valid()) {
         return unaudited("play permission price");
+    }
+    // CR 107.3a: a card announces an X for its own price ("Miracle {X}{R}").
+    if price.as_ref().is_some_and(|price| price.cost().xs() > 0) && *cards != SetExpr::source() {
+        return unaudited("play permission price with X");
+    }
+    // CR 118.9a: a way of its own has its own cost.
+    if by.is_some() && (price.is_some() || permit.action != PlayAction::Cast) {
+        return unaudited("play permission by a cost of the card's own");
     }
     // CR 702.34a: flashback is only on instant and sorcery cards.
     if price.as_ref().is_some_and(PlayPrice::exiles)

@@ -652,13 +652,11 @@ pub(super) fn legal_prices(
     prices: Prices,
 ) -> Result<Vec<Option<OptionRef>>, RuleError> {
     let (player, spell) = (cast.player, cast.original_object);
-    // CR 601.2h: a resolving instruction's cast pays no graveyard route.
-    let payer = if prices == Prices::Own {
-        SpellPayer::new(player, spell, definition, &[])
-    } else {
-        SpellPayer::proposed(txn, cast, definition)
-    };
-    let unpayable = !payer.pays_owed(txn)? || !pays_a_choice(txn, &payer, definition)?;
+    let payer = SpellPayer::proposed(txn, cast, definition);
+    let life = cast.price.as_ref().map_or(Ok(true), |price| {
+        casting::route_life_payable(txn, cast, !price.cost().base_mana().is_zero())
+    })?;
+    let unpayable = !life || !payer.pays_owed(txn)? || !pays_a_choice(txn, &payer, definition)?;
     let obstacle = |program: &SpellProgram, values: &Characteristics| {
         if unpayable {
             return Ok(Some("no payable additional cost"));
@@ -675,8 +673,11 @@ pub(super) fn legal_prices(
             Some((_, option)) => payer.pays(txn, option, true)?,
             None => false,
         };
+    let by = casting::permission_keyword(txn, cast.play_permission.as_ref());
     let mut legal = vec![];
-    if timed && own.is_none() {
+    if by.is_some() {
+        // CR 118.9a: only for the cost its permission names.
+    } else if timed && own.is_none() {
         legal.push(None);
     } else if let Some((key, program)) = optional_costs::other_program(definition)
         && timed
@@ -694,7 +695,7 @@ pub(super) fn legal_prices(
     }
     if prices == Prices::All || legal.is_empty() && prices == Prices::First {
         // An extra that gives the spell its targets goes with any of these.
-        let unaimed = own.is_some() && legal.is_empty();
+        let unaimed = own.is_some() && legal.is_empty() || by.is_some() && own.is_some();
         for (key, option) in live_options(txn, cast, definition)? {
             // CR 601.3e: another program has its own targets.
             let blocked = match option.program() {
@@ -705,6 +706,7 @@ pub(super) fn legal_prices(
                 None => unaimed,
             };
             if option.alternative()
+                && (by.is_none() || option.keyword == by)
                 && (timed || allows_late(&option))
                 && !blocked
                 && payer.pays(txn, &option, true)?

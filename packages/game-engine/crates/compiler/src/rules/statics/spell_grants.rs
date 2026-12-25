@@ -216,16 +216,7 @@ pub(super) fn given_to_casts(
     };
     let hand = match from.as_deref() {
         None => false,
-        Some(ast::CardPlayInstructionFrom::ZoneRef(from))
-            if from.zone == ast::Zone::Hand
-                && from.owner.as_deref()
-                    == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
-                && from.position.is_none()
-                && from.depth.is_none()
-                && matches!(**who, ast::PlayerRef::You(_)) =>
-        {
-            true
-        }
+        Some(from) if own_hand(from) && matches!(**who, ast::PlayerRef::You(_)) => true,
         Some(_) => return None,
     };
     let limit = match use_limit.as_deref() {
@@ -234,7 +225,9 @@ pub(super) fn given_to_casts(
         Some(_) => return None,
     };
     let filter = one_or_each(what, limit.is_some())?;
-    if filter.cls != Some(ast::ObjectFilterCls::Spell)
+    let spells_only = |filter: &ast::ObjectFilter| filter.cls == Some(ast::ObjectFilterCls::Spell);
+    if !spells_only(filter)
+        && !(filter.any_of.as_ref()).is_some_and(|any| any.iter().all(spells_only))
         || alternative_cost.is_none() && (timing.is_none() || limit.is_some())
     {
         return None;
@@ -259,6 +252,16 @@ pub(super) fn given_to_casts(
             when,
         )
     })())
+}
+
+/// "From your hand", where a player may cast spells anyway.
+pub(in crate::rules) fn own_hand(from: &ast::CardPlayInstructionFrom) -> bool {
+    matches!(from, ast::CardPlayInstructionFrom::ZoneRef(from)
+        if from.zone == ast::Zone::Hand
+            && from.owner.as_deref()
+                == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
+            && from.position.is_none()
+            && from.depth.is_none())
 }
 
 /// CR 118.9: what a play permission's alternative cost pays.

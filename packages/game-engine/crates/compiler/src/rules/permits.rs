@@ -116,8 +116,6 @@ fn used(
         ("required_if_able", required_if_able.is_some()),
         ("spell_abilities", spell_abilities.is_some()),
         ("timing", timing.is_some()),
-        ("using_keyword", using_keyword.is_some()),
-        ("as_adventure", as_adventure.is_some()),
         ("occurrence", occurrence.is_some()),
     ] {
         if present {
@@ -128,9 +126,21 @@ fn used(
         ast::CardPlayInstructionAction::Cast => PlayAction::Cast,
         ast::CardPlayInstructionAction::Play => PlayAction::Play,
     };
+    // CR 702.62a: "pay its suspend cost rather than its mana cost".
+    let suspend = matches!(
+        alternative_cost.as_deref(),
+        Some(ast::CardPlayInstructionAlternativeCost::KeywordCost(_))
+    );
+    let by = match (using_keyword, as_adventure, suspend) {
+        (None, None, false) => None,
+        (Some(keyword), None, false) => Some(kir::CastBy::Keyword(cast_keyword(*keyword))),
+        (None, Some(_), false) => Some(kir::CastBy::Adventure),
+        (None, None, true) => Some(kir::CastBy::Suspend),
+        _ => return Err(place.refuse("using_keyword")),
+    };
     let price = price(
         place,
-        alternative_cost.as_deref(),
+        alternative_cost.as_deref().filter(|_| !suspend),
         additional_costs.as_deref(),
     )?;
     let spend = mana_payment.map(|payment| match payment {
@@ -165,6 +175,7 @@ fn used(
                 action,
                 when: when.clone(),
                 spell,
+                by,
                 price: price.clone(),
                 spend,
                 uses: limit.clone().or_else(|| one.then(Uses::once)),
@@ -172,6 +183,17 @@ fn used(
             })
         })
         .collect()
+}
+
+/// CR 118.9a: the keyword whose cost a sentence says to cast the card for.
+fn cast_keyword(keyword: ast::CardPlayInstructionUsingKeyword) -> CastKeyword {
+    use ast::CardPlayInstructionUsingKeyword as K;
+    match keyword {
+        K::Warp => CastKeyword::Warp,
+        K::Blitz => CastKeyword::Blitz,
+        K::Mutate => CastKeyword::Mutate,
+        K::Bestow => CastKeyword::Bestow,
+    }
 }
 
 /// The one permit of a sentence that names its cards in one place.
@@ -525,40 +547,51 @@ fn target_card(
 /// CR 118.9, 601.2f-h: "without paying its mana cost", "by [cost] rather than
 /// paying its mana cost" or "by [cost] in addition to paying its other
 /// costs". An alternative's mana replaces the mana cost ({0} when it names
-/// none); X and hybrid reject.
+/// none).
 fn price(
     place: &Place<'_, '_>,
     alternative: Option<&ast::CardPlayInstructionAlternativeCost>,
     additional: Option<&[ast::Cost]>,
 ) -> Result<Option<PlayPrice>, Failure> {
     use ast::CardPlayInstructionAlternativeCost as A;
-    let (alternative, costs) = match (alternative, additional) {
+    let costs = match (alternative, additional) {
         (None, None) => return Ok(None),
         (Some(A::WithoutManaCost(_)), None) => return Ok(Some(PlayPrice::free())),
-        (Some(A::Pay(pay)), None) => (true, &pay.costs[..]),
-        (None, Some(costs)) => (false, costs),
+        (Some(A::Pay(pay)), None) => &pay.costs[..],
+        (None, Some(costs)) => {
+            let paid = crate::compose::costs::activation(costs)?;
+            crate::compose::costs::printed_life(&paid)?;
+            if paid.mana.is_some() {
+                return Err(place.refuse("cost"));
+            }
+            return Ok(Some(PlayPrice::extra(paid)));
+        }
         _ => return Err(place.refuse("alternative_cost")),
     };
-    let paid = crate::compose::costs::activation(costs)?;
-    crate::compose::costs::printed_life(&paid)?;
-    if paid.announces_mana() {
-        return Err(place.refuse("cost-announcement"));
-    }
-    if !alternative && paid.mana.is_some() {
-        return Err(place.refuse("cost"));
-    }
-    Ok(Some(match alternative {
-        true => {
-            let mana = paid.base_mana().into();
-            PlayPrice::instead(kir::Cost::of(Some(mana), paid.terms))
-        }
-        false => PlayPrice::extra(paid),
-    }))
+    let (value, stated): (Vec<_>, Vec<_>) = (costs.iter().cloned()).partition(pays_life_of_spell);
+    let mut cost = match stated.is_empty() {
+        true => kir::Cost::default(),
+        false => crate::compose::costs::activation(&stated)?,
+    };
+    crate::compose::costs::printed_life(&cost)?;
+    cost.mana.get_or_insert_with(|| ManaCost::default().into());
+    cost.terms
+        .extend(value.iter().map(|_| PlayPrice::life_of_spell()));
+    Ok(Some(PlayPrice::instead(cost)))
+}
+
+/// CR 118.9, 202.3: "pay life equal to its mana value", of the spell cast.
+fn pays_life_of_spell(cost: &ast::Cost) -> bool {
+    matches!(cost, ast::Cost::PayLife(pay)
+        if pay.multiplier.is_none()
+            && matches!(&*pay.amount, ast::Amount::Attribute(read)
+                if read.attribute == ast::PropertyConstraintProperty::ManaValue
+                    && matches!(*read.of, ast::ObjectRef::It(_))))
 }
 
 /// CR 611.3: "If you do, it enters with [counters] / gains [ability]": what a
 /// play under the permission does to the card it plays.
-fn rider_then(
+pub(super) fn rider_then(
     place: &Place<'_, '_>,
     rider: &ast::PlayRider,
     permitted: &Pred,

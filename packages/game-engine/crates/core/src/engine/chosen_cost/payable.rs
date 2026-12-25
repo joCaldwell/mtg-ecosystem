@@ -43,7 +43,12 @@ impl SpellPayer {
         cast: &casting::SpellAnnouncement,
         definition: &Definition,
     ) -> Self {
-        let route = txn.route_terms(definition, cast.cast_from, cast.play_permission.as_ref());
+        let route = txn.route_terms(
+            definition,
+            cast.cast_from,
+            cast.play_permission.as_ref(),
+            cast.price.as_ref(),
+        );
         Self {
             proposed: Some(cast.clone()),
             ..Self::new(cast.player, cast.original_object, definition, &route)
@@ -54,7 +59,9 @@ impl SpellPayer {
     pub(in crate::engine) fn of(txn: &RulesTxn, entry: &StackInstance) -> Result<Self, String> {
         let definition = txn.stack_definition(entry)?;
         let route = match entry.cast_zone() {
-            Some(from) => txn.route_terms(definition, from, entry.permission()),
+            Some(from) => {
+                txn.route_terms(definition, from, entry.permission(), entry.effect_price())
+            }
             None => vec![],
         };
         Ok(Self::new(
