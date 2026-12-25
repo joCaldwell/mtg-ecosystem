@@ -60,6 +60,7 @@ pub enum InterveningStage {
     Match { occurrence: TriggerOccurrenceId },
     ResolutionStart { stack_id: StackId },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TriggerPlacementFailure {

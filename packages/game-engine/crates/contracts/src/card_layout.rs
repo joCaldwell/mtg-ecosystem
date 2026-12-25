@@ -1,7 +1,8 @@
 use crate::{Definition, ManaCost, Quantity, SpellProgram, kir};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceProvenance {
@@ -17,6 +18,7 @@ pub struct SourceProvenance {
 }
 
 /// Exact printed source blocks and compiler index bindings, never executable text.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceLabels {
@@ -35,6 +37,7 @@ pub struct SourceLabels {
 }
 
 /// The printed text of one ability within its block.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SourceClause {
@@ -69,6 +72,7 @@ impl SourceLabels {
 /// CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)
 /// characteristics until its back face (or Adventure) is chosen for the
 /// stack or battlefield, or the permanent transforms.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -101,6 +105,7 @@ impl CardFace {
 
 /// How the two printed parts of one physical card relate (CR 712, 716).
 /// <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -129,6 +134,7 @@ impl FaceLayout {
 }
 
 /// The printed keyword that lets a card be cast face down (CR 702.37a-b, 702.168a).
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -146,6 +152,7 @@ pub enum FaceDownKind {
 /// CR 702.143c, 716.3d: the designation of a card exiled with a permission
 /// to play it, which effects and players refer to. It names the permission's
 /// origin; what the permission allows comes from the card's definition.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -168,6 +175,7 @@ pub enum ExileDesignation {
 
 /// CR 116.2f-h, k: a special action exiling this card from its owner's hand
 /// for `cost`, taken any time they have priority and `timing` allows.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandExileAction {
@@ -177,6 +185,7 @@ pub struct HandExileAction {
 }
 
 /// When the owner may take a [`HandExileAction`].
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HandExileTiming {
@@ -220,6 +229,7 @@ impl HandExileAction {
 /// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
 /// face-down creature for {3} (CR 708.2a), and its controller may turn the
 /// face-down permanent face up any time they have priority by paying `cost`.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FaceDownCast {

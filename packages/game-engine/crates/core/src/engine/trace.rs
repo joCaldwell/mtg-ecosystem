@@ -3,6 +3,7 @@
 //! records, Stream drains them, Compact verifies them and Off discards them.
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TraceMode {
@@ -11,6 +12,7 @@ pub enum TraceMode {
     Stream,
     Detailed,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceVerification {
@@ -24,6 +26,7 @@ pub enum EvidenceRecord {
     Event { event: Box<Event> },
     Batch { batch: Box<CommittedBatch> },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceRecord {
@@ -268,8 +271,7 @@ fn record_batch(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), String
         let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
         bytes.push(0);
         let start = bytes.len();
-        serde_json::to_writer(&mut bytes as &mut dyn std::io::Write, &entry)
-            .map_err(|e| e.to_string())?;
+        mtg_contracts::compact_json_into(&entry, &mut bytes)?;
         verification.sha256 = sha256(&bytes);
         verification.records = txn.state.rules.next_event_sequence;
         bytes.len() - start
@@ -313,8 +315,7 @@ fn record_evidence(txn: &mut RulesTxn, record: EvidenceRecord) -> Result<(), Str
         let mut bytes = std::mem::take(&mut verification.sha256).into_bytes();
         bytes.push(0);
         let start = bytes.len();
-        serde_json::to_writer(&mut bytes as &mut dyn std::io::Write, &entry)
-            .map_err(|e| e.to_string())?;
+        mtg_contracts::compact_json_into(&entry, &mut bytes)?;
         verification.sha256 = sha256(&bytes);
         verification.records = txn.state.rules.next_event_sequence;
         bytes.len() - start

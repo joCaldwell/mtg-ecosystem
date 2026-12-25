@@ -4,7 +4,7 @@ use crate::{
 };
 use kir::PlayerExpr;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -97,6 +97,7 @@ impl Limit {
 /// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
 /// activation. Sorcery timing uses the program's existing timing field.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationRestriction {
@@ -180,6 +181,7 @@ impl ActivatedAbility {
 /// "if" it checks when the event occurs and again as it resolves (CR 603.4).
 /// [`kir::check_event`] admits the pattern and [`kir::Asker`] at the
 /// trigger site the condition.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerCondition {
@@ -216,6 +218,7 @@ pub enum TriggerCondition {
 
 /// CR 102.1, 102.3, 500.1: the turn an event trigger's event must occur in,
 /// by its active player: the ability's controller, or an opponent of them.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnWindow {

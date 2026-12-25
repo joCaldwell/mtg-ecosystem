@@ -3,6 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterTransfer {
@@ -48,6 +49,7 @@ impl CounterTransfer {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterTransferReceipt {
@@ -60,6 +62,7 @@ pub struct CounterTransferReceipt {
 
 /// CR 614.6: a credit's placement occurrence, its replaced amount and, when
 /// that amount is positive, its counter member.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterCreditReceipt {

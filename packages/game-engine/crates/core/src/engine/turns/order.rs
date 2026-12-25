@@ -5,6 +5,7 @@ use super::*;
 use mtg_contracts::kir::{SkipDuring, SkipTimes, TurnPart};
 
 /// The turn a player is in.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnState {
@@ -75,6 +76,7 @@ impl TurnState {
 #[serde(transparent)]
 pub struct ExtraTurnId(pub u64);
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExtraTurn {
@@ -94,6 +96,7 @@ struct Taken {
 }
 
 /// Which turns follow the current one.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnOrder {
@@ -277,6 +280,7 @@ impl TurnOrder {
 }
 
 /// CR 614.10: a part of the game a player went past.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SkippedPart {
@@ -289,6 +293,7 @@ pub struct SkippedPart {
 }
 
 /// The game moved on by one step.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnAdvance {

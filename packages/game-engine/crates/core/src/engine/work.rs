@@ -330,6 +330,7 @@ pub enum Query {
         sampling_seed: String,
     },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 /// The captured decision uses the public joint-rule vocabulary in saved work.
@@ -358,6 +359,7 @@ pub enum Task {
         decks: Vec<OpenDecklist>,
     },
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkData {
@@ -365,6 +367,7 @@ pub struct WorkData {
     pub task: Task,
     pub units_done: u64,
 }
+#[mtg_de::via_value]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedWork {

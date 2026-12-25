@@ -8,6 +8,7 @@ use mtg_contracts::{StaticAbility, TriggeredAbility};
 
 /// CR 114.1-114.5: an emblem in the command zone, owned and controlled by
 /// `owner` (CR 109.4c). Its timestamp (CR 613.7a) names it.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Emblem {
@@ -17,6 +18,7 @@ pub struct Emblem {
 }
 
 /// Where an emblem's abilities and text are.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum EmblemSource {

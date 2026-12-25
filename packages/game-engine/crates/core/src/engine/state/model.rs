@@ -3,6 +3,7 @@
 use crate::engine::*;
 use mtg_contracts::kir::{PlayerCounterKind, PlayerCounters};
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectId {
@@ -65,6 +66,7 @@ impl StepCounts {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
@@ -110,6 +112,7 @@ impl Player {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Card {
@@ -230,6 +233,7 @@ impl StackInstance {
 }
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDown {
@@ -253,6 +257,7 @@ pub enum FaceDown {
 
 /// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a
 /// permanent shares the timestamp of the latest one put on it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterStack {
@@ -451,6 +456,7 @@ impl StackDeparture {
 }
 
 /// CR 106.6a: one entry-counter rider, once per unit spent.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaEntryCounters {
@@ -459,6 +465,7 @@ pub struct ManaEntryCounters {
     pub units: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaidPermanent {
@@ -470,6 +477,7 @@ pub(in crate::engine) struct PaidPermanent {
 /// What a paid cost did that nothing else on the entry keeps. Chosen
 /// objects stay in `chosen_payment`, convoke in `convoked_by`, an announced
 /// counter removal in `counter_removal`; life and loyalty are the locked terms.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct StackPaymentReceipt {
@@ -491,6 +499,7 @@ impl StackPaymentReceipt {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaidCounters {
@@ -505,6 +514,7 @@ pub(in crate::engine) struct PaidCounters {
     pub on: Option<PaidPermanent>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackInstance {

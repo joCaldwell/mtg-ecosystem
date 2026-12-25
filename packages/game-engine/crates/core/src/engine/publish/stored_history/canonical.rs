@@ -72,7 +72,7 @@ fn put_json<T: Serialize>(
     all_safe: &mut bool,
     value: &T,
 ) -> Result<(), String> {
-    let encoded = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    let encoded = mtg_contracts::compact_json_vec(value)?;
     *all_safe &= json_integers_js_safe(&encoded);
     put(w, len, &encoded)
 }
@@ -665,7 +665,8 @@ pub(super) fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<()
                 out.write_all(b",").map_err(|e| e.to_string())?;
             }
             write!(out, "{{\"added\":{},\"phase\":", tp.added).map_err(|e| e.to_string())?;
-            serde_json::to_writer(&mut *out, &tp.phase).map_err(|e| e.to_string())?;
+            out.write_all(phase_json(tp.phase))
+                .map_err(|e| e.to_string())?;
             out.write_all(b"}").map_err(|e| e.to_string())?;
         }
     }
@@ -675,7 +676,7 @@ pub(super) fn write_turn<W: Write>(out: &mut W, turn: &VisibleTurn) -> Result<()
         write_canonical_field(out, skips)?;
     }
     out.write_all(b",\"step\":").map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut *out, step).map_err(|e| e.to_string())?;
+    out.write_all(step_json(*step)).map_err(|e| e.to_string())?;
     if !without.is_empty() {
         out.write_all(b",\"without\":").map_err(|e| e.to_string())?;
         write_canonical_field(out, without)?;

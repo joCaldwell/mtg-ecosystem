@@ -22,11 +22,12 @@ use mtg_contracts::{
     Color, HybridPayment, ManaCost, ManaTest, Quantity, SourceMarks, mana_announcements,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One planned activation: `option` and `output` index the source's
 /// `ManaSource.options` and that option's `outputs` as last offered.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedMana {
@@ -50,6 +51,7 @@ pub struct PlannedMana {
 }
 
 /// Mana already floating that the seat picked for one part of the payment.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReservePick {
@@ -107,6 +109,7 @@ pub enum ManaFrom {
     Tap { candidate: u32 },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaidMana {
@@ -119,6 +122,7 @@ pub struct PaidMana {
 }
 
 /// The mana that paid a planned source's own cost.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FundedSource {
@@ -127,6 +131,7 @@ pub struct FundedSource {
 }
 
 /// A planned source whose own mana cost isn't paid yet.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WaitingSource {
@@ -140,6 +145,7 @@ pub struct WaitingSource {
 /// What a plan pays, exactly as auto-pay spends it, told in the symbols the
 /// seat owes: `any_mana.owed` when mana of any kind pays (CR 609.4b), else
 /// the decision's cost.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PaymentProgress {
@@ -186,6 +192,7 @@ pub enum UsableMana {
 }
 
 /// What the seat can still pick some mana for.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaUses {
@@ -203,6 +210,7 @@ pub struct ManaUses {
     pub click: Vec<CostPart>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StagedPayment {
