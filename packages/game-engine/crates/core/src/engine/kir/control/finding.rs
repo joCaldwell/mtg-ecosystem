@@ -211,9 +211,11 @@ pub(super) fn fits(
             }
             Ok(true)
         }
-        Together::TotalAtMost { stat, amount } => {
-            Ok(txn.total_stat(found.iter().copied(), *stat)? <= txn.amount(task, amount)?)
-        }
+        // CR 107.1b: a comparison uses the signed value, even below zero.
+        Together::TotalAtMost { stat, amount } => Ok(matches!(
+            txn.number(task, amount)?,
+            Resolved::Present(limit) if txn.total_stat(found.iter().copied(), *stat)? <= limit
+        )),
         _ => Err("objects picked together by an unread rule".into()),
     }
 }
