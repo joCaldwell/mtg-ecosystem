@@ -227,11 +227,21 @@ export function FriendsLobby({ id }: { id: string }) {
   const personal = decks.data?.filter(d => d.format === DEFAULT_FORMAT.id) ?? [];
   const precons = useQuery(() => api.listPrecons(DEFAULT_FORMAT.id), [], { resources: [] });
   const [view, setView] = useLocalStorage("play.view", v => v === "list" ? "list" : "gallery", String);
-  const [dialog, show] = useState<"invite" | "import" | { lands: string; revision: number } | "mine" | { bot: number; revision: number } | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
+  const [dialog, show] = useState<"invite" | "import" | { lands: string; revision: number } | "mine" | { seat: number; handle: string | null } | "leave" | { list: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const startKey = useRef<{ revision: number; id: string } | null>(null);
   const { toast } = useToast();
+  // Keep the host's search or confirmation across unrelated picks, never across a seat takeover.
+  const target = dialog && typeof dialog === "object" && "seat" in dialog ? dialog : null;
+  const seat = target && lobby?.state === "open" ? lobby.seats[target.seat] : undefined;
+  const current = seat && (seat.person?.handle ?? null) === target?.handle ? seat : undefined;
+  useEffect(() => {
+    if (target && !current) {
+      show(null);
+      if (!busy && lobby?.state === "open") toast("That seat changed. Check the lineup again.");
+    }
+  }, [target, current, busy, lobby?.state, toast]);
   // Events report edits. Reading also renews presence and picks up disconnected servers.
   useEffect(() => {
     if (!lobby || lobby.state === "closed") return;
@@ -274,19 +284,22 @@ export function FriendsLobby({ id }: { id: string }) {
   const skipped = me.host && !me.deck && precons.data?.precons.find(p => `precon:${p.id}` === player && p.commanders_playable === false);
   const notice = skipped ? `${skipped.name}’s commander isn’t playable yet. Choose another precon.`
     : deckNotice(check);
-  const changedBy = lobby.readyResetBy === undefined ? null : names[lobby.readyResetBy];
+  const reset = lobby.readyReset;
+  const editor = me.host ? "You" : host;
+  const reason = reset?.kind === "size" ? `${editor} changed the table to ${lobby.seats.length} players.`
+    : reset?.kind === "bot" ? `${editor} changed ${names[reset.seat]}’s deck.`
+    : reset?.kind === "deck" ? `${names[reset.seat]} changed decks.` : null;
   const status = starting ? "Starting game…" : notice ?? (!me.deck ? "Choose your deck" :
     missing?.person ? `Waiting for ${missing.person.handle} to choose a deck` :
     missing ? me.host ? `Choose a deck for ${names[missing.seat]}` : `Waiting for ${host} to choose a bot deck` :
     !lobby.server.online ? "Waiting for the server." :
-    changedBy ? check?.state === "lands" ? "Review the basic lands again." : "Mark yourself ready again." :
+    reason ? check?.state === "lands" ? "Review the basic lands again." : "Mark yourself ready again." :
     !me.ready && check?.state === "lands" ? "Review the basic lands before marking yourself ready." :
     !me.ready ? "Check the decks before marking yourself ready." : waiting ? `Waiting for ${waiting.person!.handle} to be ready` :
     me.host ? "Everyone is ready." : `Waiting for ${host} to start`);
-  const picking = dialog === "mine" ? me :
-    dialog && typeof dialog === "object" && "bot" in dialog && dialog.revision === lobby.revision ? lobby.seats[dialog.bot] : undefined;
+  const picking = dialog === "mine" ? me : current?.person ? undefined : current;
   const list = dialog && typeof dialog === "object" && "list" in dialog && openDeck(lobby.seats[dialog.list]);
-  const removing = dialog && typeof dialog === "object" && "remove" in dialog && dialog.revision === lobby.revision ? lobby.seats[dialog.remove] : undefined;
+  const removing = current?.person ? current : undefined;
 
   async function act(task: () => Promise<unknown>, dismiss = true) {
     if (busy) return;
@@ -300,7 +313,7 @@ export function FriendsLobby({ id }: { id: string }) {
     } finally { reload(); setBusy(false); }
   }
   const { revision } = lobby;
-  const choose = (seat: number) => show(seat === me.seat ? "mine" : { bot: seat, revision });
+  const choose = (seat: number) => show(seat === me.seat ? "mine" : { seat, handle: null });
   const resize = (players: number) => act(() => {
     const first = lobby.seats.length;
     const bots = botChoices(first, Array.from({ length: Math.max(0, players - first) }), precons.data?.precons ?? [],
@@ -349,13 +362,13 @@ export function FriendsLobby({ id }: { id: string }) {
           ownName={seat === me ? own?.name : undefined}
           colors={seat === me && own ? personal.find(d => d.id === own.deck_id)?.color_identity : precons.data?.precons.find(p => p.id === openDeck(seat)?.precon)?.color_identity}
           choose={seat === me || me.host && !seat.person ? () => choose(seat.seat) : undefined} inspect={() => show({ list: seat.seat })}
-          remove={me.host && seat !== me && seat.person ? () => show({ remove: seat.seat, revision }) : undefined} />)}
+          remove={me.host && seat !== me && seat.person ? () => show({ seat: seat.seat, handle: seat.person!.handle }) : undefined} />)}
       </div>
       <div className={s.footer}>
         <p>Precon lists are open. For personal decks, others see commanders and the number of substitutions. The game runs on {me.host ? "your" : `${host}’s`} computer, whose owner can inspect every deck and hand.</p>
         {(error || query.error || lobby.problems.length > 0) && <ErrorLine>{error || query.error || problemText(lobby.problems[0], lobby, names)}</ErrorLine>}
         <div className={styles.bottom}>
-          <span role="status">{changedBy && `${changedBy} changed decks. `}{status}</span>
+          <span role="status">{reason && `${reason} `}{status}</span>
           <Button variant="ghost" disabled={busy} onClick={() => show("leave")}>{me.host ? "Close lobby" : "Leave"}</Button>
           <Button variant={me.ready ? "default" : "primary"} disabled={locked || !me.ready && (!me.deck || !!missing || !!notice || !lobby.server.online)} onClick={ready} icon={<Icon name="check" />}>
             {me.ready ? "Not ready" : check?.state === "lands" ? "Review basic lands" : "Ready"}

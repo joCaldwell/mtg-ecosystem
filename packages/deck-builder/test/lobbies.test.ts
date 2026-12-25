@@ -57,7 +57,7 @@ test("an invite seats one guest, and a start holds both people only for the line
     await member(other, "/ready", { revision: deck.revision, ready: true });
     const agreed = await member(host, "/deck", { precon: 98 });
     assert.equal(agreed.seats[1].ready, false);
-    assert.equal((await member(other)).readyResetBy, 0);
+    assert.deepEqual((await member(other)).readyReset, { kind: "deck", seat: 0 });
     assert.equal((await ask(other, "/"+id+"/ready", { revision: deck.revision, ready: true })).status, 409);
     const ready = async (revision: number) => {
       for (const who of [host, other]) await member(who, "/ready", { revision, ready: true });
@@ -108,9 +108,12 @@ test("an invite seats one guest, and a start holds both people only for the line
     const refreshed = await member(other);
     assert.ok(refreshed.seats.every(s => !s.ready));
     const back = await member(other, "/deck", { precon: 98 });
+    await member(other, "/ready", { revision: back.revision, ready: true });
     const mixed = await member(host, "/size", { revision: back.revision, players: 4, bots: [{ seat: 2, precon: 7 }, { seat: 3, precon: 8 }] });
+    assert.deepEqual((await member(other)).readyReset, { kind: "size" });
     assert.equal((await ask(other, "/"+id+"/bot", { revision: mixed.revision, seat: 2, precon: 9 })).status, 404);
     const edited = await member(host, "/bot", { revision: mixed.revision, seat: 2, precon: 9 });
+    assert.deepEqual((await member(other)).readyReset, { kind: "bot", seat: 2 });
     assert.deepEqual((await ready(edited.revision)).filter(s => s.bot).map(s => s.deck), [{ precon: 9 }, { precon: 8 }]);
     f.db.prepare("UPDATE users SET standing='suspended' WHERE id=?").run(other === one ? guest : otherId);
     assert.throws(() => port.commit(id, edited.revision, "match"), { status: 409 });
