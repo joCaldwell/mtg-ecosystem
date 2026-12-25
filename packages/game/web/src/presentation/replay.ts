@@ -316,6 +316,14 @@ export class Recording {
     return true;
   }
 
+  /** Once ring backfill proves every entry through `cursor` arrived without eviction,
+   * a resumed step at a non-view cursor (e.g. lifecycle hand-over) has no missing plays. */
+  resolveGap(cursor: string, pendingToken?: string): boolean {
+    const step = this.steps.find(s => s.cursor === cursor);
+    if (!step || step.events !== undefined) return false;
+    return this.merge([{ ...step, events: [] }], [], false, pendingToken);
+  }
+
   /** Remember only the visible summary of a consumed choice, never raw answers. */
   mark(observation: Observation, answer: Answer, prints: Printings): boolean {
     const decision = observation.decision;
@@ -388,7 +396,10 @@ export class Recording {
     const recording = new Recording();
     for (const [token, summary] of choices) recording.choices.set(token, summary ?? undefined);
     recording.append(steps);
-    recording.trimmed ||= partial;
+    // Keep `trimmed` only when `partial` isn't already explained by an in-band gap/missing opening,
+    // so bridging a gap from the host ring clears `partial` while incomplete archives stay partial.
+    const hasOwnGap = !steps[0]?.observation.view.setup || steps.some((s, i) => i > 0 && s.events === undefined);
+    recording.trimmed ||= partial && !hasOwnGap;
     return recording;
   }
 

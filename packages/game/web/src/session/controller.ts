@@ -57,12 +57,13 @@ export interface ReadSnapshot {
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], cards: [], retry: 0, failure: null });
 let nextIncarnation = 0;
 const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
+export type BackfillOutcome = 'complete' | 'gap' | 'aborted';
 export interface BackfillRequest {
   readonly after: string;
   readonly base: Observation | null;
   readonly until: string;
   onPage(steps: readonly TrailStep[], cards: readonly PrintedCard[]): void;
-  onDone(complete: boolean): void;
+  onDone(outcome: BackfillOutcome): void;
 }
 interface BackfillJob {
   after: string;
@@ -108,7 +109,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (run.backfill) {
       const bf = run.backfill;
       run.backfill = null;
-      if (!bf.cancelled) { bf.cancelled = true; bf.onDone(false); }
+      if (!bf.cancelled) { bf.cancelled = true; bf.onDone('aborted'); }
     }
     run.pollCancel?.abort();
     run.cancel.abort();
@@ -119,11 +120,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
    * single poll loop (never opening a second concurrent poll on the host). */
   backfill = (request: BackfillRequest): (() => void) => {
     const run = this.#run;
-    if (!run || !this.#current(run)) { request.onDone(false); return () => {}; }
+    if (!run || !this.#current(run)) { request.onDone('aborted'); return () => {}; }
     if (run.backfill) {
       const prev = run.backfill;
       run.backfill = null;
-      if (!prev.cancelled) { prev.cancelled = true; prev.onDone(false); }
+      if (!prev.cancelled) { prev.cancelled = true; prev.onDone('aborted'); }
     }
     const job: BackfillJob = { ...request, cancelled: false };
     run.backfill = job;
@@ -264,7 +265,16 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               if (bf.cancelled) { if (run.backfill === bf) run.backfill = null; continue; }
               if (failed || !page) {
                 if (run.backfill === bf) run.backfill = null;
-                bf.onDone(false);
+                bf.onDone(failed ? 'aborted' : 'gap');
+                continue;
+              }
+              // Evicted ring fallback returns `latest()` whose `view_replaced` carries no `events`;
+              // genuine ring entries carry `events` (except cursor 1). Stop cleanly so gaps stay honest.
+              const evicted = page.entries.some(entry =>
+                entry.publication.kind === 'view_replaced' && entry.events === undefined && BigInt(entry.cursor) > 1n);
+              if (evicted) {
+                if (run.backfill === bf) run.backfill = null;
+                bf.onDone('gap');
                 continue;
               }
               const untilBig = BigInt(bf.until);
@@ -272,14 +282,6 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
                 entry.publication.kind === 'view_replaced' && BigInt(entry.cursor) <= untilBig
                   ? [{ cursor: entry.cursor, observation: entry.publication.observation, ...(entry.events ? { events: entry.events } : {}) }]
                   : []);
-              // Evicted ring fallback returns `latest()` at >= until without events; stop cleanly so gaps stay honest.
-              const evicted = (steps.length === 0 && page.entries.length > 0 && BigInt(page.next) >= untilBig)
-                || (steps.length === 1 && BigInt(steps[0]!.cursor) >= untilBig && steps[0]!.events === undefined && BigInt(steps[0]!.cursor) > 1n);
-              if (evicted) {
-                if (run.backfill === bf) run.backfill = null;
-                bf.onDone(false);
-                continue;
-              }
               if (steps.length) {
                 bf.onPage(steps, page.cards ?? []);
                 bf.base = steps[steps.length - 1]!.observation;
@@ -287,7 +289,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               bf.after = page.next;
               if (BigInt(page.next) >= untilBig || !page.has_more || !page.entries.length) {
                 if (run.backfill === bf) run.backfill = null;
-                bf.onDone(BigInt(page.next) >= untilBig);
+                bf.onDone(BigInt(page.next) >= untilBig ? 'complete' : 'gap');
                 if (current.outcome) { await run.commands?.awaitInFlight(3_000); return; }
                 continue;
               }

@@ -139,8 +139,16 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [replaySaved, setReplaySaved] = useState(Boolean(savedRecording));
   const [restoreTick, setRestoreTick] = useState(0);
   const restore = useRef<{ readonly scope: string; done: boolean; readonly promise: Promise<void> } | null>(null);
-  const triedGaps = useRef<{ scope: string | null; cursors: Set<string> }>({ scope: null, cursors: new Set() });
-  if (triedGaps.current.scope !== coinScope) triedGaps.current = { scope: coinScope, cursors: new Set() };
+  const triedGaps = useRef<{ scope: string | null; settled: Set<string>; aborted: Set<string> }>({ scope: null, settled: new Set(), aborted: new Set() });
+  if (triedGaps.current.scope !== coinScope) triedGaps.current = { scope: coinScope, settled: new Set(), aborted: new Set() };
+  const sessionOnline = snapshot.connection === 'ready' || snapshot.connection === 'ended';
+  const wasOnlineRef = useRef(false);
+  if (!sessionOnline && wasOnlineRef.current) {
+    // A session restart (e.g. bearer rotation after being passed for) or reconnect can retry
+    // any backfill that was aborted mid-transition, while settled gaps stay settled.
+    triedGaps.current.aborted.clear();
+  }
+  wasOnlineRef.current = sessionOnline;
   useLayoutEffect(() => {
     const pending = pendingChoice.current;
     if (!savedRecording) recording?.append(snapshot.trail, pending?.token);
@@ -157,15 +165,14 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     if (savedRecording || !recording || !coinScope || !recording.steps.length) return null;
     for (let i = recording.steps.length - 1; i >= 0; i--) {
       const step = recording.steps[i]!;
-      if (step.events !== undefined || triedGaps.current.cursors.has(step.cursor)) continue;
+      if (step.events !== undefined || triedGaps.current.settled.has(step.cursor) || triedGaps.current.aborted.has(step.cursor)) continue;
       if (i === 0 && BigInt(step.cursor) <= 1n) continue;
       return { index: i, cursor: step.cursor };
     }
     return null;
-  }, [savedRecording, recording, coinScope, snapshot.trail, restoreTick]);
+  }, [savedRecording, recording, coinScope, snapshot.trail, restoreTick, sessionOnline]);
   const bridge = useRef<{ readonly scope: string; cancel(): void } | null>(null);
   useEffect(() => () => { bridge.current?.cancel(); bridge.current = null; }, [coinScope, recording]);
-  const sessionOnline = snapshot.connection === 'ready' || snapshot.connection === 'ended';
   useEffect(() => {
     if (savedRecording || !recording || !coinScope) return;
     if (!pendingGap) {
@@ -175,7 +182,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return;
     }
     if (!sessionOnline || bridge.current?.scope === coinScope) return;
-    triedGaps.current.cursors.add(pendingGap.cursor);
+    triedGaps.current.aborted.add(pendingGap.cursor);
     let active = true;
     let cancelBackfill: (() => void) | undefined;
     const controller = new AbortController();
@@ -224,7 +231,16 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
                 mergeCards(pageCards);
                 if (recording.merge(steps, [], false, pendingChoice.current?.token)) didMerge = true;
               },
-              onDone() { resolve(); },
+              onDone(outcome) {
+                if (active) {
+                  if (outcome === 'complete' && recording.resolveGap(until, pendingChoice.current?.token)) didMerge = true;
+                  if (outcome !== 'aborted') {
+                    triedGaps.current.aborted.delete(until);
+                    triedGaps.current.settled.add(until);
+                  }
+                }
+                resolve();
+              },
             });
           });
         }
@@ -449,7 +465,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   function archive(final = true): Promise<unknown> | undefined {
     const read = snapshot.read;
     if (savedRecording || !read || !recording || !way?.saveReplay || recording.steps.length < 2) return;
-    if (!final && restore.current?.scope === coinScope && !restore.current.done) return;
+    if (!final && (pendingGap || (restore.current?.scope === coinScope && !restore.current.done))) return;
     const version = `${recording.version}:${!!outcome}:${final}`;
     if (archived.current?.version === version) return archived.current.work;
     const work = way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex), { final }).then((ok) => {

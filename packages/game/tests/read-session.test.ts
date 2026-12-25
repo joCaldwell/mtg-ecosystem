@@ -296,20 +296,20 @@ test('backfill pages ring entries inside the single poll loop without overlappin
   const running = r.controller.join('seat0'); await flush();
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot().read?.next, '5');
-  const got: string[] = []; let doneResult: boolean | null = null;
+  const got: string[] = []; let doneResult: string | null = null;
   r.controller.backfill({ after: '1', base: obs, until: '5', onPage(steps) { got.push(...steps.map(s => s.cursor)); }, onDone(ok) { doneResult = ok; } });
   await flush();
   assert.equal(maxInFlight, 1, 'never opens a second concurrent poll on the host');
   assert.deepEqual(got, ['2', '3', '4', '5']);
-  assert.equal(doneResult, true);
+  assert.equal(doneResult, 'complete');
   assert.equal(livePollCalls, 1, 'interleaved live poll picked up cursor 6 between backfill pages');
   assert.equal(r.controller.getSnapshot().read?.next, '6');
-  // Evicted ring fallback stops honestly with onDone(false).
-  let evictedResult: boolean | null = null;
+  // Evicted ring fallback stops honestly with onDone('gap').
+  let evictedResult: string | null = null;
   const evictedGot: string[] = [];
   r.controller.backfill({ after: '6', base: obs, until: '8', onPage(steps) { evictedGot.push(...steps.map(s => s.cursor)); }, onDone(ok) { evictedResult = ok; } });
   await flush();
   assert.deepEqual(evictedGot, []);
-  assert.equal(evictedResult, false);
+  assert.equal(evictedResult, 'gap');
   r.controller.stop(); await running;
 });
