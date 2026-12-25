@@ -179,6 +179,21 @@ pub fn cast_spell_filter_admitted(spells: &Pred) -> bool {
 }
 
 impl SpellAbilityGrant {
+    /// CR 601.3b: "you may cast this spell as though it had flash".
+    pub fn own_flash() -> Self {
+        Self {
+            caster: PlayerExpr::static_controller(),
+            spells: Pred::source(),
+            from: None,
+            nth: None,
+            gives: SpellRuleGift::AsThoughFlash,
+        }
+    }
+
+    fn is_own_flash(&self) -> bool {
+        *self == Self::own_flash()
+    }
+
     /// CR 601.2i, 113.10: the caster is bound, the filter is read, the zone is one a spell is
     /// cast from, and the gift is a trigger on its holder's own cast with no
     /// condition, limit or window (each would key a use row or gate by a
@@ -197,14 +212,25 @@ impl SpellAbilityGrant {
                     cast_spell_filter_admitted(&self.spells) && cast_trigger_admitted(ability)
                 }
                 SpellRuleGift::TapPayment { .. } => steady,
-                SpellRuleGift::Option(given) => {
-                    spell_told(&self.spells, definition) && given.admitted()
-                }
-                SpellRuleGift::AsThoughFlash => spell_told(&self.spells, definition),
+                SpellRuleGift::Option(given) => self.told_live(definition) && given.admitted(),
+                SpellRuleGift::AsThoughFlash => self.told_live(definition),
                 SpellRuleGift::CantBeCountered
                 | SpellRuleGift::Follows { .. }
                 | SpellRuleGift::Cost { .. } => false,
             }
+    }
+
+    /// CR 611.3a: the filter with each bound a number the source's
+    /// controller counts as the spell is cast.
+    fn told_live(&self, definition: &crate::Definition) -> bool {
+        let zero = |bound: &Amount| {
+            let known = bound.described_stat().is_some() || Counting::cost().supplies(bound);
+            known
+                .then_some(Some(Resolved::Present(Quantity::zero())))
+                .ok_or(())
+        };
+        matches!(self.spells.measured(&mut { zero }), Ok(Resolved::Present(told))
+            if spell_told(&told, definition))
     }
 }
 
@@ -927,7 +953,9 @@ pub(super) fn validate_spell_or_player_rule(
                     matches!(keyword, KeywordAbility::Hexproof | KeywordAbility::Shroud)
                 })
         }
-        StaticRule::SpellAbility(grant) => on_battlefield && grant.admitted(definition),
+        StaticRule::SpellAbility(grant) => {
+            on_battlefield && grant.admitted(definition) || on_stack && grant.is_own_flash()
+        }
         _ => unreachable!("non-spell/player rule passed to validate_spell_or_player_rule"),
     }
 }

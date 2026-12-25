@@ -351,7 +351,6 @@ pub(super) fn given_to_casts(
         from,
         from_among: None,
         alternative_cost,
-        optional_alternative_cost: None,
         required_if_able: None,
         additional_costs: None,
         spell_abilities: None,

@@ -401,6 +401,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::CombatRule(_)
             | S::Conditional(_)
             | S::CommanderEligibility(_)
+            | S::CastTiming(_)
             | S::Control(_)
             | S::CostModification(_)
             | S::EntersPrepared(_)

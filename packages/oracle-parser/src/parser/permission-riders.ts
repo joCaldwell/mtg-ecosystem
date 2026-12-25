@@ -9,7 +9,6 @@
 import type {
   BattlefieldEntryModifiers, CardPlayInstruction, Effect, GainedAbility, ObjectFilter, PlayRider, PlayerRef, Sentence,
 } from "../ast.ts";
-import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { CARD_TYPES } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
@@ -30,8 +29,7 @@ export function registerRiderGrantParser(parser: GrantParser): void {
 
 type Lead =
   | { lead: "spell-cast"; appliesTo?: ObjectFilter }
-  | { lead: "used" }
-  | { lead: "off-sorcery-timing" };
+  | { lead: "used" };
 type Change = (permission: CardPlayInstruction) => CardPlayInstruction | null;
 type EntryCounter = NonNullable<BattlefieldEntryModifiers["counters"]>[number];
 
@@ -41,7 +39,6 @@ function parseLead(c: Cursor): Lead | null {
     let lead: Lead;
     if (c.word("do") !== null) lead = { lead: "used" };
     else if (c.word("cast") === null) return null;
-    else if (c.words("it", "any", "time", "a", "sorcery", "couldn't", "have", "been", "cast")) lead = { lead: "off-sorcery-timing" };
     else {
       if (c.word("a", "an") === null) return null;
       lead = { lead: "spell-cast" };
@@ -147,22 +144,6 @@ function parseFoldedProperty(c: Cursor): Change | null {
     if (c.words("cast", "it", "as", "though", "it", "had", "flash"))
       return permission => permission.timing ? null : { ...permission, timing: "as-though-flash" };
     return null;
-  });
-}
-
-/** CR 307.5a. "The controller of the permanent it becomes" is the controller
- * of `it` when the delayed ability resolves; `it` is scoped by the rider. */
-function parseOffTimingRider(c: Cursor): Change | null {
-  return c.attempt((c): Change | null => {
-    if (!sentenceParser || !c.words("the", "controller", "of", "the", "permanent", "it", "becomes")) return null;
-    const word = (value: string): Token => ({ kind: "word", value, raw: value, possessive: false });
-    const body = new Cursor([word("its"), word("controller"), ...c.tokens.slice(c.pos)]);
-    const effects = sentenceParser(body);
-    if (!effects || effects.length !== 1 || !body.done()) return null;
-    c.pos = c.tokens.length;
-    const rider: PlayRider = { rider: "cast-off-sorcery-timing", effects };
-    return permission => permission.action === "cast" && (permission.what.ref === "self" || permission.what.ref === "this")
-      ? { ...permission, riders: [...(permission.riders ?? []), rider] } : null;
   });
 }
 
@@ -289,9 +270,8 @@ export function parsePlayRider(c: Cursor, permissions: CardPlayInstruction[], op
     // After a static permission "If you do" is accepted only when the
     // caller has established the single card it refers to.
     if (lead.lead === "used" && !options.allowIfYouDo) return c.fail("represented static permission rider");
-    const change = lead.lead === "off-sorcery-timing" ? parseOffTimingRider(c)
-      : parseEntryRider(c, lead) ?? parseGainRider(c, lead)
-        ?? (lead.lead === "spell-cast" && !lead.appliesTo ? parseFoldedProperty(c) : null);
+    const change = parseEntryRider(c, lead) ?? parseGainRider(c, lead)
+      ?? (lead.lead === "spell-cast" && !lead.appliesTo ? parseFoldedProperty(c) : null);
     if (!change) return c.fail("represented permission rider");
     if (!c.punct(".") && !c.done()) return null;
     let indexes = permissions.map((_, index) => index);

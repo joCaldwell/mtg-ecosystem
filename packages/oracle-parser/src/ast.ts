@@ -2525,13 +2525,7 @@ export interface CardPlayInstruction {
   from?: ZoneRef | { anyOf: ZoneRef[] };
   /** Candidate cards drawn from an existing or related set, not a zone. */
   fromAmong?: ObjectRef;
-  alternativeCost?: { cost: "without-mana-cost" } | { cost: "pay"; costs: Cost[] }
-    /** CR 118.9b, 601.2: use that ability's printed payment to cast, with
-     * no suspend special action or time counters (CR 702.62a). */
-    | { cost: "keyword-cost"; keyword: "suspend" };
-  /** An alternative option when casting with this permission. Ordinary
-   * casting payments and land plays remain available (CR 118.9). */
-  optionalAlternativeCost?: { cost: "without-mana-cost"; condition: Condition; check: "when-granted" };
+  alternativeCost?: { cost: "without-mana-cost" } | { cost: "pay"; costs: Cost[] };
   /** CR 608.2c/g, 609.3: perform the cast during resolution if it is legal. */
   requiredIfAble?: true;
   additionalCosts?: Cost[];
@@ -2543,8 +2537,10 @@ export interface CardPlayInstruction {
   timing?: "as-though-flash";
   /** The card can be cast this way only by using this keyword ability of
    * its own, for that ability's alternative cost and with its consequences
-   * (CR 702.152a blitz, 702.140a mutate, 702.103a bestow, 702.185a warp). */
-  usingKeyword?: "blitz" | "mutate" | "bestow" | "warp";
+   * (CR 702.152a blitz, 702.140a mutate, 702.103a bestow, 702.185a warp).
+   * Suspend lends only its cost: no special action, no time counters
+   * (CR 118.9b, 702.62a). */
+  usingKeyword?: "blitz" | "mutate" | "bestow" | "warp" | "suspend";
   /** "Cast it … as an Adventure": the adventurer card can be cast this way
    * only as an Adventure, with its alternative characteristics (CR 716.3,
    * 716.3a–b). */
@@ -2577,10 +2573,6 @@ export type PlayRider =
   /** CR 614.1c, 614.12: modifies how that permanent enters the battlefield.
    * `appliesTo` restricts the rider to matching spells cast this way. */
   | { rider: "entry"; appliesTo?: ObjectFilter; tapped?: true; counters?: NonNullable<BattlefieldEntryModifiers["counters"]> }
-  /** CR 307.5a: applies if the spell was cast this way without priority,
-   * outside its controller's main phase, or while another object was on the
-   * stack. The instructions are carried out as it is cast. */
-  | { rider: "cast-off-sorcery-timing"; effects: Sentence[] }
   /** The spell cast this way can't be countered (CR 101.2, 701.6). */
   | { rider: "cant-be-countered" }
   /** "A spell cast this way costs {2} more to cast" (CR 601.2f): adjusts the

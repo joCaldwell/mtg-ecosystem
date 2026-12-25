@@ -345,6 +345,8 @@ fn row(name: K) -> Option<Row> {
         K::Kicker => casting(&[&["cost"], &["additionalCosts"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),
+        // CR 702.187c: a land's has no cost.
+        K::Mayhem => casting(&[&["cost"], &[]]),
         K::Bestow
         | K::Blitz
         | K::Buyback
@@ -362,7 +364,6 @@ fn row(name: K) -> Option<Row> {
         | K::Freerunning
         | K::Harmonize
         | K::Madness
-        | K::Mayhem
         | K::Megamorph
         | K::Miracle
         | K::Morph

@@ -112,8 +112,10 @@ fn static_permit(
         // CR 118.9, 702.34a: a card's own permission functions where the
         // card is.
         cards if *cards == SetExpr::source() => {
+            // CR 702.187c: a land card is played.
+            let land = of.characteristics.kind == CardKind::Land;
             permit.uses.is_none()
-                && permit.action == PlayAction::Cast
+                && (permit.action == PlayAction::Play) == land
                 && permit.who == PermitHolder::Is(you)
                 && matches!(zone, FunctioningZone::Graveyard | FunctioningZone::Exile)
         }
@@ -253,6 +255,10 @@ impl Walk<'_, '_> {
             return unaudited("play permission spell");
         }
         let admitted = match &given.cards {
+            // CR 404.2: "you may cast it from your graveyard".
+            set if set.one_in().is_some() => {
+                matches!(set.one_in(), Some((ZoneExpr::Graveyard { .. }, _)))
+            }
             // CR 611.2c: flashback names its cards once; anything else asks
             // the spell as each is played.
             SetExpr::Matching {

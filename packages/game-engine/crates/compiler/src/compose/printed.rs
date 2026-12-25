@@ -320,17 +320,23 @@ fn printed(text: &str, statics: bool) -> Counts {
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     // CR 609.4b: "If you cast a spell this way, you may spend mana as though
     // ..." names the permission's own spell, not a condition.
-    let spent_this_way = clauses
-        .windows(2)
-        .filter(|pair| {
-            pair[0].join(" ") == "if you cast a spell this way"
-                && pair[1].starts_with(&["you", "may", "spend", "mana"])
-        })
-        .count();
+    let this_way = |follows: &dyn Fn(&[&str]) -> bool| {
+        (clauses.windows(2))
+            .filter(|pair| pair[0].join(" ") == "if you cast a spell this way" && follows(&pair[1]))
+            .count()
+    };
+    let spent_this_way = this_way(&|words| words.starts_with(&["you", "may", "spend", "mana"]));
+    // CR 118.9, 601.3b: so do "pay life equal to its mana value rather than pay
+    // its mana cost" and "you may cast it as though it had flash", which has
+    // no other "may" either.
+    let paid_this_way =
+        this_way(&|words| words.first() == Some(&"pay") && words.contains(&"rather"));
+    let timed_this_way =
+        this_way(&|words| words.join(" ") == "you may cast it as though it had flash");
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
-        may: words("may") - offered
+        may: (words("may") - offered - timed_this_way)
             + phrases(&["mana", "of", "any", "type", "can", "be", "spent"])
             + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
@@ -342,7 +348,7 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["able", "to", "block"])
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
-        .saturating_sub(would + refused + spent_this_way)
+        .saturating_sub(would + refused + spent_this_way + paid_this_way + timed_this_way)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
         would: would
@@ -697,6 +703,14 @@ impl Carriers {
                     clauses.push((format!("{first}/riders"), PrintedClause::Condition));
                 }
                 clauses.push((first, PrintedClause::May));
+            }
+            // "You may cast it, and mana of any type can be spent to cast that
+            // spell", while the step resolves.
+            if let ast::AbilityNode::Effect(ast::Effect::PlayCard(play)) = node
+                && play.instruction.mana_payment.is_some()
+            {
+                let payment = format!("{path}/instruction/manaPayment");
+                clauses.push((payment, PrintedClause::May));
             }
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");

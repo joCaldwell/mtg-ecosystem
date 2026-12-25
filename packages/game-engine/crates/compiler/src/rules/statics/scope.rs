@@ -175,7 +175,20 @@ pub(in crate::rules) fn spells(filter: &ast::ObjectFilter, spell: bool) -> Resul
     }
     // CR 110.4b: "a permanent spell" is one that would become a permanent.
     let permanent = (filter.permanent.take_if(|_| spell)).map(|_| kir::Atom::permanent_card());
+    // CR 611.3a: "where X is the number of time counters on this", counted at
+    // each cast.
+    let (counted, kept): (Vec<_>, Vec<_>) = (filter.properties.take().into_iter().flatten())
+        .partition(|property| {
+            let value = &property.comparison.value;
+            !matches!(**value, ast::Amount::Fixed(_) | ast::Amount::Attribute(_))
+        });
+    filter.properties = Some(kept).filter(|kept| !kept.is_empty());
     let mut pred = static_filter(&filter)?;
+    for property in &counted {
+        let value = super::numbers::number(&property.comparison.value)?;
+        pred.0
+            .push(crate::operands::measured_property(property, value)?);
+    }
     pred.0.extend(permanent);
     Ok(pred)
 }

@@ -105,13 +105,19 @@ fn lower_casting_keyword(
                 .ok_or_else(|| unsupported("keyword", "keyword:enchant:source"))?;
             spell.targets.push(keywords::enchant(one, text)?);
         }
+        // CR 702.187c: a land's mayhem has no cost and plays it.
+        "mayhem" if definition.characteristics.kind == CardKind::Land => {
+            definition
+                .static_abilities
+                .push(keywords::land_mayhem(one, text)?);
+            labels.statics.push(label);
+        }
         "overload" | "cleave" | "mutate" | "bestow" | "spectacle" | "disturb" | "prowl"
         | "surge" | "freerunning" | "web-slinging" | "sneak" | "mayhem" | "emerge" => {
             let source = match one.keyword.as_str() {
                 "overload" | "cleave" => face.spell_kind,
                 "mutate" | "bestow" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
-                // CR 702.187c: a land's mayhem has no cost and plays it.
                 "mayhem" => definition.spell.is_some() && !definition.can_cast_from_graveyard(),
                 _ => true,
             };

@@ -205,6 +205,29 @@ pub(super) fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
     }
 }
 
+/// CR 702.187c: "you may play this card from your graveyard if you discarded it
+/// this turn", a land's mayhem.
+pub(in crate::compose) fn land_mayhem(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<StaticAbility, Failure> {
+    if text != "Mayhem" || !parameters(keyword).is_empty() {
+        return Err(unsupported("keyword", "keyword:mayhem:printed"));
+    }
+    let you = PlayerExpr::static_controller();
+    Ok(StaticAbility {
+        functioning_zone: FunctioningZone::Graveyard,
+        effect: StaticEffect::Rule {
+            rule: kir::StaticRule::Permit(kir::Permit::new(
+                kir::SetExpr::source(),
+                you,
+                kir::PlayAction::Play,
+            )),
+            condition: Some(kir::HistoryQuery::own_discard().compare(kir::Cmp::AtLeast, 1.into())),
+        },
+    })
+}
+
 /// CR 118.9: an alternative cost of this keyword, paying what its line prints
 /// and any object the keyword itself names.
 fn instead(

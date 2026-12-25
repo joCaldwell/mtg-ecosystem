@@ -198,7 +198,6 @@ pub(super) fn given_to_casts(
         from,
         from_among: None,
         alternative_cost,
-        optional_alternative_cost: None,
         required_if_able: None,
         additional_costs: None,
         spell_abilities: None,
@@ -219,6 +218,18 @@ pub(super) fn given_to_casts(
         Some(from) if own_hand(from) && matches!(**who, ast::PlayerRef::You(_)) => true,
         Some(_) => return None,
     };
+    // CR 113.6e, 601.3b: the spell's own.
+    if crate::references::names_source(what)
+        && matches!(**who, ast::PlayerRef::You(_))
+        && from.is_none()
+        && alternative_cost.is_none()
+        && timing.is_some()
+        && use_limit.is_none()
+    {
+        let when = when.as_deref().map(condition).transpose();
+        let flash = StaticRule::SpellAbility(SpellAbilityGrant::own_flash());
+        return Some(when.map(|when| vec![rule(FunctioningZone::Stack, flash, when)]));
+    }
     let limit = match use_limit.as_deref() {
         None => None,
         Some(ast::CardPlayInstructionUseLimit::Turn(limit)) => Some(limit),
@@ -272,7 +283,6 @@ pub(in crate::rules) fn play_cost(
     match cost {
         A::WithoutManaCost(_) => Ok(kir::Cost::of(Some(ManaCost::default().into()), vec![])),
         A::Pay(pay) => in_place(&pay.costs),
-        _ => Err(gap("alternative-cost:cost")),
     }
 }
 

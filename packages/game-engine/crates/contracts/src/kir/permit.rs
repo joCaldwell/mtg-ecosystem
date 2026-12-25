@@ -160,6 +160,7 @@ impl Permit {
     /// The zone of a set read at each offer; `None` for named cards.
     pub fn live_zone(&self) -> Option<&ZoneExpr> {
         match &self.cards {
+            one if one.one_in().is_some() => None,
             SetExpr::Matching { zone, .. } => Some(zone),
             SetExpr::Past {
                 of: Past::Linked { .. },

@@ -1,10 +1,13 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
+use crate::engine::described::Binder;
 use mtg_contracts::KeywordAbility;
+use mtg_contracts::kir::Resolved;
 use mtg_contracts::kir::{
     CastOrigin, Layer, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule,
     ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
+use std::borrow::Cow;
 
 use crate::engine::{
     FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs,
@@ -475,7 +478,19 @@ fn has_flash_permission(
     };
     let flash = |(_, gives): (_, &SpellGift)| matches!(gives, SpellGift::AsThoughFlash);
     let given = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::AsThoughFlash);
-    Ok(cast.rules(txn).any(flash) || !cast.grants(txn, given)?.is_empty())
+    if cast.rules(txn).any(flash) || !cast.grants(txn, given)?.is_empty() {
+        return Ok(true);
+    }
+    // CR 113.6e: "you may cast this spell as though it had flash if ...".
+    let own = |rule: &StaticRule| matches!(rule, StaticRule::SpellAbility(_));
+    for ability in &definition.static_abilities {
+        if ability.functioning_zone == FunctioningZone::Stack
+            && (txn.unpack_static_rule(&object, &ability.effect, own)?).is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn spell_told(
@@ -489,8 +504,20 @@ fn spell_told(
     let values = cast.characteristics.clone().into_owned();
     let (spell, values) = txn.spell_values(object, cast.caster, definition, values)?;
     let x = (cast.entry).and_then(|_| txn.spell_x_on_stack(object.id));
+    // CR 611.3a: "mana value less than or equal to the number of ...".
+    let counted = (spells.computed_bounds()).any(|bound| bound.described_stat().is_none());
+    let told = match counted {
+        false => Cow::Borrowed(spells),
+        true => match spells.measured(&mut |bound| {
+            let count = Binder::holding(source, ReadAt::Now).amount(txn, bound)?;
+            Ok::<_, String>(Some(Resolved::Present(count)))
+        })? {
+            Resolved::Present(told) => Cow::Owned(told),
+            Resolved::Absent(_) => return Ok(false),
+        },
+    };
     txn.static_predicate(
-        spells,
+        &told,
         Holder::of(txn, source).with_spell_x(x),
         &Facts::draft(&spell, &values, Layer::PowerToughnessModify),
     )

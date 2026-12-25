@@ -57,8 +57,21 @@ function parseManaCostPhrase(c: Cursor): boolean {
 /** Casting uses the source zone, whether Oracle puts "from" after a self
  * reference or inside a target/filter. Do not retain a spell-in-graveyard
  * predicate in place of the zone from which a card will be cast. */
+/** "Spells with mana value less than or equal to the number of creatures you
+ * control from your hand": creatures you control are on the battlefield, so
+ * the zone is the spells'. */
+function sourceOfCount(what: ObjectRef): { what: ObjectRef; from: ZoneRef } | null {
+  if (!("filter" in what) || what.filter.properties?.length !== 1) return null;
+  const [property] = what.filter.properties;
+  const value = "comparison" in property ? property.comparison.value : undefined;
+  if (value?.amount !== "count" || !("control" in value.of) || !value.of.control || !value.of.zone || value.of.zone.zone === "battlefield") return null;
+  const { zone: from, ...of } = value.of;
+  const bound = { ...property, comparison: { ...property.comparison, value: { ...value, of } } } as typeof property;
+  return { what: { ...what, filter: { ...what.filter, properties: [bound] } }, from };
+}
+
 function separateSource(what: ObjectRef): { what: ObjectRef; from?: ZoneRef; fromAmong?: ObjectRef } {
-  if (!("filter" in what) || (!what.filter.zone && !what.filter.fromAmong)) return { what };
+  if (!("filter" in what) || (!what.filter.zone && !what.filter.fromAmong)) return sourceOfCount(what) ?? { what };
   const { zone: from, fromAmong, ...filter } = what.filter;
   return { what: { ...what, filter }, ...(from ? { from } : {}), ...(fromAmong ? { fromAmong } : {}) };
 }

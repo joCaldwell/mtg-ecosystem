@@ -478,7 +478,6 @@ pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
         from: None,
         from_among: None,
         alternative_cost: Some(cost),
-        optional_alternative_cost: None,
         required_if_able: None,
         additional_costs: None,
         spell_abilities: None,

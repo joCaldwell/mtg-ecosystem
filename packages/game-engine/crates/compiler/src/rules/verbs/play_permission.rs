@@ -104,6 +104,18 @@ pub(in crate::rules) fn lasting_cards(
         return Ok(SetExpr::source());
     }
     match named::live(cx, what)? {
+        // CR 400.7f, 404.2: "when this creature dies, you may cast it from
+        // your graveyard", if that is where it went.
+        Some(SetExpr::One {
+            object: object @ Ref::EventObject { .. },
+        }) if let Some(zone @ kir::ZoneExpr::Graveyard { of }) = from
+            && of.is_you() =>
+        {
+            Ok(SetExpr::Matching {
+                zone: zone.clone(),
+                filter: kir::Pred(vec![kir::Atom::Is { object }]),
+            })
+        }
         Some(SetExpr::One {
             object: Ref::BoundVar { id },
         }) if crate::operands::chosen_from().is_some_and(|from| from.exiled_by_step()) => {

@@ -396,7 +396,7 @@ fn alternative(
             || matches!(option.keyword, Some(Dash | Blitz | Sneak | Warp)))
         && read
         && (option.timing == Some(CastTiming::DeclareBlockers)) == (option.keyword == Some(Sneak))
-        && option.timing != Some(CastTiming::Flash)
+        && (option.timing != Some(CastTiming::Flash) || option.keyword.is_none())
         && option.less == (option.keyword == Some(Emerge)).then_some(PaidReduction::ManaValue)
         && (evoke_triggers.is_empty() || option.keyword == Some(Evoke));
     shape
@@ -428,7 +428,7 @@ fn alternative(
                         .is_some_and(|i| **t == TriggeredAbility::blitz_draw(i.source_block(), key))
                 });
                 c.kind == CardKind::Creature
-                    && mana()
+                    && printed_alternative_terms(d, option)
                     && completes(option, PermanentCompletion::blitz)
                     && draws.count() == 1
             }

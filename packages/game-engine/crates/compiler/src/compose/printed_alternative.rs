@@ -51,7 +51,10 @@ fn own_play_permission(effect: &ast::StaticEffect) -> Option<&ast::CardPlayInstr
     let permission = &*permission.permission;
     let priced = permission.alternative_cost.is_some()
         || permission.timing.is_some() && permission.additional_costs.is_some();
-    (names_spell(&permission.what) && priced).then_some(permission)
+    // "You may cast this creature ..." from no other zone says it of the spell.
+    let own = names_spell(&permission.what)
+        || permission.from.is_none() && matches!(*permission.what, ast::ObjectRef::This(_));
+    (own && priced).then_some(permission)
 }
 
 /// CR 601.3b: "You may cast this spell as though it had flash if you pay
@@ -64,7 +67,6 @@ fn as_though_flash(permission: &ast::CardPlayInstruction) -> Result<CastOption, 
         from: None,
         from_among: None,
         alternative_cost: None,
-        optional_alternative_cost: None,
         required_if_able: None,
         additional_costs: Some(costs),
         spell_abilities: None,
@@ -117,11 +119,10 @@ fn without_mana_cost(
         from: None,
         from_among: None,
         alternative_cost: _,
-        optional_alternative_cost: None,
         required_if_able: None,
         additional_costs: None,
         spell_abilities: None,
-        timing: None,
+        timing,
         using_keyword: None,
         as_adventure: None,
         occurrence: None,
@@ -143,7 +144,9 @@ fn without_mana_cost(
         .as_deref()
         .map(|clause| announced(clause, "/permission/condition", &reject))
         .transpose()?;
-    Ok(option(Cost::default(), when))
+    let mut option = option(Cost::default(), when);
+    option.timing = timing.map(|_| mtg_contracts::CastTiming::Flash);
+    Ok(option)
 }
 
 /// CR 118.9, 601.2f-h: "[If condition,] you may [costs] rather than pay this
@@ -209,5 +212,15 @@ pub(super) fn announced(
         vars: &vars::VarIds::default(),
         defending: None,
     };
-    condition::lower(&site, path, clause)
+    condition::lower(&site, path, &uncounted(clause))
+}
+
+/// CR 601.2i: "another spell" is any the turn's history has: this one is no
+/// part of it before it is cast.
+fn uncounted(clause: &ast::Condition) -> ast::Condition {
+    let mut clause = clause.clone();
+    if let ast::Condition::CastCount(casts) = &mut clause {
+        casts.what.other = None;
+    }
+    clause
 }

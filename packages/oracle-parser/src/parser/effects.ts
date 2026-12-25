@@ -219,7 +219,8 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
           ?? (sentences.length === 1 ? parsePairedPlayerAttackRule(c, lastSentence) : null);
         if (continuation) { sentences.push(continuation); continue; }
         if (foldCopyAbilityGrant(c, lastSentence)) continue;
-        if (foldConditionalFreeCast(c, lastSentence)) continue;
+        const freeGrant = parseConditionalFreeGrant(c, lastSentence);
+        if (freeGrant) { sentences.push(freeGrant); continue; }
         if (foldSuspendCastingCost(c, lastSentence)) continue;
         const cast = ctx.triggerScope === "cast" && sentences.length === 1 ? parseCastMatchingTrigger(c, lastSentence) : null;
         if (cast) { sentences.push(cast); continue; }
@@ -525,23 +526,23 @@ function parseCastMatchingTrigger(c: Cursor, previous: Sentence): Sentence | nul
   });
 }
 
-/** A use of the prior permission may optionally pay no mana cost. The
- * permission's lifetime and the land-play option remain the same (CR 118.9,
- * 611.2a). The condition is about the permission-creating spell's cast. */
-function foldConditionalFreeCast(c: Cursor, previous: Sentence): boolean {
+/** "If this spell was cast from a graveyard, you may play cards this way
+ * without paying their mana costs": a second permission for the same cards and
+ * as long, beside the one that asks their own costs (CR 118.9, 611.2a). */
+function parseConditionalFreeGrant(c: Cursor, previous: Sentence): Sentence | null {
   const grant = previous.steps.length === 1 ? previous.steps[0] : undefined;
   if (previous.condition || previous.otherwise || previous.bindings || grant?.effect !== "grant-play-permission" ||
       grant.permission.action !== "play" || grant.permission.who.player !== "you" || grant.permission.alternativeCost
-      || grant.permission.optionalAlternativeCost || grant.permission.usingKeyword) return false;
+      || grant.permission.usingKeyword) return null;
   const condition = c.attempt(c => {
     if (!c.words("if", "this", "spell", "was", "cast", "from", "a", "graveyard") || !c.punct(",")
         || !c.words("you", "may", "play", "cards", "this", "way", "without", "paying", "their", "mana", "costs")
         || !c.punct(".")) return null;
     return { condition: "was-cast", what: { ref: "this", noun: "spell" }, from: { zone: "graveyard", owner: "any" } } as const;
   });
-  if (!condition) return false;
-  grant.permission.optionalAlternativeCost = { cost: "without-mana-cost", condition, check: "when-granted" };
-  return true;
+  if (!condition) return null;
+  const permission = { ...structuredClone(grant.permission), alternativeCost: { cost: "without-mana-cost" } as const };
+  return { steps: [{ ...structuredClone(grant), permission }], condition, conditionKind: "if" };
 }
 
 /** The suspend cost replaces the mana cost during the optional cast itself. */
@@ -557,7 +558,7 @@ function foldSuspendCastingCost(c: Cursor, previous: Sentence): boolean {
   const cost = c.attempt(c => c.words("if", "you", "do") && c.punct(",")
     && c.words("pay", "its", "suspend", "cost", "rather", "than", "its", "mana", "cost") && c.punct(".") ? true : null);
   if (!cost) return false;
-  cast.instruction.alternativeCost = { cost: "keyword-cost", keyword: "suspend" };
+  cast.instruction.usingKeyword = "suspend";
   return true;
 }
 

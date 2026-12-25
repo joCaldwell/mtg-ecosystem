@@ -94,7 +94,6 @@ fn used(
         from: _,
         from_among: _,
         alternative_cost,
-        optional_alternative_cost,
         required_if_able,
         additional_costs,
         spell_abilities,
@@ -109,10 +108,6 @@ fn used(
         riders,
     } = play;
     for (field, present) in [
-        (
-            "optional_alternative_cost",
-            optional_alternative_cost.is_some(),
-        ),
         ("required_if_able", required_if_able.is_some()),
         ("spell_abilities", spell_abilities.is_some()),
         ("timing", timing.is_some()),
@@ -126,21 +121,15 @@ fn used(
         ast::CardPlayInstructionAction::Cast => PlayAction::Cast,
         ast::CardPlayInstructionAction::Play => PlayAction::Play,
     };
-    // CR 702.62a: "pay its suspend cost rather than its mana cost".
-    let suspend = matches!(
-        alternative_cost.as_deref(),
-        Some(ast::CardPlayInstructionAlternativeCost::KeywordCost(_))
-    );
-    let by = match (using_keyword, as_adventure, suspend) {
-        (None, None, false) => None,
-        (Some(keyword), None, false) => Some(kir::CastBy::Keyword(cast_keyword(*keyword))),
-        (None, Some(_), false) => Some(kir::CastBy::Adventure),
-        (None, None, true) => Some(kir::CastBy::Suspend),
+    let by = match (using_keyword, as_adventure) {
+        (None, None) => None,
+        (Some(keyword), None) => Some(cast_by(*keyword)),
+        (None, Some(_)) => Some(kir::CastBy::Adventure),
         _ => return Err(place.refuse("using_keyword")),
     };
     let price = price(
         place,
-        alternative_cost.as_deref().filter(|_| !suspend),
+        alternative_cost.as_deref(),
         additional_costs.as_deref(),
     )?;
     let spend = mana_payment.map(|payment| match payment {
@@ -186,14 +175,15 @@ fn used(
 }
 
 /// CR 118.9a: the keyword whose cost a sentence says to cast the card for.
-fn cast_keyword(keyword: ast::CardPlayInstructionUsingKeyword) -> CastKeyword {
+fn cast_by(keyword: ast::CardPlayInstructionUsingKeyword) -> kir::CastBy {
     use ast::CardPlayInstructionUsingKeyword as K;
-    match keyword {
+    kir::CastBy::Keyword(match keyword {
+        K::Suspend => return kir::CastBy::Suspend,
         K::Warp => CastKeyword::Warp,
         K::Blitz => CastKeyword::Blitz,
         K::Mutate => CastKeyword::Mutate,
         K::Bestow => CastKeyword::Bestow,
-    }
+    })
 }
 
 /// The one permit of a sentence that names its cards in one place.

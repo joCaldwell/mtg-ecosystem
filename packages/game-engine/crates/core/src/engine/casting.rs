@@ -100,7 +100,8 @@ pub(super) struct SpellAnnouncement {
     pub price: Option<PlayPrice>,
     /// CR 400.7h: what the permission says follows.
     pub then: Vec<Then>,
-    /// CR 601.3b: only [`proposals::timed_option`] allows it now.
+    /// CR 601.3b: only [`proposals::timed_option`] allows it now; a gift or
+    /// the spell's own rule that gives flash makes no cast late.
     pub late: bool,
     /// [`cast::CastFacts::as_printed`].
     pub as_printed: bool,

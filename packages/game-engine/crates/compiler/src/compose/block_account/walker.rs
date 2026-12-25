@@ -741,6 +741,14 @@ impl<'a> Walker<'a> {
         if self.resolve_chosen_value(index, path)? {
             return Ok(());
         }
+        // CR 118.9, 202.3: "pay life equal to its mana value rather than pay its
+        // mana cost" reads the spell cast, which only the price names.
+        if path.contains("/permission/alternativeCost/costs/")
+            && path.ends_with("/amount/of")
+            && tree.word(index, "ref") == Some("it")
+        {
+            return Ok(());
+        }
         let static_effect = tree.nodes(path).find_map(|node| match node {
             AbilityNode::StaticEffect(effect) => Some(effect),
             _ => None,
