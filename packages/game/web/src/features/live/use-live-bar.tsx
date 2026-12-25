@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import type { Company } from './company.ts';
 import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
@@ -100,6 +101,7 @@ export interface LiveBarInput {
   readonly cardAt: (id: string) => PlayCard | undefined;
   readonly chipNames: ReadonlyMap<string, string>;
   readonly seatName: (player: number) => string;
+  readonly company?: Company | undefined;
   readonly beats?: LiveBeats | undefined;
   readonly beat: { readonly hurried: boolean; readonly skip: () => void; readonly pending: ReadonlySet<string> };
   readonly move: Move | null;
@@ -117,7 +119,7 @@ export interface LiveBarInput {
  * step flags) and the stack object context menu. */
 export function useLiveBar({
   model, view, request, asked, draft, binding, current, catching, over, requestKey,
-  stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName,
+  stops, onStopsChange, rules, onRulesChange, printed, passedSource, cardAt, chipNames, seatName, company,
   beats, beat, move, declaring, paymentRunning, autopilot, mutable, unplaced, onHold,
 }: LiveBarInput) {
   const {
@@ -183,13 +185,15 @@ export function useLiveBar({
     : choosing ? choosing.chooser : null;
   const seatOf = (player: number) => model.opponents?.find((seat) => seat.id === seatHandle(player));
   const actingSeat = acting === null ? undefined : seatOf(acting);
+  const person = company?.people.find(({ seat }) => seat === acting);
+  const missing = person?.gone ? 'left' : person && !person.online && !person.played_by ? 'is away' : null;
   // A held yield stays in the bar while it answers priority for the player,
   // its pass in flight included.
   const priorityAsked = !!asked && offeredPass(asked) !== null;
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || askState === 'sent' || !current)));
   const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
-    : holding ? yieldPrimary! : waiting ? (actingSeat
-      ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
+    : holding ? yieldPrimary! : waiting ? (actingSeat && missing ? { kind: 'status', seat: actingSeat.tone ?? 1, text: <><b>{actingSeat.name}</b> {missing}</> }
+      : actingSeat ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1,
         title: declaring ? undefined : choosing ? `${actingSeat.name} is ${choosing.doing}` : `${actingSeat.name} has priority`,
         // The seat's chip names its commander.
         text: <><b>{actingSeat.name}</b> is {declaring ? 'declaring attackers' : choosing?.doing ?? 'deciding'}</> }

@@ -98,7 +98,7 @@ export function Battlefield({ children, seat, order, mat }: { mat?: boolean; chi
     select(ids, s.additive ? 'add' : 'replace');
   }
   // Another player's board lies on their mat (the felt takes their colour).
-  return <div ref={field} className={styles.field} data-play-field={mat ? undefined : ''} data-play-mat={mat ? '' : undefined} role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
+  return <div ref={field} className={styles.field} data-away={seat?.note?.away || undefined} data-play-field={mat ? undefined : ''} data-play-mat={mat ? '' : undefined} role="group" aria-label={seat ? `${seat.name}: battlefield` : 'Battlefield'}
     {...drop.state}
     onPointerDown={down} onPointerMove={move} onPointerUp={up}
     onPointerCancel={() => { start.current = null; setBox(null); }}

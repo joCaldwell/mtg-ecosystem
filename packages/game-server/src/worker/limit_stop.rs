@@ -11,9 +11,6 @@ use serde::{Deserialize, Serialize};
 pub(super) const PHASE: WorkerPhase = WorkerPhase::Paused {
     reason: PauseReason::LimitStop,
 };
-/// The seat whose Go on counts: the game's owner.
-const OWNER: PlayerId = PlayerId(0);
-
 /// The limit play stopped at, kept until an advance gets past it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,7 +54,7 @@ impl LimitStopState {
             ) => (LimitKind::Other, None),
         }
     }
-    fn seen_by(&self, seat: usize) -> LimitStop {
+    fn seen_by(&self, seat: usize, go_on: u8) -> LimitStop {
         let (limit, number) = self.limit();
         LimitStop {
             limit,
@@ -67,7 +64,7 @@ impl LimitStopState {
             go_on: (self.to.zip(number)).map(|(to, number)| GoOnOffer {
                 to,
                 next: number * 2,
-                player: OWNER,
+                player: PlayerId(go_on),
             }),
         }
     }
@@ -80,7 +77,7 @@ impl HostState {
         self.limit_stop
             .as_ref()
             .filter(|_| told)
-            .map(|stop| stop.seen_by(seat))
+            .map(|stop| stop.seen_by(seat, self.go_on))
     }
 }
 
@@ -139,7 +136,7 @@ pub(super) fn refusal(
     request: &CommandEnvelope,
     revision: u64,
 ) -> Option<RejectionReason> {
-    let offered = host.phase == PHASE && PlayerId(seat) == OWNER;
+    let offered = host.phase == PHASE && seat == host.go_on;
     let offer = (host.limit_stop.as_ref()).and_then(|stop| stop.to.filter(|_| offered));
     match (&host.phase, &request.command) {
         (WorkerPhase::Finished { .. }, _) => Some(RejectionReason::AlreadyFinished),

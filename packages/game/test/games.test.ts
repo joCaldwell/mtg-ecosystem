@@ -35,7 +35,7 @@ function fixture(diagnostic?: GameDiagnosticSink, extra: Partial<GameCoordinator
     async admit(_format, decks) { await admitHook?.(); return { state: "supported", identity, decks }; },
     async checkBoard() { return { state: "checked", identity, refusals: [] }; },
     async board() { throw new Error("no board"); },
-    async lastAnswer() { return ++answers; },
+    async lastAnswer() { return ++answers; }, async changeSeat() { throw new Error("nobody else to play it"); },
     async ensure(game) { ensured.push(game); matches.add(game.id); await ensureHook?.(); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
