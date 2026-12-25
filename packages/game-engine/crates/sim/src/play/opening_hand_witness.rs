@@ -133,7 +133,7 @@ impl Table {
         let pod = tpl
             .prepare(PlayerId(starting), seed_for("cap53-opening-hand", index), 0)
             .unwrap();
-        let strategy = Strategy::new(staged.0.catalog().catalog(), Policy::Develop, [0; 4]);
+        let strategy = Strategy::new(staged.0.catalog().catalog(), Policy::Develop);
         Self {
             game: Game::with_trace(pod.prepared, TraceMode::Stream),
             strategy,

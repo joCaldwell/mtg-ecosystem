@@ -119,15 +119,18 @@ impl SampleBuildWork {
     ) -> Result<Self, SearchRejection> {
         // Defensive input validation precedes every clone, sort and digest.
         // The fixed P5 table bounds admission/construction initialization by
-        // 400 cards; per-assignment interpreter construction remains resumable.
+        // a hundred cards a player; per-assignment interpreter construction remains resumable.
         proposal.validate_shape().map_err(invalid)?;
         let data = capture.data();
         let profile = &data.profile;
         if proposal.proposal_version != crate::formats::PROPOSAL_VERSION
             || proposal.context_id != capture.context_id()
             || proposal.sampler_version != SEARCH_SAMPLER
+            || proposal.seats.len() != profile.decks.len()
         {
-            return Err(invalid("proposal version, capture identity or sampler"));
+            return Err(invalid(
+                "proposal version, capture identity, sampler or number of players",
+            ));
         }
         if match_profile(&profile.match_profile).is_none_or(|p| {
             p.require_feature(&catalog, Feature::Search).is_err()

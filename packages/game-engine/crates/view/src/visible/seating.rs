@@ -95,6 +95,10 @@ impl Seating {
     pub fn next(self, player: PlayerId) -> PlayerId {
         self.at(player, 1)
     }
+    /// The seat `places` to the left of seat 0, going round again past the last.
+    pub fn nth(self, places: usize) -> PlayerId {
+        PlayerId((places % self.len()) as u8)
+    }
     /// How many seats `to` is to the left of `from`: 0 for the same seat.
     pub fn distance(self, from: PlayerId, to: PlayerId) -> usize {
         let len = self.len();

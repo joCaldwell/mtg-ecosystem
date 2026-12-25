@@ -126,7 +126,7 @@ fn saga_multi_chapter_crossing_and_source_lki() {
     check(&g, "ctr 0:lore=3");
     assert_recoverable_pending(&g);
     let obs = g.observe_seat(d.player.0);
-    let ans = Strategy::new(&catalog, Policy::Develop, [0; 4])
+    let ans = Strategy::new(&catalog, Policy::Develop)
         .choose_with_game(&obs, &g)
         .unwrap();
     let QueryResult::Complete(QueryValue::Validated(receipt)) =

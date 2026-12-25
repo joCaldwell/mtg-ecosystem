@@ -3,7 +3,7 @@ use crate::policy::{Policy, Strategy};
 use mtg_contracts::{Catalog, sha256, strict_read};
 use mtg_core::{
     Advance, Budget, BuildIdentity, Game, MatchConfig, Observation, PlayerId, Prepared,
-    PublicViewCache, QueryResult, QueryValue, ReplayJournal, SnapshotVerifier, TraceMode,
+    PublicViewCache, QueryResult, QueryValue, ReplayJournal, Seats, SnapshotVerifier, TraceMode,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::borrow::Cow;
@@ -32,7 +32,7 @@ pub struct Checkpoint {
 pub struct Evidence<C = MatchConfig> {
     pub config: C,
     pub policy: Policy,
-    pub mulligans: [u8; 4],
+    pub mulligans: Seats<u8>,
     pub journal: ReplayJournal,
     pub trace_mode: TraceMode,
     pub losses: Vec<(PlayerId, mtg_core::PlayerLossReason)>,
@@ -136,7 +136,7 @@ pub fn run(
     catalog: &Catalog,
     config: MatchConfig,
     policy: Policy,
-    mulligans: [u8; 4],
+    mulligans: Seats<u8>,
     quantum: u64,
     sink: Option<&mut dyn crate::events::EventSink>,
     record: impl FnMut(&serde_json::Value) -> Result<(), String>,
@@ -169,7 +169,7 @@ pub fn run_prepared<C: Serialize>(
     starting_player: PlayerId,
     seed_zero: bool,
     policy: Policy,
-    mulligans: [u8; 4],
+    mulligans: Seats<u8>,
     quantum: u64,
     mut sink: Option<&mut dyn crate::events::EventSink>,
     mut record: impl FnMut(&serde_json::Value) -> Result<(), String>,
@@ -188,7 +188,7 @@ pub fn run_prepared<C: Serialize>(
     record(
         &serde_json::json!({"kind":"header","build_id":build.id,"config":config,"policy":policy,"mulligans":mulligans}),
     )?;
-    let mut strategy = Strategy::new(catalog, policy, mulligans);
+    let mut strategy = Strategy::new(catalog, policy).with_mulligans(mulligans.clone());
     let mut view_cache = PublicViewCache::default();
     let selected_checkpoints = seed_zero && policy == Policy::Develop;
     let mut checkpoints = vec![];
@@ -200,7 +200,7 @@ pub fn run_prepared<C: Serialize>(
         });
     }
     let mut stream_losses = Vec::new();
-    let mut placements = crate::pods::Placements::default();
+    let mut placements = crate::pods::Placements::new(game.seating());
     let mut survivor_counts = vec![4];
 
     let mut decisions = 0;
@@ -349,7 +349,7 @@ pub fn run_prepared<C: Serialize>(
         }
         sink.finish(&crate::events::PodOutcome {
             index: 0,
-            slots: [0, 1, 2, 3],
+            slots: game.seating().seats(|seat| usize::from(seat.0)),
             starter: usize::from(starting_player.0),
             terminal: matches!(outcome.as_str(), "finished" | "draw"),
             decision_capped: decisions >= DECISION_LIMIT,
@@ -603,7 +603,8 @@ pub fn verify_prepared<C>(p: Prepared, e: &Evidence<C>) -> Result<VerifiedMatch,
         .map(|(player, _)| *player)
         .collect::<std::collections::BTreeSet<_>>();
     if unique.len() != loss_facts.len()
-        || (e.journal.concessions.is_empty() && loss_facts.len() != 4 - g.live_players().len())
+        || (e.journal.concessions.is_empty()
+            && loss_facts.len() != g.seating().len() - g.live_players().len())
     {
         return Err("duplicate or incomplete actual player-loss proof".into());
     }
@@ -681,7 +682,7 @@ enum LiveRecord<C> {
         build_id: String,
         config: Box<C>,
         policy: Policy,
-        mulligans: [u8; 4],
+        mulligans: Seats<u8>,
     },
     Accepted {
         input: mtg_core::AcceptedInput,
@@ -702,7 +703,7 @@ fn required_winner<'de, D: serde::Deserializer<'de>>(
 struct LiveHeader<C> {
     config: C,
     policy: Policy,
-    mulligans: [u8; 4],
+    mulligans: Seats<u8>,
 }
 struct LiveFooter {
     outcome: String,
@@ -912,7 +913,7 @@ mod admission_and_host_tests {
         let mut e = Evidence {
             config: cfg.clone(),
             policy: Policy::Develop,
-            mulligans: [0; 4],
+            mulligans: [0; 4].into(),
             journal: g.replay_journal(),
             checkpoints: vec![],
             trace_mode: TraceMode::Off,

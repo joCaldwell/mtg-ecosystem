@@ -763,6 +763,9 @@ impl<'a> DynamicPodTemplate<'a> {
         Ok(next)
     }
 
+    pub fn seating(&self) -> Seating {
+        self.decks.seating()
+    }
     pub fn rows(&self) -> Seats<Vec<DynamicDeckEntry>> {
         self.decks.map_ref(NormalizedDeck::dynamic_rows)
     }
