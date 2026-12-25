@@ -438,7 +438,7 @@ test("everybody keeps their own part of a game with friends: seat, result, round
     // Of the game that goes on nobody learns anything: any claim of a result gets one answer, and the recap tells only of oneself.
     for (const claim of [{ outcome: "draw" }, { outcome: "win", player: 0 }, "nonsense"]) for (const [who, seat] of [[maya, 1], [sam, 2]] as const) await refused(upload(who, seat, 5, claim as object), 409);
     const { game } = await games.recap(maya, id);
-    assert.deepEqual([game.state, game.pause, game.seats.map(seat => seat.outcome), game.seats.map(seat => seat.handle)], ["active", null, [null, null, null, null], ["owner", "maya", "sam", null]]);
+    assert.deepEqual([game.state, game.pause, game.seats.map(seat => seat.outcome), game.seats.map(seat => seat.handle), game.seats.flatMap(({ seat, gone }) => gone ? [seat] : [])], ["active", null, [null, null, null, null], ["owner", "maya", "sam", null], [1]]);
     // Nobody reaches or writes another person's, the host and an upload for their seat included.
     await refused(upload(sam, 1, 9), 400);
     await refused(games.getReplay(OWNER, id), 404);
