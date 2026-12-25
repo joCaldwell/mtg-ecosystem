@@ -99,6 +99,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const [saved, setSaved] = useState<Saved | null>(null);
   const [archived, setArchived] = useState<{ gameId: string; attempt: number; status: "loading" | "ready" | "missing"; replay?: NonNullable<ReturnType<typeof unpackReplay>> } | null>(null);
   const resumedLaunch = useRef<StashedLaunch | null>(null);
+  const seenSignals = useRef<{ gameId: string; ids: Set<string> }>({ gameId, ids: new Set() });
+  if (seenSignals.current.gameId !== gameId) seenSignals.current = { gameId, ids: new Set() };
   const branchRequest = useRef<{ key: string; id: string } | null>(null);
   const branchInFlight = useRef(false);
   const failed = host.ui.useErrorToast();
@@ -226,20 +228,20 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     const active = game.state === "active", isOver = game.state === "completed" || game.state === "interrupted";
     const endAt = isOver ? game.completed_at ?? game.updated_at : undefined;
     const sayUntil = endAt !== undefined ? endAt + 2 * 60_000 : undefined;
-    const canSay = !!api.say && (!isOver || (sayUntil !== undefined && Date.now() < sayUntil));
+    const canSay = !isOver || (sayUntil !== undefined && Date.now() < sayUntil);
     const viewerOut = game.seats.some(({ seat, outcome }) => seat === game.viewer && outcome === "lost");
     return {
       at: record?.at ?? Date.now(), back: tookBack,
       ...(active ? { pass: passFor } : {}),
-      ...(active && !viewerOut && api.say ? { nudge: () => sendSay("nudge") } : {}),
+      ...(active && !viewerOut ? { nudge: () => sendSay("nudge") } : {}),
       ...(canSay ? { say: (phrase: TablePhrase) => sendSay(phrase), ...(sayUntil !== undefined ? { sayUntil } : {}) } : {}),
       ...(game.signals?.length ? { signals: game.signals } : {}),
+      seen: seenSignals.current.ids,
       people: active ? game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
         seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) : [],
     };
   }, [game, record?.at, record?.denied, tookBack]);
   async function sendSay(say: TableSignal): Promise<boolean> {
-    if (!api.say) return false;
     try { return (await api.say(gameId, { say })).sent; }
     catch { return false; }
   }

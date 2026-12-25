@@ -38,6 +38,7 @@ export interface GameSessionProps {
     readonly say?: ((phrase: 'hello' | 'nice' | 'thinking' | 'oops' | 'gg') => Promise<boolean>) | undefined;
     readonly sayUntil?: number | undefined;
     readonly signals?: readonly { readonly id: string; readonly seat: number; readonly say: 'hello' | 'nice' | 'thinking' | 'oops' | 'gg' | 'nudge' }[] | undefined;
+    readonly seen?: Set<string> | undefined;
     readonly back?: { readonly from: 'passive' | 'bot'; readonly id: string } | undefined } | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;

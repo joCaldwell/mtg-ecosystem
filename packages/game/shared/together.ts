@@ -83,15 +83,9 @@ export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatVie
 /** The host's answer from `POST /api/games/shared`. */
 export type SharedStart = { problem: LobbyProblem } | { game: GameView; opening?: GameOpening };
 
-/** Fixed phrases in games with friends; never free text. */
-export const TABLE_PHRASES = [
-  ["hello", "Hello!"],
-  ["nice", "Nice play!"],
-  ["thinking", "Thinking..."],
-  ["oops", "Oops"],
-  ["gg", "Good game"],
-] as const;
-export type TablePhrase = typeof TABLE_PHRASES[number][0];
+/** Fixed phrase ids in games with friends; never free text. */
+export const TABLE_PHRASES = ["hello", "nice", "thinking", "oops", "gg"] as const;
+export type TablePhrase = typeof TABLE_PHRASES[number];
 export type TableSignal = TablePhrase | "nudge";
 /** Body of `POST /api/games/:id/say`: one of the five phrases, or `"nudge"`. */
 export interface SayRequest { say: TableSignal }

@@ -46,7 +46,8 @@ export function useTableSignals({ company, viewer, moveSound, seatName }: {
   const [phraseTimes, setPhraseTimes] = useState<readonly number[]>([]);
   const [now, setNow] = useState(Date.now);
 
-  const seen = useRef(new Set<string>());
+  const localSeen = useRef(new Set<string>());
+  const seen = company?.seen ?? localSeen.current;
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const localSeq = useRef(0);
   const mounted = useRef(true);
@@ -64,6 +65,19 @@ export function useTableSignals({ company, viewer, moveSound, seatName }: {
     };
   }, []);
 
+  const hideBubble = useCallback((seat: number, id: string) => {
+    const key = seatHandle(seat);
+    if (!mounted.current) return;
+    setBubbles((prev) => {
+      if (prev.get(key)?.id !== id) return prev;
+      const timer = timers.current.get(key);
+      if (timer) { clearTimeout(timer); timers.current.delete(key); }
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
+  }, []);
+
   const showBubble = useCallback((seat: number, id: string, say: TableSignal) => {
     const key = seatHandle(seat), text = SIGNAL_TEXT[say];
     const prior = timers.current.get(key);
@@ -76,15 +90,9 @@ export function useTableSignals({ company, viewer, moveSound, seatName }: {
     setAnnouncement({ id, text: `${nameOf.current(seat)}: ${text}` });
     timers.current.set(key, setTimeout(() => {
       timers.current.delete(key);
-      if (!mounted.current) return;
-      setBubbles((prev) => {
-        if (prev.get(key)?.id !== id) return prev;
-        const next = new Map(prev);
-        next.delete(key);
-        return next;
-      });
+      hideBubble(seat, id);
     }, BUBBLE_MS));
-  }, []);
+  }, [hideBubble]);
 
   // Consume each incoming signal ID once: play the move tone on a nudge (if sound is on)
   // and show the bubble at the sender's seat.
@@ -93,13 +101,13 @@ export function useTableSignals({ company, viewer, moveSound, seatName }: {
     if (!list?.length) return;
     let nudged = false;
     for (const item of list) {
-      if (seen.current.has(item.id)) continue;
-      seen.current.add(item.id);
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
       if (item.say === 'nudge') nudged = true;
       showBubble(item.seat, `s:${item.id}`, item.say);
     }
     if (nudged && soundOn.current) playMoveTone();
-  }, [company?.signals, showBubble]);
+  }, [company?.signals, seen, showBubble]);
 
   // Re-evaluate readiness when phrase cooldown, nudge cooldown or the post-game window expires.
   const recentPhrases = phraseTimes.filter((ts) => now - ts < PHRASE_WINDOW_MS);
@@ -133,11 +141,12 @@ export function useTableSignals({ company, viewer, moveSound, seatName }: {
     if (company.sayUntil !== undefined && at >= company.sayUntil) return;
     const recent = phraseTimes.filter((ts) => at - ts < PHRASE_WINDOW_MS);
     if (recent.length >= PHRASE_MAX || (recent.length > 0 && at - recent.at(-1)! < PHRASE_GAP_MS)) return;
+    const id = `l:${++localSeq.current}`;
     setPhraseTimes([...recent, at]);
     setNow(at);
-    showBubble(viewer, `l:${++localSeq.current}`, phrase);
-    void company.say(phrase);
-  }, [company?.say, company?.sayUntil, phraseTimes, viewer, showBubble]);
+    showBubble(viewer, id, phrase);
+    void company.say(phrase).then((ok) => { if (!ok) hideBubble(viewer, id); }, () => hideBubble(viewer, id));
+  }, [company?.say, company?.sayUntil, phraseTimes, viewer, showBubble, hideBubble]);
 
   const nudge: TableNudge | undefined = company?.nudge ? { send: sendNudge, busy: nudgeBusy, cooldownUntil: nudgeUntil } : undefined;
   return { bubbles, announcement, nudge, canSpeak, phraseReady, speak };

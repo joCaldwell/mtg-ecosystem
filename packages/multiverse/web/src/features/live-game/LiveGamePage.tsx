@@ -1,6 +1,5 @@
 import { TableAppearance } from "../../app/TableAppearance.tsx";
 import { api, type GameHistoryItem, type GameRound, type StoredReplay } from "../../api/client.ts";
-import { request } from "../../api/transport.ts";
 import { Recap, RenameGame, Sideboarding } from "../play/index.ts";
 import { useToast } from "../../ui/index.ts";
 import { useEffect, useMemo, useState } from "react";
@@ -16,16 +15,14 @@ function useHostedGameHost() {
   const windowMs = policy?.window_ms;
   const account = session.user ? String(session.user.id) : undefined;
   const host = useMemo<typeof gameBrowserHost>(() => {
-    const say: NonNullable<typeof gameBrowserHost.api.say> = (id, body) => request("POST", `/api/games/${id}/say`, body);
-    const sharedApi = { ...gameBrowserHost.api, say };
-    const base = account ? { ...gameBrowserHost, account, api: sharedApi } : { ...gameBrowserHost, api: sharedApi };
+    const base = account ? { ...gameBrowserHost, account } : gameBrowserHost;
     if (count === undefined || windowMs === undefined) return base;
     return {
       ...base,
       requestFetch: productFetch,
       startRequestBudget: () => beginGameRequestBudget({ count, window_ms: windowMs }),
       api: {
-        ...sharedApi,
+        ...gameBrowserHost.api,
         async getGame(id, signal) {
           await waitForGameRequestCooldown(signal);
           return gameBrowserHost.api.getGame(id, signal);

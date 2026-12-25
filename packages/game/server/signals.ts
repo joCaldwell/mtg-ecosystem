@@ -13,7 +13,7 @@ export const NUDGE_GAP_MS = 60_000;
 /** How long phrases stay open after a shared game ends. */
 export const AFTER_END_MS = 2 * 60_000;
 
-const PHRASES = new Set<string>(TABLE_PHRASES.map(([id]) => id));
+const PHRASES = new Set<string>(TABLE_PHRASES);
 
 /** Validates a phrase or nudge against the fixed list; rejects unknown values with 400. */
 export function parseSignal(value: unknown): TableSignal {

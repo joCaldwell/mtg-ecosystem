@@ -57,7 +57,7 @@ export interface GameBrowserHost {
     /** Has the table pass for someone away until they are back. */
     passFor(id: string, request: PassRequest): Promise<PassAnswer>;
     /** Sends a fixed phrase or nudge in a shared game; memory only. */
-    say?(id: string, request: SayRequest): Promise<SayAnswer>;
+    say(id: string, request: SayRequest): Promise<SayAnswer>;
     /** The owner gives up an open match, and the game it is in. */
     endMatch(id: string): Promise<{ match: MatchView }>;
     /** The owner removes an ended game, its host's copy included. */

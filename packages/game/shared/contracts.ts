@@ -3,7 +3,6 @@ import type { BoardAnswer, BoardExport, BoardRefusal, BoardStart, DropKind, NotN
 import type { CommanderArt, DeckChoice, LobbyDeck } from "@mtg-ecosystem/deck-builder/together";
 import type { GameSignal, HostGame, HostGameRef, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer, SeatRequest, SeatWait } from "./together.ts";
 export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
-export { TABLE_PHRASES } from "./together.ts";
 export type * from "./together.ts";
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** Cards beside a deck, which nobody but its player is ever told of. */

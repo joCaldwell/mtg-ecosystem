@@ -39,6 +39,8 @@ export interface Company {
   readonly sayUntil?: number | undefined;
   /** Transient phrases and nudges for this viewer from the latest status read. */
   readonly signals?: readonly TableSignalEvent[] | undefined;
+  /** Signal IDs already handled for this game on this page, preserved across table remounts. */
+  readonly seen?: Set<string> | undefined;
   /** Who had played the viewer's seat until this page took it back, once for each time. */
   readonly back?: { readonly from: 'passive' | 'bot'; readonly id: string } | undefined;
 }
