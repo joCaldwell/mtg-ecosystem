@@ -56,7 +56,7 @@ User 1 links only via timing-safe claim code while `auth_id IS NULL`. Handles: u
 
 ### 17.5 Account lifecycle
 
-- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
+- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones. A shared game is exported as its owner's `GameView`, never its record.
 - Game titles and round summaries are owner-private and deleted with the game; only host supplies results.
 - Reported game data outlives game deletion, not account deletion; browser learns only sent/failed; multi-human games cannot be reported.
 - Never commit personal contact info.
@@ -92,6 +92,17 @@ Only `get_deck`, `compare_decks` (`other`) and `fork_deck` (`deck`) accept viewa
 
 Max 20 members; owner manages, removes members and disables links; seniority inherits ownership; empty dissolves. Departure purges that member's posts, links, invites and mentions; removed members need owner handle invite. One active link/member (default 7 d/5 uses, max 30 d/20 uses); dead links reveal only name/banner. Chat and Activity cap at 60.
 
+### 18.9 Playing together
+
+No lobby or shared game can be made yet: their routes answer `404` and the port refuses. The next stage is held to these rules.
+
+- [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
+- Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.
+- Ready holds for one revision. Any change of people, decks, server or size raises it (`db.ts` triggers).
+- `game_grants` alone says who holds which seat, and views of a game read it. Until guests play, the coordinator admits only a game's owner, as seat 0. A game never stops being shared.
+- A block parts two people at one table in the lobby and in unfinished games: the guest goes if the other is its host, otherwise the blocker. A ban removes the person everywhere and closes their lobbies. A deleted account's seat stays as `deleted_account`.
+- The coordinator is to start a lobby only through `ApplicationPorts.lobbies`: `freeze`, then `commit` in one transaction with the game's rows, or `release`.
+
 ## 19. Community safety
 
 Josh alone moderates.
@@ -125,7 +136,7 @@ In-memory hourly caps (`ACTION_LIMITS` in `safety.ts`, tighter <24 h) return `42
 
 - Admin-only queue (`dismiss`, `hide`, `suspend`, `ban`), logged with actor, target, reason and time.
 - One report/user/target (decks, profiles, comments, posts, playgroup names; playgroup targets members-only); 3 reporters auto-hide until dismissed. Hidden posts/comments show only to author; hidden playgroup names read "Playgroup" and stop links; hidden/banned decks and profiles return `404` to non-owner/non-admins and leave lists/links.
-- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, mark read, comment cleanup, privatizing decks, reporting UI focus).
+- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, lobbies and games, mark read, comment cleanup, privatizing decks, reporting UI focus).
 - Bans revoke sessions, tokens and grants, end paired-server connections and reject their auth, and digest email + all provider accounts on the user to block sign-in/re-registration; suspend never lifts a ban; admins cannot be suspended/banned. Appeals go to operator contact email.
 
 ### 19.7 Views

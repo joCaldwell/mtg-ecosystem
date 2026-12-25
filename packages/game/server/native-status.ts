@@ -1,7 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { GameClient } from "@multiverse/game-server-sdk";
-import { playerCount } from "../shared/contracts.ts";
-import type { GameRecord, GameIdentity, LimitStopKind, NativeGameStatus } from "../shared/contracts.ts";
+import type { HostGameRef, GameIdentity, LimitStopKind, NativeGameStatus } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, monotonicStamp, type NativeDiagnosticCause, type NativeFileDetail, type NativeTimingDetail } from "./native-diagnostics.ts";
 import type { NativeFileObserver } from "./native-private.ts";
 
@@ -10,10 +9,12 @@ export const limitStop = (value: unknown): value is LimitStopKind | null => valu
 
 /** The adapter's status boundary, separated for synthetic transport/file tests.
  * Reads remain lazy so child liveness is checked before private seat access. */
-export async function nativeStatus(game: GameRecord, signal: AbortSignal, input: {
+export async function nativeStatus(game: HostGameRef, signal: AbortSignal, input: {
   identity: GameIdentity;
   state?: { child: { exitCode: number | null; signalCode: string | null }; stopping: boolean; origin?: string;
-    live?: boolean; catalog?: string };
+    live?: boolean; catalog?: string;
+    /** How many seats the native worker plays. */
+    bots: number };
   /** The lifecycle's issued operator file; its capability reads seat 0 on a
    * reserved permit, so relayed browser reads never starve supervision. */
   operator(observe?: NativeFileObserver): string;
@@ -80,7 +81,7 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
       timing.timing_phase = "compare"; mark("timing_compare_ms");
       // Timestamp is still bound to the exact human decision. Diagnostics do
       // not change the four attempts, 100ms waits or final fail-closed rejection.
-      if (row.human_decision_token === token) return { identity: { ...input.identity }, catalog_sha256: catalog, consumers: Array.from({ length: playerCount(game) - 1 }, () => row.stalled ? "failed" : "running"), human_waiting_since: row.human_waiting_since, human_clock_expired: row.human_clock_expired, rule_fault: row.rule_fault, limit_stop: row.limit_stop, outcome: resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player } : { kind: "draw" } : null };
+      if (row.human_decision_token === token) return { identity: { ...input.identity }, catalog_sha256: catalog, consumers: Array.from({ length: state.bots }, () => row.stalled ? "failed" : "running"), people: [{ seat: 0, waiting_since: row.human_waiting_since, clock_expired: row.human_clock_expired }], rule_fault: row.rule_fault, limit_stop: row.limit_stop, outcome: resume.outcome ? resume.outcome.outcome === "win" ? { kind: "win", winner: resume.outcome.player } : { kind: "draw" } : null };
       input.diagnostic(game.id, "status", "token_mismatch", (attempt + 1) as 1 | 2 | 3 | 4, undefined, summary());
       timing.timing_phase = "retry_wait";
       await delay(100, undefined, { signal });

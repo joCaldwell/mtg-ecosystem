@@ -145,13 +145,13 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         return result.claimed;
       },
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
-      board: async (game, signal) => {
-        const result = unpackJson(await call("board", { game }, signal)) as NativeBoard | null;
+      board: async (game, fault, signal) => {
+        const result = unpackJson(await call("board", { game, fault }, signal)) as NativeBoard | null;
         if (!result?.answer || !result.started) throw failure();
         return result;
       },
       lastAnswer: async (game, signal) => await call("last_answer", { game }, signal) as number,
-      proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
+      proxy: async ({ request, ...game }, signal) => unpack(await call("proxy", { game, request }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);
         if (typeof bytes !== "string") throw failure();

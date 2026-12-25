@@ -1,26 +1,54 @@
-import type { GameLaunchResult, GameRecord, GameView } from "../shared/contracts.ts";
+import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import type { GameLaunchResult, GameSeatView, GameView, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 
 /** A report keeps the whole game, every hand included, so only a non-practice
- * game whose other seats have no person behind them can be reported. */
-export const reportable = (game: Pick<GameRecord, "opponents" | "practice">): boolean =>
-  !game.practice && (game.opponents ?? []).every(mode => mode === "bot" || mode === "passive");
+ * game whose other seats never had a person behind them can be reported. */
+export const reportable = (game: Pick<StoredGame, "modes" | "practice" | "shared">): boolean =>
+  !game.practice && !game.shared && game.modes.slice(1).every(mode => mode !== "person");
 
+/** A deck's commanders as the table shows them to everyone, each deck looked up once. */
+export function commanderFacts(ports: ApplicationPorts) {
+  const known = new Map<string, Pick<GameSeatView, "commanders" | "art">>();
+  return (deck: SeatDeck) => {
+    const ids = deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id), key = ids.join(",");
+    let facts = known.get(key);
+    if (!facts) {
+      const display = ports.commanderDisplay(ids);
+      facts = {
+        commanders: ids.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []),
+        art: ids.flatMap(id => display.get(id)?.art ?? []),
+      };
+      known.set(key, facts);
+    }
+    return facts;
+  };
+}
+
+type Person = { seat: number; handle: string; online: boolean };
 /** What a player's browser may know of a game: their own deck, and of the
- * others only how many there are. Every field is named here, so a new field of
- * the record stays private until someone adds it. */
-export function gameView(game: GameRecord): GameView {
-  const { deck, limit_stop, completed_at, server, absent_since, practice, title } = game;
+ * other seats only what the table shows everyone. Every field is named here,
+ * so a new field of the record stays private until someone adds it. */
+function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof commanderFacts>): GameView {
+  const { limit_stop, completed_at, server, absent_since, practice, title, pause_seat, outcome } = game;
+  const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
+  if (!deck) throw new ServiceError("This game is no longer available.", 404);
   return {
-    id: game.id, ...(title && { title }),
+    id: game.id, viewer: grant.seat, owner: grant.owner, shared: game.shared === true,
+    ...(grant.owner && title && { title }),
+    ...(grant.owner && server && { server }),
     deck: "precon" in deck ? { precon: deck.precon, name: deck.name } : { deck_id: deck.deck_id, revision: deck.revision },
-    players: 1 + (game.bots ?? game.opponents ?? []).length,
-    from_board: game.bots === null,
-    state: game.state, pause: game.pause, outcome: game.outcome,
+    seats: game.modes.map((_mode, seat) => {
+      const person = people.find(p => p.seat === seat), { commanders, art } = decks ? facts(decks[seat]!) : { commanders: [], art: [] };
+      return { seat, handle: person?.handle ?? null, online: person?.online ?? null, commanders, art,
+        outcome: !outcome ? null : outcome.kind === "draw" ? "draw" : outcome.winner === seat ? "won" : "lost" };
+    }),
+    from_board: !decks,
+    state: game.state, pause: game.pause, outcome,
     created_at: game.created_at, updated_at: game.updated_at,
     consumers_stopped: game.consumers_stopped,
+    ...(pause_seat !== undefined && { pause_seat }),
     ...(completed_at !== undefined && { completed_at }),
     ...(limit_stop && { limit_stop }),
-    ...(server && { server }),
     ...(absent_since != null && { absent_since }),
     ...(practice && { practice }),
     // Never held by its server yet, which is still making room for it: the site keeps trying, so it is opening, not paused.
@@ -29,5 +57,31 @@ export function gameView(game: GameRecord): GameView {
   };
 }
 
-export const launchView = <A>({ admission, game, opening }: GameLaunchResult<A, GameRecord>): GameLaunchResult<A> =>
-  ({ admission, ...(game && { game: gameView(game) }), ...(opening && { opening }) });
+/** An account's right to a seat. Callers hold `sql`. */
+export function seatGrant(ports: ApplicationPorts, actor: Actor, id: string): SeatGrant {
+  ports.authorizeHuman(actor);
+  const row = ports.database.prepare("SELECT game_id,user_id,seat,owner FROM game_grants WHERE game_id=? AND user_id=?").get(id, actor.user_id) as { game_id: string; user_id: number; seat: number; owner: number } | undefined;
+  if (!row) throw new ServiceError("This game is no longer available.", 404);
+  return { ...row, owner: row.owner === 1 };
+}
+
+/** Views of an account's games, for one answer. Callers hold `sql`. */
+export function gameViews(ports: ApplicationPorts, actor: Actor) {
+  const facts = commanderFacts(ports);
+  const own = () => ports.handles([actor.user_id]).get(actor.user_id) ?? "";
+  const seated = ports.database.prepare("SELECT seat,handle FROM game_people WHERE game_id=? ORDER BY seat");
+  return (game: StoredGame): GameView => {
+    const grant = seatGrant(ports, actor, game.id);
+    // Whoever asks is there. Nobody else's presence is known yet.
+    const people = game.shared ? (seated.all(game.id) as Pick<Person, "seat" | "handle">[]).map(p => ({ ...p, online: p.seat === grant.seat })) : [{ seat: 0, handle: own(), online: true }];
+    return gameView(game, grant, people, facts);
+  };
+}
+
+/** One saved game as this account may know it. Callers hold `sql`. */
+export function savedGameView(ports: ApplicationPorts, actor: Actor, id: string): GameView {
+  const view = gameViews(ports, actor);
+  const row = ports.database.prepare("SELECT record_json,title FROM game_launches WHERE id=?").get(id) as { record_json: string; title: string | null } | undefined;
+  if (!row) throw new ServiceError("This game is no longer available.", 404);
+  return view({ ...JSON.parse(row.record_json), title: row.title });
+}
