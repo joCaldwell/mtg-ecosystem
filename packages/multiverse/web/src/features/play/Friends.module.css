@@ -11,9 +11,14 @@
 .open { width: var(--avatar-size); height: var(--avatar-size); border-radius: 50%; background: var(--surface); display: grid; place-items: center; color: var(--muted); }
 .wait { position: absolute; inset: 0; z-index: -1; display: grid; place-items: center; --avatar-size: 5.5rem; font-size: var(--text-2xl); }
 .wait .open { background: var(--raised); }
-.friends[data-players] > div:first-child { padding-right: 0; }
-.friends[data-players] > div > :first-child > span:first-of-type { overflow-wrap: anywhere; }
-.friends[data-players] > div > :first-child > span:has(> span:not(:first-child)) { white-space: normal; }
+.friends[data-layout] > div:first-child { padding-right: 0; }
+.friends .person { max-width: calc(100% - 9rem); white-space: normal; flex-wrap: wrap; overflow-wrap: anywhere; }
+.friends .detail { display: inline-flex; align-items: center; gap: var(--s-2); font-weight: 400; }
+.friends[data-layout="list"] .person { width: 9rem; flex: none; flex-direction: column; align-items: start; }
+@container (max-width: 45rem) {
+  .friends[data-layout="list"] .person { width: 6rem; }
+  .friends .person { max-width: 50%; }
+}
 .footer { display: grid; gap: var(--s-4); }
 .footer p { margin: 0; color: var(--text-soft); font-size: var(--text-sm); }
 .cards h3 { margin: var(--s-4) 0; font-size: var(--text-md); }

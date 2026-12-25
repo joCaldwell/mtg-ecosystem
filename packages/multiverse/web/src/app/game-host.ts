@@ -41,7 +41,7 @@ export function enterLobbyGame(lobby: LobbyView, account?: number): void {
   if (!gameId) return;
   clearPendingLaunches();
   try {
-    sessionStorage.setItem(`play.return.${account}`, JSON.stringify({ lobby: lobby.id, gameId, seat: lobby.you }));
+    sessionStorage.setItem(`play.return.${account}`, JSON.stringify({ lobby: lobby.id, gameId }));
   } catch { /* Back to Play still works without storage. */ }
   navigate({ page: "live-game", gameId }, { replace: true });
 }

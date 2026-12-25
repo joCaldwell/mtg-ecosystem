@@ -90,8 +90,10 @@ function Seat({ seat, mine, gallery, colors, busy, choose, inspect, invite, remo
   const content = <>
     {gallery && (art.length ? <span className={styles.art}>{art.map(c => <img key={c.oracle_id} src={c.image_art_crop} alt="" />)}</span>
       : <span className={s.wait}>{person ? <Avatar name={person.handle} art={person.art} online={person.online} /> : <span className={s.open}><Icon name="plus" size={24} /></span>}</span>)}
-    <span className={styles.badge}>{ready && <Dot tone="add" />}{name}
-      {!mine && seat.host && <span>Host</span>}{ready && <span>Ready</span>}
+    <span className={`${styles.badge} ${s.person}`}><span>{name}</span>
+      {(!mine && seat.host || ready) && <span className={s.detail}>{ready && <Dot tone="add" />}
+        {!mine && seat.host ? ready ? "Host, ready" : "Host" : "Ready"}
+      </span>}
     </span>
     {!gallery && <span className={styles.thumb}><DeckThumbnail cards={art} className={styles.crop} /></span>}
     {colors != null && <ColorIdentity colors={colors} />}
@@ -132,7 +134,7 @@ export function FriendsLobby({ id }: { id: string }) {
   const { reload } = query;
   const lobby = query.data?.lobby;
   // Back from an active game must leave the player here until they choose to return.
-  const [returning, setReturning] = useState(location.hash === "#back");
+  const [returning, setReturning] = useState(() => location.hash === "#back");
   useEffect(() => {
     if (returning && lobby?.state === "open") {
       setReturning(false);
@@ -144,23 +146,25 @@ export function FriendsLobby({ id }: { id: string }) {
   const [dialog, show] = useState<"invite" | "pick" | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => setError(""), [lobby?.revision]);
   const startKey = useRef<{ revision: number; id: string } | null>(null);
   const { toast } = useToast();
   // Events report edits. Reading also renews presence and picks up disconnected servers.
   useEffect(() => {
     if (!lobby || lobby.state === "closed") return;
-    if (lobby.state === "playing" && lobby.game_id) {
-      if (!returning) enterLobbyGame(lobby, session.user?.id);
+    if (!returning && lobby.state === "playing" && lobby.game_id) {
+      enterLobbyGame(lobby, session.user?.id);
       return;
     }
     const interval = setInterval(reload, lobby.state === "starting" ? 2000 : 10_000);
     return () => clearInterval(interval);
   }, [lobby?.state, lobby?.game_id, reload, session.user?.id, returning]);
   useEffect(() => { void preloadLiveGameModule(); }, []);
-  const close = () => {
-    show(null);
+  // Consume the initial invite intent once, so a reload never reopens a dismissed dialog.
+  useEffect(() => {
     if (location.hash === "#invite") navigate({ page: "play", lobby: id }, { replace: true });
-  };
+  }, [id]);
+  const close = () => show(null);
   if (returning && lobby?.state === "playing" && lobby.game_id) return <Page width="lg" header={<PageHeader title="Game in progress" />}>
     <Button variant="primary" onClick={() => enterLobbyGame(lobby, session.user?.id)}>Return to game</Button>
     <ButtonLink variant="ghost" href={href({ page: "play" })}>Back to Play</ButtonLink>
@@ -214,7 +218,7 @@ export function FriendsLobby({ id }: { id: string }) {
         {me.host && <Button className={styles.shuffle} icon={<Icon name="people" />} onClick={invite} disabled={locked}>Invite friends</Button>}
         <div className={!me.host ? styles.shuffle : undefined}><SeatLayout value={view} onChange={setView} /></div>
       </div>
-      <div className={`${view === "gallery" ? styles.gallery : styles.list} ${s.friends}`} role="group" aria-label="Game seats" data-players={lobby.seats.length}>
+      <div className={`${view === "gallery" ? styles.gallery : styles.list} ${s.friends}`} data-layout={view} role="group" aria-label="Game seats" data-players={lobby.seats.length}>
         {[me, friend].map(seat => <Seat key={seat.seat} seat={seat} mine={seat === me} gallery={view === "gallery"} busy={locked}
           colors={precons.data?.precons.find(p => p.id === seat.deck?.precon)?.color_identity}
           choose={choose} inspect={() => show({ list: seat.seat })} invite={invite}
@@ -226,7 +230,7 @@ export function FriendsLobby({ id }: { id: string }) {
         <div className={styles.bottom}>
           <span role="status">{status}</span>
           <Button variant="ghost" disabled={busy} onClick={() => show("leave")}>{me.host ? "Close lobby" : "Leave"}</Button>
-          <Button variant={me.ready ? "default" : "primary"} disabled={locked || !me.deck} onClick={ready} icon={<Icon name="check" />}>
+          <Button variant={me.ready ? "default" : "primary"} disabled={locked || !me.deck || !friend.deck} onClick={ready} icon={<Icon name="check" />}>
             {me.ready ? "Not ready" : "Ready"}
           </Button>
           {me.host && <Button variant="primary" disabled={locked || !allReady || !lobby.server.online} onClick={start}>Start game</Button>}
