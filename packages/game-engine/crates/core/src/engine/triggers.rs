@@ -516,7 +516,10 @@ pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
 }
 
 /// A resolving modifier can name a public object from the event (CR 603.10).
-fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObjectRole> {
+fn event_object_handle_roles(
+    ability: &TriggeredAbility,
+    witness: &TriggerEventWitness,
+) -> BTreeSet<EventObjectRole> {
     ability
         .programs()
         .flat_map(|program| {
@@ -534,7 +537,7 @@ fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObject
                                 ..
                             },
                         ..
-                    })) => Some(*role),
+                    })) => Some(witness.own_role(*role)),
                     _ => None,
                 })
         })

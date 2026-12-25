@@ -86,9 +86,9 @@ pub struct Env<'a> {
     pub targets: &'a [TargetSpec],
     /// The event of a triggered ability (CR 603.2).
     pub event: Option<&'a EventPattern>,
-    /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
-    /// object, which `Ref::CostResult` reads.
-    pub single_cost_object: bool,
+    /// CR 601.2h, 602.2b, 118.8: what the invocation's cost records, which
+    /// `Past::Cost` reads.
+    pub paid: PaidObjects,
     /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
     pub exiles_source: bool,
     /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
@@ -233,6 +233,31 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// The objects a cost records as paid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaidObjects {
+    None,
+    One,
+    /// Any number of them, all by one instruction of the cost.
+    Many,
+    /// Admission of the whole definition decides it.
+    Undecided,
+}
+
+impl PaidObjects {
+    pub(crate) fn of<'c>(mut costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
+        match (costs.next(), costs.next()) {
+            (Some(cost), None) if cost.single() => Self::One,
+            (Some(_), None) => Self::Many,
+            _ => Self::None,
+        }
+    }
+
+    fn one(self) -> bool {
+        matches!(self, Self::One | Self::Undecided)
+    }
+}
+
 /// CR 608.2d: cards taken from a hand, a graveyard, the command zone or what
 /// an earlier step moved, so not permanents.
 struct CardPool {
@@ -241,6 +266,8 @@ struct CardPool {
     hand: bool,
     /// CR 408.3: they are in the command zone.
     command: bool,
+    /// An earlier step exiled them.
+    exiled: bool,
     /// CR 110.2a: the one player who took them.
     taker: Option<PlayerExpr>,
     /// The one player whose zone they came from.

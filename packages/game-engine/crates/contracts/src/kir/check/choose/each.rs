@@ -226,6 +226,7 @@ impl Walk<'_, '_> {
         self.pick(var, one && players.names_one(), false);
         if let Some(hand) = cards {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand,
                 command: false,

@@ -271,6 +271,7 @@ impl Walk<'_, '_> {
         }
         if graveyard {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand: false,
                 command: false,

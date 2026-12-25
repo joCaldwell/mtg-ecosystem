@@ -74,6 +74,22 @@ fn any_number(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none())
 }
 
+/// CR 107.1c, 601.2b, 602.2b: how many of "any number" are paid is announced
+/// with the rest of a cost everyone who acts pays, as an X is.
+pub(super) fn announced_number(cost: Cost) -> Cost {
+    if cost.announces_x() {
+        return cost;
+    }
+    let mut cost = cost;
+    let any = |term: &&mut CostTerm| term.things().is_some_and(kir::Things::picked_count);
+    if let Some(CostTerm::Things(things)) = cost.terms.iter_mut().find(any)
+        && things.n == CostN::Any
+    {
+        things.n = CostN::X;
+    }
+    cost
+}
+
 /// CR 107.3a: the cost's number is an X its payer announces.
 pub(crate) fn prints_x(cost: &ast::Cost) -> bool {
     let what = match cost {
@@ -918,7 +934,12 @@ pub(super) fn spell_additional(
                 cost => terms.push(additional_term(cost, line)?),
             }
         }
-        option.price = Cost::of(price, terms).into();
+        let paid = Cost::of(price, terms);
+        option.price = match optional {
+            Some(_) => paid,
+            None => announced_number(paid),
+        }
+        .into();
         Ok::<_, Failure>(option)
     };
     if let ([ast::Cost::Choice(choice)], None, None) =

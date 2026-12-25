@@ -398,7 +398,7 @@ impl Walk<'_, '_> {
             event,
             announced_x,
             divided: program.division.is_some(),
-            single_cost_object: false,
+            paid: PaidObjects::None,
             exiles_source: false,
             chosen_counter_removal: false,
         };

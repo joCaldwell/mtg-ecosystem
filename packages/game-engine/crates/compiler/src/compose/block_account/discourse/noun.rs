@@ -111,8 +111,15 @@ impl Walker<'_> {
             return None;
         }
         let start = |at: String| self.starts.get(&at).copied().flatten();
-        if start(amount)? > start(format!("{step}/to"))? {
-            return None;
+        // One phrase "each deal damage equal to their power to ..." is printed
+        // once for every step it makes.
+        let shared = step.rsplit_once("/steps/").is_some_and(|(whole, _)| {
+            matches!(self.paths.effect(whole), Some(ast::Effect::Simultaneous(_)))
+        });
+        match (start(amount), start(format!("{step}/to"))) {
+            (Some(amount), Some(to)) if amount <= to => {}
+            (None, _) | (_, None) if shared => {}
+            _ => return None,
         }
         let source = format!("{step}/source");
         let entry = self.out.iter().find(|entry| entry_path(entry) == source)?;

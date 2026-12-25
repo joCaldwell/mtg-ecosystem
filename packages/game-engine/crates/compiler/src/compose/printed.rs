@@ -363,10 +363,7 @@ fn printed(text: &str, statics: bool) -> Counts {
     }
 }
 
-fn conditional_mana_rider(step: &ast::Effect) -> bool {
-    let ast::Effect::AddMana(mana) = step else {
-        return false;
-    };
+fn conditional_mana_rider(mana: &ast::EffectAddMana) -> bool {
     crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref(), None)
         .is_ok_and(|rule| rule.is_some_and(|rule| rule.unlimited()))
 }
@@ -829,9 +826,15 @@ impl Carriers {
                         !matches!(clause, PrintedClause::Duration) || !contains_path(&repeated, at)
                     });
                 }
-                ast::AbilityNode::Effect(effect) if conditional_mana_rider(effect) => {
+                ast::AbilityNode::Effect(ast::Effect::AddMana(mana))
+                    if conditional_mana_rider(mana) =>
+                {
                     // CR 106.6: the rider's if belongs to the spend.
-                    clauses.push((format!("{path}/riders"), PrintedClause::Condition));
+                    let said = match mana.riders.as_deref() {
+                        Some([ast::ManaSpendingRider::Effect(_)]) => "riders/0/effects/0",
+                        _ => "riders",
+                    };
+                    clauses.push((format!("{path}/{said}"), PrintedClause::Condition));
                 }
                 // CR 705.2: "if you win/lose the flip" ("if it comes up
                 // heads/tails") prints each outcome of a flip.

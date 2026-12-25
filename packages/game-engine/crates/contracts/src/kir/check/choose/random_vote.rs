@@ -69,6 +69,7 @@ impl Walk<'_, '_> {
         }
         if let Some((owner, hand)) = cards {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand,
                 command: false,

@@ -214,6 +214,15 @@ impl Walk<'_, '_> {
         reached: Option<&ZoneExpr>,
         filter: &Pred,
     ) -> Result<(), KirError> {
+        if of == Past::Cost {
+            self.past_reads.insert(of);
+            // CR 601.2h, 608.2h: what the cost took, as it last was.
+            return match self.env.paid {
+                _ if self.scan => self.pred(filter),
+                paid if paid != PaidObjects::None && reached.is_none() => self.pred(filter),
+                _ => scope("invocation cost records no group"),
+            };
+        }
         let Past::Step { id } = of else {
             return unaudited("a count of nothing an earlier step left");
         };

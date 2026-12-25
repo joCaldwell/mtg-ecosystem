@@ -131,7 +131,8 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
         | P::They(_)
         | P::Controller(_)
         | P::Owner(_)
-        | P::DefendingPlayer(_) => true,
+        | P::DefendingPlayer(_)
+        | P::AttackingPlayer(_) => true,
         P::TargetOpponent(target) => target.count.is_none(),
         P::TargetPlayer(target) => target.count.is_none(),
         _ => false,
@@ -177,17 +178,41 @@ pub(super) fn trigger_object_mentions(
                     .collect()
             })
             .collect();
+        // CR 603.2c: the object that "attacks or blocks" is one thing, which
+        // each event calls something else.
+        let subjects: Option<Vec<_>> = (branches.iter().zip(&any.events))
+            .map(|(branch, event)| {
+                let (at, role) = branch.first()?;
+                let own = *role != Role::Host
+                    && ["/what", "/with", "/abilitySource"]
+                        .iter()
+                        .any(|field| at.ends_with(field));
+                let mut named = own;
+                event.visit_operands(|operand, node| {
+                    if let ast::AbilityNode::Object(object) = node {
+                        named &= !(at.ends_with(operand) && is_source(object));
+                    }
+                });
+                named.then(|| at.clone())
+            })
+            .collect();
         let common = |role| {
             branches
                 .iter()
                 .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
         };
-        return branches
+        let mut named: Vec<_> = branches
             .iter()
             .flatten()
             .filter(|(_, role)| common(*role))
             .cloned()
             .collect();
+        for at in subjects.into_iter().flatten() {
+            if !named.iter().any(|(other, _)| *other == at) {
+                named.push((at, Role::Subject));
+            }
+        }
+        return named;
     }
     let fields: &[(&str, Role)] = match trigger {
         T::Enters(_) => &[("what", Role::Entered)],
@@ -217,6 +242,12 @@ pub(super) fn trigger_object_mentions(
         {
             &[("with", Role::Attacked)]
         }
+        T::Activate(event)
+            if !trigger.grouped()
+                && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
+        {
+            &[("what/abilitySource", Role::AbilitySource)]
+        }
         T::IsDealtDamage(_) => &[("what", Role::Damaged)],
         // The source named as either stays the source.
         T::BecomesAttached(event) => match (is_source(&event.what), is_source(&event.to)) {
@@ -231,10 +262,21 @@ pub(super) fn trigger_object_mentions(
         // The source named as the subject stays the source.
         T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
         T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
-            &[("blocking", Role::CombatCounterpart)]
+            if is_source(&event.what) {
+                &[("blocking", Role::CombatCounterpart)]
+            } else {
+                &[
+                    ("what", Role::Subject),
+                    ("blocking", Role::CombatCounterpart),
+                ]
+            }
         }
         T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
-            &[("by", Role::CombatCounterpart)]
+            if is_source(&event.what) {
+                &[("by", Role::CombatCounterpart)]
+            } else {
+                &[("what", Role::Subject), ("by", Role::CombatCounterpart)]
+            }
         }
         // The source named as the subject stays the source.
         T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
@@ -471,6 +513,7 @@ impl Walker<'_> {
                 let relation = match self.paths.player(&decider)? {
                     ast::PlayerRef::Controller(_) => PlayerRelation::Controller,
                     ast::PlayerRef::Owner(_) => PlayerRelation::Owner,
+                    ast::PlayerRef::ThatPlayerOrController(_) => PlayerRelation::ItselfOrController,
                     _ => return None,
                 };
                 self.out.iter().find_map(|entry| match entry {

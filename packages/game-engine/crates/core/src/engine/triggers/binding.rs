@@ -83,6 +83,22 @@ impl EventObjectBinding {
     }
 }
 
+/// The names an event gives the object it happened to, the first it has.
+pub(super) const OWN_ROLES: [EventObjectRole; 12] = [
+    EventObjectRole::Entered,
+    EventObjectRole::Died,
+    EventObjectRole::LeftBattlefield,
+    EventObjectRole::CastSpell,
+    EventObjectRole::ManaProducer,
+    EventObjectRole::AbilitySource,
+    EventObjectRole::Sacrificed,
+    EventObjectRole::TurnedFaceUp,
+    EventObjectRole::Transformed,
+    EventObjectRole::Attacked,
+    EventObjectRole::DealtDamage,
+    EventObjectRole::Damaged,
+];
+
 impl EventBinding {
     /// The event a replacement or prevention effect changed (CR 614.6), as
     /// its body reads it.
@@ -101,6 +117,16 @@ impl EventBinding {
                 .map(|amount| (EventAmountRole::Occurrence, amount))
                 .collect(),
         }
+    }
+
+    /// CR 603.2c: either event of "attacks or blocks" happened to one object,
+    /// which is kept once, under the event's own name for it.
+    pub(super) fn row(&self, role: EventObjectRole) -> Option<&EventObjectBinding> {
+        self.objects.get(&role).or_else(|| {
+            (role == EventObjectRole::Subject)
+                .then(|| OWN_ROLES.iter().find_map(|own| self.objects.get(own)))
+                .flatten()
+        })
     }
 
     /// The object a replaced move made of the permanent that left.
@@ -195,7 +221,7 @@ impl EventBinding {
             TriggerEventWitness::ManaProduced { .. } => Role::ManaProducer,
             _ => return witness.bound_facts(),
         };
-        self.objects.get(&role).map(|row| row.facts.as_ref())
+        self.row(role).map(|row| row.facts.as_ref())
     }
 
     pub(in crate::engine) fn players(&self) -> &BTreeMap<kir::EventPlayerRole, PlayerId> {
@@ -273,7 +299,7 @@ impl EventBinding {
         role: EventObjectRole,
         object: ObjectId,
     ) -> Option<&ObjectBefore> {
-        let row = (self.objects.get(&role)).filter(|row| row.facts.object == object)?;
+        let row = (self.row(role)).filter(|row| row.facts.object == object)?;
         Some(row.last_known.as_ref().unwrap_or(&row.facts))
     }
 
@@ -284,7 +310,7 @@ impl EventBinding {
         &self,
         role: EventObjectRole,
     ) -> Option<&ObjectBefore> {
-        let facts = self.objects.get(&role)?.facts.as_ref();
+        let facts = self.row(role)?.facts.as_ref();
         (frozen_role(role) && facts.zone == Zone::Battlefield && facts.phased_out.is_none())
             .then_some(facts)
     }
@@ -296,7 +322,7 @@ impl EventBinding {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Option<ObjectBefore>, String> {
-        if let Some(row) = self.objects.get(&role) {
+        if let Some(row) = self.row(role) {
             row.single()?;
         }
         Ok(self.measured_objects(txn, role).next())
@@ -309,7 +335,7 @@ impl EventBinding {
         txn: &'a RulesTxn,
         role: EventObjectRole,
     ) -> impl Iterator<Item = ObjectBefore> + 'a {
-        let row = self.objects.get(&role);
+        let row = self.row(role);
         row.into_iter().flat_map(move |row| {
             row.objects().filter_map(move |object| {
                 txn.current_source_facts(object)
@@ -323,7 +349,7 @@ impl EventBinding {
     /// CR 108.3, 731.3c: the owner of an event object, one for all of a
     /// merged permanent's cards.
     pub(in crate::engine) fn owner(&self, role: EventObjectRole) -> Option<PlayerId> {
-        self.objects.get(&role).map(|row| row.facts.owner)
+        self.row(role).map(|row| row.facts.owner)
     }
 
     /// CR 603.7c: a delayed permanent action keeps the occurrence's
@@ -334,7 +360,7 @@ impl EventBinding {
         &self,
         role: EventObjectRole,
     ) -> Result<Option<ObjectId>, String> {
-        if let Some(row) = self.objects.get(&role) {
+        if let Some(row) = self.row(role) {
             row.single()?;
         }
         Ok(self.captured_objects_at_match(role).first().copied())
@@ -342,7 +368,7 @@ impl EventBinding {
 
     /// CR 603.2: the one object the event named in `role`.
     pub(in crate::engine) fn named_object(&self, role: EventObjectRole) -> Option<ObjectId> {
-        Some(self.objects.get(&role)?.facts.object)
+        Some(self.row(role)?.facts.object)
     }
 
     /// CR 731.3c: every such object, a merged permanent's cards included.
@@ -350,7 +376,7 @@ impl EventBinding {
         &self,
         role: EventObjectRole,
     ) -> Vec<ObjectId> {
-        let Some(row) = self.objects.get(&role) else {
+        let Some(row) = self.row(role) else {
             return vec![];
         };
         let facts = &row.facts;
@@ -366,7 +392,7 @@ impl EventBinding {
 
     /// Who controlled the event's object then.
     pub(in crate::engine) fn controller_at_match(&self, role: EventObjectRole) -> Option<PlayerId> {
-        self.objects.get(&role).map(|row| row.facts.controller)
+        self.row(role).map(|row| row.facts.controller)
     }
 
     /// CR 400.7: acting on an event object requires the same incarnation
@@ -378,7 +404,7 @@ impl EventBinding {
     ) -> Result<Option<ObjectId>, String> {
         let live = self.live_objects(txn, role);
         if !live.is_empty() {
-            self.objects[&role].single()?;
+            self.row(role).map_or(Ok(()), EventObjectBinding::single)?;
         }
         Ok(live.first().copied())
     }
@@ -389,7 +415,7 @@ impl EventBinding {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Vec<ObjectId> {
-        let row = self.objects.get(&role);
+        let row = self.row(role);
         row.into_iter()
             .flat_map(|row| row.objects().map(|object| (object, row.facts.zone)))
             .filter_map(|(object, zone)| {

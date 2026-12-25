@@ -21,7 +21,7 @@ pub use refs::{
     ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventMembers,
     ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefEventStackObject,
     ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSourceSuccessor, ResolvedRefSpellTarget,
-    ResolvedRefStepResult, ResolvedRefTarget, StepResultRole,
+    ResolvedRefStepResult, ResolvedRefTarget, ResolvedRefTogether, StepResultRole,
 };
 pub use steps::{InstructionStep, StepEntry, StepEntryEvent, StepEntryScope, StructuralScope};
 
@@ -135,16 +135,14 @@ pub struct BlockResolutionSpans {
     pub certificate: Box<SpanCertificate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BlockResolution {
     pub refs: Vec<RefEntry>,
     pub steps: Vec<StepEntry>,
     pub spans: Box<BlockResolutionSpans>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FaceResolution {
     #[serde(rename = "sourceFaceIndex")]
     pub source_face_index: i64,
@@ -152,8 +150,7 @@ pub struct FaceResolution {
     pub blocks: Option<Vec<BlockResolution>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardResolution {
     #[serde(rename = "artifactKind")]
     pub artifact_kind: LitOracleResolution,

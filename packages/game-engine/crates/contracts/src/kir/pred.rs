@@ -1092,6 +1092,17 @@ impl SetExpr {
             _ => None,
         }
     }
+    /// CR 406.3: the cards an earlier step exiled, while they stay there.
+    pub fn exiled_by_step(&self) -> bool {
+        matches!(
+            self,
+            Self::Past {
+                of: Past::Step { .. },
+                reached: Some(ZoneExpr::Exile),
+                ..
+            }
+        )
+    }
     pub fn target(slot: u32) -> Self {
         Self::One {
             object: Ref::target(slot),

@@ -120,6 +120,21 @@ fn before(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
 /// CR 608.2c: what `what` names of a choice: its rest, or the chosen
 /// objects when the mention agrees with the choice in number and noun.
 fn role(printed: &crate::rules::ObjectChoice<'_>, what: &ast::ObjectRef) -> Option<StepResultRole> {
+    if printed.pool().is_some() {
+        let number = match what {
+            ast::ObjectRef::Rest(_) => return Some(StepResultRole::Remainder),
+            ast::ObjectRef::It(_) => true,
+            ast::ObjectRef::Them(_) => false,
+            ast::ObjectRef::That(that)
+                if that.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && crate::operands::present_fields(&that.filter) == ["cls"] =>
+            {
+                that.plural.is_none()
+            }
+            _ => return None,
+        };
+        return (number == printed.single()).then_some(StepResultRole::Selection);
+    }
     let filter = printed.filter()?;
     let agrees = match crate::operands::each_of(what).unwrap_or(what) {
         ast::ObjectRef::Rest(_) => return Some(StepResultRole::Remainder),

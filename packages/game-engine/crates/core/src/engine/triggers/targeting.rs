@@ -376,7 +376,7 @@ fn publish_target_drafts(
         if txn.is_live(draft.controller) {
             let mut binding = txn.followup_event_binding(&draft.witness)?;
             let definition = txn.effective_trigger(draft.key, draft.ability)?;
-            let roles = event_object_handle_roles(&definition);
+            let roles = event_object_handle_roles(&definition, &draft.witness);
             let condition = choices::match_condition(&definition)?;
             drop(definition);
             let check = condition
@@ -593,7 +593,10 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             txn.validate_fact_identity(last_known)?;
         }
         // The draft's handles are captured with its binding, on publication.
-        let roles = event_object_handle_roles(&*txn.effective_trigger(draft.key, draft.ability)?);
+        let roles = event_object_handle_roles(
+            &*txn.effective_trigger(draft.key, draft.ability)?,
+            &draft.witness,
+        );
         txn.validate_trigger_witness(
             Some(draft.source.object),
             draft.key,

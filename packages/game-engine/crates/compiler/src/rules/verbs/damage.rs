@@ -174,6 +174,20 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         }
         _ => None,
     };
+    // CR 601.2c, 608.2c: "target spell's controller equal to that spell's
+    // mana value": the amount may read the target its recipient announces.
+    let announced = match to.as_ref() {
+        ast::DamageTarget::Player(to)
+            if !matches!(amount.as_ref(), ast::Amount::Fixed(_))
+                && matches!(
+                    to.r#ref.as_ref(),
+                    ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
+                ) =>
+        {
+            Some(recipient_player(cx, &to.r#ref)?)
+        }
+        _ => None,
+    };
     // CR 608.2c: "its" in the amount is the object dealing the damage.
     cx.subject = Some(source);
     let amount = if let Some(filter) = for_each {
@@ -234,9 +248,10 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             }]
         }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
-        ast::DamageTarget::Player(to) => vec![match relative {
-            Some(players) => player_recipient(players),
-            None => recipient_player(cx, &to.r#ref)?,
+        ast::DamageTarget::Player(to) => vec![match (relative, announced) {
+            (Some(players), _) => player_recipient(players),
+            (_, Some(announced)) => announced,
+            _ => recipient_player(cx, &to.r#ref)?,
         }],
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.

@@ -247,6 +247,12 @@ impl TargetSpec {
             .map(|kind| &kind.is)
     }
 
+    /// CR 109.2, 115.4: whether every object this group can name is a
+    /// permanent; a pick may still be a player.
+    pub fn on_battlefield(&self) -> bool {
+        self.permanent().is_some() || self.route() == Some(TargetRoute::Entity)
+    }
+
     /// CR 404.1: the graveyards this group's cards are in and what they must
     /// be, when the group names nothing else.
     pub fn graveyard(&self) -> Option<(&ZoneExpr, &Pred)> {

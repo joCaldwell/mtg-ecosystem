@@ -398,7 +398,12 @@ pub(super) fn recipients(
         .and_then(|result| step(cx, &result));
     match found {
         Some(found) => acted(cx, &agreed(found, true)?).map(Some),
-        None => Ok(None),
+        None => match references::recipient(what).map(|they| they.entry) {
+            Some(RefEntry::Ref(row)) if matches!(*row.r#ref, ResolvedRef::Together(_)) => {
+                referent::together(cx, &row.r#ref).map(Some)
+            }
+            _ => Ok(None),
+        },
     }
 }
 

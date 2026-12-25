@@ -227,7 +227,7 @@ impl OrderReads {
 
         let mut objects: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for role in reads.objects {
-            if let Some(row) = binding.objects.get(&role) {
+            if let Some(row) = binding.row(role) {
                 objects
                     .entry(role)
                     .or_default()

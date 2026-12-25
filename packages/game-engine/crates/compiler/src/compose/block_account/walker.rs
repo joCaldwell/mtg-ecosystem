@@ -612,6 +612,16 @@ impl<'a> Walker<'a> {
             ),
             (Some(Some(condition)), Some(Some(effect))) if effect < condition
         );
+        // CR 608.2c: "deals damage to target spell's controller equal to that
+        // spell's mana value": the amount follows the recipient it reads.
+        let start = |field: &str| {
+            let at = format!("{}/{field}", object.path);
+            self.starts.get(&at).copied().flatten()
+        };
+        let amount_last = matches!(
+            self.paths.effect(&object.path),
+            Some(ast::Effect::Damage(_))
+        ) && matches!((start("to"), start("amount")), (Some(to), Some(amount)) if to < amount);
         let rank = |member: &Member<'_>| match member {
             Member::Object(child) => {
                 let child = &tree.objects[*child];
@@ -623,6 +633,7 @@ impl<'a> Walker<'a> {
                     Some("fromAmong") => 0,
                     Some("count") if counters => 2,
                     Some("forEach" | "by") => 2,
+                    Some("amount") if amount_last => 2,
                     // "For as long as it remains exiled" follows the card
                     // the permission names.
                     Some("duration")
@@ -837,6 +848,16 @@ impl<'a> Walker<'a> {
         // that every reference it prints counts as context.
         if resolution::other_polarity(self.paths, path) == Some(true) {
             self.other(path, &format!("{path}/other"))?;
+        }
+        // CR 601.2h, 608.2h: "creatures sacrificed this way" that no
+        // instruction sacrificed are what the cost took.
+        if let Some(filter) = self.paths.filter(path)
+            && let Some(ast::ObjectRelation::EventResult(result)) = filter.relation.as_deref()
+            && result.period.is_none()
+            && result.who.is_none()
+            && let Some(paid) = self.paid(path, result.event)
+        {
+            self.refer(format!("{path}/relation"), paid);
         }
         // CR 400.3: "its owner's hand" names the owner of the moved object;
         // CR 110.2a: so does "under its owner's control".

@@ -35,7 +35,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     // CR 109.2, 608.2b: one announced battlefield permanent, its filter
     // checked at both target boundaries.
     pub(super) fn permanent_target(&self, slot: u32) -> Result<bool, KirError> {
-        Ok(self.target(slot)?.permanent().is_some())
+        Ok(self.target(slot)?.on_battlefield())
     }
 
     pub(super) fn unqualified_creature_target(&self, slot: u32) -> Result<bool, KirError> {
@@ -302,10 +302,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && self.env.context == Context::Activated
                     && !self.env.granted
                     && self.env.chosen_counter_removal
-                    && !self.env.single_cost_object;
+                    && !self.env.paid.one();
                 if !removal_amount
                     && (self.env.context == Context::Triggered
-                        || !self.env.single_cost_object
+                        || !self.env.paid.one()
                         || self.env.chosen_counter_removal)
                 {
                     return scope("invocation cost records no single object");

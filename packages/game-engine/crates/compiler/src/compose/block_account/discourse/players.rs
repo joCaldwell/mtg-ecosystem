@@ -1,11 +1,11 @@
 //! CR 608.2c: player anaphor resolution ("that player", "they", "their").
 
-use super::position::{instruction, mode_step, sentence_of};
-use super::{Candidate, Named, PlayerAnaphor, Pronoun, within};
+use super::position::{instruction, sentence_of};
+use super::{Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun, within};
 use crate::ast;
 use crate::compose::block_account::{
-    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, admission, bound_var, entry_path,
-    event_mention, mode_split, no, step_result, target_ref,
+    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, admission, antecedents::prior_sentence,
+    bound_var, entry_path, event_mention, mode_split, no, step_result, target_ref,
 };
 use crate::resolution::{self, PlayerRelation};
 
@@ -80,7 +80,10 @@ impl Walker<'_> {
         let mut member_depth = 0;
         let mut unplaced_member = None;
         let mut replaced = None;
-        for row in &self.player_rows {
+        let rows: Vec<PlayerRow> = (self.player_rows.iter().cloned())
+            .map(|row| self.related_row(row))
+            .collect();
+        for row in &rows {
             let at = row.at.as_str();
             // CR 700.2: another mode's players are not this mode's; a
             // description does not name the player it describes.
@@ -170,9 +173,76 @@ impl Walker<'_> {
             [] => self
                 .returned_owner(anaphor)
                 .ok_or_else(|| no("ref:unbound")),
-            [only] => (*only).clone().map_err(no),
-            _ => Err(no("ref:ambiguous")),
+            [only] => Result::clone(only).map_err(no),
+            _ => (self.last_subject(path, &candidates)).ok_or_else(|| no("ref:ambiguous")),
         }
+    }
+
+    /// CR 608.2c, 608.2h: "that source's controller" is the controller of
+    /// what the words inside it name.
+    fn related_row(&self, row: PlayerRow) -> PlayerRow {
+        let relation = match self.paths.player(&row.at) {
+            Some(ast::PlayerRef::Controller(_)) => PlayerRelation::Controller,
+            Some(ast::PlayerRef::Owner(_)) => PlayerRelation::Owner,
+            Some(ast::PlayerRef::ThatPlayerOrController(_)) => PlayerRelation::ItselfOrController,
+            _ => return row,
+        };
+        if row.named.is_ok() || event_mention(&row.at) {
+            return row;
+        }
+        let of = format!("{}/of", row.at);
+        let named = self.out.iter().find_map(|entry| match entry {
+            RefEntry::Ref(r) if r.path == of => Some((*r.r#ref).clone()),
+            _ => None,
+        });
+        match named {
+            Some(of) => PlayerRow {
+                named: Ok(Candidate::Related(relation, of)),
+                ..row
+            },
+            None => row,
+        }
+    }
+
+    /// CR 608.2c: of several players the text named, the one the latest
+    /// clause before `path` is about: its own sentence's condition or
+    /// earlier instruction, then the sentence before it.
+    fn last_subject(
+        &self,
+        path: &str,
+        candidates: &[&Result<Candidate, &'static str>],
+    ) -> Option<Candidate> {
+        let mut subjects = vec![];
+        let mut sentence = Some(sentence_of(path));
+        for _ in 0..2 {
+            let Some(at) = sentence else { break };
+            let steps = self.paths.sentence(&at).map_or(0, |s| s.steps.len());
+            for step in (0..steps).rev() {
+                for field in ["who", "decidedBy"] {
+                    subjects.push(format!("{at}/steps/{step}/{field}"));
+                }
+            }
+            subjects.push(format!("{at}/condition/who"));
+            sentence = prior_sentence(&at);
+        }
+        let named = |at: &String| {
+            self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(r) if r.path == *at => Some(Candidate::Named((*r.r#ref).clone())),
+                RefEntry::Derived(d) if d.path == *at => Some(Candidate::Related(
+                    d.derived.relation,
+                    (*d.derived.of).clone(),
+                )),
+                RefEntry::Evaluated(e) if e.path == *at => {
+                    (self.player_rows.iter().find(|row| row.at == *at))
+                        .and_then(|row| self.related_row(row.clone()).named.ok())
+                }
+                _ => None,
+            })
+        };
+        (subjects.iter())
+            .filter(|at| !within(at, path) && self.before(at, path) == Some(true))
+            .filter_map(named)
+            .find(|player| candidates.iter().any(|c| c.as_ref() == Ok(player)))
     }
 
     /// CR 608.2c, 608.2h: "Return target permanent to its owner's hand. Then
@@ -287,7 +357,7 @@ impl Walker<'_> {
                 format!("{step}/decidedBy")
             }
         };
-        let subjects: Vec<String> = match mode_step(path) {
+        let subjects: Vec<String> = match instruction(path) {
             Some(step) => vec![subject(step)],
             None => {
                 let Some(sentence) = path
@@ -317,9 +387,12 @@ impl Walker<'_> {
                 Some(who) => who,
             };
             // A counted player selection may name several players.
+            let several = |count: Option<&ast::Amount>| {
+                count.is_some_and(|n| !matches!(n, ast::Amount::Fixed(n) if n.value == 1))
+            };
             if matches!(who,
-                ast::PlayerRef::TargetPlayer(t) if t.count.is_some())
-                || matches!(who, ast::PlayerRef::TargetOpponent(t) if t.count.is_some())
+                ast::PlayerRef::TargetPlayer(t) if several(t.count.as_deref()))
+                || matches!(who, ast::PlayerRef::TargetOpponent(t) if several(t.count.as_deref()))
             {
                 return Err(no("ref:ambiguous"));
             }

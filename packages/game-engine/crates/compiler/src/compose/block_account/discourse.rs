@@ -291,8 +291,12 @@ impl Walker<'_> {
         if restated.is_some() && candidates.is_empty() {
             return Err(no("ref:evaluated"));
         }
+        let together = || match anaphor.one || local.is_some() {
+            true => None,
+            false => self.together(anaphor),
+        };
         if candidates.is_empty()
-            && let Some(entry) = self.group_or_earlier_target(anaphor)?
+            && let Some(entry) = (self.group_or_earlier_target(anaphor)?).or_else(together)
         {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, None, vec![]));

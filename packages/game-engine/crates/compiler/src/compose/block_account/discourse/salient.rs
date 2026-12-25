@@ -1,6 +1,6 @@
 //! CR 608.2c: stages 4–6 of object anaphor resolution (coreference, salience, and liveness).
 
-use super::position::{mode_step, order, sentence_of};
+use super::position::{instruction, mode_step, order, sentence_of};
 use super::referent::Agreement;
 use super::{Anaphor, Named, Referent, Tier, within};
 use crate::ast;
@@ -9,6 +9,7 @@ use crate::compose::block_account::{
     entry_path, in_scope, mode_split, no, object_evidence, operand, printed_number, source,
     target_ref,
 };
+use crate::resolution;
 
 impl Walker<'_> {
     /// Recency within a noun class: of `Acted` candidates printed in
@@ -251,6 +252,11 @@ impl Walker<'_> {
         if candidates.iter().any(|c| c.tier != Tier::Fallback) {
             candidates.retain(|c| c.tier != Tier::Fallback);
         }
+        // CR 400.7, 608.2c: what left the battlefield can't be put a counter
+        // on, so the words name something still there.
+        if self.acts_in_play(anaphor) && candidates.iter().any(|c| !departed(c)) {
+            candidates.retain(|c| !departed(c));
+        }
         self.set_aside(anaphor, &mut candidates);
         // CR 701.23a: "search their library for a card, put that card (it)
         // onto the battlefield": the pronoun names the card the sentence's
@@ -265,6 +271,16 @@ impl Walker<'_> {
             candidates.retain(|c| c.named.as_ref() == Ok(card));
         }
         self.collapse_produced(anaphor, &mut candidates);
+        // CR 701.14a: a creature fights another one.
+        if let Some(step) = path.strip_suffix("/b")
+            && candidates.len() > 1
+            && let Some(first) = self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == format!("{step}/a") => Some(&*row.r#ref),
+                _ => None,
+            })
+        {
+            candidates.retain(|c| c.named.as_ref() != Ok(first));
+        }
         let Some(best) = candidates.iter().map(|c| c.tier).min() else {
             return Err(no("ref:unbound"));
         };
@@ -289,7 +305,16 @@ impl Walker<'_> {
                     [one] if operand(path_local) && best != Tier::Fallback => (*one).clone(),
                     _ => match self.most_recent(anaphor, &ranked, best) {
                         Some(latest) => latest.clone(),
-                        None => return Err(no("ref:ambiguous")),
+                        // CR 614.15: which half happened is not yet known.
+                        None if ranked.iter().any(|c| self.in_half(&c.at, path)) => {
+                            return Err(no("ref:evaluated"));
+                        }
+                        None => match self.words_and_use(anaphor, &ranked) {
+                            Some(one) => one.clone(),
+                            None => {
+                                return Err(no("ref:ambiguous"));
+                            }
+                        },
                     },
                 }
             }
@@ -325,11 +350,205 @@ impl Walker<'_> {
                     && (anaphor.it || !matches!(named, Named::Source))
                     && step.is_some()
                     && mode_step(at) == step
+                    // "That spell" is none of the creatures it names.
+                    && (anaphor.it || self.agrees(anaphor, named, at, self.trigger))
             })
         {
             return Err(no("ref:ambiguous"));
         }
         Ok(pick)
+    }
+
+    /// CR 608.2c: of candidates neither prominence nor recency tells apart,
+    /// the one that fits the words and what the instruction does with it. Each
+    /// step only narrows: one that would leave nothing says nothing.
+    fn words_and_use<'r>(
+        &self,
+        anaphor: &Anaphor<'_>,
+        ranked: &'r [Referent],
+    ) -> Option<&'r Referent> {
+        let mut left: Vec<&Referent> = ranked.iter().collect();
+        let mut narrow = |fits: &dyn Fn(&Referent) -> bool| {
+            if left.iter().any(|c| fits(c)) {
+                left.retain(|c| fits(c));
+            }
+            left.len() == 1
+        };
+        // "The blocking creature": the event says which side each one is on.
+        let side = |c: &Referent| {
+            let status = (self.paths.object(anaphor.path))
+                .and_then(|object| match object {
+                    ast::ObjectRef::That(that) => that.filter.status.as_deref(),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            self.combat_side(&c.at)
+                .is_none_or(|side| status.is_empty() || status.iter().any(|word| word == side))
+        };
+        // A union's text names only what every one of its events has.
+        let shared = |c: &Referent| c.named.is_ok() || !c.at.starts_with("/trigger/events/");
+        let number = |c: &Referent| {
+            !anaphor.one
+                || !matches!(
+                    self.paths.object(&c.at),
+                    Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+                )
+        };
+        // "That creature" is one the text introduced, not one it calls
+        // "enchanted creature" or by its own name.
+        let introduced = |c: &Referent| {
+            !matches!(self.paths.object(&c.at), Some(ast::ObjectRef::Variant29(_)))
+                && !self.prints_source(&c.at)
+        };
+        // CR 400.7: what an instruction put elsewhere is not in play.
+        let in_play = self.acts_in_play(anaphor);
+        let there = |c: &Referent| !in_play || !self.left_play(&c.at);
+        // The last sentence's subject, then the latest sentence.
+        let latest = ranked.iter().map(|c| order(&sentence_of(&c.at))).max();
+        let last = |c: &Referent| Some(order(&sentence_of(&c.at))) == latest;
+        let subject = |c: &Referent| last(c) && self.dealer(&c.at);
+        // "When you discard a nonland card this way, ... that card": the step
+        // that did what the clause asks about.
+        let asked = self.asked_event(anaphor.path);
+        let done = |c: &Referent| {
+            asked.is_some()
+                && (instruction(&c.at).and_then(|step| self.paths.effect(step)))
+                    .and_then(object_evidence::performed)
+                    == asked
+        };
+        // What a sentence made only "if ..." may not be there.
+        let sure = |c: &Referent| {
+            let sentence = sentence_of(&c.at);
+            sentence == sentence_of(anaphor.path)
+                || (self.paths.sentence(&sentence)).is_none_or(|sentence| {
+                    matches!(
+                        sentence.condition.as_deref(),
+                        None | Some(
+                            ast::Condition::YouDo(_)
+                                | ast::Condition::YouDont(_)
+                                | ast::Condition::Pays(_)
+                        )
+                    )
+                })
+        };
+        // Then the one an earlier instruction acted on last.
+        let nearest = (ranked.iter())
+            .filter(|c| c.tier == Tier::Acted && order(&c.at) < order(anaphor.path))
+            .map(|c| order(&c.at))
+            .max();
+        let near = |c: &Referent| Some(order(&c.at)) == nearest;
+        let that = anaphor.described && !anaphor.it;
+        let introduced = |c: &Referent| !that || introduced(c);
+        let steps: [&dyn Fn(&Referent) -> bool; 9] = [
+            &side,
+            &shared,
+            &number,
+            &there,
+            &done,
+            &introduced,
+            &sure,
+            &subject,
+            &near,
+        ];
+        for step in steps {
+            if narrow(step) {
+                return left.first().copied();
+            }
+        }
+        None
+    }
+
+    /// Whether `at` lies in one half of a self-replacement `path` is not in.
+    fn in_half(&self, at: &str, path: &str) -> bool {
+        ["/original", "/instead"].iter().any(|half| {
+            at.match_indices(half).any(|(end, _)| {
+                matches!(
+                    self.paths.effect(&at[..end]),
+                    Some(ast::Effect::SelfReplacement(_))
+                ) && !within(&at[..end], path)
+            })
+        })
+    }
+
+    /// What the clause `path` belongs to asks was done "this way": its own
+    /// sentence's "if", or the "when" of the reflexive trigger it is in.
+    fn asked_event(&self, path: &str) -> Option<ast::ObjectRelationEventResultEvent> {
+        let reflexive = path.rmatch_indices("/effects/").find_map(|(end, _)| {
+            matches!(
+                self.paths.effect(&path[..end]),
+                Some(ast::Effect::CreateReflexiveTrigger(_))
+            )
+            .then(|| format!("{}/event", &path[..end]))
+        });
+        let asks = reflexive.unwrap_or_else(|| format!("{}/condition", sentence_of(path)));
+        self.paths.nodes().find_map(|(at, node)| {
+            let ast::AbilityNode::Filter(filter) = node else {
+                return None;
+            };
+            match filter.relation.as_deref()? {
+                ast::ObjectRelation::EventResult(result)
+                    if result.period.is_none() && within(&asks, at) =>
+                {
+                    Some(result.event)
+                }
+                _ => None,
+            }
+        })
+    }
+
+    /// Whether `at` names what an instruction's damage is dealt by, its
+    /// printed subject.
+    fn dealer(&self, at: &str) -> bool {
+        at.strip_suffix("/source")
+            .is_some_and(|step| matches!(self.paths.effect(step), Some(ast::Effect::Damage(_))))
+    }
+
+    /// The side of a block the event object at `at` is on.
+    fn combat_side(&self, at: &str) -> Option<&'static str> {
+        let (event, field) = at.rsplit_once('/')?;
+        match (self.paths.trigger(event)?, field) {
+            (ast::Trigger::Blocks(_), "what") | (ast::Trigger::BecomesBlocked(_), "by") => {
+                Some("blocking")
+            }
+            (ast::Trigger::Blocks(_), "blocking")
+            | (ast::Trigger::BecomesBlocked(_) | ast::Trigger::Attacks(_), "what") => {
+                Some("attacking")
+            }
+            _ => None,
+        }
+    }
+
+    /// CR 109.2: whether the anaphor names what its instruction acts on
+    /// where it is, on the battlefield.
+    fn acts_in_play(&self, anaphor: &Anaphor<'_>) -> bool {
+        use ast::Effect as E;
+        anaphor.cls != Some(ast::ObjectFilterCls::Card)
+            && acts_on(anaphor.path)
+            && mode_step(anaphor.path)
+                .and_then(|step| self.paths.effect(step))
+                .is_some_and(|effect| {
+                    matches!(
+                        effect,
+                        E::PutCounters(_)
+                            | E::Pump(_)
+                            | E::GainAbilities(_)
+                            | E::Attach(_)
+                            | E::Destroy(_)
+                            | E::Goad(_)
+                            | E::Sacrifice(_)
+                    )
+                })
+    }
+
+    /// Whether the instruction at `step` takes its objects off the
+    /// battlefield or leaves them off it.
+    fn left_play(&self, step: &str) -> bool {
+        use ast::Effect as E;
+        match self.paths.effect(step) {
+            Some(E::MoveZone(to)) => to.to.zone != ast::Zone::Battlefield,
+            Some(E::Exile(_) | E::ReturnToHand(_) | E::Sacrifice(_)) => true,
+            _ => false,
+        }
     }
 
     /// Candidates that are the same object as another, or that the anaphor's
@@ -488,4 +707,10 @@ impl Walker<'_> {
             None => true,
         }
     }
+}
+
+/// CR 603.10a: an event's object that is no longer on the battlefield.
+fn departed(candidate: &Referent) -> bool {
+    matches!(&candidate.named, Ok(ResolvedRef::EventObject(event))
+        if resolution::object_role(&event.role).is_some_and(|role| role.departed()))
 }

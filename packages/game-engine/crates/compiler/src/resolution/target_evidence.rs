@@ -460,6 +460,8 @@ pub(super) fn verify(
                 // CR 601.2c: an earlier paragraph of the spell announced
                 // it; the step lowers it from that announced slot.
                 ResolvedRef::SpellTarget(_) => {}
+                // CR 608.2c: each part is proved as the step lowers.
+                ResolvedRef::Together(_) => {}
                 // CR 608.2c/h: affected and counted groups read no target.
                 ResolvedRef::LinkedResult(link)
                     if link.role == StepResultRole::Group

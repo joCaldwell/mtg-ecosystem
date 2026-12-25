@@ -91,30 +91,29 @@ impl VerbDesc for Play {
                 spend,
                 until,
             } => {
-                let exile = matches!(
-                    what,
-                    SetExpr::Past {
-                        of: Past::Step { .. },
-                        reached: Some(ZoneExpr::Exile),
-                        ..
-                    }
-                ) && match until {
-                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
-                    // CR 500.4: only the steps a card names. A main phase or
-                    // combat step raises its own questions (CR 500.5a, extra
-                    // combat phases) and waits for a card.
-                    Until::ControllerNextStep { step } => {
-                        if !matches!(step, BeginningStep::Upkeep | BeginningStep::End) {
-                            return unaudited("play permission until a step no card names");
+                let exiled = what.exiled_by_step()
+                    || matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+                        if walk.card_pool(*id).is_some_and(|pool| pool.exiled));
+                let exile = exiled
+                    && match until {
+                        Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => {
+                            true
                         }
-                        true
-                    }
-                    Until::AsLongAs { cond } => {
-                        walk.audit_play_permission_bound(cond)?;
-                        true
-                    }
-                    _ => false,
-                };
+                        // CR 500.4: only the steps a card names. A main phase or
+                        // combat step raises its own questions (CR 500.5a, extra
+                        // combat phases) and waits for a card.
+                        Until::ControllerNextStep { step } => {
+                            if !matches!(step, BeginningStep::Upkeep | BeginningStep::End) {
+                                return unaudited("play permission until a step no card names");
+                            }
+                            true
+                        }
+                        Until::AsLongAs { cond } => {
+                            walk.audit_play_permission_bound(cond)?;
+                            true
+                        }
+                        _ => false,
+                    };
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {

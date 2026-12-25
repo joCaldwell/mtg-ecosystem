@@ -68,10 +68,12 @@ impl Counting<'_, '_, '_> {
             (
                 Read::Step | Read::Question(_),
                 SetExpr::Past {
-                    of: Past::Step { .. },
+                    of: Past::Step { .. } | Past::Cost,
                     ..
                 },
             ) => Ok(()),
+            // CR 601.2h: what was paid no longer changes.
+            (Read::Size, SetExpr::Past { of: Past::Cost, .. }) => Ok(()),
             // CR 401.3, 402.3: a hand's or library's size is public, its
             // cards are not.
             (
@@ -146,7 +148,7 @@ impl Counting<'_, '_, '_> {
             ) => self.open(step && self.walk.shown_vars.contains(var)),
             (
                 SetExpr::Past {
-                    of: Past::Step { .. },
+                    of: Past::Step { .. } | Past::Cost,
                     ..
                 },
                 OfThings::Total(_)

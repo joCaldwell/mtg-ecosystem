@@ -141,6 +141,7 @@ impl Walker<'_> {
                 self.evaluated(path.to_owned());
                 if let Some(slot) = self.any_target() {
                     self.refer(format!("{path}/of"), target_ref(slot));
+                    self.player_row(path, Err("ref:evaluated"));
                     return Ok(true);
                 }
             }

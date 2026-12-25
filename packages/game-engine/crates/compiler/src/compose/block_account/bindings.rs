@@ -224,6 +224,7 @@ impl Walker<'_> {
             ast::DamageTarget::AnyTarget(_) => {
                 let slot = self.target(path)?;
                 self.refer(path.to_owned(), target_ref(slot));
+                self.named.push((Named::Target(slot), path.to_owned()));
             }
             ast::DamageTarget::Object(_)
             | ast::DamageTarget::Player(_)

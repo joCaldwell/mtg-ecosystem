@@ -150,11 +150,9 @@ fn grant_play(
         return Err("expected a play permission".into());
     };
     let zone = match what {
-        SetExpr::Past {
-            of: Past::Step { .. },
-            reached: Some(ZoneExpr::Exile),
-            ..
-        } => PlayZone::Exile,
+        // One chosen of the cards an earlier step exiled.
+        SetExpr::Pool { .. } => PlayZone::Exile,
+        what if what.exiled_by_step() => PlayZone::Exile,
         _ => PlayZone::OwnGraveyard,
     };
     let (mut objects, filter) = match what {

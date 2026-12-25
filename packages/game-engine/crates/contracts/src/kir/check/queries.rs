@@ -261,7 +261,7 @@ pub(super) fn scan_env() -> Env<'static> {
         event: None,
         announced_x: false,
         divided: false,
-        single_cost_object: false,
+        paid: PaidObjects::None,
         exiles_source: false,
         chosen_counter_removal: false,
     }

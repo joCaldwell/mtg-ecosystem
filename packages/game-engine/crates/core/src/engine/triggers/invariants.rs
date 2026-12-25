@@ -656,7 +656,7 @@ fn validate_trigger_branch(
     }
     // CR 603.10a: exactly the reviewed opponent-death row freezes the
     // dying creature's controller, pending or on the stack alike.
-    if event_object_handle_roles(definition) != *handle_roles {
+    if event_object_handle_roles(definition, witness) != *handle_roles {
         return Err("snapshot event object handles invariant".into());
     }
     let binds_object = handle_roles.contains(&EventObjectRole::Entered);

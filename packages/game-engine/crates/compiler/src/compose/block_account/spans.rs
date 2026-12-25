@@ -121,8 +121,12 @@ fn belongs(owner: &str, fields: &SpanFields<'_>, known: usize) -> Proof<Sentence
     }
     // A step the account joined to the one before it leaves its stop.
     let joined = index == effects && index == known;
-    if index > known || below.is_empty() && !joined {
+    if index > known {
         return Err(refused());
+    }
+    // "Round down each time." completes two of the sentence's fields.
+    if below.is_empty() && !joined {
+        return Ok(Sentence::Of(format!("/effects/{index}")));
     }
     let sentence = format!("/effects/{}", if joined { index - 1 } else { index });
     let mut path = if joined { "" } else { below };

@@ -192,6 +192,9 @@ impl crate::operands::Place for Step<'_, '_> {
             ast::ObjectRef::Related(related) if related.filter.relation.is_none() => {
                 let mut filter = (*related.filter).clone();
                 filter.relation = Some(related.relation.clone());
+                if references::names_cost(among) {
+                    return card_result::paid_group(&filter, self.cx.context);
+                }
                 (card_result::linked_count(self.cx, &filter)?)
                     .ok_or_else(|| operand("amount", "among"))
                     .and_then(crate::operands::counted)

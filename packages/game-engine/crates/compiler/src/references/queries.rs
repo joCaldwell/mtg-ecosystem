@@ -282,6 +282,18 @@ pub(crate) fn other(node: &ast::ObjectFilter) -> Option<Resolved> {
     })
 }
 
+/// CR 601.2h, 608.2h: a filter's "sacrificed this way" names what the
+/// block's cost took.
+pub(crate) fn paid(node: &ast::ObjectFilter) -> bool {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        (block
+            .as_ref()
+            .and_then(|table| table.held(Node::Filter(node))))
+        .is_some_and(|held| held.paid)
+    })
+}
+
 /// Whether the block printed an "other" that excludes an object besides
 /// the source and no lowerer asked which: it would have excluded the source.
 pub(crate) fn unread_exclusion() -> bool {

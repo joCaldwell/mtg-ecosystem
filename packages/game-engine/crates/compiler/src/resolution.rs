@@ -34,8 +34,8 @@ pub(super) use vocabulary::{
     RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRefAnnouncedX,
     ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventObject,
     ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSourceSuccessor,
-    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate,
-    SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
+    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, ResolvedRefTogether,
+    SpanCertificate, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
 };
 
 /// The verified resolution of a card, with a selected face's printed blocks.

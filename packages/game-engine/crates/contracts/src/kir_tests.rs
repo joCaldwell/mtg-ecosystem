@@ -41,7 +41,7 @@ fn spell(targets: &[TargetSpec]) -> Env<'_> {
         event: None,
         announced_x: false,
         divided: false,
-        single_cost_object: false,
+        paid: PaidObjects::None,
         exiles_source: false,
         chosen_counter_removal: false,
     }

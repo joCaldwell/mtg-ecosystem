@@ -366,18 +366,16 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
     }
 }
 
-/// CR 601.2h, 118.8: only a printed additional cost of one chosen object
-/// names a cost object.
-pub(crate) fn spell_cost_object(d: &Definition) -> bool {
-    d.printed_cost_object()
-        .is_some_and(crate::kir::Things::single)
+/// CR 601.2h, 118.8: only a printed additional cost of chosen objects names
+/// cost objects.
+pub(crate) fn spell_cost_object(d: &Definition) -> PaidObjects {
+    PaidObjects::of(d.printed_cost_object().into_iter())
 }
 
-/// CR 602.2b, 118.8: an activation's cost records exactly one object when it
-/// sacrifices, discards, exiles, reveals, taps or returns one chosen object.
-pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
-    let mut chosen = a.cost().terms.all_things();
-    chosen.next().is_some_and(crate::kir::Things::single) && chosen.next().is_none()
+/// CR 602.2b, 118.8: an activation's cost records the objects its one term
+/// sacrifices, discards, exiles, reveals, taps or returns.
+pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> PaidObjects {
+    PaidObjects::of(a.cost().terms.all_things())
 }
 
 /// Review of a definition’s checked execution paths, independent of its
@@ -425,7 +423,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    source_zone: FunctioningZone,
                    event: Option<&EventPattern>,
                    announced_x: bool,
-                   single_cost_object: bool,
+                   paid: PaidObjects,
                    exiles_source: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
@@ -446,7 +444,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             // its own X.
             announced_x,
             divided: p.division.is_some(),
-            single_cost_object,
+            paid,
             exiles_source,
             chosen_counter_removal,
             granted,
@@ -498,7 +496,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.functioning_zone,
                 a.condition.event(),
                 d.trigger_reads_x(a),
-                false,
+                PaidObjects::None,
                 false,
                 false,
                 false,
@@ -515,7 +513,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 FunctioningZone::Battlefield,
                 None,
                 false,
-                false,
+                PaidObjects::None,
                 false,
                 false,
                 false,
@@ -555,7 +553,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.functioning_zone,
                 a.condition.event(),
                 false,
-                false,
+                PaidObjects::None,
                 false,
                 false,
                 true,
@@ -577,7 +575,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 s.functioning_zone,
                 replacement.body_event().as_ref(),
                 false,
-                false,
+                PaidObjects::None,
                 false,
                 false,
                 false,

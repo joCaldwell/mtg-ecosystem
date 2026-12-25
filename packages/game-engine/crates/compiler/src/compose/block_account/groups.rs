@@ -163,8 +163,14 @@ impl Walker<'_> {
                 None | Some(ast::ObjectFilterCls::Permanent) => None,
                 cls => cls,
             };
+            // "The creature you control", of two creatures targeted.
+            let control = match self.paths.object(a.path) {
+                Some(ast::ObjectRef::That(that)) => that.filter.control.as_ref(),
+                _ => None,
+            };
             for mention in self.earlier {
                 if matches!(&mention.reference, ResolvedRef::SpellTarget(t) if !t.plural)
+                    && (control.is_none() || control == mention.filter.control.as_ref())
                     && permanent(a.cls) == permanent(mention.filter.cls)
                     && a.types.iter().all(|t| {
                         mention

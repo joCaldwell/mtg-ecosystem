@@ -398,7 +398,8 @@ pub(super) fn try_lower_resolution_choice<'a>(
     };
     // An earlier step's result is proved against the program, which does
     // not hold this body's own steps yet.
-    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+    let proved = |of: &kir::Past| of.kept_id().is_some_and(|id| cx.kept(id).is_some());
+    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.iter().all(proved)) {
         return Err(step(verb, "unlowered"));
     }
     let source_block = cx.source_block;

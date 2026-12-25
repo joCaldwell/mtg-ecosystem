@@ -142,14 +142,17 @@ pub(super) fn lower(
     };
     // CR 406.3: each of these exiles face up, or face down only cards you
     // looked at, which you may go on looking at.
-    if !matches!(
-        &set,
-        SetExpr::Past {
-            of: kir::Past::Step { .. },
-            reached: Some(kir::ZoneExpr::Exile),
-            ..
+    let set = match set {
+        SetExpr::One {
+            object: Ref::BoundVar { id },
+        } if crate::operands::chosen_from().is_some_and(|from| from.exiled_by_step()) => {
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            }
         }
-    ) {
+        set => set,
+    };
+    if !set.exiled_by_step() && !matches!(set, SetExpr::Pool { .. }) {
         return Err(operand("play_permission_subject", "not_exiled_in_view"));
     }
     let holder = match &**who {

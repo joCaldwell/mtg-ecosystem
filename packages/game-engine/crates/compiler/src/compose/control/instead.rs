@@ -197,6 +197,7 @@ pub(super) fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_s
         | ResolvedRef::StepResult(_)
         | ResolvedRef::BoundVar(_)
         | ResolvedRef::LinkedResult(_)
+        | ResolvedRef::Together(_)
         | ResolvedRef::AnnouncedX(_) => original.contains(&referent),
     })
 }

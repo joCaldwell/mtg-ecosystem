@@ -7,9 +7,10 @@ use super::{
 };
 use crate::ast;
 use crate::compose::block_account::{
-    EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, StepResultRole, Walker,
-    after, bound_var, direct, entry_path, event_members, event_object, in_scope, instruction_scope,
-    mode_split, no, operand, previous_step, printed_number, source, step_result, target_ref,
+    EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, ResolvedRefTogether,
+    StepResultRole, Walker, after, bound_var, direct, entry_path, event_members, event_object,
+    in_scope, instruction_scope, mode_split, no, operand, previous_step, printed_number, source,
+    step_result, target_ref,
 };
 
 impl Walker<'_> {
@@ -79,8 +80,11 @@ impl Walker<'_> {
         // host or the attacker from the preceding discourse.
         let one_side = |step: &str| match self.paths.effect(step) {
             Some(ast::Effect::Attach(_)) => path.strip_prefix(step) == Some("/to"),
-            Some(ast::Effect::CombatRule(_)) => path.strip_prefix(step) == Some("/rule/attackers"),
-            _ => false,
+            _ => {
+                ["/rule/attackers", "/entry/attachedTo"]
+                    .contains(&&path[step.len().min(path.len())..])
+                    && path.starts_with(step)
+            }
         };
         if anaphor.it && at.strip_suffix("/what").is_some_and(one_side) {
             return Ok(false);
@@ -173,8 +177,8 @@ impl Walker<'_> {
         if anaphor.it || (anaphor.one && until.is_some()) {
             return Ok(false);
         }
-        if until == Some(true) && !path.ends_with("/other") {
-            return Ok(true);
+        if until.is_some() && !path.ends_with("/other") {
+            return Ok(until == Some(true) || self.all_revealed(anaphor));
         }
         // CR 608.2c: "that card" after one card of several was picked
         // is the pick; it cannot be the several.
@@ -199,7 +203,24 @@ impl Walker<'_> {
         if picks_again(anaphor) && self.library_pool(at) {
             return Ok(true);
         }
-        Err(no("ref:ambiguous"))
+        // One thing is the pick, never the many it came from. Several are
+        // those last picked, if they were several, or else all of them.
+        let picked = (self.picks(at).into_iter())
+            .filter(|pick| after(pick, path) && in_scope(pick, path))
+            .any(|pick| !self.one_object(pick));
+        Ok(!anaphor.one && !picked)
+    }
+
+    /// CR 701.20a: after a reveal "until you reveal four land cards", "those
+    /// cards" are every card revealed; "those land cards", and "those cards"
+    /// beside "the rest", are the four.
+    fn all_revealed(&self, anaphor: &Anaphor<'_>) -> bool {
+        let sentence = sentence_of(anaphor.path);
+        anaphor.types.is_empty()
+            && !(self.paths.nodes()).any(|(at, node)| {
+                matches!(node, ast::AbilityNode::Object(ast::ObjectRef::Rest(_)))
+                    && within(&sentence, at)
+            })
     }
 
     /// Whether the object at `path` is the spell of "mana spent to cast it",
@@ -252,6 +273,16 @@ impl Walker<'_> {
         ) && !anaphor.it
             && anaphor.described
             && self.prints_source(at)
+        {
+            return false;
+        }
+        // CR 115.4: "any target" may be a player, so only a noun names it.
+        if matches!(named, Named::Target(_))
+            && matches!(self.paths.object(at), Some(ast::ObjectRef::AnyTarget(_)))
+                | self.paths.object(at).is_none()
+            && (anaphor.it
+                || !anaphor.one && self.one_object(at)
+                || anaphor.cls == Some(ast::ObjectFilterCls::Card))
         {
             return false;
         }
@@ -622,6 +653,70 @@ impl Walker<'_> {
         }
     }
 
+    /// CR 608.2c: what the mentions of one earlier sentence name together, for
+    /// a plural that none of them fits alone ("target creature gets +3/+3 and
+    /// up to one other target creature gets +2/+2. Those creatures ...").
+    pub(super) fn together(&self, anaphor: &Anaphor<'_>) -> Option<ResolvedRef> {
+        let each = Anaphor {
+            one: true,
+            it: false,
+            ..*anaphor
+        };
+        let mut found: Vec<(&str, Referent)> = vec![];
+        for (named, at) in &self.named {
+            let counts = matches!(named, Named::Target(_) | Named::Produced { .. });
+            if counts
+                && order(at) < order(anaphor.path)
+                && self.visible(&each, named, at).ok()?
+                && self.agrees(&each, named, at, self.trigger)
+                && let Ok(Some(one)) = self.referent(&each, named, at, false)
+                && one.named.is_ok()
+            {
+                found.push((at, one));
+            }
+        }
+        let latest = found.iter().map(|(at, _)| order(&sentence_of(at))).max()?;
+        found.retain(|(at, _)| order(&sentence_of(at)) == latest);
+        // CR 400.7: a moved object is the one it became.
+        let replaced: Vec<ResolvedRef> = (found.iter())
+            .filter_map(|(_, one)| Some(one.produced_from.as_ref()?.0.clone()))
+            .collect();
+        let mut parts = vec![];
+        for (_, one) in found {
+            let named = one.named.ok()?;
+            if !replaced.contains(&named) && !parts.contains(&named) {
+                parts.push(named);
+            }
+        }
+        // Steps performed together are one instruction, which did all of it.
+        let whole = |part: &ResolvedRef| match part {
+            ResolvedRef::StepResult(result) if result.role == StepResultRole::Objects => {
+                let (whole, _) = result.step.rsplit_once("/steps/")?;
+                matches!(self.paths.effect(whole), Some(ast::Effect::Simultaneous(_)))
+                    .then(|| whole.to_owned())
+            }
+            _ => None,
+        };
+        if parts.len() > 1
+            && let Some(first) = parts.first().and_then(whole)
+            && parts
+                .iter()
+                .all(|part| whole(part).as_ref() == Some(&first))
+        {
+            return Some(step_result(first, StepResultRole::Objects));
+        }
+        (parts.len() > 1).then(|| ResolvedRef::Together(Box::new(ResolvedRefTogether { parts })))
+    }
+
+    /// Whether `at` lies in a loop that is done when `path` is read.
+    pub(super) fn out_of_loop(&self, at: &str, path: &str) -> bool {
+        at.match_indices("/effects/").any(|(end, _)| {
+            end > 0
+                && !within(&at[..end], path)
+                && matches!(self.paths.effect(&at[..end]), Some(ast::Effect::ForEach(_)))
+        })
+    }
+
     /// CR 608.2c, 608.2h: whether `path` reads the one card the instruction
     /// at `step` exiled, with no other move between them but that of the
     /// cards a pick left: a present-tense
@@ -797,16 +892,19 @@ impl Agreement {
         }
         // CR 608.2c: "from it" and "from among them" pick from several cards.
         let one = anaphor.one && !pool(anaphor);
+        // CR 608.2b-c: a target announced for each player is one of several
+        // once the loop is done.
+        let looped = walker.out_of_loop(at, path).then_some(false);
         if matches!(named, Named::Selection | Named::Target(_))
-            && let Some(number) = walker
-                .paths
-                .object(at)
-                .and_then(printed_number)
+            && let Some(number) = looped
+                .or_else(|| walker.paths.object(at).and_then(printed_number))
                 .or_else(|| {
                     // "Until you reveal a land card" finds one card, so "those
                     // cards" are the revealed ones.
                     let scan = at.strip_suffix("/until")?;
-                    until_count(walker.paths.effect(scan)).filter(|one| *one)
+                    until_count(walker.paths.effect(scan))
+                        .filter(|one| *one || walker.all_revealed(anaphor))
+                        .map(|_| true)
                 })
             && number != one
         {

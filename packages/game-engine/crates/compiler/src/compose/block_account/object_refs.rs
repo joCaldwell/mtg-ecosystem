@@ -128,7 +128,11 @@ impl Walker<'_> {
                     // Equipment is attached elsewhere (CR 701.3a).
                     // "The upkeep of enchanted creature's controller" is no
                     // event of that creature.
-                    None if in_trigger && !discourse::within("/trigger/whose", path) => {
+                    // Nor is what a description compares the event's object with.
+                    None if in_trigger
+                        && !discourse::within("/trigger/whose", path)
+                        && !path.contains("/filter/") =>
+                    {
                         Named::UnprovedTriggerObject
                     }
                     // An explicitly attached host names that host even

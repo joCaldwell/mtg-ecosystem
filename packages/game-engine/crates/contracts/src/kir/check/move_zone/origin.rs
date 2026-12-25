@@ -359,7 +359,7 @@ impl Walk<'_, '_> {
             })
         };
         let at = match target.route() {
-            Some(TargetRoute::Object) if target.permanent().is_some() => At::Battlefield,
+            _ if target.on_battlefield() => At::Battlefield,
             Some(TargetRoute::Object) if target.graveyard().is_some() => At::Graveyard,
             Some(TargetRoute::Object) => At::BattlefieldOrGraveyard,
             Some(TargetRoute::Stack) if !holds(StackPlace::SPELLS) => At::StackObject,

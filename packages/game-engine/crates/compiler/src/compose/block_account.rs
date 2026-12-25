@@ -127,8 +127,8 @@ use crate::resolution::{
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
     ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
     ResolvedRefSourceSuccessor, ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget,
-    SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
-    entry_path,
+    ResolvedRefTogether, SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields,
+    SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::{each_other_player, listed_player_group};
 
@@ -147,6 +147,7 @@ mod others;
 mod player_refs;
 mod related;
 mod relations;
+mod restated_groups;
 mod spans;
 mod tree;
 mod trigger_players;
@@ -241,6 +242,7 @@ fn face_account(
     };
     copy_retarget::join_copy_retargets(&mut typed);
     action_payments::read_actions_as_costs(&mut typed);
+    restated_groups::describe_restated_groups(&mut typed);
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }

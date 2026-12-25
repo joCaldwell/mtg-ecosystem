@@ -22,6 +22,7 @@ const LEYLINE_OF_THE_VOID: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925"
 const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 const DECREE_OF_PAIN: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
 const ZERO_POINT_BALLAD: &str = record!(witness_only "835abd35-27ea-45fe-b55d-25081c57bd4a");
+const CORPSE_COBBLE: &str = record!(witness_only "5b0b6c8f-472a-4ee2-8368-3b17a2df498d");
 const BLIGHTNING: &str = record!(witness_only "a6496440-dc0c-4d9b-bf37-f537b6f0187b");
 const ULTIMATE_NULLIFICATION: &str = record!(witness_only "2fe0ebf5-52ed-4e92-9b93-81e9ae564439");
 const PERMEATING_MASS: &str = record!("5e719329-612e-4ad5-ac95-6eb5328738ab");
@@ -355,6 +356,13 @@ fn later_words_name_what_an_earlier_step_did() {
             "any; 0H Blightning; 1B Jace Beleren; 1H Island*2; 0H Swamp; 0B Swamp*2; 0B Mountain; libs Swamp*4",
             "cast 0; t 1; pay 5..=7; settle",
             "zone 1=G1; hand 1=0; hand 0=1; life 1=40",
+        ),
+        (
+            "CR 601.2h, 608.2h: the creatures a cost took, as many as were announced",
+            &[CORPSE_COBBLE],
+            "any; 0H Corpse Cobble; 0B Grizzly Bears; 0B Colossal Dreadmaw; 0B Llanowar Elves; 0B Swamp; 0B Island; libs Swamp*4",
+            "cast 0; x 2; recover; pay 4,5; pickc 1,2; recover; settle",
+            "zone 1=G0; zone 2=G0; zone 3=B; tok 0:Zombie Token=1; pt T0=8/8",
         ),
         (
             "a targeted player discards",

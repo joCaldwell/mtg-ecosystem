@@ -188,7 +188,8 @@ pub(super) fn resolve(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Re
 pub(super) fn on_battlefield(cx: &StepCx<'_>, named: &named::Referent) -> Result<(), Failure> {
     use named::Referent::{Group, One};
     let permanent = |slot: &u32| {
-        (cx.program.targets.get(*slot as usize)).is_some_and(|target| target.permanent().is_some())
+        (cx.program.targets.get(*slot as usize))
+            .is_some_and(mtg_contracts::TargetSpec::on_battlefield)
     };
     let refused = match named {
         One(Ref::Source) if cx.context == Context::Spell => "pronoun:spell_source",
@@ -450,6 +451,7 @@ pub(super) fn live(
             return Ok(Some(Referent::Group(SetExpr::event(role))));
         }
         ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
+        ResolvedRef::Together(_) => return together(cx, of).map(|set| Some(Referent::Group(set))),
         // CR 608.2h: the member its instruction is being performed for.
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::StepResult(result) => {
@@ -486,6 +488,53 @@ pub(super) fn live(
         return Ok(Some(Referent::Group(SetExpr::group(slot))));
     }
     found_now(cx, object, one).map(Some)
+}
+
+/// CR 608.2c: the live objects of one mention, or of the several a plural
+/// names together: each target while it is legal (CR 608.2b), and what each
+/// step made.
+pub(super) fn together(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<SetExpr, Failure> {
+    let set = match of {
+        ResolvedRef::Together(all) => {
+            let parts = (all.parts.iter())
+                .map(|part| together(cx, part))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(union(parts));
+        }
+        ResolvedRef::Target(target) => {
+            let slot = slot(cx, target.slot)?;
+            let one = Ref::target(slot);
+            match named::mover(cx, one, cx.program.instructions.len())? {
+                Some(moved) => named::acted(cx, &moved)?,
+                None => SetExpr::group(slot),
+            }
+        }
+        ResolvedRef::StepResult(result) => {
+            let found = named::step(cx, result).ok_or_else(|| operand("object", "step_result"))?;
+            named::acted(cx, &found)?
+        }
+        _ => return Err(operand("object", "referent")),
+    };
+    Ok(set)
+}
+
+/// `parts` as one set: announced ones are read together (CR 608.2b).
+fn union(parts: Vec<SetExpr>) -> SetExpr {
+    let mut slots = vec![];
+    let mut others = vec![];
+    for part in parts {
+        match part {
+            SetExpr::Targets { slots: more } => slots.extend(more),
+            part => others.push(part),
+        }
+    }
+    if !slots.is_empty() {
+        others.insert(0, SetExpr::Targets { slots });
+    }
+    match <[SetExpr; 1]>::try_from(others) {
+        Ok([one]) => one,
+        Err(parts) => SetExpr::Union { parts },
+    }
 }
 
 /// CR 400.7e: the card an object that left the battlefield became.
@@ -668,6 +717,9 @@ pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerE
                 (PlayerRelation::Owner, _) => Ok(PlayerExpr::OwnerOf {
                     object: related(cx, of)?,
                 }),
+                (PlayerRelation::ItselfOrController, ResolvedRef::Target(target)) => {
+                    Ok(PlayerExpr::target_or_controller(slot(cx, target.slot)?))
+                }
                 _ => Err(operand("player", "derived:relation")),
             }
         }
@@ -773,6 +825,7 @@ pub(super) fn facts(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
         // CR 608.2h: the member its instruction is being performed for.
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::Controller(_)
+        | ResolvedRef::Together(_)
         | ResolvedRef::EventMembers(_)
         | ResolvedRef::EventPlayer(_)
         | ResolvedRef::LinkedResult(_)

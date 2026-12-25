@@ -723,6 +723,11 @@ pub(crate) fn chosen_one(
     chosen_result(result, true)
 }
 
+/// The set the open choice of objects was made from.
+pub(crate) fn chosen_from() -> Option<SetExpr> {
+    open_objects(|chosen| chosen.rest.clone()).flatten()
+}
+
 /// CR 608.2c: what "other" leaves out after a choice: every chosen object.
 pub(crate) fn chosen_result(
     result: &crate::resolution::vocabulary::ResolvedRefStepResult,

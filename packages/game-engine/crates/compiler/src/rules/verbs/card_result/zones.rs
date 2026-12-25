@@ -187,7 +187,10 @@ pub(in super::super) fn recipient_result(
     if let RefEntry::Ref(entry) = &resolved.entry
         && let ResolvedRef::Target(target) = &*entry.r#ref
     {
-        return Ok(acted_targets(cx, target.slot));
+        return match acted_targets(cx, target.slot) {
+            Some(set) => Ok(Some(set)),
+            None => super::referent::together(cx, &entry.r#ref).map(Some),
+        };
     }
     named::recipients(cx, what)
 }

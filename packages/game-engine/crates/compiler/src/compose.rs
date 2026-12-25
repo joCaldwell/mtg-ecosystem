@@ -300,7 +300,10 @@ fn control_env<'a>(
         announced_x: true,
         // Definition admission decides it, as for X.
         divided: true,
-        single_cost_object: context != Context::Triggered,
+        paid: match context {
+            Context::Triggered => kir::PaidObjects::None,
+            _ => kir::PaidObjects::Undecided,
+        },
         exiles_source: false,
         chosen_counter_removal: false,
         granted: false,

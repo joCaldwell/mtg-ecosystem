@@ -90,6 +90,11 @@ pub(crate) fn count_this_way(
         let at = producer(steps.nodes(), ResultFamily::Draw)?;
         return Ok(Some(number(steps.past(at))));
     }
+    if references::paid(filter) {
+        return Ok(Some(Amount::Count {
+            set: paid_group(filter, context)?,
+        }));
+    }
     let Some(way) = this_way(filter)? else {
         return Ok(None);
     };
@@ -135,6 +140,35 @@ pub(in super::super) fn linked_count(
         .collect();
     let context = cx.context;
     count_this_way(cx, filter, who, context, &|player| own.contains(player))
+}
+
+/// CR 601.2h, 608.2h: the objects of `filter` among those the cost took, as
+/// each last was.
+pub(in super::super) fn paid_group(
+    filter: &ast::ObjectFilter,
+    context: kir::Context,
+) -> Result<SetExpr, Failure> {
+    use ast::ObjectRelationEventResultEvent as Event;
+
+    let mut printed = filter.clone();
+    let permanents = match printed.relation.take().as_deref() {
+        Some(ast::ObjectRelation::EventResult(result)) => match result.event {
+            Event::Sacrifice | Event::Tap | Event::Return => true,
+            Event::Discard | Event::Exile | Event::Reveal => false,
+            _ => return Err(operand("result", "paid_event")),
+        },
+        _ => return Err(operand("result", "paid_event")),
+    };
+    let filter = if permanents {
+        crate::operands::lower_permanent_filter(&printed, &PlayerExpr::you(context))?
+    } else {
+        crate::operands::lower_card_filter(&printed)?
+    };
+    Ok(SetExpr::Past {
+        of: kir::Past::Cost,
+        reached: None,
+        filter,
+    })
 }
 
 /// CR 608.2h, 701.9a: "the greatest number of cards a player discarded this

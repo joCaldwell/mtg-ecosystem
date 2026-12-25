@@ -135,6 +135,7 @@ impl Walk<'_, '_> {
                 hand: cards.as_ref().is_some_and(CardPick::hidden),
                 command: (cards.as_ref())
                     .is_some_and(|pick| matches!(pick.zone, ZoneExpr::Command { .. })),
+                exiled: from.exiled_by_step(),
                 taker: Some(chooser.clone()),
                 owner: match from {
                     SetExpr::Matching {

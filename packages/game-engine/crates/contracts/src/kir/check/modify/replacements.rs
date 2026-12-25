@@ -2,9 +2,9 @@
 use crate::kir::check::{EvaluatedVerb, KirError, Tiers, Walk, check, names_object, unaudited};
 use crate::kir::lasting::Lasts;
 use crate::kir::{
-    Context, DamageEvent, Env, EventChange, MoveCause, Past, PlayerExpr, Pred, PreventionAmount,
-    Ref, RefKind, ReplacedEvent, Replacement, ReplacementUses, Scope, StepRole, TokenChange, Until,
-    ZoneExpr, damage_source_pred_valid,
+    Context, DamageEvent, Env, EventChange, MoveCause, PaidObjects, Past, PlayerExpr, Pred,
+    PreventionAmount, Ref, RefKind, ReplacedEvent, Replacement, ReplacementUses, Scope, StepRole,
+    TokenChange, Until, ZoneExpr, damage_source_pred_valid,
 };
 use crate::{FunctioningZone, Quantity, TargetRoute};
 
@@ -171,7 +171,7 @@ impl Walk<'_, '_> {
             granted: false,
             announced_x: false,
             divided: false,
-            single_cost_object: false,
+            paid: PaidObjects::None,
             exiles_source: false,
             chosen_counter_removal: false,
         };

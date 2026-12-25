@@ -18,7 +18,7 @@ mod zones;
 pub(crate) use counts::{acting, count_this_way};
 pub(super) use counts::{
     counted, counters_removed, greatest_discarded, last_controlled_count, linked_count,
-    member_quantity_sequence,
+    member_quantity_sequence, paid_group,
 };
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};

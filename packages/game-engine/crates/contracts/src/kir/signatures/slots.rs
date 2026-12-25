@@ -293,6 +293,7 @@ pub(super) const GRANT_PLAY: VerbSignature = VerbSignature {
             OperandClass::StepResult,
             OperandClass::Target,
             OperandClass::Measure,
+            OperandClass::Bound,
         ],
         quantity: None,
         absent: Absent::SkipVerb,

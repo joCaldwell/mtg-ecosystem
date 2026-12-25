@@ -313,6 +313,9 @@ pub(super) fn printed_number(object: &ast::ObjectRef) -> Option<bool> {
         ast::ObjectRef::Filter(chosen) => fixed_one(&chosen.count),
         ast::ObjectRef::FromPool(chosen) => fixed_one(&chosen.count),
         ast::ObjectRef::Target(target) => fixed_one(&target.count),
+        ast::ObjectRef::AnyTarget(target) => {
+            (target.count.as_deref()).map_or(Some(true), fixed_one)
+        }
         _ => None,
     }
 }

@@ -646,6 +646,11 @@ impl<'a> Binder<'a> {
                 ..
             } => (None, filter),
             SetExpr::One { object } => return self.found_one(txn, object),
+            SetExpr::Past {
+                of: Past::Cost,
+                filter,
+                ..
+            } => return self.found_paid(txn, filter),
             set => return self.found_before(txn, set),
         };
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
@@ -758,6 +763,26 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// CR 601.2h, 608.2h: what the cost took, as it last was.
+    fn found_paid<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        filter: &Pred,
+    ) -> Result<Resolved<Vec<Found<'t>>>, String> {
+        let entry = self.entry.ok_or("a paid group before its cost is paid")?;
+        let meaning = match self.bind(txn, filter)? {
+            Resolved::Present(meaning) => meaning,
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        };
+        let mut found = vec![];
+        for facts in txn.paid_cost_objects(entry)? {
+            if meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
+                found.push(Found::Last(Cow::Owned(facts.clone())));
+            }
+        }
+        Ok(Resolved::Present(found))
+    }
+
     /// CR 608.2c, 608.2h, 701.20a: the things an earlier step moved or shows.
     fn found_before<'t>(
         &self,
@@ -843,7 +868,7 @@ impl<'a> Binder<'a> {
                     set,
                     SetExpr::Matching { .. }
                         | SetExpr::Past {
-                            of: Past::Linked { .. },
+                            of: Past::Linked { .. } | Past::Cost,
                             ..
                         }
                 ) =>
