@@ -34,9 +34,7 @@ pub(super) fn spell_mentions(abilities: &[ast::Ability], block: usize) -> Vec<Sp
         let mut modal = false;
         ability.visit_steps(|_, step| {
             modal |= matches!(step, ast::Effect::Modal(_));
-            moved |= index < block
-                && (object_evidence::blocks_prior_object(step)
-                    || matches!(step, ast::Effect::Destroy(_) | ast::Effect::MoveZone(_)));
+            moved |= index < block && steps::effect(step).may_move();
         });
         if modal {
             return vec![];

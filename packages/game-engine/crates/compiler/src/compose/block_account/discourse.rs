@@ -552,7 +552,7 @@ impl Walker<'_> {
                 onto_battlefield: false,
             };
             self.paths.nodes().find_map(|(at, node)| {
-                matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::finds(effect))
+                matches!(node, ast::AbilityNode::Effect(effect) if steps::effect(effect).finds)
                     .then(|| self.replaced_half(at, anaphor.path))
                     .flatten()
                     .filter(|_| self.agrees(anaphor, &cards, at, trigger))

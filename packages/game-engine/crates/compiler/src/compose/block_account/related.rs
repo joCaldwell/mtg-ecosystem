@@ -1,6 +1,5 @@
 //! "The sacrificed creature", "the exiled card" and kin: the one object an
 //! earlier selection, cost or step of the block recorded (CR 608.2h).
-use super::object_evidence;
 use super::*;
 
 /// The one object a spell's additional cost records and the event that
@@ -24,15 +23,7 @@ pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
             .map(move |(index, cost)| (block, index, cost, optional))
     });
     let (block, index, cost, optional) = terms.next()?;
-    let event = match cost {
-        ast::Cost::Sacrifice(_)
-        | ast::Cost::Reveal(_)
-        | ast::Cost::Discard(_)
-        | ast::Cost::TapObjects(_)
-        | ast::Cost::Return(_)
-        | ast::Cost::Exile(_) => object_evidence::selected_event(Some(cost), None)?,
-        _ => return None,
-    };
+    let event = steps::cost(cost).picked_event()?;
     if terms.next().is_some() || optional {
         return None;
     }
@@ -164,7 +155,7 @@ impl Walker<'_> {
             // one earlier instruction of this mode that did so.
             _ if let Some(event) = resolution::event_result(related) => {
                 let step = self.earlier_step(path, "ref:related", |effect| {
-                    object_evidence::performed(effect) == Some(event)
+                    steps::effect(effect).done == Some(event)
                 })?;
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(step)));
             }
@@ -180,10 +171,7 @@ impl Walker<'_> {
         path: &str,
         event: ast::ObjectRelationEventResultEvent,
     ) -> Option<ResolvedRef> {
-        let performed = |effect: &ast::Effect| {
-            object_evidence::performed(effect) == Some(event)
-                || object_evidence::selected_event(None, Some(effect)) == Some(event)
-        };
+        let performed = |effect: &ast::Effect| steps::effect(effect).done == Some(event);
         if path.starts_with("/costs/")
             || (self.paths.nodes()).any(|(at, node)| {
                 matches!(node, ast::AbilityNode::Effect(effect) if performed(effect))
@@ -196,7 +184,7 @@ impl Walker<'_> {
         // took the source too, which no list of what was chosen holds.
         let takes_source = (self.paths.nodes()).any(|(at, node)| {
             matches!(node, ast::AbilityNode::Cost(cost)
-                if at.starts_with("/costs/") && object_evidence::cost_moves_source(cost))
+                if at.starts_with("/costs/") && steps::cost(cost).moves_source())
         });
         if takes_source {
             return None;

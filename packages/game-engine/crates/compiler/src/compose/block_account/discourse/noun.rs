@@ -81,9 +81,8 @@ impl Walker<'_> {
         });
         permanent
             && self.paths.effect(step).is_some_and(|effect| {
-                !object_evidence::blocks_prior_object(effect)
-                    && object_evidence::produced(effect).is_none()
-                    && !matches!(effect, ast::Effect::Destroy(_))
+                let row = steps::effect(effect);
+                !row.may_move() && row.makes.is_none()
             })
     }
 

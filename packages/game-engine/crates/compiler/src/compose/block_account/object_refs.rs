@@ -11,13 +11,13 @@ impl Walker<'_> {
     pub(super) fn object_reference(
         &mut self,
         path: &str,
-        reference: object_evidence::Reference<'_>,
+        reference: steps::Reference<'_>,
         in_trigger: bool,
         role: Option<EventObjectRole>,
         printed_ref: Option<&str>,
     ) -> Proof<ObjectRefOutcome> {
         use ast::{AbilityNode, ObjectRef};
-        use object_evidence::{self as evidence, Reference};
+        use steps::Reference;
 
         let tree = self.tree;
         let mut names_source = false;
@@ -161,7 +161,7 @@ impl Walker<'_> {
             Reference::Object(ObjectRef::TargetedBy(_)) if path.contains("/costModifications/") => {
                 self.evaluated(path.to_owned());
             }
-            Reference::Object(object) if evidence::evaluated(object) => {
+            Reference::Object(object) if steps::evaluated(object) => {
                 self.evaluated(path.to_owned());
                 let named = match role {
                     Some(role) => Named::TriggerRole { role, alias: false },

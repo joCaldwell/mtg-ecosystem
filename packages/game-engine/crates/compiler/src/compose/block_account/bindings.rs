@@ -356,8 +356,6 @@ impl Walker<'_> {
     /// Record objects introduced, moved or hidden by an instruction after
     /// walking its operands (CR 400.2, 400.7, 608.2c).
     pub(super) fn record_produced_objects(&mut self, path: &str, effect: Option<&ast::Effect>) {
-        use object_evidence as evidence;
-
         if let Some(ast::Effect::ReturnToHand(back)) = effect
             && back.to == ast::EffectReturnToHandTo::Owner
         {
@@ -387,7 +385,7 @@ impl Walker<'_> {
         let (_, local) = instruction_scope(path);
         if !local.is_empty()
             && step_of(local) == Some(local)
-            && let Some(produced) = effect.and_then(evidence::produced)
+            && let Some(produced) = effect.and_then(|effect| steps::effect(effect).makes)
         {
             // The instruction's objects replace what it named, which stays
             // known by its last known information (CR 608.2h).
@@ -416,14 +414,14 @@ impl Walker<'_> {
             self.mentions.extend(over);
             // CR 701.20a, 608.2d: cards revealed or chosen in place are the
             // instruction's objects, not an earlier object it moved.
-            let moved = if produced == evidence::Produced::InPlace {
+            let moved = if matches!(produced, steps::Produced::InPlace | steps::Produced::Hand) {
                 vec![]
             } else {
                 moved
             };
             // CR 400.7: a card put onto the battlefield is known afterwards
             // only as the new permanent.
-            let onto_battlefield = produced == evidence::Produced::Battlefield;
+            let onto_battlefield = produced == steps::Produced::Battlefield;
             self.mentions.push((
                 Named::Produced {
                     moved,
@@ -439,8 +437,8 @@ impl Walker<'_> {
                 self.mentions
                     .push((Named::Selection, format!("{path}/until")));
             }
-        } else if let Some(effect) = effect {
-            if evidence::introduces(effect) {
+        } else if let Some(row) = effect.map(steps::effect) {
+            if row.introduces {
                 // CR 400.7 changes no other object's identity here: an
                 // instruction a step performs ("Otherwise, create a token")
                 // makes objects a later pronoun may mean, ranked with the
@@ -454,13 +452,13 @@ impl Walker<'_> {
                     path.to_owned(),
                 ));
             }
-            if evidence::blocks_prior_object(effect) {
+            if row.moves() {
                 self.moves.push(path.to_owned());
             }
             // CR 400.2, 608.2h: an object an instruction moved into a
             // library is known afterwards only by its last known
             // information, not as a card a later instruction can act on.
-            if evidence::hides(effect) {
+            if row.hides() {
                 let what = format!("{path}/what");
                 for entry in &self.out {
                     let at = entry_path(entry);

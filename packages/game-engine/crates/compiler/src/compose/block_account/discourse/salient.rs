@@ -6,7 +6,7 @@ use super::{Anaphor, Named, Referent, Tier, within};
 use crate::ast;
 use crate::compose::block_account::{
     Past, Proof, RefEntry, ResolvedRef, Walker, acts_on, after, antecedents, bound_var, entry_path,
-    in_scope, mode_split, no, object_evidence, operand, printed_number, source, target_ref,
+    in_scope, mode_split, no, operand, printed_number, source, steps, target_ref,
 };
 use crate::resolution;
 
@@ -100,10 +100,10 @@ impl Walker<'_> {
                 if !within {
                     continue;
                 }
-                match object_evidence::reference(self.paths, &object.path) {
+                match steps::reference(self.paths, &object.path) {
                     // CR 201.5: "this spell"; a trigger about its source
                     // names it as the event's object instead.
-                    Some(object_evidence::Reference::Source) if !self.source_event => {
+                    Some(steps::Reference::Source) if !self.source_event => {
                         mentions.push((source(), true));
                     }
                     Some(_) => return None,
@@ -451,7 +451,7 @@ impl Walker<'_> {
         let done = |c: &Referent| {
             asked.is_some()
                 && (instruction(&c.at).and_then(|step| self.paths.effect(step)))
-                    .and_then(object_evidence::performed)
+                    .and_then(|effect| steps::effect(effect).done)
                     == asked
         };
         // What a sentence made only "if ..." may not be there.

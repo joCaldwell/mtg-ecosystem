@@ -171,8 +171,8 @@ pub(super) fn refs(
         "static"
             if matches!(static_effect, Some(ast::StaticEffect::PlayPermission(_)))
                 && matches!(
-                    object_evidence::reference(paths, "/effect/permission/what"),
-                    Some(object_evidence::Reference::Source)
+                    steps::reference(paths, "/effect/permission/what"),
+                    Some(steps::Reference::Source)
                 ) =>
         {
             ControllerRole::CardOwner
@@ -201,8 +201,8 @@ pub(super) fn refs(
     // freezes it if the spell has left the stack. CR 107.3j: an ability
     // granted to another object announces no X of its own.
     let self_event = matches!(
-        object_evidence::reference(paths, "/trigger/what"),
-        Some(object_evidence::Reference::Source)
+        steps::reference(paths, "/trigger/what"),
+        Some(steps::Reference::Source)
     );
     let result_x = crate::rules::tap_x(typed);
     let x_announced = match kind {
@@ -308,10 +308,10 @@ pub(super) fn refs(
         payment_repeats: priced_x.as_deref().is_some_and(repeats),
         priced_x,
         payer: None,
-        moved: object_evidence::moves_source(paths, true),
-        instruction_moved: object_evidence::moves_source(paths, false),
-        left: trigger.is_some_and(object_evidence::departure),
-        host_left: line.is_some_and(aura) && trigger.is_some_and(object_evidence::host_departure),
+        moved: steps::moves_source(paths, true),
+        instruction_moved: steps::moves_source(paths, false),
+        left: trigger.is_some_and(steps::departure),
+        host_left: line.is_some_and(aura) && trigger.is_some_and(steps::host_departure),
         mentions,
         event_objects,
         selections: vec![],
@@ -686,15 +686,13 @@ impl<'a> Walker<'a> {
         let below = format!("{path}/");
         self.tree.objects.iter().any(|object| {
             (object.path == path || object.path.starts_with(&below))
-                && object_evidence::reference(self.paths, &object.path).is_some_and(|reference| {
-                    !matches!(reference, object_evidence::Reference::Source)
-                })
+                && steps::reference(self.paths, &object.path)
+                    .is_some_and(|reference| !matches!(reference, steps::Reference::Source))
         })
     }
 
     pub(super) fn object(&mut self, index: usize, mut you: You) -> Proof<()> {
         use ast::AbilityNode;
-        use object_evidence as evidence;
 
         let tree = self.tree;
         let object = &tree.objects[index];
@@ -708,7 +706,10 @@ impl<'a> Walker<'a> {
         }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
-        if let Some(event) = evidence::selected_event(cost, effect) {
+        if let Some(event) = (cost.map(steps::cost))
+            .or_else(|| effect.map(steps::effect))
+            .and_then(|row| row.picked_event())
+        {
             self.selections.push((format!("{path}/what"), event));
         }
         if !path.is_empty() {
@@ -781,7 +782,7 @@ impl<'a> Walker<'a> {
         self.apply_bindings_and_amounts(index, path, field, &mut you)?;
         // CR 400.7: a moved object is a new object; a source a cost moved
         // is known only by its last known information (CR 608.2h).
-        if cost.is_some_and(evidence::cost_moves_source) {
+        if cost.is_some_and(|cost| steps::cost(cost).moves_source()) {
             self.source_moved = true;
         }
         let in_trigger = event_mention(path);
@@ -791,7 +792,7 @@ impl<'a> Walker<'a> {
             .find(|(at, _)| at == path)
             .map(|(_, role)| *role);
         let printed_ref = tree.word(index, "ref");
-        let reference = evidence::reference(self.paths, path);
+        let reference = steps::reference(self.paths, path);
         // CR 109.2, 603.2: a pronoun for the source names no other object.
         let mut names_source = false;
         if let Some(reference) = reference {
