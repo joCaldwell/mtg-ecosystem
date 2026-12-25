@@ -1,4 +1,6 @@
-import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { ServiceError, type Actor, type ApplicationPorts, type PublicDeck } from "@mtg-ecosystem/deck-builder/application";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
+import { precon, preconCover } from "./bot-decks.ts";
 import type { GameSeatView, GameView, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 
 /** A report keeps the whole game, every hand included, so only a non-practice
@@ -6,18 +8,26 @@ import type { GameSeatView, GameView, SeatDeck, SeatGrant, StoredGame } from "..
 export const reportable = (game: Pick<StoredGame, "modes" | "practice" | "shared">): boolean =>
   !game.practice && !game.shared && game.modes.slice(1).every(mode => mode !== "person");
 
-/** A deck's commanders as the table shows them to everyone, each deck looked up once. */
-export function commanderFacts(ports: ApplicationPorts) {
-  const known = new Map<string, Pick<GameSeatView, "commanders" | "art">>();
-  return (deck: Pick<SeatDeck, "cards">) => {
-    const ids = deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id), key = ids.join(",");
+type SeatFacts = Pick<GameSeatView, "commanders" | "deck_name" | "art">;
+function shownCards(ports: ApplicationPorts, ids: string[]): Pick<SeatFacts, "commanders" | "art"> {
+  const display = ports.commanderDisplay(ids);
+  return { commanders: ids.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []), art: ids.flatMap(id => display.get(id)?.art ?? []) };
+}
+const commandersOf = (deck: Pick<SeatDeck, "cards">) => deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id);
+/** A deck's commanders and nothing else of it, as the others in a lobby see them. */
+export const commanderFacts = (ports: ApplicationPorts, deck: Pick<SeatDeck, "cards">) => shownCards(ports, commandersOf(deck));
+/** What stands for a deck at the table, each deck looked up once: its
+ * commanders, or without any its name and cover card as they are now. */
+export function seatFacts(ports: ApplicationPorts) {
+  const known = new Map<string, SeatFacts>();
+  return (deck: SeatDeck): SeatFacts => {
+    const ids = commandersOf(deck);
+    const key = ids.join(",") || ("precon" in deck ? `precon:${deck.precon}` : `deck:${deck.deck_id}`);
     let facts = known.get(key);
     if (!facts) {
-      const display = ports.commanderDisplay(ids);
-      facts = {
-        commanders: ids.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []),
-        art: ids.flatMap(id => display.get(id)?.art ?? []),
-      };
+      if (ids.length) facts = { ...shownCards(ports, ids), deck_name: null };
+      else if ("precon" in deck) { const cover = preconCover(deck.precon); facts = { commanders: [], deck_name: deck.name, art: shownCards(ports, cover ? [cover] : []).art }; }
+      else { const face = ports.deckFace(deck.deck_id); facts = { commanders: [], deck_name: face?.name ?? null, art: face?.art ?? [] }; }
       known.set(key, facts);
     }
     return facts;
@@ -28,7 +38,7 @@ type Person = { seat: number; handle: string; online: boolean; waited_ms?: numbe
 /** What a player's browser may know of a game: their own deck, and of the
  * other seats only what the table shows everyone. Every field is named here,
  * so a new field of the record stays private until someone adds it. */
-function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof commanderFacts>): GameView {
+function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: ReturnType<typeof seatFacts>): GameView {
   const { limit_stop, completed_at, server, absent_since, practice, title, pause_seat, outcome } = game;
   const decks = game.others && [game.deck, ...game.others], deck = decks ? decks[grant.seat] : game.deck;
   if (!deck) throw new ServiceError("This game is no longer available.", 404);
@@ -38,8 +48,12 @@ function gameView(game: StoredGame, grant: SeatGrant, people: Person[], facts: R
     ...(grant.owner && server && { server }),
     deck: "precon" in deck ? { precon: deck.precon, name: deck.name } : { deck_id: deck.deck_id, revision: deck.revision },
     seats: game.modes.map((_mode, seat) => {
-      const person = people.find(p => p.seat === seat), { commanders, art } = decks ? facts(decks[seat]!) : { commanders: [], art: [] };
-      return { seat, handle: person?.handle ?? null, online: person?.online ?? null, ...(person?.waited_ms !== undefined && { waited_ms: person.waited_ms }), commanders, art,
+      const person = people.find(p => p.seat === seat), played = decks?.[seat];
+      // Without commanders to show, a person's own deck is theirs alone, also when a bot plays the host's.
+      const others = person ? seat !== grant.seat : !!played && "deck_id" in played && !grant.owner;
+      const hidden = !played || others && !played.cards.some(c => c.role === "commander");
+      const { commanders, deck_name, art } = hidden ? { commanders: [], deck_name: null, art: [] } : facts(played);
+      return { seat, handle: person?.handle ?? null, online: person?.online ?? null, ...(person?.waited_ms !== undefined && { waited_ms: person.waited_ms }), commanders, deck_name, art,
         outcome: !outcome ? game.out?.includes(seat) ? "lost" : null : outcome.kind === "draw" ? "draw" : outcome.winner === seat ? "won" : "lost" };
     }),
     from_board: !decks,
@@ -76,7 +90,7 @@ export interface Table {
 }
 /** Views of an account's games, for one answer. Callers hold `sql`. */
 export function gameViews(ports: ApplicationPorts, actor: Actor, table: Table) {
-  const facts = commanderFacts(ports);
+  const facts = seatFacts(ports);
   const own = () => ports.handles([actor.user_id]).get(actor.user_id) ?? "";
   const seated = ports.database.prepare("SELECT seat,handle FROM game_people WHERE game_id=? ORDER BY seat");
   return (game: StoredGame): GameView => {
@@ -93,4 +107,12 @@ export function savedGameView(ports: ApplicationPorts, actor: Actor, id: string,
   const row = ports.database.prepare("SELECT record_json,title FROM game_launches WHERE id=?").get(id) as { record_json: string; title: string | null } | undefined;
   if (!row) throw new ServiceError("This game is no longer available.", 404);
   return view({ ...JSON.parse(row.record_json), title: row.title });
+}
+/** A precon with its whole list, as everyone in a lobby sees it. Callers hold `sql`. */
+export function openPrecon(ports: ApplicationPorts, id: number): PublicDeck | undefined {
+  const deck = precon(id, DEFAULT_FORMAT);
+  if (!deck) return undefined;
+  const { commanders, art } = seatFacts(ports)(deck);
+  return { kind: "precon", precon: id, name: deck.name, commanders, art,
+    cards: deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role: role === "commander" ? "commander" : "card" })) };
 }

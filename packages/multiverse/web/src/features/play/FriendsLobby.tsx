@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import { api, type PreconSummary } from "../../api/client.ts";
 import { lobbies, type BotDeck, type LobbyProblem, type LobbySeat, type LobbyView, type PublicDeck } from "../../api/lobbies.ts";
 import { ApiError, errorWords } from "../../api/transport.ts";
 import { useQuery } from "../../api/useQuery.ts";
-import { PLAYER_COUNTS, randomDeck, type MatchDeck } from "../../domain/lineup.ts";
+import { playerCounts, randomDeck, type MatchDeck } from "../../domain/lineup.ts";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useSession } from "../../app/Session.tsx";
 import { href, navigate } from "../../app/routes.ts";
@@ -173,7 +174,7 @@ export function FriendsLobby({ id }: { id: string }) {
     }
   }, [returning, lobby?.state, id]);
   const { player } = usePlaySetup();
-  const precons = useQuery(api.listPrecons, [], { resources: [] });
+  const precons = useQuery(() => api.listPrecons(DEFAULT_FORMAT.id), [], { resources: [] });
   const [view, setView] = useLocalStorage("play.view", v => v === "list" ? "list" : "gallery", String);
   const [dialog, show] = useState<"invite" | { pick: number; revision: number } | "leave" | { list: number } | { remove: number; revision: number } | null>(() => location.hash === "#invite" ? "invite" : null);
   const [busy, setBusy] = useState(false);
@@ -258,14 +259,14 @@ export function FriendsLobby({ id }: { id: string }) {
 
   return <Page width="lg" header={<PageHeader hideTitle title="Play" />}>
     <div className={styles.setup}>
-      <div className={styles.controls}><strong>Commander</strong><span role="status" className={s.server}>
+      <div className={styles.controls}><strong>{DEFAULT_FORMAT.name}</strong><span role="status" className={s.server}>
         <Dot tone={lobby.server.online ? "add" : "neutral"} pulse={lobby.server.online} />{lobby.server.name}
       </span></div>
       <div className={styles.strip}>
         <h2>{me.host ? "Your game" : `${host}’s game`}</h2>
         {me.host ? <div className={styles.players}><span>Players</span>
           <Segmented label="Players" value={String(lobby.seats.length)} disabled={locked || precons.loading}
-            options={PLAYER_COUNTS.filter(n => n >= people.length).map(n => ({ value: String(n), label: n }))} onChange={n => resize(Number(n))} />
+            options={playerCounts(DEFAULT_FORMAT).filter(n => n >= people.length).map(n => ({ value: String(n), label: n }))} onChange={n => resize(Number(n))} />
         </div> : <span className={styles.players}>{lobby.seats.length} players</span>}
         {me.host && <Button className={styles.shuffle} icon={<Icon name="people" />} onClick={invite} disabled={locked}>Invite friends</Button>}
         <div className={!me.host ? styles.shuffle : undefined}><SeatLayout value={view} onChange={setView} /></div>
@@ -291,7 +292,7 @@ export function FriendsLobby({ id }: { id: string }) {
     </div>
     {dialog === "invite" && me.host && !starting && <InviteDialog lobby={lobby} busy={busy} notice={notice} close={close}
       replace={() => act(() => lobbies.update(id, "link", {}), false)} />}
-    {picking && !starting && <Suspense fallback={<Loading />}><Picker index={picking === me ? 0 : picking.seat} current={`precon:${openDeck(picking)?.precon ?? ""}`}
+    {picking && !starting && <Suspense fallback={<Loading />}><Picker format={DEFAULT_FORMAT} index={picking === me ? 0 : picking.seat} current={`precon:${openDeck(picking)?.precon ?? ""}`}
       precons={precons} decks={[]} records={[]} blocked={undefined} excluded={[]} onClose={close}
       onPick={key => act(() => picking === me
         ? lobbies.update(id, "deck", { revision, precon: Number(key.slice(7)) })

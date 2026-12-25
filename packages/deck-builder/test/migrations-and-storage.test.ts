@@ -124,7 +124,7 @@ test("a version 21 file with appended columns upgrades to a new file's exact sha
       DROP TABLE lobby_seats; DROP TABLE lobby_removed; DROP TABLE game_people; DROP TABLE game_lobbies; ALTER TABLE game_launches DROP COLUMN shared;
       DROP TRIGGER edit_version_decks; ALTER TABLE decks DROP COLUMN format; ALTER TABLE decks DROP COLUMN cover_oracle_id; ALTER TABLE log DROP COLUMN format_json;
       CREATE TRIGGER edit_version_decks AFTER UPDATE OF name ON decks BEGIN SELECT 1; END;
-      ALTER TABLE cards ADD COLUMN commander_legality TEXT NOT NULL DEFAULT 'legal'; ALTER TABLE cards DROP COLUMN legalities`);
+      ALTER TABLE cards ADD COLUMN commander_legality TEXT NOT NULL DEFAULT 'legal'; ALTER TABLE cards DROP COLUMN legalities; ALTER TABLE cards DROP COLUMN rarity`);
     upgraded.prepare("INSERT INTO game_replays VALUES('m',2,'[]',0,1,'1',0,1,?,0)").run(gzipSync(JSON.stringify(replay)));
     for (const [id, bytes] of [["unreadable", gzipSync(JSON.stringify(replay)).subarray(0, -8)], ["malformed", gzipSync('{"metadata":{"cards":{}}}')], ["empty", gzipSync("null")]] as const)
       upgraded.prepare("INSERT INTO game_replays VALUES(?,2,'[]',0,1,'1',0,1,?,0)").run(id, bytes);

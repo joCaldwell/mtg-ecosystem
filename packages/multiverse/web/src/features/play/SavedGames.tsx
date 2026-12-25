@@ -1,9 +1,10 @@
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useState } from "react";
 import { api, type GameHistoryItem } from "../../api/client.ts";
 import type { Query } from "../../api/useQuery.ts";
 import { useFolders } from "../../app/Folders.tsx";
 import { gameBrowserHost } from "../../app/game-host.ts";
-import { gameDate, gameResult, shortCommanders, type DeckRecord } from "../../domain/gameHistory.ts";
+import { gameDate, gameResult, seatDeck, shortCommanders, type DeckRecord } from "../../domain/gameHistory.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ConfirmDialog, ErrorLine, ErrorPanel, Icon, IconButton, Loading, Select, TextField } from "../../ui/index.ts";
 import { Recap, RenameGame } from "./Recap.tsx";
@@ -44,7 +45,7 @@ export function SavedGames({ query, history, records }: {
   const deckId = records.some(r => r.deckId === picked) ? picked : null;
   const deckName = (game: GameHistoryItem) => game.deckId === undefined ? game.preconName : library.get(game.deckId)?.name;
   const matches = games.filter(game => (deckId === null || game.deckId === deckId) && (filter === "All results" || gameResult(game) === filter) &&
-    [game.title, deckName(game), ...game.seats.flatMap(s => s.commanders)]
+    [game.title, formatOf(game.format).name, deckName(game), ...game.seats.map(seatDeck)]
       .join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   const collapsed = records.filter((r, i) => i < CHIPS || r.deckId === deckId), hidden = records.length - collapsed.length;
   const pick = (id: number | null) => { setPicked(id); setCount(PAGE); };
@@ -59,7 +60,7 @@ export function SavedGames({ query, history, records }: {
       <button type="button" aria-pressed={deckId === null} onClick={() => pick(null)}>All decks <span>{games.length}</span></button>
       {(allDecks ? records : collapsed).map(record => {
         const deck = library.get(record.deckId), seat = games.find(g => g.deckId === record.deckId && g.seats.length)?.seats[0];
-        const name = deck?.name ?? (seat?.commanders.join(" + ") || "Deleted deck");
+        const name = deck?.name ?? (seatDeck(seat) || "Deleted deck");
         return <button key={record.deckId} type="button" title={name} aria-pressed={record.deckId === deckId} onClick={() => pick(record.deckId === deckId ? null : record.deckId)}>
           <span className={styles.thumb}><DeckThumbnail cards={deck?.commander_art ?? seat?.art} className={styles.image} /></span>
           <strong>{name}</strong><WinLoss record={record} />
@@ -71,14 +72,14 @@ export function SavedGames({ query, history, records }: {
       const deck = deckName(game), commander = game.seats[0]?.commanders.join(" + ");
       const title = game.title || deck || commander || (game.seats.length ? "Deleted deck" : "Playtest");
       const details = game.title && deck ? [deck, game.preconName && commander] : [commander !== title && commander];
-      const meta = [...details, !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
+      const meta = [formatOf(game.format).name, ...details, !game.seats.length && "From a playtest"].filter(Boolean).join(", ");
       const result = gameResult(game), winner = game.outcome?.kind === "win" ? game.outcome.winner : null;
       return <div className={styles.row} key={game.id}>
         <button className={styles.open} onClick={() => setOpen({ game, action: "recap" })}>
           <strong className={styles.result} data-won={result === "Won" || undefined}>{result}</strong>
           <span className={styles.copy}><strong title={title}>{title}</strong><small title={meta}>{meta}</small></span>
           <span className={styles.seats}>{game.seats.slice(1).map((seat, i) => {
-            const name = seat.commanders.join(" + ") || "Unknown commander", won = winner === i + 1;
+            const name = seatDeck(seat) || "Unknown deck", won = winner === i + 1;
             return <span key={i} title={won ? `${name}, won` : name} data-won={won || undefined}>
               <span className={styles.thumb}><DeckThumbnail cards={seat.art} className={styles.image} /></span>
               <span className={styles.name}>{shortCommanders(seat.commanders) || name}</span>{won && <span className="visually-hidden">won</span>}

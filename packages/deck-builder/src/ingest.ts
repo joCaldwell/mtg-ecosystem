@@ -68,6 +68,7 @@ export interface ScryfallCard {
   layout: string;
   /** Every format's status: https://scryfall.com/docs/api/cards#gameplay-fields */
   legalities?: Record<string, string>;
+  rarity?: string;
   card_faces?: ScryfallFace[];
   /** Nullable Game Changer flag: https://scryfall.com/docs/api/cards */
   game_changer?: boolean | null;
@@ -98,6 +99,7 @@ export interface CardRow {
   colors_count: number;
   ci_count: number;
   legalities: string;
+  rarity: string | null;
   is_commander: number;
   game_changer: number | null;
   layout: string;
@@ -184,6 +186,7 @@ export function toRow(card: ScryfallCard): CardRow | null {
       const status = card.legalities?.[legality];
       return status ? [[legality, status]] : [];
     }))),
+    rarity: card.rarity ?? null,
     is_commander: isCommander ? 1 : 0,
     game_changer: card.game_changer == null ? null : Number(card.game_changer),
     layout: card.layout,
@@ -212,12 +215,12 @@ INSERT INTO cards (
   oracle_id, name, mana_cost, cmc, type_line, oracle_text,
   power, toughness, loyalty, power_num, toughness_num, loyalty_num,
   colors, color_identity, colors_mask, ci_mask, colors_count, ci_count,
-  legalities, is_commander, game_changer, layout, faces_json, search_text, full_search_text, search_name, image_small, image_normal, image_art_crop, artist, retired
+  legalities, rarity, is_commander, game_changer, layout, faces_json, search_text, full_search_text, search_name, image_small, image_normal, image_art_crop, artist, retired
 ) VALUES (
   :oracle_id, :name, :mana_cost, :cmc, :type_line, :oracle_text,
   :power, :toughness, :loyalty, :power_num, :toughness_num, :loyalty_num,
   :colors, :color_identity, :colors_mask, :ci_mask, :colors_count, :ci_count,
-  :legalities, :is_commander, :game_changer, :layout, :faces_json, :search_text, :full_search_text, :search_name, :image_small, :image_normal, :image_art_crop, :artist, :retired
+  :legalities, :rarity, :is_commander, :game_changer, :layout, :faces_json, :search_text, :full_search_text, :search_name, :image_small, :image_normal, :image_art_crop, :artist, :retired
 )
 ON CONFLICT(oracle_id) DO UPDATE SET
   name = excluded.name, mana_cost = excluded.mana_cost, cmc = excluded.cmc,
@@ -228,7 +231,7 @@ ON CONFLICT(oracle_id) DO UPDATE SET
   color_identity = excluded.color_identity, colors_mask = excluded.colors_mask,
   ci_mask = excluded.ci_mask, colors_count = excluded.colors_count,
   ci_count = excluded.ci_count,
-  legalities = excluded.legalities, is_commander = excluded.is_commander, game_changer = excluded.game_changer,
+  legalities = excluded.legalities, rarity = excluded.rarity, is_commander = excluded.is_commander, game_changer = excluded.game_changer,
   image_small = excluded.image_small, image_normal = excluded.image_normal,
   image_art_crop = excluded.image_art_crop, artist = excluded.artist, retired = 0,
   layout = excluded.layout, faces_json = excluded.faces_json,

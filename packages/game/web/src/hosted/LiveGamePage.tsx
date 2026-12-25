@@ -1,4 +1,5 @@
-import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, nameSeats, ReportForm, unpackReplay, useReport } from "../app/session.ts";
+import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, nameSeats, setTable, ReportForm, unpackReplay, useReport } from "../app/session.ts";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -62,7 +63,7 @@ export function LiveGameStarting({ launch, host, onBack, onConflict }: {
   }, [launch]);
   const retry = () => {
     const nextRequestId = error?.keepRequestId ? launch.requestId : crypto.randomUUID();
-    if (!host.beginLaunch?.(launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
+    if (!host.beginLaunch?.(launch.format, launch.seats, nextRequestId, launch.server, launch.title, launch.onCreated)) onBack();
   };
   return <div className={styles.page}>
     <h1 className={styles.hidden}>Game</h1>
@@ -194,6 +195,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms }] : []) } : undefined, [game, record?.at]);
   // Out of a game the others play on: there is nothing left to leave.
   const out = !!game?.shared && game.seats.some(({ seat, outcome }) => seat === game.viewer && outcome === "lost");
+  setTable(game?.seats.map(({ deck_name }) => deck_name ?? null) ?? [], game ? formatOf(game.format).life : null);
   // People who wait for each other are told why, and may leave.
   const waitingStart = !!game && game.starting && !game.shared, inactive = !!game && game.state !== "active" && !waitingStart;
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";

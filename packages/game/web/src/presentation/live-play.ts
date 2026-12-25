@@ -1,4 +1,4 @@
-import { allByName, byName, seatName } from './seat-names.ts';
+import { allByName, byName, lowLife, seatDeck, seatName } from './seat-names.ts';
 import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
@@ -40,7 +40,8 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   const commanderName = (c: { readonly oracle_id: string }) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
-    return names.length ? { commander: names.join(' & ') } : {};
+    const shown = names.join(' & ') || seatDeck(player);
+    return { ...(shown ? { commander: shown } : {}), ...lowLife() };
   };
   // Commander damage on a player, each commander on its own (CR 903.10a): the
   // viewer's always show on other players; any other once it has dealt some.
@@ -66,11 +67,14 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   };
   const inZone = (zone: ZoneName, owner: number) => view.objects.filter((object) => object.zone.zone === zone && object.owner === owner);
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
-  const command = (id: string, owner: number): PlayZone => {
+  /** The command zone, or none in a game without commanders while it is empty. */
+  const command = (id: string, owner: number): PlayZone[] => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
       id: `emblem:${owner}:${index}`, name: emblemMaker(e, printed) ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
-    return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
+    const cards = inZone('command', owner);
+    if (!view.commanders.length && !cards.length && !emblems.length) return [];
+    return [{ ...zone(id, 'Command', cards), ...(emblems.length ? { emblems } : {}) }];
   };
   const viewer = view.players.find((player) => player.player === view.viewer);
   // Why a player is out, after their name, as the log words it.
@@ -94,7 +98,7 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
       keywords: player.keywords?.map(playerKeywordBadge) ?? [],
       designations: playerDesignations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       // A command zone is public (CR 408.2): shown in the rail with this seat's board.
-      zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
+      zones: command(`command:${seatHandle(player.player)}`, player.player).map((shown) => ({ ...shown, seat: seatHandle(player.player) })),
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
@@ -112,7 +116,7 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
-      designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
+      designations: viewer ? playerDesignations(viewer) : [], zones: command('command', view.viewer), damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...skips(view.viewer), ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },

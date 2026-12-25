@@ -1,14 +1,16 @@
 // Actions for the card in the details pane, including a touch-accessible way
 // to start a bulk selection.
 
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { api, type DeckCard } from "../../../api/client.ts";
 import { Button, Icon } from "../../../ui/index.ts";
-import { useDeck } from "../DeckStore.tsx";
+import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
 import styles from "./CardActions.module.css";
 
 export function CardActions({ oracleId, owned }: { oracleId: string; owned: DeckCard | undefined }) {
   const { deckId, run } = useDeck();
+  const { deck } = useDeckState();
   const ui = useDeckUi();
   const remove = () => run(() => api.removeCard(deckId, oracleId));
 
@@ -37,6 +39,9 @@ export function CardActions({ oracleId, owned }: { oracleId: string; owned: Deck
   return (
     <div className={styles.actions}>
       <Button aria-pressed={ui.selected.includes(oracleId)} onClick={() => ui.toggleSelected(oracleId)}>Select card</Button>
+      {/* A deck of a format without commanders goes by one card's art. */}
+      {deckId > 0 && !formatOf(deck.format).commanders && deck.cover_oracle_id !== oracleId &&
+        <Button onClick={() => void run(() => api.setDeckCover(deckId, oracleId))}>Use as cover</Button>}
       {/* A commander or companion is changed through its role first. */}
       {owned.role === "card" && <>
         <Button onClick={() => void run(() => api.updateCard(deckId, oracleId, { maybe: true }))}>Move to maybe</Button>

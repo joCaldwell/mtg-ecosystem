@@ -6,7 +6,7 @@ import { FirstRun } from "./FirstRun.tsx";
 import { Fragment, useEffect, useState } from "react";
 import { type DeckSummary } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
-import { CardRef, DeckCard, DeckGrid } from "../../mtg/index.ts";
+import { CardRef, DeckCard, DeckGrid, DeckLead } from "../../mtg/index.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import {
   Button,
@@ -28,7 +28,7 @@ import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
 
 function Commanders({ deck }: { deck: DeckSummary }) {
-  if (deck.commanders.length === 0) return <Text tone="faint">none yet</Text>;
+  if (deck.commanders.length === 0) return <DeckLead format={deck.format} />;
   // A card name inside a row would swallow the click; send it to the deck instead.
   const open = () => navigate({ page: "deck", deckId: deck.id });
   return (
