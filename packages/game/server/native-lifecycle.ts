@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { timingSafeEqual } from "node:crypto";
 import * as sqlite from "node:sqlite";
 import { parseSeatBootstrap, type BoardAnswer, type BoardExport, type BoardStart } from "@multiverse/game-server-sdk";
-import type { GameIdentity, GameRecord, GameStopTarget, NativeGameAdapter, GameDiagnosticSink, ReplayDecisionLocator } from "../shared/contracts.ts";
+import type { GameIdentity, GameStopTarget, HostGameRef, OpponentMode, SeatCall, NativeGameAdapter, GameDiagnosticSink, ReplayDecisionLocator } from "../shared/contracts.ts";
 import { nativeDiagnostics, nativeFailureCause, type NativeDiagnosticCause, type NativeFileDetail } from "./native-diagnostics.ts";
 import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeRequestAllowed } from "./native-routes.ts";
@@ -27,6 +27,8 @@ interface Running {
   live?: boolean;
   stopping: boolean;
   binding: string;
+  /** Seats its worker plays. */
+  bots: number;
 }
 export interface NativeLifecycleOptions {
   executable: string; identity: GameIdentity; directory: string; humanOrigin: string; diagnostic?: GameDiagnosticSink;
@@ -36,7 +38,7 @@ export type NativeLifecycleAdapter = NativeGameAdapter & { close(): Promise<void
  * deck or by the card's board handle: any text of 1-64 bytes, sent back in `Observation.card_looks`. */
 type NativeStart =
   | { decks: { decks: { commanders: string[]; cards: { oracle_id: string; count: number }[] }[]; looks?: Record<string, (string | null)[]>[] } }
-  | { board: { board: BoardStart; looks?: Record<string, string>; opponents: GameRecord["opponents"] } };
+  | { board: { board: BoardStart; looks?: Record<string, string>; opponents: OpponentMode[] } };
 /** Rust `start::MAX_START_BYTES`: a saved board. */
 const MAX_START_BYTES = 1536 * 1024;
 /** The board a rules error left (Rust `KEPT_BOARD_FILE`): a saved board's cards with all the game did to them. */
@@ -105,14 +107,17 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
     if (!/^[a-f0-9]{32}$/.test(game.id)) throw unavailable();
     return join(options.directory, game.id);
   };
-  const bootstrap = (game: GameRecord, observe?: NativeFileObserver) =>
-    readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe);
-  const validate = (bytes: string, game: GameRecord) => {
+  /** Only seat 0 has a bearer yet. */
+  const bootstrap = (game: SeatCall, observe?: NativeFileObserver) => {
+    if (game.seat !== 0) throw unavailable();
+    return readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe);
+  };
+  const validate = (bytes: string, game: SeatCall) => {
     try {
       const seat = parseSeatBootstrap(bytes);
       const authorized = parseSeatBootstrap(bootstrap(game));
       if (!timingSafeEqual(Buffer.from(seat.capability), Buffer.from(authorized.capability))) return false;
-      return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === options.humanOrigin && seat.engine_build_id === game.identity.engine_build_id && seat.server_build_id === game.identity.server_build_id;
+      return seat.viewer === game.seat && seat.match_id === game.id && seat.server_origin === options.humanOrigin && seat.engine_build_id === game.identity.engine_build_id && seat.server_build_id === game.identity.server_build_id;
     } catch { return false; }
   };
   const generation = (directory: string): number => {
@@ -215,8 +220,9 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         if (game.practice && !existsSync(join(directory, "binding.json"))) throw unavailable();
         privateDirectory(directory);
         const epoch = generation(directory);
-        const decks = game.bots && [game.deck, ...game.bots];
-        const immutableBinding = JSON.stringify([decks ?? [game.deck.sha256, game.opponents, game.board_looks], game.identity, options.humanOrigin]);
+        const { decks } = game, opponents = game.modes.slice(1) as OpponentMode[];
+        if (game.modes[0] !== "person" || game.modes.lastIndexOf("person") > 0) throw unavailable();
+        const immutableBinding = JSON.stringify([decks ?? [game.deck_sha256, opponents, game.board_looks], game.identity, options.humanOrigin]);
         cause = "state_unavailable";
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
@@ -232,14 +238,14 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
           const native = seatDecks();
           if (!native && !board) throw unavailable();
           if (native && decks) {
-            const looks = decks.map(deck => "deck_looks" in deck ? deck.deck_looks ?? {} : {});
+            const looks = decks.map(deck => deck.looks ?? {});
             start = { decks: { decks: native, ...(looks.some(row => Object.keys(row).length) && { looks }) } };
           } else {
-            start = { board: { board: board!, opponents: game.opponents!, ...(game.board_looks && { looks: game.board_looks }) } };
+            start = { board: { board: board!, opponents, ...(game.board_looks && { looks: game.board_looks }) } };
           }
         }
         cause = "startup_failure";
-        const bindingPayload = { version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, start };
+        const bindingPayload = { version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck_sha256, human_origin: options.humanOrigin, start };
         if (catalogService) {
           // The warm service writes the match before its host starts; the host does it if this fails.
           if (!existsSync(join(directory, "registry", "matches", game.id, "record.json"))) {
@@ -251,7 +257,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         child.stdin!.on("error", () => {});
         const stderr = stderrTail(child);
         const joined = new Promise<void>(resolve => { child.once("close", () => resolve()); child.once("error", () => resolve()); });
-        const state: Running = { child, joined, ready: Promise.resolve(), stopping: false, binding: immutableBinding };
+        const state: Running = { child, joined, ready: Promise.resolve(), stopping: false, binding: immutableBinding, bots: opponents.length };
         running.set(game.id, state);
         child.once("exit", (code, signal) => {
           const cause = state.stopping ? "child_exit_during_stop" : "child_exit";
@@ -284,7 +290,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
             if (signal.aborted || state.stopping || generation(directory) !== epoch) throw unavailable();
             state.origin = ready.origin; state.session = ready.session; state.catalog = ready.catalog_sha256;
             cause = "private_file";
-            if (!validate(bootstrap(game, detail => { fileDetail = detail; }), game)) { cause = "identity_failure"; throw unavailable(); }
+            if (!validate(bootstrap({ ...game, seat: 0 }, detail => { fileDetail = detail; }), { ...game, seat: 0 })) { cause = "identity_failure"; throw unavailable(); }
             if (signal.aborted || state.stopping || generation(directory) !== epoch || !same(game.identity, options.identity)) throw unavailable();
             state.live = true;
           } catch (error) {
@@ -308,8 +314,8 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         operator: observe => readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe, "operator"),
         readStatus: observe => readPrivate(join(root(game), "status.json"), 65_536, observe), diagnostic });
     },
-    async board(game, signal) {
-      const fault = game.pause === "rule_fault", state = running.get(game.id);
+    async board(game, fault, signal) {
+      const state = running.get(game.id);
       if (!fault && (!state?.origin || state.stopping || !state.live)) throw unavailable();
       // After an error the host may be gone, and its match stands where the
       // error left it; at a limit the host stands still with the same file.
@@ -364,7 +370,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
         signal.throwIfAborted();
       } catch (error) { diagnostic(game.id, "stop", nativeFailureCause(error, signal, cause)); throw error; }
     },
-    async proxy(game, request, signal) {
+    async proxy({ request, ...game }, signal) {
       const state = running.get(game.id);
       signal.throwIfAborted();
       if (!same(game.identity, options.identity)) throw unavailable();

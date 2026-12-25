@@ -4,7 +4,8 @@
 // ending it, so the site can resume it exactly after reconnecting.
 import { gzipSync } from "node:zlib";
 import type { BoardStart } from "@multiverse/game-server-sdk";
-import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest, ReplayDecisionLocator } from "../shared/contracts.ts";
+import type { GameStopTarget, HostGame, HostGameRef, NativeGameAdapter, NativeGameProxyRequest, NativeGameStatus, ReplayDecisionLocator, SeatCall } from "../shared/contracts.ts";
+import { seatCall } from "./host-game.ts";
 import { CLOSE, collectOpening, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
@@ -34,8 +35,11 @@ interface SpeculativeSlot {
   controller: AbortController;
   ready: boolean;
 }
-const STOP_REASONS = new Set(["consumer_failed", "rule_fault", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "completed", "shutdown", "owner_deleted"]);
+const STOP_REASONS = new Set(["consumer_failed", "rule_fault", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "person_gone", "completed", "shutdown", "owner_deleted"]);
 const hexGameId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+/** A game standing at a table: nothing stopped it and nobody has won. */
+const playing = (status: NativeGameStatus): boolean =>
+  status.outcome === null && !status.people.some(person => person.clock_expired) && !status.rule_fault && status.consumers.every(c => c === "running");
 const gameId = (value: unknown) => typeof value === "object" && value !== null && hexGameId((value as GameStopTarget).id);
 
 /** Runs until the key is revoked or `signal` aborts; reconnects otherwise. */
@@ -176,7 +180,7 @@ async function perform(
     if (!adapter.branch || !gameId(args.source) || !gameId(args.target) || !args.locator || typeof args.locator !== "object") throw new Error("Invalid branch");
     const locator = args.locator as ReplayDecisionLocator;
     if (!hexGameId(locator.game_id) || typeof locator.cursor !== "string" || typeof locator.decision_token !== "string") throw new Error("Invalid branch");
-    return adapter.branch(args.source as GameRecord, args.target as GameRecord, locator, signal);
+    return adapter.branch(args.source as HostGameRef, args.target as HostGameRef, locator, signal);
   }
   if (op === "claim") {
     if (!hexGameId(args.id)) throw new Error("Invalid game");
@@ -191,7 +195,12 @@ async function perform(
     return { claimed: true };
   }
   if (!gameId(args.game)) throw new Error("Invalid game");
-  const game = args.game as GameRecord;
+  const game = args.game as HostGame;
+  const seat = (): SeatCall => {
+    const call = args.game as SeatCall;
+    if (!Number.isSafeInteger(call.seat) || call.seat < 0) throw new Error("Invalid seat");
+    return call;
+  };
   switch (op) {
     case "ensure": {
       if (args.speculative === true) {
@@ -217,8 +226,8 @@ async function perform(
           if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
           const status = await adapter.status(game, combined);
           if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot) throw new Error("Speculative match cancelled");
-          if (status.outcome !== null || status.human_clock_expired || status.rule_fault || !status.consumers.every(c => c === "running")) throw new Error("Speculative match not ready");
-          const collected = await collectOpening(adapter, { ...game, catalog_sha256: status.catalog_sha256 }, combined);
+          if (!playing(status)) throw new Error("Speculative match not ready");
+          const collected = await collectOpening(adapter, seatCall({ ...game, catalog_sha256: status.catalog_sha256 }, 0), combined);
           if (combined.aborted || games.size > 0 || speculative.get(game.id) !== slot || !collected?.opening) throw new Error("Speculative opening unavailable");
           slot.ready = true;
           return packJson({ status, opening: { bootstrap_file: collected.bootstrap_file, ...collected.opening } });
@@ -244,14 +253,14 @@ async function perform(
       await adapter.ensure(game, signal, board);
       if (args.with_status !== true) return null;
       const status = await adapter.status(game, signal);
-      if (args.opening === true && status.outcome === null && !status.human_clock_expired && !status.rule_fault && status.consumers.every(c => c === "running")) {
-        const collected = await collectOpening(adapter, { ...game, catalog_sha256: status.catalog_sha256 }, signal).catch(() => undefined);
+      if (args.opening === true && playing(status)) {
+        const collected = await collectOpening(adapter, seatCall({ ...game, catalog_sha256: status.catalog_sha256 }, 0), signal).catch(() => undefined);
         if (collected?.opening) return packJson({ status, opening: { bootstrap_file: collected.bootstrap_file, ...collected.opening } });
       }
       return { status };
     }
     case "status": return adapter.status(game, signal);
-    case "board": return packJson(await adapter.board(game, signal));
+    case "board": return packJson(await adapter.board(game, args.fault === true, signal));
     case "last_answer": return adapter.lastAnswer(game, signal);
     case "stop": {
       if (!STOP_REASONS.has(String(args.reason))) throw new Error("Invalid stop");
@@ -264,11 +273,11 @@ async function perform(
       if (!adapter.proxy) throw new Error("No proxy");
       const request = args.request as NativeGameProxyRequest;
       if (!request || !["GET", "POST"].includes(request.method) || typeof request.path !== "string" || typeof request.body !== "string" || typeof request.authorization !== "string") throw new Error("Invalid request");
-      const reply = await adapter.proxy(game, { method: request.method, path: request.path, body: request.body, authorization: request.authorization }, signal);
+      const reply = await adapter.proxy({ ...seat(), request: { method: request.method, path: request.path, body: request.body, authorization: request.authorization } }, signal);
       // The relay hop carries large bodies gzipped (server-relay.ts unpacks).
       return reply.body.length < 1024 ? reply : { status: reply.status, gzip: gzipSync(reply.body, { level: 3 }).toString("base64") };
     }
-    case "bootstrap": return adapter.humanBootstrap(game, signal);
-    case "open": return packJson(await collectOpening(adapter, game, signal));
+    case "bootstrap": return adapter.humanBootstrap(seat(), signal);
+    case "open": return packJson(await collectOpening(adapter, seat(), signal));
   }
 }

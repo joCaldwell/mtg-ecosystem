@@ -103,13 +103,7 @@ fn turn_history_life_loss_last_turn_and_discard() {
         );
         check(&g, "can_act 1=n");
         if discarded {
-            exec(&mut g, "act 2; pickc 3");
-            let d = g.expect_decision(0, Reason::OrderCosts);
-            let ans = d
-                .pick_one(&Candidate::CostTerm { order: vec![0, 1] })
-                .unwrap();
-            g.reply(&d, ans);
-            exec(&mut g, "settle");
+            exec(&mut g, "act 2; pickc 3; settle");
         } else {
             exec(&mut g, "land 3");
         }
