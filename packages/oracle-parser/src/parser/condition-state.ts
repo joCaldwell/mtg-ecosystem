@@ -167,7 +167,7 @@ export function parseStatePredicate(c: Cursor, g: Pick<ConditionGrammar, "parseZ
     })
     ?? c.attempt((c): ObjectFilter | null => {
       c.word("a", "an");
-      return parseColorSetPredicate(c) ?? parseFilterExpression(c, true);
+      return parseColorSetPredicate(c) ?? parseFilterExpression(c, { predicate: true });
     });
 }
 

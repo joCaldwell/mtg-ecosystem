@@ -58,11 +58,18 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Destroy all creatures of the creature type of your choice.", ([a]) => assert.ok(a.kind === "spell")],
     ["Return all permanents of the color of your choice to their owners' hands.", ([a]) => assert.ok(a.kind === "spell")],
     ["Whenever you cast a Vehicle or artifact creature spell, draw a card.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Vehicle"\]},{"types":\["artifact","creature"\]}\]}\],"cls":"spell"/)],
+    ["Other snow and Zombie creatures you control get +1/+1.", a => assert.match(JSON.stringify(a), /"other":true,"allOf":\[{"anyOf":\[{"supertypes":\["snow"\]},{"subtypes":\["Zombie"\]}\]}\],"types":\["creature"\],"control":"you"/)],
+    ["Creatures and nonbasic lands your opponents control enter tapped.", a => assert.match(JSON.stringify(a), /"control":"opponent","anyOf"/)],
+    ["Green creatures and white creatures can't block.", a => assert.match(JSON.stringify(a), /"ref":"each","filter":{"anyOf":/)],
+    ["Destroy all Auras and Equipment attached to target creature.", a => assert.match(JSON.stringify(a), /"allOf":\[{"anyOf":\[{"subtypes":\["Aura"\]},{"subtypes":\["Equipment"\]}\]}\],"attachedTo"/)],
     ["Destroy target Elf or Goblin creature.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"subtypes":\["Elf"\]},{"subtypes":\["Goblin"\]}\]}\],"types":\["creature"\]/)],
   ]);
   runRejects([
     ["Destroy target artifact or enchantment creature."],
     ["Destroy target Elf or artifact creature."],
+    ["Attacking Ninjas and Rogues you control get +1/+1.", "Enchantment"],
+    ["White creatures and nonbasic lands your opponents control enter tapped.", "Enchantment"],
+    ["Destroy all white creatures and black creatures you control."],
     ["Destroy each permanent that isn't an artifact creature."],
     ["Each opponent sacrifices an artifact or creature of their choice with flying."],
     ["Destroy target creature. If a creature card is put into a graveyard, return it to the battlefield under your control."],

@@ -6,7 +6,7 @@ import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { parseCostList } from "./costs.ts";
-import { parseEachFilter, parsePlayerRef } from "./refs.ts";
+import { parseCounted, parsePlayerRef } from "./refs.ts";
 import { parseUnit } from "./units.ts";
 
 const PAYMENT_VERBS: Record<string, string> = {
@@ -40,7 +40,7 @@ export function parseUnlessPayment(c: Cursor): Extract<Condition, { condition: "
     c.pos += 1 + (consumed < rest.tokens.length ? rest.original[consumed] : c.tokens.length - c.pos - 1);
     // "pays {1} for each card in your graveyard": one total mana payment.
     const scalable = cost.length === 1 && cost[0].cost === "mana" && !cost[0].symbols.includes("X");
-    const eachUnit = (c: Cursor) => c.words("for", "each") ? parseUnit(c, { objects: parseEachFilter }) : null;
+    const eachUnit = (c: Cursor) => c.words("for", "each") ? parseUnit(c, { objects: parseCounted }) : null;
     // "pays {2} plus an additional {1} for each Faerie you control": the
     // printed mana and the scaled mana are one total payment (CR 118.12a).
     const additional = scalable ? c.attempt((c): Cost | null => {

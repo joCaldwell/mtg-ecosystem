@@ -74,13 +74,13 @@ function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): Objec
       if (c.word("that's") === null && !c.words("that", "is") && !c.words("that", "are")) return null;
       if (c.word("both") !== null) {
         // "both red and white" states the conjunction of exactly two colors.
-        const both = parseFilterExpression(c, true);
+        const both = parseFilterExpression(c, { predicate: true });
         return both && Object.keys(both).length === 1 && both.colors?.length === 2 ? both : null;
       }
       const colorSet = parseColorSetPredicate(c);
       if (colorSet) return colorSet;
       c.word("a", "an");
-      return parseObjectRelationPredicate(c) ?? parseFilterExpression(c, true);
+      return parseObjectRelationPredicate(c) ?? parseFilterExpression(c, { predicate: true });
     });
     if (predicate) {
       // "that's an artifact or that has mana value 3 or less": two relative
@@ -88,7 +88,7 @@ function parseHistoryAndPredicateQualifier(c: Cursor, head: ObjectFilter): Objec
       const alternative = c.attempt(c => c.word("or") !== null && c.isWord("that") ? parseFilterQualifier(c, head) : null);
       return alternative ? { anyOf: [predicate, alternative] } : predicate;
     }
-    const negatedPredicate = parseNegatedPredicate(c, c => parseFilterExpression(c, true));
+    const negatedPredicate = parseNegatedPredicate(c, c => parseFilterExpression(c, { predicate: true }));
     if (negatedPredicate) return negatedPredicate;
     const relation = parseObjectRelationPredicate(c);
     if (relation) return relation;
@@ -237,6 +237,8 @@ function parseControlOwnershipAndZoneQualifier(c: Cursor): ObjectFilter | null {
     if (c.words("you", "don't", "control")) return { control: "not-you" };
     if (c.words("an", "opponent", "controls") || c.words("your", "opponents", "control")) return { control: "opponent" };
     if (c.words("that", "player", "controls") || c.words("that", "opponent", "controls")) return { control: "that-player" };
+    if (c.words("you", "own", "or", "control") || c.words("you", "control", "or", "own")) return { anyOf: [{ own: "you" }, { control: "you" }] };
+    if (c.words("you", "neither", "own", "nor", "control")) return { own: "not-you", control: "not-you" };
     if (c.words("you", "own")) return { own: "you" };
     if (c.words("you", "don't", "own")) return { own: "not-you" };
     // CR 123.4: "with a sticker on it" is a stickered object; a named kind
@@ -299,35 +301,24 @@ function parseControlOwnershipAndZoneQualifier(c: Cursor): ObjectFilter | null {
       return !total || zone?.owner === "all-players" || zone?.owner === "all-opponents" ? zone : null;
     });
     if (zone) {
-      // "from your hand or graveyard": the candidate is in either of that
-      // player's zones; the shared possessive covers the bare second zone.
-      const alternative = c.attempt((c): ZoneRef | null => {
-        if (zone.position || !zone.owner || !["hand", "graveyard", "library"].includes(zone.zone)) return null;
-        const join = parseLogicalJoin(c);
-        if (join !== "or" && join !== "and-or") return null;
-        const second = c.word("hand", "graveyard", "library") as "hand" | "graveyard" | "library" | null;
-        // A following "and"/"or" that adds a third zone is not a two-zone
-        // union; one that starts the next verb ("… or graveyard and exile it")
-        // ends the zone phrase.
+      // "from your hand or graveyard", "from target player's hand and
+      // graveyard", "in graveyards and libraries": the candidate is in either
+      // zone, and the owner covers the bare second one (CR 400.1).
+      const second = c.attempt((c): ZoneRef | null => {
+        const previous = c.tokens[c.pos - 1];
+        if (zone.position || previous?.kind !== "word" || previous.possessive) return null;
+        const plural = previous.value === PLURAL_PERSONAL_ZONES[zone.zone];
+        if ((!plural && previous.value !== zone.zone) || (plural ? preposition !== "in" && !zone.owner : !zone.owner)) return null;
+        if (!parseLogicalJoin(c)) return null;
+        const next = (Object.keys(PLURAL_PERSONAL_ZONES) as ZoneRef["zone"][]).find(name =>
+          name !== zone.zone && c.word(plural ? PLURAL_PERSONAL_ZONES[name] : name) !== null);
+        // A third zone is not a two-zone union; a following verb ("… or
+        // graveyard and exile it") ends the zone phrase.
         const after = c.peek(1);
         const more = c.isWord("or", "and") && after?.kind === "word" && PERSONAL_ZONE_WORDS.has(after.value);
-        if (!second || second === zone.zone || more || c.isPunct("/")) return null;
-        return { zone: second, owner: zone.owner };
+        return next && !more && !c.isPunct("/") ? { zone: next, ...(zone.owner ? { owner: zone.owner } : {}) } : null;
       });
-      if (alternative) return { anyOf: [{ zone }, { zone: alternative }] };
-      // "in graveyards and libraries": ownerless plural zones joined by and/or
-      // (members of either zone, whoever owns them; CR 400.1).
-      const pooled = c.attempt((c): ZoneRef | null => {
-        if (preposition !== "in") return null;
-        const previous = c.tokens[c.pos - 1];
-        if (zone.owner || zone.position || previous?.kind !== "word" || previous.value !== PLURAL_PERSONAL_ZONES[zone.zone]) return null;
-        if (c.word("and", "or") === null) return null;
-        const word = c.word(...Object.values(PLURAL_PERSONAL_ZONES));
-        const second = Object.keys(PLURAL_PERSONAL_ZONES).find(key => PLURAL_PERSONAL_ZONES[key] === word);
-        if (!second || second === zone.zone || c.isWord("and", "or") || c.isPunct("/")) return null;
-        return { zone: second as ZoneRef["zone"] };
-      });
-      return pooled ? { anyOf: [{ zone }, { zone: pooled }] } : { zone };
+      return second ? { anyOf: [{ zone }, { zone: second }] } : { zone };
     }
     const fromPool = c.attempt(c => {
       if (c.word("from") === null) return null;

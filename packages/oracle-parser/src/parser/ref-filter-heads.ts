@@ -1,10 +1,8 @@
-// Nominal classification, branch/union heads, ability heads, and object-relation predicates.
+// Nominal classification, ability heads, and object-relation predicates.
 
 import type { CombatDefender, ObjectFilter, ObjectRef } from "../ast.ts";
-import { CARD_TYPES, COLORS, OBJECT_CLASSES, STATUS_WORDS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
+import { CARD_TYPES, OBJECT_CLASSES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
-import { characteristicSubtypeFamily } from "./characteristics.ts";
-import { parseFilterExpression } from "./ref-filters.ts";
 import { isPluralPlayerRef, parsePlayerRef } from "./ref-players.ts";
 import { parseObjectRef } from "./ref-objects.ts";
 
@@ -13,6 +11,7 @@ import { parseObjectRef } from "./ref-objects.ts";
 // ---------------------------------------------------------------------------
 
 export type NominalClass = "type" | "class" | "subtype" | "player";
+export interface Nominal { cls: NominalClass; word: string; width: number }
 
 /** Canonical subtype form: singularized, first letter capitalized ("Elves" → "Elf"). */
 export function canonicalSubtype(raw: string): string {
@@ -34,7 +33,7 @@ export function classifyNominal(value: string, raw: string): { cls: NominalClass
 /** The nominal at the cursor and its token width. "Time Lord" is the one
  * two-word creature subtype (CR 205.3m), so it can join a nominal list
  * ("a Time Lord or Alien spell") like any one-word subtype. */
-export function nominalAt(c: Cursor): { cls: NominalClass; word: string; width: number } | null {
+export function nominalAt(c: Cursor): Nominal | null {
   const t = c.peek();
   if (t?.kind !== "word" || t.possessive) return null;
   const next = c.peek(1);
@@ -44,86 +43,10 @@ export function nominalAt(c: Cursor): { cls: NominalClass; word: string; width: 
   return nominal && { ...nominal, width: 1 };
 }
 
-/** May these two nominal classes appear in one or-list? ("creature or player") */
-export function orCompatible(a: NominalClass, b: NominalClass): boolean {
-  if (a === "class" || b === "class") return a === b;
-  return true;
-}
-
-/** Repeated plural card heads under one enclosing count denote a union of
- * candidate classes, not independently counted selections. Keep prenominal
- * restrictions in their own branch; trailing qualifiers apply to the union.
- * Circuitous Route/Map the Frontier use "basic land cards and/or Gate cards".
- * CR 608.2c; https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
-export function parseRepeatedCardUnionHead(c: Cursor): ObjectFilter | null {
-  return c.attempt(c => {
-    const heads: { start: number; end: number }[] = [];
-    let finalJoin = false;
-    for (;;) {
-      const start = c.pos;
-      for (;;) {
-        const token = c.peek();
-        if (token?.kind !== "word" || token.possessive) return null;
-        c.pos++;
-        if (token.value === "cards") break;
-        // Independent articles/counts are selection slots, not predicates.
-        if (["a", "an", "another", "target", "each", "all"].includes(token.value)) return null;
-      }
-      heads.push({ start, end: c.pos });
-      const next = c.attempt(c => {
-        const comma = c.punct(",");
-        const join = parseLogicalJoin(c);
-        if (!comma && !join) return null;
-        if (join && join !== "and-or") return null;
-        if (join) finalJoin = true;
-        // An effect-list comma after the final union member belongs outside.
-        if (finalJoin && !join) return null;
-        return true;
-      });
-      if (!next) break;
-    }
-    if (heads.length < 2 || !finalJoin) return null;
-    const branches: ObjectFilter[] = [];
-    for (const head of heads) {
-      const sub = new Cursor(c.tokens.slice(head.start, head.end));
-      const filter = parseFilterExpression(sub, false);
-      if (!filter || !sub.done() || filter.cls !== "card") return null;
-      const { cls: _cls, ...branch } = filter;
-      branches.push(branch);
-    }
-    return { cls: "card", anyOf: branches };
-  });
-}
-
-/** Nashi: "legendary and/or enchantment cards" unions different kinds of
- * characteristics. Adjacent "legendary enchantment cards" stays conjunctive. */
-export function parseMixedCardAttributeUnionHead(c: Cursor): ObjectFilter | null {
-  return c.attempt(c => {
-    const atom = (c: Cursor): ObjectFilter | null => {
-      const word = c.anyWord();
-      if (!word) return null;
-      if (SUPERTYPES.has(word.value)) return { supertypes: [word.value] };
-      if (CARD_TYPES.has(word.value)) return { types: [word.value] };
-      return null;
-    };
-    const first = atom(c);
-    if (!first || parseLogicalJoin(c) !== "and-or") return null;
-    const second = atom(c);
-    if (!second || !!first.types === !!second.types || c.word("cards") === null) return null;
-    return { cls: "card", anyOf: [first, second] };
-  });
-}
-
-/** An OR can coordinate modifiers of a shared head ("instant or sorcery
- * cards") or independently qualified noun phrases ("legendary creature or
- * creature with mana value one"). Repeating the head, an article, or a
- * prenominal qualifier starts a new predicate term. A compound whose scope
- * cannot be distinguished from a shared suffix is deliberately unsupported.
- * CR 608.2c requires the complete English instruction to retain its meaning.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 /** Preserve the lexical conjunction until its grammatical role is known.
  * A union of candidate predicates is not a list of independent choices. */
-export function parseLogicalJoin(c: Cursor): "and" | "or" | "and-or" | null {
+export type Join = "and" | "or" | "and-or";
+export function parseLogicalJoin(c: Cursor): Join | null {
   return c.attempt(c => {
     if (c.word("and") !== null) {
       if (!c.punct("/")) return "and";
@@ -132,131 +55,6 @@ export function parseLogicalJoin(c: Cursor): "and" | "or" | "and-or" | null {
     return c.word("or") !== null ? "or" : null;
   });
 }
-
-/** A relative predicate can enumerate singular categories with repeated
- * articles: Lovisa's "that's a Barbarian, a Warrior, or a Berserker".
- * Require the explicit final OR before treating any intermediate comma as
- * union; repeated articles in ordinary selections still denote separate slots. */
-export function hasArticleNominalOrTail(c: Cursor): boolean {
-  const probe = new Cursor(c.tokens.slice(c.pos));
-  for (;;) {
-    if (probe.word("a", "an") === null) return false;
-    const nominal = probe.peek();
-    if (nominal?.kind !== "word" || nominal.possessive || !classifyNominal(nominal.value, nominal.raw)) return false;
-    probe.pos++;
-    const comma = probe.punct(",");
-    const join = parseLogicalJoin(probe);
-    if (join === "or") return true;
-    if (join || !comma) return false;
-  }
-}
-
-export function nominalOrScope(c: Cursor, previous: { cls: NominalClass; word: string }): "shared" | "branch" | "ambiguous" {
-  const start = c.isPunct(",") ? 1 : 0;
-  const probe = new Cursor(c.tokens.slice(c.pos + start));
-  const join = parseLogicalJoin(probe);
-  if (join !== "or" && join !== "and-or") return "shared";
-  const afterJoin = start + probe.pos;
-  const first = c.peek(afterJoin);
-  if (first?.kind !== "word" || first.possessive) return "shared";
-  if (["a", "an", "another", "other", "colorless", "multicolored", "monocolored", "activated", "triggered", "static", "mana", "loyalty"].includes(first.value)
-    || COLORS.has(first.value) || SUPERTYPES.has(first.value) || STATUS_WORDS.has(first.value)
-    || first.value.startsWith("non")) return "branch";
-  // "permanent or suspended card": the status of a card (CR 702.62b).
-  const afterFirst = c.peek(afterJoin + 1);
-  if (first.value === "suspended" && afterFirst?.kind === "word" && (afterFirst.value === "card" || afterFirst.value === "cards")) return "branch";
-  const nouns: { cls: NominalClass; word: string }[] = [];
-  for (let offset = afterJoin; ; offset++) {
-    const token = c.peek(offset);
-    if (token?.kind !== "word" || token.possessive) break;
-    const nominal = classifyNominal(token.value, token.raw);
-    if (!nominal) break;
-    nouns.push(nominal);
-  }
-  if (nouns.some(noun => noun.cls === previous.cls && noun.word === previous.word)) return "branch";
-  // A class head can qualify either card type; a type/class head can qualify
-  // either subtype. A second alternative with further same-level modifiers
-  // needs explicit grouping instead of intersecting them with both branches.
-  if (nouns.slice(1).some(noun => noun.cls !== "class" && !(previous.cls === "subtype" && noun.cls === "type"))) return "ambiguous";
-  return "shared";
-}
-
-/** Whose noun is the card type after a list's closing member? It reaches back
- * only to subtypes of that type (CR 205.3c): "Elf or Goblin creature" shares
- * it. A Vehicle or Saga is no kind of creature (CR 205.3g-h, 301.7), so in
- * "Vehicle or artifact creature" it belongs to the last member alone. A list
- * that allows both readings ("Elf or artifact creature") is ambiguous. */
-export function typeHeadScope(earlier: { cls: NominalClass; word: string }[], last: { cls: NominalClass }, types: string[]): "shared" | "last" | "ambiguous" {
-  const head = types.at(-1);
-  if (!head) return "shared";
-  const reached = earlier.filter(noun => noun.cls !== "subtype" || subtypeBelongsTo(noun.word, head)).length;
-  if (reached === 0) return "last";
-  return reached === earlier.length && last.cls === "subtype" && types.length === 1 ? "shared" : "ambiguous";
-}
-
-/** CR 205.3k, 205.3m: instants and sorceries share their subtypes, as do creatures and kindreds. */
-function subtypeBelongsTo(subtype: string, type: string): boolean {
-  const family = characteristicSubtypeFamily(subtype);
-  return family === "spell" ? type === "instant" || type === "sorcery" : family === type || (family === "creature" && type === "kindred");
-}
-
-export function hasFilterScope(filter: ObjectFilter, key: "zone" | "control" | "controlledBy" | "own" | "cast" | "fromAmong" | "relation" | "attachedTo" | "blocking" | "blockedBy" | "abilitySource"): boolean {
-  return filter[key] !== undefined || (filter.allOf ?? []).some(term => hasFilterScope(term, key))
-    || (filter.anyOf ?? []).some(term => hasFilterScope(term, key));
-}
-
-/** "an artifact or non-Aura enchantment card from your graveyard", "a Dragon
- * creature card or an Ugin planeswalker card from your graveyard": the card
- * head and the zone phrase close the whole coordinated description, so each
- * alternative is a card in that zone. Only plain characteristic words may
- * precede the closing phrase; any other trailing qualifier ("with mana value
- * 3 or less") stays unsupported because its reach is not stated. */
-const SHARED_CARD_KEYS = new Set(["types", "subtypes", "nonTypes", "nonSubtypes", "supertypes", "nonSupertypes", "colors", "nonColors", "cls", "zone"]);
-function shareClosingCardZone(first: ObjectFilter, second: ObjectFilter): ObjectFilter {
-  if (second.cls !== "card" || !second.zone || first.zone || (first.cls !== undefined && first.cls !== "card")) return first;
-  const plain = (filter: ObjectFilter, ignore: string[]) => Object.keys(filter).every(key => SHARED_CARD_KEYS.has(key) || ignore.includes(key));
-  if (!plain(first, ["other"]) || !plain(second, [])) return first;
-  return { ...first, cls: "card", zone: second.zone };
-}
-
-export function joinFilterBranches(first: ObjectFilter, second: ObjectFilter, articled = false): ObjectFilter | null {
-  // "a Mount creature card or a Plains card from among them": the pool a
-  // selection is made from is the source of every alternative, exactly as
-  // in "an Aura or Equipment card from among them" (CR 608.2c).
-  const pooled = hoistSelectionPool(first, [second], articled);
-  if (pooled) {
-    const joined = joinFilterBranches(first, pooled.members[0]);
-    return joined && { ...joined, fromAmong: pooled.fromAmong };
-  }
-  first = shareClosingCardZone(first, second);
-  // "legendary creatures or artifact creatures you control" does not state
-  // unambiguously whether the final control restriction covers both branches.
-  // Do not turn it into either unrestricted legendary creatures or a shared
-  // controller without a separately supported grammar for that scope.
-  for (const key of ["zone", "control", "controlledBy", "own", "cast", "fromAmong", "relation", "attachedTo", "blocking", "blockedBy", "abilitySource"] as const) {
-    if (!hasFilterScope(first, key) && hasFilterScope(second, key)) return null;
-  }
-  // Leading "another/other" excludes the source from the whole selection,
-  // including both alternatives in Isamaru and Yoshimaru's trigger.
-  const { other, ...term } = first;
-  return { ...(other ? { other } : {}), anyOf: [term, second] };
-}
-
-/** The last alternative's trailing "from among …" pool, removed from it,
- * when no other alternative names a pool of its own. */
-export function hoistSelectionPool(first: ObjectFilter, members: ObjectFilter[], articled = false): { fromAmong: ObjectRef; members: ObjectFilter[] } | null {
-  const last = members.at(-1)!;
-  if (!last.fromAmong || hasFilterScope(first, "fromAmong") || members.slice(0, -1).some(member => hasFilterScope(member, "fromAmong"))) return null;
-  const { fromAmong, ...rest } = last;
-  if (hasFilterScope(rest, "fromAmong")) return null;
-  // Without its own article, a last alternative's postnominal qualifier
-  // ("land and/or legendary permanent cards with mana value X or less")
-  // may describe every alternative; that scope stays unsupported.
-  if (!articled && (Object.keys(rest) as (keyof ObjectFilter)[]).some(key => !PRENOMINAL_KEYS.has(key))) return null;
-  return { fromAmong, members: [...members.slice(0, -1), rest] };
-}
-const PRENOMINAL_KEYS = new Set<keyof ObjectFilter>(["cls", "types", "subtypes", "supertypes", "colors", "nonColors", "colorless", "multicolored",
-  "monocolored", "nonTypes", "nonSubtypes", "nonSupertypes", "nonToken", "nonCommander", "status", "permanent", "allOf"]);
 
 /** CR 113.3, 605.1 and 606.1: ability category, mana-ability status,
  * loyalty-ability status, and source identity are separate constraints. */

@@ -14,12 +14,11 @@ import { deferredHalf } from "./half-amounts.ts";
 import { insideEmblem } from "./emblem-scope.ts";
 import { parseNumberOfSelection } from "./counted-selections.ts";
 import { parseGraveyardTopCards } from "./graveyard-order.ts";
-import { parseAllZoneUnion } from "./zone-unions.ts";
 import { parsePileRef } from "./piles.ts";
 import { parseZoneRef, targetSelectionProvenance } from "./refs.ts";
 import { parseAmount, parseComparison, parseCount, parseEqualTo } from "./ref-amounts.ts";
-import { classifyNominal, nominalAt } from "./ref-filter-heads.ts";
-import { parseEachFilter, parseFilter } from "./ref-filters.ts";
+import { classifyNominal } from "./ref-filter-heads.ts";
+import { parseFilter } from "./ref-filters.ts";
 import { parseFilterQualifier, parsePropertyConstraint } from "./ref-filter-qualifiers.ts";
 import { parsePlayerRef, parsePossessivePlayer } from "./ref-players.ts";
 
@@ -51,37 +50,9 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
   return parseObjectRefInternal(c, false);
 }
 
-/** CR 109.2, 109.2b: a bare type beside a bare spell names a permanent
- * on the battlefield. A subsequent head ("creature or sorcery spell")
- * or qualifier belongs to the ordinary filter grammar.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
-function parseBareSpellOrPermanent(c: Cursor): ObjectFilter | null {
-  const start = c.pos;
-  const connector = c.peek(1);
-  if (connector?.kind !== "word" || connector.value !== "or" || connector.possessive) return null;
-  // Keep speculative expectations and captures off the ordinary filter cursor.
-  const probe = new Cursor(c.tokens.slice(start));
-  const first = nominalAt(probe);
-  probe.pos = 2;
-  const second = nominalAt(probe);
-  if (first?.width !== 1 || second?.width !== 1) return null;
-  const spell = (n: typeof first) => n.cls === "class" && n.word === "spell";
-  const permanent = (n: typeof first) => n.cls === "type" && n.word !== "instant" && n.word !== "sorcery";
-  if (!(spell(first) && permanent(second) || permanent(first) && spell(second))) return null;
-  probe.pos = 3;
-  if (nominalAt(probe) || probe.isWord("or", "and") || parseFilterQualifier(probe, {})) return null;
-  const branch = (n: typeof first, at: number): ObjectFilter => c.mark(
-    spell(n) ? { cls: "spell" } : { cls: "permanent", types: [n.word] }, at, at + 1,
-  );
-  c.pos += 3;
-  const filter: ObjectFilter = { anyOf: [branch(first, start), branch(second, start + 2)] };
-  return c.mark(filter, start);
-}
-
-function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false, target = false): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
+function parseSelectionFilter(c: Cursor, enabled: boolean): { filter: ObjectFilter; groupConstraints?: GroupConstraint[] } | null {
   return c.attempt(c => {
-    const filter = (target ? parseBareSpellOrPermanent(c) : null)
-      ?? parseFilter(c) ?? (singleTarget ? parseOpponentPermanentTargetFilter(c) : null);
+    const filter = parseFilter(c);
     if (!filter) return null;
     if (!enabled) return { filter };
     const groupConstraints: GroupConstraint[] = [];
@@ -126,25 +97,6 @@ function parseSelectionFilter(c: Cursor, enabled: boolean, singleTarget = false,
       c.fold(filter, qualifierAt);
     }
     return { filter, ...(groupConstraints.length ? { groupConstraints } : {}) };
-  });
-}
-
-/** One target from a series of permanent kinds, with the opponent controller
- * shared by the whole series. The immediate optional search by "that player"
- * refers to the chosen target's controller, whichever kind it is (CR 109.5,
- * 115.1c, 608.2c). "Nonbasic" still qualifies only the land alternative. */
-function parseOpponentPermanentTargetFilter(c: Cursor): ObjectFilter | null {
-  return c.attempt(c => {
-    const first = c.word("artifact", "enchantment");
-    if (!first || !c.punct(",")) return null;
-    const second = c.word(first === "artifact" ? "enchantment" : "artifact");
-    if (!second || !c.punct(",") || !c.words("or", "nonbasic", "land", "an", "opponent", "controls")) return null;
-    const end = c.pos;
-    if (!c.punct(".") || !c.words("that", "player", "may", "search", "their", "library")) return null;
-    c.pos = end;
-    return { control: "opponent", anyOf: [
-      { types: [first] }, { types: [second] }, { types: ["land"], nonSupertypes: ["basic"] },
-    ] };
   });
 }
 
@@ -372,8 +324,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
       const other = c.word("other") !== null;
       const token = c.peek();
       if (c.word("target") === null) return null;
-      const singleTarget = !another && !other && !upTo && count.amount === "fixed" && count.value === 1;
-      const selected = parseSelectionFilter(c, groups, singleTarget, true);
+      const selected = parseSelectionFilter(c, groups);
       if (!selected || !validSelectionCount(count)) return null;
       if (another || other) {
         selected.filter.other = true;
@@ -406,7 +357,7 @@ function parseTargetAndDemonstrativeRef(c: Cursor, groups: boolean): ObjectRef |
 function parseQuantifiedAndBareObjectRef(c: Cursor, groups: boolean): ObjectRef | null {
     const eachRef = c.attempt((c): ObjectRef | null => {
       if (c.word("each") === null) return null;
-      const filter = parseEachFilter(c);
+      const filter = parseFilter(c);
       if (!filter) return null;
       return { ref: "each", filter: parseExceptFor(c, filter, parseFilter) ?? filter };
     });
@@ -417,7 +368,7 @@ function parseQuantifiedAndBareObjectRef(c: Cursor, groups: boolean): ObjectRef 
       c.word("the");
       const filter = parseFilter(c);
       if (!filter) return null;
-      return { ref: "all", filter: parseAllZoneUnion(c, filter) ?? parseExceptFor(c, filter, parseFilter) ?? filter };
+      return { ref: "all", filter: parseExceptFor(c, filter, parseFilter) ?? filter };
     });
     if (allRef) return allRef;
 

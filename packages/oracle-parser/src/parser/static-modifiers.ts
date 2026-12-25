@@ -10,7 +10,7 @@ import { parseCharacteristicModifiers, parseStaticBasePt } from "./characteristi
 import { parseAbilityProhibition, parseCounterProhibition } from "./ability-grants.ts";
 import { looksBackAtCombat } from "./happened.ts";
 import { parseUnit } from "./units.ts";
-import { parseCondition, parseDuration, parsePooledEachFilter, parseObjectRef } from "./refs.ts";
+import { parseCondition, parseDuration, parseCounted, parseObjectRef } from "./refs.ts";
 
 export function parseStaticSubject(c: Cursor): ObjectRef | null {
   return c.attempt((c): ObjectRef | null => {
@@ -135,7 +135,7 @@ function parseStaticModifierQualifiers(c: Cursor, what: ObjectRef, modifier: Sta
         modifier.valueScope = "each-affected-object";
         continue;
       }
-      const forEach = parsePooledEachFilter(c);
+      const forEach = parseCounted(c);
       if (!forEach || looksBackAtCombat(forEach)) return null;
       // "Each creature gets +1/+1 for each other creature that shares a
       // creature type with it": "it" is each affected object in turn, so
@@ -217,7 +217,7 @@ export function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoic
           if (c.word("and") === null) return null;
           const pt = parsePtModifier(c);
           if (!pt || !c.words("for", "each")) return null;
-          const forEach = parsePooledEachFilter(c);
+          const forEach = parseCounted(c);
           return forEach && !looksBackAtCombat(forEach) ? { modifier: "pt", power: pt.power, toughness: pt.toughness, forEach } : null;
         });
         if (!more) break;

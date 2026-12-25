@@ -11,7 +11,7 @@ import { parseSpeedAmount } from "./keyword-actions.ts";
 import { deferredHalf } from "./half-amounts.ts";
 import { parseConditionDifference } from "./condition-differences.ts";
 import { parseChosenColorRef } from "./choices.ts";
-import { parsePooledFilter } from "./pooled-counts.ts";
+import { parseCounted } from "./filter-lists.ts";
 import { parseFilter } from "./ref-filters.ts";
 import { isPluralPlayerRef, parsePossessivePlayer } from "./ref-players.ts";
 import { parseObjectRef } from "./ref-objects.ts";
@@ -236,8 +236,7 @@ export function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "at
       return c.words("your", "commanders") ? c.mark({ commander: true, own: "you" }, start) : null;
     }) : null;
     if (commanders) return { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among: commanders };
-    const first = parseFilter(c);
-    const among = first && viaAmong ? (parsePooledFilter(c, first, parseFilter, false) ?? first) : first;
+    const among = viaAmong ? parseCounted(c) : parseFilter(c);
     return among && { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among };
   });
 }

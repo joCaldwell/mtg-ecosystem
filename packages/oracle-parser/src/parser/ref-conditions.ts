@@ -355,7 +355,7 @@ function parseStatusFilterAndRemainsCondition(c: Cursor): Condition | null {
         return chained && wrap(chained);
       }
       // A predicate may be adjective-only: "isn't legendary", "it's red".
-      const filter = parseColorSetPredicate(c) ?? parseFilter(c) ?? (what.ref === "filter" ? parseFilterExpression(c, true) : parseStatePredicate(c, { parseZoneRef }));
+      const filter = parseColorSetPredicate(c) ?? parseFilter(c) ?? (what.ref === "filter" ? parseFilterExpression(c, { predicate: true }) : parseStatePredicate(c, { parseZoneRef }));
       if (!filter) return null;
       const chained = moreStatuses({ condition: "is-filter", what, filter, ...(time ? { time } : {}) });
       return chained && wrap(chained);

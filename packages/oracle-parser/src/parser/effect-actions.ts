@@ -12,12 +12,11 @@ import { parseNamedOptions, parseValueChoice } from "./choices.ts";
 import { parseStackCopy, parseChooseNewTargets } from "./stack-copy.ts";
 import { parseDiceRoll } from "./dice.ts";
 import { parseDivisionTargets } from "./quantity-ops.ts";
-import { disjointPools } from "./pooled-counts.ts";
+import { disjointPools, parsePhrases } from "./filter-lists.ts";
 import { parseDistributiveDamage } from "./quantified-selections.ts";
 import { parseUnit } from "./units.ts";
 import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLife, parseThirdOwnLife, resolveRoundingHere } from "./half-amounts.ts";
-import { splitsSharedScope } from "./shared-scope.ts";
 import { parseAmount, parseAmountAdjustment, parseCount, parseCounterSpec, parseEqualTo, parseFilter, parseObjectRef, parseObjectSelection, parsePlayerRef, isTargetedPlayerRef, isPluralPlayerRef, targetSelectionProvenance } from "./refs.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
 import { type EffectContext, type StepParser, followsEarlierSentence, parseActor, parseAnnouncementTime, parseObjectRefList, transactionalStep } from "./effect-core.ts";
@@ -284,30 +283,18 @@ function parseDamageTarget(c: Cursor): DamageTarget | null {
     if (attacked) return attacked;
     const opposing = parseOpposingDamageTarget(c);
     if (opposing) return opposing;
-    const recipient = (c: Cursor): PlayerRef | ObjectRef | null =>
-      c.attempt(c => {
+    const list = parsePhrases<PlayerRef | ObjectRef>(c, (c, previous) => {
+      const player = c.attempt(c => {
         const player = parsePlayerRef(c);
         return player && !c.isWord("or") ? player : null;
-      }) ?? parseObjectRef(c);
-    const first = recipient(c);
-    if (!first) return null;
-    const refs = [first];
-    let sharedScope = false;
-    for (;;) {
-      const next = c.attempt(c => {
-        if (c.word("and") === null) return null;
-        const start = c.peek();
-        const next = recipient(c);
-        if (next && splitsSharedScope(refs[refs.length - 1], next, start)) sharedScope = true;
-        // An explicitly stated actor starts the following instruction, not
-        // another damage recipient: "...to a creature and you gain 2 life."
-        if (next && "player" in next && c.isWord("may", "gain", "gains", "lose", "loses", "draw", "draws", "discard", "discards", "sacrifice", "sacrifices", "create", "creates", "put", "puts", "exile", "exiles", "return", "returns", "tap", "taps", "untap", "untaps", "reveal", "reveals", "shuffle", "shuffles", "scry", "scries", "surveil", "surveils")) return null;
-        return next;
       });
-      if (!next) break;
-      refs.push(next);
-    }
-    if (sharedScope) return c.fail("represented shared qualifier of coordinated 'each' nouns");
+      // An explicitly stated actor starts the following instruction, not
+      // another damage recipient: "...to a creature and you gain 2 life."
+      if (previous && player && c.isWord("may", "gain", "gains", "lose", "loses", "draw", "draws", "discard", "discards", "sacrifice", "sacrifices", "create", "creates", "put", "puts", "exile", "exiles", "return", "returns", "tap", "taps", "untap", "untaps", "reveal", "reveals", "shuffle", "shuffles", "scry", "scries", "surveil", "surveils")) return null;
+      return player ?? parseObjectRef(c);
+    });
+    if (!list) return null;
+    const refs = list.phrases, first = refs[0];
     if (refs.length > 1) return { to: "each", refs };
     if ("player" in first) return { to: "player", ref: first };
     if (first.ref === "them") return { to: "player", ref: { player: "they" } };

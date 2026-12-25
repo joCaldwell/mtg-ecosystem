@@ -24,7 +24,7 @@ import { addByUnit, scaleByUnit } from "./unit-scaling.ts";
 import { foldUnpreventableClause } from "./damage-riders.ts";
 import { parseElidedCounterRemoval } from "./counter-alternatives.ts";
 import { defineChosenDifference, withConditionDifference } from "./condition-differences.ts";
-import { parseAmount, parseCondition, parseDuration, parsePooledEachFilter, parseObjectRef, parsePlayerRef, isPluralPlayerRef } from "./refs.ts";
+import { parseAmount, parseCondition, parseDuration, parseCounted, parseObjectRef, parsePlayerRef, isPluralPlayerRef } from "./refs.ts";
 import { type EffectContext, parseAnnouncementTime } from "./effect-core.ts";
 import { parseCounterGroup } from "./effect-zones.ts";
 import { containsEffect, foldRegenerationRider, parseSentences, parseStep } from "./effects.ts";
@@ -661,7 +661,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
     if (!scaled && !e.forEach && e.effect !== "choice" && e.effect !== "put-counters-of") {
       const forEach = c.attempt((c) => {
         if (!c.words("for", "each")) return null;
-        const filter = parsePooledEachFilter(c);
+        const filter = parseCounted(c);
         if (!filter || looksBackAtCombat(filter)) return null;
         return { filter, beyond: c.words("beyond", "the", "first") };
       });

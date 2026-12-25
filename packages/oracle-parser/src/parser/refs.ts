@@ -12,8 +12,9 @@ import { parseObjectRef } from "./ref-objects.ts";
 import { parseCondition } from "./ref-conditions.ts";
 
 export { parseCount, parseAmount, parseAmountAdjustment, parsePossessiveObject, parseEqualTo, parseComparison } from "./ref-amounts.ts";
-export { canonicalSubtype, hoistSelectionPool, parseAbilityHead, parseObjectRelationPredicate } from "./ref-filter-heads.ts";
-export { parseFilter, parseEachFilter, parsePooledEachFilter } from "./ref-filters.ts";
+export { canonicalSubtype, parseAbilityHead, parseObjectRelationPredicate } from "./ref-filter-heads.ts";
+export { parseFilter } from "./ref-filters.ts";
+export { parseCounted } from "./filter-lists.ts";
 export { isTargetedPlayerRef, isPluralPlayerRef, parsePlayerQualifiers, parsePlayerRef, parsePossessivePlayer } from "./ref-players.ts";
 export { parseObjectSelection, parseCardExtraction, parseObjectRef, parseResumedFilterQualifiers } from "./ref-objects.ts";
 export { parseCondition } from "./ref-conditions.ts";

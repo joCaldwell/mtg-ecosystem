@@ -5,7 +5,7 @@
 import type { Amount, Effect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCount } from "./ref-amounts.ts";
-import { parsePooledEachFilter } from "./ref-filters.ts";
+import { parseCounted } from "./filter-lists.ts";
 import { parseUnit } from "./units.ts";
 
 /** Scales every instruction, or none of them (false) when one has no quantity
@@ -77,7 +77,7 @@ export function addByUnit(c: Cursor, e: Effect): boolean | null {
   if (e.effect === "add-mana") {
     const mana = e.mana;
     if (mana.mana !== "fixed" || mana.symbols.length !== 1 || !additional || c.symbol() !== mana.symbols[0]) return null;
-    const unit = c.words("for", "each") ? parseUnit(c, { objects: parsePooledEachFilter }) : null;
+    const unit = c.words("for", "each") ? parseUnit(c, { objects: parseCounted }) : null;
     if (!unit) return null;
     e.mana = { mana: "scaled-symbol", symbol: mana.symbols[0], amount: { amount: "plus", a: { amount: "fixed", value: 1 }, b: unit } };
     return true;
@@ -85,7 +85,7 @@ export function addByUnit(c: Cursor, e: Effect): boolean | null {
   const noun = { draw: ["card", "cards"], "gain-life": ["life"], "lose-life": ["life"], damage: ["damage"] }[e.effect as "draw"];
   if (separate || !noun) return null;
   const count = parseCount(c) ?? (additional ? { amount: "fixed", value: 1 } as Amount : null);
-  const unit = count && c.word(...noun) !== null && c.words("for", "each") ? parseUnit(c, { objects: parsePooledEachFilter }) : null;
+  const unit = count && c.word(...noun) !== null && c.words("for", "each") ? parseUnit(c, { objects: parseCounted }) : null;
   if (!count || !unit || !("amount" in e)) return null;
   (e as { amount: Amount }).amount = { amount: "plus", a: e.amount as Amount, b: { amount: "product", factors: [count, unit] } };
   return true;
