@@ -1,4 +1,4 @@
-import type { GameRecord } from "../../../shared/contracts.ts";
+import type { GameView } from "../../../shared/contracts.ts";
 import { opened } from "../../../shared/open-game.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -11,7 +11,7 @@ import styles from "./OpenGame.module.css";
  * `onChanged` reloads the saved games after the game ends. */
 export function OpenGame({ host, game, deckName, rename, onChanged }: {
   host: GameBrowserHost;
-  game: GameRecord;
+  game: GameView;
   rename?: ReactNode;
   /** Undefined while the decks load; null once the deck is gone. */
   deckName?: string | null;
@@ -51,7 +51,7 @@ export function OpenGame({ host, game, deckName, rename, onChanged }: {
     <div className={styles.text}>
       <h2 id="open-game-title">{stopping ? "Your last game is still stopping" : game.title || (deckName ?? status)}</h2>
       {stopping ? <p>You can start a new game in a moment.</p> :
-        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : game.title ? `${deckName}, ${status}` : status}{game.practice ? " · Practice from replay" : game.bots === null && " · From a playtest"}</p>}
+        deckName !== undefined && <p>{deckName === null ? "Deck unavailable" : game.title ? `${deckName}, ${status}` : status}{game.practice ? " · Practice from replay" : game.from_board && " · From a playtest"}</p>}
     </div>
     <Toolbar label="Current game">
       {stopping ? <Button onClick={onChanged}>Check again</Button> : <>

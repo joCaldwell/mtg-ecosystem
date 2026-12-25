@@ -39,12 +39,12 @@ Roll back the failing step. Never invent a rules outcome.
 Review capability derivation for new IR fields. Never hand-edit generated catalogs or `Definition.source_labels`. Require exact engine build and catalog identities for recovery, search, simulation and private artifacts. The host owns `SERVER_BUILD_ID`.
 
 ```sh
-npm run engine:dev -- build -p mtg-sim --bin mtg-sim
-SIM=target/engine/debug/mtg-sim
+npm run engine:dev -- build -p mtg-catalog
+CAT=target/engine/debug/mtg-catalog
 F=packages/game-engine/tests/fixtures
-$SIM catalog build "$F/catalogs/composition.json" [--write]
-$SIM catalog extract ARCHIVE.jsonl "$F/provenance.json" NAME_OR_ORACLE_ID
-$SIM catalog verify ARCHIVE.jsonl "$F/provenance.json"
+$CAT build "$F/catalogs/composition.json" [--write]
+$CAT extract ARCHIVE.jsonl "$F/provenance.json" NAME_OR_ORACLE_ID
+$CAT verify ARCHIVE.jsonl "$F/provenance.json"
 ```
 
 Commit parser changes before building a cut.
@@ -52,7 +52,7 @@ Commit parser changes before building a cut.
 ```sh
 PREVIOUS_ARCHIVE=$(python3 -B scripts/inputs.py current-archive)
 python3 -B scripts/archive-cut.py build "$CUT"
-python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim "$SIM"
+python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim "$CAT"
 python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
 ```
 

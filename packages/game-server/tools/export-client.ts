@@ -3,7 +3,8 @@
 import { readFileSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonical, sha256 } from './client-artifacts.ts';
+import { createHash } from 'node:crypto';
+const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
 const symbols = new Map(Object.entries(JSON.parse(readFileSync(new URL('./pool-symbols.json', import.meta.url), 'utf8'))));
 export function exportClient(dist: string, output: string, files: string[]) {
   dist = resolve(dist); output = resolve(output);
@@ -31,7 +32,8 @@ export function exportClient(dist: string, output: string, files: string[]) {
     writeFileSync(resolve(output, path), bytes, { flag: 'wx', mode: 0o644 });
     return {path, sha256: sha256(bytes)};
   });
-  const manifest = canonical({bundle_version:1, files:pins}) + '\n';
+  // Keys stay sorted: the host pins these bytes.
+  const manifest = JSON.stringify({bundle_version:1, files:pins}) + '\n';
   writeFileSync(resolve(output, 'client-assets.json'), manifest, {flag:'wx', mode:0o644});
   return {bundle:output, bundle_sha256:sha256(manifest), files:pins.length, bytes:total};
 }

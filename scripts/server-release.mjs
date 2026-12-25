@@ -63,13 +63,11 @@ const ENGINE_INPUT_PATHS = [
   ...CATALOG_INPUT_PATHS,
   'packages/game-server/Cargo.toml', 'packages/game-server/build.rs', 'packages/game-server/src',
   'packages/game-server/tools/pool-symbols.json',
-  'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
 const SDK_INPUT_PATHS = [
   'packages/game-server/sdk/package.json', 'packages/game-server/sdk/package-lock.json',
   'packages/game-server/sdk/tsconfig.json', 'packages/game-server/sdk/schema',
   'packages/game-server/sdk/src', 'packages/game-server/sdk/scripts',
-  'packages/game-server/tools/client-artifacts.ts', 'packages/game-server/tools/presentation.schema.json',
 ];
 
 const CAPTURE_CRATES = new Set(['de', 'oracle-ast', 'contracts', 'compiler', 'view', 'observe', 'core', 'witness']);
@@ -597,12 +595,8 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
     await bundle({
       entryPoints: [join(source, 'packages/game/server/self-hosted-main.ts')],
       absWorkingDir: source, outdir: join(root, 'app'), outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', target: 'node26',
-      external: ['@multiverse/game-server-sdk/presentation-producer'], legalComments: 'none', logLevel: 'warning',
+      legalComments: 'none', logLevel: 'warning',
     });
-    const sdk = join(root, 'app/node_modules/@multiverse/game-server-sdk');
-    mkdirSync(join(sdk, 'dist'), { recursive: true });
-    for (const file of ['presentation-producer.js', 'presentation.schema.json']) cpSync(join(source, 'packages/game-server/sdk/dist', file), join(sdk, 'dist', file));
-    writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@multiverse/game-server-sdk', private: true, type: 'module', exports: { './presentation-producer': './dist/presentation-producer.js' } }, null, 2) + '\n');
   });
 
   // Assemble the launcher + cached Node runtime + build.json.

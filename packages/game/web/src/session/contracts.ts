@@ -6,7 +6,6 @@ export interface JournalBinding {
   readonly seat: string;
   readonly engineBuild: string;
   readonly serverBuild: string;
-  readonly catalog: string;
   readonly protocol: string;
 }
 

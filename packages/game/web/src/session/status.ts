@@ -25,7 +25,7 @@ export function connectionDetail(snapshot: ReadSnapshot): string {
     case 'blocked': return 'Close or release the owning tab, then import this seat file again. This tab cannot take over.';
     case 'locks-unavailable': return 'This browser must support Web Locks on the local origin. No host reads have started.';
     case 'invalid-file': return 'Choose the operator’s generated single-seat bootstrap file (up to 4 KiB). The origin must match this client’s configured server.';
-    case 'incompatible': return 'The protocol, viewer, match, build, catalog or presentation did not match this session. Import a compatible file after the operator checks the host.';
+    case 'incompatible': return 'The protocol, viewer, match or build did not match this session. Import a compatible file after the operator checks the host.';
     case 'unauthorized': return 'The host did not accept this capability. Ask the local operator for a current single-seat file, then reimport.';
     case 'rate-limited': return 'Automatic retries stopped. This may be rate limiting or another client using the seat; it does not establish which client owns it. Resolve the cause before reimporting.';
     case 'unavailable': return 'The host is unavailable and automatic reads have stopped. The retained view may be stale. Reimport when the host is ready.';

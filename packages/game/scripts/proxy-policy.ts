@@ -14,9 +14,8 @@ export function readRouteAllowed(method: string | undefined, target: string): bo
   if (method !== 'GET') return false;
   // Do not normalize dot segments, encoded slashes, fragments or aliases into an
   // allowed route. The native/SDK validators own the bounded event query itself.
-  return /^\/v1\/matches\/[0-9a-f]{1,64}\/(manifest|resume|presentation)$/.test(target)
-    || /^\/v1\/matches\/[0-9a-f]{1,64}\/events\?after=[0-9]{1,20}&limit=[0-9]{1,2}&wait_ms=[0-9]{1,5}$/.test(target)
-    || /^\/presentation\/[0-9a-f]{64}\.json$/.test(target);
+  return /^\/v1\/matches\/[0-9a-f]{1,64}\/resume$/.test(target)
+    || /^\/v1\/matches\/[0-9a-f]{1,64}\/events\?after=[0-9]{1,20}&limit=[0-9]{1,2}&wait_ms=[0-9]{1,5}$/.test(target);
 }
 /** Reviewed live operations use exact command, query and queued cancellation routes.
  * No operator, wildcard suffix or caller-selected viewer. */

@@ -26,7 +26,6 @@ test('boundaries reject IO, SDK runtime, private packages and layer inversions w
     ['app/session.ts', 'import { connect } from "../session/effects/connect.ts"'],
     ['presentation/a.ts', 'import type { Observation } from "@multiverse/game-server-sdk"'],
     ['session/effects/a.ts', 'import { GameClient } from "@multiverse/game-server-sdk"; fetch("/api")'],
-    ['presentation/a.ts', 'import type { PresentationArtifact } from "../../../generated/presentation.d.ts"'],
   ] as const) assert.deepEqual(boundaryViolations(file, source), [], source);
 });
 

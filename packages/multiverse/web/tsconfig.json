@@ -20,6 +20,8 @@
   },
   "include": [
     "src",
-    "../test/playtest-table.test.ts"
+    "../test/playtest-table.test.ts",
+    "../test/playtest-table-helpers.ts",
+    "../test/playtest-board-bridge.test.ts"
   ]
 }

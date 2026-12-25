@@ -303,6 +303,11 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
                 for (p, yes) in c.answers {
                     text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
                 }
+                for named in c.named {
+                    if let VisibleAnswer::Word { word } = named.answer {
+                        text.push_str(&format!(",{}={word}", named.player.0));
+                    }
+                }
                 text + ["", ",p"][c.paying as usize]
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");

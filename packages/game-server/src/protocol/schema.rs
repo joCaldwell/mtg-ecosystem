@@ -3,8 +3,8 @@ use super::{
     AutopilotRequest, AutopilotResult, BoardAnswer, CardNamesRequest, CardNamesResponse,
     ClientConfig, CommandEnvelope, CommandExecution, DraftCheckRequest, DraftCheckResponse,
     JS_MAX_SAFE_INTEGER, MAX_COMMAND_BYTES, MAX_RESUME_BYTES, PROTOCOL_VERSION,
-    PaymentAdviceRequest, PaymentAdviceResponse, PresentationDescriptor, PublicManifest, ROUTES,
-    SeatBootstrap, SeatResume, StreamPage, SubmissionResult,
+    PaymentAdviceRequest, PaymentAdviceResponse, ROUTES, SeatBootstrap, SeatResume, StreamPage,
+    SubmissionResult,
 };
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::Serialize;
@@ -48,9 +48,7 @@ struct OutboundRoots {
     client_config: ClientConfig,
     draft_check: DraftCheckResponse,
     execution: CommandExecution,
-    manifest: PublicManifest,
     payment_advice: PaymentAdviceResponse,
-    presentation_descriptor: PresentationDescriptor,
     resume: SeatResume,
     stream: StreamPage,
     submission: SubmissionResult,

@@ -258,11 +258,11 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const boardShown = focusSeat > 0 && side === 0 && opponentsOf(v)[focusSeat - 1]?.defeated_turn === null;
   // The table itself shows under a look or a Gallery, and for another seat's board.
   const tableShown = looking || viewer !== null || boardShown;
-  const options: ModelOptions = { drawn, looking, side, tableShown };
+  const options: ModelOptions = { drawn, looking, side, board: boardShown ? focusSeat : side, tableShown };
   const picking = livePick(v, pickState);
   // A pick ends for good once its source leaves: an undo that brings it back does not resume it.
   useEffect(() => { if (pickState && !picking) setPick(null); }, [pickState, picking]);
-  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildModel(v, options), [v, drawn, looking, side, options.board, tableShown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A pick's source wears the accent ring while it lasts, and a card the rules
   // panel lists its number, apart from the stack it would join.
   const model = useMemo(() => {
@@ -279,7 +279,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   }, [built, picking, fixes, settings.cardMarks]);
   // The pointed-at Effects line, its alike effects joined, as the table lights it.
   const litLine = useMemo(() => lit ? effectLine(model.effects ?? [], lit) : null, [model, lit]);
-  const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side]); // eslint-disable-line react-hooks/exhaustive-deps
+  const card = useMemo(() => cardMaker(v, options), [v, drawn, looking, side, options.board]); // eslint-disable-line react-hooks/exhaustive-deps
   const library = ownedIds(v, "library", side);
   // A pile's press opens its Gallery, closes it while it shows, or swaps to it
   // from another pile's; searching the library opens the library's.

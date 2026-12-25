@@ -4,7 +4,7 @@ Kind: Contract.
 
 ## Hosted profiles
 
-`commander-foundations-v1` uses its reviewed pool. `commander-dynamic` requires legal decks with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match, worker and seats pin that projection’s digest.
+`commander-foundations-v1` uses its reviewed pool. `commander-dynamic` requires legal decks with every card executable. The profile pins the bulk manifest digest under install-root `catalog/` or `MULTIVERSE_CATALOG_DIR`. Validate the whole deck or board projection at registration. Match and worker pin that projection’s digest.
 
 Limits pause play without deciding outcomes. At table capacity all seats receive `stop`. Only the owner may use `go_on` when offered to retry with more room. Keep the game active without think time while `status.json` reports `limit_stop`.
 
@@ -23,6 +23,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 ## Protocol authority and private streams
 
 - [Seat routes](../packages/game-server/src/protocol.rs) derive the viewer solely from verified authorization. Never accept caller-selected seats. Restrict hands and libraries to permitted viewers. Only the acting seat receives its decision in its observation.
+- A `resume`, `events` or `autopilot` answer that names a card carries its printed facts (`cards`, [printed.rs](../packages/game-server/src/printed.rs)). Nothing else sends a card. Never tell a seat another deck’s list, size per card, printings not yet seen or a digest covering it, the match catalog’s included. Yields a seat set itself disclose nothing.
 - Only the operator may export a one-person board match via read-only `GET /v1/matches/{id}/board`. At a fault or limit the coordinator can read the last saved exportable board offline. Keep worker files `kept-board.json` and `halt-reason.txt` owner-only. Both can reveal hidden cards. Never log either or serve halt reasons.
 - Encode transport counters and core quantities as exact decimal strings. Stale payment advice returns 409. Search names from pinned `names.json`, never match state.
 - Private streams are revisioned per seat. Cap pages at 64 entries and polls at 20 seconds. Resume and expired cursors return latest publications by kind. Recovery retains stream entries only after the snapshot.

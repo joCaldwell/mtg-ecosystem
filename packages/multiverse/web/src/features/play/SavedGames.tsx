@@ -44,7 +44,7 @@ export function SavedGames({ query, history, records }: {
   const deckId = records.some(r => r.deckId === picked) ? picked : null;
   const deckName = (game: GameHistoryItem) => game.deckId === undefined ? game.preconName : library.get(game.deckId)?.name;
   const matches = games.filter(game => (deckId === null || game.deckId === deckId) && (filter === "All results" || gameResult(game) === filter) &&
-    [game.title, deckName(game), ...game.seats.flatMap(s => [...s.commanders, s.deckId && library.get(s.deckId)?.name])]
+    [game.title, deckName(game), ...game.seats.flatMap(s => s.commanders)]
       .join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   const collapsed = records.filter((r, i) => i < CHIPS || r.deckId === deckId), hidden = records.length - collapsed.length;
   const pick = (id: number | null) => { setPicked(id); setCount(PAGE); };

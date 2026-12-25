@@ -68,7 +68,7 @@ fn native_info() -> Result<(), Box<dyn std::error::Error>> {
 async fn serve(
     root: &Path,
     address: SocketAddr,
-    public: Option<(&Path, &str, &Path, &str)>,
+    public: Option<(&Path, &str)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     crate::delivery::OriginPolicy::new(address)?;
     if !address.ip().is_loopback() {
@@ -80,13 +80,10 @@ async fn serve(
     if registered.is_empty() {
         return Err("create an admitted match before serving".into());
     }
-    let mut delivery = crate::delivery::Delivery::default();
-    if let Some((bundle, bundle_hash, presentation, presentation_hash)) = public {
-        delivery = crate::delivery::Delivery::load_bundle(bundle, bundle_hash, root)?;
-        for item in &registered {
-            delivery.add_presentation(presentation, presentation_hash, &item.catalog)?;
-        }
-    }
+    let delivery = match public {
+        Some((bundle, digest)) => crate::delivery::Delivery::load_bundle(bundle, digest, root)?,
+        None => crate::delivery::Delivery::default(),
+    };
     let listener =
         crate::network::LimitedListener::new(tokio::net::TcpListener::bind(address).await?)?;
     let binary = std::env::current_exe()?;
@@ -119,18 +116,12 @@ async fn serve(
     let mut hosted = Vec::new();
     let mut tasks = Vec::new();
     for (item, (process, config)) in registered.into_iter().zip(processes) {
-        let manifest = crate::protocol::PublicManifest::new(
-            item.match_id.clone(),
-            &item.catalog,
-            &item.config,
-        )?;
         let (broker, task) = crate::broker::Broker::start_recovering(process, config);
         tasks.push(task);
         hosted.push(crate::http::HostedMatch::new(
             auth.get(&item.match_id)
                 .ok_or("missing capability verifier")?
                 .clone(),
-            manifest,
             item.catalog,
             broker,
         )?);
@@ -283,7 +274,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .build()?
                 .block_on(serve(Path::new(&args[1]), address, None))
         }
-        Some("serve-client") if args.len() == 7 => {
+        Some("serve-client") if args.len() == 5 => {
             let address = args[2].to_str().ok_or("invalid bind address")?.parse()?;
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -295,11 +286,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     Some((
                         Path::new(&args[3]),
                         args[4].to_str().ok_or("invalid digest")?,
-                        Path::new(&args[5]),
-                        args[6].to_str().ok_or("invalid digest")?,
                     )),
                 ))
         }
-        _ => Err("usage: mtg-server case GAME_DIR OUT_DIR [--before N] | schema | playable | bootstrap-schema | client-config-schema | native-info | export-seat ROOT ID SEAT ORIGIN ISSUED_FILE OUTPUT | create ROOT ID CATALOG CONFIG ISSUED_FILE | serve ROOT LOOPBACK:PORT | serve-client ROOT LOOPBACK:PORT BUNDLE BUNDLE_SHA256 PRESENTATION ARTIFACT_MANIFEST_SHA256 | rotate ROOT ID SEAT ISSUED_FILE | revoke ROOT ID SEAT".into()),
+        _ => Err("usage: mtg-server case GAME_DIR OUT_DIR [--before N] | schema | playable | bootstrap-schema | client-config-schema | native-info | export-seat ROOT ID SEAT ORIGIN ISSUED_FILE OUTPUT | create ROOT ID CATALOG CONFIG ISSUED_FILE | serve ROOT LOOPBACK:PORT | serve-client ROOT LOOPBACK:PORT BUNDLE BUNDLE_SHA256 | rotate ROOT ID SEAT ISSUED_FILE | revoke ROOT ID SEAT".into()),
     }
 }

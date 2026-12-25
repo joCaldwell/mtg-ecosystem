@@ -118,6 +118,7 @@ fn a_card_name_is_found_by_part_and_refused_by_its_own_face() {
             one("Command Tower", "Land"),
             one("Lim-Dûl's Vault", "Instant"),
             one("Tower Above", "Sorcery"),
+            one("Aether Vial", "Artifact"),
             one("Vault Tower", "Token Creature — Wall"),
             one("Forest", "Basic Land — Forest"),
             both,
@@ -144,6 +145,7 @@ fn a_card_name_is_found_by_part_and_refused_by_its_own_face() {
     };
     for (text, filter, want) in [
         ("tower", &any, "Tower Above, Command Tower"),
+        ("Æther", &any, "Aether Vial"),
         ("lim dul", &any, "Lim-Dûl's Vault"),
         ("sejiri", &nonland, "Sejiri Shelter"),
         ("command", &nonland, "Command Tower is a land"),

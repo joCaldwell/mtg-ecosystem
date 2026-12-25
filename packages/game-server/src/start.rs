@@ -30,8 +30,8 @@ const MAX_TOKEN_NAMES: usize = 16;
 const MAX_LOOK_BYTES: usize = 64;
 
 /// By seat and Oracle ID, what each copy looks like: any short text the
-/// product chose, or none. Empty, or one row for each deck. Kept out of the
-/// decklists, which every player sees.
+/// product chose, or none. Empty, or one row for each deck. A seat gets the
+/// looks of the cards it sees.
 pub type DeckLooks = Vec<BTreeMap<String, Vec<Option<String>>>>;
 /// The same for a board, by the handle of a card.
 pub type BoardLooks = BTreeMap<BoardHandle, String>;

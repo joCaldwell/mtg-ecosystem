@@ -47,8 +47,6 @@ export function validateOpening(native: NativeGameAdapter, record: GameRecord, c
     bootstrap_file: candidate.bootstrap_file,
     client_config: candidate.client_config,
     resume: candidate.resume,
-    presentation_descriptor: candidate.presentation_descriptor,
-    presentation_body: candidate.presentation_body,
   };
 }
 

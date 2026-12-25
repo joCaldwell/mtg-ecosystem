@@ -2,7 +2,7 @@
 import {
   GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION, resolvePage,
   type CommandEnvelope, type Observation, type Answer, type Shape,
-  type PublicManifest, type RulesResult,
+  type RulesResult, type SeatResume,
 } from '../client.ts';
 
 interface ConsumerLimits {
@@ -23,7 +23,7 @@ export interface ConsumerBootstrap {
   viewer: number;
   outputPath?: string;
 }
-type Failure = 'bootstrap_invalid' | 'manifest_identity' | 'protocol_invalid'
+type Failure = 'bootstrap_invalid' | 'host_identity' | 'protocol_invalid'
   | 'unexpected_request' | 'invalid_candidates' | 'foreign_observation'
   | 'stale_revision' | 'invalid_response' | 'host_paused'
   | 'command_cancelled' | 'retry_limit' | 'http_failure' | 'deadline'
@@ -49,7 +49,6 @@ interface Summary {
   cursor: string;
   elapsed_ms: number;
   engine_build_id?: string;
-  catalog_sha256?: string;
 }
 export type ConsumerReport = Summary & (
   { status: 'completed'; result: RulesResult } |
@@ -58,7 +57,7 @@ export type ConsumerReport = Summary & (
 /** Test seams change transport/time, never supply an authoritative Game. */
 export interface ConsumerOptions {
   expectedProfile?: 'commander-foundations-v1';
-  policy?: (observation: Observation, viewer: number, manifest: PublicManifest) => Answer | null;
+  policy?: (observation: Observation, viewer: number, profile: string) => Answer | null;
   fetch?: typeof globalThis.fetch;
   now?: () => number;
   sleep?: (milliseconds: number) => Promise<void>;
@@ -166,16 +165,15 @@ function canonical(value: unknown): string {
     if (typeof v === 'number' && Number.isSafeInteger(v) && !Object.is(v, -0)) return JSON.stringify(v);
     if (Array.isArray(v)) return `[${v.map(write).join(',')}]`;
     if (v && typeof v === 'object') return `{${Object.keys(v).sort(compare).map(key => `${JSON.stringify(key)}:${write((v as Record<string, unknown>)[key])}`).join(',')}}`;
-    throw new ConsumerFailure('manifest_identity');
+    throw new ConsumerFailure('host_identity');
   };
   return write(value);
 }
-async function checkManifest(value: PublicManifest, matchId: string, expectedProfile: string): Promise<string> {
+function hostIdentity({ protocol_version, match_id, profile, engine_build_id, server_build_id }: SeatResume, matchId: string, expectedProfile: string): string {
   const hex = (text: string): boolean => text.length === 64 && !/[^0-9a-f]/.test(text);
-  if (value.match_id !== matchId || value.protocol_version !== PROTOCOL_VERSION
-    || value.profile !== expectedProfile || !hex(value.engine_build_id) || !hex(value.server_build_id) || !hex(value.catalog_sha256)
-    || !Number.isInteger(value.starting_player) || value.starting_player < 0 || value.starting_player >= value.decks.length) throw new ConsumerFailure('manifest_identity');
-  return canonical(value);
+  if (match_id !== matchId || protocol_version !== PROTOCOL_VERSION
+    || profile !== expectedProfile || !hex(engine_build_id) || !hex(server_build_id)) throw new ConsumerFailure('host_identity');
+  return canonical({ match_id, profile, engine_build_id, server_build_id });
 }
 function identifier(viewer: number, ordinal: number): string {
   return viewer.toString(16).padStart(16, '0') + ordinal.toString(16).padStart(16, '0');
@@ -188,11 +186,11 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
   const limits = { ...CONSUMER_LIMITS, ...options.limits };
   const expectedProfile = options.expectedProfile ?? 'commander-foundations-v1';
   const counts: ConsumerCounts = { commands_created: 0, submission_attempts: 0, accepted_inputs: 0, rejected_inputs: 0, poll_pages: 0, publications: 0, replacement_views: 0, retries: 0 };
-  let cursor = '0', manifest: PublicManifest | undefined;
+  let cursor = '0', host: SeatResume | undefined;
   const summary = (): Summary => ({
     consumer_version: 1, viewer: input.viewer, counts, cursor,
     elapsed_ms: Math.max(0, Math.floor(now() - started)),
-    ...(manifest === undefined ? {} : { engine_build_id: manifest.engine_build_id, catalog_sha256: manifest.catalog_sha256 }),
+    ...(host === undefined ? {} : { engine_build_id: host.engine_build_id }),
   });
   const active = (): void => {
     if (options.signal?.aborted) throw new ConsumerFailure('cancelled');
@@ -238,11 +236,11 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
       if (!Number.isSafeInteger(limits[key]) || limits[key] < 1 || limits[key] > CONSUMER_LIMITS[key]) throw new ConsumerFailure('bootstrap_invalid');
     }
     const client = new GameClient({ baseURL: bootstrap.baseURL, matchId: bootstrap.matchId, capability: bootstrap.capability, ...(options.fetch === undefined ? {} : { fetch: options.fetch }) });
-    const first = await request(signal => client.manifest({ signal }));
-    const pinned = await checkManifest(first, bootstrap.matchId, expectedProfile);
+    const first = await request(signal => client.resume({ signal }));
+    const pinned = hostIdentity(first, bootstrap.matchId, expectedProfile);
     active();
-    if ([first.engine_build_id, first.catalog_sha256].some(value => value.includes(bootstrap.capability))) throw new ConsumerFailure('manifest_identity');
-    manifest = first;
+    if (first.engine_build_id.includes(bootstrap.capability)) throw new ConsumerFailure('host_identity');
+    host = first;
     let observation: Observation | undefined, outcome: RulesResult | undefined;
     let noFurtherCommands = false;
     const answered = new Set<string>();
@@ -261,7 +259,7 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
               counts.replacement_views++;
               break;
             case 'outcome':
-              if (entry.publication.result.outcome === 'win' && (entry.publication.result.player < 0 || entry.publication.result.player >= first.decks.length)) throw new ConsumerFailure('protocol_invalid');
+              if (entry.publication.result.outcome === 'win' && (entry.publication.result.player < 0 || observation !== undefined && entry.publication.result.player >= observation.view.players.length)) throw new ConsumerFailure('protocol_invalid');
               if (outcome !== undefined && canonical(outcome) !== canonical(entry.publication.result)) throw new ConsumerFailure('protocol_invalid');
               outcome = entry.publication.result;
               break;
@@ -280,8 +278,8 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
         more = page.has_more;
       } while (more);
       if (outcome !== undefined) {
-        const final = await request(signal => client.manifest({ signal }));
-        if (await checkManifest(final, bootstrap.matchId, expectedProfile) !== pinned) throw new ConsumerFailure('manifest_identity');
+        const final = await request(signal => client.resume({ signal }));
+        if (hostIdentity(final, bootstrap.matchId, expectedProfile) !== pinned) throw new ConsumerFailure('host_identity');
         active();
         return { ...summary(), status: 'completed', result: outcome };
       }
@@ -289,7 +287,7 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
       const token = observation.decision.token;
       if (answered.has(token)) continue;
       if (counts.accepted_inputs >= limits.acceptedInputs) throw new ConsumerFailure('input_limit');
-      const response = (options.policy ?? foundationsPolicy)(observation, bootstrap.viewer, manifest);
+      const response = (options.policy ?? foundationsPolicy)(observation, bootstrap.viewer, expectedProfile);
       if (response === null) throw new ConsumerFailure('protocol_invalid');
       counts.commands_created++;
       const envelope: CommandEnvelope = {
