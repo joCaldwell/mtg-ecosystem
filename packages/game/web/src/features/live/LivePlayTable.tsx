@@ -553,6 +553,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
     pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
     move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu: bar.stackMenuAdapter, printed, cardAt, rules, onRulesChange: company ? undefined : onRulesChange,
+    phrases: signals.canSpeak ? { ready: signals.phraseReady, speak: signals.speak } : undefined,
   });
 
   const { band, deciding, passIdle } = useLiveDecisionBand({

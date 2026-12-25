@@ -173,12 +173,20 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
   const bubble = seat.bubble && <span key={seat.bubble.id} className={styles.bubble} data-play-bubble="" aria-hidden="true">{seat.bubble.text}</span>;
+  const outItems = self ? host.seatMenu?.(seat.id) ?? [] : [];
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
-      aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
+      aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => { setMenu(null); setPanel(panel ? null : e.currentTarget); }}>
       <LifeTotal life={seat.life} low={seat.low} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
+    {outItems.length > 0 && <button type="button" className={styles.more} aria-label={`${seat.name}: actions`}
+      title="Actions" aria-haspopup="menu" aria-expanded={menu !== null}
+      onClick={(e) => { if (menu) { setMenu(null); return; } setPanel(null); const box = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, box.left, box.bottom + 4); }}>
+      <PlayIcon name="more" />
+    </button>}
+    {menu && outItems.length > 0 && <PlayMenu key={`${menu.x}:${menu.y}`} label={seat.name} items={outItems} x={menu.x} y={menu.y} returnFocus={menu.element}
+      onClose={() => setMenu(null)} />}
     {bubble}
     {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}

@@ -10,6 +10,7 @@ import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View, VisibleObject } from '../../presentation/live-printings.ts';
 import type { LiveDecisionDraft } from '../../session/live-decision.ts';
 import { muteItems } from './ability-mutes.ts';
+import { TABLE_PHRASES, type TablePhrase } from './company.ts';
 import { moveBefore, pairCandidate, pairChoose, sourceName, type BrowseState, type DraftState, type DraftStep, type Move, type TableRules } from './live-table-model.ts';
 import type { LiveAutopilot } from './use-live-autopilot.ts';
 import type { LiveFormState } from './use-live-form.tsx';
@@ -55,6 +56,7 @@ export interface LiveAdapterInput {
   readonly cardAt: (id: string) => PlayCard | undefined;
   readonly rules: TableRules;
   readonly onRulesChange?: ((rules: TableRules) => void) | undefined;
+  readonly phrases?: { readonly ready: boolean; readonly speak: (phrase: TablePhrase) => void } | undefined;
 }
 
 const paysWords = (symbols: readonly string[]) => symbols.map((symbol) => /^\d+$/.test(symbol) ? 'generic' : spokenMana(`{${symbol}}`)).join(', ');
@@ -65,7 +67,7 @@ const paysWords = (symbols: readonly string[]) => symbols.map((symbol) => /^\d+$
 export function useLiveAdapter({
   own, model, view, asked, explanation, draft, binding, current, identity, handIds, setHandOrder,
   pick, pairing, declaring, attacking, ordering, state, draftStep, take, takes, offered,
-  move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange,
+  move, browse, setBrowse, autopilot, payment, stage, form, piles, goHome, stackMenu, printed, cardAt, rules, onRulesChange, phrases,
 }: LiveAdapterInput): PlayAdapter {
   const pileCards = model.pileCards;
   const dropOn = (place: PlayPlace): string | null | undefined =>
@@ -144,7 +146,13 @@ export function useLiveAdapter({
         ...(paired ? [{ id: 'pair-none', label: declaring.role === 'attack' ? 'Remove from combat' : "Don't block", separated: true, onSelect: () => setPairs(dropPairs(moving, null)) }] : []),
       ] }];
     },
-    ...(attacking ? { seatMenu: (seat: string): PlayMenuItem[] => {
+    ...((attacking || phrases) ? { seatMenu: (seat: string): PlayMenuItem[] => {
+      if (seat === own && phrases) {
+        return TABLE_PHRASES.map(([id, label]) => ({
+          id: `say:${id}`, label, disabled: !phrases.ready, onSelect: () => phrases.speak(id),
+        }));
+      }
+      if (!attacking) return [];
       const all = attacking.slots.filter((slot) => slot.subject.handle).map((slot) => slot.subject.handle!);
       const on = attackersOn(seat);
       const picks = dropPairs(all, seat);
@@ -300,5 +308,5 @@ export function useLiveAdapter({
       }
       take(here);
     },
-  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, stage.handPlaces, form.formDraft, goHome]);
+  }), [own, current, pick, pairing, declaring, asked, explanation, state, draft, binding, payment.sources, payment.running, payment.ready, payment.staging, payment.readNow, payment.probe, payment.probing, payment.advised, payment.payment, payment.edited, payment.follow, view, autopilot.canYield, rules, onRulesChange, phrases?.ready, phrases?.speak, autopilot.verdict, autopilot.pilotStatus, printed, handKey, pileCards, browse, piles.key, stage.handPlaces, form.formDraft, goHome]);
 }

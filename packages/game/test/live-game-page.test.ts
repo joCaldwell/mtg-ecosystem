@@ -118,7 +118,7 @@ function rig(boot = true, final: unknown = null, host: Record<string, unknown> =
   const render = () => {
     cursor = 0;
     const view = exported.LiveGamePage({ gameId, TableAppearance: "TableAppearance", host: {
-      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, getReplay: host.getReplay }, ApiError,
+      api: { getGame() { const d = deferred(); reads.push(d); return d.promise; }, humanGameSeat() { const d = deferred(); grants.push(d); return d.promise; }, endGame: host.endGame, leaveGame: host.leaveGame, say: host.say, getReplay: host.getReplay }, ApiError,
       backToPlay, navigateRecap: () => {}, startRequestBudget, ui, ...host,
     } });
     flushEffects(); return view;
@@ -230,8 +230,8 @@ test("a reload of a finished game shows the final table this tab kept, read-only
   r.stop(); assert.deepEqual(r.forgotten, [gameId]);
 });
 test("a guest of a shared game is told who is away and whose computer is offline, may leave, comes back to a seat passed for, and is offered no recap", async () => {
-  const left: string[] = [];
-  const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
+  const left: string[] = [], said: unknown[] = [];
+  const r = rig(true, null, { onRecap: () => {}, onRename: () => {}, say: async (_id: string, body: unknown) => { said.push(body); return { sent: true }; }, leaveGame: async (id: string) => { left.push(id); return shared("interrupted", { pause: "person_gone", pause_seat: 1 }); } });
   const shared = (state: string, more: Record<string, unknown> = {}, online = true) => ({ game: { ...r.status(state).game, pause: null, viewer: 1, owner: false, shared: true,
     seats: [{ seat: 0, handle: "josh", online, outcome: null, waited_ms: 42_000 }, { seat: 1, handle: "maya", online: true, outcome: null },
       { seat: 2, handle: null, online: null, outcome: null }, { seat: 3, handle: "sam", online: true, outcome: "lost" }], ...more } });
@@ -242,6 +242,9 @@ test("a guest of a shared game is told who is away and whose computer is offline
     assert.equal(back.href, "/play/lobbies/friends#back");
     assert.equal(back.label, "Back to lobby");
     assert.deepEqual([viewer, JSON.parse(JSON.stringify(company.people))], [1, [{ seat: 0, online: false, waited_ms: 42_000 }]]);
+    assert.equal(await company.say("hello"), true);
+    assert.equal(await company.nudge(), true);
+    assert.deepEqual(JSON.parse(JSON.stringify(said)), [{ say: "hello" }, { say: "nudge" }]);
     for (const own of ["end", "recap", "rename", "saveReplay", "report"]) assert.equal(back[own], undefined, own);
     // Passed for meanwhile, this seat is taken back by itself; with the host gone, leaving would leave nobody.
     assert.match(back.leave.words, /A bot plays on/);
@@ -258,6 +261,8 @@ test("a guest of a shared game is told who is away and whose computer is offline
     assert.deepEqual([again.company.back.from, await again.bootstrapFile.text(), r.grants.length], ["passive", "{\"new\":1}", 4]);
     assert.match(again.back.leave.words, /ends without a result/);
     r.reads[4]!.resolve(shared("paused", { pause: "native_unavailable", absent_since: 1, starting: true })); await flush();
+    assert.equal(typeof find("GameSession")!.props.company?.say, "function");
+    assert.equal(find("GameSession")!.props.company?.nudge, undefined);
     assert.match(text(r.render()), /josh’s computer is offline/);
     const buttons = elements(r.render()).filter(node => node.type === "Button" && text(node) !== "Try again");
     assert.deepEqual(buttons.map(text), ["Leave game"]);
