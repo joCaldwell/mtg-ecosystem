@@ -6,6 +6,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api, type Inbox } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { waitingByDeck, waitingCount } from "../domain/inbox.ts";
+import styles from "./AppShell.module.css";
+
+export function EditCount({ count }: { count: number }) {
+  if (!count) return null;
+  return <span className={styles.inboxCount}>{count}<span className="visually-hidden"> {count === 1 ? "edit" : "edits"} waiting</span></span>;
+}
 
 interface InboxStore {
   inbox: Inbox | null;

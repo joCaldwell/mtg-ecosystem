@@ -14,6 +14,7 @@
 }
 
 .item {
+  scroll-margin-top: var(--phone-bar-h);
   display: grid;
   gap: var(--s-3);
   min-width: 0;

@@ -1,7 +1,7 @@
 // The inbox on a phone: a deck's waiting changes open its review page; brief
 // and profile edits are ruled right here as diffs.
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useInbox } from "../../app/Inbox.tsx";
 import { navigate } from "../../app/routes.ts";
 import { EmptyState, Loading } from "../../ui/index.ts";
@@ -9,9 +9,12 @@ import { CommentDetail, InboxEntry, inboxEntries, InviteDetail, MentionDetail } 
 import { DocumentEditCard } from "../decisions/index.ts";
 import styles from "./PhoneInbox.module.css";
 
-export function PhoneInbox() {
+export function PhoneInbox({ entry: entryKey }: { entry?: string }) {
   const { inbox, apply } = useInbox();
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(entryKey ?? null);
+  const selected = useRef<HTMLLIElement>(null);
+  const ready = !!inbox;
+  useLayoutEffect(() => { if (entryKey) selected.current?.scrollIntoView({ block: "start" }); }, [entryKey, ready]);
   if (!inbox) return <Loading />;
   const entries = inboxEntries(inbox);
   return (
@@ -22,7 +25,7 @@ export function PhoneInbox() {
       ) : (
         <ul className={styles.list}>
           {entries.map((entry) => (
-            <li key={entry.key} className={styles.item}>
+            <li key={entry.key} className={styles.item} ref={openKey === entry.key ? selected : undefined}>
               <InboxEntry
                 entry={entry}
                 selected={openKey === entry.key}

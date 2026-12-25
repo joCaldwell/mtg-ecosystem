@@ -6,6 +6,7 @@ use mtg_contracts::kir::KeywordAction;
 
 /// A chosen attacker its controller may exert, and its static ability that
 /// offers it.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AttackOffer {

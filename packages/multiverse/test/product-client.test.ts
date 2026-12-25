@@ -5,7 +5,7 @@ import type { Inbox } from "../web/src/api/client.ts";
 import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes.ts";
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
-import { waitingCount } from "../web/src/domain/inbox.ts";
+import { deckEdits, waitingByDeck, waitingCount } from "../web/src/domain/inbox.ts";
 import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
@@ -98,14 +98,17 @@ test("deck state ordering prevents version rollback while allowing equal-version
       { deck_id: 1, status: "open", disposition: "current", items: [{ status: "accepted" }] },
     ],
     document_edits: [
-      { id: 1, group_id: 10, deck_id: 1, status: "pending" },
-      { id: 2, group_id: 10, deck_id: 1, status: "pending" },
-      { id: 3, group_id: 11, deck_id: 2, status: "pending" },
+      { id: 1, group_id: 1, deck_id: 1, status: "pending", kind: "power_target", group_edits: [{ kind: "power_target" }, { kind: "thesis" }] },
+      { id: 2, group_id: 1, deck_id: 1, status: "pending", kind: "thesis" },
+      { id: 3, group_id: null, deck_id: 1, status: "pending", kind: "power_target", group_edits: [] },
     ],
     playgroups: { invites: [{ id: 1 }], mentions: [] },
     comments: [{ comment_id: 1 }],
   } as unknown as Inbox;
   assert.equal(waitingCount(inbox), 5, "a swap is one change; a playgroup invite and an unread comment wait too");
+  const { brief, power } = deckEdits(inbox.document_edits);
+  assert.deepEqual([brief.map(e => e.id), power.map(e => e.id)], [[1], [3]]);
+  assert.equal(waitingByDeck(inbox).get(1), brief.length + power.length + 1);
 });
 
 // ---- Request budget ----

@@ -6,7 +6,7 @@ use mtg_contracts::kir::Amount;
 use mtg_contracts::{
     Color, MAX_MANA_BUNDLES, ManaColors, ManaOutput, ManaProduction, ManaSplit, Quantity,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeSet;
 
 /// Mana by color, in the order it is listed.
@@ -25,6 +25,7 @@ pub struct ManaPart {
 pub struct ManaMade(pub Vec<Vec<ManaPart>>);
 
 /// What the recipient is asked before the mana is added (CR 605.3b, 608.2d).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaQuestion {
