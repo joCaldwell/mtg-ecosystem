@@ -259,7 +259,7 @@ fn quote_object_sources<'a>(
         .filter(|p| !p.cant_lose_life)
         .map(|p| p.life.clone())
         .unwrap_or_default();
-    let printed = printed_mana(o, rows.as_ref(), &loss)
+    let printed = printed_mana(o, rows.as_ref(), loss)
         .iter()
         .enumerate()
         .map(|(index, a)| {
@@ -354,7 +354,7 @@ fn quote_ability_sources<'a>(
         .spend_restriction
         .as_ref()
         .is_some_and(|rule| !rule.unlimited())
-        || !usable_printed(ability, o, &life)
+        || !usable_printed(ability, o, life)
         // CR 602.5b: the view says only whether the source's first
         // printed ability was used up.
         || (ability.limit.is_some()

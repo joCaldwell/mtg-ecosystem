@@ -628,7 +628,7 @@ impl Planner<'_> {
         let chosen = sources()
             .filter(|(index, source)| usable(*index, source, deficit))
             .min_by_key(|(index, source)| {
-                let mut needed = after_cost.get(index).unwrap_or(&needed).clone();
+                let mut needed = after_cost.get(index).unwrap_or(needed).clone();
                 let mut useful = Quantity::zero();
                 let color = deficit.or_else(|| self.choose_color(source, &source.colors, None));
                 let symbols = output_symbols(source, &color);
@@ -744,7 +744,7 @@ impl Planner<'_> {
         } else {
             self.used[self.sources[i].object_index] = true;
         }
-        let paid = self.fund_source_cost(i, &required, deficit, nested, work)?;
+        let paid = self.fund_source_cost(i, required, deficit, nested, work)?;
         let source = &self.sources[i];
         let tap_other = self.tap_helper(source);
         if paid.is_none()

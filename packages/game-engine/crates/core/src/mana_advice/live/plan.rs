@@ -451,8 +451,8 @@ fn filter_sources<'a>(
     // Production that taps can change is no steadier once counters move.
     let counters_move = counters || counters_removed || proved.iter().any(|source| source.steps);
     let unsteady = unsteady_sources(
-        &taps_for_mana,
-        &offers,
+        taps_for_mana,
+        offers,
         counters_move,
         limit == Limit::Sized,
         work,
