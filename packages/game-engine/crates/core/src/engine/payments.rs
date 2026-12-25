@@ -186,15 +186,15 @@ impl RulesTxn {
     // The permanent's own tap abilities and summoning sickness are irrelevant.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    pub(super) fn stage_taps_again(&mut self, staged: &[(ObjectId, TapPay)]) -> Result<(), String> {
-        stage_taps_again(self, staged)
-    }
-    #[inline]
     pub(super) fn tap_payment_candidates(
         &self,
         entry: &StackInstance,
     ) -> Result<Vec<(ObjectId, Vec<mtg_view::TapPay>)>, String> {
         tap_payment_candidates(self, entry)
+    }
+    #[inline]
+    pub(super) fn stage_taps_again(&mut self, staged: &[(ObjectId, TapPay)]) -> Result<(), String> {
+        stage_taps_again(self, staged)
     }
 
     #[inline]

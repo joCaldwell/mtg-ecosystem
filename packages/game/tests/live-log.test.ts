@@ -160,6 +160,13 @@ test('core\'s reveals log under the revealer and this seat\'s looks under it, wi
   assert.deepEqual(observeReveals(null, 'match', trail.slice(1)).queue, []);
 });
 
+test('a choice made as something resolves is told under who made it, and a secret one as revealed', () => {
+  const [first, second] = steps(view({}), view({}));
+  const made = (secretly: boolean, ...colors: string[]) => ({ kind: 'choices_made', secretly, choices: colors.map((color) => ({ player: 1, about: null, answer: { chosen: 'color', color } })) });
+  const told = lines(observeLog(null, 'match', [first!, { ...second!, events: [made(false, 'U', 'R'), made(true, 'G')] as never }]));
+  assert.deepEqual(told, ['Seat 2: Chose blue and red', 'Seat 2: Revealed their choice: green']);
+});
+
 test('core\'s drawn events are the draws: yours name their cards, another player\'s are a count, never a card', () => {
   const a = view({ step: 'upkeep', players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 3, library_count: 50 })] });
   const b = view({ objects: [card('h1', 'alpha', hand())], players: [seat(0, { hand_count: 1, library_count: 79 }), seat(1, { hand_count: 3, library_count: 50 })] });

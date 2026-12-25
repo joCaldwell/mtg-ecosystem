@@ -368,3 +368,29 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
     assert!(offered(&[], 2));
     assert!(!offered(&[step(of(3), 0, Some(0))], 2));
 }
+
+/// A source that is used up picks its own color where nothing reads it, and
+/// asks for one where the spell counts the colors spent.
+#[test]
+fn a_costly_source_says_whether_its_color_matters() {
+    let cards = [
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2"),
+    ];
+    for (spell, matters) in [("Grizzly Bears", false), ("Painful Truths", true)] {
+        let mut g = setup(
+            &cards,
+            &format!("any; 0H {spell}; 0B Lotus Petal; 0B Swamp; 0B Forest*2"),
+        );
+        exec(&mut g, "cast 0; req");
+        let view = read(&mut g, 0);
+        let petal = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+        let uses = staged(&g, &view, &[], &[], &[]).uses;
+        let generic = |parts: &[CostPart]| parts.contains(&CostPart::Generic);
+        let of: Vec<_> = (uses.iter())
+            .filter(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == petal))
+            .collect();
+        assert!(of.iter().any(|uses| generic(&uses.pays)), "{spell}");
+        assert_eq!(!of.iter().any(|uses| generic(&uses.click)), matters, "{spell}");
+    }
+}

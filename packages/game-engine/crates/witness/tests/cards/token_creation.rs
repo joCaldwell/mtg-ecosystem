@@ -168,7 +168,7 @@ fn attacking_tokens_ninjutsu_and_quoted_statics() {
     run(
         &[HERO_OF_BLADEHOLD, BEASTMASTER_ASCENSION],
         "0B Hero of Bladehold; 0B Beastmaster Ascension",
-        "atk 0->1; to_choice; chk title 0=Hero of Bladehold; pickp 1; chk prompt 0=Choose what Soldier Token (2 of 2) attacks; chk detail 0=Already attacking: Seat 2; pickp 1; to_choice; opt y; to PostcombatMain",
+        "atk 0->1; to_choice; chk title 0=Hero of Bladehold; pickp 1; req; chk prompt 0=Choose what Soldier (2 of 2) attacks; chk detail 0=Already attacking: Seat 2; pickp 1; to_choice; opt y; to PostcombatMain",
         "tok 0:Soldier Token=2; ctr 1:quest=1; life 1=33",
     );
 

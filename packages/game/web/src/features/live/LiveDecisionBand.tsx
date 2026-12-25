@@ -1,4 +1,4 @@
-import { cloneElement, Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactElement, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useStageTakesSpace, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
@@ -130,14 +130,12 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  // While another half of a hybrid symbol is announced, the payment stands as it was.
-  const paying = useRef<ReactElement<{ busy: boolean }> | null>(null);
   // A payment names what it is for: the card it turns up, or the ability's card, what it does and to what.
   const paidFor = asked?.shape.shape === 'pay' ? asked.shape.anchor : null, paidEntry = payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined;
   const turnsUp = paidFor?.anchor === 'object' && /^Turn (?:up|face up)\b/.test(explanation?.name ?? '') ? cardAt(paidFor.object)?.hiddenFace?.name : undefined;
   const payName = payment.production ? explanation?.prompt : turnsUp ? `Turn up ${turnsUp}`
     : paidEntry?.ability?.text && autopilot.topSource ? abilitySays(autopilot.topSource, paidEntry.ability.text, autopilot.topCard?.onStack?.targets?.map(({ label }) => label) ?? []) : explanation?.name;
-  const strip = limit ? limit : payment.turning && !payment.produce && paying.current ? cloneElement(paying.current, { busy: true }) : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payName ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  const strip = limit ? limit : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payName ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} then={explanation.then} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
     entry={paidEntry} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
@@ -154,7 +152,6 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
       stack /> : null;
-  if (!payment.turning) paying.current = payment.produce && !limit ? strip as typeof paying.current : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
   const band = model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;

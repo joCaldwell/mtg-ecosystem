@@ -43,7 +43,7 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
     );
     exec(
         &mut g,
-        "hyb W,2,2; req; chk reason=Pay; restore; chk cost=4+W",
+        "hyb W,W,W; req; announce W,2,2; req; chk reason=Pay; restore; chk cost=4+W",
     );
     assert_eq!(g.stack_mana_value(g.top().unwrap()).unwrap(), 6.into());
     exec(&mut g, "pay 1..=5; settle; chk tok 0=3; chk zone 0=G0");
@@ -66,5 +66,15 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
     exec(
         &mut g,
         "chk zone 0=S; chk cost=2+W,W; chk tap 2=y; chk tap 3=y; chk tap 4=y; chk tap 5=y",
+    );
+
+    // Announced again, the lower price stands and the white creature pays what it still can.
+    let mut g = setup(
+        &[MERROW_SKYSWIMMER, PEARL_MEDALLION],
+        "any; 0H Merrow Skyswimmer; 0B Pearl Medallion; 0B Soul's Attendant; 0B Island*3",
+    );
+    exec(
+        &mut g,
+        "cast 0; hyb W,W; reserve 2; announce U,U; req; chk cost=2+U,U; restore; pay 3,4,5; chk zone 0=S; chk tap 2=y",
     );
 }

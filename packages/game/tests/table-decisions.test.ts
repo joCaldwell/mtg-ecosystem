@@ -374,11 +374,14 @@ test('an offer to cast shows the cards core says it is over, never a guess, and 
 });
 
 test('a hybrid symbol stays open to either color until mana pays it', () => {
-  const cost = { generic: '1', colored: ['R', 'R'] } as never, open = openHybrids([{ colors: ['R', 'W'] }] as never, ['R'] as never);
-  assert.deepEqual([openSymbols(cost, open).map(({ symbol }) => symbol), otherHalf(open, ['W']), otherHalf(open, ['G'])], [['1', 'R', 'R/W'], { at: 0, color: 'W' }, null]);
+  const cost = { generic: '1', colored: ['R', 'R'] } as never, open = openHybrids([{ symbol: { colors: ['R', 'W'] }, half: 'R' }] as never);
+  assert.deepEqual([openSymbols(cost, open).map(({ symbol }) => symbol), otherHalf(open, ['W']), otherHalf(open, ['G'])], [['1', 'R', 'R/W'], { at: 0, half: 'W' }, null]);
   // The printed red symbol is paid before the open one.
   assert.equal(owedHybrids(open, { generic: '0', colored: ['R'] } as never).length, 1);
-  assert.deepEqual(openHybrids([{ colors: ['R', 'pay_two_life'] }] as never, ['R'] as never), []);
+  assert.deepEqual(openHybrids([{ symbol: { colors: ['R', 'pay_two_life'] }, half: 'R' }] as never), []);
+  // Mana that pays nothing as it stands pays {2/W} as generic mana.
+  const two = openHybrids([{ symbol: { colors: ['pay_two_generic', 'W'] }, half: 'W' }] as never);
+  assert.deepEqual([otherHalf(two, ['G']), otherHalf(two, ['G'], true)], [null, { at: 0, half: 'pay_two_generic' }]);
 });
 
 test('separating five revealed cards into two piles: all start in pile 2, and pile 1 is the pick', () => {

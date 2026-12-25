@@ -1,12 +1,13 @@
 //! Combat prompts, attacker/blocker requirements, and declaration refusal reasons (CR 508.1c-d, 509.1b-c).
 
-use super::{Prompt, nouns::number, replacement};
+use super::{PROMPT_LIMIT, Prompt, nouns::number, replacement};
 use crate::engine::decision_context::{object_candidate_text, player_name};
 use crate::engine::{
     Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, PlayerId,
     PlayerTargetEntity, Reason, RulesTxn, Shape, SlotLabel, Viewer,
     combat::{Asked, BoundPlayer, RuleSource},
 };
+use mtg_view::TokenOf;
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
 use mtg_view::{Closing, Declare, DeclareRow, Requirement, Unmet};
 use std::borrow::Cow;
@@ -50,9 +51,17 @@ pub(super) fn describe_combat(
             let moved = replacement::holder(frame)
                 .is_some_and(|id| txn.state.rules.objects.contains_key(&id.card));
             let unnamed = if moved { "the creature" } else { "the token" };
-            let mut entrant = entrant.unwrap_or_else(|| unnamed.to_owned());
-            if let Some(token) = token {
-                entrant.push_str(&format!(" ({} of {})", token.number, token.of));
+            let entrant = entrant.as_deref().unwrap_or(unnamed);
+            let mut details = vec![];
+            let mut prompt = format!("Choose what {entrant} attacks");
+            if let Some(TokenOf { number, of }) = token {
+                let short = entrant.strip_suffix(" Token").unwrap_or(entrant);
+                prompt = format!("Choose what {short} ({number} of {of}) attacks");
+                // The bar holds no long name, but which one asks always shows.
+                if prompt.chars().count() > PROMPT_LIMIT {
+                    prompt = format!("Choose what token {number} of {of} attacks");
+                    details.push(entrant.to_owned());
+                }
             }
             if !previous.is_empty() {
                 let named = |defender: &PlayerTargetEntity| match defender {
@@ -62,11 +71,14 @@ pub(super) fn describe_combat(
                     }
                 };
                 let previous: Vec<_> = previous.iter().map(named).collect();
-                ctx.detail = Some(format!("Already attacking: {}", previous.join(", ")));
+                details.push(format!("Already attacking: {}", previous.join(", ")));
+            }
+            if !details.is_empty() {
+                ctx.detail = Some(details.join(". "));
             }
             (
                 "Entering attacker",
-                format!("Choose what {entrant} attacks"),
+                prompt,
             )
         }
         CombatDamage { source, .. } => {

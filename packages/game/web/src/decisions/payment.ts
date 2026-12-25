@@ -210,13 +210,14 @@ export function hybridPick(decision: Decision, halves: readonly HybridPayment[])
     return c?.candidate === 'cost_outcome' && c.cost.generic === generic && [...c.cost.colored].sort().join() === colored && (c.life ?? '0') === life; });
   return index === undefined ? null : { answer: 'pick', picks: [[index]] };
 }
-/** A hybrid symbol of the spell being paid for, announced as one `half` but open until that is paid: `at` is its place among the halves. */
+/** A hybrid symbol of the spell or ability being paid for, announced as one `half` but open until that is paid: `at` is its place among the halves. */
 export interface OpenHybrid { readonly symbol: HybridSymbol; readonly half: HybridPayment; readonly at: number }
-/** The spell's symbols whose half is a matter of mana alone; one that life can pay stays as it was answered. */
-export function openHybrids(symbols: readonly HybridSymbol[] = [], halves: readonly HybridPayment[] = []): OpenHybrid[] {
-  return symbols.length !== halves.length ? []
-    : symbols.flatMap((symbol, at) => symbol.colors.includes('pay_two_life') ? [] : [{ symbol, half: halves[at]!, at }]);
+/** Core's open symbols whose half is a matter of mana alone; one that life can pay stays as it was answered. */
+export function openHybrids(hybrid: readonly Omit<OpenHybrid, 'at'>[] = []): OpenHybrid[] {
+  return hybrid.flatMap(({ symbol, half }, at) => symbol.colors.includes('pay_two_life') ? [] : [{ symbol, half, at }]);
 }
+/** The part of the cost a half is, for the mana that pays it. */
+export function halfPart(half: HybridPayment): CostPart { return colorHalf(half) ? { color: half } : 'generic'; }
 /** The open symbols `cost` still owes whole: the printed symbols of a color, and other generic mana, are paid before them. */
 export function owedHybrids(open: readonly OpenHybrid[], cost: ManaCost): OpenHybrid[] {
   const colored: string[] = [...cost.colored];
@@ -239,13 +240,15 @@ export function openSymbols(cost: ManaCost, open: readonly OpenHybrid[]): Return
   }
   return [...rest, ...twos.map(({ symbol }, i) => ({ part: 'generic' as const, at: i + 1, symbol: hybridToken(symbol) }))];
 }
-/** The symbol, and its half, that mana of one of `colors` pays once it is announced anew. */
-export function otherHalf(owed: readonly OpenHybrid[], colors: readonly ManaColor[]): { at: number; color: ManaColor } | null {
+/** The symbol, and its half, that mana of one of `colors` pays once it is announced anew: by its color, else, for mana
+ * that pays nothing as it stands (`any`), as generic mana. */
+export function otherHalf(owed: readonly OpenHybrid[], colors: readonly ManaColor[], any = false): { at: number; half: HybridPayment } | null {
   for (const { symbol, half, at } of owed) {
     const color = symbol.colors.filter(colorHalf).find((other) => other !== half && colors.includes(other));
-    if (color) return { at, color };
+    if (color) return { at, half: color };
   }
-  return null;
+  const two = any && colors.length ? owed.find(({ symbol, half }) => half !== 'pay_two_generic' && symbol.colors.includes('pay_two_generic')) : undefined;
+  return two ? { at: two.at, half: 'pay_two_generic' } : null;
 }
 /** A mana option's own cost, hybrid symbols included; empty when it has none. */
 export function optionCostText(option: Pick<ManaOption, 'cost' | 'hybrid'>): string {
