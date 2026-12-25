@@ -15,13 +15,13 @@ export type Route =
   /** Every change waiting on the deck, kept or skipped and applied at once. */
   | { page: "review"; deckId: number }
   | { page: "playtest"; deckId: number }
-  | ({ page: "play" } & PlaySelection)
+  | ({ page: "play"; lobby?: string } & PlaySelection)
   | { page: "live-game"; gameId: string; replay?: string | number }
   | ({ page: "servers" } & PlaySelection)
   | ({ page: "server-connect" } & PlaySelection)
   | { page: "playgroup"; id: number }
   /** An invite link (contract §18.8): public, like a shared deck. */
-  | { page: "join"; code: string }
+  | { page: "join"; code: string; game?: true }
   /** `comments` opens the deck page on its Comments tab (an Inbox comment links there). */
   | { page: "shared"; slug: string; comments?: boolean }
   | { page: "user"; handle: string }
@@ -45,6 +45,10 @@ export function parseRoute(pathname: string, search = ""): Route {
     const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected) } : { deckId: Number(selected) };
     return { page, ...selection, ...(server === null ? {} : { server }) };
   }
+  const invite = path.match(/^\/play\/([0-9A-Za-z]{12})$/);
+  if (invite) return { page: "join", game: true, code: invite[1] };
+  const lobby = path.match(/^\/play\/lobbies\/([a-f0-9]{32})$/);
+  if (lobby) return { page: "play", lobby: lobby[1] };
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) {
     const params = new URLSearchParams(search);
@@ -89,6 +93,7 @@ export function href(route: Route): string {
     case "server-connect":
     case "servers":
     case "play": {
+      if (route.page === "play" && route.lobby) return `/play/lobbies/${route.lobby}`;
       const params = new URLSearchParams();
       if (route.precon !== undefined) params.set("precon", String(route.precon));
       else if (route.deckId !== undefined) params.set("deck", String(route.deckId));
@@ -107,7 +112,7 @@ export function href(route: Route): string {
     }
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "playgroup": return `/playgroups/${route.id}`;
-    case "join": return `/join/${route.code}`;
+    case "join": return `/${route.game ? "play" : "join"}/${route.code}`;
     case "shared": return `/d/${encodeURIComponent(route.slug)}${route.comments ? "?tab=comments" : ""}`;
     case "user": return `/u/${encodeURIComponent(route.handle)}`;
     case "missing": return "/";
