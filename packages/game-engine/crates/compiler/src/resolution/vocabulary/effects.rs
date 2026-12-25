@@ -346,6 +346,8 @@ pub enum StepEntryEventAstEffect {
     BecomeBlocked,
     #[serde(rename = "choose-option")]
     ChooseOption,
+    #[serde(rename = "choose-direction")]
+    ChooseDirection,
 }
 impl StepEntryEventAstEffect {
     /// The archived spelling.
@@ -522,6 +524,7 @@ impl StepEntryEventAstEffect {
             StepEntryEventAstEffect::ModifyCharacteristics => "modify-characteristics",
             StepEntryEventAstEffect::BecomeBlocked => "become-blocked",
             StepEntryEventAstEffect::ChooseOption => "choose-option",
+            StepEntryEventAstEffect::ChooseDirection => "choose-direction",
         }
     }
 }

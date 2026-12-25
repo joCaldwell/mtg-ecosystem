@@ -378,7 +378,6 @@ pub(in crate::kir) const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PartitionLibrary,
     slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
     distribution: Distribution::CollectThenSimultaneous,
-    ..SHUFFLE
 };
 pub(in crate::kir) const LAND_PLAYS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::AdditionalLandPlays,
