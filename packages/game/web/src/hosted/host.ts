@@ -31,7 +31,7 @@ export interface GameBrowserHost {
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
   onRename?: () => void;
-  /** The final table's result, or null when opened from game details. */
+  /** The final table's result. */
   onRecap?: (finalBoard: GameView["outcome"], replay?: ReplayLink) => void;
   /** Between two games of a match: sideboard, then start the next. */
   onSideboard?: (matchId: string) => void;
@@ -64,7 +64,6 @@ export interface GameBrowserHost {
     reportGame(id: string, requestId: string, note?: string): Promise<{ sent: boolean }>;
   };
   ApiError: new (status: number, message: string) => Error & { status: number };
-  gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
   beginLaunch?(request: LaunchRequest, onCreated?: () => void): boolean;
@@ -75,11 +74,13 @@ export interface GameBrowserHost {
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */
   takeLaunch?(id: string): StashedLaunch | undefined;
   /** A shared game's lobby waits for an explicit return to the table. */
-  backToPlay(lobbyId?: string): { href: string; go(): void };
+  backToPlay(lobbyId?: string): { href: string; go(opts?: { replace?: boolean }): void };
+  /** Open a game's recap on Play. */
+  navigateRecap(gameId: string, opts?: { replace?: boolean; noReplay?: boolean }): void;
   /** Open a deck's playtest, where a board game began. */
   navigatePlaytest(deckId: number): void;
   /** Return to a finished game's replay at `cursor` (`?replayCursor=<decimal>`, never a token). */
-  navigateReplay?(gameId: string, cursor: string): void;
+  navigateReplay?(gameId: string, cursor: string, opts?: { replace?: boolean }): void;
   /** Ending a game begun from a playtest with its board as the playtest's.
    * `notNow` says why it can't be done at the moment (`fault`: a rules error
    * stopped the game), `kept` when the board of a game at a limit is from. `Dialog` shows what the
@@ -93,13 +94,14 @@ export interface GameBrowserHost {
   ui: {
     Button: ComponentType<{ children?: ReactNode; disabled?: boolean; onClick?: () => void; variant?: "primary" | "ghost"; size?: "sm"; "aria-describedby"?: string }>;
     Toolbar: ComponentType<{ label: string; children: ReactNode }>;
-    ButtonLink: ComponentType<{ children?: ReactNode; href: string }>;
     /** Error form A: one quiet line, for a field, a button row or a dialog. */
     ErrorLine: ComponentType<{ children: ReactNode; action?: { label: string; onAction(): void }; id?: string }>;
     /** Error form B: a neutral panel, for a page or section that cannot work. */
     ErrorPanel: ComponentType<{ title: ReactNode; children?: ReactNode; action?: ReactNode; onRetry?(): void }>;
     /** Error form C: a failed button press, as an error toast with its fix. */
     useErrorToast(durationMs?: number): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
+    /** A short status toast, such as why an ended shared game returned to Play. */
+    useNoticeToast(): (message: ReactNode) => void;
     Loading: ComponentType;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };

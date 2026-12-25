@@ -223,10 +223,10 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
  * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
  * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
  * by name (scry), and for a line that says no more than the question. */
-function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+function resolvingNote(request: Decision, { prompt, detail, instruction, slots }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'slots'>): string | null {
   const { reason: { reason }, shape } = request, line = instruction?.text, asked = askedPrompt(request, { prompt, detail: detail ?? null });
   const said = detailNote({ prompt: asked, detail: detail ?? null });
-  if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
+  if (!line || shape?.shape === 'order' || reason === 'library_partition' || slots?.some((slot) => slot.original)) return null;
   if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) {
     // Leaving a card can do something more (Dihada, Binder of Wills): the printed sentence that says so follows.
     const after = /^The (?:rest|other)/.test(said) ? line.split(/(?<=\.)\s+/).filter((part) => /\bthis way\b/i.test(part) && !said.includes(part)) : [];
@@ -282,7 +282,7 @@ export function pilePrompt({ reason: { reason } }: Decision, { prompt, candidate
 }
 
 /** What the Gallery or a list of choices says above what it offers, so the bar needn't: the choice's `resolvingNote`, else core's `detail`. */
-export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'slots'>): string | null {
   return resolvingNote(request, context) ?? context.detail ?? null;
 }
 

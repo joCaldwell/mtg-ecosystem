@@ -97,7 +97,7 @@ export function LiveGamePage({ gameId, replay }: { gameId: string; replay?: stri
   const recapHost = useMemo(() => ({ ...host, onRename: async () => {
     try { setNaming((await api.getGame(gameId)).game); }
     catch { toast("Couldn’t load the game name.", { tone: "error" }); }
-  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), onSideboard: setSideboarding, recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
+  }, onRecap: (board: GameHistoryItem["outcome"], link?: ReplayLink) => setRecap({ board, replay: link }), navigateRecap: (id: string, opts?: { replace?: boolean; noReplay?: boolean }) => { void flush(); host.navigateRecap(id, opts); }, onSideboard: setSideboarding, recordRounds: flush, saveReplay }), [host, flush, saveReplay, gameId, toast]);
   return <>
     <GameLiveGamePage key={userId} host={recapHost} gameId={gameId} initialReplay={replay} TableAppearance={TableAppearance} />
     {naming && <RenameGame item={naming} onClose={() => setNaming(undefined)} />}

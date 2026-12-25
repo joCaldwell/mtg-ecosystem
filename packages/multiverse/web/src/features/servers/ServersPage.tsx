@@ -7,18 +7,22 @@ import { gameBrowserHost } from "../../app/game-host.ts";
 import { type PlaySelection, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { DeckThumbnail } from "../../mtg/index.ts";
+import { seatNames } from "../play/index.ts";
 import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorLine, ErrorPanel, Field, Icon, Loading, Menu, Page, PageHeader, TextField, useToast } from "../../ui/index.ts";
 import styles from "./ServersPage.module.css";
 
 const live = (game: GameView) => game.state === "active" || game.state === "provisioning";
 const ended = (game: GameView) => game.state === "completed" || game.state === "interrupted";
 
-function gameState(game: GameView): string {
+function gameState(game: GameView, names: readonly (string | null)[]): string {
   if (game.outcome?.kind === "draw") return "Draw";
   if (game.outcome?.kind === "win") {
     const winner = game.outcome.winner, seat = game.seats[winner];
-    if (seat?.played_by === "bot" || (winner === game.viewer && game.left)) return winner === game.viewer ? "A bot won with your deck" : `Bot in seat ${winner + 1} won`;
-    return winner === game.viewer ? "You won" : `${seat?.handle ?? `Seat ${winner + 1}`} won`;
+    if (seat?.played_by === "bot" || (winner === game.viewer && game.left)) {
+      return winner === game.viewer ? "A bot won with your deck"
+        : seat?.handle ? `A bot won with ${seat.handle}’s deck` : `${names[winner] ?? `Seat ${winner + 1}`} won`;
+    }
+    return winner === game.viewer ? "You won" : `${names[winner] ?? `Seat ${winner + 1}`} won`;
   }
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.pause === "person_gone") return "No players left";
@@ -152,7 +156,8 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
-        const names = game.seats.map(s => s.played_by === "bot" ? "Bot" : s.seat === game.viewer ? "You" : s.handle ?? "Bot");
+        const labels = seatNames(game);
+        const names = game.seats.map((s, i) => s.played_by === "bot" ? (s.handle ? "Bot" : labels[i] ?? "Bot") : s.seat === game.viewer ? "You" : labels[i] ?? "Bot");
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art ?? game.seats[game.viewer]?.art} className={styles.art} />
           <span className={styles.seats} aria-label={names.join(", ")}>
@@ -162,7 +167,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
           </span>
           <span className={styles.gameText}>
             <span className={styles.deck}>{"precon" in game.deck ? game.deck.name : deck?.name ?? "Deck"}</span>
-            <span className={styles.state}>{gameState(game)}{game.left && !ended(game) && " · You left"}</span>
+            <span className={styles.state}>{gameState(game, labels)}{game.left && !ended(game) && " · You left"}</span>
           </span>
           {game.state === "paused" && (game.left || game.pause === "owner_paused")
             ? <Button size="sm" variant="ghost" disabled={busy || server.status !== "online"} onClick={() => onResume(game)}>{game.left ? "Resume for others" : "Resume"}</Button>

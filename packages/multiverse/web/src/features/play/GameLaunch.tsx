@@ -1,5 +1,5 @@
 import { GameLaunch as GameGameLaunch, OpenGame as GameOpenGame, OpenMatch as GameOpenMatch } from "@multiverse/game/launch";
-export { admissionMessage, matchGame, matchScore, opened, openGame } from "@multiverse/game/launch";
+export { admissionMessage, matchGame, matchScore, opened, openGame, REPORT_NOTE_MAX, ReportForm, seatNames, useReport } from "@multiverse/game/launch";
 import type { GameView, SeatChoice } from "../../api/client.ts";
 import { gameBrowserHost } from "../../app/game-host.ts";
 export function GameLaunch(props: { title?: string; onCreated(): void; options?: React.ReactNode; format: string; seats: SeatChoice[]; length: number; server?: string; onLaunching(launching: boolean): void; onConflict(): void }) {

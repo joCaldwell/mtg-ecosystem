@@ -72,7 +72,7 @@ const NO_OFFERS: readonly PassOffer[] = [];
  * answer by clicking (amounts, splits, sections) are forms in the bar.
  * Nothing here decides legality. */
 export function LivePlayTable({ model, view, forecast, draft, request, enabled, onIntent, status, limit, command, stops, onStopsChange, rules = NO_RULES, onRulesChange, held, onHeldChange,
-  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, company, cursor = '', ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
+  manaWarning, onManaWarningChange, moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, mats, onMatsChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, gallery = GALLERY_DISPLAY, onGalleryChange, log, printed = NO_PRINTED, passedSource, coin, coinSources, onCoinDone, reveal, onRevealDone, checkDraft, findNames, advise, pilot, back, replay, menu = [], over = null, endNote = null, company, cursor = '', ended = false, winner, beats, departed, casts, onCastsSeen, startHand, keptHand, onHandOrder }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The view's rows on what combat damage will do, by attacked player. */
@@ -153,6 +153,8 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly menu?: readonly TableMenuItem[];
   /** The game is over or stopped: the bar says so ("Seat 4 wins") in place of who acts. */
   readonly over?: string | null;
+  /** Why an interrupted game ended, shown in the end bar while the table is open. */
+  readonly endNote?: string | null;
   /** The other people of a shared game. */
   readonly company?: Company | undefined;
   /** Where the game's events stand. */
@@ -616,13 +618,13 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       speed={beats?.speed} onSpeedChange={beats?.onSpeedChange}
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
-      <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
-        <TableDecisionBar label="Game result" layoutKey="result" name={[match && match.title, view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over}</strong>} note={match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
-          commits={<><TableAction onClick={back.go}>Back to Play</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
-            : <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction>}</>} />
-        : ended && beat.resultReady && back?.practice && back.replayBack ?
-          <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
+      <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? ((ended && beat.resultReady || endNote) && back ?
+        back.practice && back.replayBack ?
+          <TableDecisionBar label="Practice result" layoutKey={`result:${ended ? over : endNote}`} name="Practice" prompt={<strong>{ended ? over : 'Game ended'}</strong>} note={!ended ? endNote : undefined}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
+        : <TableDecisionBar label="Game result" layoutKey={`result:${ended ? over : endNote}`} name={[match && match.title, view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{ended ? (decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over) : 'Game ended'}</strong>} note={!ended ? endNote : match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
+            commits={<><TableAction tone={back.recap || (match?.sideboard && !decided) ? undefined : 'go'} onClick={back.go}>{back.label}</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
+              : back.recap ? <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction> : null}</>} />
         : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} answering={answering} turn={view.turn.number} casts={replay || over === null || limit ? casts : null} onCastsDismiss={onCastsSeen}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
