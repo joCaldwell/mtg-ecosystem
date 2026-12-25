@@ -6,8 +6,7 @@ import opening from '../current-opening.ts';
 import type { Decision, SeatResume } from '@multiverse/game-server-sdk';
 
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
-const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
+const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id };
 
 /** Mana as core lists it: one entry per color. */
 const mana = (amounts: Record<string, string>) => Object.entries(amounts).map(([key, amount]) => ({ key, color: key as 'G', amount }));
@@ -41,7 +40,8 @@ export interface HostOptions {
 
 /** Routes synthetic host endpoints over the opening capture and joins Seat 1 on the live table. */
 export async function host(page: Page, mode: HostMode, options: HostOptions = {}) {
-  let read = { ...structuredClone(opening.resume), ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
+  // Cards without their printed facts: each shows by its live name.
+  let read = { ...structuredClone(opening.resume), cards: [], ...options.stop && { lifecycle: { status: 'resource_paused' }, stop: options.stop } } as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
   const token = 'synthetic-current-decision';
@@ -209,8 +209,6 @@ export async function host(page: Page, mode: HostMode, options: HostOptions = {}
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
-    if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: Array(4).fill(deck), starting_player: 0 } }); return; }
-    if (path.endsWith('/presentation')) { await route.fulfill({ status: 404, json: {} }); return; }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
     if (path.endsWith('/events')) {
       const after = new URL(incoming.url()).searchParams.get('after') ?? read.next;

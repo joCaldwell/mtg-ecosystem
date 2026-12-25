@@ -18,7 +18,7 @@ async function seed(dir: string) {
   for await (const source of readJsonArray(frozenSource("oracle"))) {
     const card = source as ScryfallCard;
     if (!toRow(card)) continue;
-    // Same printings and shared-face fallback as game-server/tools/client-artifacts.ts.
+    // Same printings and shared-face fallback as game-server/src/printed.rs.
     for (const face of card.card_faces ?? [card]) {
       const images = face.image_uris ?? card.image_uris;
       const key = imageFace(images?.normal);

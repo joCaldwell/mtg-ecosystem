@@ -1,8 +1,8 @@
 // Release witness for docs/self-hosted-server.md: the unpacked download
 // connects to a hosted-mode site on localhost with an account, a game starts on
 // it from the site's New game flow, and the table opens through the relay
-// (client config, manifest, seat grant), names the opening hand from the
-// frozen presentation artifact, and the server accepts one human command
+// (client config, seat grant), names the opening hand from the
+// cards it was sent, and the server accepts one human command
 // (Keep). The hello's payload digest must match the download's build.json.
 // Disposable data only.
 //
@@ -18,7 +18,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { chromium, type Response } from "@playwright/test";
-import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
+import type { Observation, PrintedCard, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, isLazyLiveGameSplit, repository } from "./lib/product-session-fixture.ts";
 import { INSTALL_ENV, installedBuild, realDeck } from "./lib/real-deck.ts";
@@ -189,23 +189,23 @@ try {
 
   // Read-only observer of the owner's browser: the seat grant, the relayed
   // native reads and the one command the table sends.
-  const seen = { grants: [] as SeatBootstrap[], clientConfig: 0, manifest: 0, presentations: 0, observation: null as Observation | null, submitted: 0, accepted: 0, lazy: false, statuses: {} as Record<string, number> };
+  const seen = { grants: [] as SeatBootstrap[], clientConfig: 0, cards: 0, observation: null as Observation | null, submitted: 0, accepted: 0, lazy: false, statuses: {} as Record<string, number> };
   const see = (observation: Observation | null) => {
     if (!observation) return;
     check(observation.view.viewer === 0, "qualified_observation");
     seen.observation = observation;
   };
-  const checkPresentationBody = (value: { catalog_sha256: string; cards: { oracle_id: string; faces: { name: string }[] }[] }) => {
-    check(value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "presentation_catalog");
-    for (const [oracle_id, name] of names) {
-      const found = value.cards.find(row => row.oracle_id === oracle_id);
-      check(found && found.faces.map(f => f.name).join(" // ") === name, "presentation_frozen_names");
+  // The seat is told the printed facts of the cards it sees, as the deck's own records have them.
+  const checkCards = (cards: readonly PrintedCard[] | undefined) => {
+    for (const { oracle_id, faces } of cards ?? []) {
+      check(!names.has(oracle_id) || faces.map(f => f.name).join(" // ") === names.get(oracle_id), "printed_names");
+      seen.cards++;
     }
-    seen.presentations++;
   };
-  const checkResumePayload = (value: { viewer: number; profile: string; engine_build_id: string; server_build_id: string; catalog_sha256: string; state: { status: string; observation?: Observation } }) => {
+  const checkResumePayload = (value: { viewer: number; profile: string; engine_build_id: string; server_build_id: string; cards?: PrintedCard[]; state: { status: string; observation?: Observation } }) => {
     check(value.viewer === 0 && value.profile === identity.profile && value.engine_build_id === identity.engine_build_id
-      && value.server_build_id === identity.server_build_id && value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "resume_identity");
+      && value.server_build_id === identity.server_build_id, "resume_identity");
+    checkCards(value.cards);
     if (value.state.status === "available") see(value.state.observation ?? null);
   };
   const inspect = async (response: Response) => {
@@ -218,10 +218,9 @@ try {
       if (payload.opening) {
         const grant = sdk.parseSeatBootstrap(payload.opening.bootstrap_file);
         check(grant.viewer === 0 && grant.server_origin === humanOrigin && grant.engine_build_id === identity.engine_build_id
-          && grant.server_build_id === identity.server_build_id && !!grant.catalog_sha256, "grant_identity");
+          && grant.server_build_id === identity.server_build_id, "grant_identity");
         seen.grants.push(grant);
         seen.clientConfig++;
-        if (payload.opening.presentation_body) checkPresentationBody(JSON.parse(payload.opening.presentation_body));
         checkResumePayload(JSON.parse(payload.opening.resume));
       }
       return;
@@ -230,29 +229,27 @@ try {
       const payload = await response.json();
       const grant = sdk.parseSeatBootstrap(payload.bootstrap_file);
       check(grant.viewer === 0 && grant.server_origin === humanOrigin && grant.engine_build_id === identity.engine_build_id
-        && grant.server_build_id === identity.server_build_id && !!grant.catalog_sha256, "grant_identity");
+        && grant.server_build_id === identity.server_build_id, "grant_identity");
       seen.grants.push(grant);
       if (payload.opening) {
         seen.clientConfig++;
-        if (payload.opening.presentation_body) checkPresentationBody(JSON.parse(payload.opening.presentation_body));
         checkResumePayload(JSON.parse(payload.opening.resume));
       }
       return;
     }
     if (!/^\/api\/games\/[a-f0-9]{32}\/native\//.test(path)) return;
     const tail = /\/matches\/[a-f0-9]+\/(.+)$/.exec(path)?.[1] ?? path.split("/").at(-1)!;
-    const operation = /\/presentation\/[a-f0-9]{64}\.json$/.test(path) ? "artifact" : tail === "commands" && method === "POST" ? "submit"
+    const operation = tail === "commands" && method === "POST" ? "submit"
       : /^commands\/[^/]+$/.test(tail) ? "execution" : tail.replace(/[a-f0-9]{16,}/g, "id");
     seen.statuses[`${operation}_${status}`] = (seen.statuses[`${operation}_${status}`] ?? 0) + 1;
     // Transport answers (rate limit, server away) never prove disposition.
-    if ([429, 502, 503, 504].includes(status) || (status === 404 && ["presentation", "execution"].includes(operation))) return;
+    if ([429, 502, 503, 504].includes(status) || (status === 404 && operation === "execution")) return;
     check(status === 200, `native_${operation}_http`);
     if (operation === "client-config.json") { seen.clientConfig++; return; }
     const value = await response.json();
-    if (operation === "manifest") seen.manifest++;
-    else if (operation === "artifact") checkPresentationBody(value);
-    else if (operation === "resume") checkResumePayload(value);
+    if (operation === "resume") checkResumePayload(value);
     else if (operation === "events") {
+      checkCards(value.cards);
       // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
       const page = await sdk.resolvePage(seen.observation, value).catch(() => null);
       for (const entry of page?.entries ?? []) if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
@@ -315,9 +312,8 @@ try {
   step(`game ${game} active on ${box.name}, started from New game`);
 
   // The table loads its grant, client config, artifact and opening
-  // observation through the relay without reading manifest, and names the opening hand.
-  await until(() => seen.grants.length > 0 && seen.clientConfig > 0 && seen.presentations > 0 && seen.observation?.decision?.reason.reason === "opening_hand", "opening table over the relay", 150_000);
-  check(seen.manifest === 0, "browser_no_manifest");
+  // observation through the relay and names the opening hand.
+  await until(() => seen.grants.length > 0 && seen.clientConfig > 0 && seen.cards > 0 && seen.observation?.decision?.reason.reason === "opening_hand", "opening table over the relay", 150_000);
   check(seen.lazy && seen.grants.every(g => g.match_id === game), "table_seat");
   const opening = seen.observation!.view.objects.filter(o => o.owner === 0 && (o.zone.zone === "hand" || o.zone.zone === "command"));
   check(opening.some(o => o.zone.zone === "hand") && opening.some(o => o.zone.zone === "command"), "opening_hand_and_commander");

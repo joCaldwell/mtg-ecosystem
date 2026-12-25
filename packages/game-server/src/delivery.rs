@@ -1,16 +1,15 @@
 //! Immutable public artifacts, loaded once before workers start. No request path
-//! is ever joined to a filesystem root. The offline producer owns metadata shape.
-use crate::protocol::{ClientConfig, PresentationDescriptor};
+//! is ever joined to a filesystem root.
+use crate::protocol::ClientConfig;
 use axum::{
     body::Body,
     http::{HeaderMap, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use mtg_contracts::{Catalog, sha256, strict_read};
+use mtg_contracts::{sha256, strict_read};
 use serde::Deserialize;
-use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs::{self, File},
     io::Read,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -18,10 +17,8 @@ use std::{
     sync::Arc,
 };
 
-pub const MAX_PRESENTATION_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
-pub const PRESENTATION_SCHEMA: &str = include_str!("../tools/presentation.schema.json");
 // https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy
 pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'";
 #[doc(hidden)]
@@ -40,13 +37,11 @@ pub struct Asset {
     #[doc(hidden)]
     pub bytes: Arc<[u8]>,
     mime: &'static str,
-    immutable: bool,
 }
 #[derive(Clone, Default)]
 pub struct Delivery {
     #[doc(hidden)]
     pub assets: BTreeMap<String, Asset>,
-    presentations: BTreeMap<String, PresentationDescriptor>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,16 +53,6 @@ struct FilePin {
 #[serde(deny_unknown_fields)]
 struct Bundle {
     bundle_version: u32,
-    files: Vec<FilePin>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ArtifactManifest {
-    artifact_version: u32,
-    producer_sha256: String,
-    catalog_file_sha256: String,
-    catalog_sha256: String,
-    protocol_schema_sha256: String,
     files: Vec<FilePin>,
 }
 pub fn is_hash(value: &str) -> bool {
@@ -188,7 +173,6 @@ impl Delivery {
             let asset = Asset {
                 bytes: bytes.into(),
                 mime,
-                immutable: false,
             };
             if result
                 .assets
@@ -204,144 +188,14 @@ impl Delivery {
         }
         Ok(result)
     }
-    pub fn add_presentation(
-        &mut self,
-        root: &Path,
-        digest: &str,
-        catalog: &Catalog,
-    ) -> Result<(), String> {
-        let manifest: ArtifactManifest =
-            decode(&pinned(&root.join("artifacts.json"), digest, 65_536)?)?;
-        let catalog_hash = mtg_contracts::digest(catalog)?;
-        if manifest.artifact_version != 1
-            || manifest.producer_sha256 != env!("MTG_PRESENTATION_PRODUCER_SHA256")
-            || manifest.catalog_sha256 != catalog_hash
-            || !is_hash(&manifest.catalog_file_sha256)
-            || !is_hash(&manifest.protocol_schema_sha256)
-            || manifest.files.len() != 3
-        {
-            return Err(INVALID.into());
-        }
-        let mut pins = BTreeMap::new();
-        for file in manifest.files {
-            if ![
-                "presentation.json",
-                "presentation.schema.json",
-                "decision-inventory.json",
-            ]
-            .contains(&file.path.as_str())
-                || !is_hash(&file.sha256)
-                || pins.insert(file.path, file.sha256).is_some()
-            {
-                return Err(INVALID.into());
-            }
-        }
-        let schema_digest = sha256(PRESENTATION_SCHEMA.as_bytes());
-        if pins.get("presentation.schema.json") != Some(&schema_digest) {
-            return Err(INVALID.into());
-        }
-        let schema_bytes = pinned(
-            &root.join("presentation.schema.json"),
-            &schema_digest,
-            65_536,
-        )?;
-        let schema: Value = decode(&schema_bytes)?;
-        let bytes = pinned(
-            &root.join("presentation.json"),
-            &pins["presentation.json"],
-            MAX_PRESENTATION_BYTES,
-        )?;
-        let artifact: Value = decode(&bytes)?;
-        jsonschema::draft7::options()
-            .build(&schema)
-            .map_err(|_| INVALID)?
-            .validate(&artifact)
-            .map_err(|_| INVALID)?;
-        if artifact["catalog_sha256"] != catalog_hash {
-            return Err(INVALID.into());
-        }
-        let cards = artifact["cards"].as_array().ok_or(INVALID)?;
-        if cards.len() != catalog.definitions.len() {
-            return Err(INVALID.into());
-        }
-        let sources: BTreeMap<_, _> = catalog
-            .definitions
-            .iter()
-            .map(|d| {
-                (
-                    d.oracle_id.as_str(),
-                    (&d.provenance.printing_id, &d.provenance.source_sha256),
-                )
-            })
-            .collect();
-        let mut seen = BTreeSet::new();
-        for card in cards {
-            let id = card["oracle_id"].as_str().ok_or(INVALID)?;
-            let (printing, source) = sources.get(id).ok_or(INVALID)?;
-            if !seen.insert(id)
-                || card["printing_id"] != **printing
-                || card["source_sha256"] != **source
-            {
-                return Err(INVALID.into());
-            }
-            for (index, face) in card["faces"].as_array().ok_or(INVALID)?.iter().enumerate() {
-                if face["face_index"] != index {
-                    return Err(INVALID.into());
-                }
-                if let Some(image) = face["image_url"].as_str() {
-                    let uri: axum::http::Uri = image.parse().map_err(|_| INVALID)?;
-                    if uri.scheme_str() != Some("https")
-                        || uri.authority().is_none_or(|a| a.as_str().contains('@'))
-                    {
-                        return Err(INVALID.into());
-                    }
-                }
-            }
-        }
-        let hash = pins["presentation.json"].clone();
-        let path = format!("/presentation/{hash}.json");
-        let descriptor = PresentationDescriptor {
-            presentation_version: 1,
-            catalog_sha256: catalog_hash.clone(),
-            presentation_sha256: hash,
-            presentation_schema_sha256: schema_digest,
-            producer_sha256: manifest.producer_sha256,
-            path: path.clone(),
-        };
-        if let Some(previous) = self.presentations.get(&catalog_hash) {
-            if previous != &descriptor {
-                return Err(INVALID.into());
-            }
-            return Ok(());
-        }
-        self.assets.insert(
-            path,
-            Asset {
-                bytes: bytes.into(),
-                mime: "application/json",
-                immutable: true,
-            },
-        );
-        self.presentations.insert(catalog_hash, descriptor);
-        Ok(())
-    }
-    pub fn descriptor(&self, catalog: &str) -> Option<&PresentationDescriptor> {
-        self.presentations.get(catalog)
-    }
     pub fn response(&self, path: &str, method: &Method) -> Option<Response> {
         let asset = self.assets.get(path)?;
-        // Only digest-addressed metadata is immutable. Production asset names
-        // are pinned but may be reused by another build: revalidate via no-store.
-        let cache = if asset.immutable {
-            "public, max-age=31536000, immutable"
-        } else {
-            "no-store"
-        };
         let mut response = (
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, asset.mime),
-                (header::CACHE_CONTROL, cache),
+                // Asset names may be reused by another build: always ask again.
+                (header::CACHE_CONTROL, "no-store"),
             ],
             Body::from(asset.bytes.to_vec()),
         )

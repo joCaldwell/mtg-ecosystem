@@ -43,7 +43,7 @@ for (const [name, launcher] of Object.entries({ chromium, firefox })) {
         const { CommandLifecycle } = await import('/web/src/session/command.ts');
         const { acquireSeat } = await import('/web/src/session/effects/ownership.ts');
         const { GameClient, prepareCommand, parsePreparedCommand } = await import('/sdk.js');
-        const binding = { origin: location.origin, match: 'a1', seat: '0', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), catalog: '3'.repeat(64), protocol: '4'.repeat(64) };
+        const binding = { origin: location.origin, match: 'a1', seat: '0', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), protocol: '4'.repeat(64) };
         const codec = { prepare: prepareCommand, parse: parsePreparedCommand };
         const record = id => ({ version: 1, binding: { ...binding }, ...prepareCommand({ protocol_version: 2, command_id: id ?? 'a'.repeat(32), expected_revision: '1', command: { kind: 'decision', token: 'v0-d0', answer: { answer: 'pick', picks: [[0]] } } }) });
         globalThis.kit = { IndexedDBCommandJournal, CommandLifecycle, acquireSeat, GameClient, codec, binding, record, journal: name => new IndexedDBCommandJournal(codec, { name }) };
@@ -105,7 +105,7 @@ for (const [name, launcher] of Object.entries({ chromium, firefox })) {
         assert.deepEqual(outcomes.sort(), ['conflict', 'ok']);
         const result = await page.evaluate(`(async () => {
           const journal = kit.journal('atomic');
-          const records = await journal.unresolved({ ...kit.binding, engineBuild: '9'.repeat(64), catalog: '8'.repeat(64), protocol: '7'.repeat(64) });
+          const records = await journal.unresolved({ ...kit.binding, engineBuild: '9'.repeat(64), protocol: '7'.repeat(64) });
           const otherSeat = { ...kit.record(), binding: { ...kit.binding, seat: '1' } };
           await journal.persist(otherSeat);
           return { count: records.length, other: (await journal.unresolved(otherSeat.binding)).length, absent: (await journal.unresolved({ ...kit.binding, match: 'b2' })).length };

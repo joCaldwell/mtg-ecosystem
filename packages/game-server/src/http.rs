@@ -5,9 +5,10 @@ use crate::{
     broker::{Broker, BrokerError},
     delivery::{CSP, Delivery, OriginPolicy},
     ipc::{WorkerCommand, WorkerErrorCode, WorkerReply},
+    printed::PrintedCards,
     protocol::{
         self, CommandDecoder, CommandExecutionStatus, PaymentAdviceRequest, PaymentAdviceResponse,
-        PublicManifest, RejectionReason, SubmissionResult,
+        RejectionReason, SubmissionResult,
     },
 };
 use axum::{
@@ -30,9 +31,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 const POLL_LINGER: Duration = Duration::from_millis(50);
 pub struct HostedMatch {
     pub credentials: CredentialHashes,
-    pub manifest: PublicManifest,
     pub catalog: mtg_contracts::Catalog,
     pub broker: Broker,
+    printed: PrintedCards,
     /// Per-seat long-poll owner: a new poll takes the seat and the held one
     /// returns 429, so a dropped browser poll never locks the seat out.
     polls: Vec<watch::Sender<u64>>,
@@ -41,17 +42,16 @@ pub struct HostedMatch {
 impl HostedMatch {
     pub fn new(
         credentials: CredentialHashes,
-        manifest: PublicManifest,
         catalog: mtg_contracts::Catalog,
         broker: Broker,
     ) -> Result<Self, String> {
-        if credentials.match_id != manifest.match_id || !valid_match_id(&manifest.match_id) {
+        if !valid_match_id(&credentials.match_id) {
             return Err("match identity mismatch".into());
         }
-        let seating = manifest.decks.seating();
+        let seating = credentials.seats.seating();
         Ok(Self {
+            printed: PrintedCards::new(&catalog)?,
             credentials,
-            manifest,
             catalog,
             broker,
             polls: seating.all().map(|_| watch::Sender::new(0)).collect(),
@@ -79,7 +79,7 @@ impl Host {
         let mut map = BTreeMap::new();
         for item in matches {
             if map
-                .insert(item.manifest.match_id.clone(), Arc::new(item))
+                .insert(item.credentials.match_id.clone(), Arc::new(item))
                 .is_some()
             {
                 return Err("duplicate match identity".into());
@@ -100,10 +100,8 @@ impl Host {
             .route(protocol::COMMAND_STATUS_ROUTE, get(execution))
             .route(protocol::COMMAND_CANCEL_ROUTE, post(cancel))
             .route(protocol::AUTOPILOT_ROUTE, post(autopilot))
-            .route(protocol::MANIFEST_ROUTE, get(manifest))
             .route(protocol::RESUME_ROUTE, get(resume))
             .route(protocol::BOARD_ROUTE, get(board))
-            .route(protocol::PRESENTATION_ROUTE, get(presentation))
             .fallback(public_asset)
             .layer(middleware::from_fn_with_state(
                 self.0.requests.clone(),
@@ -329,7 +327,10 @@ async fn autopilot(State(host): State<Host>, Path(id): Path<String>, request: Re
         .call(WorkerCommand::Autopilot { seat, request })
         .await
     {
-        Ok(WorkerReply::Autopilot { result, .. }) => json(&result),
+        Ok(WorkerReply::Autopilot { result, .. }) => match serde_json::to_string(&result) {
+            Ok(body) => shown(&item, body),
+            Err(_) => failure(StatusCode::INTERNAL_SERVER_ERROR),
+        },
         Ok(WorkerReply::Error { code }) => worker_failure(code),
         Err(error) => broker_failure(error),
         _ => failure(StatusCode::SERVICE_UNAVAILABLE),
@@ -406,11 +407,11 @@ async fn poll(item: &HostedMatch, seat: u8, after: u64, limit: u32, wait: u32) -
         // The broker publishes heads before releasing this Page reply, so an
         // empty page can wait for the next commit without a lost wakeup.
         if page.0 > 0 {
-            return response(StatusCode::OK, page.1.get().to_owned());
+            return shown(item, page.1.get().to_owned());
         }
         match item.broker.wait_beyond(seat, after, end).await {
             Ok(true) => {}
-            Ok(false) => return response(StatusCode::OK, page.1.get().to_owned()),
+            Ok(false) => return shown(item, page.1.get().to_owned()),
             Err(error) => return broker_failure(error),
         }
     }
@@ -513,17 +514,6 @@ async fn cancel(
         _ => failure(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
-async fn manifest(
-    State(host): State<Host>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    match host.authenticate(&id, &headers) {
-        Ok((item, _)) => json(&item.manifest),
-        Err(status) => failure(status),
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResumeQuery {
@@ -547,7 +537,7 @@ async fn resume(
         // Supervision reads the lifecycle's human seat once, on its own permit.
         Principal::Operator if query.after.is_none() && query.wait_ms.is_none() => {
             return match read_body(request.into_body(), 0).await {
-                Ok(body) if body.is_empty() => checked(item.broker.supervise_json(0).await),
+                Ok(body) if body.is_empty() => checked(&item, item.broker.supervise_json(0).await),
                 _ => failure(StatusCode::BAD_REQUEST),
             };
         }
@@ -574,11 +564,18 @@ async fn resume(
             return broker_failure(error);
         }
     }
-    checked(item.broker.resume_json(seat).await)
+    checked(&item, item.broker.resume_json(seat).await)
 }
-fn checked(resume: Result<String, BrokerError>) -> Response {
-    match resume {
+/// A seat's answer with the cards it names.
+fn shown(item: &HostedMatch, answer: String) -> Response {
+    match item.printed.attach(answer) {
         Ok(body) => response(StatusCode::OK, body),
+        Err(_) => failure(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+fn checked(item: &HostedMatch, resume: Result<String, BrokerError>) -> Response {
+    match resume {
+        Ok(body) => shown(item, body),
         Err(error) => broker_failure(error),
     }
 }
@@ -710,26 +707,6 @@ async fn advice_request<T: serde::de::DeserializeOwned>(
         .ok_or(StatusCode::BAD_REQUEST)
 }
 
-async fn presentation(
-    State(host): State<Host>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Response {
-    let (item, _) = match host.authenticate(&id, request.headers()) {
-        Ok(v) => v,
-        Err(s) => return failure(s),
-    };
-    if request.uri().query().is_some() {
-        return failure(StatusCode::BAD_REQUEST);
-    }
-    if !matches!(read_body(request.into_body(), 0).await, Ok(bytes) if bytes.is_empty()) {
-        return failure(StatusCode::BAD_REQUEST);
-    }
-    match host.0.delivery.descriptor(&item.manifest.catalog_sha256) {
-        Some(v) => json(v),
-        None => failure(StatusCode::NOT_FOUND),
-    }
-}
 async fn public_asset(State(host): State<Host>, request: Request) -> Response {
     if request.uri().query().is_some() {
         return failure(StatusCode::BAD_REQUEST);

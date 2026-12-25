@@ -14,7 +14,7 @@ export interface GameSessionProps {
   readonly gameId: string;
   readonly bootstrapFile: File;
   /** Optional one-shot wire reads bundled with launch or seat delivery. */
-  readonly opening?: { readonly client_config: string; readonly resume: string; readonly presentation_descriptor: string | null; readonly presentation_body: string | null };
+  readonly opening?: { readonly client_config: string; readonly resume: string };
   readonly headingLevel?: 1 | 2;
   /** The host's word for a paused or finished game ("Paused", "Seat 4 wins");
    * disables command controls and shows in the table's bar. */
@@ -38,7 +38,7 @@ export interface GameSessionProps {
  * the coordinator's human-only bootstrap; authorization stays in memory. */
 export declare function GameSession(props: GameSessionProps): ReactElement;
 /** A finished game's final table as this tab kept it; opaque to hosts. */
-export interface FinalGame { readonly read: unknown; readonly metadata: unknown }
+export interface FinalGame { readonly read: unknown; readonly cards: unknown }
 /** `gameId`'s final table if this tab kept one (a session that reads an
  * outcome keeps it); read it once, as the page opens. */
 export declare function loadFinalGame(gameId: string): FinalGame | null;

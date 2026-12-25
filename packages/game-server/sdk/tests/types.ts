@@ -1,4 +1,4 @@
-import type { CommandEnvelope, Answer, ExactQuantity, StreamPage, Reason, Publication, RulesResult, RejectionReason, CommandExecutionStatus, PublicManifest, Decklist } from '../src/client.ts';
+import type { CommandEnvelope, Answer, ExactQuantity, StreamPage, Reason, Publication, RulesResult, RejectionReason, CommandExecutionStatus } from '../src/client.ts';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
@@ -66,13 +66,3 @@ export function exhaustiveExecution(status: CommandExecutionStatus): string {
 const waitingIsNotExecution: CommandExecutionStatus = { status: 'waiting' };
 void waitingIsNotExecution;
 
-// Deck data stays a concrete generated Rust type throughout consumers; catalog IR stays off the wire.
-export function publicManifestSummary(manifest: PublicManifest): [string, Decklist] {
-  return [manifest.catalog_sha256, manifest.decks[0]];
-}
-// @ts-expect-error public manifest never embeds compiled Card IR.
-export type ForbiddenManifestCatalog = PublicManifest['catalog'];
-// @ts-expect-error public manifest never transports the actual match seed.
-export type ForbiddenManifestSeed = PublicManifest['seed'];
-// @ts-expect-error public manifest never transports a hidden profile digest.
-export type ForbiddenManifestDigest = PublicManifest['profile_digest'];

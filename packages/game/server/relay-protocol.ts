@@ -108,7 +108,7 @@ export function validRemoteSeat(bytes: string, game: GameRecord, humanOrigin: st
   try {
     const seat = parseSeatBootstrap(bytes);
     return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
-      && seat.server_build_id === game.identity.server_build_id && seat.catalog_sha256 === game.catalog_sha256;
+      && seat.server_build_id === game.identity.server_build_id;
   } catch { return false; }
 }
 
@@ -117,11 +117,8 @@ export function validOpeningReads(value: unknown): value is GameOpeningReads {
   if (!value || typeof value !== "object") return false;
   const v = value as GameOpeningReads;
   if (typeof v.client_config !== "string" || v.client_config.length === 0 || Buffer.byteLength(v.client_config) > 4096) return false;
-  if (typeof v.resume !== "string" || v.resume.length === 0 || Buffer.byteLength(v.resume) > 131_072) return false;
-  const noPres = v.presentation_descriptor === null && v.presentation_body === null;
-  const hasPres = typeof v.presentation_descriptor === "string" && Buffer.byteLength(v.presentation_descriptor) <= 4096
-    && typeof v.presentation_body === "string" && Buffer.byteLength(v.presentation_body) <= 4 * 1024 * 1024;
-  return noPres || hasPres;
+  // A resume carries the facts of every card on the table; one past this is read from the host instead.
+  return typeof v.resume === "string" && v.resume.length > 0 && Buffer.byteLength(v.resume) <= 2 * 1024 * 1024;
 }
 
 /** Collect the human seat bootstrap and, when proxy reads are available on the
@@ -136,10 +133,9 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
   const authorization = `Bearer ${seat.capability}`;
   const openingSignal = AbortSignal.any([signal, AbortSignal.timeout(1_500)]);
   try {
-    const [configReply, resumeReply, presDescReply] = await Promise.all([
+    const [configReply, resumeReply] = await Promise.all([
       adapter.proxy(game, { method: "GET", path: "/client-config.json", body: "", authorization: "" }, openingSignal),
       adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal),
-      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/presentation`, body: "", authorization }, openingSignal),
     ]);
     if (configReply.status !== 200 || resumeReply.status !== 200) return { bootstrap_file };
     let resumeBody = resumeReply.body;
@@ -153,19 +149,7 @@ export async function collectOpening(adapter: NativeGameAdapter, game: GameRecor
         }
       }
     } catch { /* fall back to original resume payload */ }
-    let presentation_descriptor: string | null = null;
-    let presentation_body: string | null = null;
-    if (presDescReply.status === 200) {
-      const parsed = JSON.parse(presDescReply.body) as { path?: unknown };
-      if (typeof parsed?.path !== "string" || !/^\/presentation\/[a-f0-9]{64}\.json$/.test(parsed.path)) return { bootstrap_file };
-      const bodyReply = await adapter.proxy(game, { method: "GET", path: parsed.path, body: "", authorization: "" }, openingSignal);
-      if (bodyReply.status !== 200) return { bootstrap_file };
-      presentation_descriptor = presDescReply.body;
-      presentation_body = bodyReply.body;
-    } else if (presDescReply.status !== 404) {
-      return { bootstrap_file };
-    }
-    const opening: GameOpeningReads = { client_config: configReply.body, resume: resumeBody, presentation_descriptor, presentation_body };
+    const opening: GameOpeningReads = { client_config: configReply.body, resume: resumeBody };
     return validOpeningReads(opening) ? { bootstrap_file, opening } : { bootstrap_file };
   } catch {
     return { bootstrap_file };

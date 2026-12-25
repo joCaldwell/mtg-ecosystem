@@ -57,7 +57,9 @@ const globals = new Set(["cards", "printing_catalog", "card_names", "token_catal
 const isIndex = (name: string) => /^(cards_fts|memories_fts)(_|$)/.test(name);
 const secretColumns = new Set(["token", "token_hash", "clientSecret", "password", "accessToken", "refreshToken", "idToken", "privateKey", "rotationReplayResponse", "key_hash", "code_hash",
   // A reader's salted hash in deck_views: the same all day across decks, so an export would link one reader's visits.
-  "viewer"]);
+  "viewer",
+  // A game's other seats: a hash of every deck in it, and a board with every hand.
+  "input_hash", "board_json"]);
 
 type Scope = { table: string; where: string };
 /** Inventory derived from sqlite_master/FKs, also used by lifecycle tests.
@@ -127,6 +129,13 @@ export function exportAccount(db: Database, actor: Actor) {
   ))]));
   // Verification payloads are opaque OAuth codes/state and may contain tokens.
   tables.verification = rows.verification.map(({ id, identifier }) => ({ id, identifier }));
+  // A game's record holds every deck in it; its player takes away their own.
+  tables.game_launches = tables.game_launches!.map(row => {
+    const { deck, state, outcome, created_at, updated_at, completed_at } = JSON.parse(String(row.record_json));
+    // Asking to launch again with a request's id would confirm a guessed lineup.
+    const { request_id: _, ...rest } = row;
+    return { ...rest, record_json: JSON.stringify({ deck, state, outcome, created_at, updated_at, completed_at }) };
+  });
   return { exported_at: new Date().toISOString(), tables, decks: (db.prepare("SELECT id,name FROM decks WHERE user_id=?").all(actor.user_id) as { id: number; name: string }[]).map(d => ({ ...d, archidekt: exportDeck(db, actor, d.id, { includeMaybe: true }).text })) };
 }
 export function deleteAccount(db: Database, actor: Actor, handle: string): void {

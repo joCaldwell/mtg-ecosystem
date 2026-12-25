@@ -19,7 +19,7 @@ function run(label, cmd, args) {
   });
 }
 
-// Ensure game SDK and pinned presentation types are built (no-op when current by digest).
+// Ensure game SDK is built (no-op when current by digest).
 await ensureFixturesPrepared({ force: noCache, quiet: true });
 
 const noCacheFlags = noCache ? ["--incremental", "false"] : [];
