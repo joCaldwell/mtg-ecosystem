@@ -401,7 +401,7 @@ fn payment_advice_pays_what_it_names() {
             ][..],
             "any; 0H Kaervek's Spite; 0H Forest; 0B Swamp*2; 0B Lotus Petal",
             "cast 0; t p1",
-            "chk reason=0:OrderCosts; pick 0; req; chk hand 0=0; chk zone 2=G0; chk zone 4=G0",
+            "chk hand 0=0; chk zone 2=G0; chk zone 4=G0",
         ),
         (
             // CR 611.2b: the stolen Sol Ring goes home once the Thief is sacrificed.

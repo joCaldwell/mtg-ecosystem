@@ -463,10 +463,56 @@ fn damage_offer(
             }
         }
         if !pairs.is_empty() {
+            let pairs = contested(txn, tx, pairs)?;
             return Ok(Some((player, recipient.entity(), pairs)));
         }
     }
     Ok(None)
+}
+
+/// CR 616.1: the pairs among `pairs` that leave their player a choice. An
+/// effect that alone applies to a hit, and that no other hit can use up,
+/// changes that hit whatever is chosen for the rest, so it waits until
+/// nothing else is left and then applies unasked.
+fn contested(
+    txn: &RulesTxn,
+    tx: &DamageGroup,
+    mut pairs: Vec<DamageEffectCandidate>,
+) -> Result<Vec<DamageEffectCandidate>, String> {
+    if pairs.iter().all(|pair| pair.effect == pairs[0].effect) {
+        return Ok(pairs);
+    }
+    let mut open = vec![];
+    for pair in &pairs {
+        let alone = pairs.iter().filter(|p| p.damage == pair.damage).count() == 1;
+        // A redirected hit asks its new recipient (CR 616.1f).
+        let settles = alone
+            && !used_up(txn, &pair.effect)
+            && txn
+                .damage_application(tx, pair)?
+                .is_some_and(|application| application.recipient_after.is_none());
+        if !settles {
+            open.push(pair.clone());
+        }
+    }
+    if open.is_empty() {
+        pairs.truncate(1);
+        return Ok(pairs);
+    }
+    Ok(open)
+}
+
+/// CR 615.7-8: whether applying the effect to one hit can leave less of it
+/// for another.
+fn used_up(txn: &RulesTxn, effect: &EffectKey) -> bool {
+    let EffectKey::Resolved { id } = effect else {
+        return false;
+    };
+    txn.state.rules.effects.iter().any(|e| {
+        e.id == *id
+            && matches!(&e.kind, ResolvedEffectKind::Replacement { replacement, .. }
+                if replacement.uses != mtg_contracts::kir::ReplacementUses::Each)
+    })
 }
 
 fn automatic_damage_pair(

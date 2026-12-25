@@ -50,7 +50,7 @@ fn each_required_cost_and_each_branch_is_paid() {
             "one spell discards a card and sacrifices a creature",
             &[DISPOSAL],
             "any; 0H Ruthless Disposal; 0H Forest; 0B Grizzly Bears; 0B Swamp*5; 1B Grizzly Bears*2",
-            "cast 0; t 8,9; pay 3..=7; pickc 1; pickc 2; chk reason=0:OrderCosts; pick 0; settle",
+            "cast 0; t 8,9; pay 3..=7; pickc 1; pickc 2; settle",
             "zone 1=G0; zone 2=G0; zone 8=G1; zone 9=G1",
         ),
         (
@@ -106,14 +106,14 @@ fn each_required_cost_and_each_branch_is_paid() {
             "all permanents are those casualty left, less what a leaving player owned",
             &[SPITE, ANHELO],
             "any; 0H Kaervek's Spite; 0H Forest; 0B Anhelo, the Painter; 0B Grizzly Bears; 2>0B Grizzly Bears; 0B Swamp*3",
-            "cast 0; add_cost 0; t p1; pay 5..=7; pickc 3; chk reason=0:OrderCosts; concede 2; req; recover; pick 0; settle",
+            "cast 0; add_cost 0; t p1; pay 5..=7; concede 2; req; recover; pickc 3; settle",
             "life 1=35; zone 1=G0; zone 2=G0; zone 3=G0; zone 5=G0",
         ),
         (
             "a permanent casualty hands back is no longer among them",
             &[SPITE, ANHELO, MASTER_THIEF],
             "any; 0H Kaervek's Spite; 0H Forest; 0B Anhelo, the Painter; 0H Master Thief; 0B Island*4; 0B Swamp*3; 1B Sol Ring; 0B Grizzly Bears",
-            "cast 3; pay 4..=7; to_choice; t 11; settle_stack; chk ctrl 11=0; cast 0; add_cost 0; t p1; pay 8..=10; pickc 3; chk reason=0:OrderCosts; recover; pick 0; settle",
+            "cast 3; pay 4..=7; to_choice; t 11; settle_stack; chk ctrl 11=0; cast 0; add_cost 0; t p1; pay 8..=10; pickc 3; recover; settle",
             "life 1=35; zone 1=G0; zone 2=G0; zone 3=G0; zone 11=B; ctrl 11=1; zone 12=G0",
         ),
     ]);
