@@ -424,16 +424,27 @@ export function takeQuestion(ability: ManaOption, text: string | null | undefine
   const said = [...new Set(costs.filter((cost) => cost.startsWith(`${verb} `)))];
   return `${said.length === 1 ? said[0]!.replace(/ you control$/, '') : `Choose what to ${verb === 'Choose' ? 'use' : verb.toLowerCase()}`} for ${name}`;
 }
-/** What `ability` of `source` can still take after the `staged` uses, those `picked` for it included: of what core offers, less what a use before it
- * gave up or tapped, and less what `limit` keeps for the rest of the cost. `at` reads a candidate's handle. */
-export function takeable(ability: ManaOption, source: string, staged: readonly Production[], picked: readonly string[], at: (candidate: number) => string | null): string[] {
-  const { from = [], limit } = ability.takes ?? {}, gone = new Set<string>(), tapped = new Set<string>(), taps = takeEffect(ability) === 'tap_other';
+/** What the `staged` uses give up, and what they tap. */
+function spentBy(staged: readonly Production[]) {
+  const gone = new Set<string>(), tapped = new Set<string>();
   for (const { plan, ability: used } of staged) {
     const effect = takeEffect(used);
     if (used.taps) tapped.add(plan.source);
     if (takesSource(used)) gone.add(plan.source);
     if (effect) for (const id of plan.takes ?? []) (effect === 'tap_other' ? tapped : gone).add(id);
   }
+  return { gone, tapped };
+}
+/** Whether using `source` up for `ability` too leaves what `limit` keeps for the rest of the cost. */
+export function withinLimit(limit: NonNullable<NonNullable<ManaOption['takes']>['limit']>, ability: ManaOption, source: string, staged: readonly Production[], at: (candidate: number) => string | null): boolean {
+  const { gone, tapped } = spentBy(staged), among = new Set(limit.among.flatMap((candidate) => at(candidate) ?? []));
+  const usedUp = (id: string) => gone.has(id) || limit.tapped && tapped.has(id);
+  return !among.has(source) || usedUp(source) || !(takesSource(ability) || limit.tapped && ability.taps) || [...among].filter(usedUp).length < limit.most;
+}
+/** What `ability` of `source` can still take after the `staged` uses, those `picked` for it included: of what core offers, less what a use before it
+ * gave up or tapped, and less what `limit` keeps for the rest of the cost. `at` reads a candidate's handle. */
+export function takeable(ability: ManaOption, source: string, staged: readonly Production[], picked: readonly string[], at: (candidate: number) => string | null): string[] {
+  const { from = [], limit } = ability.takes ?? {}, { gone, tapped } = spentBy(staged), taps = takeEffect(ability) === 'tap_other';
   const handles = (of: readonly number[]) => of.flatMap((candidate) => at(candidate) ?? []), among = new Set(handles(limit?.among ?? []));
   const usedUp = (id: string) => gone.has(id) || !!limit?.tapped && tapped.has(id) || id === source && (takesSource(ability) || !!limit?.tapped && !!ability.taps);
   const counts = (id: string) => (!taps || !!limit?.tapped) && among.has(id) && !usedUp(id);
