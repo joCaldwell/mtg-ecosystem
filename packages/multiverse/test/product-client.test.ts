@@ -193,11 +193,12 @@ test("a deck's record leads with the last played and counts a game without a res
   ]), [{ deckId: 2, last: 40, won: 0, lost: 1, drawn: 0 }, { deckId: 1, last: 20, won: 1, lost: 0, drawn: 1 }]);
 });
 
-test("the saved lineup keeps its number of players, and changing the number keeps the opponents that still have a seat", () => {
+test("the saved lineup keeps its number of players, and changing the number keeps locked opponents first", () => {
   const bots = [{ key: "deck:7", locked: true }, { key: "self", locked: false }, { key: "precon:3", locked: false }, { key: "deck:9", locked: false }, { key: "deck:4", locked: true }];
   const saved = (seats: unknown) => savedBots(JSON.parse(JSON.stringify(seats)));
   assert.deepEqual(saved(bots), bots);
   assert.deepEqual(saved(botSeats(2, bots)), [bots[0]]);
+  assert.deepEqual(botSeats(3, bots), [bots[0], bots[4]]);
   assert.deepEqual(botSeats(4, [bots[0]!]).map(seat => seat.key), ["deck:7", "", ""]);
   for (const broken of [null, [], [...bots, bots[0]]]) assert.equal(saved(broken).length, 3);
 });

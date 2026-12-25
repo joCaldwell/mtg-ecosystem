@@ -6,7 +6,7 @@ import { creditedArt } from "../../domain/art.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, Chevron, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import type { DeckRecord } from "../../domain/gameHistory.ts";
-import { botSeats, commanderNames, dealBots, deckKey as keyOf, PLAYER_COUNTS, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
+import { commanderNames, dealBots, deckKey as keyOf, PLAYER_COUNTS, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
 import { GameLaunch } from "./GameLaunch.tsx";
 import styles from "./PlayPage.module.css";
 
@@ -49,7 +49,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
   onDeck(deck: Deck): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
   const brackets = useQuery(api.deckBrackets, [], "decks");
-  const { bots, setBots, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
+  const { bots, setBots, setPlayers, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
   const [custom, setCustom] = useState(false);
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const gallery = view === "gallery";
@@ -99,7 +99,7 @@ export function Lobby({ playerKey, precons, decks, playable, blocked, records, h
       <h2>{custom ? "Customize match" : title.trim() || "Play vs bots"}</h2>
       <div className={styles.players}><span aria-hidden="true">Players</span>
         <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={PLAYERS}
-          onChange={value => setBots(botSeats(Number(value), bots))} />
+          onChange={value => setPlayers(Number(value))} />
       </div>
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>

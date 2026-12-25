@@ -9,6 +9,8 @@ interface Setup {
   setEditing(seat: number | null): void;
   bots: BotSeat[];
   setBots(choices: BotSeat[]): void;
+  /** Seats as many players; locked opponents who lose their seat return with it. */
+  setPlayers(players: number): void;
   title: string;
   setTitle: React.Dispatch<React.SetStateAction<string>>;
   strength: Strength;
@@ -44,6 +46,7 @@ export function PlaySetup({ children }: { children: ReactNode }) {
   const [player, setPlayer] = useState(saved.player);
   const [editing, setEditing] = useState<number | null>(null);
   const [bots, setBots] = useState(saved.bots);
+  const [away, setAway] = useState<BotSeat[]>([]);
   const [title, setTitle] = useState(saved.title);
   const [strength, setStrength] = useState(saved.strength);
   const [fallback, setFallback] = useState(saved.fallback);
@@ -51,8 +54,14 @@ export function PlaySetup({ children }: { children: ReactNode }) {
     try { localStorage.setItem(key, JSON.stringify({ player, bots, title, strength, fallback })); }
     catch { /* Keep the in-memory choices if the browser blocks storage. */ }
   }, [key, player, bots, title, strength, fallback]);
-  function resetLineup(players = bots.length + 1) { setBots(botSeats(players)); setTitle(""); setStrength("balanced"); setEditing(null); }
-  return <Context.Provider value={{ player, setPlayer, editing, setEditing, bots, setBots, title, setTitle, strength, setStrength, resetLineup, fallback, setFallback }}>{children}</Context.Provider>;
+  function setPlayers(players: number) {
+    const back = away.filter(bot => !bots.some(seated => seated.key === bot.key));
+    const next = botSeats(players, [...bots, ...back.slice(0, Math.max(0, players - 1 - bots.length))]);
+    setBots(next);
+    setAway([...bots, ...back].filter(bot => bot.locked && !next.includes(bot)));
+  }
+  function resetLineup(players = bots.length + 1) { setAway([]); setBots(botSeats(players)); setTitle(""); setStrength("balanced"); setEditing(null); }
+  return <Context.Provider value={{ player, setPlayer, editing, setEditing, bots, setBots, setPlayers, title, setTitle, strength, setStrength, resetLineup, fallback, setFallback }}>{children}</Context.Provider>;
 }
 
 export function usePlaySetup() { return useContext(Context)!; }
