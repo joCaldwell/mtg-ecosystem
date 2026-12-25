@@ -548,6 +548,17 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
 /// CR 601.2c, 602.2b: a number of targets announced as zero has nothing to
 /// ask: the empty choice is made here, and the frame is the one after it.
 pub(super) fn target_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
+    // CR 601.2b-c, 602.2b, 734.1: a proposal can have targets before X
+    // is known but none at the announced value. Reverse the attempt before
+    // asking for an impossible choice or paying any costs.
+    let entry = txn.top()?;
+    if entry.declaration.x.is_some()
+        && !txn.has_required_targets(txn.program()?, &targets::Targeting::entry(txn, entry))?
+    {
+        let undo = cast.undo_mana;
+        txn.reverse_cast(cast, "no legal targets for announced X", undo)?;
+        return Ok(txn.state.rules.frame.clone());
+    }
     let frame = Frame::Targets { cast: cast.clone() };
     if !txn.announces_no_targets()? {
         return Ok(frame);
