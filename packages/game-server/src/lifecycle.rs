@@ -57,7 +57,7 @@ pub enum BindingStart {
         board: Box<BoardStart>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         looks: BoardLooks,
-        /// Every seat but 0; an unused seat's mode says nothing.
+        /// Every seat but 0.
         opponents: Vec<SeatMode>,
     },
 }

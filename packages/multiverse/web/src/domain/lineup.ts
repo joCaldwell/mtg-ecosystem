@@ -11,7 +11,7 @@ export function randomDeck<T>(choices: readonly T[]) {
 }
 
 /** Deal without replacement. Manual seats, including an intentional mirror, stay put.
- * Brackets guide selection only. The selected host still checks all four decks. */
+ * Brackets guide selection only. The selected host still checks every deck. */
 export function dealBots(player: MatchDeck, seats: BotSeat[], library: Map<string, MatchDeck>,
   ratings: Map<number, number>, strength: Strength, shuffle: boolean): BotSeat[] {
   const previous = new Set(seats.map(s => s.key));

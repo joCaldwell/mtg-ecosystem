@@ -2,8 +2,8 @@
 //! start (registry, lifecycle, worker bootstrap) is this one type.
 use mtg_contracts::Catalog;
 use mtg_core::{
-    BOARD_PROFILE, BoardCopyOf, BoardHandle, BoardHost, BoardPermanentKind, BoardSeat, BoardStart,
-    CardId, DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
+    BOARD_PROFILE, BoardCopyOf, BoardHandle, BoardHost, BoardPermanentKind, BoardStart, CardId,
+    DeckEntry, Decklist, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId, Prepared,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -195,12 +195,8 @@ impl MatchStart {
                 for (_, _, oracle_id) in owned() {
                     *counts.entry(oracle_id).or_insert(0) += 1;
                 }
-                let commander = |handle: &BoardHandle| match &board.seats[seat] {
-                    BoardSeat::Playing(player) => {
-                        player.commanders.iter().any(|c| c.card == *handle)
-                    }
-                    BoardSeat::Unused => false,
-                };
+                let commanders = &board.seats[seat].commanders;
+                let commander = |handle: &BoardHandle| commanders.iter().any(|c| c.card == *handle);
                 Decklist {
                     commanders: owned()
                         .filter(|(_, handle, _)| commander(handle))
@@ -242,10 +238,7 @@ pub fn bounded(board: &BoardStart) -> bool {
                 _ => None,
             }),
     );
-    for seat in &board.seats {
-        let BoardSeat::Playing(player) = seat else {
-            continue;
-        };
+    for player in &board.seats {
         handles.extend(player.commanders.iter().map(|c| &c.card));
         for list in [
             &player.hand,

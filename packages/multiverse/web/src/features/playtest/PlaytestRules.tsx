@@ -184,7 +184,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
     setLaunching(true);
     setProblem(null);
     try {
-      const result = await api.launchBoard(board, modes, s.deck_id, request.current, server, selected), { admission, game } = result, started = opened(result);
+      const result = await api.launchBoard(board, modes, liveSeats(f), s.deck_id, request.current, server, selected), { admission, game } = result, started = opened(result);
       if (!mounted.current) return;
       // The rules game opens with the hand in the order it has here.
       const hand = ownedIds(view, "hand", 0).map((id) => s.cards[f.objects[id]!.oracle_id]!.name);

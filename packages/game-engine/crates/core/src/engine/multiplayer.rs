@@ -11,7 +11,7 @@ pub struct PlayerLastKnown {
     pub(in crate::engine) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
-    /// CR 104.3: why the player lost; none for a seat no one played.
+    /// CR 104.3: why the player lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lost: Option<PlayerLossReason>,
     /// CR 104.3e: the card whose effect it was, where one names it.

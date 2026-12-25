@@ -483,21 +483,21 @@ fn a_board_is_inspected_against_the_compiled_archive() {
     let none = serde_json::json!([]);
     let zero = Quantity::zero();
     let board = |top: &str| -> BoardStart {
-        let seat = serde_json::json!({"playing": {
+        let seat = serde_json::json!({
             "life": Quantity::from(40), "starting_life": Quantity::from(40),
             "counters": {}, "mana": {}, "citys_blessing": false,
             "ring_temptations": zero, "commanders": none, "hand": none,
             "library": [], "graveyard": none, "exile": none, "command": none, "unexplained": none,
-        }});
+        });
         let mut seats = vec![seat; 4];
         for (n, seat) in seats.iter_mut().enumerate() {
-            seat["playing"]["library"] = serde_json::json!([{
+            seat["library"] = serde_json::json!([{
                 "handle": format!("top {n}"), "oracle_id": if n == 1 { top } else { known },
                 "counters": none, "exiled": null, "unexplained": none,
             }]);
         }
         serde_json::from_value(serde_json::json!({
-            "seats": seats, "active": 0, "turn": 1, "step": TurnStep::PrecombatMain,
+            "seats": seats, "active": 0, "turn": 1, "round": 1, "step": TurnStep::PrecombatMain,
             "lands_played": 0, "monarch": null, "battlefield": none, "unexplained": none,
         }))
         .unwrap()

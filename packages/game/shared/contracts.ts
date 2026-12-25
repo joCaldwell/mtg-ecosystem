@@ -66,8 +66,7 @@ export type GameOutcome = { kind: "win"; winner: number } | { kind: "draw" };
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result. */
 export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
-/** Who answers for every seat but 0 (Rust `SeatMode`): `passive` does nothing. An
- * unused seat's says nothing. */
+/** Who answers for every seat but 0 (Rust `SeatMode`): `passive` does nothing. */
 export type Opponents = OpponentMode[];
 export type OpponentMode = "bot" | "passive";
 /** CR 800.1 and the engine's limits: a game begins with two to six players. */
@@ -84,6 +83,8 @@ export interface ReplayDecisionLocator {
 export interface GameRecord {
   /** Private launch data by handle for a game started from a playtest. */
   board_looks?: Record<string, string>;
+  /** Private too: the playtest's seat for each of the game's, which has none for whoever was already out. */
+  board_seats?: number[];
   /** Editable display name supplied by the site on owner reads. */
   title?: string | null;
   id: string;
@@ -202,7 +203,7 @@ export interface NativeBoard { before: BoardBefore; started: BoardStart; answer:
 export type NoBoard = NotNow | "nothing_kept";
 /** A rules error or a limit's pause stopped the game, and the board is its last one from before that. */
 export type BoardBefore = "error" | "pause" | null;
-export type GameBoard = { state: "ready"; before: BoardBefore; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
+export type GameBoard = { state: "ready"; before: BoardBefore; started: BoardStart; export: BoardExport; seats: number[] } | { state: "not_now"; reason: NoBoard };
 /** Host-private observations only: never append errors, protocol data or credentials.
  * Sinks must be bounded and nonblocking; returned promises are never awaited. */
 export type GameDiagnosticEvent =

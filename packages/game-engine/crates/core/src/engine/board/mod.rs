@@ -215,14 +215,11 @@ impl Prepared {
 
 impl BoardStart {
     fn player(&self, seat: PlayerId) -> Option<&BoardPlayer> {
-        match self.seats.get(usize::from(seat.0))? {
-            BoardSeat::Playing(player) => Some(player),
-            BoardSeat::Unused => None,
-        }
+        self.seats.get(usize::from(seat.0))
     }
 
     fn players(&self) -> impl Iterator<Item = (PlayerId, &BoardPlayer)> {
-        (self.seats.seating().all()).filter_map(|seat| Some((seat, self.player(seat)?)))
+        self.seats.by_seat()
     }
 
     /// Every card, with its owner: the battlefield, then each seat's lists.

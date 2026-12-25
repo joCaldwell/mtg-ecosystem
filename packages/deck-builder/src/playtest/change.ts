@@ -8,7 +8,7 @@ import type { NextGame } from "./library.ts";
 import type { TableCard } from "./object.ts";
 export { expandView } from "./lean.ts";
 export { currentRules, makeOpponent } from "./frame.ts";
-export { defaultRow, FACE_DOWN_COPY, ownFace, playedCard } from "./object.ts";
+export { defaultRow, FACE_DOWN_COPY, MAX_OPPONENTS, ownFace, playedCard } from "./object.ts";
 export { heldSinceTurnBegan } from "./players.ts";
 
 /** Counts a save, refused before the version would pass what a stored

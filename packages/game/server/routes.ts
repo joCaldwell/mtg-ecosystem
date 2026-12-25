@@ -40,10 +40,16 @@ function board(value: unknown): BoardStart {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ServiceError("That is not a board.");
   return value as BoardStart;
 }
-/** One mode for each seat but 0, an unused seat's included. */
+/** One mode for each seat but 0. */
 function opponents(value: unknown): Opponents {
   if (!Array.isArray(value) || !seatCountOk(value.length + 1) || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each opponent plays.");
   return value as Opponents;
+}
+/** The playtest's seat for each of a board's players, yours first. */
+function boardSeats(value: unknown, players: number): number[] {
+  if (!Array.isArray(value) || value.length !== players || value[0] !== 0
+      || !value.every((seat, at) => Number.isSafeInteger(seat) && seat < 100 && (at === 0 || seat > value[at - 1]))) throw new ServiceError("Those are not the board's seats.");
+  return value as number[];
 }
 /** Seat 0 is the human's deck; every other seat is an explicit bot seat. */
 function seats(value: unknown): SeatChoice[] {
@@ -125,8 +131,10 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     if (!gone.signal.aborted) json(200, { admission });
     return;
   }
-  if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined)
-    return json(200, await games.launchBoard(actor, board(body.board), opponents(body.opponents), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings)));
+  if (req.method === "POST" && url.pathname === "/api/games" && body.board !== undefined) {
+    const modes = opponents(body.opponents);
+    return json(200, await games.launchBoard(actor, board(body.board), modes, boardSeats(body.board_seats, modes.length + 1), num(body.deck_id, "deck_id", 1), body.request_id, server(body.server_id), boardPrintings(body.printings)));
+  }
   if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id), body.title));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons((await playable.list())?.ids) });
   // The deck builder's "playable now" marks: the list (revalidated by its

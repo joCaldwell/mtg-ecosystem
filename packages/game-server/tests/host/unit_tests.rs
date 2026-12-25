@@ -2596,21 +2596,18 @@ mod worker {
     }
     const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
     const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
-    /// A board's seat with one card in hand and `mana` floating; seat 3 is empty.
+    /// A board's seat with one card in hand and `mana` floating.
     fn board_seat(seat: u8, hand: &str, mana: serde_json::Value) -> serde_json::Value {
-        if seat == 3 {
-            return serde_json::json!("unused");
-        }
         let card = |zone: &str, i: u8, oracle_id: &str| {
             serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": oracle_id,
                 "counters": [], "unexplained": []})
         };
         let library: Vec<_> = (0..9).map(|i| card("library", i, FOREST)).collect();
-        serde_json::json!({"playing": {
+        serde_json::json!({
             "life": "31", "starting_life": "40", "counters": {}, "mana": mana,
             "citys_blessing": false, "ring_temptations": "0", "commanders": [],
             "hand": [card("hand", 0, hand)], "library": library, "graveyard": [],
-            "exile": [], "command": [], "unexplained": []}})
+            "exile": [], "command": [], "unexplained": []})
     }
     fn permanent(
         handle: &str,
@@ -2625,13 +2622,13 @@ mod worker {
             "goaded_by": goaded_by, "back_face": false, "phased_out": false,
             "ring_bearer": false, "unexplained": []})
     }
-    /// Seat 0's main phase on turn 6.
+    /// Seat 0's main phase on turn 6, in the second round.
     fn board_start(
         seats: &[serde_json::Value],
         battlefield: &[serde_json::Value],
     ) -> mtg_core::BoardStart {
         serde_json::from_value(serde_json::json!({
-            "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
+            "seats": seats, "active": 0, "turn": 6, "round": 2, "step": "precombat_main", "lands_played": 0,
             "battlefield": battlefield, "unexplained": []}))
         .unwrap()
     }
@@ -2650,7 +2647,7 @@ mod worker {
     #[test]
     fn a_drafted_attack_is_forecast_for_its_seat_and_then_shown_to_all() {
         use mtg_server::protocol::{Draft, DraftCheckRequest};
-        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
+        let seats = [0, 1, 2].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
         let board = Box::new(board_start(
             &seats,
@@ -2695,22 +2692,22 @@ mod worker {
         assert_eq!(worker.combat_draft(&draft), None);
         let (token, answer) = (offer.id, Answer::Pick { picks });
         let command = request(&worker, 0, id + 1, CommandBody::Decision { token, answer });
-        let mut streams: [Followed; 4] = Default::default();
+        let mut streams: [Followed; 3] = Default::default();
         let mut shown = |w: &Worker| -> Vec<Option<serde_json::Value>> {
             let views = (0..).zip(&mut streams).map(|(seat, s)| follow(w, seat, s));
             views.map(|v| v.get("combat_forecast").cloned()).collect()
         };
-        assert_eq!(shown(&worker), vec![None; 4]);
+        assert_eq!(shown(&worker), vec![None; 3]);
         worker.submit(0, command, now(&worker)).unwrap();
         settle(&mut worker);
         let rows = serde_json::to_value(rows).unwrap();
-        assert_eq!(shown(&worker), vec![Some(rows); 4]);
+        assert_eq!(shown(&worker), vec![Some(rows); 3]);
         // The damage dealt is the damage forecast, and takes the rows out of every stream.
-        worker.set_automation(super::seats("bot,bot,bot,bot"));
+        worker.set_automation(super::seats("bot,bot,bot"));
         while observe(&worker.game, 0).unwrap().view.players[1].life != 29.into() {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
-        assert_eq!(shown(&worker), vec![None; 4]);
+        assert_eq!(shown(&worker), vec![None; 3]);
     }
     /// Every copy but half of each deck's Forests came in with a look that names
     /// its card, and the same game without looks never differs.
@@ -2801,7 +2798,7 @@ mod worker {
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         // Bake into a Pie, which is on no seat's list.
         const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
-        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
+        let seats = [0, 1, 2].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let food = serde_json::json!({"token": {
             "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
             "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
@@ -2840,7 +2837,7 @@ mod worker {
         );
         // Four people could be here: none of them may see the others' hands.
         assert!(worker.board().is_err());
-        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.set_automation(super::seats("person,passive,bot"));
         let Ok(BoardAnswer::Ready { export }) = worker.board() else {
             panic!("an open main phase");
         };
@@ -2852,8 +2849,8 @@ mod worker {
             settle(&mut worker);
         }
         // CR 508.1d: the passive seat's goaded bears must attack seat 0. The turn
-        // after seat 2's is seat 0's, not the unused seat's.
-        worker.set_automation(super::seats("passive,passive,bot,bot"));
+        // after seat 2's is seat 0's.
+        worker.set_automation(super::seats("passive,passive,bot"));
         worker.step_budget = Duration::ZERO;
         let turn = |worker: &Worker| observe(&worker.game, 0).unwrap().view.turn.number;
         for _ in 0..1000 {
@@ -2867,7 +2864,7 @@ mod worker {
             (view.turn.number, view.turn_owner, &view.players[0].life),
             (9, PlayerId(0), &29.into())
         );
-        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.set_automation(super::seats("person,passive,bot"));
         let reason = mtg_core::NotNow::NotMainPhase;
         assert_eq!(worker.board(), Ok(BoardAnswer::NotNow { reason }));
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
@@ -2883,7 +2880,7 @@ mod worker {
         let food = tokens.next().unwrap();
         assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
         // A rule fault keeps the last main phase, though from before the snapshot.
-        recovered.set_automation(super::seats("person,passive,bot,bot"));
+        recovered.set_automation(super::seats("person,passive,bot"));
         let mut kept = None;
         for id in 3.. {
             settle(&mut recovered);
@@ -2924,7 +2921,7 @@ mod worker {
         let mut worker = open(None).unwrap();
         pick(&mut worker, 99, false);
         worker.forced_fault = Some(worker.state_sha256().unwrap());
-        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.set_automation(super::seats("person,passive,bot"));
         worker.advance(now(&worker)).unwrap();
         let fault = worker.forced_fault.clone();
         drop(worker);
@@ -2979,7 +2976,7 @@ mod worker {
     /// has gone on as far as it can; with what opens the match again.
     fn wastes(x: i64) -> (Temp, Worker, impl Fn(&Temp) -> Result<Worker, String>) {
         const WASTES: &str = "b2347910-d6c6-4681-8316-7ef27056485c";
-        let seats = [0, 1, 2, 3].map(|seat| match seat {
+        let seats = [0, 1, 2].map(|seat| match seat {
             0 => board_seat(0, WASTES, serde_json::json!({"W": (x + 1).to_string()})),
             _ => board_seat(seat, FOREST, serde_json::json!({})),
         });
@@ -3450,8 +3447,8 @@ mod worker {
                 0 if row.floats => serde_json::json!({"B": "1"}),
                 _ => serde_json::json!({}),
             };
-            let mut seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
-            let seat = seats[0]["playing"].as_object_mut().unwrap();
+            let mut seats = [0, 1, 2].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let seat = seats[0].as_object_mut().unwrap();
             let mut buried = seat["hand"][0].clone();
             buried["handle"] = "buried".into();
             seat["graveyard"] = vec![buried].into();

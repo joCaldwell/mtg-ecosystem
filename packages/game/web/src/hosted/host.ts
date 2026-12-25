@@ -80,7 +80,7 @@ export interface GameBrowserHost {
   keepBoard: {
     notNow(gameId: string, fault: boolean): Promise<string | null>;
     kept(gameId: string, deckId: number): Promise<{ readonly turn: string; readonly phase: string } | null>;
-    Dialog: ComponentType<{ gameId: string; deckId: number; fault: boolean; round(): number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
+    Dialog: ComponentType<{ gameId: string; deckId: number; fault: boolean; end(): Promise<void>; onDone(): void; onClose(): void }>;
   };
   useSavedGames(): SavedGamesQuery;
   ui: {

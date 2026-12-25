@@ -26,9 +26,95 @@ pub fn export_board(txn: &RulesTxn) -> Result<Result<BoardExport, NotNow>, Strin
         handles: handles(txn),
         dropped: vec![],
     };
-    let board = export.board(active)?;
-    let dropped = export.dropped;
-    Ok(Ok(BoardExport { board, dropped }))
+    let mut board = export.board(active)?;
+    let mut dropped = export.dropped;
+    let seats = txn.live_players();
+    renumber(&mut board, &mut dropped, &seats)?;
+    Ok(Ok(BoardExport {
+        board,
+        seats,
+        dropped,
+    }))
+}
+
+/// Names every player on the board by their place among `seats`, the game's
+/// seats it kept.
+fn renumber(
+    board: &mut BoardStart,
+    dropped: &mut [BoardDrop],
+    seats: &[PlayerId],
+) -> Result<(), String> {
+    let place = |seat: PlayerId| {
+        let place = seats.iter().position(|kept| *kept == seat);
+        let place = place.ok_or("the board names a player who left")?;
+        Ok::<_, String>(PlayerId(place as u8))
+    };
+    let here = |seat: &mut PlayerId| place(*seat).map(|new| *seat = new);
+    let BoardStart {
+        seats: players,
+        active,
+        turn: _,
+        round: _,
+        step: _,
+        lands_played: _,
+        monarch,
+        day_night: _,
+        battlefield,
+        unexplained: _,
+    } = board;
+    here(active)?;
+    monarch.iter_mut().try_for_each(here)?;
+    for BoardPlayer {
+        life: _,
+        starting_life: _,
+        counters: _,
+        mana: _,
+        citys_blessing: _,
+        ring_temptations: _,
+        commanders,
+        hand,
+        library,
+        graveyard,
+        exile,
+        command,
+        unexplained: _,
+    } in players
+    {
+        for commander in commanders {
+            let damage = std::mem::take(&mut commander.damage).into_iter();
+            let damage = damage.map(|(hit, amount)| Ok((place(hit)?, amount)));
+            commander.damage = damage.collect::<Result<_, String>>()?;
+        }
+        for card in [hand, library, graveyard, exile, command]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(BoardExile::OnAdventure { by: Some(by) }) = &mut card.exiled {
+                here(by)?;
+            }
+        }
+    }
+    for permanent in battlefield {
+        here(&mut permanent.owner)?;
+        here(&mut permanent.controller)?;
+        permanent.goaded_by.iter_mut().try_for_each(here)?;
+        if let Some(BoardHost::Player(player)) = &mut permanent.attached_to {
+            here(player)?;
+        }
+        for answer in &mut permanent.remembered {
+            if let VisibleAnswer::Player { player } = answer {
+                here(player)?;
+            }
+        }
+        let under = permanent.merged.iter_mut();
+        under.map(|part| &mut part.owner).try_for_each(here)?;
+    }
+    for drop in dropped {
+        if let At::Player(player) = &mut drop.at {
+            here(player)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether [`export_board`] would give a board now, or its reason not to: a
@@ -227,8 +313,7 @@ impl Export<'_> {
         } = &**cold;
         let TurnState {
             number,
-            // Not kept: a loaded board counts its round from `number`.
-            round: _,
+            round,
             step,
             lands_played,
             schedule,
@@ -251,11 +336,9 @@ impl Export<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         self.ability_order(&permanents)?;
         self.held(&permanents)?;
-        let mut seats = txn.seating().seats(|_| BoardSeat::Unused);
-        for (seat, (player, facts)) in (txn.seating().all()).zip(seats.iter_mut().zip(&**players)) {
-            if txn.is_live(seat) {
-                *player = BoardSeat::Playing(Box::new(self.player(seat, facts)?));
-            }
+        let mut seats = vec![];
+        for seat in txn.live_players() {
+            seats.push(self.player(seat, &players[usize::from(seat.0)])?);
         }
 
         // A pending effect starts in a later turn (CR 611.2a).
@@ -294,9 +377,10 @@ impl Export<'_> {
             self.drop_fact(At::Board, None, DropKind::TurnOrder);
         }
         Ok(BoardStart {
-            seats,
+            seats: Seats::from_vec(seats)?,
             active,
             turn: *number,
+            round: *round,
             step: *step,
             lands_played: *lands_played,
             monarch: *monarch,

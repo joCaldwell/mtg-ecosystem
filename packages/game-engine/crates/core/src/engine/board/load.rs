@@ -9,11 +9,8 @@ const PAST_UPKEEPS: u64 = 1;
 
 pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     let board = &loaded.board;
-    for seat in txn.seating().all() {
-        match board.player(seat) {
-            Some(facts) => load_player(txn, loaded, seat, facts)?,
-            None => leave_unused(txn, seat),
-        }
+    for (seat, facts) in board.seats.by_seat() {
+        load_player(txn, loaded, seat, facts)?;
     }
     let rules = txn.rules_mut();
     rules.active = Some(board.active);
@@ -21,8 +18,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn_order = TurnOrder::from_seat(board.active);
     rules.priority = board.active;
     rules.turn.number = board.turn;
-    // The playtester numbers four turns a round from seat 0, unused seats included.
-    rules.turn.round = (board.turn - 1) / 4 + 1;
+    rules.turn.round = board.round;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
     rules.day_night = board.day_night;
@@ -77,14 +73,6 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
         changed: false,
     };
     Ok(())
-}
-
-/// CR 800.4a, 800.4k: an unused seat left before the game began, so its
-/// departure is no event of this one.
-fn leave_unused(txn: &mut RulesTxn, seat: PlayerId) {
-    let player = &mut txn.rules_mut().players[usize::from(seat.0)];
-    player.status = PlayerStatus::Left;
-    player.last_known = Some(PlayerLastKnown::without_cards(player));
 }
 
 fn load_player(
