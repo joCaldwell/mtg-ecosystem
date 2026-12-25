@@ -7,7 +7,7 @@ import type { ReactElement, ReactNode } from 'react';
 export interface GameWayBack {
   readonly label: string; readonly href?: string | undefined; readonly go: () => void;
   readonly end?: (() => void) | undefined; readonly rulesOff?: (() => void) | undefined;
-  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<{ readonly turn: string; readonly phase: string } | null>; readonly ask: (round: () => number | null) => void } | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<{ readonly turn: string; readonly phase: string } | null>; readonly ask: () => void } | undefined;
   readonly playtest?: (() => void) | undefined;
 }
 export interface GameSessionProps {

@@ -46,8 +46,6 @@ fn own_cast() -> EventPattern {
     EventPattern::Cast {
         caster: PlayerExpr::you(Context::Triggered),
         spell: Pred::source(),
-        targets_source: false,
-        target: Pred::default(),
         from: None,
         not_from: None,
     }
@@ -130,15 +128,10 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                                 maximum: kir::Amount::fixed(1),
                                 players: PlayerExpr::opponents(Context::Triggered),
                             },
-                            body: Box::new(kir::Node::ForEach {
-                                var: 1,
-                                over: kir::Domain::players(PlayerExpr::Is {
-                                    who: Ref::BoundVar { id: 0 },
-                                }),
-                                body: Box::new(copy(PlayerExpr::Is {
-                                    who: Ref::BoundVar { id: 1 },
-                                })),
-                            }),
+                            body: Box::new(copy(PlayerExpr::Is {
+                                who: Ref::BoundVar { id: 0 },
+                            })),
+                            keep: None,
                         }),
                         otherwise: None,
                     },
@@ -195,7 +188,7 @@ fn increment(block: u32) -> TriggeredAbility {
     let at_most = |stat| Cond::Compare {
         left: kir::HistoryQuery::mana_spent(mtg_contracts::ManaTest::ANY).amount(),
         cmp: Cmp::AtMost,
-        right: Amount::SignedStatOf {
+        right: Amount::StatOf {
             object: Ref::Source,
             stat,
         },
@@ -228,8 +221,6 @@ fn increment(block: u32) -> TriggeredAbility {
         EventPattern::Cast {
             caster: PlayerExpr::you(Context::Triggered),
             spell: Pred::default(),
-            targets_source: false,
-            target: Pred::default(),
             from: None,
             not_from: None,
         },
@@ -250,45 +241,36 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         // simultaneous loss and gain from the amount actually lost.
         "extort" => {
             let you = PlayerExpr::you(Context::Triggered);
-            program.instructions.push(kernel(
-                Node::IfPays {
-                    payer: you.clone(),
-                    payment: kir::ResolutionCost::mana(kir::ManaRequirement {
-                        generic: kir::Amount::fixed(0),
-                        colored: vec![],
-                        parts: vec![],
-                        hybrid_mana: vec![mtg_contracts::ColorHybridSymbol {
-                            colors: vec![
-                                mtg_contracts::HybridPayment::Mana(Color::W),
-                                mtg_contracts::HybridPayment::Mana(Color::B),
-                            ],
-                        }],
-                        contains_x: false,
-                    }),
-                    required: false,
-                    x: None,
-                    times: None,
-                    node: Box::new(Node::Seq(vec![
-                        Node::Do(Verb::LoseLife {
-                            player: PlayerExpr::opponents(Context::Triggered),
-                            amount: kir::Amount::fixed(1),
-                        })
-                        .keep(0),
-                        Node::Do(Verb::GainLife {
-                            player: you.clone(),
-                            amount: kir::Amount::Var {
-                                of: Ref::kept(0, kir::StepRole::Amount),
-                            },
-                        }),
-                    ])),
-                },
-                block,
-            ));
+            let price = kir::ManaPrice {
+                hybrid: vec![mtg_contracts::ColorHybridSymbol {
+                    colors: vec![
+                        mtg_contracts::HybridPayment::Mana(Color::W),
+                        mtg_contracts::HybridPayment::Mana(Color::B),
+                    ],
+                }],
+                ..Default::default()
+            };
+            let drain = Node::Seq(vec![
+                Node::Do(Verb::LoseLife {
+                    player: PlayerExpr::opponents(Context::Triggered),
+                    amount: kir::Amount::fixed(1),
+                })
+                .keep(0),
+                Node::Do(Verb::GainLife {
+                    player: you.clone(),
+                    amount: kir::Amount::Var {
+                        of: Ref::kept(0, kir::StepRole::Amount),
+                    },
+                }),
+            ]);
+            let pay = kir::Pay::may(you.clone(), price);
+            let steps = Node::paying(1, pay, true, drain);
+            program
+                .instructions
+                .extend(steps.map(|node| kernel(node, block)));
             EventPattern::Cast {
                 caster: you,
                 spell: Pred::default(),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             }
@@ -304,8 +286,6 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 spell: Pred(vec![Atom::NotType {
                     kind: CardKind::Creature,
                 }]),
-                targets_source: false,
-                target: Pred::default(),
                 from: None,
                 not_from: None,
             }

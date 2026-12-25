@@ -96,7 +96,7 @@ fn look_tops(
             continue;
         };
         for &owner in &players {
-            if txn.static_player(player, source.controller, owner) {
+            if txn.static_player(player, txn.seats(source), owner) {
                 let visible = owners.entry(owner).or_insert(audience);
                 if audience == LookAudience::AllPlayers {
                     *visible = audience;
@@ -140,7 +140,7 @@ fn valid_look_tops(
     if mana
         .iter()
         .any(|r| r.sacrificed || r.chosen_sacrifice.is_some())
-        || txn.state.rules.original_seating.iter().any(|&p| left(p))
+        || txn.seating().all().any(left)
     {
         return Ok(saved.windows(2).all(|w| w[0].0 < w[1].0)
             && saved
@@ -160,7 +160,7 @@ pub(super) fn visible_tops(txn: &RulesTxn) -> Result<Vec<LibraryTop>, String> {
         let (frame, frames) = txn.state.rules.base_level();
         let frame = mana_permanents::mana_root(frames, frame)?;
         let recorded = match frame {
-            Frame::SpecialAction { payment } => Some(&payment.look_tops),
+            Frame::Paying { payment } => payment.action().map(|action| &action.look_tops),
             _ => frame.announcement().map(|cast| &cast.look_tops),
         };
         if let Some(recorded) = recorded {

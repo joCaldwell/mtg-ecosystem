@@ -65,7 +65,7 @@ pub(super) fn advance(
     hook: Option<&str>,
 ) -> Result<(AdvanceReport, super::TableEvents), String> {
     if forced(game, hook)? {
-        return Ok((forced_report(), Default::default()));
+        return Ok((forced_report(), super::no_table_events(game)));
     }
     Ok(candidate.advance_with_table_events(Budget::new(QUANTUM)))
 }
@@ -139,7 +139,7 @@ impl Worker {
             false,
             None,
             None,
-            [false; 4],
+            self.game.seating().seats(|_| false),
         )?;
         self.commit(
             CandidateState {

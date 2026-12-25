@@ -3,17 +3,21 @@
 use super::vocabulary::StepResultRole;
 use super::*;
 
-/// CR 700.2: the mode a path lies in, and the path within it.
+/// CR 700.2: the mode a path lies in, and the path within it. The steps an
+/// option of a villainous choice lists (CR 701.55a) are no mode.
 pub(crate) fn mode_split(path: &str) -> (&str, &str) {
     let (mut end, mut from) = (0, 0);
+    let step_list = |rest: &str| {
+        (rest.strip_prefix('/')).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
     while let Some(at) = path[from..].find("/options/") {
         let start = from + at + "/options/".len();
         match split_index(&path[start..]) {
-            Some((_, rest)) => {
+            Some((_, rest)) if !step_list(rest) => {
                 end = path.len() - rest.len();
                 from = end;
             }
-            None => from = start,
+            _ => from = start,
         }
     }
     path.split_at(end)
@@ -148,15 +152,20 @@ impl<'a> Paths<'a> {
         .then(|| format!("{step}/replacement/event/what"))
     }
 
-    /// CR 118.12a: a cost's payer, or its payer-owned zone, in an "unless
-    /// [a player] pays" condition repeats the condition's printed payer.
+    /// CR 118.12: a cost's payer, or its payer-owned zone, repeats the player
+    /// the "unless [a player] pays" condition or the paying step prints.
     pub(crate) fn condition_payer(&self, path: &str) -> Option<String> {
         let (cost, field) = path.rsplit_once('/')?;
-        let (condition, index) = cost.rsplit_once("/cost/")?;
-        (matches!(field, "payer" | "zone-owner")
-            && index.parse::<usize>().is_ok()
-            && matches!(self.condition(condition)?, ast::Condition::Pays(_)))
-        .then(|| format!("{condition}/who"))
+        if !matches!(field, "payer" | "zone-owner") {
+            return None;
+        }
+        if let Some((condition, _)) = cost.split_once("/cost/")
+            && matches!(self.condition(condition), Some(ast::Condition::Pays(_)))
+        {
+            return Some(format!("{condition}/who"));
+        }
+        let (step, _) = cost.split_once("/costs/")?;
+        matches!(self.effect(step)?, ast::Effect::PayCost(_)).then(|| format!("{step}/who"))
     }
 
     pub(crate) fn effect(&self, path: &str) -> Option<&'a ast::Effect> {
@@ -185,12 +194,28 @@ impl<'a> Paths<'a> {
         self.prior_step(path, "player_result:unproved", false)
     }
 
+    /// CR 701.55a: the villainous choice one of whose options holds `path`,
+    /// with that option's list and the place in it.
+    pub(crate) fn faced_option<'p>(&self, path: &'p str) -> Option<(&'p str, usize)> {
+        let (choice, rest) = path.rsplit_once("/options/")?;
+        self.effect(choice)
+            .filter(|effect| matches!(effect, ast::Effect::VillainousChoice(_)))?;
+        let (option, rest) = rest.split_once('/')?;
+        let at = rest.split('/').next()?.parse().ok()?;
+        Some((&path[..choice.len() + "/options/".len() + option.len()], at))
+    }
+
     fn prior_step(
         &self,
         path: &str,
         unproved: &'static str,
         quantity: bool,
     ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
+        if let Some((option, at @ 1..)) = self.faced_option(path) {
+            let previous = format!("{option}/{}", at - 1);
+            let effect = self.effect(&previous).ok_or(unproved)?;
+            return Ok(Some((previous, effect)));
+        }
         let (mode, rest) = mode_split(path);
         let (sentence, rest) = rest
             .strip_prefix("/effects/")
@@ -315,8 +340,8 @@ impl<'a> Paths<'a> {
                 | ast::Effect::Pump(_)
                 | ast::Effect::PutCounters(_),
             ) => true,
-            Some(ast::Effect::Variant105(step)) => {
-                step.effect == ast::EffectVariant105Effect::Untap
+            Some(ast::Effect::Variant104(step)) => {
+                step.effect == ast::EffectVariant104Effect::Untap
             }
             _ => false,
         }
@@ -347,26 +372,8 @@ impl<'a> Paths<'a> {
         if !self.target_anaphor(path) {
             return None;
         }
-        let object = self.object(path);
         match targets {
             [sole] => Some(sole),
-            // A declared group supplies one printed occurrence, even when
-            // lowering expands it into several target slots.
-            [first, rest @ ..]
-                if path == "/effects/2/steps/0/what"
-                    && matches!(object, Some(ast::ObjectRef::ChoiceResult(_)))
-                    && matches!(
-                        self.effect("/effects/0/steps/0"),
-                        Some(ast::Effect::DeclareTarget(_))
-                    )
-                    && self.selection_id("/effects/0/steps/0/what")
-                        == Some(first.selection_id.as_str())
-                    && rest.iter().enumerate().all(|(i, t)| {
-                        t.selection_id == format!("{}/{}", first.selection_id, i + 1)
-                    }) =>
-            {
-                Some(first)
-            }
             // The first fighter is the preceding instruction's target. The
             // second fighter is a separate occurrence introduced by the fight.
             [first, _]
@@ -510,7 +517,7 @@ pub(super) fn verify(
                 .is_some_and(|prior| {
                     paths
                         .announced(subject, targets)
-                        .is_some_and(|slot| slot.announcement.distinct_from.contains(&prior))
+                        .is_some_and(|slot| slot.distinct_from.contains(&prior))
                 })
         {
             continue;
@@ -521,6 +528,7 @@ pub(super) fn verify(
         // CR 608.2h: a set's controller and a counted zone's owner
         // both require the same announced player in this scope and mode.
         let named_player = paths.count_owner(path)
+            || matches!(paths.player(path), Some(ast::PlayerRef::ChosenPlayer(_)))
             || path.strip_suffix("/to/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
                     if matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
@@ -550,8 +558,11 @@ pub(super) fn verify(
                 || paths.ability_recipient(path)
                 || named_player
                 || modal_anaphor
-                || set_other)
-                .then_some(())?;
+                || set_other
+                // CR 608.2c: "their" names the player the sentence targets.
+                || paths.their_zone(path)
+                || paths.faced_option(path).is_some())
+            .then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)
                     if occurrence.scope == reference.scope
@@ -559,9 +570,9 @@ pub(super) fn verify(
                         && *occurrence.r#ref == *reference.r#ref =>
                 {
                     let selection = paths.selection_id(&occurrence.path)?;
-                    targets.iter().find(|t| {
-                        t.selection_id == selection && (!player_owner || t.domain.is_player())
-                    })
+                    targets
+                        .iter()
+                        .find(|t| t.selection_id == selection && (!player_owner || t.is_player()))
                 }
                 _ => None,
             })
@@ -571,15 +582,8 @@ pub(super) fn verify(
         } else {
             paths.announced(path, targets).or_else(occurrence)
         };
-        // The account numbers printed occurrences; one that announces several
-        // targets takes as many slots.
-        let occurrences = |slot: &TargetSpec| {
-            let one = |t: &&TargetSpec| t.slot < slot.slot && !t.selection_id.contains('/');
-            targets.iter().filter(one).count() - usize::from(slot.selection_id.contains('/'))
-        };
         if announced.is_none_or(|slot| {
-            i64::try_from(occurrences(slot)).ok()
-                != own_slot(reference.scope.as_deref(), target.slot)
+            Some(i64::from(slot.slot)) != own_slot(reference.scope.as_deref(), target.slot)
         }) {
             return Err(unsupported(
                 "resolution",

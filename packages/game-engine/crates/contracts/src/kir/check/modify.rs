@@ -55,10 +55,9 @@ impl VerbDesc for Modify {
                 InstallableRule::SpellRule(rule) => {
                     walk.player(&rule.caster)?;
                     match &rule.gives {
-                        SpellRuleGift::Cost {
-                            multiplier: Some(by),
-                            ..
-                        } => walk.amount(by),
+                        SpellRuleGift::Cost(CostChange {
+                            for_each: Some(by), ..
+                        }) => walk.amount(by),
                         _ => Ok(()),
                     }
                 }
@@ -124,19 +123,21 @@ impl VerbDesc for Modify {
                 if changes.is_empty() {
                     return kind("empty continuous effect");
                 }
-                // CR 707.2, 613.2a: a copy effect makes one object a copy of
+                // CR 707.2, 613.2a: a copy effect makes permanents copies of
                 // one permanent, and no other change shares its effect.
                 if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
-                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
+                    if changes.len() != 1 {
                         return kind("copy effect shape");
-                    };
-                    walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                    }
+                    if let SetExpr::One { object } = what {
+                        walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                    }
                 }
                 // CR 608.2b: a missing input to one characteristic
                 // cannot suppress other changes to a different recipient.
                 if walk
                     .required_target
-                    .is_some_and(|slot| !walk.out.target_slots.contains(&slot))
+                    .is_some_and(|target| !walk.out.target_uses.contains(&target))
                 {
                     return unaudited("optional target read only by a continuous change");
                 }
@@ -172,7 +173,13 @@ impl VerbDesc for Modify {
             // CR 701.12a: exactly two permanents, both announced or one of
             // them the source.
             Verb::ExchangeControl { what } => match what {
-                SetExpr::Targets { slots } if slots.len() == 2 => {
+                SetExpr::Targets { slots }
+                    if slots
+                        .iter()
+                        .map(|&slot| Some(walk.env.targets.get(slot as usize)?.number.fixed()?.1))
+                        .sum::<Option<u32>>()
+                        == Some(2) =>
+                {
                     walk.battlefield_target_set(slots)
                 }
                 SetExpr::Union { parts }
@@ -181,7 +188,7 @@ impl VerbDesc for Modify {
                             object: Ref::Source,
                         },
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, .. },
                         },
                     ] = parts.as_slice()
                         && walk.env.context != Context::Spell
@@ -199,7 +206,7 @@ impl VerbDesc for Modify {
                         Ref::Source
                             if walk.env.context != Context::Spell
                                 && walk.env.source_zone == FunctioningZone::Battlefield => {}
-                        Ref::Target { slot } if walk.permanent_target(*slot)? => {}
+                        Ref::Target { slot, .. } if walk.permanent_target(*slot)? => {}
                         Ref::EventObject { role }
                             if walk.scan
                                 || walk.env.event.is_some_and(|event| {
@@ -247,7 +254,7 @@ impl VerbDesc for Modify {
             | Verb::SetCombatRules { .. }
             | Verb::InstallReplacement { .. }
             | Verb::InstallRule { .. } => {
-                walk.nested_durable(verb, true)?;
+                walk.nested_durable(verb)?;
                 match verb {
                     // CR 115.1d: the direct executor retains announced slot
                     // order in the effect capture. The nested executor
@@ -261,20 +268,6 @@ impl VerbDesc for Modify {
                         ..
                     }) if slots.len() > 1 => {
                         unaudited("multiple continuous target slots need a direct instruction")
-                    }
-                    // CR 608.2h: an amount is read as the nested step begins.
-                    // Only the direct executor saves an announced X or reads
-                    // each member's own stat.
-                    Verb::Continuous(Lasting { changes, .. })
-                        if changes.iter().any(|change| {
-                            (change.amounts().into_iter()).any(|amount| {
-                                let (_, magnitude) = amount.sign_split();
-                                bound_reads_announced_x(magnitude)
-                                    || matches!(magnitude, Amount::SignedStatOf { .. })
-                            })
-                        }) =>
-                    {
-                        unaudited("nested continuous effect reads X or a member's stat")
                     }
                     _ => Ok(()),
                 }
@@ -399,13 +392,13 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 611.2b: an "as long as" bound, read at [`CondSite::Duration`] with
+    /// CR 611.2b: an "as long as" bound, read ([`Asker::lasting`]) with
     /// the source, the effect's controller and, if each saved effect has at
     /// most one, its recipient (`single`). A spell's source is never on the
     /// battlefield, so its bound can't read one.
     pub(super) fn audit_as_long_as(&self, cond: &Cond, single: bool) -> Result<(), KirError> {
         let source = self.env.context != Context::Spell;
-        check_cond(CondSite::Duration { source, single }, cond)
+        Asker::lasting(source, single).check(cond)
     }
 
     /// CR 611.2b: a play permission's bound reads only the source or the

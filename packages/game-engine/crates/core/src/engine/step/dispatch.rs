@@ -42,7 +42,7 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         .as_ref()
         .is_some_and(|input| matches!(input.answer, Answer::Back))
     {
-        txn.back_to_hybrid()?;
+        txn.go_back()?;
     } else if let Frame::Mana { cast } = &txn.state.rules.frame
         && cast.tap_payment.is_none()
         && txn.state.rules.pending.is_none()
@@ -80,11 +80,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::Kernel { task } => txn.step_kernel_task(*task)?,
         Frame::SettleBatch { batch } => txn.settle_pending_batch(*batch)?,
 
-        Frame::ResolutionPayment { frame, payment } => {
-            txn.resolution_payment_step(frame, payment)?
-        }
-        Frame::SpecialAction { payment } => txn.special_action_step(payment)?,
-        Frame::DeclarationPayment { payment } => txn.declaration_payment_step(payment)?,
+        Frame::Paying { payment } => payment::paying::step(txn, *payment)?,
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
         frame @ Frame::RevealAsDrawn { .. } => txn.reveal_as_drawn_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
@@ -187,47 +183,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
             }
         }
         Frame::Targets { cast } => {
-            let input = txn
-                .rules_mut()
-                .pending
-                .take()
-                .ok_or("missing accepted target input")?;
-            if txn
-                .program()?
-                .targets
-                .first()
-                .is_some_and(|t| t.domain == TargetDomain::StackOrBattlefield)
-                && let Candidate::Stack { stack } = *input.one()?
-            {
-                txn.store_stack_targets(cast.stack_id, vec![stack])?;
-                if cast.origin.is_spell() {
-                    txn.rules_mut().frame = txn.announcement_mana_frame(cast)?;
-                } else {
-                    // The activation cost determines its next payment stage.
-                    txn.continue_activation_after_targets(cast)?;
-                }
-                return Ok(());
-            }
-            let objects = input.objects()?;
-            let pick_players = input.pick_players()?;
-            let announced = (0..4)
-                .map(|v| {
-                    objects
-                        .iter()
-                        .map(|object| txn.object_handle_id(PlayerId(v), *object).cloned())
-                        .collect::<Result<Vec<_>, _>>()
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let top = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
-            top.targets.extend(objects);
-            top.declaration.target_players.extend(pick_players);
-            if top.announced_targets.is_empty() {
-                top.announced_targets = announced;
-            } else {
-                for (old, new) in top.announced_targets.iter_mut().zip(announced) {
-                    old.extend(new);
-                }
-            }
+            txn.store_targets(cast.stack_id)?;
             txn.after_targets(cast)?;
         }
         Frame::Mana { mut cast } => {
@@ -294,10 +250,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
             txn.bind_division(cast.stack_id)?;
             txn.after_entity_targets(cast)?;
         }
-        frame @ (Frame::EntityTargets { .. }
-        | Frame::PlayerTargets { .. }
-        | Frame::StackTargets { .. }
-        | Frame::ResolutionChoice { .. }) => txn.actions_step(frame)?,
+        frame @ Frame::ResolutionChoice { .. } => txn.actions_step(frame)?,
         Frame::Resolve { frame } => {
             let stack = txn.entry(frame.stack_id)?.clone();
             let program = txn.program_for(&stack)?.clone();
@@ -308,7 +261,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .condition_check
                 .as_ref()
                 .is_some_and(|check| !check.passed)
-                || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|l| *l))
+                || frame.all_targets_illegal()
             {
                 // CR 702.140b, 608.3b: with no legal target a mutating spell
                 // resolves as the creature spell it is, and a bestowed one
@@ -319,52 +272,25 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 txn.finish_spell(stack.id, creature)?;
             } else if let Some(instruction) = program.instructions.get(frame.cursor as usize) {
                 let Instruction::Kernel { node, .. } = instruction;
-                // CR 115.1d, 608.2b: choosing zero doesn't stop the spell
-                // or ability. Only its independently targeted leaves do nothing.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-                // CR 115.3, 608.2b: a group leaf whose object was not
-                // chosen, or is now an illegal target, does nothing.
-                let skipped_leaf = program.target_group().is_some()
-                    && node
-                        .group_leaf_slot()
-                        .is_some_and(|slot| frame.legal_targets.get(slot as usize) != Some(&true));
-                // CR 608.2b: separate modal target occurrences are checked
-                // independently. An instruction that needs its illegal target
-                // is skipped; any other still executes, and its own actions
-                // on that target do nothing.
-                if stack.declaration.modes.is_some()
-                    && program.targets.len() > 1
-                    && program.target_group().is_none()
-                {
-                    let slots = mtg_contracts::kir::target_slots(node);
-                    if let Some(&slot) = slots.first().filter(|_| slots.len() == 1)
-                        && frame.legal_targets.get(slot as usize) != Some(&true)
-                        && mtg_contracts::kir::needs_target(node, slot)
-                    {
-                        let slot = slot as usize;
-                        let outcome = if let Some(&target) = txn.bound_stack_target(&stack, slot) {
+                // CR 115.1d, 608.2b-c: an instruction whose target was not
+                // chosen, or is now illegal, does nothing. One that does not
+                // need it still executes, and its own actions on that target
+                // do nothing. Choosing no target doesn't stop the rest.
+                let missing = (mtg_contracts::kir::target_uses(node).into_iter())
+                    .find(|&at| !frame.legal(at) && program.skips_without(node, at));
+                if let Some(at) = missing {
+                    let outcome = match stack.targets.pick(at).map(|pick| &pick.target) {
+                        Some(&AnnouncedTarget::Stack { stack: target, .. }) => {
                             InstructionOutcome::StackTargetIllegal { target }
-                        } else if let Some(&target) = txn.bound_object_target(&stack, slot) {
-                            InstructionOutcome::IllegalTarget { target }
-                        } else {
+                        }
+                        Some(&AnnouncedTarget::Object { object, .. }) => {
+                            InstructionOutcome::IllegalTarget { target: object }
+                        }
+                        Some(AnnouncedTarget::Player { .. }) | None => {
                             InstructionOutcome::Effect { actual: None }
-                        };
-                        txn.finish_instruction(frame, outcome)?;
-                        return Ok(());
-                    }
-                }
-                let skipped_optional = program.target_group().is_none()
-                    && !program.whole_target_set(node)
-                    && mtg_contracts::kir::target_slots(node).iter().any(|&slot| {
-                        program
-                            .targets
-                            .get(slot as usize)
-                            .is_some_and(|spec| spec.announcement.optional)
-                            && frame.legal_targets.get(slot as usize) != Some(&true)
-                            && !node.places_without_target(slot)
-                    });
-                if skipped_leaf || skipped_optional {
-                    txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })?;
+                        }
+                    };
+                    txn.finish_instruction(frame, outcome)?;
                     return Ok(());
                 }
                 return Ok(txn.execute_kernel(frame, node.clone(), instruction.source_block())?);

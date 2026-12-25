@@ -16,7 +16,7 @@ use crate::store::{
 };
 use crate::views::{Encoded, Staged};
 use mtg_contracts::canonical;
-use mtg_core::Game;
+use mtg_core::{Game, PlayerId, Seats};
 
 pub(super) fn write_canonical_host_state(
     host: &HostState,
@@ -196,15 +196,15 @@ pub(super) fn publications(
     coherent: bool,
     terminal: Option<RulesResult>,
     mut events: Option<TableEvents>,
-    lazy_seats: [bool; 4],
+    lazy_seats: Seats<bool>,
 ) -> Result<Staged, String> {
-    let mut output = Staged::default();
+    let mut output = Staged::new(game.seating());
     if coherent {
-        after.ready = [false; 4];
+        after.ready.fill(false);
         let mut buf = Vec::with_capacity(16 * 1024);
         let forecasts = game.combat_forecasts();
-        for seat in 0..4u8 {
-            let committed = observe_committed(game, seat, &forecasts)?;
+        for PlayerId(seat) in game.seating().all() {
+            let committed = observe_committed(game, seat, &forecasts, previous.looks())?;
             let index = usize::from(seat);
             after.ready[index] = committed.decision.is_some();
             let decision = committed.decision.as_ref().map(|d| d.id.0.clone());
@@ -295,7 +295,7 @@ pub(super) fn finish_advance(
     match stop {
         AdvanceStop::Suspended => {
             host.phase = WorkerPhase::Running;
-            host.ready = [false; 4];
+            host.ready.fill(false);
             (false, None)
         }
         AdvanceStop::Awaiting { .. } => {
@@ -306,14 +306,14 @@ pub(super) fn finish_advance(
             host.phase = WorkerPhase::Finished {
                 result: RulesResult::Win { player: *player },
             };
-            host.ready = [false; 4];
+            host.ready.fill(false);
             (true, Some(RulesResult::Win { player: *player }))
         }
         AdvanceStop::Draw => {
             host.phase = WorkerPhase::Finished {
                 result: RulesResult::Draw,
             };
-            host.ready = [false; 4];
+            host.ready.fill(false);
             (true, Some(RulesResult::Draw))
         }
     }

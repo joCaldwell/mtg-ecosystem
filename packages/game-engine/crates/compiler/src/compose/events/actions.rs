@@ -2,55 +2,19 @@
 
 use mtg_contracts::kir;
 
-use super::{host_of, only, pattern, player_match, subject, tiers, unbound};
+use super::{host_of, only, player_match, subject, tiers, unbound};
 use crate::ast;
 use crate::compose::{
     Atom, BeginningStep, Card, Context, EventPattern, Failure, PlayerExpr, Pred, SetExpr, Shape,
     Subject, attached_host, cast_object, cast_trigger, class, linked_exile, lower_event_filter,
     present_fields, shared_value, trigger_field, unsupported,
 };
-use crate::operands::one_filter as one;
+use crate::operands::{compared_object, one_filter as one};
 
-/// CR 115.1, 601.2c: "a spell that targets this [permanent]" or "a spell
-/// that targets a [filtered permanent]" is the cast event without the
-/// target clause, which then names the source or reads some permanent
-/// the spell targets as it became cast.
 pub(super) fn cast(
-    card: &Card<'_>,
     trigger: &ast::Trigger,
     cast: &ast::TriggerCast,
 ) -> Result<EventPattern, Failure> {
-    if let ast::TriggerCastWhat::ObjectFilter(what) = &*cast.what
-        && let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(targets)) =
-            what.targets.as_deref()
-    {
-        let target = match targets.as_ref() {
-            ast::ObjectRef::SelfObject(_) => Some(None),
-            ast::ObjectRef::This(_) if crate::references::names_source(targets) => Some(None),
-            other => one(other).map(Some),
-        };
-        if let Some(target) = target {
-            let target = target.map(lower_event_filter).transpose()?;
-            let mut what = what.clone();
-            what.targets = None;
-            let mut stripped = (*cast).clone();
-            stripped.what = Box::new(ast::TriggerCastWhat::ObjectFilter(what));
-            let (mut event, _) = pattern(card, &ast::Trigger::Cast(Box::new(stripped)))?;
-            let EventPattern::Cast {
-                targets_source,
-                target: slot,
-                ..
-            } = &mut event
-            else {
-                return Err(unsupported("compose.block", "trigger:targets:event"));
-            };
-            match target {
-                Some(target) => *slot = target,
-                None => *targets_source = true,
-            }
-            return Ok(event);
-        }
-    }
     tiers(
         trigger,
         None,
@@ -106,7 +70,7 @@ pub(super) fn taps_for_mana(
             color: crate::rules::activations::mana_symbol(symbol.as_str())?,
         }),
         (None, Some(chosen)) if chosen.which == ast::ObjectFilterChosenColorWhich::Chosen => {
-            Some(kir::ProducedType::SourceChosen {})
+            Some(chosen_mana().ok_or_else(|| fail("producingChosenColor"))?)
         }
         _ => return Err(fail("producingChosenColor")),
     };
@@ -116,8 +80,8 @@ pub(super) fn taps_for_mana(
         what => {
             let printed = one(what).ok_or_else(|| fail("what"))?;
             let mut plain = printed.clone();
-            let relation = shared_value(printed, &mut plain, |operand| {
-                if linked_exile::read(operand) {
+            let relation = shared_value(printed, &mut plain, |with| {
+                if linked_exile::read(compared_object(with)?) {
                     Ok(SetExpr::LinkedExile {
                         filter: kir::Pred::default(),
                     })
@@ -165,7 +129,7 @@ pub(super) fn adds_mana(
     Ok(EventPattern::BecomesTapped {
         object: lower_event_filter(source)?,
         activator: Some(player_match(&added.who).ok_or_else(|| fail("who"))?),
-        produced: Some(kir::ProducedType::SourceChosen {}),
+        produced: Some(chosen_mana().ok_or_else(|| fail("quantity"))?),
         any_ability: true,
         payment: None,
         untapped: false,
@@ -283,7 +247,10 @@ pub(super) fn phase_begins(
         use ast::TriggerVariant37Whose::TurnOwner as Whose;
         let active = match *phase.whose {
             ast::TriggerVariant37Whose::PlayerRef(ref who)
-                if matches!(**who, ast::PlayerRef::EnchantedPlayer(_)) =>
+                if matches!(
+                    **who,
+                    ast::PlayerRef::EnchantedPlayer(_) | ast::PlayerRef::ChosenPlayer(_)
+                ) =>
             {
                 player_match(who).ok_or_else(|| trigger_field(name, "whose"))?
             }
@@ -768,6 +735,7 @@ pub(super) fn player_action(
             (action, &t.who)
         }
         T::CommitsCrime(t) => (Action::CommitCrime, &t.who),
+        T::Clashes(t) if t.won.is_some() => (Action::WinClash, &t.who),
         _ => return None,
     })
 }
@@ -779,7 +747,11 @@ pub(super) fn acts(
     who: &ast::PlayerRef,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    if let Some(field) = trigger.first_unread_field(&["who"]) {
+    let read: &[&str] = match action {
+        kir::KeywordAction::WinClash => &["who", "won"],
+        _ => &["who"],
+    };
+    if let Some(field) = trigger.first_unread_field(read) {
         return Err(trigger_field(name, field));
     }
     let player = player_match(who).ok_or_else(|| trigger_field(name, "who"))?;
@@ -791,4 +763,9 @@ pub(super) fn acts(
         subject: kir::ActionSubject::Player(player),
         action,
     })
+}
+
+/// CR 106.12a, 607.2d: "mana of the chosen color", the one the source keeps.
+fn chosen_mana() -> Option<kir::ProducedType> {
+    crate::operands::chosen_color(true).map(|of| kir::ProducedType::Chosen { of })
 }

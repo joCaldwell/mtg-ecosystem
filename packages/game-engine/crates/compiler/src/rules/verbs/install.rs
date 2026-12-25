@@ -100,6 +100,7 @@ pub(super) fn untap_skip(
             ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
             ast::ObjectRef::Target(_) => Ref::Target {
                 slot: printed_target(cx, &e.what, TargetRequirement::Permanent)?,
+                member: None,
             },
             other => return Err(operand("untap_skipped", variant(other))),
         };
@@ -324,7 +325,7 @@ pub(super) fn cost_modification(
         spells,
         from: None,
         next,
-        gives: SpellRuleGift::Cost { change, multiplier },
+        gives: SpellRuleGift::Cost(kir::CostChange::of(change, multiplier)),
     };
     if !rule.admitted() {
         return Err(step(S, "spells"));

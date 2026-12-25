@@ -25,7 +25,7 @@ pub(super) struct ObjectCore {
     pub(super) granted: Vec<(ability_layers::GrantKey, GrantedRow)>,
     pub(super) statics: Vec<mtg_view::VisibleStatic>,
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
-    pub(super) activation_ban: Option<mtg_view::VisibleActivationBan>,
+    pub(super) activation_bans: Vec<mtg_view::VisibleActivationBan>,
     pub(super) token: Option<VisibleToken>,
     pub(super) mana_text: Option<mtg_view::ManaText>,
     pub(super) copied_oracle_id: Option<String>,
@@ -81,6 +81,14 @@ impl RulesTxn {
         visible_faces(self, object)
     }
 
+    #[inline]
+    pub(in crate::engine) fn printed_rows(
+        &self,
+        seen: &stored_history::CommittedObservation,
+    ) -> Vec<(ObjectHandle, CardId)> {
+        printed_rows(self, seen)
+    }
+
     /// CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
     /// what a copy effect it has now reads, or a token or spell copy's saved
     /// card. A merged permanent shows its topmost component (CR 731.2a).
@@ -116,6 +124,39 @@ fn object_copied_oracle_id(txn: &RulesTxn, object: &Object) -> Result<Option<Str
         return Ok(None);
     }
     txn.copied_oracle_id(&values)
+}
+
+/// Reads the rows themselves, so a row this viewer is not shown the identity
+/// of gives no card.
+fn printed_rows(
+    txn: &RulesTxn,
+    seen: &stored_history::CommittedObservation,
+) -> Vec<(ObjectHandle, CardId)> {
+    let handles = &txn.state.knowledge.visibility[usize::from(seen.view.viewer.0)].handles;
+    let named = seen.view.objects.iter().filter(|row| {
+        !row.oracle_id.is_empty() && row.copied_oracle_id.is_none() && row.token.is_none()
+    });
+    named
+        .filter_map(|row| {
+            let handle = ObjectHandle::from(&row.handle);
+            let object = txn.current_opt(*handles.get(&handle.0)?)?;
+            let card = object.top().card;
+            shows_own_printing(txn, object).then_some((handle, card))
+        })
+        .collect()
+}
+
+/// CR 707.2, 731.2a: whether `object`'s values are its top card's own.
+fn shows_own_printing(txn: &RulesTxn, object: &Object) -> bool {
+    let top = object.top().card;
+    if txn.state.rules.tokens.contains_key(&top) {
+        return false;
+    }
+    txn.effective_copy(object).is_none()
+        || !object.merged.is_empty()
+            && txn
+                .copiable_values(CopiableView::Live(object.id))
+                .is_ok_and(|values| values.card == Some(top))
 }
 
 /// The printed card `object` shows. CR 707.2, 111.13: a copy of a spell is
@@ -432,6 +473,9 @@ fn object_core(
         } else {
             held.qualities
         };
+        // CR 702.16k: the permanent shows whom it keeps.
+        let from_player = (!held.players.is_empty() && object.face_down.is_none())
+            .then(|| "the chosen player".to_owned());
         let printed: &[_] = match object.face_down {
             Some(_) => &[],
             None => &txn.copiable_definition(object.id)?.protection_qualities,
@@ -444,7 +488,9 @@ fn object_core(
         let changes = mtg_view::VisibleKeywordChanges {
             gained: keyword_difference(&current, &copiable),
             lost: keyword_difference(&copiable, &current),
-            gained_qualities: fmt_q(&quality_difference(&qualities, printed)),
+            gained_qualities: (fmt_q(&quality_difference(&qualities, printed)).into_iter())
+                .chain(from_player.clone())
+                .collect(),
             lost_qualities: fmt_q(&quality_difference(printed, &qualities)),
         };
         let changed = !(changes.gained.is_empty()
@@ -455,7 +501,7 @@ fn object_core(
             (current.iter())
                 .filter_map(mtg_view::VisibleKeyword::shown)
                 .collect(),
-            fmt_q(&qualities),
+            fmt_q(&qualities).into_iter().chain(from_player).collect(),
             changed.then_some(changes),
         )
     } else {
@@ -505,9 +551,7 @@ fn object_core(
         },
         // CR 602.5, 109.2: battlefield permanents only; the reader returns
         // none elsewhere.
-        activation_ban: txn
-            .activation_ban_with_sources(object.id, static_sources)?
-            .map(Into::into),
+        activation_bans: txn.visible_activation_bans(object.id, static_sources)?,
         token,
         mana_text,
         copied_oracle_id,

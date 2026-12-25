@@ -1,5 +1,5 @@
 use super::costs::hybrid_symbol;
-use super::programs::{modal_shape, program, validate_program};
+use super::programs::{modal_links, modal_shape, program, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
 
@@ -12,14 +12,13 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
             && d.characteristics.subtypes == ["Equipment"]
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
-                if !t.announcement.optional && t.domain == TargetDomain::ControlledBattlefieldPermanent
-                    && t.filter.as_ref().is_some_and(equip_filter))
+                if t.number.is_one() && t.permanent().is_some_and(equip_filter))
             && matches!(
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Attach {
                         what: kir::Ref::Source,
-                        to: kir::Ref::Target { slot: 0 }
+                        to: kir::Ref::Target { slot: 0, .. }
                     }),
                     ..
                 }]
@@ -40,60 +39,80 @@ fn payable_by_name(a: &ActivatedAbility) -> bool {
 fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 601.2f, 602.2b: a computed life locks with a battlefield stack
     // ability's total; a keyword or zone activation has no such lock.
-    if let Some(amount) = a.cost.computed_life() {
-        if let Err(reason) = computed_life_cost(amount) {
+    if let Some(amount) = a.cost().terms.computed_life() {
+        if let Err(reason) = kir::life_price(amount) {
             return cell("cost", format!("computed_life:{reason}"));
         }
         if payable_by_name(a) || a.functioning_zone != FunctioningZone::Battlefield {
             return cell("cost", "computed_life:keyword_or_zone");
         }
     }
+    // Only what was chosen in secret is there to reveal.
+    let links = kir::Links::of(d);
+    if !(a.cost().terms.revealed_choices()).all(|link| links.is_secret(link)) {
+        return cell("cost", "reveal_choice");
+    }
     // CR 601.2h: restore finds the exile recorded directly before the
     // activation, so no Phyrexian life payment may come between them.
-    if !a.cost.validate_terms(a.functioning_zone, false)
-        || a.cost
-            .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
-            && (!a.hybrid_mana.is_empty() || !a.cost_changes.is_empty() || payable_by_name(a))
+    if !a.cost().valid_activation(a.functioning_zone, false)
+        || a.functioning_zone == FunctioningZone::Battlefield
+            && a.cost().terms.source_act(kir::Act::Exile)
+            && (!a.cost().hybrid().is_empty() || !a.cost_changes.is_empty() || payable_by_name(a))
     {
         return cell(
             "cost",
-            a.cost
+            a.cost()
+                .terms
                 .competing_counter_cost()
                 .unwrap_or("activation_terms"),
         );
     }
-    if a.cost.chosen_counter_removal().is_some()
-        && (a.cost.has_source_object_cost(ChosenCostAction::Sacrifice)
-            || a.cost
-                .chosen()
-                .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice))
+    // CR 607.2d: what may be paid with reads only choices this card asks for.
+    let terms = &a.cost().terms;
+    if !(terms.all_things().flat_map(kir::Things::filters))
+        .chain(terms.iter().filter_map(CostTerm::counters_on_one))
+        .all(|filter| kir::answers_linked(filter, d))
+    {
+        return cell("cost", "answer_not_asked");
+    }
+    if a.cost().terms.picked_removal().is_some()
+        && (a.cost().terms.source_act(kir::Act::Sacrifice)
+            || a.cost()
+                .terms
+                .things()
+                .is_some_and(|cost| cost.act == kir::Act::Sacrifice))
     {
         return cell("cost", "competing_cost_result");
     }
-    if a.cost.loyalty().is_some()
+    if a.cost().terms.is_loyalty()
         && (d.characteristics.kind != CardKind::Planeswalker
             || a.program.timing != SpellTiming::MainPhase)
     {
         return cell("cost", "loyalty");
     }
-    if a.cost.loyalty().is_none()
+    // CR 605.1a: a cost that moves a card from a library makes it no mana
+    // ability.
+    let mills = a.price.0.iter().any(|cost| cost.terms.mills());
+    if !a.cost().terms.is_loyalty()
+        && !mills
         && (a.programs()).any(|p| kir::immediate_mana_program(p) != Some(false))
     {
         return cell("activated", "mana_production_requires_immediate_resolution");
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
     // its mana window pays.
-    if a.cost_changes.iter().any(|change| {
-        kir::counts_all_counter_kinds(change.multiplier.as_ref(), change.condition.as_ref())
-    }) {
+    if a.cost_changes
+        .iter()
+        .any(|change| kir::counts_all_counter_kinds(change.for_each.as_ref(), change.when.as_ref()))
+    {
         return cell("activated", "all_kinds_counter_count");
     }
     if !a.cost_changes.is_empty()
-        && (a.cost.mana().is_none()
+        && (a.cost().base().is_none()
             || !a
                 .cost_changes
                 .iter()
-                .all(kir::activation_cost_change_supported)
+                .all(kir::CostChange::own_supported)
             // CR 118.7e: a reduction by a hybrid symbol is a choice.
             || a.cost_changes.iter().any(|change| change.own_mana_cost)
                 && !d.characteristics.hybrid_mana.is_empty())
@@ -104,7 +123,7 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     // symbols are announced before its targets and paid in its mana window; a
     // modal ability has no announcement. An X of chosen objects is announced
     // the same way (CR 601.2b).
-    if (a.announces_x() || !a.hybrid_mana.is_empty())
+    if (a.cost().announces_x() || !a.cost().hybrid().is_empty())
         && (a.modal.is_some()
             || !matches!(
                 a.functioning_zone,
@@ -113,22 +132,18 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     {
         return cell("activated", "announced_mana");
     }
-    if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
-        && (a.cost.energy().is_some()
-            || a.cost.mana().is_none()
-            || !a.hybrid_mana.iter().all(hybrid_symbol)
+    if (a.cost().xs() > 0 || !a.cost().hybrid().is_empty())
+        && (a.cost().terms.energy().is_some()
+            || a.cost().base().is_none()
+            || !a.cost().hybrid().iter().all(hybrid_symbol)
             // CR 119.4, 601.2h: a Phyrexian life payment beside a printed
             // "Pay N life" would need one combined life check.
-            || (a.hybrid_mana
+            || (a.cost().hybrid()
                 .iter()
                 .any(|s| s.colors.contains(&HybridPayment::PayTwoLife))
-                && a.cost.life().is_some()))
+                && a.cost().terms.life().is_some()))
     {
         return cell("activated", "announced_mana");
-    }
-    // CR 701.67a: only mana can be paid by tapping.
-    if a.tap_generic && a.cost.mana().is_none() {
-        return cell("activated", "tap_generic");
     }
     Ok(())
 }
@@ -137,9 +152,10 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
     // CR 702.122a: the keyword alone makes an activation a crew ability.
     let crew = a.counts_as(KeywordAbility::Crew);
     let total_power = a
-        .cost
-        .chosen()
-        .is_some_and(|cost| cost.minimum_power.is_some());
+        .cost()
+        .terms
+        .things()
+        .is_some_and(|cost| matches!(cost.total(), Some((kir::Stat::Power, _))));
     // CR 208.3, 301.7b, 702.122a: only a Vehicle, this one or an announced
     // one, becomes an artifact creature with its printed power and toughness.
     let animates = |changes: &[kir::Change]| {
@@ -155,13 +171,13 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
             object: kir::Ref::Source,
         } => vehicle,
         kir::SetExpr::One {
-            object: kir::Ref::Target { slot },
+            object: kir::Ref::Target { slot, .. },
         } => program
             .targets
             .iter()
             .find(|target| target.slot == *slot)
-            .and_then(|target| target.filter.as_ref())
-            .is_some_and(PermanentFilter::requires_vehicle),
+            .and_then(TargetSpec::permanent)
+            .is_some_and(kir::Pred::only_vehicles),
         _ => false,
     };
     let unsupported_animation = a.programs().any(|program| {
@@ -170,7 +186,7 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
         })
     });
     // The payment of a total-power cost is settled alone.
-    if total_power && a.cost.0.len() != 1 {
+    if total_power && (a.cost().terms.len() != 1 || a.cost().mana.is_some()) {
         return cell("activated", "total_power_beside_another_cost");
     }
     if crew && !total_power
@@ -200,9 +216,13 @@ fn restriction_supported(a: &ActivatedAbility, source: bool) -> bool {
             && !(r.window.is_some() && a.program.timing == SpellTiming::MainPhase)
             && r.window.as_ref().is_none_or(crate::PlayWindow::admitted)
             && (source || r.limit.is_none())
-            && r.condition
-                .as_ref()
-                .is_none_or(|c| kir::check_cond(kir::CondSite::Activation { source }, c).is_ok())
+            && r.condition.as_ref().is_none_or(|c| {
+                let asker = match source {
+                    true => kir::Asker::PERMANENT,
+                    false => kir::Asker::GAME,
+                };
+                asker.check(c).is_ok()
+            })
     })
 }
 
@@ -212,12 +232,14 @@ fn try_off_battlefield_activation(
     d: &Definition,
     a: &ActivatedAbility,
 ) -> Option<Result<(), String>> {
-    if a.cost
-        .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
+    if a.functioning_zone == FunctioningZone::Graveyard
+        && a.cost().terms.source_act(kir::Act::Exile)
     {
         // CR 702.129a: "[Cost], Exile this card": mana, and perhaps cards
         // discarded.
-        if a.cost.mana().is_none() || a.cost.0.len() != 2 + usize::from(a.cost.chosen().is_some()) {
+        if a.cost().base().is_none()
+            || a.cost().terms.len() != 1 + usize::from(a.cost().terms.things().is_some())
+        {
             return Some(cell("activated", "off_battlefield_cost"));
         }
         if !restriction_supported(a, false) {
@@ -235,7 +257,7 @@ fn try_off_battlefield_activation(
             d.characteristics.kind == CardKind::Creature,
             false,
             false,
-            false,
+            kir::Links::default(),
             false,
         ));
     }
@@ -244,7 +266,7 @@ fn try_off_battlefield_activation(
     // them), with its back face up when the ability says "transformed".
     let moves_own_card = a.moves_own_zone_card();
     if moves_own_card
-        || a.functioning_zone == FunctioningZone::Graveyard && a.cost.mana_only().is_some()
+        || a.functioning_zone == FunctioningZone::Graveyard && a.cost().mana_only().is_some()
     {
         let enters = |turned: bool| {
             a.program
@@ -272,7 +294,7 @@ fn try_off_battlefield_activation(
         if !moves_own_card
             || (enters(false) && !permanent(d))
             || (enters(true) && !d.back_face.as_deref().is_some_and(permanent))
-            || a.cost.mana_only().is_some_and(|cost| {
+            || a.cost().mana_only().is_some_and(|cost| {
                 cost.generic.is_negative() || cost.colored.contains(&Color::C) || cost.is_zero()
             })
         {
@@ -292,9 +314,7 @@ fn try_off_battlefield_activation(
     // CR 702.29a/e, 602.2a: cycling and typecycling discard the exact hand
     // card, then draw one or search, reveal and shuffle.
     if a.functioning_zone == FunctioningZone::Hand && a.counts_as(KeywordAbility::Cycling) {
-        if !restriction_supported(a, false)
-            || !a.cost.has_source_object_cost(ChosenCostAction::Discard)
-        {
+        if !restriction_supported(a, false) || !a.cost().terms.source_act(kir::Act::Discard) {
             return Some(cell("activated", "cycling"));
         }
         return Some(program(
@@ -322,6 +342,7 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
             return cell("modal", "announced_count");
         }
         modal_shape(&a.program, modal, Context::Activated)?;
+        modal_links(d, modal)?;
     }
     if let Some(result) = try_off_battlefield_activation(d, a) {
         return result;
@@ -353,13 +374,13 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.announces_x(),
+                a.cost().announces_x(),
                 a.modal.is_some(),
                 super::super::activation_cost_object(a),
-                a.cost.exiles_source(),
-                a.cost.chosen_counter_removal().is_some(),
+                a.cost().terms.source_act(kir::Act::Exile),
+                a.cost().terms.picked_removal().is_some(),
                 a.only_in_combat(),
-                kir::statics::entry_choice(d, false),
+                kir::Links::of(d).revealed_by(a.cost()),
                 false,
             )?;
         }
@@ -368,11 +389,9 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
 }
 
 /// CR 702.6c: additional equip restrictions apply only while targeting.
-fn equip_filter(filter: &PermanentFilter) -> bool {
-    filter.requires_creature()
-        && filter.non_types.is_empty()
-        && filter.non_colors.is_empty()
-        && !filter.opponent
-        && !filter.tapped
-        && filter.power.is_none()
+fn equip_filter(filter: &kir::Pred) -> bool {
+    filter.0.contains(&kir::Atom::Type {
+        kind: CardKind::Creature,
+    }) && (filter.0.iter())
+        .any(|atom| matches!(atom, kir::Atom::ControlledBy { player } if player.is_you()))
 }

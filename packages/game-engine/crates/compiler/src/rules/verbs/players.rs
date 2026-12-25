@@ -41,6 +41,14 @@ pub(super) fn pilot_player(
         | ast::PlayerRef::PreventionEventPlayer(_) => {
             referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
         }
+        // CR 608.2c: "choose target opponent. ... the chosen player".
+        ast::PlayerRef::ChosenPlayer(_)
+            if crate::references::player(who).is_some_and(|named| {
+                matches!(named.entry, crate::resolution::RefEntry::Ref(_))
+            }) =>
+        {
+            referent::player(cx, who)?.ok_or_else(|| operand("player", "unresolved"))
+        }
         ast::PlayerRef::Controller(relation) => {
             let object = pilot_object(cx, &relation.of)?;
             Ok(referent::controller_of(cx, object))
@@ -73,7 +81,7 @@ pub(super) fn pilot_player(
                 },
                 _ => None,
             };
-            crate::operands::filtered_players(filtered, cx.context, cx.vars, excluded)
+            crate::compose::condition::who(filtered, cx.context, cx.vars, excluded)
         }
         ast::PlayerRef::Group(group) if listed_player_group(group) => Ok(PlayerExpr::Union {
             members: group
@@ -99,7 +107,7 @@ pub(super) fn pilot_player(
                 cx.program,
                 cx.slots,
                 id,
-                TargetDomain::OpponentPlayer,
+                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
             )?)),
             _ => Err(operand("player", "target_opponent:qualified")),
         },

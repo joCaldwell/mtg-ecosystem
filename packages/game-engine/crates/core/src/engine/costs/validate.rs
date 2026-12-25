@@ -33,7 +33,7 @@ fn entry_hybrid_symbols<'txn>(
             let base = entry_symbols(txn, entry)?;
             spell_symbols(txn, definition, base, entry.declaration.chosen())
         }
-        StackKind::Activated { .. } => (&*txn.entry_activated(entry)?.hybrid_mana).into(),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost().hybrid().into(),
         _ => std::borrow::Cow::Borrowed(&[]),
     })
 }
@@ -56,8 +56,8 @@ impl<'d> PriceSymbols<'d> {
 
     fn option(option: &'d CastOption) -> Self {
         Self {
-            x: option.x,
-            hybrid: &option.hybrid,
+            x: option.cost().xs(),
+            hybrid: option.cost().hybrid(),
         }
     }
 }
@@ -214,7 +214,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         // CR 601.2b, 602.2b: an activation's X precedes its hybrid symbols.
         if !entry.declaration.hybrid.is_empty()
             && entry.declaration.x.is_none()
-            && txn.entry_activated(entry)?.announces_x()
+            && txn.entry_activated(entry)?.cost().announces_x()
         {
             return Err("activation announcement order invariant".into());
         }
@@ -226,7 +226,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
         let activation =
             matches!(entry.kind, StackKind::Activated { .. }) && entry.copy_of.is_none();
         let announcing = entry.payment.paid.is_none()
-            && matches!(frame, Frame::ChooseModes {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::Divide {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id);
+            && matches!(frame, Frame::ChooseModes {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::Divide {cast} if cast.stack_id == entry.id);
         // CR 601.2f, 119.4: a computed life cost, and only one, locks a
         // number, never below 0.
         let life_locked = match &entry.payment.lock {
@@ -235,7 +235,12 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
                     .as_ref()
                     .is_none_or(|life| *life >= Quantity::zero())
                     && lock.life.is_some()
-                        == txn.entry_activated(entry)?.cost.computed_life().is_some()
+                        == txn
+                            .entry_activated(entry)?
+                            .cost()
+                            .terms
+                            .computed_life()
+                            .is_some()
             }
             _ => true,
         };
@@ -277,7 +282,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
             return Err("spell cost lock holds activation life".into());
         }
         if matches!(txn.underlying_mana_frame(&txn.state.rules.frame)?,
-                Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::Divide {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
+                Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::Divide {cast} if cast.stack_id == entry.id)
         {
             return Err("spell cost locked before announcement choices".into());
         }
@@ -293,7 +298,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     // Only an unpaid entry may lack its lock: payment follows the lock.
     if entry.payment.paid.is_none()
         && (matches!(frame,
-            Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::EntityTargets {cast} | Frame::Divide {cast} | Frame::StackTargets {cast} | Frame::PlayerTargets {cast} if cast.stack_id == entry.id)
+            Frame::ChooseModes {cast} | Frame::AdditionalCosts {cast} | Frame::HybridCost {cast} | Frame::AnnounceX {cast} | Frame::AnnounceCounterRemoval {cast} | Frame::Targets {cast} | Frame::Divide {cast} if cast.stack_id == entry.id)
             || matches!(frame, Frame::Fault { .. } | Frame::Finished { .. }))
     {
         return Ok(());

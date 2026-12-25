@@ -1,5 +1,4 @@
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
-import type { PlayLogCounts } from '@multiverse/game-ui';
 import { keywordText } from './live-faces.ts';
 import type { View } from './live-printings.ts';
 
@@ -50,9 +49,9 @@ export interface LogEntry {
   readonly turn: number;
   readonly player: number;
   readonly parts: readonly LogPart[];
-  readonly counts?: Partial<PlayLogCounts>;
-  /** The land or spell it put on the table. */
-  readonly played?: VisibleObject;
+  /** The stack entry or spell handle links a cast to its own resolution across views. */
+  readonly cast?: string;
+  readonly resolved?: string | undefined;
   /** Cards another player drew, unnamed. */
   readonly hidden?: number;
   readonly mulligan?: true;
@@ -115,13 +114,12 @@ export function lossWords(view: View, { player, life, counters, lost, lost_to_or
     default: return ['Left the game'];
   }
 }
-/** What won the game, where its last views say: an effect's win leaves players who have not lost (CR 104.2b), and one effect
- * may have beaten all the others. Null when they fell one by one, as the log says of each. */
-export function wonBy(view: View, winner: number): 'an effect' | { readonly oracle_id: string } | null {
+/** The card that beat every other player, where the last view says one did (CR 104.3e). Null when they fell one by
+ * one, as the log says of each; a card that made its player win is core's event (`LiveLog.won`). */
+export function wonBy(view: View, winner: number): string | null {
   const others = view.players.filter(({ player }) => player !== winner);
-  if (others.some(({ lost, status }) => !lost && status === 'live')) return 'an effect';
   const source = others.length > 1 && others[0]!.lost === 'effect' ? others[0]!.lost_to_oracle_id : null;
-  return source && others.every((p) => p.lost === 'effect' && p.lost_to_oracle_id === source) ? { oracle_id: source } : null;
+  return source && others.every((p) => p.lost === 'effect' && p.lost_to_oracle_id === source) ? source : null;
 }
 export const isType = (object: VisibleObject, type: string) => typed(object)?.kind === type || (typed(object)?.additional_types ?? []).some((t) => t === type);
 

@@ -1,10 +1,10 @@
 //! Restore and structural invariants for suspended replacement-order frames.
-use super::order::{arranges, live_giver_keys, live_order_keys};
+use super::order::{answerable, arranges, live_giver_keys, live_order_keys};
 use super::{OrderAnswer, OrderRequest, QuantityOrder, ReplacementAnswer, ReplacementChoice};
 use crate::engine::{
-    DamageRecipient, EntrySelection, Frame, Quantity, RulesTxn, TargetEntity, destruction,
+    DamageRecipient, Frame, Quantity, RulesTxn, TargetEntity, destruction, kept, kir,
 };
-use mtg_contracts::kir::{CounterKind, EntryChoiceSpec};
+use mtg_contracts::kir::CounterKind;
 use std::collections::BTreeSet;
 
 pub(super) fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
@@ -31,7 +31,7 @@ pub(super) fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
         requests.push(request);
     }
     if let Some(request) = &order.request {
-        if !txn.is_live(request.chooser) || txn.replacement_candidates(request)?.is_empty() {
+        if !txn.is_live(request.chooser) || !answerable(txn, request)? {
             return Err("invalid replacement chooser or offer".into());
         }
         if let ReplacementChoice::Move { offer } = &request.choice
@@ -147,38 +147,10 @@ fn valid_order_answer(txn: &RulesTxn, answer: &OrderAnswer) -> bool {
                         .any(|candidate| candidate.key == key)
                 })
         }
-        (
-            ReplacementChoice::Entry { spec },
-            ReplacementAnswer::Entry {
-                selection: EntrySelection::Color { color },
-            },
-        ) => spec.admits_color(*color),
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::CreatureType,
-            },
-            ReplacementAnswer::Entry {
-                selection: EntrySelection::CreatureType { .. },
-            },
-        ) => true,
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Anchor { options },
-            },
-            ReplacementAnswer::Entry {
-                selection: EntrySelection::Anchor { word },
-            },
-        ) => options.iter().any(|option| option.word == *word),
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Player { opponent },
-            },
-            ReplacementAnswer::Entry {
-                selection: EntrySelection::Player { player },
-            },
-        ) => {
-            txn.state.rules.players.get(player.0 as usize).is_some()
-                && (!opponent || *player != answer.request.chooser)
+        (ReplacementChoice::Entry { asked: choice }, ReplacementAnswer::Entry { picked }) => {
+            !matches!(picked, kir::Picked::Players(players)
+                if players.iter().any(|p| p.0 as usize >= txn.state.rules.players.len()))
+                && kept::entry_admits(&choice.domain, answer.request.chooser, picked)
         }
         (
             ReplacementChoice::EntryCopy {

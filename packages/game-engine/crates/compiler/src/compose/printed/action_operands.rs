@@ -56,13 +56,13 @@ enum Quantity<'a> {
     TwiceX,
     Hand,
     PerCounter(i64, &'a str),
-    PerPlayer(i64),
-    PerCastThisTurn(i64),
     /// CR 701.38a: "[N] for each <word> vote".
     PerVote(i64, &'a str),
     /// CR 105.1, 205.2a: "[N] for each <characteristic> among <set>", with
     /// the characteristic's archived spelling.
     PerDistinct(i64, &'static str),
+    /// "[N] for each <what the typed lowerer counts>".
+    PerEach(i64),
     Expression,
 }
 
@@ -78,14 +78,15 @@ impl<'a> From<&'a ast::Amount> for Quantity<'a> {
                     ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) => {
                         Self::PerCounter(factor.value, &counter.r#type)
                     }
-                    _ => Self::Expression,
+                    _ => Self::PerEach(factor.value),
                 },
-                [Fixed(factor), PlayerCount(_)] => Self::PerPlayer(factor.value),
-                [Fixed(factor), CastCount(_)] => Self::PerCastThisTurn(factor.value),
                 [Fixed(factor), VoteCount(count)] => Self::PerVote(factor.value, &count.choice),
                 [Fixed(factor), DistinctCount(count)] => {
                     Self::PerDistinct(factor.value, count.characteristic.as_str())
                 }
+                // "Two times X", "three times X".
+                [Fixed(_), X(_)] => Self::Expression,
+                [Fixed(factor), _] => Self::PerEach(factor.value),
                 _ => Self::Expression,
             },
             _ => Self::Expression,
@@ -118,7 +119,7 @@ impl<'a> Action<'a> {
                 Quantity::from(&*step.amount),
                 &step.for_each,
             ),
-            ast::Effect::Variant99(step) => {
+            ast::Effect::Variant98(step) => {
                 let verb = match step.effect {
                     ast::ReplacementEventVariant4Event::GainLife => ActionVerb::Gain,
                     ast::ReplacementEventVariant4Event::LoseLife => ActionVerb::Lose,
@@ -259,6 +260,7 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
         // CR 614.1a: the player whose event the ability replaces.
         ReplacementEventPlayer(_) => return matches!(head, ["that", "player"] | ["they"]),
         DefendingPlayer(_) => &["defending", "player"],
+        ChosenPlayer(_) => &["the", "chosen", "player"],
         Controller(player) => return related_recipient(head, "controller", &player.of),
         Owner(player) => return related_recipient(head, "owner", &player.of),
         // CR 608.2c, 609.3: this subject qualifies its printed group by
@@ -269,6 +271,9 @@ fn explicit_recipient(who: &ast::PlayerRef, head: &[&str]) -> bool {
                 .is_some_and(|group| explicit_recipient(&filtered.base, group));
         }
         _ if each_other_player(who) => &["each", "other", "player"],
+        Filtered(each) if let Some(word) = each.filter.friend_or_foe => {
+            return head == ["each", word.as_str()];
+        }
         Filtered(group)
             if group.random.is_none()
                 && crate::operands::player_filter_fields(&group.filter) == ["attackingPlayer"] =>
@@ -451,6 +456,15 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         if hand {
             return (Quantity::Hand, lead + 2);
         }
+        // "All nonland cards": the filter's own spans prove which.
+        if let ["all", rest @ ..] = tail
+            && let Some(noun) = rest.iter().position(|word| *word == "cards")
+            && !rest[..noun]
+                .iter()
+                .any(|word| matches!(*word, "," | "." | ";" | ":"))
+        {
+            return (Quantity::Hand, noun + 2);
+        }
     }
     if let ["twice", "x", noun, ..] = tail
         && *noun == verb.noun(false)
@@ -461,6 +475,7 @@ fn printed_quantity(action: &Action<'_>, tail: &[&str]) -> (Quantity<'static>, u
         if *count == "x" && *noun == verb.noun(false) {
             return (Quantity::X, 2);
         }
+        let count = if *count == "another" { "a" } else { count };
         if let Some(n) = number(count)
             && *noun == verb.noun(n == 1)
         {
@@ -514,18 +529,20 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
     let after = &tail[count..];
     let counter = counter_multiplier(after);
     let count = match (action.quantity, counter) {
-        (Quantity::PerCastThisTurn(factor), None)
-            if printed == Quantity::Fixed(factor)
-                && after
-                    .starts_with(&["for", "each", "spell", "you've", "cast", "this", "turn"]) =>
-        {
-            count + 7
-        }
         (Quantity::PerCounter(factor, name), Some(words))
             if printed == Quantity::Fixed(factor) && words.iter().copied().eq(name.split(' ')) =>
         {
             // The account's reference proof binds the counted object.
             count + words.len() + 4
+        }
+        // CR 122.1: "for each poison counter they have".
+        (Quantity::PerCounter(factor, name), None)
+            if printed == Quantity::Fixed(factor)
+                && let Some(rest) = after.strip_prefix(&["for", "each"])
+                && let Some(at) = rest.iter().position(|word| *word == "counter")
+                && rest[..at].iter().copied().eq(name.split(' ')) =>
+        {
+            count + at + 3
         }
         // The vote lowerer binds the word to its enclosing vote.
         (Quantity::PerVote(factor, word), None)
@@ -537,31 +554,33 @@ fn proved_quantity(action: &Action<'_>, tail: &[&str]) -> Option<usize> {
         {
             count + 4
         }
-        // CR 608.2h: "[N] for each [opponent | player] who ...". The typed
-        // lowerer proves the players' own filter.
-        (Quantity::PerPlayer(factor), None)
-            if printed == Quantity::Fixed(factor)
-                && matches!(after, ["for", "each", "opponent" | "player", ..]) =>
+        // CR 608.2h: "[N] for each [thing | player | time] ...". The typed
+        // lowerer proves what is counted.
+        (Quantity::PerEach(factor), _)
+            if printed == Quantity::Fixed(factor) && after.starts_with(&["for", "each"]) =>
         {
-            count + 3
+            count + 2
         }
-        // CR 608.2h: "[N] for each color among permanents you control".
-        // The printed characteristic must be the counted one; the typed
-        // lowerer proves the set's own filter.
+        // CR 608.2h: "[N] for each color among permanents you control",
+        // "for each different power among creatures", "for each of its
+        // colors". The printed characteristic must be the counted one; the
+        // typed lowerer proves the set's own filter.
         (Quantity::PerDistinct(factor, characteristic), None)
             if printed == Quantity::Fixed(factor) =>
         {
             let ["for", "each", rest @ ..] = after else {
                 return None;
             };
+            let named = |words: &[&str]| {
+                let mut words = words.iter().map(|word| word.trim_end_matches('s'));
+                words.by_ref().eq(characteristic.split('-'))
+            };
             let words = characteristic.split('-').count();
-            if rest.len() <= words
-                || !rest[..words].iter().copied().eq(characteristic.split('-'))
-                || rest[words] != "among"
-            {
-                return None;
-            }
-            count + words + 3
+            let end = rest
+                .iter()
+                .position(|word| matches!(*word, "," | "." | "and"))?;
+            let at = (rest[..end].windows(words)).position(named)?;
+            count + 2 + at + words
         }
         (quantity, None) if quantity == printed => count,
         _ => return None,
@@ -656,6 +675,7 @@ fn imperative_prefix(words: &[&str]) -> bool {
         words.strip_prefix(&["you"]).unwrap_or(words),
         [
             "add"
+                | "choose"
                 | "create"
                 | "deal"
                 | "destroy"
@@ -704,6 +724,15 @@ fn leading_subject(who: &ast::PlayerRef, prior: &[&str]) -> bool {
     (1..prior.len().min(4)).any(governs) || target.is_some_and(governs)
 }
 
+/// CR 701.55a: where the last option of a villainous choice begins in `head`:
+/// after "faces a villainous choice —" or the "or" between its options.
+fn villainous_option(head: &[&str]) -> Option<usize> {
+    let faced = |at: usize| head[..=at].ends_with(&["a", "villainous", "choice"]);
+    let start = (0..head.len()).rfind(|at| faced(*at))?;
+    let between = (start + 2..head.len()).rfind(|at| head[at - 1..=*at] == [",", "or"]);
+    Some(between.unwrap_or(start))
+}
+
 fn proves_recipient(
     action: &Action<'_>,
     head: &[&str],
@@ -715,7 +744,7 @@ fn proves_recipient(
         _ => head,
     };
     // One clause may certify several sentences: the last names the subject.
-    let stop = head.iter().rposition(|word| *word == ".");
+    let stop = (head.iter().rposition(|word| *word == ".")).max(villainous_option(head));
     let head = stop.map_or(head, |at| {
         let sentence = &head[at + 1..];
         &sentence[instruction_start(sentence)..]
@@ -779,9 +808,11 @@ fn prove_clause(text: &str, actions: &[(&str, Action<'_>)]) -> Result<(), String
             .iter()
             .enumerate()
             // CR 614.10: "skips that draw" names the draw; it orders none.
+            // "Discards that card" is a chosen card's own action.
             .position(|(i, word)| {
                 let skipped = matches!(rest[..i], [.., "skip" | "skips", "that"]);
-                (*word == base || *word == singular) && !skipped
+                let chosen = rest[i + 1..].starts_with(&["that", "card"]);
+                (*word == base || *word == singular) && !skipped && !chosen
             })
             .ok_or_else(|| format!("printed:action:{path}"))?;
         let (head, predicate) = rest.split_at(index);
@@ -854,7 +885,7 @@ fn repeats(previous: &ast::Sentence, current: &ast::Sentence, actor: &ast::Playe
     let who = match expected.steps.as_mut_slice() {
         [ast::Effect::Draw(s)] if s.optional.is_none() => &mut s.who,
         [ast::Effect::Mill(s)] if s.optional.is_none() => &mut s.who,
-        [ast::Effect::Variant99(s)] if s.optional.is_none() => &mut s.who,
+        [ast::Effect::Variant98(s)] if s.optional.is_none() => &mut s.who,
         _ => return false,
     };
     if !matches!(**who, ast::PlayerRef::You(_)) {

@@ -7,6 +7,7 @@ import type { TrailStep } from '../session/read-state.ts';
 import type { ReadSession, ReadSnapshot } from '../session/controller.ts';
 import { departedCandidate, faceOf } from '../presentation/live-faces.ts';
 import { livePlayModel, liveStackCards } from '../presentation/live-play.ts';
+import { cardsNamed } from '../presentation/live-names.ts';
 import { departedSource, printedCards, printedSources, seatHandle, textOnlyImages, type CardImages, type NamedSource } from '../presentation/live-printings.ts';
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { galleryDisplay, GameSurface, TableAction, TableActionNote, TableMinWidth } from '@multiverse/game-ui';
@@ -185,11 +186,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     [passed, cause, candidates]);
   const tokens = useTokenPrintings(tokenPrintings, savedRecording ? savedRecording.steps : snapshot.trail, creators, requestFetch);
   const winner = outcome?.outcome === 'win' ? outcome.player : undefined;
+  const shownLog = useMemo(() => savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null,
+    [savedRecording, log, coinScope]);
   const logPanel = useMemo(() => {
     if (!view || position !== null) return null;
-    const shownLog = savedRecording ? savedRecording.at(savedRecording.steps.length - 1).log : log?.scope === coinScope ? log : null;
-    return liveLogPanel(shownLog, view, snapshot.metadata, images, tokens, winner);
-  }, [savedRecording, position === null, log, coinScope, view, snapshot.metadata, images, tokens, winner]);
+    return liveLogPanel(shownLog, view, snapshot.metadata, images, tokens, winner, observation?.card_looks);
+  }, [shownLog, position === null, view, snapshot.metadata, images, tokens, winner, observation?.card_looks]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -253,7 +255,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       const urls = new Set<string>();
       if (!textCards) for (const { attacker, defender } of view.combat) {
         if (defender !== view.viewer) continue;
-        const src = faceOf(view.objects.find(o => o.handle === attacker), prints, images).image;
+        const src = faceOf(view.objects.find(o => o.handle === attacker), { ...prints, looks: step.observation.card_looks }, images).image;
         if (src) urls.add(src);
       }
       const ready = Promise.allSettled([...urls].map(src => {
@@ -273,14 +275,14 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   useEffect(() => {
     if (!textCards) for (const o of view?.objects ?? []) {
       if (o.zone.zone !== 'battlefield' || o.controller === view?.viewer || !isType(o, 'creature') || faced.current.has(o.handle)) continue;
-      const src = faceOf(o, prints, images).image;
+      const src = faceOf(o, { ...prints, looks: observation?.card_looks }, images).image;
       if (!src) continue;
       faced.current.add(o.handle);
       const image = new Image();
       image.referrerPolicy = 'no-referrer';
       image.src = src;
     }
-  }, [view, prints, images, textCards]);
+  }, [view, prints, images, textCards, observation?.card_looks]);
   // What put the viewer out, ended the game or stopped it at a limit still shows before that does.
   const playback = usePlayback(snapshot.trail, speed, !observation || (!ended && (!interactive || closed || snapshot.connection !== 'ready')),
     limit ? 'limit' : !request || request.player !== view?.viewer ? 'none' : judged?.token !== request.token ? 'unjudged' : judged.host ? 'host' : 'viewer', warmAttack);
@@ -325,6 +327,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const heldEffects = playback.stack ? effects.current.was ?? NO_EFFECTS : model?.effects;
   const shown = useMemo(() => model && heldEffects !== model.effects ? { ...model, effects: heldEffects ?? NO_EFFECTS } : model, [model, heldEffects]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
+  const findNames = useMemo(() => cardsNamed(session.cardNames, images), [session, images]);
   const emblems = view?.emblems;
   const passedSource = useCallback((named: NamedSource) => departedSource(named, prints, images, emblems), [prints, images, emblems]);
   // Each committed view's stack zone, once per view, for the resolution beats.
@@ -333,7 +336,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     return (step: TrailStep) => {
       if (!stacks.has(step)) {
         let cards: readonly PlayCard[] | null = null;
-        try { cards = liveStackCards(step.observation.view, step.cursor, prints, images); } catch { /* snaps */ }
+        try { cards = liveStackCards(step.observation.view, step.cursor, { ...prints, looks: step.observation.card_looks }, images); } catch { /* snaps */ }
         stacks.set(step, cards);
       }
       return stacks.get(step)!;
@@ -368,8 +371,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const onRetry = () => { if (interactive) void session.retryCommand(); };
   // An ended game says who won in the bar; a stale connection line or seat
   // still "deciding" would only mislead.
-  const by = outcome?.outcome === 'win' && view ? wonBy(view, outcome.player) : null;
-  const how = by && (by === 'an effect' ? ' by an effect' : ` by ${prints.cards.get(by.oracle_id)?.faces[0]?.name ?? 'an effect'}`);
+  const won = shownLog?.won;
+  const by = outcome?.outcome !== 'win' || !view ? null : won && won.player === outcome.player ? won.oracle_id ?? 'an effect' : wonBy(view, outcome.player);
+  const how = by && ` by ${prints.cards.get(by)?.faces[0]?.name ?? 'an effect'}`;
   const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : `${outcome.player === (snapshot.binding?.viewer ?? view?.viewer) ? 'You win' : `Seat ${outcome.player + 1} wins`}${how ?? ''}`
     : stopped ?? (limit ? limit.go_on ? 'Paused' : 'Stopped' : null);
   // Before a table shows: still on the way to one, or stopped (a game that ended says who won).
@@ -405,7 +409,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   if (past && recording && position !== null && snapshot.read) {
     const { cursor, observation } = past.step;
     const historical = livePlayModel({ ...snapshot.read, next: cursor, outcome: null, state: { status: 'available', observation } }, snapshot.metadata, images, tokens)!;
-    const panel = liveLogPanel(past.log, observation.view, snapshot.metadata, images, tokens, position === recording.steps.length - 1 ? winner : undefined);
+    const panel = liveLogPanel(past.log, observation.view, snapshot.metadata, images, tokens, position === recording.steps.length - 1 ? winner : undefined, observation.card_looks);
     const exit = { label: 'Back to recap', go: openRecap };
     return <TableMinWidth back={leave(exit)}><GameSurface className={styles.liveSurface}><div className={styles.table}>
       <ReplayTable {...display} stackAt={stackAt} model={historical} view={observation.view} forecast={observation.combat_forecast}
@@ -434,7 +438,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         held={kept.current?.passes ?? null} onHeldChange={holdPasses}
         rules={rules.rules} onRulesChange={(next) => { setRules({ game, rules: next }); saveRules(account, game, next, ended); }}
         {...display} log={logPanel}
-        checkDraft={session.checkDraft} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
+        checkDraft={session.checkDraft} findNames={findNames} advise={interactive && !limit ? session.paymentAdvice : undefined} pilot={interactive ? pilot : undefined} back={back} over={frame ? null : over} ended={!frame && ended} winner={frame ? undefined : winner}
         beats={beats} departed={departed} casts={casts} onCastsSeen={clearCasts}
         // The session, not the shown snapshot: a kept final table has no running seat to release.
         menu={[

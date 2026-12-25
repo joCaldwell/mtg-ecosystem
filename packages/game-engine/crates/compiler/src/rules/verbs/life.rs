@@ -6,9 +6,9 @@ use super::*;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    life: &ast::EffectVariant99,
+    life: &ast::EffectVariant98,
 ) -> Result<Instruction, Failure> {
-    let ast::EffectVariant99 {
+    let ast::EffectVariant98 {
         optional,
         decided_by,
         starting_with,
@@ -43,7 +43,7 @@ pub(super) fn lower(
             };
             return linked_change(cx, gain, player, change, optional.is_some());
         }
-        (None, amount) => pilot_amount_relative(cx, amount, Some(&player))?,
+        (None, amount) => cx.number_of(amount, Some(&player))?,
     };
     Ok(wrap(cx, action(gain, player, amount), optional.is_some()))
 }
@@ -70,7 +70,7 @@ pub(super) fn lower_set(
     };
     check_optional_chooser(name, optional.is_some(), who, decided_by.as_deref())?;
     let player = pilot_player(cx, who)?;
-    let amount = pilot_amount_relative(cx, amount, Some(&player))?;
+    let amount = cx.number_of(amount, Some(&player))?;
     Ok(wrap(
         cx,
         Verb::SetLife { player, amount },

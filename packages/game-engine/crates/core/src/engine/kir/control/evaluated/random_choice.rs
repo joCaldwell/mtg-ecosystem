@@ -69,14 +69,15 @@ fn random_node<'txn>(
     }
 }
 
+/// CR 707.10: a copy of a spell is created on the stack, so nobody paid for it.
 fn invocation_paid(txn: &RulesTxn) -> Result<bool, String> {
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    Ok(entry.payment.paid.as_ref() == Some(&entry.payment.total))
+    Ok(entry.payment.paid.as_ref() == Some(&entry.payment.total) || txn.is_spell_copy(entry))
 }
 
 /// CR 608.2d: a pick takes this many, or every object when fewer remain.
 fn pick_count(txn: &RulesTxn, task: &Task, maximum: &Amount) -> Result<Quantity, String> {
-    let count = txn.control_amount(task, maximum)?;
+    let count = txn.amount(task, maximum)?;
     if count < Quantity::from(1) {
         return Err("random pick count".into());
     }
@@ -99,17 +100,13 @@ fn begin_random_choice(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             kind: ValueDomain::Die { sides, .. },
         } => RandomPool::Die { sides: *sides },
         ChoiceDomain::Objects {
-            set: SetExpr::Matching { zone, filter },
+            set: set @ SetExpr::Matching { .. },
             ..
         } => {
-            let mut objects = match txn.evaluated_set(&task, zone, filter)? {
+            let mut objects = match txn.evaluated_set(&task, set)? {
                 Resolved::Present(objects) => objects,
                 Resolved::Absent(_) => Vec::new(),
             };
-            // CR 111.7: a token is never a graveyard card to pick.
-            if !matches!(zone, ZoneExpr::Battlefield) {
-                objects.retain(|id| !txn.state.rules.tokens.contains_key(&id.card));
-            }
             objects.sort();
             objects.dedup();
             RandomPool::Objects(objects)
@@ -154,9 +151,7 @@ pub(super) fn die_result(
     else {
         return Err("invalid die modifier".into());
     };
-    let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
-        return Err("missing die modifier pool".into());
-    };
+    let objects = task.objects(*id).ok_or("missing die modifier pool")?;
     u32::try_from(objects.len())
         .ok()
         .and_then(|n| natural.checked_add(n))
@@ -194,7 +189,13 @@ fn advance_random_choice(
         (RandomPool::Objects(objects), ChoiceDomain::Objects { maximum, .. }) => {
             let count = pick_count(txn, &task, maximum)?;
             txn.advance_seat_sample(player, objects.clone(), &count, &mut sampling)?
-                .map(Binding::Objects)
+                .map(|objects| {
+                    Binding::answered(ChoiceAnswer {
+                        by: None,
+                        for_: player,
+                        picked: Picked::things(objects),
+                    })
+                })
         }
         _ => return Err("random choice pool outside its domain".into()),
     };
@@ -226,7 +227,7 @@ fn validate_random_choice(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     let frame = txn.kernel_root()?;
     if !invocation_paid(txn)?
         || txn.chooser(task, chooser)? != Some(*player)
-        || (!frame.legal_targets.is_empty() && !frame.legal_targets.iter().any(|legal| *legal))
+        || frame.all_targets_illegal()
     {
         return Err("snapshot random choice invariant".into());
     }

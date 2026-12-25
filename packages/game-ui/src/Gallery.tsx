@@ -21,6 +21,22 @@ const typesOf = (card: PlayCard) => {
 type Sort = 'order' | 'name' | 'type';
 const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 'A–Z' }, { value: 'type', label: 'Type' }] as const;
 
+/** A search the host answers (NameCards): `cards` are its results, so the
+ * Gallery filters, sorts and counts nothing itself. */
+export interface GalleryFinder {
+  readonly text: string;
+  readonly onText: (text: string) => void;
+  readonly placeholder: string;
+  /** The heading's count, such as "16 names". */
+  readonly count: string;
+  /** What stands in the cards' place when there are none. */
+  readonly none: ReactNode;
+  /** Said under a card, by id. */
+  readonly captions?: ReadonlyMap<string, string> | undefined;
+}
+/** Cards a finder's grid fits, however many it finds, so typing never resizes them. */
+const FINDER_FIT = 18;
+
 /** A zone's cards over the blurred table (PlayTable's `stage`), from the
  * pile it opened from: a library search, a graveyard or exile, a large pick
  * (unified-gallery.html). A grid or a list with a preview, found by name,
@@ -30,7 +46,7 @@ const SORTS = [{ value: 'order', label: 'Zone order' }, { value: 'name', label: 
  * `ordered`, a drag reorders the zone. It holds no rules: what is legal,
  * how many and where come from the host. Hidden, it keeps its search,
  * filters and scroll. */
-export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, display, onDisplay, onView }: {
+export function Gallery({ title, detail, cards, zone, eligible, groups, ordered = false, search = false, finder, display, onDisplay, onView }: {
   readonly title: string;
   /** The host's line under the title, verbatim, such as where found cards go; nothing when absent. */
   readonly detail?: string | null | undefined;
@@ -47,13 +63,16 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   readonly ordered?: boolean | undefined;
   /** A library search: it opens with the cursor in its search box, on the eligible cards when there are any. */
   readonly search?: boolean | undefined;
+  /** The host finds the cards; always a grid, and it leaves the filters out. */
+  readonly finder?: GalleryFinder | undefined;
   readonly display: GalleryDisplay;
   readonly onDisplay: (next: GalleryDisplay) => void;
-  /** Shows the table; the host keeps the Gallery to return to. */
-  readonly onView: () => void;
+  /** Shows the table; the host keeps the Gallery to return to. Absent, only the bar does. */
+  readonly onView?: (() => void) | undefined;
 }) {
   const play = usePlay();
-  const [query, setQuery] = useState('');
+  const [typed, setTyped] = useState('');
+  const query = finder?.text ?? typed, setQuery = finder?.onText ?? setTyped;
   const [type, setType] = useState('');
   const [sort, setSort] = useState<Sort>('order');
   const [only, setOnly] = useState(() => search && cards.some((card) => eligible?.has(card.id)));
@@ -65,7 +84,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
   const list = useRef<HTMLDivElement | null>(null);
   const off = (id: string) => eligible !== undefined && !eligible.has(id);
   const types = useMemo(() => TYPES.filter((t) => cards.some((card) => typesOf(card).includes(t))), [cards]);
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = finder ? '' : query.trim().toLocaleLowerCase();
   const shown = useMemo(() => {
     // A face-down card is found by the face its viewer may see.
     const found = cards.filter((card) => (!only || !off(card.id)) && (!type || typesOf(card).includes(type as never))
@@ -75,7 +94,8 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     return [...found].sort((a, b) => (sort === 'type' ? rank(a) - rank(b) : 0) || a.face.name.localeCompare(b.face.name));
   }, [cards, only, type, needle, sort, eligible]);
   const some = eligible !== undefined && cards.some((card) => off(card.id));
-  const list_ = display.view === 'list';
+  const view = finder ? 'grid' : display.view, list_ = view === 'list';
+  const sized = finder ? FINDER_FIT : cards.length;
   const previewed = shown.find((card) => card.id === current) ?? shown[0] ?? null;
   // Only a whole zone in its own order reorders.
   const drop = useDrop({ zone, ordered: true }, true, false, ordered && sort === 'order' && !needle && !type && !only);
@@ -104,11 +124,11 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     const watch = new ResizeObserver(fade);
     watch.observe(el);
     return () => watch.disconnect();
-  }, [shown.length, display.view, display.cardSize, fit]);
+  }, [shown.length, view, display.cardSize, fit]);
 
   // Without a chosen size, the cards shrink until two whole rows fit; the
   // zone's count, not the filtered one, so typing never resizes them.
-  const auto = display.view === 'grid' && display.cardSize === null;
+  const auto = !list_ && display.cardSize === null;
   useLayoutEffect(() => {
     const el = list.current;
     if (!auto || !el || typeof ResizeObserver === 'undefined') return;
@@ -119,13 +139,13 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
       const px = (value: string) => parseFloat(value) || 0;
       // Above the list's bottom fade, its last 5%.
       setFit(fitGallerySize(el.clientWidth - px(css.paddingLeft) - px(css.paddingRight),
-        el.clientHeight * .95 - px(css.paddingTop), px(css.rowGap), tile.height / tile.width, cards.length));
+        el.clientHeight * .95 - px(css.paddingTop), px(css.rowGap), tile.height / tile.width, sized));
     };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
-  }, [auto, shown.length > 0, cards.length]);
+  }, [auto, shown.length > 0, sized]);
   const size = display.cardSize ?? fit;
 
   // A card the decision may not take inspects instead of acting.
@@ -148,9 +168,11 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
     const tile = list_
       ? <PlayCardView key={card.id} card={card} zone={zone} size="row" group={groups?.get(card.id)} body={<span className={styles.row}>
         <span className={styles.art} style={card.face.image ? { backgroundImage: `url("${card.face.image}")` } : undefined} />
-        <span className={styles.caption} data-stage-words=""><b>{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
+        <span className={styles.caption} data-stage-words=""><b data-card-reference="">{card.face.name}{(groups?.get(card.id)?.length ?? 0) > 1 && ` ×${groups!.get(card.id)!.length}`}</b><small>{card.face.typeLine}</small></span>
       </span>}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>
       : <PlayCardView key={card.id} card={card} zone={zone} size="grid" group={groups?.get(card.id)}>{off(card.id) && <span data-gallery-off="" hidden />}</PlayCardView>;
+    const caption = finder?.captions?.get(card.id);
+    if (finder) return [<div key={card.id} className={styles.found}>{tile}{caption && <small>{caption}</small>}</div>];
     return drop.before === card.id ? [<span key={`gap ${card.id}`} className={styles.gap}>{drop.gap}</span>, tile] : [tile];
   }).flat();
   // Counts cards, not tiles: a grouped tile is all its copies.
@@ -161,21 +183,21 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
       data-end={end || undefined} onScroll={fade} onClickCapture={guard} onKeyDownCapture={guard} {...drop.state}>
       {cardsShown}{drop.before === null && <span className={styles.gap}>{drop.gap}</span>}
     </div>
-    : <div className={styles.empty}>{cards.length ? <>No matching cards<TableAction tone="plain" onClick={clear}>Clear filters</TableAction></> : 'Empty'}</div>;
+    : <div className={styles.empty}>{finder ? finder.none : cards.length ? <>No matching cards<TableAction tone="plain" onClick={clear}>Clear filters</TableAction></> : 'Empty'}</div>;
 
-  return <div ref={root} tabIndex={-1} className={styles.gallery} data-view={display.view} aria-label={title}
+  return <div ref={root} tabIndex={-1} className={styles.gallery} data-view={view} data-finder={finder ? '' : undefined} aria-label={title}
     style={{ '--game-gallery-cols': galleryCols(size) } as CSSProperties}>
     <header className={styles.heading} data-stage-words="">
       <h2>{title}</h2>
-      <small>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</small>
+      <small>{finder ? finder.count : <>{found === total ? '' : `${found} of `}{total} {total === 1 ? 'card' : 'cards'}</>}</small>
       {detail && <p className={styles.detail}><PlayManaText text={detail} /></p>}
       {some && <button type="button" className={styles.only} aria-pressed={only} onClick={() => setOnly(!only)}>Eligible only</button>}
-      <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>
+      {onView && <button type="button" className={styles.peek} onClick={onView}><PlayIcon name="eye" />View table</button>}
     </header>
     <div className={styles.tools} data-stage-words="">
       <label className={styles.find}>
         <PlayIcon name="search" />
-        <input ref={find} type="search" aria-label="Search cards" placeholder="Search cards" value={query} onChange={(e) => setQuery(e.target.value)}
+        <input ref={find} type="search" aria-label={finder?.placeholder ?? 'Search cards'} placeholder={finder?.placeholder ?? 'Search cards'} value={query} onChange={(e) => setQuery(e.target.value)}
           data-search={search || undefined} data-esc-stage={(search && !query) || undefined} onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             const first = list.current?.querySelector<HTMLElement>('[data-play-card]');
@@ -193,7 +215,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
             else root.current?.focus({ preventScroll: true });
           }} />
       </label>
-      <FloatSelect label="Card type" className={styles.pick} value={type} onChange={setType}
+      {!finder && <><FloatSelect label="Card type" className={styles.pick} value={type} onChange={setType}
         options={[{ value: '', label: 'All types' }, ...types.map((t) => ({ value: t, label: t }))]} />
       <FloatSelect<Sort> label="Sort cards" className={styles.pick} value={sort} onChange={setSort} options={SORTS} />
       <label className={styles.size} title="Card size" hidden={list_}>
@@ -207,7 +229,7 @@ export function Gallery({ title, detail, cards, zone, eligible, groups, ordered 
         <button type="button" aria-label="List" title="List" aria-pressed={list_} onClick={() => onDisplay({ ...display, view: 'list' })}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h1m4 0h11M2 10h1m4 0h11M2 16h1m4 0h11" /></svg>
         </button>
-      </div>
+      </div></>}
     </div>
     <div className={styles.body}>
       {list_ ? <PlayContext.Provider value={listPlay}>{body}</PlayContext.Provider> : body}

@@ -3,8 +3,7 @@
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::statics::{
-    borrowed_abilities_supported, entry_choice, held_trigger_supported, member_read,
-    modifier_member,
+    Counting, borrowed_abilities_supported, held_trigger_supported, member_mana_value,
 };
 use super::*;
 
@@ -208,9 +207,11 @@ impl Change {
             SubtypesValue::Listed { subtypes } => {
                 distinct(subtypes) && subtypes.iter().all(|s| fits(s))
             }
-            SubtypesValue::Chosen { .. } => at(&[H::Captured]),
-            // CR 607.2d: only a creature type is chosen on entry.
-            SubtypesValue::SourceChosen {} => false,
+            SubtypesValue::Chosen { of } => of.answer_var().is_some() && at(&[H::Captured]),
+        };
+        let linked = |subtypes: &SubtypesValue, kind| {
+            matches!(subtypes, SubtypesValue::Chosen { of }
+                if to.printed.is_some_and(|d| Links::of(d).answers(of, kind)))
         };
         match self {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
@@ -220,8 +221,7 @@ impl Change {
                     creatures
                         && [power, toughness].into_iter().all(|n| {
                             n.as_fixed().is_some()
-                                || pt_modifier_amount(n)
-                                || modifier_member(to.scope, n)
+                                || Counting::modifying(to.printed, to.scope.member()).supplies(n)
                         })
                 }
                 H::FromEmblem => self.fixed_amounts(),
@@ -233,13 +233,19 @@ impl Change {
                     creatures
                         && (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
-                            .all(|n| n.as_fixed().is_some() || member_read(to.scope, n))
+                            .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
                 }
                 // CR 611.2d: a value is read once, as the effect begins.
                 H::Captured => power.is_some() || toughness.is_some(),
                 H::Entering => (power.is_some() || toughness.is_some()) && self.fixed_amounts(),
                 _ => false,
             },
+            Self::MultiplyPowerToughness { power, toughness } => {
+                let printed = |times: &u8| (1..=3).contains(times);
+                at(&[H::Captured])
+                    && [power, toughness].into_iter().all(printed)
+                    && power.max(toughness) > &1
+            }
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
             Self::AddKeywords { keywords } => match to.holder {
                 H::Source | H::Attached | H::Set | H::FromGraveyard | H::FromEmblem => {
@@ -261,15 +267,27 @@ impl Change {
                     && !at(&[H::Elsewhere, H::Spell, H::Exiled])
                     && match colors {
                         ColorsValue::Listed { colors } => colors_within(colors, 1, 5),
-                        ColorsValue::Chosen { .. } => at(&[H::Captured]),
+                        ColorsValue::Chosen { of } => {
+                            of.answer_var().is_some() && at(&[H::Captured])
+                                || (to.printed)
+                                    .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors))
+                        }
                         ColorsValue::OutsideCommanderIdentity {} => by_static,
-                        ColorsValue::SourceChosen {} => false,
                     }
             }
             Self::QualityProtection { qualities } => {
                 creatures
                     && !at(&[H::Elsewhere, H::Spell, H::Exiled])
                     && Pred::valid_protection(qualities)
+                    && match to.printed {
+                        Some(d) => qualities
+                            .iter()
+                            .all(|q| super::statics::answers_linked(q, d)),
+                        None => at(&[H::Captured]) || !qualities.iter().any(Pred::reads_answer),
+                    }
+            }
+            Self::PlayerProtection { player } => {
+                creatures && to.printed.is_some_and(|d| Links::of(d).names(player))
             }
             // CR 113.10b: losing the name would leave the abilities that
             // came with it, and a name no effect gives is read elsewhere.
@@ -325,7 +343,10 @@ impl Change {
                         ..*to
                     };
                     at(&[H::Attached, H::Set, H::Captured])
-                        && check_cond(CondSite::Static, condition).is_ok()
+                        && super::statics::condition_supported(
+                            condition,
+                            Moment::Below(Layer::Ability),
+                        )
                         && own.admitted(std::slice::from_ref(&own), &holder)
                 }
                 GrantedAbility::Static(a) => {
@@ -345,13 +366,14 @@ impl Change {
                     && match colors {
                         // CR 105.4: distinct colors, never colorless.
                         ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
-                        // Checked as it is named (`ChosenValue::within`).
-                        ColorsValue::Chosen { .. } => at(&[H::Captured, H::Spell]),
-                        // CR 607.2d, 613.8a: the source's linked entry
-                        // color, which no layer changes.
-                        ColorsValue::SourceChosen {} => {
-                            to.printed.is_some_and(|d| entry_choice(d, true))
+                        // Checked as it is named (`PickedValue::within`).
+                        ColorsValue::Chosen { of } if of.answer_var().is_some() => {
+                            at(&[H::Captured, H::Spell])
                         }
+                        // CR 607.2d, 613.8a: a color the source keeps, which
+                        // no layer changes.
+                        ColorsValue::Chosen { of } => (to.printed)
+                            .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors)),
                         ColorsValue::OutsideCommanderIdentity {} => false,
                     }
             }
@@ -386,10 +408,8 @@ impl Change {
                 family: SubtypeFamily::Creature,
                 subtypes,
             } => {
-                let linked = *subtypes == SubtypesValue::SourceChosen {}
-                    && to.printed.is_some_and(|d| entry_choice(d, false));
                 creatures
-                    && (linked
+                    && (linked(subtypes, ValueKind::CreatureType)
                         || named(subtypes, is_creature_subtype)
                         || *op == ChangeOp::Set
                             && at(&[H::Attached, H::Set, H::Captured])
@@ -407,15 +427,17 @@ impl Change {
                 family: SubtypeFamily::Land,
                 subtypes,
             } => {
+                let linked = linked(subtypes, ValueKind::LandType);
                 has(CardKind::Land)
                     && match op {
                         ChangeOp::Add => {
                             at(&[H::Attached, H::Set, H::Elsewhere, H::Captured])
-                                && named(subtypes, is_land_subtype)
+                                && (linked || named(subtypes, is_land_subtype))
                         }
                         ChangeOp::Set => {
                             at(&[H::Source, H::Attached, H::Set, H::Captured])
-                                && (named(subtypes, is_basic_land_type)
+                                && (linked
+                                    || named(subtypes, is_basic_land_type)
                                     || subtypes.listed().is_some_and(<[String]>::is_empty))
                         }
                     }
@@ -504,7 +526,10 @@ impl Change {
     pub(super) fn moves_or_modifies(&self) -> bool {
         matches!(
             self,
-            Self::Controller { .. } | Self::PowerToughness { .. } | Self::SwitchPowerToughness
+            Self::Controller { .. }
+                | Self::PowerToughness { .. }
+                | Self::MultiplyPowerToughness { .. }
+                | Self::SwitchPowerToughness
         )
     }
 

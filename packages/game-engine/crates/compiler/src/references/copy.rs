@@ -37,6 +37,12 @@ impl Operands for ast::Amount {
     }
 }
 
+impl Operands for ast::TriggerCastWhatObjectFilter {
+    fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
+        self.visit_operands(node);
+    }
+}
+
 impl Operands for ast::ObjectFilter {
     fn operands<'a>(&'a self, node: &mut dyn FnMut(&str, ast::AbilityNode<'a>)) {
         self.visit_operands(node);
@@ -68,18 +74,18 @@ impl<T> Copied<T> {
     /// at the same relative path of the original, and an object or player
     /// node equal to the original's gets its answer. A node the copy
     /// rewrote has none, so reading it rejects.
-    pub(crate) fn register<N: Operands + ?Sized>(
+    pub(crate) fn register<O: Operands + ?Sized, N: Operands + ?Sized>(
         &mut self,
-        original: &N,
+        original: &O,
         at: impl FnOnce(&T) -> &N,
     ) {
         self.register_where(original, at, |_| true);
     }
 
     /// [`Self::register`] for the relative paths `keep` accepts.
-    pub(crate) fn register_where<N: Operands + ?Sized>(
+    pub(crate) fn register_where<O: Operands + ?Sized, N: Operands + ?Sized>(
         &mut self,
-        original: &N,
+        original: &O,
         at: impl FnOnce(&T) -> &N,
         keep: impl Fn(&str) -> bool,
     ) {
@@ -108,7 +114,10 @@ impl<T> Copied<T> {
                 let Some(held) = table.held(*from) else {
                     return;
                 };
-                let unchanged = from.equals(at);
+                // CR 608.2d: "it" stands for the tied object chosen.
+                let tied = matches!(from, Node::Object(ast::ObjectRef::Extremum(_)))
+                    && matches!(at, Node::Object(ast::ObjectRef::It(_)));
+                let unchanged = tied || from.equals(at);
                 let held = Held {
                     node: at.owned(),
                     path: held.path.clone(),
@@ -155,7 +164,7 @@ impl<T> Drop for Copied<T> {
 
 /// `copy` of the step or filter `original`, registered (see
 /// [`Copied::register`]).
-pub(crate) fn copied<N: Operands>(original: &N, copy: N) -> Copied<N> {
+pub(crate) fn copied<O: Operands, N: Operands>(original: &O, copy: N) -> Copied<N> {
     let mut copied = Copied::new(copy);
     copied.register(original, |copy| copy);
     copied

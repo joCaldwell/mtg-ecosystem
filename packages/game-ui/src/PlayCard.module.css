@@ -89,7 +89,7 @@
 .card[data-selected]:focus-visible { --game-ring: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
-.slot[data-size='hand']:not(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > .card[data-quiet]:not([data-selected], [data-current], [data-lit]) { filter: brightness(.73); }
+.slot:is([data-size='hand'], [data-size='grid'], [data-size='row']):not(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-within) > .card[data-quiet]:not([data-selected], [data-current], [data-lit]) { filter: brightness(.73); }
 .card[data-candidate] { --game-ring: var(--game-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-candidate='picked'] { --game-ring: var(--game-good); --game-ring-w: 3px; box-shadow: 0 0 0 6px color-mix(in srgb, var(--game-good) 45%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
@@ -98,13 +98,44 @@
 /* The host's suggestion (PlayCandidate.suggest) is not a pick: a dotted
    outline, and the mana it would make as pips on the top edge. */
 .card[data-suggested] { --game-ring: var(--game-accent); outline-style: dotted; }
+/* Its own cost is asked for before it can be used (PlayCandidate.asking): it stands up, ringed in the bar's
+   amber; one waiting behind it only keeps a fainter ring. */
+.card[data-asking] { --game-ring: color-mix(in srgb, #ffb347 60%, transparent); }
+.card[data-asking='now'] { --game-ring: #ffb347; --game-ring-w: 3px; translate: 0 -.4375rem; box-shadow: 0 0 1.5rem #ffb34755, 0 .625rem 1.5rem rgb(0 0 0 / .6); }
 .plan { position: absolute; inset-block-start: -.5rem; inset-inline: 0; z-index: 5; display: flex; justify-content: center; gap: .125rem; pointer-events: none; }
 .plan > * { border-radius: 50%; box-shadow: 0 0 0 2px rgb(10 10 10 / .92); }
 .slot[data-tapped] > .plan { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - .5rem); }
+/* The price choosing it makes (PlayCandidate.price), on the top edge: centred on what the next card leaves in view. */
+.slot > .price {
+  --game-mana-size: clamp(.875rem, calc(var(--game-w) * .16), 1.25rem);
+  --game-price-h: calc(var(--game-mana-size) + .375rem);
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(var(--game-price-h) * -.58);
+  inset-inline-start: calc((var(--game-w) + var(--game-amount-shift, 0px)) / 2);
+  translate: -50% 0;
+  display: flex;
+  gap: .1875rem;
+  padding: .1875rem .3125rem;
+  border-radius: 999px;
+  background: #0b0a0c;
+  pointer-events: none;
+}
+.slot[data-tapped] > .price { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 - var(--game-price-h) * .58); inset-inline-start: calc((var(--game-h) + var(--game-amount-shift, 0px)) / 2); }
+/* Attached cards show their names above it: its price stands over them all, one's own at the end of its strip. */
+.slot[data-size='field']:has(> [data-size='tucked']) > .price { inset-block-start: calc(var(--game-tucked, 0) * var(--game-peek, 1.5rem) * -1 - var(--game-price-h) * .58); }
+.slot[data-size='tucked'] > .price { z-index: 1; inset-block-start: .0625rem; inset-inline: auto .125rem; translate: none; }
+.slot[data-size='row'] > .price { --game-mana-size: .875rem; inset-block: auto .125rem; inset-inline: auto .25rem; translate: none; }
+.slot[data-size='banner'] > .price { inset-block-start: .375rem; inset-inline-start: 50%; }
+.slot[data-size='grid'] > .price { inset-inline-start: 50%; }
+/* Too dear (PlayCandidate.dear): dark, its price dimmer, and a click still chooses it. */
+.card[data-dear] > :not(.badges) { filter: brightness(.42); }
+.slot:has(> .card[data-dear]) > :is(.price, .stats, .badges:has(> .stats)) { filter: brightness(.72); }
 /* It can't pay the part of the cost the player chose (PlayCandidate.dark). */
 .card[data-dark]::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgb(16 20 17 / .72); pointer-events: none; }
 /* Tapped for a cost still being paid (PlayCard.committed): in place, dimmed. */
 .slot[data-committed] > .card { filter: brightness(.5) saturate(.6); }
+.slot[data-committed] > .card[data-candidate] { --game-ring-w: 3px; filter: brightness(.72) saturate(.8); }
 /* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
    filled while the pointer is over it. */
 .card[data-eligible] { --game-ring: rgb(255 255 255 / .55); outline-style: dashed; }
@@ -116,7 +147,7 @@
 .card[data-drag-landing] { opacity: 0; }
 .card[data-counting] { --game-ring: var(--game-accent); box-shadow: 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* While any ring shows, it is the card's edge. */
-.card:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
+.card:is(:hover:where(:not([data-drag-quiet], [data-drag-quiet] *)), :focus-visible, [data-selected], [data-current], [data-target], [data-counting], [data-candidate], [data-suggested], [data-asking], [data-eligible], [data-lit]) { --game-face-edge: transparent; }
 /* A hand card's ring sits inside it instead, as the face's stroke, since a
    scrolled hand clips anything outside; letting go fades it in place. */
 :where(.slot[data-size='hand']) > .card { outline-color: transparent; box-shadow: 0 .375rem 1rem rgb(0 0 0 / .45); }
@@ -184,15 +215,15 @@
 }
 /* Switch to decoded art immediately. Hidden text stays readable to assistive
    technology because the image has no alt text. */
-.face[data-art='wait'] > .text, .face[data-art='art'] > .text { opacity: 0; }
-.face[data-art='art'] > .image { opacity: 1; }
+.face:is([data-art='wait'], [data-art='art'], [data-art='fallback']) > .text { opacity: 0; }
+.face[data-art='art'] > .image, .face[data-art='fallback'] > [data-fallback] { opacity: 1; }
 /* A colour indicator: before the text face's type line; over art, at the
    printed type line's left end, sized with the card. */
 .textIndicator { margin-inline-end: .3em; }
 .artIndicator { position: absolute; z-index: 1; inset-block-start: 56.6%; inset-inline-start: 4.6%; inline-size: calc(5.6% * var(--game-colors, 1)); opacity: 0; pointer-events: none; }
 .face > .artIndicator > i { flex: 1; inline-size: auto; block-size: auto; aspect-ratio: 1; }
 .face > .artIndicator > i + i { margin-inline-start: 0; }
-.face[data-art='art'] > .artIndicator { opacity: 1; }
+.face:is([data-art='art'], [data-art='fallback']) > .artIndicator { opacity: 1; }
 .text {
   position: absolute;
   inset: 0;
@@ -295,6 +326,8 @@
 }
 .slot[data-tapped] > .fights { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-fights-at)); }
 .slot[data-tapped]:has(> .token) > .fights { inset-inline-start: calc(var(--game-token-room) + .125rem); }
+/* Past the "⋯N" chip a full column leaves no room for (PlayCardBadges). */
+.slot[data-tapped]:has(> .badges[data-tall]) > .fights { inset-inline-start: calc(.4375rem + 2.6 * clamp(.625rem, var(--game-w) * .085, .75rem)); }
 [data-overlap] > .slot[data-attacking]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-shift, 0px); }
 [data-overlap] > .slot[data-attacking][data-tapped]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-wide, 0px); }
 
@@ -346,6 +379,8 @@
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem - var(--game-fights-room, 0px)); }
 /* A banner's name is at its foot, so its column has the height above. */
 .slot[data-size='banner']:not([data-tapped]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
+/* A stack whose copies are all used has their mana across the middle: its count stands at the foot. */
+.slot[data-stacked]:not([data-tapped]):has(> .used:not([data-free])) > .badges { inset-block-end: calc(var(--game-h) * .03); }
 .slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - max(var(--game-token-room, 0px), var(--game-fights-room, 0px))); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
@@ -636,6 +671,35 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 [data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
 /* A small attacker's mark pads less, so its seat's name still shows. */
 [data-compact-mat] .badges .attack { --game-mark-frame: .8em; padding-inline: .1875rem; }
+/* An ability of it is switched off (PlayCard.off): a disc in the free corner under
+   standing art's text, above power/toughness that take that corner; among the badges, one of them. */
+.off {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 1.8em;
+  block-size: 1.8em;
+  border-radius: 50%;
+  background: #0b0a0c;
+  box-shadow: 0 0 0 1px #d8d3cb;
+  color: #e9e4dc;
+  pointer-events: none;
+}
+.off > svg { inline-size: 66%; block-size: 66%; }
+.slot > .off {
+  --game-off: clamp(1rem, calc(var(--game-w) * .22), 2rem);
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(var(--game-h) * .045);
+  inset-inline-start: calc(var(--game-w) * .045);
+  inline-size: var(--game-off);
+  block-size: var(--game-off);
+  box-shadow: 0 0 0 1.5px #d8d3cb;
+}
+[data-opponent-mat] [data-overlap] .slot:has(> .stats) > .off,
+[data-compact-mat] [data-overlap] > .slot:has(> .stats) > .off { inset-block-end: calc(var(--game-h) * .039 + 1.125rem + .1875rem); }
+/* The count of a stack all used stands at the foot too, beside it. */
+.slot[data-stacked]:has(> .used:not([data-free])):has(> .off) > .badges { inset-inline-start: calc(var(--game-w) * .09 + clamp(1rem, var(--game-w) * .22, 2rem)); }
 /* The seat this card attacks, top-left in the seat's colour; the card's
    edge takes the colour too. */
 .slot[data-tone='0'] { --game-seat: var(--game-seat-0); }
@@ -759,6 +823,9 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   color: var(--game-text);
   background: var(--game-dialog);
 }
+/* Several mana of one card: smaller, wrapping inside it. */
+.used > [data-many] { --game-mana-size: 1.5rem; block-size: auto; flex-wrap: wrap; justify-content: center; max-inline-size: 5.25rem; }
+.used b { align-self: center; padding-inline: .25rem .5rem; font: 650 var(--game-text-title)/1 var(--game-sans); }
 .used button:is(:hover, :focus-visible) { outline: 2px solid var(--game-text); }
 :is(.plan, .used) svg { inline-size: 1.125rem; block-size: 1.125rem; padding: 2px; fill: currentColor; align-self: center; }
 

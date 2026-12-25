@@ -1,12 +1,13 @@
 //! Snapshot validation for chosen-cost frames, paid objects, and copied payments.
 use super::{CostOutcome, PaidObject, contribution, picks_payable};
 use crate::engine::{
-    CardKind, Casting, ChosenCostAction, ChosenObjectCost, CostCardZone, CostTerm, Definition,
-    KeywordAbility, ObjectId, PlayerId, RulesTxn, StackInstance, Zone, replacement, triggers,
+    Act, CardKind, Casting, CostCardZone, Definition, KeywordAbility, ObjectId, PlayerId, Quantity,
+    RulesTxn, StackInstance, Things, Zone, replacement, triggers,
 };
-use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
+use Act::{Behold, Discard, Exert, Exile, Return, Reveal, Sacrifice, Tap, Untap};
+use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
-use mtg_contracts::kir::{Atom, Pred};
+use mtg_contracts::kir::{Atom, Pred, Stat};
 
 impl RulesTxn {
     #[inline]
@@ -42,7 +43,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         paid: &PaidObject,
-        action: ChosenCostAction,
+        action: Act,
     ) -> Result<(), String> {
         validate_paid_object(self, player, paid, action)
     }
@@ -68,11 +69,10 @@ fn validate_chosen_cost_frame(
         .ok_or("snapshot lacks chosen-cost mana selection")?;
     txn.validate_announced_allocation(entry, &txn.mana_due(entry, cast)?, spending)?;
     if (counter_source.is_some()
-        && (!matches!(term, CostTerm::RemoveChosenCounters { counter: None, .. })
+        && (!matches!(term, CostTerm::Counters { kind: None, .. })
             || txn.chosen_cost_request(counter_source)?.is_none()))
-        || (txn
-            .stack_cost_terms(entry)
-            .is_some_and(|terms| terms.mana().is_none())
+        || (entry.kind.activated().is_some()
+            && txn.entry_activated(entry)?.cost().mana.is_none()
             && (!cast.mana_activations.is_empty() || cast.undo_mana))
     {
         return Err("snapshot chosen-object cost progress invariant".into());
@@ -94,7 +94,7 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     };
     // CR 707.10: a copy retains a single object or a total-power cohort.
     if groups.is_empty()
-        || copy && (groups.iter()).any(|(c, _)| c.minimum_power.is_none() && !c.single_object())
+        || copy && (groups.iter()).any(|(c, _)| c.together.is_none() && !c.single())
     {
         return if paid.is_empty() {
             Ok(())
@@ -117,8 +117,14 @@ fn validate_paid_chosen_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<()
     }
     let payer = (!spell_copy).then_some(entry.copy_of.unwrap_or(entry.controller));
     for (cost, chosen) in groups {
-        let payable = if let Some(minimum) = cost.minimum_power {
-            contribution::validate_receipt(txn, entry, minimum, chosen)?
+        let payable = if let Some((stat, least)) = cost.total() {
+            if stat == Stat::Power && entry.kind.activated().is_some() {
+                contribution::validate_receipt(txn, entry, least, chosen)?
+            } else {
+                let mut total = Quantity::zero();
+                (chosen.iter()).for_each(|paid| total.add(&txn.stat_of(&paid.before, stat)));
+                total >= Quantity::from(i64::from(least))
+            }
         } else {
             (cost.takes_all() || u32::try_from(chosen.len()) == Ok(cost.locked_count()?))
                 && chosen
@@ -143,14 +149,14 @@ fn valid_copied_payment(
 ) -> Result<bool, String> {
     let cost = definition
         .printed_cost_object()
-        .filter(|cost| cost.single_object());
+        .filter(|cost| cost.single());
     if paid.len() != usize::from(cost.is_some()) {
         return Ok(false);
     }
     let Some(cost) = cost else {
         return Ok(true);
     };
-    if paid.iter().any(|object| paid_by(cost, object) != caster) {
+    if paid.iter().any(|object| paid_by(object) != caster) {
         return Ok(false);
     }
     validate_paid_objects(txn, None, cost, paid, Some(caster), false)?;
@@ -159,11 +165,10 @@ fn valid_copied_payment(
 
 /// CR 701.21a, 701.9a: a permanent's controller pays with it; a card's
 /// owner pays with a card from their hand or graveyard.
-fn paid_by(cost: &ChosenObjectCost, object: &PaidObject) -> PlayerId {
-    match cost.action {
-        Sacrifice | Tap | ReturnToHand => object.before.controller,
-        _ if object.before.zone == Zone::Battlefield => object.before.controller,
-        Discard | Exile { .. } | Reveal => object.before.owner,
+fn paid_by(object: &PaidObject) -> PlayerId {
+    match object.before.zone {
+        Zone::Battlefield => object.before.controller,
+        _ => object.before.owner,
     }
 }
 
@@ -171,7 +176,7 @@ fn paid_by(cost: &ChosenObjectCost, object: &PaidObject) -> PlayerId {
 fn validate_paid_objects(
     txn: &RulesTxn,
     source: Option<ObjectId>,
-    cost: &ChosenObjectCost,
+    cost: &Things,
     chosen: &[PaidObject],
     payer: Option<PlayerId>,
     reserve_source_tap: bool,
@@ -188,43 +193,56 @@ fn validate_paid_objects(
                 contribution: Some(_),
                 ..
             }
-        ) != cost.minimum_power.is_some()
+        ) && !(cost.act == Tap && cost.together.is_some())
         {
             return Err("unexpected contribution evidence".into());
         }
-        let payer = payer.unwrap_or_else(|| paid_by(cost, object));
-        let filter = paid_filter(&cost.filter, object)?;
-        if cost.action == Sacrifice {
-            // CR 608.2h: the permanent's characteristics just before payment.
-            txn.validate_sacrificed_fact(&object.before, &filter)?;
-            if cost.another && is_source(object)? {
-                return Err("snapshot chosen-object filter invariant".into());
-            }
-            txn.validate_paid_object(payer, object, cost.action)?;
-            continue;
-        }
+        let payer = payer.unwrap_or_else(|| paid_by(object));
         let facts = triggers::Frozen {
-            names: None,
+            mana_value: None,
+            game: txn,
             facts: &object.before,
             token: txn.is_token_card(object.before.components()),
             commander: None,
             live: true,
         };
-        if ((cost.another || reserve_source_tap && cost.action == Tap) && is_source(object)?)
-            || !crate::query::matches_pred(&facts, payer, &filter).is_yes()
-        {
+        let mut fits = false;
+        for part in &cost.any_of {
+            let own = part.another || reserve_source_tap && cost.act == Tap;
+            let filter = paid_filter(&part.filter, object)?;
+            fits |= !(own && is_source(object)?)
+                && zone_holds(part.zone, object.before.zone)
+                && match cost.act {
+                    // CR 608.2h: its characteristics just before payment.
+                    Sacrifice => (txn.validate_sacrificed_fact(&object.before, &filter)).is_ok(),
+                    _ => crate::query::matches_pred(&facts, payer, &filter).is_yes(),
+                };
+        }
+        if !fits {
             return Err("snapshot chosen-object filter invariant".into());
         }
-        txn.validate_paid_object(payer, object, cost.action)?;
+        txn.validate_paid_object(payer, object, cost.act)?;
     }
     Ok(())
+}
+
+fn zone_holds(zone: CostCardZone, at: Zone) -> bool {
+    let graveyard = matches!(at, Zone::Graveyard { .. });
+    match zone {
+        CostCardZone::Battlefield => at == Zone::Battlefield,
+        CostCardZone::BattlefieldOrGraveyard => at == Zone::Battlefield || graveyard,
+        CostCardZone::Graveyard => graveyard,
+        CostCardZone::Hand => matches!(at, Zone::Hand { .. }),
+    }
 }
 
 /// CR 506.4: a paid creature's combat atoms are its recorded attack; the
 /// rest of the filter is checked against its last facts. The color it shared
 /// with the spell (CR 702.78a) was the spell's as it was paid.
 fn paid_filter(filter: &Pred, object: &PaidObject) -> Result<Pred, String> {
+    // CR 607.2d: the source, which it was read from, may have been the payment.
     let (combat, rest): (Vec<_>, Vec<_>) = filter
+        .without_answers()
         .0
         .iter()
         .filter(|atom| !atom.shares_source_color())
@@ -240,7 +258,7 @@ fn validate_paid_object(
     txn: &RulesTxn,
     player: PlayerId,
     paid: &PaidObject,
-    action: ChosenCostAction,
+    action: Act,
 ) -> Result<(), String> {
     let id = paid.before.object;
     let live = txn.state.rules.objects.get(&id.card);
@@ -259,10 +277,13 @@ fn validate_paid_object(
     }
     txn.validate_fact_identity(&paid.before)?;
     // CR 400.2: every seat knew a public object; a hand card only its lookers.
-    if !paid.hidden_origin() && paid.handles.iter().any(Option::is_none) {
+    let everyone = |handles: &mtg_view::Seats<_>| handles.iter().all(Option::is_some);
+    if !paid.hidden_origin() && !paid.handles.as_ref().is_some_and(everyone) {
         return Err("snapshot chosen-object payment handle invariant".into());
     }
-    txn.check_issued_object_handles(id, &paid.handles)?;
+    if let Some(handles) = &paid.handles {
+        txn.check_issued_object_handles(id, handles)?;
+    }
     let valid = match (&paid.outcome, action) {
         (CostOutcome::Tapped { later_untapped, .. }, Tap) => {
             paid.before.zone == Zone::Battlefield
@@ -273,7 +294,12 @@ fn validate_paid_object(
                 }))
         }
         // CR 701.20a-b: an owned hand card, still that object or since moved.
-        (CostOutcome::Revealed, Reveal) => {
+        (CostOutcome::Stayed, Untap | Exert | Behold) => {
+            paid.before.zone == Zone::Battlefield
+                && paid.before.controller == player
+                && (action != Untap || paid.before.tapped)
+        }
+        (CostOutcome::Revealed, Reveal | Behold) => {
             paid.before.owner == player
                 && paid.before.zone == (Zone::Hand { owner: player })
                 && match live {
@@ -284,11 +310,8 @@ fn validate_paid_object(
                     None => txn.is_rowless(id),
                 }
         }
-        (CostOutcome::Moved(movement), Discard | Exile { .. } | ReturnToHand | Sacrifice) => {
+        (CostOutcome::Moved(movement), Discard | Exile | Return | Sacrifice) => {
             let (from, to) = match action {
-                ChosenCostAction::EXILE_FROM_BATTLEFIELD => {
-                    return Err("invalid chosen exile origin".into());
-                }
                 // CR 701.21a: a permanent you control goes to its owner's graveyard.
                 Sacrifice => (
                     Zone::Battlefield,
@@ -300,18 +323,8 @@ fn validate_paid_object(
                     Zone::Hand { owner: player },
                     Zone::Graveyard { owner: player },
                 ),
-                Exile {
-                    from: CostCardZone::Hand,
-                } => (Zone::Hand { owner: player }, Zone::Exile),
-                Exile {
-                    from: CostCardZone::Graveyard,
-                } => (Zone::Graveyard { owner: player }, Zone::Exile),
-                Exile {
-                    from: CostCardZone::BattlefieldOrGraveyard,
-                } if paid.before.zone == Zone::Battlefield => (Zone::Battlefield, Zone::Exile),
-                Exile {
-                    from: CostCardZone::BattlefieldOrGraveyard,
-                } => (Zone::Graveyard { owner: player }, Zone::Exile),
+                // Where the cost takes it from was checked with its filter.
+                Exile => (paid.before.zone, Zone::Exile),
                 // CR 400.3: a permanent you control goes to its owner's hand.
                 _ => (
                     Zone::Battlefield,

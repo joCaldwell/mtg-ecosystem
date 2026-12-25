@@ -15,26 +15,24 @@ mod replacement;
 mod scopes;
 mod spells;
 
-pub use amounts::{cda_amount, pt_modifier_amount};
-pub(super) use amounts::{condition_amount, condition_set};
-use amounts::{condition_supported, layered_predicate, predicate_in_layer, pt_operand};
+pub(in crate::kir) use amounts::condition_supported;
+use amounts::entry_condition;
+pub use amounts::size_reads;
+pub(super) use amounts::{Counting, Read, member_mana_value};
 use combat::validate_combat_rule;
 pub use combat::{
     CombatAct, CombatObstacle, CombatOther, CombatRule, CombatSays, CombatWanted,
     ContributionValue, CostContribution, DamageAssignment, Declaration, UntapStepRule,
 };
-use continuous::{layer4_scope, validate_continuous, validate_define_power_toughness};
-pub(super) use continuous::{member_read, modifier_member};
+use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
 pub use damage::{
     DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
     damage_source_pred_valid,
 };
-pub(crate) use entry::entry_choice;
-pub use entry::{
-    AnchorOption, EntryChoiceSpec, EntryCopyCounter, entry_counter_kind, entry_tap_filter,
-};
-use entry::{choice_predicate_linked, validate_entry};
+use entry::validate_entry;
+pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
+pub(super) use entry::{answers_linked, words_linked};
 pub(super) use entry::{entry_pred, granted_entry_supported};
 pub(super) use grants::borrowed_abilities_supported;
 use grants::graveyard_grant;
@@ -51,15 +49,16 @@ pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
 pub(crate) use scopes::declaration_pred_valid;
 pub(super) use scopes::enchants_player;
-use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_valid};
+use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
+use spells::all_hands;
+pub(crate) use spells::counts_all_counter_kinds;
 use spells::validate_spell_or_player_rule;
 pub use spells::{
-    ActivationBan, ActivationProhibition, Allowance, CastOrigin, HandSizeChange, LookAudience,
-    PlayerAction, PlayerRestriction, SpellAbilityGrant, SpellCostChange, SpellOptionGift,
-    SpellRule, SpellRuleGift, TapKeyword, activation_cost_change_supported,
+    ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
+    LookAudience, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
+    SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, TapKeyword,
     cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
 };
-pub(crate) use spells::{cost_amount, counts_all_counter_kinds};
 
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -91,7 +90,7 @@ pub enum Scope {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticEffect {
     ChooseOnEntry {
-        choice: EntryChoiceSpec,
+        choice: EntryChoice,
     },
     /// CR 707.5, 614.1c: as this permanent enters, its controller has it
     /// enter as a copy of a permanent matching `choices` on the battlefield
@@ -141,7 +140,7 @@ pub enum StaticEffect {
     /// `each`, any number may be given and it enters with these counters for
     /// each one.
     GiveToEnter {
-        cost: crate::ChosenObjectCost,
+        cost: super::Things,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         optional: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,6 +151,8 @@ pub enum StaticEffect {
     EntersWithCounters {
         affects: Scope,
         kind: CounterKind,
+        /// CR 107.3m: for the source itself, X is that of the resolving
+        /// permanent spell.
         amount: Amount,
         /// CR 400.7d, 614.12: the cast of the incoming permanent spell, or
         /// damage dealt to opponents this turn.
@@ -161,10 +162,6 @@ pub enum StaticEffect {
         /// them. It then has these keywords for as long as it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         otherwise: Option<Vec<Keyword>>,
-    },
-    /// CR 107.3m, 122.6: X comes from the resolving permanent spell.
-    EntersWithAnnouncedXCounters {
-        kind: CounterKind,
     },
     Continuous(Lasting<Open>),
     Rule {
@@ -182,6 +179,30 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         toughness: Option<Amount>,
     },
+}
+
+impl StaticEffect {
+    /// CR 614.12c, 607.2m: the anchor word that marks this ability, and the
+    /// choice it is an answer to.
+    pub fn anchor(&self) -> Option<(u32, &String)> {
+        let (Self::Continuous(Lasting {
+            hold: Open { condition, .. },
+            ..
+        })
+        | Self::Rule { condition, .. }
+        | Self::EntersWithCounters { condition, .. }) = self
+        else {
+            return None;
+        };
+        let first = match condition.as_ref()? {
+            Cond::All { conditions } => conditions.first()?,
+            condition => condition,
+        };
+        match first {
+            Cond::ChoseWord { of, word } => Some((of.answer_link()?, word)),
+            _ => None,
+        }
+    }
 }
 
 #[mtg_de::via_value(crate)]
@@ -213,25 +234,10 @@ pub enum StaticRule {
     Replacement {
         replacement: Replacement,
     },
-    SpellCost {
-        affects: Scope,
-        caster: PlayerExpr,
-        change: SpellCostChange,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multiplier: Option<Amount>,
-        /// CR 601.2c, 601.2f: the change applies only when some object
-        /// target the spell announced is in this scope.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        targets: Option<Scope>,
-        /// CR 601.2a, 601.2f: the change applies only to a spell cast from
-        /// (or not from) this zone, read from where the cast began.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cast_from: Option<CastOrigin>,
-        /// CR 601.2f: "the Nth [spell] you cast each turn": the caster's
-        /// earlier casts this turn the affects filter matches number N-1.
-        /// The cast being made is recorded only once it is paid for.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cast_if: Option<Cond>,
+    /// CR 118.7, 601.2f, 602.2b: what `of` names costs more or less.
+    CostChange {
+        of: Priced,
+        change: CostChange,
     },
     MaximumHandSize {
         player: PlayerExpr,
@@ -298,7 +304,7 @@ pub enum StaticRule {
         use_limit: Option<TurnUseLimit>,
         /// CR 118.9, 601.2f-h: what a cast under it pays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PermissionCost>,
+        cost: Option<PlayPrice>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         riders: Vec<PermissionRider>,
     },
@@ -315,25 +321,6 @@ pub enum StaticRule {
     /// CR 602.5, 101.2: activated abilities of the affected permanents
     /// can't be activated.
     ActivationProhibition(ActivationProhibition<Scope>),
-    /// CR 601.2f, 602.2b, 605.1a: activated abilities of the affected
-    /// permanents (`abilities` says whether mana abilities are in) cost
-    /// `change` less when `activator` activates them. The change joins the
-    /// ability's own changes in its cost lock. A `keyword` rule ("equip
-    /// abilities you activate") reaches only abilities of that keyword, and
-    /// its scope may name no permanent (`Anywhere`, empty filter), reaching
-    /// the ability wherever it functions. A `targets` rule ("that target
-    /// this creature") applies only when the activation targets an object
-    /// in that scope, read as its total locks after targets.
-    ActivationCost {
-        affects: Scope,
-        abilities: ActivationBan,
-        activator: PlayerExpr,
-        change: SpellCostChange,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyword: Option<KeywordAbility>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        targets: Option<Scope>,
-    },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
     /// CR 702.11c, 702.18a: the affected players have hexproof or shroud.
@@ -567,12 +554,9 @@ impl StaticRule {
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
             } => vec![],
-            Self::ActivationCost {
-                affects, targets, ..
+            Self::CostChange { of, change } => {
+                of.affects().into_iter().chain(&change.targets).collect()
             }
-            | Self::SpellCost {
-                affects, targets, ..
-            } => std::iter::once(affects).chain(targets).collect(),
             Self::AdditionalTriggers { affects, .. } => vec![affects],
             Self::NoTriggers { affects, .. } => affects.iter().collect(),
             Self::Replacement { replacement } => replacement.event.scopes(),
@@ -622,8 +606,7 @@ impl StaticEffect {
             | Self::DayOnEntry {}
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
-            | Self::GiveToEnter { .. }
-            | Self::EntersWithAnnouncedXCounters { .. } => true,
+            | Self::GiveToEnter { .. } => true,
             Self::EntersTapped { affects, .. } | Self::EntersWithCounters { affects, .. } => {
                 matches!(affects, Scope::Source)
             }
@@ -659,9 +642,7 @@ impl StaticEffect {
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
             Self::EntersDesignated { .. } => Capability::PreparationV1,
             Self::DayOnEntry {} => Capability::DayNightV1,
-            Self::EntersWithCounters { .. } | Self::EntersWithAnnouncedXCounters { .. } => {
-                Capability::EntryCountersV1
-            }
+            Self::EntersWithCounters { .. } => Capability::EntryCountersV1,
             Self::Rule {
                 rule:
                     StaticRule::CantBeCountered {
@@ -755,7 +736,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
-                    Change::QualityProtection { .. } => true,
+                    Change::QualityProtection { .. } | Change::PlayerProtection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()
@@ -822,8 +803,11 @@ fn controlled_creatures() -> Pred {
     ])
 }
 
+/// CR 109.5, 607.2d: a player a static ability can name. An answer the source
+/// doesn't keep names nobody.
 pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
-    *player == PlayerExpr::static_controller()
+    player.answer_link().is_some()
+        || *player == PlayerExpr::static_controller()
         || *player == PlayerExpr::opponents_of(PlayerExpr::static_controller())
         || matches!(player, PlayerExpr::EachPlayer)
 }
@@ -843,7 +827,6 @@ impl crate::StaticAbility {
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }
-            | StaticEffect::EntersWithAnnouncedXCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }
@@ -885,16 +868,20 @@ fn validate_rule(
 ) -> Result<(), String> {
     let invalid = |reason| Err(format!("cell:static:{reason}"));
     let multiplier = match rule {
-        StaticRule::SpellCost { multiplier, .. } => multiplier.as_ref(),
+        StaticRule::CostChange { change, .. } => change.for_each.as_ref(),
         _ => None,
     };
     if counts_all_counter_kinds(multiplier, condition) {
         return invalid("all-kinds-counter-count");
     }
-    if let StaticRule::SpellCost {
-        affects,
-        caster,
-        cast_if: Some(cast_if),
+    if let StaticRule::CostChange {
+        of:
+            Priced::Spells {
+                affects,
+                caster,
+                cast_if: Some(cast_if),
+                ..
+            },
         ..
     } = rule
         && !spells::ordinal_cast_if(cast_if, affects, caster)
@@ -903,10 +890,11 @@ fn validate_rule(
     }
     // CR 604.1, 611.3a: read as the rule applies, over the
     // current game; a battlefield static reads its permanent.
-    let site = CondSite::Rule {
-        source: functioning_zone == crate::FunctioningZone::Battlefield,
+    let asker = match functioning_zone {
+        crate::FunctioningZone::Battlefield => Asker::PERMANENT,
+        _ => Asker::GAME,
     };
-    if condition.is_some_and(|c| check_cond(site, c).is_err()) {
+    if condition.is_some_and(|c| asker.check(c).is_err()) {
         return invalid("rule-condition");
     }
     // A member is bound only by a continuous effect's `affects`.
@@ -939,7 +927,7 @@ fn validate_rule(
         )?,
         StaticRule::CantBeCountered { .. }
         | StaticRule::RestrictStackActions
-        | StaticRule::SpellCost { .. }
+        | StaticRule::CostChange { .. }
         | StaticRule::MaximumHandSize { .. }
         | StaticRule::UnspentMana { .. }
         | StaticRule::SpendMana { .. }
@@ -953,7 +941,6 @@ fn validate_rule(
         | StaticRule::PlayPermission { .. }
         | StaticRule::CastAsThoughFlash { .. }
         | StaticRule::ActivationProhibition(_)
-        | StaticRule::ActivationCost { .. }
         | StaticRule::PlayerRestriction(_)
         | StaticRule::PlayerKeywords { .. }
         | StaticRule::SpellAbility(_) => validate_spell_or_player_rule(

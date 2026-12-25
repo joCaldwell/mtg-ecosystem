@@ -28,7 +28,7 @@ impl Game {
     }
     /// On-demand per-seat rolling SHA-256 chain over every distinct published
     /// permitted view, reconstructed via verified replay from boundary zero.
-    pub fn view_history_sha256(&self) -> Result<[String; 4], String> {
+    pub fn view_history_sha256(&self) -> Result<Seats<String>, String> {
         work::view_history_sha256(&self.committed)
     }
     pub fn config(&self) -> &ScenarioConfig {
@@ -128,6 +128,12 @@ impl Game {
         budget: Budget,
     ) -> Result<Option<CommittedObservation>, QueryRejection> {
         self.committed.observe_committed_view(viewer, budget)
+    }
+    /// The physical card behind each row of `seen` that shows that card's own
+    /// printing to its viewer: a row that names it, and is no token, copy or
+    /// merged permanent with another card or token on top.
+    pub fn printed_rows(&self, seen: &CommittedObservation) -> Vec<(ObjectHandle, CardId)> {
+        self.committed.printed_rows(seen)
     }
     /// Returns a policy-oriented committed observation synced incrementally
     /// into `cache`, omitting viewer-only UI hints and wording when the fast

@@ -131,6 +131,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         ast::ObjectRef::This(this) if (this.noun == "spell") == cx.spell_source => Ref::Source,
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: printed_target(cx, source, TargetRequirement::Permanent)?,
+            member: None,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
         ast::ObjectRef::Each(_) => Ref::BoundVar {
@@ -160,7 +161,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
     let amount = if let Some(filter) = for_each {
         pilot_each_filter(cx, filter, amount, relative.as_ref())
     } else {
-        pilot_amount_relative(cx, amount, relative.as_ref())
+        cx.number_of(amount, relative.as_ref())
     };
     cx.subject = None;
     let amount = amount?;
@@ -194,8 +195,9 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
                         cx.program,
                         cx.slots,
                         target.selection_id.as_deref().unwrap_or(""),
-                        TargetDomain::AnyDamageTarget,
+                        kir::TargetKind::any_target(),
                     )?,
+                    member: None,
                 },
             }]
         }
@@ -348,9 +350,11 @@ fn recipient_object(
     let who = match object {
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: printed_target(cx, object, TargetRequirement::DamageRecipient)?,
+            member: None,
         },
         ast::ObjectRef::AnyTarget(_) => Ref::Target {
             slot: crate::operands::bind_any_target(cx.program, cx.slots, object)?,
+            member: None,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,
         _ => match attached_host(cx, object, TargetRequirement::Permanent)? {

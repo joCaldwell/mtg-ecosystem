@@ -17,10 +17,10 @@
 //!   tapping a tapped permanent is impossible). Hidden hand and graveyard selection expresses the choice
 //!   in the selection's own bounds, as do private looks and public reveals.
 //! * CR 118.12a: a typed "unless [player] pays" sentence is
-//!   [`Node::UnlessPays`] for mana, life or a single artifact discard.
+//!   a kept [`Node::Pay`] and the refusal's [`Node::If`].
 //! * CR 118.12, 608.2c: the typed "[player] may pay [cost]. If they
-//!   do/don't, ..." pair is [`Node::IfPays`] / [`Node::UnlessPays`] over
-//!   the next sentence.
+//!   do/don't, ..." pair is a kept [`Node::Pay`] and the next sentence,
+//!   which reads it.
 //!   A controller's optional sacrifice of one creature uses the same route.
 //! * CR 614.15: a typed "instead" alternative to one step, announcing and
 //!   binding nothing the step does not by the block account's answer for
@@ -46,7 +46,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ast::PlayerFilterPrecedingAction as Outcome;
-use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
+use kir::{Cmp, Cond, Node, Ref};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
 
 /// The typed actions whose generic may reaches the shared resolution-control
@@ -59,6 +59,7 @@ macro_rules! may_fields {
             E::Attach($effect) => $fields,
             E::Blight($effect) => $fields,
             E::CardType($effect) => $fields,
+            E::Clash($effect) => $fields,
             E::Choice($effect) => $fields,
             E::Connive($effect) => $fields,
             E::CopyCard($effect) => $fields,
@@ -90,13 +91,14 @@ macro_rules! may_fields {
             E::SwitchPt($effect) => $fields,
             E::Variant25($effect) => $fields,  // transform
             E::Variant52($effect) => $fields,  // keyword action
-            E::Variant105($effect) => $fields, // tap / untap
-            E::Variant111($effect) => $fields, // scry / surveil
+            E::Variant104($effect) => $fields, // tap / untap
+            E::Variant110($effect) => $fields, // scry / surveil
             _ => $other,
         }
     }};
 }
 
+mod accept;
 mod apply;
 mod condition;
 mod group_may;
@@ -106,11 +108,11 @@ mod payments;
 mod peel;
 mod wrapping;
 
-use crate::references::PaymentX;
+use crate::references::PrintedX;
 use apply::give;
 pub(super) use apply::{admitted, apply, bind_counted, capture_scope, counted_operand};
+use condition::Siblings;
 pub(super) use condition::compare_fixed;
-use condition::{OwnRead, Siblings, acts_only_on, negates_target};
 pub(crate) use condition::{decision_read, decision_sentence, required_action};
 pub(super) use instead::by_cost;
 pub(crate) use instead::doubled_damage;
@@ -118,12 +120,14 @@ use instead::{Instead, instead, names_only_the_originals, names_result_of, refer
 pub(super) use optional::keeps_objects;
 use optional::{may_move, on_decline};
 pub(crate) use optional::{optional, optional_or, with_decider};
-pub(super) use payments::{capped_payment, sentence_payment, sole_payment_x};
-use payments::{payment_x, reads_x};
+pub(super) use payments::priced_x;
+pub(crate) use payments::{any_player, printed_price};
+use payments::{printed_x, reads_x};
 use peel::Repeat;
 use peel::pays_x;
-pub(crate) use peel::{announced_decider, may_decider, reflexive_sacrifice};
-pub(super) use peel::{exile_payment, pays_defined_x, peel, peel_at, peel_branch, peel_triggered};
+pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
+pub(super) use peel::{encloses, reads_choice};
+pub(super) use peel::{peel, peel_at, peel_branch, peel_triggered, tests_chosen};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {
     Err(unsupported("compose.control", detail))
@@ -156,19 +160,19 @@ enum Kind<'e> {
         unless: bool,
         otherwise: Option<ast::SentenceOtherwiseOn>,
     },
-    /// The exact preceding typed payment and its printed reference paths.
-    Pays {
-        path: String,
-        step: PaymentStep<'e>,
-        outcome: Outcome,
-        /// The reader's condition path and printed decider (implicit for "you").
-        reader: String,
-        who: Option<&'e ast::PlayerRef>,
-        otherwise: Option<ast::SentenceOtherwiseOn>,
-    },
-    UnlessPays {
+    /// CR 118.12a: "unless [a player] pays", or "if".
+    Asks {
         path: String,
         condition: &'e ast::ConditionPays,
+        unless: bool,
+        otherwise: bool,
+    },
+    /// CR 608.2d: "unless [a player] has [it] deal N damage to them", or "if a
+    /// player does".
+    Accepts {
+        path: String,
+        condition: &'e ast::ConditionHasDamageDealt,
+        unless: bool,
     },
     /// The step's original instructions precede its replacement's.
     Instead {
@@ -179,24 +183,6 @@ enum Kind<'e> {
     },
     /// Keep one printed branch together, including its own control.
     Branch,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum PaymentStep<'e> {
-    Pay(&'e ast::EffectPayCost),
-    Sacrifice(&'e ast::EffectSacrifice),
-    Exile,
-}
-
-impl PaymentStep<'_> {
-    /// CR 118.12: a mandatory payment must start if possible.
-    fn required(self) -> bool {
-        match self {
-            Self::Pay(_) => false,
-            Self::Sacrifice(sacrifice) => sacrifice.optional.is_none(),
-            Self::Exile => true,
-        }
-    }
 }
 
 /// A block's sentences with their control peeled off.
@@ -212,24 +198,10 @@ impl Peeled<'_> {
     pub(super) fn is_plain(&self) -> bool {
         self.wraps.is_empty() && self.repeat.is_none()
     }
-
-    /// CR 608.2d, 118.12: no repeat, and only choices, payments and what
-    /// reads them ("you may", "unless [a player] pays", "if you do"): what a
-    /// spell's mode admits.
-    pub(super) fn choices_only(&self) -> bool {
-        self.repeat.is_none()
-            && self.wraps.iter().all(|wrap| match wrap.kind {
-                Kind::Optional { .. }
-                | Kind::Attempt { .. }
-                | Kind::Pays { .. }
-                | Kind::UnlessPays { .. } => true,
-                Kind::Condition { condition, .. } => decision_read(condition).is_some(),
-                Kind::Instead { .. } | Kind::Branch => false,
-            })
-    }
 }
 
 /// What lowering a block's peeled control needs from its block.
+#[derive(Clone, Copy)]
 pub(super) struct Site<'a> {
     pub resolution: &'a resolution::Resolution,
     pub index: usize,
@@ -243,6 +215,46 @@ pub(super) struct Site<'a> {
     /// A non-modal triggered block's lowered event and functioning zone,
     /// which let a resolving "if" read the ability's own source.
     pub trigger: Option<Trigger>,
+    /// The program's targets, once the sentences being controlled are lowered.
+    pub targets: &'a [TargetSpec],
+}
+
+impl Site<'_> {
+    /// The program's slot of the target announced for the mention at `path`.
+    fn target_slot(&self, path: &str) -> Result<Option<u32>, Failure> {
+        let slot = self.resolution.target_slot_at(self.index, path)?;
+        Ok(slot.map(|slot| self.program_slot(slot)))
+    }
+
+    /// [`resolution::Resolution::control_player`], with the program's slots.
+    fn named_player(&self, path: &str) -> Result<Option<PlayerExpr>, Failure> {
+        let mut player =
+            self.resolution
+                .control_player(self.index, self.typed, path, self.context)?;
+        if let Some(
+            PlayerExpr::Is {
+                who: Ref::Target { slot, .. },
+            }
+            | PlayerExpr::ControllerOf {
+                object: Ref::Target { slot, .. },
+            },
+        ) = &mut player
+        {
+            *slot = self.program_slot(*slot);
+        }
+        Ok(player)
+    }
+
+    /// CR 601.2c, 700.2c-d: the account numbers the targets of every printed
+    /// mode in one row; a program holds only its chosen modes', the mode
+    /// being lowered last.
+    fn program_slot(&self, slot: u32) -> u32 {
+        (self.targets.iter())
+            .rposition(|target| {
+                crate::references::slot_of_selection(&target.selection_id) == Some(i64::from(slot))
+            })
+            .map_or(slot, |at| self.targets[at].slot)
+    }
 }
 
 /// CR 113.6, 603.2: what a triggered block's lowered event proves about its

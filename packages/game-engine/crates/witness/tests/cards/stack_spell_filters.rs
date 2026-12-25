@@ -2,7 +2,7 @@
 //! ability copying (triggered & activated with sacrificed-object retention).
 //! CR 105.2b-c, 109.5, 115.1, 202.3e, 608.2b, 700.2a, 707.10, 708.4.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const GAINSAY: &str = record!("5115eb6b-efae-4561-912a-f7909cc75775");
 const DOUSE: &str = record!("3bdc96d9-7272-4e38-b81a-ec928dd49eaa");
@@ -187,4 +187,77 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
         resolve_top(&mut g);
         check(&g, exp);
     }
+}
+
+#[test]
+fn spells_and_abilities_are_told_apart_by_target_and_source() {
+    const REBUFF_THE_WICKED: &str = record!("f5822e53-ddec-4c77-bcf4-091e35c1e731");
+    run_cases(&[
+        (
+            "only the spell that targets my permanent",
+            &[REBUFF_THE_WICKED],
+            "any; 0H Lightning Bolt*2; 1H Rebuff the Wicked; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*2; 1B Plains; libs Forest*4",
+            "cast 0; t 3; pay 5; cast 1; t 4; pay 6; pass; cast 2; chk has_offer=s1; chk no_offer=s0; t s1; pay 7; settle",
+            "zone 3=G0; zone 4=B; zone 1=G0",
+        ),
+        (
+            "a target that has left is ignored",
+            &[REBUFF_THE_WICKED],
+            "any; 0H Lightning Bolt; 1H Rebuff the Wicked; 1H Unsummon; 1B Grizzly Bears; 0B Mountain; 1B Plains; 1B Island; libs Forest*4",
+            "cast 0; t 3; pay 4; pass; chk can_cast 1=y; cast 2; t 3; pay 6; pass 4; req; chk zone 3=H1; pass; chk can_cast 1=n",
+            "zone 1=H1",
+        ),
+        (
+            "an ability is from an artifact source that was sacrificed to pay for it",
+            &[
+                record!("597ca66c-6bb1-4661-8ed9-8236f546e536"),
+                record!("1b5e6560-ff2e-4475-96cb-63f64c8a86db"),
+                record!("29b3cb3e-aeb1-43eb-8095-9f7881aa34bd"),
+            ],
+            "any; 0B Soul-Guide Lantern; 0B Prodigal Pyromancer; 1H Rust; 0B Island; 1B Forest; libs Forest*4",
+            "act 1; t p1; act 0.1; pay 3; pass; cast 2; chk has_offer=s1; chk no_offer=s0; t s1; pay 4; settle",
+            "zone 0=G0; life 1=39; hand 0=0",
+        ),
+        (
+            "a legendary spell or any ability, each by its own description",
+            &[
+                record!("8ebb6fe0-3ed1-4cc9-bcb1-5317de199efc"),
+                record!("29b3cb3e-aeb1-43eb-8095-9f7881aa34bd"),
+            ],
+            "any; 0H Isamaru, Hound of Konda; 0H Lightning Bolt; 0B Prodigal Pyromancer; 1H Tale's End; 0B Plains; 0B Mountain; 1B Island*2; libs Forest*4",
+            "cast 0; pay 4; act 2; t p1; cast 1; t p1; pay 5; pass; cast 3; \
+             chk has_offer=s0; chk has_offer=s1; chk no_offer=s2; t s0; pay 6,7; settle",
+            "zone 0=G0; life 1=36",
+        ),
+        (
+            "a countered spell's mana value counts the X it had on the stack",
+            &[
+                record!("58940a7e-3827-43fa-8bf5-cc88dc295df0"),
+                record!("c7530ecd-e22f-41e7-a76b-de32809901c8"),
+            ],
+            "any; 0H Gadwick, the Wizened; 1H Mystic Genesis; 0B Island*5; 1B Island*4; 1B Forest; libs Forest*4",
+            "cast 0; x 2; pay 2..=6; pass; cast 1; t s0; pay 7..=11; recover; settle",
+            "zone 0=G0; pt T0=5/5",
+        ),
+        (
+            "cast triggers read what the spell targets, alone or beside others",
+            &[
+                record!("4b5c7f11-75f2-4bad-86cd-f0232861f569"),
+                record!("f69574dd-097f-4908-9cab-344b0eb39c62"),
+                record!("e56056dc-637e-4229-ae2c-dfd06d24086b"),
+            ],
+            "any; 0B Danitha, Spear of Agony; 0B Leyline of Resonance; 0B Grizzly Bears; 1B Grizzly Bears; 0H Giant Growth; 0H Dual Shot; 0H Lightning Bolt; 0B Forest; 0B Mountain*2; libs Forest*4",
+            "cast 4; t 2; pay 7; req; chk triggers=1; recover; to_choice; pick -; settle; chk pt 2=8/8; chk ctr 0:+1=0; \
+             cast 5; t 0,3; pay 8; req; chk triggers=1; settle; chk ctr 0:+1=1; \
+             cast 6; t p1; pay 9; req; chk triggers=1; settle",
+            "ctr 0:+1=2; life 1=37",
+        ),
+        (
+            "a spell of the color its source chose",
+            &[record!("129ee7d6-e3df-40ef-9502-7aad10183031")],
+            "0H Prism Ring; 0H Lightning Bolt; 0H Grizzly Bears; 0B Mountain*2; 0B Forest*2; libs Forest*4",
+            "play 0 pay=3 prio; choice; col R; settle; cast 1; t p1; pay 4; settle; chk life 0=41; cast 2; pay 5,6; settle",
+            "life 0=41",
+        ),
+    ]);
 }

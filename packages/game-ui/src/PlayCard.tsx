@@ -10,7 +10,7 @@ import { PlayAmount } from './PlayAmount.tsx';
 import { seenFaceDown } from './play-badges.ts';
 import { TableSleeve } from './TableLook.tsx';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
-import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors, PlayFights, PlayHiddenName } from './PlayCardBadges.tsx';
+import { cardLabel, coveredName, FaceDownMark, PlayCardOverlays, PlayDoors, PlayFights, PlayHiddenName, PlayPrice } from './PlayCardBadges.tsx';
 import styles from './PlayCard.module.css';
 
 export { PlayFaceView } from './PlayCardFace.tsx';
@@ -53,7 +53,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const offer = (id: string) => play.adapter.candidate?.(id) ?? null;
   const offers = ids.map(offer);
   // The face spends the next copy not yet picked. Each used copy's symbol takes that copy back.
-  const chosen = ids.reduce((last, id, i) => offers[i] && offers[i]?.pays === undefined && !offers[i]?.picked ? id : last, card.id);
+  // Copies all used: one whose mana can move. One that asks for its own cost comes first, so a click undoes that.
+  const asking = offers.findIndex((o) => o?.asking), movable = offers.findIndex((o) => o?.pays && !o.quiet && !o.dark);
+  const chosen = asking >= 0 ? ids[asking]! : ids.reduce((last, id, i) => offers[i] && offers[i]?.pays === undefined && !offers[i]?.picked ? id : last, ids[movable] ?? card.id);
   const candidate = offers[ids.indexOf(chosen)] ?? offers.find((o) => o && play.adapter.pile?.(card.id)) ?? null;
   // A stack with a copy picked shows it while it still offers another.
   const copyPicked = ids.length > 1 && offers.some((o) => o?.picked && !o.quiet && o.pays === undefined);
@@ -61,7 +63,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const amount = play.adapter.amount?.(card.id, ids) ?? null;
   // The parts of a cost its copies pay, and those the host suggests, over the whole stack.
   // A land used before the source it will fund pays none yet, and still needs its way back out of a stack.
-  const staged = offers.flatMap((o, i) => o?.pays || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
+  const staged = offers.flatMap((o, i) => o?.pays?.length || (o?.pays === null && ids.length > 1) ? [{ ...o, id: ids[i]!, pays: o.pays }] : []);
   const suggest = offers.flatMap((o) => o?.suggest ?? []);
   // What choosing it does, for assistive tech: the hover list is hidden from it.
   const offersId = useId();
@@ -72,7 +74,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const draggable = play.adapter.canDrag(card.id, zone);
   // A battlefield card takes drops where the host asks for them, such as a
   // blocker dropped on the attacker it blocks.
-  const drop = useDrop({ zone, card: card.id }, false, false, size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
+  const drop = useDrop({ zone, card: card.id }, false, play.adapter.cardDrops === 'stack', size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
   const { textFace, onFail } = useTextFace(card.face.image), showText = textFace(card.face);
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
@@ -173,7 +175,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     {children}
     {offerList && <span id={offersId} hidden>{offerList}</span>}
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
-      data-quiet={candidate?.quiet || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
+      data-quiet={candidate?.quiet && !candidate.dear || undefined} data-dear={candidate?.dear || undefined} data-candidate={candidate?.picked || copyPicked ? 'picked' : candidate && !candidate.quiet && !candidate.dark ? '' : undefined} data-dark={candidate?.dark || undefined} data-asking={candidate?.asking} aria-disabled={candidate?.dark || undefined} data-suggested={suggest.length ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={(el) => { cardRef.current = el; drop.ref.current = el; }}
       {...drop.state}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate, spent, suggest, amount?.pile?.said, downName)}
@@ -220,19 +222,23 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
       <PlayIcon name="more" />
     </button>}
     {/* What it pays of a cost: in the middle, or on the top edge while the stack holds a free copy, clear of the next click. */}
-    {staged.length > 0 && <span className={styles.used} data-free={staged.length < ids.length || undefined}>
+    {staged.length > 0 && <span className={styles.used} data-play-paid="" data-free={staged.length < ids.length || undefined}>
       {staged.map(({ id, pays, locked, label }) => {
-        const mark = <>{locked && <PlayIcon name="lock" />}{pays ? <PlayManaSymbol symbol={pays} /> : <PlayIcon name="close" />}</>;
+        // More of one mana than fit side by side are its symbol and how many.
+        const many = pays && pays.length > 5 && pays.every((symbol) => symbol === pays[0]);
+        const mark = <>{locked && <PlayIcon name="lock" />}{pays ? (many ? pays.slice(0, 1) : pays).map((symbol, i) => <PlayManaSymbol key={i} symbol={symbol} />) : <PlayIcon name="close" />}{many && <b>×{pays.length}</b>}</>;
         // A card alone is its own way back; in a stack each copy's symbol is.
-        return ids.length === 1 ? <span key={id}>{mark}</span>
-          : <button type="button" key={id} aria-label={label} title={label} onClick={() => play.adapter.choose?.(id)}>{mark}</button>;
+        const size = (pays?.length ?? 0) > 2 || undefined;
+        return ids.length === 1 ? <span key={id} data-many={size}>{mark}</span>
+          : <button type="button" key={id} data-many={size} aria-label={label} title={label} onClick={() => play.adapter.choose?.(id)}>{mark}</button>;
       })}
     </span>}
     {/* What the host suggests it for, over the top edge. */}
-    {suggest.length > 0 && <span className={styles.plan}>
+    {suggest.length > 0 && <span className={styles.plan} data-play-paid="">
       {offers.some(o => o?.locked && o.suggest) && <PlayIcon name="lock" />}
       {suggest.map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}
     </span>}
+    {candidate?.price && !edge && <PlayPrice price={candidate.price} />}
     {size === 'field' && !edge && downName && !peek && <PlayHiddenName name={downName} />}
     {size === 'field' && !edge && !showText && !!card.fights?.length && <PlayFights names={card.fights} />}
     {size !== 'hand' && size !== 'row' && overlays}

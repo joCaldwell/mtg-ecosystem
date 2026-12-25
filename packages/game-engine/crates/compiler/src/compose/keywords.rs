@@ -49,7 +49,7 @@ use activated::{
 };
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
-use cast_costs::{NUMBERS, casualty, suspended};
+use cast_costs::{NUMBERS, casualty, suspended, teamwork};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
     harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,
@@ -74,17 +74,14 @@ pub(super) use triggered_cast::paid_copies;
 use triggered_cast::{cast_trigger, own_cast_trigger};
 use triggered_combat::combat_trigger;
 use triggered_death::{cumulative_upkeep, death_trigger, echo};
-pub(super) use triggered_entry::paid_tokens;
+pub(crate) use triggered_entry::tribute_choices;
 use triggered_entry::{
     bloodthirst, counters_or, devour, enters_with, entry_trigger, fading, is_x, partner_with,
-    sunburst, token_equipment, umbra_armor, vanishing,
+    read_ahead, sunburst, token_equipment, tribute, umbra_armor, vanishing,
 };
+pub(super) use triggered_entry::{final_chapter, paid_tokens, tribute_paid};
 pub(crate) use ward_grants::Holder;
 use ward_grants::ward;
-
-fn target(domain: TargetDomain, filter: Option<PermanentFilter>) -> TargetSpec {
-    TargetSpec::enchant(domain, filter)
-}
 
 fn trigger_on(pattern: EventPattern, program: SpellProgram) -> TriggeredAbility {
     trigger_on_if(pattern, None, program)

@@ -15,7 +15,7 @@ pub(in crate::compose) fn unproved_form(keyword: &ast::KeywordInstance) -> Optio
         .is_some_and(|cost| cost.iter().any(|part| !matches!(part, ast::Cost::Mana(_))));
     match keyword.keyword.as_str() {
         "protection" => keyword.from.as_deref().and_then(|from| {
-            protection(from)
+            protection(from, true)
                 .err()
                 .map(|why| format!("keyword:protection:{why}"))
         }),
@@ -52,6 +52,7 @@ pub(in crate::compose) fn proves_complex_keyword(
             costs::keyword_spelled(keyword, line).is_ok()
         }
         "casualty" => casualty(keyword, text).is_ok(),
+        "teamwork" => teamwork(keyword, text).is_ok(),
         "gift" if parameters(keyword) == ["gift"] => super::gift(keyword, text).is_ok(),
         "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, text).is_ok(),
         "awaken" if parameters(keyword) == ["amount", "cost"] => {

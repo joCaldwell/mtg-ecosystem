@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtg_contracts::{
     Definition, Duration, KeywordAbility, KeywordList, StaticAbility,
-    kir::{Amount, CounterKind, PermissionRider, Scope, StaticEffect},
+    kir::{Amount, ChoiceBy, Cond, CounterKind, PermissionRider, Scope, StaticEffect},
 };
 
 use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, ProspectiveEntryState};
 use crate::engine::{
-    Characteristics, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity,
-    ResolvedChange, ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone,
-    condition, copiable_identity, history_query, kir, replacement, spell_gifts, tokens,
+    Binder, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity, ResolvedChange,
+    ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition,
+    copiable_identity, effects, history_query, kir, replacement, spell_gifts, tokens,
 };
 use crate::query::GrantedRef;
 
@@ -91,7 +91,7 @@ impl RulesTxn {
         &self,
         object: ObjectId,
         controller: PlayerId,
-    ) -> Result<Characteristics, String> {
+    ) -> Result<mtg_contracts::Characteristics, String> {
         prospective_characteristics(self, object, controller)
     }
 }
@@ -446,6 +446,31 @@ fn given_entry_statics(
         .collect())
 }
 
+/// CR 614.12a, 702.136b: the instances that ask whether `previous` takes its
+/// counters, in the order they ask.
+pub(in crate::engine) fn entry_counter_asks(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    controller: PlayerId,
+) -> Result<Vec<u32>, String> {
+    let draft = txn.entry_draft(previous, controller, None, &EntryModifiers::default())?;
+    let definition = entry_definition(txn, &draft, None)?;
+    let given = given_entry_statics(txn, previous, &draft, None)?;
+    Ok((definition.static_abilities.iter().chain(&given).zip(0..))
+        .filter(|(ability, _)| {
+            matches!(
+                ability.effect,
+                StaticEffect::EntersWithCounters {
+                    affects: Scope::Source,
+                    otherwise: Some(_),
+                    ..
+                }
+            )
+        })
+        .map(|(_, instance)| instance)
+        .collect())
+}
+
 /// The entrant's own entry statics: its entry choice and the counters it
 /// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
@@ -469,7 +494,6 @@ fn own_entry_statics(
                         affects: Scope::Source,
                         ..
                     }
-                    | StaticEffect::EntersWithAnnouncedXCounters { .. }
                     | StaticEffect::ChooseOnEntry { .. }
             )
         })
@@ -495,20 +519,32 @@ fn own_entry_statics(
             }
         };
     }
-    // CR 614.12: the choice belongs to this incoming incarnation. Any
+    // CR 614.12: the choices belong to this incoming incarnation. Any
     // unanswered request suspends the entire entry transaction.
-    if !lost && let Some(choice) = definition.entry_choice() {
-        let shown = txn
-            .current(previous)
-            .ok()
-            .filter(|object| {
-                object.face_down.is_none()
-                    && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
-                        || matches!(object.zone, Zone::Hand { owner } if owner == entrant.controller))
-            })
-            .map(|object| object.id);
-        entrant.entry_selection =
-            Some(txn.entry_value(previous, entrant.controller, shown, choice.clone())?);
+    if !lost && definition.entry_choices().next().is_some() {
+        let shown = |chooser: PlayerId| {
+            txn.current(previous)
+                .ok()
+                .filter(|object| {
+                    object.face_down.is_none()
+                        && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                            || matches!(object.zone, Zone::Hand { owner } if owner == chooser))
+                })
+                .map(|object| object.id)
+        };
+        let turn = txn.state.rules.turn.number;
+        for choice in definition.entry_choices() {
+            // CR 702.104a: or the player just chosen.
+            let chooser = match &choice.chooser {
+                ChoiceBy::Decision { player, .. } if let Some(link) = player.answer_link() => {
+                    (txn.kept(entrant).player(link)).ok_or("no player was chosen on entry")?
+                }
+                _ => entrant.controller,
+            };
+            let picked = txn.chosen_on_entry(previous, chooser, shown(chooser), choice.clone())?;
+            let hidden = choice.chooser.is_secret();
+            entrant.keep(choice.link, hidden, turn, chooser, picked);
+        }
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
@@ -517,7 +553,7 @@ fn own_entry_statics(
         false => &definition.static_abilities,
     };
     for (instance, ability) in printed.iter().chain(&given).enumerate() {
-        let mut instead = None;
+        let instead;
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
@@ -540,7 +576,11 @@ fn own_entry_statics(
                         },
                     )
                 };
-                if let Some(condition) = condition {
+                if let Some(Cond::ChoseWord { of, word }) = condition {
+                    if !txn.kept(entrant).has_word(of, word) {
+                        continue;
+                    }
+                } else if let Some(condition) = condition {
                     let (query, cmp, value, positive) = condition
                         .entry_history_test()
                         .ok_or("invalid entry counter condition")?;
@@ -554,26 +594,21 @@ fn own_entry_statics(
                 // incoming controller checked by entry_rules.
                 let count = match amount {
                     Amount::History { query } => history(query)?,
+                    // CR 107.3m: only the spell whose resolution causes this
+                    // entry supplies X. All other entries use zero.
+                    amount if *amount == Amount::announced_x() => modifiers
+                        .resolving_spell
+                        .map(|id| txn.entry(id))
+                        .transpose()?
+                        .and_then(|spell| spell.declaration.x.clone())
+                        .unwrap_or_default(),
                     Amount::Times { factor, of } if let Amount::History { query } = &**of => {
                         let mut count = history(query)?;
                         count.multiply(factor);
                         count
                     }
-                    _ => txn
-                        .cost_amount(entrant, amount)?
-                        .ok_or("unsupported entry counter amount")?,
+                    _ => Binder::holding(entrant, effects::ReadAt::Now).amount(txn, amount)?,
                 };
-                (kind, count)
-            }
-            StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-                // CR 107.3m: only the spell whose resolution causes this
-                // entry supplies X. All other entries use zero.
-                let count = modifiers
-                    .resolving_spell
-                    .map(|id| txn.entry(id))
-                    .transpose()?
-                    .and_then(|spell| spell.declaration.x.clone())
-                    .unwrap_or_default();
                 (kind, count)
             }
             _ => continue,
@@ -601,7 +636,11 @@ fn own_entry_statics(
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }
-    if !lost && prospective.characteristics.is_saga() {
+    // CR 715.3a: one with read ahead enters with the chosen number instead.
+    if !lost
+        && prospective.characteristics.is_saga()
+        && !definition.keywords.has(KeywordAbility::ReadAhead)
+    {
         counters
             .entry(CounterKind::Lore)
             .or_default()
@@ -691,7 +730,7 @@ fn prospective_characteristics(
     txn: &RulesTxn,
     object: ObjectId,
     controller: PlayerId,
-) -> Result<Characteristics, String> {
+) -> Result<mtg_contracts::Characteristics, String> {
     let current = txn.current(object)?;
     let entrant = txn.entry_draft(
         object,

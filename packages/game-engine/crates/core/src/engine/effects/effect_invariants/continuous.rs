@@ -1,11 +1,11 @@
 //! Invariants for continuous, copy, exchange, and entry resolved effects.
+use super::names_several;
 use super::replacement::valid_move_incarnation;
-use super::variable_occurrence;
 use crate::engine::effects::characteristics;
 use crate::engine::kir::NamedStep;
 use crate::engine::{
-    Instruction, ObjectId, PlayerId, Quantity, ResolvedChange, ResolvedEffect, ResolvedEffectKind,
-    RulesTxn, SpellProgram, Zone, resolution_triggers, tokens,
+    Instruction, ObjectId, Quantity, ResolvedChange, ResolvedEffect, ResolvedEffectKind, RulesTxn,
+    SpellProgram, Zone, resolution_triggers, tokens,
 };
 use mtg_contracts::kir::{
     Amount, Change, ChoiceDomain, ColorsValue, Lasting, Lasts, Node, Past, PlayerExpr, Ref,
@@ -29,7 +29,7 @@ pub(super) fn validate_exchange_control(
         && matches!(
             saved,
             [ResolvedChange::Exchange { controllers }]
-                if matches!(controllers.as_slice(), [a, b] if a != b && a.0 < 4 && b.0 < 4)
+                if matches!(controllers.as_slice(), [a, b] if a != b && txn.seating().has(*a) && txn.seating().has(*b))
         )
 }
 
@@ -131,19 +131,20 @@ pub(super) fn validate_copy_effect(
     what: &SetExpr,
     until: &Until,
     changes: &[Change],
-    target: ObjectId,
+    targets: &[ObjectId],
     values: &crate::engine::CopiedValues,
 ) -> bool {
-    // CR 707.2, 613.2a, 400.7: a copy effect on the one
-    // incarnation it captured, dropped as that one leaves;
+    // CR 707.2, 613.2a, 400.7: a copy effect on the
+    // incarnations it captured, dropped as the last leaves;
     // its saved values name a printed face (CR 707.2b).
     once && *until == e.duration.until
         && until.admits(&Lasts::Changes { what, changes })
         && matches!(changes, [Change::Copy { .. }])
-        && txn.valid_continuous_capture(e, program, what, std::slice::from_ref(&target))
-        && txn
-            .current(target)
-            .is_ok_and(|o| o.zone == Zone::Battlefield)
+        && txn.valid_continuous_capture(e, program, what, targets)
+        && targets.iter().any(|&target| {
+            txn.current(target)
+                .is_ok_and(|o| o.zone == Zone::Battlefield)
+        })
         && values.valid(txn)
 }
 
@@ -177,8 +178,9 @@ pub(super) fn valid_resolved_changes(
     announced_x: Option<&Quantity>,
 ) -> bool {
     // CR 608.2d: the domain of the decided choice above the step that
-    // binds `var`.
-    let domain = |var: u32| {
+    // binds the answer.
+    let domain = |of: &Ref| {
+        let var = of.answer_var()?;
         let (root, path) = scope;
         (0..path.len()).find_map(|depth| match root.at(&path[..depth])? {
             Node::Choose {
@@ -190,8 +192,10 @@ pub(super) fn valid_resolved_changes(
             _ => None,
         })
     };
-    let color_bounds = |var: u32| match domain(var) {
-        Some(ValueDomain::Colors { minimum, maximum }) => Some((*minimum, *maximum)),
+    let color_bounds = |of: &Ref| match domain(of) {
+        Some(ValueDomain::Colors {
+            minimum, maximum, ..
+        }) => Some((*minimum, *maximum)),
         _ => None,
     };
     let delta = |amount: &Amount, value: &Quantity| match derived_amount(amount, announced_x) {
@@ -207,13 +211,11 @@ pub(super) fn valid_resolved_changes(
     let ResolvedEffectKind::Continuous { targets, .. } = &effect.kind else {
         return false;
     };
-    // CR 611.2c, 613.4c: one delta per captured member. A delta read from
-    // each member's own stat keeps its sign (CR 107.1b, 701.10b); any other
-    // delta is read once, so every member holds the same value.
-    let pump = |amount: &Amount, axis, values: Vec<&Quantity>| {
-        amount.is_recipient_signed_stat(axis)
-            || (values.windows(2).all(|pair| pair[0] == pair[1])
-                && values.first().is_some_and(|value| delta(amount, value)))
+    // CR 611.2c, 613.4c: one delta per captured member, read once, so every
+    // member holds the same value.
+    let pump = |amount: &Amount, values: Vec<&Quantity>| {
+        values.windows(2).all(|pair| pair[0] == pair[1])
+            && values.first().is_some_and(|value| delta(amount, value))
     };
     let base = |amount: &Option<Amount>, value: &Option<Quantity>| match (amount, value) {
         (None, None) => true,
@@ -235,17 +237,14 @@ pub(super) fn valid_resolved_changes(
                     ResolvedChange::PowerToughness { deltas },
                 ) => {
                     deltas.len() == targets.len()
-                        && pump(
-                            power,
-                            Stat::Power,
-                            deltas.iter().map(|d| &d.power).collect(),
-                        )
-                        && pump(
-                            toughness,
-                            Stat::Toughness,
-                            deltas.iter().map(|d| &d.toughness).collect(),
-                        )
+                        && pump(power, deltas.iter().map(|d| &d.power).collect())
+                        && pump(toughness, deltas.iter().map(|d| &d.toughness).collect())
                 }
+                // CR 701.10b: each member's own stats, the sign kept.
+                (
+                    Change::MultiplyPowerToughness { .. },
+                    ResolvedChange::PowerToughness { deltas },
+                ) => deltas.len() == targets.len(),
                 (
                     Change::SetPowerToughness { power, toughness },
                     ResolvedChange::SetPowerToughness {
@@ -293,16 +292,23 @@ pub(super) fn valid_resolved_changes(
                 (
                     Change::Colors {
                         op,
-                        colors: ColorsValue::Chosen { var },
+                        colors: ColorsValue::Chosen { of },
                     },
                     ResolvedChange::Colors { op: saved, colors },
-                ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                ) if op == saved => color_bounds(of).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                (
+                    Change::QualityProtection { qualities },
+                    ResolvedChange::QualityProtection { qualities: saved },
+                ) => {
+                    qualities.len() == saved.len()
+                        && qualities.iter().zip(saved).all(|(q, saved)| q.answered_as(saved))
+                }
                 // CR 608.2d, 105.4: the saved keywords name the chosen colours.
                 (
                     Change::ColorProtection {
-                        colors: ColorsValue::Chosen { var },
+                        colors: ColorsValue::Chosen { of },
                     },
                     ResolvedChange::AddKeywords { keywords },
                 ) => keywords
@@ -310,7 +316,7 @@ pub(super) fn valid_resolved_changes(
                     .map(|k| k.name.fixed_protection_color())
                     .collect::<Option<Vec<_>>>()
                     .is_some_and(|colors| {
-                        color_bounds(*var).is_some_and(|(minimum, maximum)| {
+                        color_bounds(of).is_some_and(|(minimum, maximum)| {
                             mtg_contracts::kir::colors_within(&colors, minimum, maximum)
                         })
                     }),
@@ -319,7 +325,7 @@ pub(super) fn valid_resolved_changes(
                     Change::Subtypes {
                         op,
                         family,
-                        subtypes: SubtypesValue::Chosen { var },
+                        subtypes: SubtypesValue::Chosen { of },
                     },
                     ResolvedChange::Types {
                         types:
@@ -331,12 +337,12 @@ pub(super) fn valid_resolved_changes(
                     },
                 ) => {
                     (op, family) == (saved, saved_family)
-                        && matches!(subtypes.as_slice(), [subtype] if match domain(*var) {
-                            Some(ValueDomain::CreatureType) => {
+                        && matches!(subtypes.as_slice(), [subtype] if match domain(of) {
+                            Some(ValueDomain::CreatureType { .. }) => {
                                 mtg_contracts::kir::is_creature_subtype(subtype)
                             }
-                            Some(ValueDomain::BasicLandType) => {
-                                mtg_contracts::kir::is_basic_land_type(subtype)
+                            Some(ValueDomain::LandType { among }) => {
+                                among.iter().any(|kind| kind.name() == subtype)
                             }
                             _ => false,
                         })
@@ -492,9 +498,9 @@ pub(super) fn valid_entry_effect(
                 o.id.incarnation > id.incarnation
                     || (o.id == *id
                         && o.zone == Zone::Battlefield
-                        && (0..4).all(|v| {
-                            txn.object_handle_id(PlayerId(v), *id)
-                                == Ok(&effect.target_handles[v as usize])
+                        && txn.seating().all().all(|viewer| {
+                            txn.object_handle_id(viewer, *id).ok()
+                                == effect.member_handle(txn.seating(), 0, viewer)
                         }))
             },
         )
@@ -611,7 +617,7 @@ pub(super) fn valid_continuous_capture(
                         .all(|(i, t)| !targets[..i].contains(t))
             }
             SetExpr::Targets { slots } => {
-                (targets.len() <= slots.len() || variable_occurrence(txn, effect, slots))
+                (targets.len() <= slots.len() || names_several(txn, effect, slots))
                     && targets
                         .iter()
                         .enumerate()

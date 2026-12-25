@@ -1,13 +1,14 @@
 //! Constructing, quoting, and locking spell casting costs from routes, options, and targets.
+
 use super::validate::{base_option, base_symbols, entry_symbols, repeats_mana_cost, spell_symbols};
 use super::{CostLock, OpenCut, Price, locked_activation_total};
 use crate::engine::cast::BasePrice;
 use crate::engine::{
-    CardFace, CardId, CastRole, CastZone, CostTerm, Definition, FaceDownCast, Frame, ManaCost,
-    ObjectId, PlayCost, PlayerId, Quantity, RulesTxn, StackInstance, TargetEntity, Zone, cast,
-    casting, optional_costs, stack_costs, zero_mana_cost,
+    CardFace, CardId, CastRole, CastZone, Decision, Definition, FaceDownCast, Frame, ManaCost,
+    ObjectId, PlayPrice, PlayerId, Quantity, Rules, RulesTxn, Shape, StackInstance, Zone, cast,
+    casting, optional_costs, stack_costs, targets::Picks, zero_mana_cost,
 };
-use mtg_contracts::{SpendOnly, kir::PermissionMana};
+use mtg_contracts::SpendOnly;
 
 impl RulesTxn {
     /// CR 601.2c, 601.2f, 115.3: the total the top spell would lock at if
@@ -35,7 +36,7 @@ impl RulesTxn {
     }
 
     /// CR 601.2b, 601.2f: the total `entry` would lock at, had it also
-    /// announced what `declare` writes and no targets yet, and what its
+    /// announced what `declare` writes, and what its
     /// targets or an open pick could still take off.
     #[inline]
     pub(in crate::engine) fn quote_declared(
@@ -44,6 +45,29 @@ impl RulesTxn {
         declare: impl FnOnce(&mut cast::Declaration),
     ) -> Result<(ManaCost, OpenCut), String> {
         quote_declared_impl(self, entry, declare)
+    }
+
+    /// CR 601.2c, 601.2f, 602.2b: what the announced spell or ability would
+    /// lock at with each candidate of `decision` as its one target, and what
+    /// an open pick could still take off. Empty unless `decision` asks for at
+    /// most one target in all and the total waits on it.
+    #[inline]
+    pub(in crate::engine) fn target_prices(
+        &self,
+        decision: &Decision<Rules>,
+    ) -> Result<Vec<(ManaCost, OpenCut)>, String> {
+        target_prices(self, decision)
+    }
+
+    /// CR 601.2f, 602.2b: what the targets of the announced spell or ability
+    /// can change of its total.
+    pub(in crate::engine) fn targets_cut(&self, entry: &StackInstance) -> Result<OpenCut, String> {
+        let source = entry.source_id()?;
+        if entry.kind.is_spell() {
+            return self.open_target_cut(source, entry.controller, entry.cast_facts()?.from);
+        }
+        let ability = self.entry_activated(entry)?;
+        Ok((self.activation_cost_lock(source, entry.controller, Some(ability), &[])?).1)
     }
 
     #[inline]
@@ -64,6 +88,43 @@ fn quote_declared_impl(
         Some(aura) => quote_declared(&aura, quoted),
         None => quote_declared(txn, quoted),
     }
+}
+
+fn target_prices(
+    txn: &RulesTxn,
+    decision: &Decision<Rules>,
+) -> Result<Vec<(ManaCost, OpenCut)>, String> {
+    let (Frame::Targets { .. }, Shape::Pick { slots, .. }) =
+        (&txn.state.rules.frame, &decision.shape)
+    else {
+        return Ok(vec![]);
+    };
+    if slots.iter().map(|slot| slot.max).sum::<u32>() != 1 {
+        return Ok(vec![]);
+    }
+    let entry = txn.top()?;
+    let source = entry.source_id()?;
+    let spell = entry.kind.is_spell();
+    if txn.targets_cut(entry)? == OpenCut::None {
+        return Ok(vec![]);
+    }
+    (decision.candidates.iter())
+        .map(|candidate| {
+            let picks = Picks::quoted(candidate)?;
+            if spell {
+                let mut quoted = entry.clone();
+                quoted.targets = picks;
+                return quote_declared(txn, quoted);
+            }
+            let ability = txn.entry_activated(entry)?;
+            let targets: Vec<_> = picks.objects().collect();
+            let (lock, _) =
+                txn.activation_cost_lock(source, entry.controller, Some(ability), &targets)?;
+            let declared = &entry.declaration;
+            let cost = (ability.cost()).announced_mana(&declared.hybrid, declared.x.as_ref());
+            Ok((locked_activation_total(cost, lock.as_ref())?, OpenCut::None))
+        })
+        .collect()
 }
 
 /// CR 601.3b: the option of the cast face that lets it be cast from this
@@ -97,7 +158,7 @@ pub(in crate::engine) fn base_price(
     source: ObjectId,
     from: Zone,
     permission: Option<&casting::PlayPermissionId>,
-    effect: &PlayCost,
+    effect: Option<&PlayPrice>,
     chosen: &[cast::ChosenOption],
 ) -> Result<BasePrice, String> {
     let face_down = txn.is_face_down(source);
@@ -129,18 +190,20 @@ pub(in crate::engine) fn base_price(
         option,
     });
     let second = || Err("a second alternative cost for one cast".to_owned());
-    if taken.next().is_some() || alternative.is_some() && (face_down || !effect.is_printed()) {
+    if taken.next().is_some() || alternative.is_some() && (face_down || effect.is_some()) {
         return second();
     }
+    if let Some(effect) = effect {
+        return Ok(BasePrice::Effect(effect.clone()));
+    }
     Ok(match from {
-        _ if !effect.is_printed() => BasePrice::Effect(effect.clone()),
         _ if face_down => BasePrice::FaceDown,
         // CR 118.9, 118.9a, 702.34a: a permission's own alternative cost
         // replaces the mana cost and excludes every other.
         _ if permission_cost.is_some()
             || (matches!(from, Zone::Graveyard { .. }) && permission.is_some()) =>
         {
-            match permission_cost.and_then(|cost| cost.alternative.as_ref()) {
+            match permission_cost.filter(|cost| cost.replaces()) {
                 None => alternative.unwrap_or_default(),
                 Some(_) if alternative.is_some() => return second(),
                 Some(_) => BasePrice::Permission,
@@ -211,8 +274,7 @@ fn base_mana(
         BasePrice::Effect(_) if txn.is_face_down(source) || !no_mana_x => {
             return Err("a resolution cast's alternative pays no X or face-down cost".into());
         }
-        BasePrice::Effect(PlayCost::Alternative { mana }) => mana.clone(),
-        BasePrice::Effect(_) => zero_mana_cost(),
+        BasePrice::Effect(price) => price.cost().base_mana(),
         BasePrice::FaceDown if !no_mana_x => {
             return Err("a face-down cast announces no X".into());
         }
@@ -221,26 +283,26 @@ fn base_mana(
         BasePrice::Permission => {
             let cost = (cast.permission.as_ref())
                 .and_then(|id| txn.permission_cost(id))
-                .and_then(|cost| cost.alternative.as_ref())
+                .filter(|cost| cost.replaces())
                 .ok_or("missing permission price")?;
-            match cost {
-                PermissionMana::OwnManaCost
-                    if definition.characteristics.front_face_mana_value.is_some() =>
-                {
-                    return Err("a face without a mana cost pays none".into());
-                }
-                PermissionMana::OwnManaCost => printed(),
-                PermissionMana::Cost(_) if !no_mana_x => {
+            if !cost.own_mana() {
+                if !no_mana_x {
                     return Err("a stated alternative cost announces no X".into());
                 }
-                PermissionMana::Cost(mana) => mana.clone(),
+                return Ok(cost.cost().base_mana());
             }
+            if definition.characteristics.front_face_mana_value.is_some() {
+                return Err("a face without a mana cost pays none".into());
+            }
+            printed()
         }
         BasePrice::Option { .. } if !no_mana_x => {
             return Err("a stated alternative cost announces no X".into());
         }
         BasePrice::Option { face, option } => {
-            base_option(txn, source, definition, (*face, option))?.mana_paid()
+            base_option(txn, source, definition, (*face, option))?
+                .cost()
+                .base_mana()
         }
     })
 }
@@ -293,18 +355,13 @@ fn spell_price(
             .as_ref()
             .filter(|modal| modal.selections.contains_key(&mask))
             .ok_or("unknown mode selection for spell cost")?;
-        price.terms.extend(
-            (modal.selected_cost_terms(mask, false)?.into_iter()).filter_map(|term| match term {
-                CostTerm::Mana { cost } => Some(cost),
-                _ => None,
-            }),
-        );
+        price.terms.extend(modal.selected_cost(mask, false)?.mana);
     }
     // CR 118.8, 601.2f: the mana every cast of the card adds.
     for option in definition.cast_options.iter().filter(|o| o.required()) {
-        if let Some(mana) = &option.mana {
+        if let Some(mana) = option.cost().base() {
             let mut owed = mana.clone();
-            let x = mtg_contracts::x_part(option.x, declared.x.as_ref());
+            let x = mtg_contracts::x_part(option.cost().xs(), declared.x.as_ref());
             add_x(&mut owed, x);
             price.terms.push(owed);
         }
@@ -312,12 +369,15 @@ fn spell_price(
     for row in chosen {
         let option = row
             .option
-            .resolve(definition)
+            .priced(definition)
             .ok_or("foreign additional cost")?;
         if let Some(picked) = &row.picked {
             price.less.add(&picked.less);
         }
-        if let Some(mana) = option.mana.as_ref().filter(|_| option.announced_extra()) {
+        if let Some(less) = option.taken_once().filter(|_| row.times > 0) {
+            price.less.add(&i64::from(less).into());
+        }
+        if let Some(mana) = option.cost().base().filter(|_| option.announced_extra()) {
             let mut owed = zero_mana_cost();
             for _ in 0..row.times {
                 owed.add(mana);
@@ -344,7 +404,7 @@ pub(crate) fn price_cast(
     caster: PlayerId,
     from: Zone,
     permission: Option<&casting::PlayPermissionId>,
-    effect: &PlayCost,
+    effect: Option<&PlayPrice>,
     declared: &cast::Declaration,
 ) -> Result<(BasePrice, ManaCost), String> {
     let base = base_price(txn, source, from, permission, effect, declared.chosen())?;
@@ -372,7 +432,8 @@ fn quote_declared(
         let declared = &quoted.declaration;
         let cost = txn
             .entry_activated(&quoted)?
-            .announced_cost(&declared.hybrid, declared.x.as_ref());
+            .cost()
+            .announced_mana(&declared.hybrid, declared.x.as_ref());
         let lock = quoted.payment.lock.as_ref();
         return Ok((locked_activation_total(cost, lock)?, OpenCut::None));
     }
@@ -380,13 +441,17 @@ fn quote_declared(
     let cast = quoted.cast.as_mut().ok_or("missing quoted cast")?;
     cast.base = base;
     let from = cast.from;
-    let mut open = txn.open_target_cut(quoted.source_id()?, quoted.controller, from)?;
+    let targets = u32::try_from(quoted.targets.count()).map_err(|_| "target count")?;
+    let mut open = match targets {
+        0 => txn.open_target_cut(quoted.source_id()?, quoted.controller, from)?,
+        _ => OpenCut::None,
+    };
     for slot in optional_costs::pick_slots(txn, &quoted)? {
         if slot.picked.is_none() {
             open = open.and(&optional_costs::most_reduction(txn, &quoted, slot.option)?);
         }
     }
-    Ok((spell_lock_at(txn, &quoted, 0)?.1, open))
+    Ok((spell_lock_at(txn, &quoted, targets)?.1, open))
 }
 
 fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
@@ -402,7 +467,7 @@ fn lock_spell_cost(txn: &mut RulesTxn) -> Result<(), String> {
         stack_costs::validate_hybrid_choice(&symbols, &entry.declaration.hybrid)?;
     }
     // CR 601.2c, 601.2f: the targets are announced; the total reads them.
-    let targets = u32::try_from(txn.bound_target_count(entry)).map_err(|_| "target count")?;
+    let targets = u32::try_from(entry.targets.count()).map_err(|_| "target count")?;
     let (lock, total) = spell_lock_at(txn, entry, targets)?;
     let entry = txn
         .rules_mut()
@@ -422,19 +487,13 @@ fn quote_announced_targets_cost(
     viewer: PlayerId,
     adding: u32,
 ) -> Result<ManaCost, String> {
-    let open = matches!(
-        txn.state.rules.frame,
-        Frame::Targets { .. }
-            | Frame::PlayerTargets { .. }
-            | Frame::StackTargets { .. }
-            | Frame::EntityTargets { .. }
-    );
+    let open = matches!(txn.state.rules.frame, Frame::Targets { .. });
     let entry = txn.top()?;
     if !open || entry.controller != viewer || !entry.kind.is_spell() || entry.payment.lock.is_some()
     {
         return Err("no spell of this player is announcing targets".into());
     }
-    let targets = u32::try_from(txn.bound_target_count(entry))
+    let targets = u32::try_from(entry.targets.count())
         .ok()
         .and_then(|n| n.checked_add(adding))
         .ok_or("target count")?;
@@ -471,7 +530,7 @@ fn spell_lock_at(
     entry: &StackInstance,
     targets: u32,
 ) -> Result<(CostLock, ManaCost), String> {
-    let chosen = entry_object_targets(entry);
+    let chosen = entry.targets.priced(txn);
     let cast = entry.cast_facts()?;
     let source = entry.source_id()?;
     let lock = txn.cost_lock_inputs(
@@ -484,22 +543,4 @@ fn spell_lock_at(
     )?;
     let total = txn.construct_spell_cost(source, cast, &entry.declaration, &lock)?;
     Ok((lock, total))
-}
-
-/// CR 115.1, 601.2c: the objects `entry` announced as targets so far.
-pub(in crate::engine) fn entry_object_targets(entry: &StackInstance) -> Vec<ObjectId> {
-    entry
-        .targets
-        .iter()
-        .copied()
-        .chain(
-            entry
-                .entity_targets
-                .iter()
-                .filter_map(|target| match target {
-                    TargetEntity::Object { object } => Some(*object),
-                    TargetEntity::Player { .. } => None,
-                }),
-        )
-        .collect()
 }

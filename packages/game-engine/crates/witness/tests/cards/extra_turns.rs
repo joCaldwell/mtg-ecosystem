@@ -45,8 +45,11 @@ fn told<T: PartialEq>(
     part: impl Fn(VisibleTableEvent) -> Option<T>,
 ) -> Vec<T> {
     let seats = g.capture_table_events(run);
-    let [first, rest @ ..] =
-        seats.map(|seat| seat.into_iter().filter_map(&part).collect::<Vec<_>>());
+    let mut rest: Vec<_> = seats
+        .into_iter()
+        .map(|seat| seat.into_iter().filter_map(&part).collect::<Vec<_>>())
+        .collect();
+    let first = rest.remove(0);
     assert!(rest.iter().all(|seat| *seat == first));
     first
 }

@@ -174,9 +174,14 @@ impl PendingBatch {
                             object: Ref::Source,
                         } => Some(vec![game.entry(frame.stack_id)?.source_id()?]),
                         SetExpr::One {
-                            object: Ref::Target { slot },
+                            object: Ref::Target { slot, member },
                         } => Some(
-                            game.legal_kernel_object_targets(frame, std::slice::from_ref(slot))?,
+                            (frame.legal_object(
+                                game.entry(frame.stack_id)?,
+                                TargetUse::of(slot, member),
+                            ))
+                            .into_iter()
+                            .collect(),
                         ),
                         SetExpr::Targets { slots } => {
                             Some(game.legal_kernel_object_targets(frame, slots)?)
@@ -465,7 +470,7 @@ fn settlement_decision(
     let Some((player, recipient, pairs)) = txn.damage_offer(group)? else {
         return Ok(None);
     };
-    if txn.automatic_damage_pair(&pairs) {
+    if txn.automatic_damage_pair(group, &pairs) {
         return Ok(None);
     }
     Ok(Some(
@@ -626,7 +631,7 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
     if let Some(damage) = batch.damage_mut()
         && let Some((_, _, pairs)) = txn.damage_offer(damage)?
     {
-        let automatic = txn.automatic_damage_pair(&pairs);
+        let automatic = txn.automatic_damage_pair(damage, &pairs);
         let input = txn.rules_mut().pending.take();
         let mut pairs = pairs;
         if automatic

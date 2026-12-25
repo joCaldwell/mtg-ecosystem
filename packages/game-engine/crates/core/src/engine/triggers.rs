@@ -29,22 +29,20 @@ pub(super) use targeting::TargetTriggerDraft;
 pub(super) mod witness;
 
 use crate::query::{PlayerView, player_in};
+pub use binding::EventBinding;
 use binding::EventObjectEvidence;
-pub use binding::{EventBinding, PaidResolutionCost};
 use events::AttackDefenderKey;
 pub use events::{AttackDestination, DeclaredAttacker, GroupMember, TriggerEventWitness};
 use history_query::HistoryFact;
 pub use matching::CreatureTypeSet;
-#[cfg(feature = "testkit")]
-pub use matching::damage_matches;
 pub(in crate::engine) use matching::{
-    Frozen, SharedValues, cast_facts_hold, cast_spell_holds, cast_zone_holds, frozen_role, holds,
-    predicate_holds, step_begins, step_pattern_holds,
+    Frozen, SharedValues, all_hold, cast_facts_hold, cast_spell_holds, cast_zone_holds,
+    frozen_role, holds, most, most_alike, names, step_begins, step_pattern_holds,
 };
 use matching::{
     attack_count, attack_declaration_holds, combatant_holds, copy_spell_holds,
-    counter_pattern_holds, identity_holds, in_turn_window, mana_producer_holds,
-    produced_type_holds, spent_on, tap_payment_holds, type_comparison_sets,
+    counter_pattern_holds, identity_holds, in_turn_window, produced_type_holds, spent_on,
+    tap_payment_holds, type_comparison_sets,
 };
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern, Pred, Ref};
 
@@ -164,7 +162,7 @@ impl TriggerInstance<'_> {
         enchanted_player: Option<PlayerId>,
     ) -> Result<(), String> {
         if enchanted_player.is_some_and(|p| {
-            !txn.state.rules.original_seating.contains(&p)
+            !txn.seating().has(p)
                 || !matches!(self.ability, EffectiveTriggerAbility::Intrinsic { .. })
         }) {
             return Err("invalid enchanted player evidence".into());
@@ -185,6 +183,9 @@ impl TriggerInstance<'_> {
             PlayerView {
                 you: self.controller,
                 enchanted_player,
+                chosen: (self.source_facts)
+                    .map(|facts| facts.kept().players())
+                    .unwrap_or_default(),
             },
         )
     }
@@ -199,6 +200,16 @@ pub struct TriggerPlacement {
     remaining: Vec<PlayerId>,
     before: u64,
     order: Vec<TriggerId>,
+}
+impl TriggerPlacement {
+    /// The triggers equal to `entry`'s that are still to be put on the stack.
+    pub(in crate::engine) fn equal_waiting(&self, txn: &RulesTxn, entry: &StackInstance) -> usize {
+        (txn.state.rules.pending_triggers.iter())
+            .filter(|t| t.id.0 < self.before && t.controller == entry.controller)
+            .filter(|t| t.source_key == entry.source_key)
+            .filter(|t| matches!(&entry.kind, StackKind::Triggered { ability, .. } if *ability == t.ability))
+            .count()
+    }
 }
 /// Batch occurrences and completed casts have independent identity domains.
 /// The untagged batch alternative preserves the existing {batch,path} bytes;
@@ -397,11 +408,11 @@ testkit_fields! {
         /// of the original spell, and even removal of the target.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub(super) announcement: Option<spell_copy::SpellAnnouncement>,
-        /// CR 601.2c: the permanents the spell targets as it becomes cast.
+        /// CR 115.9c, 601.2c: the different things chosen as its targets.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pub targets: Vec<ObjectId>,
-        /// Those permanents' facts as the spell became cast, recorded only
-        /// for an observer whose pattern reads them.
+        pub targets: Vec<Candidate<Rules>>,
+        /// The facts of the permanents among them as the spell became cast,
+        /// recorded only for an observer whose pattern reads them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) target_facts: Vec<ObjectBefore>,
         /// CR 903.3: the caster's commanders' creature types as the spell

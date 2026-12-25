@@ -1,61 +1,4 @@
 use super::*;
-use std::collections::BTreeSet;
-
-/// CR 614.1c, 614.12: a public value chosen by the entering controller.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "choose", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EntryChoiceSpec {
-    /// CR 105.1: one of the five colors other than those in `excluding`
-    /// ("choose a color other than green").
-    Color {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        excluding: Vec<crate::Color>,
-    },
-    CreatureType,
-    Player {
-        opponent: bool,
-    },
-    /// CR 614.12c, 607.2m: one of the printed anchor words. Each word's
-    /// linked triggered abilities (indices into the definition's
-    /// `triggered`) exist only while it is the permanent's entry choice.
-    Anchor {
-        options: Vec<AnchorOption>,
-    },
-}
-
-/// CR 614.12c: one anchor word and the triggered abilities it marks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AnchorOption {
-    pub word: String,
-    pub triggered: Vec<u32>,
-}
-
-impl EntryChoiceSpec {
-    /// CR 614.12c: the word whose choice keeps triggered ability `index`,
-    /// if an anchor word marks it.
-    pub fn linked_word(&self, index: u32) -> Option<&str> {
-        let Self::Anchor { options } = self else {
-            return None;
-        };
-        options
-            .iter()
-            .find(|option| option.triggered.contains(&index))
-            .map(|option| option.word.as_str())
-    }
-
-    /// Whether the entering controller chooses a color (CR 105.1).
-    pub fn is_color(&self) -> bool {
-        matches!(self, Self::Color { .. })
-    }
-
-    /// Whether `color` is a legal answer to a color choice: one of the five
-    /// colors (CR 105.1, colorless is not a color) and not excluded.
-    pub fn admits_color(&self, color: crate::Color) -> bool {
-        matches!(self, Self::Color { excluding } if color != crate::Color::C && !excluding.contains(&color))
-    }
-}
 
 /// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
 /// copy, read without them, has card type `if_type`. They join the
@@ -119,32 +62,6 @@ pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
             && matches!(affects, Scope::Matching { filter, .. } if planeswalkers(filter)))
 }
 
-/// CR 107.3, 614.12: a defined value reads the common prior battlefield.
-/// A multiplier scales a counted amount, never another multiplier. CR 105.1,
-/// 400.7d, 903.8: a cast history is the mana or the colours spent on the
-/// entrant's own cast, or the controller's commander casts from the command
-/// zone; any other history is one read once.
-fn entry_amount(amount: &Amount, own: &[crate::CastOption]) -> bool {
-    let counted = |a: &Amount| {
-        matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
-        if cost_amount(a) && !graveyard_other(set))
-            || matches!(a, Amount::CostPayments { options } if counts_repeatable(own, options))
-            || matches!(a, Amount::History { query }
-                if query.cast_number() && query.named_cast().is_none()
-                    || query.entry_damage()
-                    || cost_amount(a))
-    };
-    match amount {
-        Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::CostPayments { .. } | Amount::Count { .. } | Amount::History { .. } => {
-            counted(amount)
-        }
-        Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
-        Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
-        _ => false,
-    }
-}
-
 /// What an entrant can have instead of counters: haste with no end is all
 /// that an object keeps of its entry.
 fn declined_entry(keywords: &[Keyword]) -> bool {
@@ -186,56 +103,77 @@ pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) ->
         && otherwise.as_deref().is_none_or(declined_entry)
 }
 
-/// CR 400.7, 614.12: an entrant counted from a graveyard is still its
-/// former card there, a different object from the prospective permanent, so
-/// "other" cannot exclude it. No printed entry count says "other ... card in
-/// a graveyard"; such a count is rejected rather than counting the entrant.
-fn graveyard_other(set: &SetExpr) -> bool {
-    matches!(
-        set,
-        SetExpr::Matching { zone: ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }, filter }
-            if filter.0.iter().any(|atom| matches!(atom, Atom::IsNot { .. }))
-    )
-}
-
 /// CR 614.12: a battlefield count the pre-entry reader answers before any
 /// color-changing effect applies to the entrant.
 pub(in crate::kir) fn entry_pred(filter: &Pred) -> bool {
-    predicate_in_layer(filter, Layer::Color)
+    Site::permanents(Moment::Below(Layer::Color)).answers(filter)
 }
 
-pub(super) fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool {
-    pred.0.iter().all(|atom| {
-        let color = match atom {
-            Atom::SourceChosenColor {} => true,
-            Atom::SourceChosenCreatureType {} => false,
-            Atom::AnyOf { alternatives } => {
-                return alternatives
-                    .iter()
-                    .all(|p| choice_predicate_linked(p, definition));
-            }
-            _ => return true,
-        };
-        entry_choice(definition, color)
+/// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
+pub(in crate::kir) fn answers_linked(pred: &Pred, definition: &crate::Definition) -> bool {
+    let mut read = vec![];
+    pred.answers_read(&mut read);
+    let links = Links::of(definition);
+    read.iter().all(|(of, what)| links.answers(of, *what))
+}
+
+/// CR 607.2d: whether each word `condition` reads is one `definition` chooses.
+pub(in crate::kir) fn words_linked(condition: &Cond, definition: &crate::Definition) -> bool {
+    !condition.any_cond(&mut |c| {
+        matches!(c, Cond::ChoseWord { of, .. }
+            if (of.answer_link()).and_then(|link| Links::of(definition).kind(link))
+                != Some(RefKind::Word))
     })
 }
 
-/// Whether `definition` chooses a color (`color`) or a creature type as it
-/// enters (CR 614.12).
-pub(crate) fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
-    definition
-        .static_abilities
-        .iter()
-        .any(|ability| match &ability.effect {
-            StaticEffect::ChooseOnEntry { choice } => {
-                if color {
-                    choice.is_color()
-                } else {
-                    *choice == EntryChoiceSpec::CreatureType
-                }
+/// CR 614.12: the shape of one choice made as a permanent enters.
+fn entry_choice_valid(
+    choice: &EntryChoice,
+    definition: &crate::Definition,
+) -> Result<(), &'static str> {
+    let unique = (definition.entry_choices())
+        .filter(|other| other.link == choice.link)
+        .count()
+        == 1;
+    if !unique || choice.link as usize >= Links::MOST {
+        return Err("entry-choice:link");
+    }
+    // CR 702.104a: or the player an earlier of these choices named.
+    let named = |player: &PlayerExpr| {
+        (definition.entry_choices())
+            .take_while(|other| other.link != choice.link)
+            .any(|other| {
+                Some(other.link) == player.answer_link()
+                    && other.domain.answer() == Some(RefKind::Player)
+            })
+    };
+    if !matches!(&choice.chooser, ChoiceBy::Decision { player, .. } if player.is_you() || named(player))
+    {
+        return Err("entry-choice:chooser");
+    }
+    match &choice.domain {
+        // One value the game can list or count.
+        ChoiceDomain::Value { kind }
+            if kind.offers()
+                && !matches!(kind, ValueDomain::CounterKind)
+                && !matches!(kind, ValueDomain::Colors { maximum, .. } if *maximum != 1) => {}
+        domain @ ChoiceDomain::Players { players, .. }
+            if domain.answer() == Some(RefKind::Player)
+                && everyone(players)
+                && !players.is_you() => {}
+        // CR 614.12c: distinct words, read by abilities of the card.
+        ChoiceDomain::Words { words } => {
+            let marked = |word: &String| {
+                (definition.static_abilities.iter())
+                    .any(|ability| ability.effect.anchor() == Some((choice.link, word)))
+            };
+            if !distinct_words(words) || !words.iter().any(marked) {
+                return Err("entry-choice:anchor");
             }
-            _ => false,
-        })
+        }
+        _ => return Err("entry-choice"),
+    }
+    Ok(())
 }
 
 pub(super) fn validate_entry(
@@ -246,38 +184,9 @@ pub(super) fn validate_entry(
     let kind = definition.characteristics.kind;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
     match effect {
-        // CR 105.1: an exclusion names distinct colors and leaves one.
-        StaticEffect::ChooseOnEntry {
-            choice: EntryChoiceSpec::Color { excluding },
-        } if !excluding.is_empty()
-            && (excluding.contains(&crate::Color::C)
-                || excluding.len() >= 5
-                || excluding.iter().collect::<BTreeSet<_>>().len() != excluding.len()) =>
-        {
-            invalid("entry-choice:excluding")
+        StaticEffect::ChooseOnEntry { choice } if on_battlefield => {
+            entry_choice_valid(choice, definition).or_else(invalid)
         }
-        // CR 614.12c: two distinct words, each marking triggered
-        // abilities of this definition that no other word marks.
-        StaticEffect::ChooseOnEntry {
-            choice: EntryChoiceSpec::Anchor { options },
-        } if !on_battlefield
-            || options.len() != 2
-            || options[0].word == options[1].word
-            || options.iter().any(|o| {
-                o.word.trim().is_empty()
-                    || o.triggered.is_empty()
-                    || o.triggered
-                        .iter()
-                        .any(|&i| i as usize >= definition.triggered.len())
-            })
-            || options[0]
-                .triggered
-                .iter()
-                .any(|i| options[1].triggered.contains(i)) =>
-        {
-            invalid("entry-choice:anchor")
-        }
-        StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
         StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
         StaticEffect::EnterAsCopy {
             choices,
@@ -308,7 +217,7 @@ pub(super) fn validate_entry(
         StaticEffect::EntersTapped { affects, condition } => match affects {
             Scope::Source if on_battlefield => match condition {
                 None => Ok(()),
-                Some(condition) if check_cond(CondSite::Entry, condition).is_ok() => Ok(()),
+                Some(condition) if entry_condition(condition) => Ok(()),
                 Some(_) => invalid("conditional-entry-tapped"),
             },
             Scope::Matching {
@@ -341,7 +250,7 @@ pub(super) fn validate_entry(
             if on_battlefield
                 && kind == CardKind::Land
                 && !filter.0.is_empty()
-                && super::super::check::hidden_card_filter(filter)
+                && described(&Plain::CARD, filter).is_ok()
             {
                 Ok(())
             } else {
@@ -354,15 +263,11 @@ pub(super) fn validate_entry(
             optional,
             each: Some(each),
         } => {
-            let one = crate::ChosenObjectCost {
-                count: crate::CostQuantity::fixed(1),
-                ..cost.clone()
-            };
             if on_battlefield
                 && !optional
-                && cost.action == crate::ChosenCostAction::Sacrifice
-                && matches!(cost.count, crate::CostQuantity::AnyNumber)
-                && one.valid()
+                && cost.act == crate::kir::Act::Sacrifice
+                && matches!(cost.n, crate::kir::CostN::Any)
+                && cost.valid_counting_x()
                 && each.counter.admitted()
                 && each
                     .amount
@@ -381,26 +286,19 @@ pub(super) fn validate_entry(
             each: None,
         } => {
             let action = matches!(
-                cost.action,
-                crate::ChosenCostAction::Sacrifice | crate::ChosenCostAction::Discard
+                cost.act,
+                crate::kir::Act::Sacrifice | crate::kir::Act::Discard
             );
             if on_battlefield
                 && action
                 && cost.valid()
                 && cost
-                    .fixed_count()
+                    .count()
                     .is_some_and(|count| count == 1 || count > 1 && !optional)
             {
                 Ok(())
             } else {
                 invalid("entry-gift")
-            }
-        }
-        StaticEffect::EntersWithAnnouncedXCounters { kind } => {
-            if on_battlefield && kind.admitted() {
-                Ok(())
-            } else {
-                invalid("entry-counters:announced-x")
             }
         }
         StaticEffect::EntersWithCounters {
@@ -413,8 +311,10 @@ pub(super) fn validate_entry(
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
                 Scope::Source => condition.as_ref().is_none_or(|c| {
-                    fixed
-                        && c.entry_history_test().is_some_and(|(query, ..)| {
+                    let chosen = matches!(c, Cond::ChoseWord { of, .. }
+                        if of.answer_link().is_some() && words_linked(c, definition));
+                    chosen
+                        || c.entry_history_test().is_some_and(|(query, ..)| {
                             query
                                 .paid_options()
                                 .is_none_or(|paid| definition.declares_paid(paid))
@@ -439,7 +339,15 @@ pub(super) fn validate_entry(
                 && scope
                 && otherwise.as_deref().is_none_or(declined_entry)
                 && entry_counter_kind(kind, affects)
-                && entry_amount(amount, &definition.cast_options)
+                && ((Counting {
+                    site: Site {
+                        links: Links::of(definition),
+                        ..Site::permanents(Moment::Now)
+                    },
+                    read: Read::Entry(&definition.cast_options),
+                })
+                .supplies(amount)
+                    || *affects == Scope::Source && *amount == Amount::announced_x())
             {
                 Ok(())
             } else {

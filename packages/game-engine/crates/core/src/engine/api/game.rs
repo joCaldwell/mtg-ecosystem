@@ -32,7 +32,7 @@ pub struct SnapshotWriteInfo {
 }
 testkit_fields! {
     pub struct RulesTxn {
-        pub(in crate::engine) opening_library_sizes: [u32; 4],
+        pub(in crate::engine) opening_library_sizes: Seats<u32>,
         // Admitted metadata is immutable for this executor and all staged forks.
         pub(in crate::engine) prepared: Arc<Prepared>,
         // Only the sampled-world builder may install anonymous, public history.
@@ -156,7 +156,7 @@ impl RulesTxn {
                 (
                     c.id,
                     Object {
-                        entry_selection: None,
+                        choices: vec![],
                         completion_costs: None,
                         exiled_face_down: None,
                         phased_out: None,
@@ -220,7 +220,8 @@ impl RulesTxn {
             })
             .collect();
         let opening_library_sizes = prepared.config.initial_library_sizes();
-        let mut graveyards: [Vec<ObjectId>; 4] = Default::default();
+        let seating = prepared.seating();
+        let mut graveyards = seating.seats(|_| Vec::<ObjectId>::new());
         // A scenario's card list supplies the order of its preloaded piles.
         for card in &prepared.config.cards {
             if let Zone::Graveyard { owner } = card.zone {
@@ -237,13 +238,13 @@ impl RulesTxn {
                 revision: 0,
                 rule_steps: 0,
                 room: capacities::ROOMS[0],
-                players: (0..4)
-                    .map(|p| Player {
+                players: (seating.all())
+                    .map(|player| Player {
                         temptations: Quantity::zero(),
                         counters: BTreeMap::new(),
                         steps: StepCounts::default(),
                         failed_draw: false,
-                        life: prepared.config.initial_life(PlayerId(p)),
+                        life: prepared.config.initial_life(player),
                         mana: ManaUnits::new(),
                         status: PlayerStatus::Live,
                         last_known: None,
@@ -256,7 +257,7 @@ impl RulesTxn {
                 history: Shared::default(),
                 timestamps,
                 priority: PlayerId(0),
-                passes: SmallPlayers::new(),
+                passes: SeatList::new(),
                 next_stack_id: 0,
                 stack: vec![].into(),
                 frames: vec![],
@@ -270,6 +271,7 @@ impl RulesTxn {
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
                     action_uses: Shared::default(),
+                    ability_uses: Shared::default(),
                     tokens: Arc::default(),
                     emblems: Vec::new(),
                     typed_fault: None,
@@ -277,12 +279,16 @@ impl RulesTxn {
                         .match_start()
                         .map(|(seed, starting_player)| {
                             MatchState::new(
+                                seating,
                                 seed,
                                 starting_player,
                                 opening_library_sizes[starting_player.0 as usize],
                             )
                         })
-                        .or_else(|| prepared.config.initial.seed.map(MatchState::scenario)),
+                        .or_else(|| {
+                            let seed = prepared.config.initial.seed?;
+                            Some(MatchState::scenario(seating, seed))
+                        }),
                     effects: vec![].into(),
                     pending_effects: vec![],
                     next_effect_id: 0,
@@ -316,8 +322,7 @@ impl RulesTxn {
                     day_night: None,
                     previous_turn_owner: None,
                     citys_blessing: BTreeSet::new(),
-                    original_seating: (0..4).map(PlayerId).collect(),
-                    cast_uses: std::array::from_fn(|_| vec![]),
+                    cast_uses: seating.seats(|_| vec![]),
                     commanders: Shared::new(CommanderLedger::new()),
                     commander_returns: BTreeSet::new(),
                     pending_concessions: vec![],
@@ -327,9 +332,7 @@ impl RulesTxn {
                 }),
             }),
             knowledge: KnowledgeState {
-                visibility: ViewerSlots::four(std::array::from_fn(|_| {
-                    visibility::Knowledge::default().into()
-                })),
+                visibility: seating.seats(|_| visibility::Knowledge::default().into()),
             },
             audit: AuditState {
                 external_inputs: Shared::default(),
@@ -394,7 +397,8 @@ impl RulesTxn {
             priority_cache: std::sync::OnceLock::new(),
             in_rule_step: false,
             published: self.published.clone(),
-            table_events: self.table_events.as_ref().map(|_| Box::default()),
+            table_events: (self.table_events.as_ref())
+                .map(|_| Box::new(publish::table_events::TableEvents::new(self.seating()))),
             actual_journal: self.actual_journal.clone(),
             prospective_entry: self.prospective_entry.clone(),
             step_first_batch: self.step_first_batch,

@@ -1,7 +1,8 @@
+import type { Observation } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, isRoom, LOCKED_ROOM, printedFaces, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
 export const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
@@ -51,9 +52,39 @@ export function grantLines({ granted_abilities: grants = [] }: VisibleObject): s
   return [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
 }
 
+/** What one answer to a choice names. */
+export function answerWords(value: NonNullable<VisibleObject['choices']>[number]['value'], name: (player: number) => string): string {
+  switch (value.chosen) {
+    case 'color': return COLOR_WORDS[value.color] ?? value.color;
+    case 'creature_type': case 'land_type': return value.kind;
+    case 'card_type': return value.kind[0]!.toUpperCase() + value.kind.slice(1);
+    case 'number': return value.number;
+    case 'parity': return value.odd ? 'Odd' : 'Even';
+    case 'word': return value.word;
+    case 'card_name': return value.name;
+    case 'player': return name(value.player);
+    case 'hidden': return 'Not revealed';
+  }
+}
+
+type DecisionContext = NonNullable<Observation['decision_context']>;
+/** What core says forbids casting `card`, or using its abilities, now (CR 101.2, 601.3, 602.5, 702.61a): each rule in
+ * its words, after the card that makes it where `named` knows one. A rule in `told`, the card's own bans, is left out. */
+export function stoppedCast(context: Pick<DecisionContext, 'stopped'> | null | undefined, card: string,
+  named: (by: NonNullable<DecisionContext['source']>) => string | undefined, told: VisibleObject['activation_bans'] = []): string[] {
+  return [...new Set((context?.stopped ?? []).flatMap(({ cards, abilities, by, text }) => {
+    const name = by && named(by), what = cards.includes(card) ? 'cast' : abilities?.includes(card) && !told.some((ban) => ban.text === text) ? 'use abilities' : null;
+    return what ? [cant(what, name, text)] : [];
+  }))];
+}
+
+const cant = (what: string, name: string | null | undefined, text: string) => `Can't ${what}${name ? ` (${name})` : ''}: ${text}`;
+/** Each rule that switches off an ability this permanent has (CR 602.5). */
+export const bannedAbilities = (object: VisibleObject): string[] => (object.activation_bans ?? []).map(({ name, text }) => cant('use abilities', name, text));
+
 /** What core states about a permanent now and its printed card cannot show:
  * gained keywords and protections (CR 613.1f, 707.2; lost ones are struck marks), granted
- * abilities (CR 113.10a), combat restrictions, an activation ban and a choice made as it entered.
+ * abilities (CR 113.10a), combat restrictions, activation bans and a choice made as it entered.
  * With its printed abilities lost, every keyword and protection it has now came from something else. */
 export function objectState(object: VisibleObject, name: (player: number) => string): string[] {
   const lost = object.printed_abilities_lost;
@@ -62,17 +93,13 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   // Core's granting lines; a count by kind while any lacks one.
   const lines = grantLines(object), granted = new Map<string, number>();
   if (!lines) for (const grant of object.granted_abilities ?? []) granted.set(grant.kind, (granted.get(grant.kind) ?? 0) + 1);
-  const choice = object.entry_selection;
   return [
     gained ? `Gained: ${gained}` : null,
     ...(lines ?? []),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => restriction.label),
-    object.activation_ban === 'all' ? "Its activated abilities can't be activated"
-      : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
-    !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
-      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}`
-      : choice.chosen === 'anchor' ? `Chosen: ${choice.word}` : `Chosen player: ${name(choice.player)}`,
+    ...bannedAbilities(object),
+    ...(object.choices ?? []).map(({ label, value }) => `${label}: ${answerWords(value, name)}`),
   ].filter((fact): fact is string => fact !== null);
 }
 
@@ -201,7 +228,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
     name: f.name,
-    image: f.image_url ? images(f.image_url, object.zone.zone) : null,
+    ...printingImage(printed, object, f, images),
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
     manaCost: object.copy_exceptions?.no_mana_cost ? null : f.mana_cost ?? null,

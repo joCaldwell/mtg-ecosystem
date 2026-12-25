@@ -49,7 +49,7 @@ export type PlayStackSplit = ((card: PlayCard) => string) & { readonly apart?: (
 
 /** Splits stacks by the host's advertised offer for each card, so a chosen
  * copy (an attacker, a target) leaves its stack and the next copy stays
- * choosable on its own. Quiet and grouped offers (a land that only taps
+ * choosable on its own, and copies of different prices stand apart. Quiet and grouped offers (a land that only taps
  * for mana, a source paying a cost) split nothing: tapped and untapped copies still share a slot.
  * Copies one number picks from (`PlayAdapter.pile`) stay together, chosen or not, but for attackers of different seats. Undefined when the
  * host offers nothing. */
@@ -61,7 +61,7 @@ export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate' | 'amount'
     const pile = adapter.pile?.(card.id);
     if (pile) return JSON.stringify([pile, card.attack?.label]);
     const candidate = offer(card.id);
-    return candidate && !candidate.quiet && !candidate.grouped ? JSON.stringify(candidate) : '';
+    return candidate && (candidate.price || !candidate.quiet && !candidate.grouped) ? JSON.stringify(candidate) : '';
   }, { apart: (card: PlayCard) => !!adapter.pile?.(card.id) });
 }
 
@@ -133,15 +133,15 @@ export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAda
   if (!offer) return 0;
   return cards.reduce((sum, card) => sum + [card, ...attachmentTree(card)].reduce((n, { id }) => {
     const candidate = offer(id);
-    return n + (candidate && !candidate.quiet && !candidate.picked ? Math.max(1, candidate.count ?? 1) : 0);
+    return n + (candidate && !candidate.quiet && !candidate.dark && !candidate.picked ? Math.max(1, candidate.count ?? 1) : 0);
   }, 0), 0);
 }
 
-/** How many choices the host still offers among these piles' cards, quiet and chosen ones aside. */
+/** How many choices the host still offers among these piles' cards, quiet, dark and chosen ones aside. */
 export function pileCandidates(piles: readonly PlayPile[] | undefined, adapter: Pick<PlayAdapter, 'candidate'>): number {
   const offer = adapter.candidate?.bind(adapter);
   if (!offer || !piles) return 0;
-  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet && !c.picked; }).length, 0);
+  return piles.reduce((sum, pile) => sum + (pile.ids ?? []).filter((id) => { const c = offer(id); return c && !c.quiet && !c.dark && !c.picked; }).length, 0);
 }
 
 /** A lane's cards as the fit counts them. `attackers`: its attackers keep in

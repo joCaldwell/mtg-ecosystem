@@ -4,6 +4,8 @@ export type { BoardExport, BoardRefusal, BoardStart, DropKind, NotNow };
 export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
 /** One of the owner's decks at a revision. */
 export interface GameDeck {
+  /** Private launch data by Oracle ID and copy, excluded from browser game records. */
+  deck_looks?: Record<string, (string | null)[]>;
   deck_id: number;
   revision: number;
   cards: GameCards;
@@ -19,7 +21,7 @@ export interface PreconDeck {
 }
 export type SeatDeck = GameDeck | PreconDeck;
 /** A seat's deck choice; seat 0 is the human player.
- * `controller` must explicitly be `"bot"` for seats 1–3 to enable speculative
+ * `controller` must explicitly be `"bot"` for every seat but 0 to enable speculative
  * pre-creation; missing or non-bot opponent seats fail closed. */
 export type SeatChoice = ({ deck_id: number; revision: number } | { precon: number }) & { controller?: "human" | "bot" };
 /** A precon, as the launch page lists it. */
@@ -53,21 +55,24 @@ export type GameAdmission =
   | { state: "checking" }
   | { state: "stale_revision"; current_revision: number }
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" | "server_offline" | "update_required" | "catalog_changed" | "profile_changed" | "engine_changed" | "server_changed" }
-  | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
+  | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: number; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
 /** Whether a board set up by hand can start a game. `refused` lists every reason. */
 export type BoardAdmission = Extract<GameAdmission, { state: "unavailable" | "supported" }> | { state: "refused"; refusals: BoardRefusal[] };
 /** An adapter's answer; `invalid`: what was sent is not a board, or is too large. */
 export type NativeBoardAdmission = Extract<GameAdmission, { state: "unavailable" }> | { state: "invalid" } | { state: "checked"; identity: GameIdentity; refusals: BoardRefusal[] };
-export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
+export type GameOutcome = { kind: "win"; winner: number } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
  * `owner_ended`: the owner ended the game; it is interrupted with no result. */
 export type GamePause = "consumer_failed" | "rule_fault" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
-/** Who answers for seats 1-3 (Rust `SeatMode`): `passive` does nothing. An
- * unused seat's says nothing. */
-export type Opponents = [OpponentMode, OpponentMode, OpponentMode];
+/** Who answers for every seat but 0 (Rust `SeatMode`): `passive` does nothing. */
+export type Opponents = OpponentMode[];
 export type OpponentMode = "bot" | "passive";
+/** CR 800.1 and the engine's limits: a game begins with two to six players. */
+export const seatCountOk = (players: number): boolean => players >= 2 && players <= 6;
+/** How many players a game began with. */
+export const playerCount = (game: Pick<GameRecord, "bots" | "opponents">): number => 1 + (game.bots ?? game.opponents ?? []).length;
 export type LimitStopKind = "paused" | "stopped";
 /** Minimal permitted locator for a recorded human decision in a finished game. */
 export interface ReplayDecisionLocator {
@@ -76,14 +81,18 @@ export interface ReplayDecisionLocator {
   readonly decision_token: string;
 }
 export interface GameRecord {
+  /** Private launch data by handle for a game started from a playtest. */
+  board_looks?: Record<string, string>;
+  /** Private too: the playtest's seat for each of the game's, which has none for whoever was already out. */
+  board_seats?: number[];
   /** Editable display name supplied by the site on owner reads. */
   title?: string | null;
   id: string;
   /** The human's deck, seat 0; for a board, the deck whose playtest it came from. */
   deck: SeatDeck;
-  /** Seats 1-3. Null: the game began from a board, which no record carries. */
-  bots: [SeatDeck, SeatDeck, SeatDeck] | null;
-  /** How a board game's seats 1-3 play; a deck game's are bots. */
+  /** Every seat but 0, one to five. Null: the game began from a board, which no record carries. */
+  bots: SeatDeck[] | null;
+  /** How a board game's seats but 0 play; a deck game's are bots. */
   opponents?: Opponents;
   identity: GameIdentity;
   /** The match's own catalog, as its host first reported it; under the
@@ -148,12 +157,12 @@ export interface GameLaunchResult<Admission = GameAdmission> {
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
 export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
-/** `consumers` is seats 1-3, which the native worker plays. No credential is returned by status. */
+/** `consumers` is every seat but 0, which the native worker plays. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
   /** The match's own catalog (seat file, manifest and resume). */
   catalog_sha256: string;
-  consumers: readonly ["running" | "failed" | "stopped", "running" | "failed" | "stopped", "running" | "failed" | "stopped"];
+  consumers: readonly ("running" | "failed" | "stopped")[];
   /** Stable across native recovery for the current human decision; a new
    * decision starts a new wait, polling/heartbeats never reset it. */
   human_waiting_since: number | null;
@@ -194,7 +203,7 @@ export interface NativeBoard { before: BoardBefore; started: BoardStart; answer:
 export type NoBoard = NotNow | "nothing_kept";
 /** A rules error or a limit's pause stopped the game, and the board is its last one from before that. */
 export type BoardBefore = "error" | "pause" | null;
-export type GameBoard = { state: "ready"; before: BoardBefore; started: BoardStart; export: BoardExport } | { state: "not_now"; reason: NoBoard };
+export type GameBoard = { state: "ready"; before: BoardBefore; started: BoardStart; export: BoardExport; seats: number[] } | { state: "not_now"; reason: NoBoard };
 /** Host-private observations only: never append errors, protocol data or credentials.
  * Sinks must be bounded and nonblocking; returned promises are never awaited. */
 export type GameDiagnosticEvent =
@@ -229,7 +238,7 @@ export interface NativeGameAdapter {
   /** Every reason this board cannot start a game here. */
   checkBoard(board: BoardStart, signal: AbortSignal): Promise<NativeBoardAdmission>;
   /** Must durably deduplicate by game.id, including uncertain create outcomes.
-   * Bind all four immutable decks, exact identities and human seat 0. Bot
+   * Bind every immutable deck, exact identities and human seat 0. Bot
    * credentials, journals and distinct consumer leases stay in private storage.
    * Retrying ensure must recover the SAME match; never create a replacement.
    * `board` starts a board game; the host keeps it, so later calls omit it. */

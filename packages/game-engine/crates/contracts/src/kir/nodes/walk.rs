@@ -14,20 +14,18 @@ impl Cond {
     ) -> Result<(), E> {
         visit(self)?;
         match self {
-            Self::Not { condition } | Self::AnyPlayer { condition, .. } => {
-                condition.try_walk(visit)
-            }
+            Self::Not { condition } => condition.try_walk(visit),
             Self::All { conditions } => conditions.iter().try_for_each(|c| c.try_walk(visit)),
             Self::Compare { .. }
             | Self::Among { .. }
             | Self::Exists { .. }
             | Self::Satisfies { .. }
             | Self::Designated { .. }
-            | Self::Measured { .. }
             | Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }
-            | Self::DayNight { .. } => Ok(()),
+            | Self::DayNight { .. }
+            | Self::ChoseWord { .. } => Ok(()),
         }
     }
 
@@ -65,7 +63,7 @@ macro_rules! node_children {
     ($node:expr, $edges:expr, $iter:ident, $programs:ident, $visit:expr) => {{
         let mut visit = $visit;
         match $node {
-            Node::Do(_) => {}
+            Node::Do(_) | Node::Pay(_) => {}
             Node::Seq(nodes) => {
                 for node in nodes.$iter() {
                     visit(node)?;
@@ -81,7 +79,7 @@ macro_rules! node_children {
             }
             Node::Choose { domain, body, .. } => {
                 if $edges.options
-                    && let ChoiceDomain::Instructions { options } = domain
+                    && let ChoiceDomain::Instructions { options, .. } = domain
                 {
                     for option in options.$iter() {
                         visit(option)?;
@@ -92,8 +90,6 @@ macro_rules! node_children {
             Node::Keep { node, .. }
             | Node::Optional { node, .. }
             | Node::Attempt { node, .. }
-            | Node::UnlessPays { node, .. }
-            | Node::IfPays { node, .. }
             | Node::BindObjects { body: node, .. }
             | Node::ForEach { body: node, .. }
             | Node::Perform { body: node, .. }
@@ -225,7 +221,7 @@ impl Node {
                 _ => None,
             },
             Self::Choose {
-                domain: ChoiceDomain::Instructions { options },
+                domain: ChoiceDomain::Instructions { options, .. },
                 ..
             } if index > 0 => options.get(index as usize - 1),
             Self::BindObjects { body, .. }
@@ -235,8 +231,6 @@ impl Node {
             | Self::Inspect { body, .. }
             | Self::Optional { node: body, .. }
             | Self::Attempt { node: body, .. }
-            | Self::UnlessPays { node: body, .. }
-            | Self::IfPays { node: body, .. }
             | Self::Repeat { body, .. }
                 if index == 0 =>
             {
@@ -280,19 +274,15 @@ impl Node {
     /// also be a player- or object-distributing `ForEach`, which the kernel
     /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
-    /// 608.2d), or the tokens or control a choice of exactly one opponent gives
-    /// that player, through the choice and its `ForEach` together
-    /// (CR 608.2d, 104.2a), or the effect one chosen object is saved in
-    /// ([`Self::installs_for_chosen_object`]). Other iterating
-    /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
-    /// and are not addressed here. A durable result (a token or a resolved effect)
+    /// 608.2d), or what is done with the objects or players one choice named.
+    /// Other iterating bodies bind per member and are not addressed here. A durable result (a token or a resolved effect)
     /// records this address as its provenance (CR 111.1, 611.2).
     pub fn performed_once_at(&self, path: &[u32]) -> Option<&Self> {
         self.performed_at(path, false)
     }
 
-    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through a
-    /// repeat's passes, when the node there creates tokens from a fixed
+    /// CR 608.2c, 111.1: [`Self::performed_once_at`], also through the
+    /// passes of a repeat or of a player's turn at a choice, when the node there creates tokens from a fixed
     /// recipe ([`Verb::fixed_token_recipe`]): every pass makes the same
     /// tokens, so the address names their recipe.
     pub fn repeated_recipe_at(&self, path: &[u32]) -> Option<&Self> {
@@ -303,18 +293,14 @@ impl Node {
     fn performed_at(&self, path: &[u32], through_repeat: bool) -> Option<&Self> {
         let root = self.unnamed();
         let mut node = root;
-        let mut chosen = false;
         for (depth, &index) in path.iter().enumerate() {
-            let choice = std::mem::replace(&mut chosen, node.acts_once_for_chosen_opponent());
             let once = match node {
                 Self::Repeat { .. } => through_repeat,
-                // CR 608.2d: one chosen opponent; the next node is its `ForEach`.
-                Self::Choose { .. } if chosen => true,
-                Self::ForEach { .. } if choice || node.creates_after_controller_declines() => true,
-                Self::Choose { .. } if depth == 0 && root.distributes_selection() => true,
-                // CR 608.2d: one selection of objects performs its body once.
+                Self::ForEach { .. } if node.creates_after_controller_declines() => true,
+                // CR 608.2d: one selection of objects or players performs
+                // its body once.
                 Self::Choose {
-                    domain: ChoiceDomain::Objects { .. },
+                    domain: ChoiceDomain::Objects { .. } | ChoiceDomain::Players { .. },
                     ..
                 } => true,
                 Self::Seq(_)
@@ -322,20 +308,22 @@ impl Node {
                 | Self::If { .. }
                 | Self::Optional { .. }
                 | Self::Attempt { .. }
-                | Self::UnlessPays { .. }
-                | Self::IfPays { .. } => true,
+                | Self::Inspect { .. } => true,
                 // CR 705.1, 706.1: one flip or roll performs its body once;
                 // CR 608.2d: so does one decided value; `index` names the one
                 // option chosen between instructions.
                 Self::Choose {
                     chooser: ChoiceBy::Random { .. } | ChoiceBy::Decision { .. },
-                    domain: ChoiceDomain::Value { .. } | ChoiceDomain::Instructions { .. },
+                    domain:
+                        ChoiceDomain::Value { .. }
+                        | ChoiceDomain::Instructions { .. }
+                        | ChoiceDomain::Pile { .. },
                     ..
                 } => true,
                 // CR 701.38a: one vote performs its body once; CR 101.4:
                 // so do the choices made for each player.
                 Self::Choose {
-                    chooser: ChoiceBy::Vote { .. } | ChoiceBy::Each { .. },
+                    chooser: ChoiceBy::Each { .. },
                     ..
                 } => true,
                 Self::ForEach {
@@ -343,7 +331,8 @@ impl Node {
                     over: Domain::Players { .. },
                     body,
                 } => {
-                    depth == 0 && distributes_player_actions(*var, body)
+                    through_repeat
+                        || depth == 0 && distributes_player_actions(*var, body)
                         || depth == 1
                             && (matches!(root, Self::Seq(_)) || root.distributes_selection())
                             && node.distributes_tokens()
@@ -376,6 +365,20 @@ impl Node {
         }
     }
 
+    /// CR 608.2n: [`Verb::spell_departure`] of this instruction, done
+    /// outright or under one "if".
+    pub fn spell_departure(&self) -> Option<&crate::kir::Destination> {
+        match self.unnamed() {
+            Self::If {
+                then,
+                otherwise: None,
+                ..
+            } => then.verb(),
+            node => node.verb(),
+        }?
+        .spell_departure()
+    }
+
     /// Whether the kernel's control task performs this instruction: a
     /// control node, a named action (its entry is recorded there), or an
     /// action that reads an entry.
@@ -389,8 +392,7 @@ impl Node {
             | Self::Choose { .. }
             | Self::Perform { .. }
             | Self::Inspect { .. }
-            | Self::UnlessPays { .. }
-            | Self::IfPays { .. }
+            | Self::Pay(_)
             | Self::Repeat { .. } => true,
             Self::Reflexive { .. } => true,
             Self::Do(_) => reads_past(self),

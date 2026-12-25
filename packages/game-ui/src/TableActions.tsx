@@ -151,6 +151,8 @@ export function TableActionStepper({ label, media, value, min, max, up = true, d
       onBlur={() => setText(null)}
       onKeyDown={(e) => {
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); step(e.key === 'ArrowUp' ? 1n : -1n); }
+        // Typed over the marked number, it would empty the field.
+        if (e.key === ' ') e.preventDefault();
       }} />
     <button type="button" aria-label={`More: ${label}`} disabled={!more} onClick={() => step(1n)}>+</button>
   </span>;
@@ -423,6 +425,22 @@ export function useSpaceAction(scope: RefObject<Element | null>, run: (() => voi
   useClickKeepsNoFocus(scope);
 }
 
+/** Whether the focus is on a stage's card or its button, where Space chooses instead of pressing the bar's button. */
+export function useStageTakesSpace(scope: RefObject<Element | null>): boolean {
+  const [taken, setTaken] = useState(false);
+  const read = () => setTaken(!!scope.current?.ownerDocument.activeElement?.closest('[data-stage-card] button:not([data-leaves-space])'));
+  // A pick changes what Space does on the card without moving the focus.
+  useLayoutEffect(read);
+  useEffect(() => {
+    const owner = scope.current?.ownerDocument;
+    const moved = () => queueMicrotask(read);
+    owner?.addEventListener('focusin', moved);
+    owner?.addEventListener('focusout', moved);
+    return () => { owner?.removeEventListener('focusin', moved); owner?.removeEventListener('focusout', moved); };
+  }, [scope]);
+  return taken;
+}
+
 /** A mouse click leaves no focus on the table's buttons and cards, so the
  * next Space goes on instead of pressing what was just clicked. Keyboard
  * presses (detail 0) keep focus. */
@@ -436,7 +454,12 @@ export function useClickKeepsNoFocus(scope: RefObject<Element | null>) {
       const control = target.closest('button, [role="button"]');
       // An open list closes as its combobox loses focus.
       if (!control || control.closest('[role="menu"], [role="dialog"], dialog, [role="combobox"]')) return;
-      setTimeout(() => { if (owner!.activeElement === control) (control as HTMLElement).blur(); });
+      // A card name inside the control takes focus for its keyboard preview.
+      const reference = target.closest<HTMLElement>('[data-card-reference]');
+      setTimeout(() => {
+        if (owner!.activeElement === control) (control as HTMLElement).blur();
+        else if (reference && owner!.activeElement === reference) reference.blur();
+      });
     }
     owner.addEventListener('click', click);
     return () => owner.removeEventListener('click', click);

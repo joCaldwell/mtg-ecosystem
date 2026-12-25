@@ -60,11 +60,6 @@ impl TargetTriggerDraft {
 
 impl RulesTxn {
     #[inline]
-    pub(in crate::engine) fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
-        targeted_permanents(entry)
-    }
-
-    #[inline]
     pub(in crate::engine) fn stage_target_triggers(&mut self) -> Result<(), String> {
         stage_target_triggers(self)
     }
@@ -94,34 +89,15 @@ impl RulesTxn {
     }
 }
 
-/// The players and the objects outside the stack this entry targets.
-pub(in crate::engine) fn targeted(entry: &StackInstance) -> BTreeSet<TargetEntity> {
-    let objects = entry.targets.iter();
-    objects
-        .map(|&object| TargetEntity::Object { object })
-        .chain(entry.entity_targets.iter().copied())
-        .collect()
-}
-
-fn targeted_permanents(entry: &StackInstance) -> BTreeSet<ObjectId> {
-    targeted(entry)
-        .into_iter()
-        .filter_map(|target| match target {
-            TargetEntity::Object { object } => Some(object),
-            TargetEntity::Player { .. } => None,
-        })
-        .collect()
-}
-
 /// CR 115.1, 603.2: one stack object targeting one thing.
-struct Targeting<'a> {
+struct Aim<'a> {
     target: Result<Frozen<'a>, PlayerId>,
     spell: Option<Frozen<'a>>,
     is_spell: bool,
     actor: PlayerId,
 }
 
-impl Targeting<'_> {
+impl Aim<'_> {
     /// `identity` answers for the target; the spell's filter names no object.
     fn holds(
         &self,
@@ -161,18 +137,16 @@ impl Targeting<'_> {
 /// crime of its controller.
 fn commits_crime(txn: &RulesTxn, entry: &StackInstance) -> bool {
     let theirs = |player: PlayerId| player != entry.controller;
-    let controls = |id: &StackId| txn.entry(*id).is_ok_and(|other| theirs(other.controller));
-    entry.stack_targets.iter().any(controls)
-        || targeted(entry).into_iter().any(|target| match target {
-            TargetEntity::Player { player } => theirs(player),
-            TargetEntity::Object { object } => {
-                txn.current(object).is_ok_and(|object| match object.zone {
-                    Zone::Battlefield => theirs(object.controller),
-                    Zone::Graveyard { owner } => theirs(owner),
-                    _ => false,
-                })
-            }
-        })
+    (entry.targets.iter()).any(|pick| match pick.target.candidate() {
+        Candidate::Player { player } => theirs(player),
+        Candidate::Stack { stack } => txn.entry(stack).is_ok_and(|other| theirs(other.controller)),
+        Candidate::Object { object } => txn.current(object).is_ok_and(|object| match object.zone {
+            Zone::Battlefield => theirs(object.controller),
+            Zone::Graveyard { owner } => theirs(owner),
+            _ => false,
+        }),
+        _ => false,
+    })
 }
 
 /// CR 601.2i, 602.2b, 603.3d: the spell or ability is on the stack with its
@@ -201,12 +175,10 @@ pub(in crate::engine) fn finish_targeting(txn: &mut RulesTxn, id: StackId) -> Re
 
 fn stage_target_triggers(txn: &mut RulesTxn) -> Result<(), String> {
     let entry = txn.top()?;
-    let spell = entry
-        .kind
-        .is_spell()
+    let spell = (entry.kind.is_spell())
         .then(|| entry.source_id())
         .transpose()?;
-    let drafts = collect_target_drafts(txn, entry.controller, spell, targeted(entry))?;
+    let drafts = collect_target_drafts(txn, entry.controller, spell, entry.targets.entities())?;
     if !drafts.is_empty() {
         txn.rules_mut()
             .stack
@@ -242,7 +214,7 @@ fn collect_target_drafts(
                 Ok(target)
             }
         };
-        let targeting = Targeting {
+        let targeting = Aim {
             target: match &target {
                 Ok(facts) => Ok(Frozen {
                     commander: None,
@@ -376,7 +348,8 @@ fn finish_target_triggers(txn: &mut RulesTxn, id: StackId) -> Result<(), String>
         targeting: id,
         update: None,
     };
-    let (actor, spell, targets) = (entry.controller, entry.kind.is_spell(), targeted(entry));
+    let (actor, spell) = (entry.controller, entry.kind.is_spell());
+    let targets = entry.targets.entities();
     record_targets(txn, &occurrence, actor, spell, &targets);
     let entry = txn.top()?;
     if entry.target_triggers.is_empty() {
@@ -458,7 +431,7 @@ fn valid_target_match(
     pattern: &EventPattern,
     witness: &TriggerEventWitness,
 ) -> Result<bool, String> {
-    let seated = |id: PlayerId| txn.state.rules.original_seating.contains(&id);
+    let seated = |id: PlayerId| txn.seating().has(id);
     let (TriggerEventWitness::BecameTarget {
         actor,
         is_spell,
@@ -488,7 +461,7 @@ fn valid_target_match(
         let TriggerEventWitness::PlayerBecameTarget { player, .. } = witness else {
             return Ok(false);
         };
-        let targeting = Targeting {
+        let targeting = Aim {
             target: Err(*player),
             spell: None,
             is_spell,
@@ -505,7 +478,7 @@ fn valid_target_match(
         Ref::AttachedTo => (target.object != source).then_some(target.object),
         _ => None,
     };
-    let targeting = Targeting {
+    let targeting = Aim {
         // A departure after targeting cannot change the controller's
         // liveness at the event. Replay authenticates the captured liveness.
         target: Ok(Frozen {
@@ -546,7 +519,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
     {
         return Err("snapshot target announcement evidence invariant".into());
     }
-    let targets = targeted(entry);
+    let targets = entry.targets.entities();
     let mut seen = BTreeSet::new();
     for draft in &entry.target_triggers {
         let (target, actor, is_spell) = match &draft.witness {
@@ -578,7 +551,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
                 target,
                 draft.repeat,
             ))
-            || !txn.state.rules.original_seating.contains(&draft.controller)
+            || !txn.seating().has(draft.controller)
             || draft.source.zone != Zone::Battlefield
             || txn
                 .state
@@ -609,11 +582,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
                 || last_known.owner != draft.source.owner
                 || last_known.zone != Zone::Battlefield
                 || last_known.transforms < draft.source.transforms
-                || !txn
-                    .state
-                    .rules
-                    .original_seating
-                    .contains(&last_known.controller)
+                || !txn.seating().has(last_known.controller)
             {
                 return Err("snapshot target announcement last-known source invariant".into());
             }

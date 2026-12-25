@@ -9,13 +9,14 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::ClassLevel { .. } | Atom::FaceUp | Atom::FaceDown => false,
         atom if atom.unreadable_attack() => false,
+        Atom::Blocking {
+            attacker: Some(other),
+        }
+        | Atom::Blocked { by: Some(other) } => matches!(other, Ref::Source | Ref::AttachedTo),
         Atom::Type { .. }
         | Atom::NotType { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Snow
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
@@ -24,15 +25,22 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Untapped
         | Atom::Attacking { .. }
         | Atom::Unblocked
-        | Atom::Blocking
+        | Atom::Equipped
+        | Atom::Enchanted
+        | Atom::BackFaceUp
+        | Atom::Modified
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Token
         | Atom::NotToken
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Named { .. }
-        | Atom::NotNamed { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {} => true,
+        | Atom::NotNamed { .. } => true,
+        // CR 607.2d: read from the source, which [`answers_linked`] proves.
+        atom if atom.answer_read().is_some() => atom.reads_kept(),
+        Atom::Chosen { .. } => false,
+        Atom::Parity { .. } => true,
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         // CR 903.3: commander designation belongs to the card.
@@ -49,12 +57,11 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
         Atom::Is { .. }
-        | Atom::Equipped
-        | Atom::Modified
-        | Atom::ChosenValue { .. }
         | Atom::SharesValue { .. }
         | Atom::AttachedTo { .. }
-        | Atom::History { .. } => false,
+        | Atom::History { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => false,
     })
 }
 
@@ -64,7 +71,7 @@ pub(super) fn action_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
     host_bound(scope, d)
         && scope
             .filter()
-            .is_none_or(|p| declaration_pred_valid(&p) && choice_predicate_linked(&p, d))
+            .is_none_or(|p| declaration_pred_valid(&p) && answers_linked(&p, d))
 }
 
 pub(super) fn declaration_scope_valid(
@@ -74,15 +81,17 @@ pub(super) fn declaration_scope_valid(
 ) -> bool {
     host_bound(scope, d)
         && scope.filter().is_none_or(|p| {
-            player_scope(p, d, |p| {
-                declaration_pred_valid(p) && choice_predicate_linked(p, d)
-            })
+            player_scope(p, d, |p| declaration_pred_valid(p) && answers_linked(p, d))
         })
         && match scope {
             Scope::Source => kind == CardKind::Creature,
             // CR 508.1a, 509.1a: declarations already require a creature.
-            // A restriction can name a bare subtype such as "Survivors".
-            Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
+            // A restriction can name a bare subtype such as "Survivors", or
+            // the "enchanted permanent", creature or not.
+            Scope::Matching { .. } => {
+                scope.attachment().is_some_and(<[_]>::is_empty)
+                    || scope.filter().is_some_and(|f| f.creature_filter(true))
+            }
         }
 }
 
@@ -93,13 +102,28 @@ pub(super) fn host_bound(scope: &Scope, d: &crate::Definition) -> bool {
     scope.attachment().is_none() || d.attaches()
 }
 
-pub(super) fn scope_valid(scope: &Scope, d: &crate::Definition, layer: Layer) -> bool {
+/// CR 613.6: whether `scope` can be told at `moment`, for a card whose own
+/// entry choice it may name (CR 607.2d).
+pub(super) fn scope_told(scope: &Scope, d: &crate::Definition, moment: Moment) -> bool {
+    scope_answered(
+        scope,
+        d,
+        Site {
+            links: Links::of(d),
+            ..Site::permanents(moment)
+        },
+    )
+}
+
+pub(super) fn scope_answered(scope: &Scope, d: &crate::Definition, site: Site) -> bool {
+    let site = match scope {
+        Scope::Matching { zone, .. } => site.within(zone),
+        Scope::Source => site,
+    };
     host_bound(scope, d)
-        && scope.filter().is_none_or(|p| {
-            player_scope(p, d, |p| {
-                layered_predicate(p, layer, Some(d)) || layer == Layer::Type && layer4_scope(p)
-            })
-        })
+        && scope
+            .filter()
+            .is_none_or(|p| player_scope(p, d, |p| site.answers(p)))
 }
 
 /// CR 303.4m: an object-only Aura or Equipment cannot supply this player.
@@ -109,7 +133,7 @@ pub(in crate::kir) fn enchants_player(d: &crate::Definition) -> bool {
             spell
                 .targets
                 .first()
-                .is_some_and(|target| target.domain == crate::TargetDomain::AnyPlayer)
+                .is_some_and(|target| target.is_player())
         })
 }
 

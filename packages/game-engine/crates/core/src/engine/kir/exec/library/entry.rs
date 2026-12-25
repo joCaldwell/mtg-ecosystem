@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use mtg_contracts::{
-    ChosenCostAction, KeywordAbility, TargetDomain,
+    Act, KeywordAbility, TargetSpec,
     kir::{CounterKind, StaticEffect},
 };
 
@@ -227,7 +227,7 @@ fn entry_hosts(
             && object.present_on_battlefield()
             && txn.is_live(object.controller)
             && txn.enchant_allows(definition, object.id, you)?
-            && txn.protected_from(object.id, &characteristics) == Ok(false)
+            && txn.protected_from(object.id, &characteristics, you) == Ok(false)
         {
             hosts.push(AttachmentHost::Object(object.id));
         }
@@ -244,12 +244,8 @@ fn departed_host_admissible(txn: &RulesTxn, aura: ObjectId) -> Result<bool, Stri
         .spell
         .as_ref()
         .and_then(|spell| spell.targets.first())
-        .is_some_and(|spec| {
-            matches!(
-                spec.domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            )
-        }))
+        .and_then(TargetSpec::permanent)
+        .is_some())
 }
 
 fn search_entrants(
@@ -317,7 +313,7 @@ fn next_entry_question(
         if let Some((_, host)) = attached.next_if(|(aura, _)| aura == object) {
             let chosen = match *host {
                 AttachmentHost::Player { player } => {
-                    txn.state.rules.original_seating.contains(&player)
+                    txn.seating().has(player)
                         && RulesTxn::aura_enchants_player(txn.proposal_definition(aura, false)?)
                 }
                 AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {
@@ -453,19 +449,20 @@ fn valid_entry_answers(
         let Some(host) = host.object() else {
             if !host
                 .player()
-                .is_some_and(|player| txn.state.rules.original_seating.contains(&player))
+                .is_some_and(|player| txn.seating().has(player))
                 || !RulesTxn::aura_enchants_player(face)
             {
                 return Ok(false);
             }
             continue;
         };
+        let owner = txn.state.rules.cards[&aura.card].owner;
         let chosen = match txn.state.rules.objects.get(&host.card) {
             Some(current) => {
                 current.id == host
                     && current.present_on_battlefield()
-                    && txn.enchant_allows(face, host, txn.state.rules.cards[&aura.card].owner)?
-                    && txn.protected_from(host, printed) == Ok(false)
+                    && txn.enchant_allows(face, host, owner)?
+                    && txn.protected_from(host, printed, owner) == Ok(false)
             }
             None => {
                 txn.state
@@ -727,9 +724,9 @@ fn entry_question_decision(
             txn.pick_up_to(player, Reason::Sacrifice, objects)
         }
         EntryQuestion::Give { objects, cost, .. } => {
-            let count = cost.fixed_count().unwrap_or_default() as usize;
-            let reason = match cost.action {
-                ChosenCostAction::Discard => Reason::ResolveDiscard,
+            let count = cost.count().unwrap_or_default() as usize;
+            let reason = match cost.act {
+                Act::Discard => Reason::ResolveDiscard,
                 _ => Reason::Sacrifice,
             };
             txn.pick_objects(player, reason, objects, count)
@@ -844,7 +841,7 @@ fn entry_answer_offered(question: &EntryQuestion, answer: &EntryAnswer) -> bool 
             EntryAnswer::Give { objects: given },
         ) => {
             subset(objects, given)
-                && (given.len() == cost.fixed_count().unwrap_or_default() as usize
+                && (given.len() == cost.count().unwrap_or_default() as usize
                     || *optional && given.is_empty()
                     || cost.picked_count())
         }

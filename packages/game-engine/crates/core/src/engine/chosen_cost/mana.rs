@@ -13,7 +13,7 @@ use mtg_contracts::kir::Lasting;
 pub(in crate::engine) struct ChosenFunding<'a> {
     pub player: PlayerId,
     pub use_on: ManaUse,
-    pub cost: &'a ChosenObjectCost,
+    pub cost: &'a Things,
     pub eligible: &'a [ObjectId],
     pub reserved_tap: Option<ObjectId>,
 }
@@ -164,11 +164,11 @@ fn search_chosen_funding(
                 let spent = spent
                     + usize::from(
                         is_candidate
-                            && match cost.action {
+                            && match cost.act {
                                 Tap => true,
                                 // A tapped permanent can still be returned.
-                                Sacrifice | ReturnToHand => output.sacrifices_source,
-                                Discard | Exile { .. } | Reveal => false,
+                                Sacrifice | Return => output.sacrifices_source,
+                                _ => false,
                             },
                     );
                 if spent > can_spend {
@@ -199,7 +199,7 @@ fn search_chosen_funding(
         .any(|(price, ability): &(ManaCost, ManaAbility)| {
             (!price.parts.is_empty()
                 || mtg_contracts::mana_spend::payment(price, &upper_pool).is_some())
-                && ability.hybrid_mana.iter().all(|symbol| {
+                && ability.cost().hybrid().iter().all(|symbol| {
                     symbol
                         .colors
                         .iter()
@@ -470,7 +470,7 @@ fn check_battlefield_interference<'a>(
         });
         changes_counted_facts |= abilities
             .iter()
-            .any(|ability| ability.costs.has_source_object_cost(Sacrifice))
+            .any(|ability| ability.cost().terms.source_act(Sacrifice))
             || definition
                 .static_abilities
                 .iter()
@@ -542,7 +542,7 @@ pub(super) fn effect_end<'a>(
     effect: &effects::ResolvedEffect,
     counters_move: bool,
 ) -> EffectEnd<'a> {
-    use mtg_contracts::kir::{Atom, Cond, Pred, Ref, SetExpr, Until, ZoneExpr};
+    use mtg_contracts::kir::{Amount, Atom, Cond, Pred, Ref, SetExpr, Until, ZoneExpr};
     let Until::AsLongAs { cond } = &effect.duration.until else {
         return EffectEnd::Never;
     };
@@ -586,11 +586,15 @@ pub(super) fn effect_end<'a>(
                 reads_source = true;
             }
             // A recipient that leaves takes nothing but its own changes along.
-            Cond::Satisfies {
-                object: Ref::Recipient,
-                filter,
-            } if !counters_move
-                && (filter.0.iter()).all(|atom| matches!(atom, Atom::Counters { .. })) => {}
+            Cond::Compare {
+                left:
+                    Amount::CountersOn {
+                        object: Ref::Recipient,
+                        ..
+                    },
+                right: Amount::Fixed { .. },
+                ..
+            } if !counters_move => {}
             _ => return EffectEnd::Unsure,
         }
     }
@@ -657,7 +661,7 @@ fn chosen_funding_options(
         );
     }
     for (slot, ability) in txn.current_mana_abilities(source)? {
-        let sacrifices_source = ability.costs.has_source_object_cost(Sacrifice);
+        let sacrifices_source = ability.cost().terms.source_act(Sacrifice);
         let taps_source = ability.taps_source();
         let consumes_source = taps_source || sacrifices_source;
         if reserved && consumes_source {
@@ -668,46 +672,38 @@ fn chosen_funding_options(
         // producer. An inactive independent source cannot become available
         // during this query. Chosen-object validation may reenter funding.
         if txn
-            .check_activation_source_terms(player, source, &ability.costs)
+            .check_activation_source_terms(player, source, &ability.cost().terms)
             .is_err()
         {
             continue;
         }
         if !consumes_source
-            || !moves_no_counter(&ability.costs)
+            || !moves_no_counter(&ability.cost().terms)
             || ability.condition.is_some()
             || ability.limit.is_some()
             || ability.window.is_some()
             || ability.timing.is_some()
             || ability.spend_restriction.is_some()
             || ability.then.is_some()
-            || ability.costs.0.iter().any(|term| {
-                !matches!(
-                    term,
-                    CostTerm::Mana { .. }
-                        | CostTerm::TapSource
-                        | CostTerm::Object {
-                            cost: ObjectCost::Source { action: Sacrifice }
-                        }
-                )
-            })
+            || ability
+                .cost()
+                .terms
+                .iter()
+                .any(|term| !matches!(term, CostTerm::Tap | CostTerm::The { act: Sacrifice, .. }))
         {
             return Ok(None);
         }
-        if txn
-            .validate_permanent_mana_costs(player, source, slot)
-            .is_err()
-        {
+        if txn.validate_new_mana_costs(player, source, slot).is_err() {
             continue;
         }
-        if ability.costs.mana().is_some() || !ability.hybrid_mana.is_empty() {
+        if ability.cost().base().is_some() || !ability.cost().hybrid().is_empty() {
             // CR 609.4b: other mana than its symbols name may pay it.
             if txn.activation_mana_use(player, source)?.spend().is_some() {
                 return Ok(None);
             }
             let price = txn
                 .mana_ability_quote(player, source, &ability)?
-                .unwrap_or_else(|| ability.costs.fixed_mana());
+                .unwrap_or_else(|| ability.cost().base_mana());
             priced.push((price, ability));
             continue;
         }

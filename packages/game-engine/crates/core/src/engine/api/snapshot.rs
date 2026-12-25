@@ -89,7 +89,9 @@ impl Game {
         prepared: Arc<Prepared>,
         json: &str,
     ) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot_shared(prepared, strict_read_for_build(json, build_id())?)
+        let seating = prepared.seating();
+        let saved = seating.reading(|| strict_read_for_build(json, build_id()))?;
+        Self::admit_decoded_snapshot_shared(prepared, saved)
     }
     pub(crate) fn read_snapshot_from_reader<R: std::io::Read + std::io::Seek>(
         prepared: Prepared,
@@ -101,10 +103,9 @@ impl Game {
         prepared: Arc<Prepared>,
         source: &mut R,
     ) -> Result<(Self, String), String> {
-        Self::admit_decoded_snapshot_shared(
-            prepared,
-            strict_read_seekable_for_build(source, build_id())?,
-        )
+        let seating = prepared.seating();
+        let saved = seating.reading(|| strict_read_seekable_for_build(source, build_id()))?;
+        Self::admit_decoded_snapshot_shared(prepared, saved)
     }
     // Exactly one typed verification body for string and seekable input. No
     // RulesTxn is returned before unchanged identity/hash/invariant checks pass.
@@ -145,6 +146,7 @@ impl Game {
             #[cfg(all(debug_assertions, any(test, feature = "testkit")))]
             skip_projection_check: false,
         };
+        game.seats_fit()?;
         game.validate_stack_links()?;
         game.validate_state()?;
         saved_targets_match_program(&game)?;

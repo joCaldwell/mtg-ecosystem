@@ -117,27 +117,32 @@ fn validate_row_origin(
     Ok(())
 }
 
-fn validate_reflexive_paid(txn: &RulesTxn, row: &ResolutionTrigger) -> Result<(), String> {
-    let (_, payment, _) = txn
-        .resolution_trigger_root(row)?
-        .reflexive_payment()
-        .ok_or("reflexive trigger without its payment")?;
-    if !matches!(&row.firing,
-        Some(Firing { occurrence: TriggerOccurrenceId::Batch(event), witness: TriggerEventWitness::ResolutionPaid { player, payment: paid, x, .. }, .. })
-        if event.path.is_empty() && event.batch.checked_add(1) == Some(row.first_batch)
-            && *player == row.controller && paid.pays(payment, x.as_ref()))
-    {
-        return Err("reflexive trigger payment evidence invariant".into());
-    }
-    Ok(())
-}
-
 fn validate_reflexive_did(
     txn: &RulesTxn,
     row: &ResolutionTrigger,
     of: &mtg_contracts::kir::Past,
 ) -> Result<(), String> {
     let rules = &txn.state.rules;
+    let program = creator_program(txn, row)?;
+    let step = (of.kept_id())
+        .and_then(|id| crate::engine::kir::NamedStep::find(program, row.cursor, id))
+        .ok_or("reflexive trigger without its producer")?;
+    // CR 603.12, 118.12: the payment was the event.
+    if let Node::Pay(pay) = step.node.unnamed() {
+        return match &row.firing {
+            Some(Firing {
+                occurrence: TriggerOccurrenceId::Batch(event),
+                witness: TriggerEventWitness::ResolutionPaid { player, x, .. },
+                ..
+            }) if event.batch.checked_add(1) == Some(row.first_batch)
+                && *player == row.controller
+                && x.is_some() == pay.has_number() =>
+            {
+                Ok(())
+            }
+            _ => Err("reflexive trigger payment evidence invariant".into()),
+        };
+    }
     let Some(Firing {
         occurrence: TriggerOccurrenceId::Batch(event),
         witness: TriggerEventWitness::ResolutionPerformed { movement, .. },
@@ -150,14 +155,8 @@ fn validate_reflexive_did(
     // CR 603.12: the producer is the step just before the
     // trigger, so its last batch is the one just before the
     // trigger's registration.
-    let program = creator_program(txn, row)?;
-    let verb = (of.kept_id())
-        .and_then(|id| crate::engine::kir::NamedStep::find(program, row.cursor, id))
-        .ok_or("reflexive trigger without its producer")
-        .and_then(|step| {
-            mtg_contracts::kir::performed_producer(step.node)
-                .map_err(|rejection| rejection.detail())
-        })?;
+    let verb = mtg_contracts::kir::performed_producer(step.node)
+        .map_err(|rejection| rejection.detail())?;
     let reached = mtg_contracts::kir::performed_movement(verb);
     if event.batch.checked_add(1) != Some(row.first_batch)
         || movement.is_some() != reached.is_some()
@@ -240,7 +239,7 @@ fn validate_reflexive_did(
 
 pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
-    let seated = |player| rules.original_seating.contains(&player);
+    let seated = |player| txn.seating().has(player);
     let in_flight = txn.resolution_triggers_in_flight();
     let mut consumed_ids = BTreeSet::new();
     if rules
@@ -315,18 +314,7 @@ pub(super) fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String>
                     return Err("delayed trigger names no added turn".into());
                 }
             }
-            Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::Paid,
-                ..
-            } => {
-                validate_reflexive_paid(txn, row)?;
-            }
-            Node::Reflexive {
-                when: mtg_contracts::kir::ReflexiveWhen::Did { of },
-                ..
-            } => {
-                validate_reflexive_did(txn, row, of)?;
-            }
+            Node::Reflexive { when, .. } => validate_reflexive_did(txn, row, &when.of)?,
             _ => return Err("invalid resolution trigger origin node".into()),
         }
         if let Some(Firing {

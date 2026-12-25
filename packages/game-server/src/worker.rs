@@ -16,16 +16,17 @@ use crate::protocol::{
     RulesResult,
 };
 use crate::recent::{Page, Recent};
-use crate::start::MatchStart;
+use crate::start::{CardLooks, MatchStart};
 use crate::store::{DurableRecord, ExecutionUpdate, Head, MatchStore};
 use mtg_contracts::{Catalog, canonical};
 use mtg_core::{
     Advance, Answer, Budget, CombatForecast, CommittedObservation, CoreInputIdentity, Game,
-    InputProcessingFact, Observation, PlayerId, Prepared, QueryResult, QueryValue,
+    InputProcessingFact, Observation, PlayerId, Prepared, QueryResult, QueryValue, Seating, Seats,
     VisibleTableEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -125,11 +126,11 @@ pub struct PendingCommand {
 #[serde(deny_unknown_fields)]
 pub struct HostState {
     pub phase: WorkerPhase,
-    pub remaining_ns: [u64; 4],
-    pub ready: [bool; 4],
+    pub remaining_ns: Seats<u64>,
+    pub ready: Seats<bool>,
     /// Each seat's last published decision; a different one refills its clock.
-    pub decisions: [Option<String>; 4],
-    pub viewer_cursors: [u64; 4],
+    pub decisions: Seats<Option<String>>,
+    pub viewer_cursors: Seats<u64>,
     pub outstanding: Vec<PendingCommand>,
     /// Set exactly while the phase is a `RuleFault` pause.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -138,14 +139,14 @@ pub struct HostState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_stop: Option<LimitStopState>,
 }
-impl Default for HostState {
-    fn default() -> Self {
+impl HostState {
+    pub fn new(seating: Seating) -> Self {
         Self {
             phase: WorkerPhase::Running,
-            remaining_ns: [DECISION_CLOCK_NS; 4],
-            ready: [false; 4],
-            decisions: std::array::from_fn(|_| None),
-            viewer_cursors: [0; 4],
+            remaining_ns: seating.seats(|_| DECISION_CLOCK_NS),
+            ready: seating.seats(|_| false),
+            decisions: seating.seats(|_| None),
+            viewer_cursors: seating.seats(|_| 0),
             outstanding: vec![],
             rule_fault: None,
             limit_stop: None,
@@ -353,7 +354,10 @@ type PilotedAnswer = (
     Answer,
     Option<crate::protocol::PilotPass>,
 );
-type TableEvents = [Vec<VisibleTableEvent>; 4];
+type TableEvents = mtg_core::Seats<Vec<VisibleTableEvent>>;
+fn no_table_events(game: &Game) -> TableEvents {
+    game.seating().seats(|_| vec![])
+}
 /// Keep a pathological resolution from growing a private queue across
 /// advances. Drop the whole animation, never a prefix. Discount only a marker paired
 /// with the following result, even across advances (at most 2,048 entries).
@@ -409,10 +413,10 @@ pub struct Worker {
     automation: Option<crate::policy::Seats>,
     /// The automated seats, kept while `automate()` temporarily takes
     /// `self.automation`, so automated seats defer stream delta encoding.
-    automated_seats: [bool; 4],
+    automated_seats: Seats<bool>,
     /// Ready seats' committed observations at `self.head.sequence`, reused by
     /// `piloted()`, `automated_answer()` and `open_decision()`. Volatile.
-    cached_ready: Option<(u64, [Option<CommittedObservation>; 4])>,
+    cached_ready: Option<(u64, Seats<Option<CommittedObservation>>)>,
     last_automated: Option<Instant>,
     /// STEP_BUDGET; a test shortens it to bound every step.
     #[doc(hidden)]
@@ -428,7 +432,7 @@ pub struct Worker {
     #[doc(hidden)]
     pub forced_fault: Option<String>,
     /// Answers each seat asked the host to give (autopilot.rs); volatile.
-    autopilot: [crate::autopilot::Autopilot; 4],
+    autopilot: Seats<crate::autopilot::Autopilot>,
     #[doc(hidden)]
     pub catalog: std::sync::Arc<Catalog>,
     /// The newest stored snapshot's record sequence.
@@ -501,11 +505,13 @@ fn observe_rules(game: &Game, seat: u8) -> Result<Observation, String> {
         QueryResult::Incomplete { .. } => Err("query resource bound".into()),
     }
 }
-/// `forecasts` is the game's `combat_forecasts`, run once for all seats.
+/// What `seat` is sent. `forecasts` is the game's `combat_forecasts`, run once
+/// for all seats, and `looks` the match's.
 fn observe_committed(
     game: &Game,
     seat: u8,
-    forecasts: &[Vec<CombatForecast>; 4],
+    forecasts: &mtg_core::Seats<Vec<CombatForecast>>,
+    looks: &CardLooks,
 ) -> Result<CommittedObservation, String> {
     let budget = Budget::new(QUANTUM * QUERY_LIMIT);
     let mut view = match game.observe_committed_view(PlayerId(seat), budget) {
@@ -515,6 +521,13 @@ fn observe_committed(
     };
     view.combat_forecast
         .clone_from(&forecasts[usize::from(seat)]);
+    if !looks.is_empty() {
+        let rows = game.printed_rows(&view).into_iter();
+        view.card_looks = rows
+            .filter_map(|(handle, card)| Some((handle, looks.get(&card)?.clone())))
+            .collect::<BTreeMap<_, _>>()
+            .into();
+    }
     Ok(view)
 }
 /// Deterministic command ID for seat autopilot answers, shared by live
@@ -676,7 +689,12 @@ impl Worker {
         {
             return Ok(committed.clone());
         }
-        observe_committed(&self.game, seat, &self.game.combat_forecasts())
+        observe_committed(
+            &self.game,
+            seat,
+            &self.game.combat_forecasts(),
+            self.recent.looks(),
+        )
     }
     fn observe_seat(&self, seat: u8) -> Result<Observation, String> {
         if let Some((seq, ready)) = &self.cached_ready
@@ -691,11 +709,11 @@ impl Worker {
     /// view, so recovery from a snapshot at this state restores the same base.
     fn views_match_committed(&self) -> bool {
         let forecasts = self.game.combat_forecasts();
-        (0..4u8).all(|seat| {
+        self.game.seating().all().all(|PlayerId(seat)| {
             let Some(previous) = self.recent.view(usize::from(seat)) else {
                 return false;
             };
-            observe_committed(&self.game, seat, &forecasts)
+            observe_committed(&self.game, seat, &forecasts, self.recent.looks())
                 .is_ok_and(|committed| previous == &committed)
         })
     }

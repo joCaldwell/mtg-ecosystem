@@ -34,7 +34,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
-  const printed = printedCards(metadata, tokens);
+  const printed = printedCards(metadata, tokens, read.state.observation.card_looks);
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
   const name = (player: number) => playerName(view, player);
@@ -344,7 +344,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     // arrives. Its type line is already in rest.characteristics, even in hand.
     const previewLand = object.zone.zone === 'hand' && c?.basic && c.kind === 'land';
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
-      ? JSON.stringify([rest, attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
+      ? JSON.stringify([rest, shown.face.image, attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
     // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
     const stackPart = attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null, blocked && (attack!.blockers.length ? object.handle : 'blocked'), blocking.get(object.handle) ?? null]) : null;
     return {
@@ -369,6 +369,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(object.designations?.prepared ? [PREPARED] : []),
         ...(goaded ? [goaded] : []),
         ...(exerted ? [exerted] : []),
+        ...(object.choices ?? []).flatMap(({ label, value }) => value.chosen === 'card_name' ? [{ key: `named:${value.name}`, short: value.name, label: `${label}: ${value.name}`, wraps: true }] : []),
         ...(regenerates ? [{ key: 'regenerates', short: 'Regenerates', label: 'Regenerates this turn', effect: regenerates }] : []),
         ...(aside ? [aside] : []),
         ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
@@ -382,6 +383,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ],
       ...(object.limited_abilities?.length ? { limited: limitedAbilities(object.limited_abilities, shown.face.text) } : {}),
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
+      ...(object.activation_bans?.length ? { off: true } : {}),
       ...(facts.length ? { facts } : {}), ...(rules.length || object.granted_abilities?.length ? { rules } : {}),
       ...(now && shown.face.image && object.copy_exceptions ? { imageFact: now } : {}),
       seat: seatHandle(object.controller),

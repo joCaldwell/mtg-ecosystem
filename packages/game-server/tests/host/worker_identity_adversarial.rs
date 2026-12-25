@@ -78,7 +78,7 @@ fn different_valid_seed_start_and_decks_cannot_recover_as_registered_game() {
     let mut wrong_start = registered.clone();
     wrong_start.starting_player = PlayerId(1);
     let mut wrong_decks = registered;
-    wrong_decks.decks = std::array::from_fn(|_| {
+    wrong_decks.decks = wrong_decks.decks.map(|_| {
         mtg_core::match_profile("commander-foundations-v1")
             .unwrap()
             .decks[0]

@@ -3,6 +3,10 @@
 use super::*;
 use mtg_contracts::{ManaUntil, SourceMark, mana_spend::Fund};
 
+pub(crate) fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 pub(crate) fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
@@ -69,32 +73,16 @@ impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
 #[serde(transparent)]
 pub struct VisibleAbilityLine(pub String);
 
-/// CR 602.5, 605.1a: activated abilities forbidden on a permanent.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum VisibleActivationBan {
-    All,
-    NonMana,
-}
-
-impl VisibleActivationBan {
-    pub fn covers(self, is_mana_ability: bool) -> bool {
-        match self {
-            Self::All => true,
-            Self::NonMana => !is_mana_ability,
-        }
-    }
-}
-
-impl From<mtg_contracts::kir::ActivationBan> for VisibleActivationBan {
-    fn from(ban: mtg_contracts::kir::ActivationBan) -> Self {
-        match ban {
-            mtg_contracts::kir::ActivationBan::All => Self::All,
-            mtg_contracts::kir::ActivationBan::NonMana => Self::NonMana,
-        }
-    }
+/// CR 602.5: a rule that forbids activating abilities of a permanent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleActivationBan {
+    /// The name of the rule's source; absent while that is face down.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The source's line that makes the rule.
+    pub text: String,
+    pub abilities: mtg_contracts::kir::ActivationBan,
 }
 
 /// CR 702.143c, 716.3d: public exile play-permission designation.
@@ -199,11 +187,15 @@ impl From<mtg_contracts::kir::LibraryPartitionDestination> for LibraryPartitionE
 pub enum ChooseValueKind {
     CounterKind,
     CreatureType,
-    BasicLandType,
+    LandType,
     CardType,
+    Number,
+    Parity,
     Colors,
+    CardName,
     Instruction,
-    Vote,
+    /// One of several printed words: a vote when the question names one.
+    Word,
 }
 
 impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
@@ -211,16 +203,20 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
         match kind {
             mtg_contracts::kir::ValueKind::CounterKind => Self::CounterKind,
             mtg_contracts::kir::ValueKind::CreatureType => Self::CreatureType,
-            mtg_contracts::kir::ValueKind::BasicLandType => Self::BasicLandType,
+            mtg_contracts::kir::ValueKind::LandType => Self::LandType,
+            mtg_contracts::kir::ValueKind::Number => Self::Number,
+            mtg_contracts::kir::ValueKind::Parity => Self::Parity,
             mtg_contracts::kir::ValueKind::CardType => Self::CardType,
             mtg_contracts::kir::ValueKind::Colors => Self::Colors,
+            mtg_contracts::kir::ValueKind::CardName => Self::CardName,
             mtg_contracts::kir::ValueKind::Instruction => Self::Instruction,
-            mtg_contracts::kir::ValueKind::Vote => Self::Vote,
+            mtg_contracts::kir::ValueKind::Vote => Self::Word,
         }
     }
 }
 
-/// CR 701.67a, 702.51a, 702.126a: keyword under which a tapped permanent pays a cost.
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped
+/// permanent, or for delve a card exiled from the graveyard, pays a cost.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -229,6 +225,7 @@ pub enum TapPayKind {
     Convoke,
     Improvise,
     Waterbend,
+    Delve,
 }
 
 impl TapPayKind {
@@ -237,6 +234,7 @@ impl TapPayKind {
             Self::Convoke => "convoke",
             Self::Improvise => "improvise",
             Self::Waterbend => "waterbend",
+            Self::Delve => "delve",
         }
     }
 }
@@ -410,7 +408,7 @@ impl VisibleCopyExceptions {
                         out.added_types.push(card_kind_str(*kind).to_owned());
                     }
                     for sup in remove_supertypes {
-                        out.removed_supertypes.push(supertype_str(*sup).to_owned());
+                        out.removed_supertypes.push(sup.word().to_owned());
                     }
                     any = true;
                 }
@@ -749,14 +747,6 @@ pub fn parse_card_kind(s: &str) -> Option<CardKind> {
         "planeswalker" => Some(CardKind::Planeswalker),
         "kindred" => Some(CardKind::Kindred),
         _ => None,
-    }
-}
-
-fn supertype_str(s: mtg_contracts::kir::Supertype) -> &'static str {
-    match s {
-        mtg_contracts::kir::Supertype::Legendary => "legendary",
-        mtg_contracts::kir::Supertype::Basic => "basic",
-        mtg_contracts::kir::Supertype::Snow => "snow",
     }
 }
 
@@ -1136,13 +1126,13 @@ pub fn color_code(color: Color) -> &'static str {
     }
 }
 
-/// Display text for a `SpellCostChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
-pub fn spell_cost_change_label(change: &mtg_contracts::kir::SpellCostChange) -> String {
+/// Display text for a `ManaChange` (`"−{2}"` or `"+{1}"`, matches `PaymentStrip.tsx`).
+pub fn spell_cost_change_label(change: &mtg_contracts::kir::ManaChange) -> String {
     match change {
-        mtg_contracts::kir::SpellCostChange::Reduce { mana, .. } => {
+        mtg_contracts::kir::ManaChange::Reduce { mana, .. } => {
             format!("\u{2212}{}", mana_cost_text(mana))
         }
-        mtg_contracts::kir::SpellCostChange::Increase { mana } => {
+        mtg_contracts::kir::ManaChange::Increase { mana } => {
             format!("+{}", mana_cost_text(mana))
         }
     }

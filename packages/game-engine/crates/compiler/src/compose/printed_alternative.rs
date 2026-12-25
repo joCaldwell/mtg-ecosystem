@@ -4,7 +4,7 @@
 //! spell without paying its mana cost" pays nothing in place of the mana
 //! cost; "[If condition,] you may [costs] rather than pay this spell's mana
 //! cost" pays the printed cost terms instead. The printed condition is read once, as the caster
-//! announces the cost ([`kir::CondSite::SpellAnnouncement`]). Any other
+//! announces the cost ([`kir::Asker::ANNOUNCED`]). Any other
 //! form, or a second alternative cost on the card (CR 118.9a), rejects by
 //! name.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -87,7 +87,7 @@ fn as_though_flash(permission: &ast::CardPlayInstruction) -> Result<CastOption, 
         required: false,
         repeat: false,
     };
-    let mut option = keywords::cast_option(None, role, &fixed(costs)?);
+    let mut option = keywords::cast_option(None, role, fixed(costs)?);
     option.label = "Cast as though it had flash".into();
     option.timing = Some(mtg_contracts::CastTiming::Flash);
     Ok(option)
@@ -95,9 +95,9 @@ fn as_though_flash(permission: &ast::CardPlayInstruction) -> Result<CastOption, 
 
 /// CR 118.9: the option, its terms already the engine's, with its printed
 /// condition.
-fn option(terms: &[CostTerm], when: Option<kir::Cond>) -> CastOption {
-    let mut option = keywords::cast_option(None, CastRole::Instead, terms);
-    option.label = match (&option.mana, option.terms.as_slice()) {
+fn option(cost: Cost, when: Option<kir::Cond>) -> CastOption {
+    let mut option = keywords::cast_option(None, CastRole::Instead, cost);
+    option.label = match (&option.cost().mana, option.cost().terms.as_slice()) {
         (None, []) => "Cast for free".into(),
         (Some(_), []) => "Alternative cost".into(),
         _ => String::new(),
@@ -143,7 +143,7 @@ fn without_mana_cost(
         .as_deref()
         .map(|clause| announced(clause, "/permission/condition", &reject))
         .transpose()?;
-    Ok(option(&[], when))
+    Ok(option(Cost::default(), when))
 }
 
 /// CR 118.9, 601.2f-h: "[If condition,] you may [costs] rather than pay this
@@ -170,27 +170,18 @@ fn rather_than_mana_cost(cost: &ast::StaticEffectAlternativeCost) -> Result<Cast
         .as_deref()
         .map(|clause| announced(clause, "/condition", &reject))
         .transpose()?;
-    Ok(option(&fixed(costs)?, when))
+    Ok(option(fixed(costs)?, when))
 }
 
 /// The engine's terms of a cost that announces nothing.
-fn fixed(costs: &[ast::Cost]) -> Result<Vec<CostTerm>, Failure> {
-    let (terms, hybrid, x) = costs::announced_terms(costs).map_err(|_| reject("cost"))?;
-    let terms = costs::printed_life(terms).map_err(|_| reject("cost"))?;
-    if x > 0
-        || !hybrid.is_empty()
-        || terms.0.iter().any(|term| {
-            matches!(
-                term,
-                CostTerm::Object {
-                    cost: ObjectCost::Source { .. }
-                }
-            )
-        })
-    {
+fn fixed(costs: &[ast::Cost]) -> Result<Cost, Failure> {
+    let cost = costs::activation(costs).map_err(|_| reject("cost"))?;
+    costs::printed_life(&cost).map_err(|_| reject("cost"))?;
+    let source = |term: &CostTerm| matches!(term, CostTerm::The { .. });
+    if cost.announces_mana() || cost.terms.iter().any(source) {
         return Err(reject("cost"));
     }
-    Ok(terms.0)
+    Ok(cost)
 }
 
 /// CR 601.2b, 903.3d: the printed condition, read for the caster as they
@@ -210,12 +201,13 @@ pub(super) fn announced(
         resolved: None,
         event_pattern: None,
         set: &set,
-        amount: &|_, _| Err(refuse("amount")),
+        amount: None,
         reject: &refuse,
         object: None,
-        at: condition::ReadAt::SpellAnnouncement,
+        asker: Some(kir::Asker::ANNOUNCED),
         leaf: None,
         vars: &vars::VarIds::default(),
+        defending: None,
     };
-    condition::lower_checked(&site, path, clause, kir::CondSite::SpellAnnouncement)
+    condition::lower(&site, path, clause)
 }

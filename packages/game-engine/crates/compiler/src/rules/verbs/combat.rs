@@ -89,6 +89,9 @@ fn affected(
     if let Some(target) = named::live(cx, what)? {
         return Ok(CombatScope::Target { target });
     }
+    if let Some(target) = super::referent::target_group(cx, what)? {
+        return Ok(CombatScope::Target { target });
+    }
     // CR 611.2c, 109.5: a class is read at each declaration with "you" as
     // the spell or ability's controller, as a combat filter is.
     let printed = match what {
@@ -149,6 +152,7 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
     Ok(match what {
         ast::ObjectRef::Target(_) => Ref::Target {
             slot: printed_target(cx, what, TargetRequirement::Permanent)?,
+            member: None,
         },
         // CR 508.1a, 509.1a: only a creature is declared, so a rule about
         // the source binds whenever it is one.
@@ -161,7 +165,9 @@ fn permanent(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Ref, Failure>
             attached_host(cx, what, TargetRequirement::AdmittedCreature)?.expect("an attached host")
         }
         // CR 400.7: the permanent a pronoun names, never a moved one.
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, what)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::ChoiceResult(_) => {
+            referent::permanent(cx, what)?
+        }
         other => return Err(operand("combat_rule_recipient", variant(other))),
     })
 }

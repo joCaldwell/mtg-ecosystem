@@ -25,7 +25,7 @@ use super::{Evaluated, EvaluatedVerb, kept_step};
 ///   names, or that the player chooses from a battlefield set; as the whole
 ///   action, offered only while that player controls a candidate. A choice
 ///   whose object no later text reads is a resolution payment
-///   ([`Node::IfPays`]).
+///   ([`Node::Pay`]).
 /// * The source transforms only if it can (CR 701.27d-g).
 /// * A continuous effect on one object (the source, a target or the event's
 ///   object), a copy included, needs that object and a copy's original
@@ -43,13 +43,17 @@ pub fn optional_feasible(node: &Node) -> bool {
     match node.unnamed() {
         Node::Seq(nodes) => nodes.iter().enumerate().all(|(index, node)| {
             optional_feasible(node)
+                // CR 118.12a: an action "unless" a player pays is that action.
+                || (nodes.get(index + 1)).is_some_and(|next| {
+                    matches!(node.bought(next), Some((_, false, body)) if optional_feasible(body))
+                })
                 || matches!(node.verb(), Some(Verb::Move { what, .. })
                     if what.kept_id().and_then(|id| kept_step(&nodes[..index], id))
                         .is_some_and(optional_feasible))
         }),
         // CR 700.3, 701.20a: an optional split or the reveal and
         // split together depends only on a nonempty public prefix.
-        node if node.pile_source().is_some() => true,
+        node if node.separated().is_some() => true,
         // CR 701.20a, 701.20e: a look or a reveal needs only a card to show,
         // whatever it is.
         Node::Inspect {
@@ -129,8 +133,6 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 106.4, 107.14: a player can always add mana or get counters.
         Node::Do(Verb::AddMana { .. }) => true,
         Node::Do(Verb::GiveCounters { player, .. }) => !player.is_group(),
-        // CR 118.12a: an action "unless" a player pays is that action.
-        Node::UnlessPays { node, .. } => optional_feasible(node),
         // CR 707.10: the copier is live and the copied object is present.
         Node::Do(Verb::CopyStackObject { .. }) => true,
         // CR 608.2d: removal requires the chosen object to have the counters;
@@ -143,6 +145,16 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 122.5, 608.2d: core moves a counter only when both ends are
         // live permanents and the first holds the counters.
         Node::Do(Verb::TransferCounters { .. }) => true,
+        // CR 608.2d, 701.30b: you can choose an opponent while you have one.
+        Node::Choose {
+            domain: ChoiceDomain::Players {
+                minimum, players, ..
+            },
+            body,
+            ..
+        } if minimum.as_fixed() == Some(&Quantity::from(1)) && players.is_opponents_of_you() => {
+            optional_feasible(body)
+        }
         // CR 608.2d: a value is chosen from a domain the checker keeps
         // nonempty, so the choice is always possible.
         Node::Choose {
@@ -158,9 +170,13 @@ pub fn optional_feasible(node: &Node) -> bool {
         // CR 608.2d: an instruction choice is possible when one of its
         // options is, so each option's possibility must be readable.
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain:
+                ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible,
+                },
             ..
-        } => options.iter().all(optional_feasible),
+        } => *may_be_impossible || options.iter().all(optional_feasible),
         Node::Do(verb) => optional_feasible_evaluated(verb),
         _ => false,
     }
@@ -229,9 +245,7 @@ pub fn attempt_feasible(node: &Node) -> bool {
             Node::Do(Verb::Sacrifice { count, .. }) => !count.as_ref().is_some_and(whole),
             Node::Do(Verb::Discard { amount, .. }) => !amount.as_ref().is_some_and(whole),
             Node::Do(Verb::RemoveCounters { amount, .. }) => *amount != Some(Quantity::from(1)),
-            Node::Do(Verb::TransferCounters { .. }) | Node::Seq(_) | Node::UnlessPays { .. } => {
-                true
-            }
+            Node::Do(Verb::TransferCounters { .. }) | Node::Seq(_) | Node::Pay(_) => true,
             _ => false,
         })
 }
@@ -245,7 +259,7 @@ pub fn records_decision(node: &Node) -> bool {
         // "Draw up to N" records a count, not a decision (CR 107.1c).
         Node::Optional { chooser, up_to, .. } => !chooser.is_group() && !*up_to,
         Node::Choose { .. } => node.decided_choice().is_some(),
-        Node::Attempt { .. } | Node::IfPays { .. } | Node::UnlessPays { .. } => true,
+        Node::Attempt { .. } | Node::Pay(_) => true,
         _ => false,
     }
 }

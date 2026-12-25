@@ -25,6 +25,19 @@ pub(super) fn game_prohibition(x: &ast::GameProhibition) -> Result<StaticAbility
                 your_turn_window(x.when.as_deref())?,
             )
         }
+        // CR 602.5: sources known by name alone are in any zone, so the ban
+        // is one on every player.
+        ast::GameProhibition::Activate(x) if x.when.is_none() && banned_by_name(x) => {
+            let action = banned_activation(x).map_err(|code| gap(&code))?;
+            rule(
+                FunctioningZone::Battlefield,
+                StaticRule::PlayerRestriction(PlayerRestriction {
+                    player: PlayerExpr::EachPlayer,
+                    action,
+                }),
+                None,
+            )
+        }
         ast::GameProhibition::Activate(x) => rule(
             FunctioningZone::Battlefield,
             StaticRule::ActivationProhibition(activation_prohibition(x)?),
@@ -55,8 +68,7 @@ fn activation_prohibition(
 
 /// CR 602.5, 605.1a: the activated abilities a printed ban names, and the
 /// description of their source if it prints one. The loyalty and {T}-cost
-/// qualifiers, "only mana abilities" and a chosen name (an entry choice
-/// this lowering does not make) reject by name.
+/// qualifiers and "only mana abilities" reject by name.
 fn banned_abilities(
     x: &ast::GameProhibitionActivate,
 ) -> Result<(ActivationBan, Option<&ast::ObjectRef>), String> {
@@ -90,9 +102,6 @@ fn banned_abilities(
         Some(true) => return Err("prohibit:activate:mana-only".into()),
     };
     let source = filter.ability_source.as_deref();
-    if matches!(source, Some(ast::ObjectRef::Each(e)) if e.filter.chosen_name.is_some()) {
-        return Err("prohibit:chosen-name".into());
-    }
     Ok((abilities, source))
 }
 
@@ -106,20 +115,37 @@ pub(in crate::rules) fn activate_prohibition(
     x: &ast::GameProhibitionActivate,
 ) -> Result<(&ast::PlayerRef, PlayerAction), String> {
     let who = x.who.as_deref().ok_or("prohibit:activate:activator")?;
+    Ok((who, banned_activation(x)?))
+}
+
+/// "Sources with the chosen name".
+fn by_name(filter: &ast::ObjectFilter) -> bool {
+    filter.cls == Some(ast::ObjectFilterCls::Source) && filter.chosen_name.is_some()
+}
+
+fn banned_by_name(x: &ast::GameProhibitionActivate) -> bool {
+    matches!(banned_abilities(x), Ok((_, Some(ast::ObjectRef::Each(each)))) if by_name(&each.filter))
+}
+
+fn banned_activation(x: &ast::GameProhibitionActivate) -> Result<PlayerAction, String> {
     let (abilities, source) = banned_abilities(x)?;
     let sources = match source {
         None => None,
-        Some(ast::ObjectRef::Each(each)) if each.filter.cls.is_none() => {
-            let filter = lower_static_filter(&each.filter)
+        Some(ast::ObjectRef::Each(each)) if each.filter.cls.is_none() || by_name(&each.filter) => {
+            let filter = ast::ObjectFilter {
+                cls: None,
+                ..(*each.filter).clone()
+            };
+            let filter = lower_static_filter(&filter)
                 .map_err(|e| format!("prohibit:activate:sources:{}", e.reason))?;
-            if !filter.characteristics_only() {
+            if !filter.told_card() {
                 return Err("player_restriction:activate:sources".into());
             }
             Some(filter)
         }
         Some(other) => return Err(format!("prohibit:activate:sources:{}", variant(other))),
     };
-    Ok((who, PlayerAction::Activate { abilities, sources }))
+    Ok(PlayerAction::Activate { abilities, sources })
 }
 
 /// CR 603.2d: "If [event] causes a triggered ability of a permanent you
@@ -352,7 +378,7 @@ fn banned_spells(filter: &ast::ObjectFilter) -> Result<Pred, String> {
     filter.cls = None;
     let spells =
         lower_static_filter(&filter).map_err(|e| format!("prohibit:cast:spells:{}", e.reason))?;
-    if !spells.characteristics_only() {
+    if !spells.told_card() {
         return Err("player_restriction:cast:spell_filter".into());
     }
     Ok(spells)

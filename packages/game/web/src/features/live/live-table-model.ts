@@ -1,9 +1,9 @@
-import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayLane, PlayTableModel } from '@multiverse/game-ui';
+import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
+import type { PlayBadge, PlayCard, PlayLane, PlayPile, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
-import { draftedPairs, dropped, dropTablePairs, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
+import { draftedPairs, dropped, dropTablePairs, pairCharge, pairPrice, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -166,6 +166,8 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
   for (const slot of required) at(slot.subject.handle!).marks.push({ key: 'requirement', short: '', icon: 'attack', label: slot.requirement!, tone: 'accent' });
   const into = new Map<string, string[]>();
   const blocked = new Map<string, string[]>();
+  // A row's pairs that share a charge are paid once (CR 509.1d), so they make one price mark.
+  const owed = new Map<string, { subject: string; price: string; names: string[] }>();
   for (const { slot, partner } of pairs) {
     const subject = slot.subject.handle;
     if (!subject) continue;
@@ -181,8 +183,16 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
       const [name = ''] = partner.label.split(' · ');
       at(subject).marks.push({ key: `pair:${partner.index}`, short: '→', named: commanderShort(name), label: `Chose ${partner.label}`, tone: 'accent' });
     }
+    // What core says this declaration costs stands by it (CR 508.1h, 509.1d).
+    const price = pairPrice(asked, slot.slot, partner.index);
+    if (price) {
+      const key = `price:${pairCharge(asked, slot.slot, partner.index)}`, mark = owed.get(`${subject}:${key}`) ?? { subject, price, names: [] };
+      mark.names.push(partner.label.split(' · ')[0]!);
+      owed.set(`${subject}:${key}`, mark);
+    }
     if (partner.handle && !partner.handle.startsWith('seat:')) into.set(partner.handle, [...(into.get(partner.handle) ?? []), slot.subject.label]);
   }
+  for (const [key, { subject, price, names }] of owed) at(subject).marks.push({ key, short: price, label: `Costs ${spokenMana(price)} to ${pairing.role} ${names.join(', ')}`, tone: 'accent' });
   const blocks = pairing.role !== 'block' ? [] : pairs.flatMap(({ slot, partner }) => slot.subject.handle && partner.handle ? [{ blocker: slot.subject.handle, attacker: partner.handle }] : []);
   // One mark for all it blocks: a name for one, whole where no line shows it, else how many.
   const crowded = linesCrowded(blocks.map(({ attacker }) => attacker));
@@ -384,10 +394,13 @@ export function withMove(model: PlayTableModel, move: Move | null): PlayTableMod
   return { ...model, hand, battlefield: model.battlefield.map((row) => row.map((lane) => lane.id === 'lands' ? { ...lane, cards: [...lane.cards, land] } : lane)) };
 }
 
-/** The table with card `id`, in hand or on the battlefield, shown as what
- * the viewer is answering, out of its pile. Display only. */
+/** The table with card `id`, in hand, on the battlefield or on top of a pile
+ * (a clash, CR 701.30), shown as what the viewer is answering, out of its
+ * stack of copies. Display only. */
 export function withCurrent(model: PlayTableModel, id: string): PlayTableModel {
-  return mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+  const tops = (piles: readonly PlayPile[]) => piles.map((pile) => pile.top?.id === id ? { ...pile, top: { ...pile.top, current: true } } : pile);
+  const next = mapCards(model, (card) => card.id === id ? { ...card, current: true, stackKey: null } : card);
+  return { ...next, piles: tops(next.piles), ...(next.opponents ? { opponents: next.opponents.map((seat) => seat.piles ? { ...seat, piles: tops(seat.piles) } : seat) } : {}) };
 }
 
 /** The table with each copy a choice can turn on out of its alike copies'
@@ -511,6 +524,16 @@ export function withHandOrder(model: PlayTableModel, order: readonly string[]): 
 export function nothingToChoose(request: DecisionRequest): boolean {
   return request.shape.shape === 'declare' ? request.shape.rows.every((row) => row.allowed.length === 0)
     : request.shape.shape === 'pick' && request.shape.slots.every((slot) => slot.allowed.length === 0 && slot.min === 0);
+}
+
+/** The payment a mana step belongs to: what it is for, across its steps. */
+export const paymentOf = (request: DecisionRequest): string => JSON.stringify([request.shape.shape === 'pay' ? request.shape.anchor ?? null : null, 'source' in request.reason ? request.reason.source : null]);
+
+/** CR 601.2h: the one legal way to spend (core's `forced`) in a payment the player already said Pay to
+ * (`said`, its `paymentOf`), else null: before that, its click is the one that spends the mana. */
+export function spendsItself(request: DecisionRequest, said: string | null) {
+  const { shape } = request;
+  return shape.shape === 'pay' && shape.step.step === 'spend' && said === paymentOf(request) ? shape.step.forced ?? null : null;
 }
 
 export function listNames(names: readonly string[]): string {

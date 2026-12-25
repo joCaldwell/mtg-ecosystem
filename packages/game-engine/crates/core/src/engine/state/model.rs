@@ -116,69 +116,12 @@ pub struct Card {
     pub owner: PlayerId,
     pub oracle_id: String,
 }
-/// A CR 614.1c choice attached to one public battlefield incarnation (internal rules type).
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-pub enum EntrySelection {
-    Color {
-        color: Color,
-    },
-    CreatureType {
-        kind: mtg_contracts::kir::CreatureType,
-    },
-    Player {
-        player: PlayerId,
-    },
-    Anchor {
-        word: String,
-    },
-}
-
-impl EntrySelection {
-    pub fn color(&self) -> Option<Color> {
-        match *self {
-            Self::Color { color } => Some(color),
-            _ => None,
-        }
-    }
-
-    pub fn chosen_type(&self) -> Option<mtg_contracts::kir::ChosenValue> {
-        match *self {
-            Self::CreatureType { kind } => {
-                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
-            }
-            _ => None,
-        }
-    }
-
-    /// CR 607.2d: the chosen creature type or color a linked trigger event
-    /// reads.
-    pub fn event_choice(&self) -> Option<mtg_contracts::kir::ChosenValue> {
-        self.chosen_type().or_else(|| {
-            Some(mtg_contracts::kir::ChosenValue::Colors {
-                colors: vec![self.color()?],
-            })
-        })
-    }
-
-    pub fn to_visible(&self) -> mtg_view::VisibleEntrySelection {
-        match self {
-            Self::Color { color } => mtg_view::VisibleEntrySelection::Color { color: *color },
-            Self::CreatureType { kind } => mtg_view::VisibleEntrySelection::CreatureType {
-                kind: kind.name().to_owned(),
-            },
-            Self::Player { player } => mtg_view::VisibleEntrySelection::Player { player: *player },
-            Self::Anchor { word } => mtg_view::VisibleEntrySelection::Anchor { word: word.clone() },
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_selection: Option<EntrySelection>,
+    /// CR 607.2d: what the permanent's own abilities asked for, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::engine) choices: Vec<KeptChoice>,
     /// CR 400.7d, 607.2i: choices of the spell that became this permanent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_costs: Option<Box<history_query::CompletionCosts>>,
@@ -513,7 +456,7 @@ pub struct ManaEntryCounters {
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaidPermanent {
     pub object: ObjectId,
-    pub handles: [Option<publish::StoredObjectHandle>; 4],
+    pub handles: Seats<Option<publish::StoredObjectHandle>>,
     pub name: Option<String>,
 }
 
@@ -578,14 +521,6 @@ pub struct StackInstance {
     pub effect_source_handles: Vec<publish::StoredObjectHandle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_facts: Option<ObjectBefore>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entity_targets: Vec<TargetEntity>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub announced_entity_targets: Vec<Vec<Option<publish::StoredObjectHandle>>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stack_targets: Vec<StackId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub announced_stack_targets: Vec<Vec<publish::HandleId<b's'>>>,
     #[serde(default, skip_serializing_if = "StackKind::is_spell")]
     pub kind: StackKind,
     /// CR 113.7a, 712.15: the values whose activated or triggered ability
@@ -597,8 +532,6 @@ pub struct StackInstance {
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub source_transforms: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub player_targets: Vec<PlayerId>,
     pub id: StackId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,
@@ -608,8 +541,8 @@ pub struct StackInstance {
     /// copier. The ability's source and event facts are read against it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<PlayerId>,
-    pub targets: Vec<ObjectId>,
-    pub announced_targets: Vec<Vec<publish::StoredObjectHandle>>,
+    #[serde(default, skip_serializing_if = "targets::Picks::unannounced")]
+    pub targets: targets::Picks,
     /// CR 608.2g: the spells cast during this invocation's resolution,
     /// stacked above it in order while it continues to resolve.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -636,20 +569,14 @@ impl StackInstance {
             death_controller: None,
             effect_source_handles: vec![],
             source_facts: None,
-            entity_targets: vec![],
-            announced_entity_targets: vec![],
-            stack_targets: vec![],
-            announced_stack_targets: vec![],
             source_key: None,
             source_transforms: 0,
             kind,
-            player_targets: vec![],
             id,
             source,
             controller,
             copy_of: None,
-            targets: vec![],
-            announced_targets: vec![vec![]; 4],
+            targets: targets::Picks::default(),
             cast_children: vec![],
             departure: StackDeparture::Unchanged,
         }

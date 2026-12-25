@@ -13,6 +13,14 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
+/// The picks and whole groups of targets a node names ([`target_slots`]).
+pub fn target_uses(node: &Node) -> BTreeSet<TargetUse> {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let _ = walk.node(node, false);
+    walk.out.target_uses
+}
+
 /// CR 607.1, 607.3: whether a body is one of its card's linked abilities:
 /// it exiles cards for another to read, or reads such cards, the source's
 /// entry choice (CR 607.2d) or a cost paid for it (CR 702.33f).
@@ -36,6 +44,22 @@ pub fn uses_links(node: &Node) -> bool {
         })
 }
 
+/// Whether a program asks how often its own ability was used this turn.
+pub fn counts_its_uses(node: &Node) -> bool {
+    node.any_node(&mut |node| {
+        let condition = match node {
+            Node::If { condition, .. } => condition,
+            Node::Repeat { again, .. } => again,
+            _ => return false,
+        };
+        condition.any_cond(&mut |cond| {
+            let uses = |ask: Ask<'_>| matches!(ask, Ask::Held(Held::Uses(_)));
+            matches!(cond, Cond::Compare { left, right, .. }
+                if left.any_ask(uses) || right.any_ask(uses))
+        })
+    })
+}
+
 /// CR 607.2a: whether a body reads the cards its source's linked ability
 /// exiled: as a verb's or binding's set, in a condition or in a number.
 pub(crate) fn reads_linked_cards(node: &Node) -> bool {
@@ -48,41 +72,31 @@ pub(crate) fn reads_linked_cards(node: &Node) -> bool {
 /// CR 608.2b: a missing object may suppress a whole instruction only if
 /// every action in it needs that object. Several operands can be jointly
 /// necessary (both fighters), even when only one of them is optional.
-pub(crate) fn requires_target(node: &Node, slot: u32) -> bool {
+pub fn requires_target(node: &Node, target: TargetUse) -> bool {
     match node.unnamed() {
         Node::Do(_) => {
             let env = scan_env();
             let mut walk = Walk::scan(&env, None);
-            walk.required_target = Some(slot);
-            walk.node(node, false).is_ok() && walk.out.target_slots.contains(&slot)
+            walk.required_target = Some(target);
+            walk.node(node, false).is_ok() && walk.out.target_uses.contains(&target)
         }
         // CR 701.65a: a permission on what an earlier step moved needs what
         // that step needs.
         Node::Seq(steps) => steps.iter().enumerate().all(|(index, step)| {
-            requires_target(step, slot)
+            requires_target(step, target)
                 || matches!(step.verb(), Some(Verb::GrantPlay { what, .. })
                     if what.kept_id().and_then(|id| kept_step(&steps[..index], id))
-                        .is_some_and(|moved| requires_target(moved, slot)))
+                        .is_some_and(|moved| requires_target(moved, target)))
         }),
         Node::If {
             then,
             otherwise: None,
             ..
-        } => requires_target(then, slot),
-        Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, slot),
+        } => requires_target(then, target),
+        Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, target),
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,
-    }
-}
-
-/// CR 608.2b, 118.12a: whether an instruction does nothing without this
-/// target: every action in it needs the object, and no payment is asked to
-/// prevent an action that can't happen.
-pub fn needs_target(node: &Node, slot: u32) -> bool {
-    match node.unnamed() {
-        Node::UnlessPays { node, .. } => requires_target(node, slot),
-        node => requires_target(node, slot),
     }
 }
 
@@ -143,6 +157,31 @@ pub fn amount_reads_past(amount: &Amount) -> bool {
         || (walk.past_reads.iter()).any(|of| of.kept_id().is_some())
 }
 
+/// CR 601.2c, 603.3d: whether a set or a query reads only what is known as
+/// targets are announced: the game, its source and its controller. An operand
+/// the scan cannot inspect has no such proof.
+pub(crate) fn announced(ask: Ask<'_>) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    let scanned = match ask {
+        Ask::Things { set, .. } => walk.tested_set(set),
+        Ask::Past { query } => {
+            walk.history_reads(query);
+            walk.history_query(query, false)
+        }
+        Ask::Thing { .. } | Ask::Player { .. } | Ask::Held(_) => return false,
+    };
+    scanned.is_ok()
+        && !walk.reads_links
+        && walk.out.target_uses.is_empty()
+        && walk.reads.iter().all(|reference| {
+            matches!(
+                reference,
+                Ref::Source | Ref::Controller { .. } | Ref::ActivePlayer
+            )
+        })
+}
+
 /// The bound variables a node reads, nested ones included, whether or not
 /// the node binds them. `None` when the scan could not inspect an operand.
 pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
@@ -181,7 +220,7 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
             .iter()
             .filter(|reference| !settled(reference))
             .eq([&Ref::BoundVar { id: var }])
-        && !counts_hidden_characteristics(amount)
+        && !amount.any_ask(|ask| ask.shows_hidden())
 }
 
 /// CR 113.6m: whether a step reads anything of the ability's own source. One
@@ -210,7 +249,7 @@ pub(super) fn scan_env() -> Env<'static> {
         // A reads scan admits nothing; definition admission decides it.
         cast_options: &[],
         given: None,
-        linked_type: true,
+        links: Links::any(),
         aura: true,
         granted: false,
         context: Context::Spell,
@@ -259,6 +298,9 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }
+                (ChoiceBy::Each { vote: true, .. }, _) => {
+                    out.insert(Capability::VoteV1);
+                }
                 // CR 608.2d: a yes or no for each player is no object choice.
                 (ChoiceBy::Each { .. }, ChoiceDomain::Players { .. }) => {}
                 (ChoiceBy::Each { .. }, _)
@@ -284,9 +326,6 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                 (ChoiceBy::Random { .. }, ChoiceDomain::Objects { .. }) => {
                     out.insert(Capability::RandomChoiceV1);
                 }
-                (ChoiceBy::Vote { .. }, ChoiceDomain::Words { .. }) => {
-                    out.insert(Capability::VoteV1);
-                }
                 _ => {}
             }
         }
@@ -306,6 +345,7 @@ pub fn visit_verbs<'a>(node: &'a Node, visit: &mut impl FnMut(&'a Verb)) {
 fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnMut(&'a Verb)) {
     match node {
         Node::Do(verb) => visit(verb),
+        Node::Pay(_) => {}
         Node::Seq(nodes) => nodes
             .iter()
             .for_each(|node| visit_verbs_in(node, enter_triggers, visit)),
@@ -317,13 +357,11 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
                 visit_verbs_in(otherwise, enter_triggers, visit);
             }
         }
-        Node::Keep { node, .. }
-        | Node::Optional { node, .. }
-        | Node::Attempt { node, .. }
-        | Node::UnlessPays { node, .. }
-        | Node::IfPays { node, .. } => visit_verbs_in(node, enter_triggers, visit),
+        Node::Keep { node, .. } | Node::Optional { node, .. } | Node::Attempt { node, .. } => {
+            visit_verbs_in(node, enter_triggers, visit)
+        }
         Node::Choose {
-            domain: ChoiceDomain::Instructions { options },
+            domain: ChoiceDomain::Instructions { options, .. },
             body,
             ..
         } => {

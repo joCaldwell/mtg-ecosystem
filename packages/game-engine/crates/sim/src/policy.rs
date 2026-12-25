@@ -2,8 +2,9 @@
 use mtg_contracts::{CardKind, Catalog, Color, ManaCost, Quantity};
 use mtg_core::{
     Action, Answer, Candidate, Decision, Declare, FaceUpRoute, Flag, JointRule, ObjectHandle,
-    Observation, PayAnswer, PayStep, PlayerId, PlayerTargetEntity, Reason, ReplacementOption,
-    Shape, Slot, TurnStep, Viewer, Zone, declare, first_legal_pick, pick_feasible, pick_permits,
+    Observation, PayAnswer, PayStep, PlayerCount, PlayerId, PlayerTargetEntity, Reason,
+    ReplacementOption, Seats, Shape, Slot, TurnStep, Viewer, Zone, declare, first_legal_pick,
+    pick_feasible, pick_permits,
 };
 use serde::{Deserialize, Serialize};
 mod entry_choice;
@@ -188,7 +189,8 @@ pub struct Strategy<'a> {
 /// Payment choices spanning multiple published decisions in one game.
 #[derive(Default)]
 pub struct PolicyMemory {
-    mulligans: [u8; 4],
+    /// How many hands each seat throws back whatever they hold; `None` for no seat.
+    mulligans: Option<Seats<u8>>,
     mana_plan: std::collections::VecDeque<mana_policy::PlannedMana>,
     mana_color: Option<Color>,
     mana_bundle: Option<Vec<Color>>,
@@ -226,13 +228,13 @@ struct PaymentAttempt {
     exclude: Option<ObjectHandle>,
     announced_cost: Option<ManaCost>,
     turn: u64,
-    failed: [Vec<PaymentAction>; 4],
+    failed: [Vec<PaymentAction>; PlayerCount::MAX],
     /// Each seat's activations this turn, one row per use.
-    used: [Vec<PaymentAction>; 4],
+    used: [Vec<PaymentAction>; PlayerCount::MAX],
     /// CR 734.1: each seat's casts chosen from a resolving instruction this
     /// turn. The same one is offered again only once it was reversed, and the
     /// reversal can give the card a new handle.
-    resolution_casts: [Vec<PaymentAction>; 4],
+    resolution_casts: [Vec<PaymentAction>; PlayerCount::MAX],
 }
 impl PaymentAttempt {
     fn next_priority(&mut self, view: &mtg_core::PermittedView) {
@@ -267,7 +269,7 @@ impl PaymentAttempt {
 }
 
 impl<'a> Strategy<'a> {
-    pub fn new(catalog: &'a Catalog, policy: Policy, mulligans: [u8; 4]) -> Self {
+    pub fn new(catalog: &'a Catalog, policy: Policy) -> Self {
         let mut map = std::collections::HashMap::with_capacity_and_hasher(
             catalog.definitions.len(),
             FnvBuildHasher,
@@ -280,11 +282,14 @@ impl<'a> Strategy<'a> {
             catalog,
             oracle_index,
             policy,
-            memory: PolicyMemory {
-                mulligans,
-                ..Default::default()
-            },
+            memory: PolicyMemory::default(),
         }
+    }
+
+    /// The same bot, whose seats first throw back so many hands.
+    pub fn with_mulligans(mut self, mulligans: Seats<u8>) -> Self {
+        self.memory.mulligans = Some(mulligans);
+        self
     }
 
     #[inline]
@@ -525,11 +530,11 @@ impl Strategy<'_> {
                 let fund = |cost: &ManaCost| {
                     mana_policy::plan_with_reservations(self.catalog, v, cost, None, &[], reserved)
                 };
-                let mut cost = quote.mana;
+                let mut cost = quote.base;
                 let mut plan = fund(&cost)?;
                 let mut choices = Vec::new();
                 let mut life = Quantity::zero();
-                for symbol in quote.hybrid_mana {
+                for symbol in quote.hybrid {
                     let (choice, (due, paid)) =
                         mana_policy::first_announcement(v, &[symbol], |choice| {
                             let mut due = cost.clone();
@@ -560,7 +565,8 @@ impl Strategy<'_> {
                 },
                 _,
             ) => {
-                let take = *mulligans_taken < self.memory.mulligans[usize::from(v.viewer.0)]
+                let take = *mulligans_taken
+                    < (self.memory.mulligans.as_ref()).map_or(0, |planned| planned[v.viewer])
                     && d.index(&Candidate::Flag {
                         flag: Flag::Mulligan,
                     })
@@ -690,20 +696,34 @@ impl Strategy<'_> {
                     .ok_or("no color offered")?;
                 d.pick_one(d.candidate(pick)?)?
             }
-            // A card type, land type, instruction option (CR 608.2d) or vote (CR
+            // A card type, land type, odd or even, instruction option (CR 608.2d) or vote (CR
             // 701.38a) the policy cannot yet weigh against the effect: the
             // first offered, so play stays deterministic.
             (
                 Reason::ChooseValue {
                     kind:
                         mtg_core::ChooseValueKind::CounterKind
-                        | mtg_core::ChooseValueKind::BasicLandType
+                        | mtg_core::ChooseValueKind::LandType
+                        | mtg_core::ChooseValueKind::Parity
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
-                        | mtg_core::ChooseValueKind::Vote,
+                        | mtg_core::ChooseValueKind::Word,
                 },
                 Shape::Pick { .. },
             ) => d.pick_one(d.candidates.first().ok_or("no value offered")?)?,
+            // CR 107.1: the least number, for the same reason; also as a
+            // permanent enters.
+            (
+                Reason::ChooseValue {
+                    kind: mtg_core::ChooseValueKind::Number,
+                }
+                | Reason::Replacement { .. },
+                Shape::Number { min, .. },
+            ) => Answer::Number { value: min.clone() },
+            // CR 201.4: a card already on the table, before any other.
+            (_, Shape::Name { fallback, .. }) => Answer::Name {
+                name: fallback.clone(),
+            },
             (Reason::AttackDestination, _) => {
                 let defender = d
                     .candidates
@@ -777,10 +797,7 @@ impl Strategy<'_> {
             // CR 107.3f, 118.12: a resolution payment's X is the most the
             // viewer's mana can pay beyond the rest of its price.
             (Reason::AnnounceX, Shape::Number { min, max }) => {
-                let resolution = game
-                    .map(|game| game.quote_resolution_x(v.viewer))
-                    .transpose()?
-                    .flatten();
+                let resolution = game.and_then(|game| game.quote_resolution_x(v.viewer));
                 let planned = match resolution {
                     Some(base) => Quantity::from(
                         self.mana_upper(v)
@@ -921,7 +938,6 @@ impl Strategy<'_> {
                     game.quote_finish_spell_mana(v.viewer)?
                 } else {
                     payment(cost, &available).is_some()
-                        || (spell.is_some_and(|d| d.delve) && payment(&due, &available).is_some())
                 };
                 if !payable
                     && !tap_payers.is_empty()
@@ -973,7 +989,12 @@ impl Strategy<'_> {
                             undo_on_failure: true,
                         },
                     }
-                } else if let Some(next) = self.memory.mana_plan.pop_front() {
+                } else if let Some(next) = self.memory.mana_plan.pop_front().filter(|next| {
+                    // An earlier source can take the life a later one costs.
+                    let object = next.source.clone();
+                    let action = Action::ActivateMana { object };
+                    d.index(&Candidate::Action { action }).is_some()
+                }) {
                     self.memory.mana_color = next.color;
                     self.memory.mana_bundle = next.bundle;
                     self.memory.mana_ability = next.ability;
@@ -983,6 +1004,7 @@ impl Strategy<'_> {
                     }
                     payment_source(d, next.source)?
                 } else {
+                    self.memory.mana_plan.clear();
                     if outer {
                         self.memory.payment.abandoned(v.viewer);
                     }
@@ -1025,8 +1047,8 @@ impl Strategy<'_> {
                     let mut defenders = problem.rows[n].allowed.clone();
                     defenders.sort_by_key(|i| match &d.candidates[*i as usize] {
                         Candidate::Object { .. } => 0,
-                        Candidate::Player { player } => 1 + (player.0 + 4 - v.viewer.0) % 4,
-                        _ => u8::MAX,
+                        Candidate::Player { player } => 1 + v.seating().distance(v.viewer, *player),
+                        _ => usize::MAX,
                     });
                     defenders
                 };
@@ -1327,6 +1349,9 @@ impl Strategy<'_> {
             // CR 601.2f: the two admitted fees (entwine and escalate)
             // are both avoided by a minimum-size legal selection.
             (Reason::ChooseModes, Shape::Pick { .. }) => {
+                if matches!(d.candidates[..], [Candidate::Player { .. }, ..]) {
+                    return d.pick_one(&d.candidates[0]);
+                }
                 d.mode_answers()
                     .into_iter()
                     .min_by_key(|(modes, _)| modes.len())

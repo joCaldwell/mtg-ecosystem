@@ -31,16 +31,11 @@ pub(super) fn decisions_linked(paths: &AbilityPaths<'_>) -> bool {
         };
         // CR 118.12: imperative exile prints no payer. Only "If you do"
         // can read it, and lowering must prove the exact source reference.
-        if super::super::control::exile_payment(prior, sentence) {
+        if matches!(
+            super::super::control::object_payment(prior, sentence),
+            Some(ast::Effect::Exile(_))
+        ) {
             return true;
-        }
-        // CR 107.3c: "where X is ..." defines the X of a payment only for
-        // the sentence that reads it.
-        if prior.bindings.is_some()
-            && matches!(prior.steps.as_slice(), [ast::Effect::PayCost(_)])
-            && !super::super::control::pays_defined_x(prior, sentence)
-        {
-            return false;
         }
         // CR 608.2d: a separately printed decider is read only by a
         // sentence that names its player (checked where it lowers).
@@ -577,7 +572,11 @@ impl Walker<'_> {
             Some((at, _)) => (at, true),
             None => ("", self.kind == "triggered" && self.trigger.is_some()),
         };
-        if triggered && step_of(&path[body.len()..]).is_some_and(first_instruction) {
+        let later_in_option = matches!(self.paths.faced_option(path), Some((_, 1..)));
+        if triggered
+            && !later_in_option
+            && step_of(&path[body.len()..]).is_some_and(first_instruction)
+        {
             return Ok(format!("{body}/trigger"));
         }
         let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
@@ -674,7 +673,7 @@ impl Walker<'_> {
             E::Sacrifice(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
             E::Draw(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
             E::Mill(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
-            E::Variant99(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::Variant98(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
             E::ShuffleIntoLibrary(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
             E::MoveZone(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
             E::ReturnToHand(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
@@ -687,6 +686,8 @@ impl Walker<'_> {
                 Some(&*e.who),
                 !matches!(e.costs.as_slice(), [ast::Cost::ManaAmount(_)])
             ),
+            // CR 608.2c-d: the number a player chose.
+            E::Number(e) => head!(e, Some(&*e.who), false),
             _ => return Err(no("amount:quantity:unsupported-producer")),
         };
         if iterated {

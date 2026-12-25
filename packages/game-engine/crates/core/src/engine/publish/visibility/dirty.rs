@@ -16,9 +16,11 @@ fn mark_effect_dirty(
         }
         // CR 707.2, 613.2a: a copy effect changes layer-1 copiable values and
         // can add, remove, or replace any static ability on the recipient.
-        ResolvedEffectKind::Copy { target, .. } => {
-            dirty.insert(target.card);
-            effect_dirty.insert(target.card);
+        ResolvedEffectKind::Copy { targets, .. } => {
+            for id in targets {
+                dirty.insert(id.card);
+                effect_dirty.insert(id.card);
+            }
             true
         }
         ResolvedEffectKind::ActivationProhibition { target, .. }
@@ -48,6 +50,9 @@ fn mark_effect_dirty(
 }
 
 pub(super) fn frame_clean(f: &Frame) -> bool {
+    if let Frame::Paying { payment } = f {
+        return payment.for_.resume().is_none();
+    }
     !matches!(
         f,
         Frame::Kernel { .. }
@@ -113,6 +118,14 @@ pub(super) fn compute_dirty_cards(
             entry.source.filter(|_| !same).map(|spell| spell.card)
         }));
     }
+    // CR 708.2: a ban on a permanent names its source only while that is face up.
+    for effect in rules.effects.iter() {
+        if let ResolvedEffectKind::ActivationProhibition { target, .. } = &effect.kind
+            && raw.contains(&effect.origin.source.card)
+        {
+            dirty.insert(target.card);
+        }
+    }
     // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
     // targeted objects in `effect_dirty` so any static source whose derived
     // layers changed invalidates the layer/row cache; copy, spell-rule, and
@@ -165,8 +178,9 @@ pub(super) fn compute_board_clean(
             ..
         } = &effect.kind
         {
-            matching_combat_reads_pt |= ability_layers::pred_reads_pt(filter);
-            matching_combat_reads_board |= ability_layers::pred_reads_board(filter);
+            let needs = filter.needs();
+            matching_combat_reads_pt |= needs.stats;
+            matching_combat_reads_board |= needs.board;
         }
     }
     *pt_dependent_others =
@@ -332,9 +346,10 @@ pub(super) fn compute_player_clean(
     previous: Option<&Arc<Published>>,
     projection: &ProjectionIndex,
     summary: &state::StaticSummary,
-) -> [bool; 4] {
+) -> Seats<bool> {
+    let none = rules.graveyards.map_ref(|_| false);
     let Some(old) = previous else {
-        return [false; 4];
+        return none;
     };
     let players_base_clean = rules.monarch == old.rules.monarch
         && rules.citys_blessing == old.rules.citys_blessing
@@ -347,11 +362,12 @@ pub(super) fn compute_player_clean(
         && !old.cache.static_summary.player_restrictions
         && !old.cache.static_summary.player_keywords;
     if !players_base_clean {
-        return [false; 4];
+        return none;
     }
     let same_players = Shared::same(&rules.players, &old.rules.players);
     let same_graveyards = Shared::same(&rules.graveyards, &old.rules.graveyards);
-    std::array::from_fn(|seat| {
+    rules.graveyards.seating().seats(|player| {
+        let seat = usize::from(player.0);
         (same_players || rules.players.get(seat) == old.rules.players.get(seat))
             && (same_graveyards || rules.graveyards[seat] == old.rules.graveyards[seat])
             && projection.hand_counts[seat] == old.cache.index.hand_counts[seat]

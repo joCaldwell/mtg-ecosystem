@@ -20,15 +20,14 @@ export async function notNow(gameId: string, fault: boolean): Promise<string | n
 
 /** When the board a game stopped at a limit kept is from; null when it kept none. */
 export async function kept(gameId: string, deckId: number): Promise<Plan["moment"] | null> {
-  const found = await plan(gameId, deckId, () => null, false);
+  const found = await plan(gameId, deckId, false);
   if (typeof found !== "string") return found.moment;
   if (found === notNowWords("nothing_kept", false)) return null;
   throw new Error(found);
 }
 /** The game's board as the playtest would take it now, or why it can't. */
-async function plan(gameId: string, deckId: number, round: () => number | null, fault: boolean): Promise<Plan | string> {
-  // The round as the board arrives: the game goes on while the rest is read.
-  const [{ board, at }, held] = await Promise.all([api.gameBoard(gameId).then(({ board }) => ({ board, at: round() })), api.getPlaytest(deckId)]);
+async function plan(gameId: string, deckId: number, fault: boolean): Promise<Plan | string> {
+  const [{ board }, held] = await Promise.all([api.gameBoard(gameId), api.getPlaytest(deckId)]);
   if (board.state === "not_now") return notNowWords(board.reason, fault);
   const playtest = "playtest" in held ? held.playtest : null;
   if (!playtest) return "This deck's playtest is gone, so there is nowhere to keep the board.";
@@ -39,9 +38,7 @@ async function plan(gameId: string, deckId: number, round: () => number | null, 
     needs.decks ? api.listDecks() : [],
   ]);
   const printings: Record<string, TokenPrinting[]> = Object.assign({}, ...made.map(({ creators }) => creators));
-  const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export,
-    // The round may be past a board the game kept earlier.
-    round: board.before ? null : at, cards: Object.fromEntries(cards), printings,
+  const kept = keepBoard({ session: playtest.session, started: board.started, kept: board.export, seats: board.seats, cards: Object.fromEntries(cards), printings,
     decks: Object.fromEntries(decks.map(({ id, name }) => [id, name])), game: gameId, newId: () => crypto.randomUUID() });
   return { board, playtest, ...kept };
 }
@@ -54,12 +51,10 @@ const landed = ({ session: { frame } }: PlaytestView, kept: BoardAction["frame"]
 
 /** "Switch rules off, keep this board": what the playtest can't hold, then the
  * playtest takes the board, and only then the game ends. */
-export function KeepBoard({ gameId, deckId, fault, round, end, onDone, onClose }: {
+export function KeepBoard({ gameId, deckId, fault, end, onDone, onClose }: {
   gameId: string; deckId: number;
   /** A rules error stopped the game. */
   fault: boolean;
-  /** The round being played now, as the game's view gives it. */
-  round: () => number | null;
   end: () => Promise<void>; onDone: () => void; onClose: () => void;
 }) {
   const [shown, setShown] = useState<Plan | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
@@ -69,7 +64,7 @@ export function KeepBoard({ gameId, deckId, fault, round, end, onDone, onClose }
   async function load(): Promise<Plan | null> {
     setProblem(null);
     try {
-      const now = await plan(gameId, deckId, round, fault);
+      const now = await plan(gameId, deckId, fault);
       if (!mounted.current) return null;
       if (typeof now === "string") { setShown(null); setProblem(now); return null; }
       setShown(now);

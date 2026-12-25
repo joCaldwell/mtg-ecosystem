@@ -58,6 +58,13 @@ pub enum Change {
         power: Amount,
         toughness: Amount,
     },
+    /// Layer 7c (CR 701.10a-c, 701.11): each recipient's power and toughness
+    /// that many times over, as they are when the effect begins. 1 leaves
+    /// one alone.
+    MultiplyPowerToughness {
+        power: u8,
+        toughness: u8,
+    },
     /// Layer 7b (CR 613.4b): a setter can leave either characteristic alone.
     SetPowerToughness {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +90,10 @@ pub enum Change {
     /// CR 702.16a,g: protection from fixed characteristic predicates.
     QualityProtection {
         qualities: Vec<Pred>,
+    },
+    /// CR 702.16k: protection from a player the source keeps.
+    PlayerProtection {
+        player: PlayerExpr,
     },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
@@ -293,6 +304,31 @@ pub enum Supertype {
     Snow,
 }
 
+impl Supertype {
+    const ALL: [Self; 3] = [Self::Legendary, Self::Basic, Self::Snow];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Legendary => "legendary",
+            Self::Basic => "basic",
+            Self::Snow => "snow",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.word() == word)
+    }
+
+    /// CR 205.4: whether an object with these characteristics has it.
+    pub fn of(self, c: &crate::Characteristics) -> bool {
+        match self {
+            Self::Legendary => c.legendary,
+            Self::Basic => c.basic,
+            Self::Snow => c.snow,
+        }
+    }
+}
+
 /// CR 205.3: the subtypes a [`Change::Subtypes`] sets or adds.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -300,14 +336,11 @@ pub enum Supertype {
 pub enum SubtypesValue {
     /// The printed subtypes.
     Listed { subtypes: Vec<String> },
-    /// CR 608.2d, 608.2h: the type an enclosing decided [`Node::Choose`]
-    /// over creature or basic land types bound to `var`, saved as listed
-    /// when the effect begins.
-    Chosen { var: u32 },
-    /// CR 607.2d, 614.12: the creature type the static's source chose as it
-    /// entered (`StaticEffect::ChooseOnEntry`); with none chosen the change
-    /// does nothing.
-    SourceChosen {},
+    /// CR 607.2d, 608.2d: the creature or basic land type the answer `of`
+    /// names. A resolving effect saves it as listed when it begins
+    /// (CR 608.2h); a static ability reads what its source keeps, and with no
+    /// answer the change does nothing.
+    Chosen { of: Ref },
 }
 
 impl SubtypesValue {
@@ -321,7 +354,7 @@ impl SubtypesValue {
     pub fn listed(&self) -> Option<&[String]> {
         match self {
             Self::Listed { subtypes } => Some(subtypes),
-            Self::Chosen { .. } | Self::SourceChosen {} => None,
+            Self::Chosen { .. } => None,
         }
     }
 }
@@ -335,13 +368,10 @@ pub enum ColorsValue {
     OutsideCommanderIdentity {},
     /// The printed colors.
     Listed { colors: Vec<Color> },
-    /// CR 608.2d, 608.2h: the colors an enclosing decided
-    /// [`Node::Choose`] over [`ValueDomain::Colors`] bound to `var`, chosen
-    /// as the effect is applied and saved with it for as long as it lasts.
-    Chosen { var: u32 },
-    /// CR 607.2d, 614.12: the color the static's source chose as it entered
-    /// (`StaticEffect::ChooseOnEntry`); with none chosen it sets nothing.
-    SourceChosen {},
+    /// CR 607.2d, 608.2d: the colors the answer `of` names. A resolving
+    /// effect saves them for as long as it lasts (CR 608.2h); a static ability
+    /// reads what its source keeps, and with no answer it sets nothing.
+    Chosen { of: Ref },
 }
 
 impl ColorsValue {
@@ -349,7 +379,7 @@ impl ColorsValue {
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } | Self::SourceChosen {} | Self::OutsideCommanderIdentity {} => None,
+            Self::Chosen { .. } | Self::OutsideCommanderIdentity {} => None,
         }
     }
 }
@@ -374,7 +404,11 @@ impl Change {
 
     /// CR 613.1f: unquoted grants precede any quoted abilities.
     pub fn grants_unquoted(&self) -> bool {
-        self.grants_keywords() || matches!(self, Self::QualityProtection { .. })
+        self.grants_keywords()
+            || matches!(
+                self,
+                Self::QualityProtection { .. } | Self::PlayerProtection { .. }
+            )
     }
 
     /// CR 113.10a, 607.2a: whether this gives an ability other than a
@@ -413,11 +447,14 @@ impl Change {
     /// in layer 7d, which applies straight after 7c's changes.
     pub fn layer(&self) -> Layer {
         match self {
-            Self::PowerToughness { .. } | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
+            Self::PowerToughness { .. }
+            | Self::MultiplyPowerToughness { .. }
+            | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
             | Self::ColorProtection { .. }
             | Self::QualityProtection { .. }
+            | Self::PlayerProtection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities
             | Self::ForbidKeywords { .. }

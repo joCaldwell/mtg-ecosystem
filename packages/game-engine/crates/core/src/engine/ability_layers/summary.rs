@@ -6,7 +6,7 @@ use crate::engine::{
     ResolvedEffectKind, RulesTxn, StaticEffect, Zone, state,
 };
 use mtg_contracts::kir::{
-    Change, ChangeOp, GrantedAbility, Lasting, Layer, Open, Scope, StaticRule, SubtypeFamily,
+    Change, ChangeOp, GrantedAbility, Lasting, Layer, Needs, Open, Scope, StaticRule, SubtypeFamily,
 };
 
 /// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
@@ -81,74 +81,6 @@ pub(super) fn static_summary(txn: &RulesTxn) -> state::StaticSummary {
         .get_or_init(|| compute_static_summary(txn))
 }
 
-fn pred_reads_combat(pred: &mtg_contracts::kir::Pred) -> bool {
-    use mtg_contracts::kir::Atom;
-    pred.0.iter().any(|atom| match atom {
-        Atom::Attacking { .. } | Atom::Unblocked | Atom::Blocking => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_combat),
-        _ => false,
-    })
-}
-
-pub(in crate::engine) fn pred_reads_pt(pred: &mtg_contracts::kir::Pred) -> bool {
-    use mtg_contracts::kir::Atom;
-    pred.0.iter().any(|atom| match atom {
-        Atom::Power { .. }
-        | Atom::Toughness { .. }
-        | Atom::SharesValue { .. }
-        | Atom::History { .. } => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
-        _ => false,
-    })
-}
-
-fn player_expr_reads_board(expr: &mtg_contracts::kir::PlayerExpr) -> bool {
-    use mtg_contracts::kir::{ControllerRole, PlayerExpr, Ref};
-    match expr {
-        PlayerExpr::EachPlayer
-        | PlayerExpr::Is {
-            who: Ref::AttachedPlayer,
-        }
-        | PlayerExpr::Is {
-            who:
-                Ref::Controller {
-                    role: ControllerRole::StaticController,
-                },
-        }
-        | PlayerExpr::ControllerOf {
-            object: Ref::Source,
-        }
-        | PlayerExpr::OwnerOf {
-            object: Ref::Source,
-        } => false,
-        PlayerExpr::OpponentsOf { player } => player_expr_reads_board(player),
-        PlayerExpr::Union { members } => members.iter().any(player_expr_reads_board),
-        _ => true,
-    }
-}
-
-pub(in crate::engine) fn pred_reads_board(pred: &mtg_contracts::kir::Pred) -> bool {
-    use mtg_contracts::kir::{Atom, Ref};
-    pred.0.iter().any(|atom| match atom {
-        Atom::FaceUp | Atom::FaceDown | Atom::SharesValue { .. } | Atom::History { .. } => true,
-        Atom::Power { value, .. }
-        | Atom::Toughness { value, .. }
-        | Atom::ManaValue { value, .. } => value.as_fixed().is_none(),
-        Atom::ControlledBy { player } | Atom::OwnedBy { player } | Atom::CommanderOf { player } => {
-            player_expr_reads_board(player)
-        }
-        Atom::Attacking {
-            defender: Some(test),
-        } => test.filter_reads_board(),
-        Atom::Is { object } | Atom::IsNot { object } => {
-            !matches!(object, Ref::Source | Ref::AttachedTo)
-        }
-        Atom::AttachedTo { host } => !matches!(host, Ref::Source | Ref::AttachedTo),
-        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_board),
-        _ => false,
-    })
-}
-
 pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[Change]) -> bool {
     matches!(affects, Scope::Source)
         && !changes.is_empty()
@@ -156,6 +88,7 @@ pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[
             matches!(
                 change,
                 Change::PowerToughness { .. }
+                    | Change::MultiplyPowerToughness { .. }
                     | Change::SetPowerToughness { .. }
                     | Change::SwitchPowerToughness
             )
@@ -166,10 +99,14 @@ pub(in crate::engine) fn is_self_pt_only_continuous(affects: &Scope, changes: &[
 fn mark_core_rule(s: &mut state::StaticSummary, affects: &Scope, conditional: bool) {
     s.board_dependent_core_statics |= conditional;
     if let Some(filter) = affects.filter() {
-        s.combat_dependent_core_statics |= pred_reads_combat(&filter);
-        s.reads_pt |= pred_reads_pt(&filter);
-        s.board_dependent_core_statics |= pred_reads_board(&filter);
+        mark_reads(s, filter.needs());
     }
+}
+
+fn mark_reads(s: &mut state::StaticSummary, needs: Needs) {
+    s.combat_dependent_core_statics |= needs.combat;
+    s.reads_pt |= needs.stats;
+    s.board_dependent_core_statics |= needs.board;
 }
 
 fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
@@ -189,15 +126,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                 s.board_dependent_core_statics = true;
             }
             if let Some(filter) = affects.filter() {
-                if pred_reads_combat(&filter) {
-                    s.combat_dependent_core_statics = true;
-                }
-                if pred_reads_pt(&filter) {
-                    s.reads_pt = true;
-                }
-                if pred_reads_board(&filter) {
-                    s.board_dependent_core_statics = true;
-                }
+                mark_reads(s, filter.needs());
             }
             for change in changes {
                 match change.layer() {
@@ -279,7 +208,10 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
             StaticRule::UnspentMana { .. } => s.unspent_mana = true,
             StaticRule::SpendMana { .. } => s.spend_as = true,
             StaticRule::CantTurnOver { .. } => s.holds_faces = true,
-            StaticRule::ActivationCost { .. } => s.activation_costs = true,
+            StaticRule::CostChange {
+                of: mtg_contracts::kir::Priced::Abilities { .. },
+                ..
+            } => s.activation_costs = true,
             StaticRule::PlayPermission { .. } => s.play_permissions = true,
             StaticRule::Replacement { replacement } => {
                 s.replaced_events |= 1 << replacement.event.kind() as u16;

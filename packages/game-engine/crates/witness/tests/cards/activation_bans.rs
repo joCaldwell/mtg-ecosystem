@@ -65,14 +65,8 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
             &g,
             &format!("can_mana 1={}; can_mana 2=y", if rod { "n" } else { "y" }),
         );
-        let o = g.observe_seat(0);
-        assert_eq!(
-            (
-                visible(&o, "Sol Ring")[0].activation_ban,
-                visible(&o, "Forest")[0].activation_ban
-            ),
-            (rod.then_some(VisibleActivationBan::All), None)
-        );
+        let ban = if rod { "Null Rod/All" } else { "-" };
+        check(&g, &format!("bans 1={ban}; bans 2=-"));
         if rod {
             assert!(
                 planned(&g, 2, vec![]).is_none()
@@ -120,7 +114,7 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
         let mut g = setup(
             &[DAMPING_MATRIX],
             &format!(
-                "profile=activation-bans; 0B Llanowar Elves; 0B Kamahl, Pit Fighter; 0B Icy Manipulator; 0B Sol Ring{src}"
+                "profile=activation-bans; 0B Llanowar Elves; 0B Kamahl, Pit Fighter; 0B Icy Manipulator; 0B Sol Ring; 0B Grizzly Bears{src}"
             ),
         );
         assert_restorable(&g);
@@ -130,13 +124,16 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
             &g,
             &format!("can_mana 0=y; can_mana 3=y; can_act 1={a}; can_act 2={a}"),
         );
-        let o = g.observe_seat(0);
-        for name in ["Llanowar Elves", "Kamahl, Pit Fighter", "Sol Ring"] {
-            assert_eq!(
-                visible(&o, name)[0].activation_ban,
-                matrix.then_some(VisibleActivationBan::NonMana)
-            );
-        }
+        // Only where it switches off an ability the permanent has.
+        let ban = if matrix {
+            "Damping Matrix/NonMana"
+        } else {
+            "-"
+        };
+        check(
+            &g,
+            &format!("bans 0=-; bans 1={ban}; bans 2={ban}; bans 3=-; bans 4=-"),
+        );
         let mut plan = planned(&g, 2, vec![Color::G]).unwrap();
         plan.sort();
         assert_eq!(plan, ["Llanowar Elves", "Sol Ring"]);
@@ -162,13 +159,8 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
             &g,
             &format!("can_act 0.0={y}; can_act 0.1={y}; can_mana 4={y}; can_mana 5={y}"),
         );
-        let o = g.observe_seat(0);
-        for name in ["Jace Beleren", "Sol Ring", "Llanowar Elves"] {
-            assert_eq!(
-                visible(&o, name)[0].activation_ban,
-                conq.then_some(VisibleActivationBan::All)
-            );
-        }
+        let ban = if conq { "Clarion Conqueror/All" } else { "-" };
+        check(&g, &format!("bans 0={ban}; bans 4={ban}; bans 5={ban}"));
         assert_eq!(planned(&g, 1, vec![]).is_some(), !conq);
     }
 
@@ -186,15 +178,9 @@ fn static_activation_bans_cover_priority_advice_planner_loyalty_and_aura_hosts()
         "play 0 t=1; restore; chk can_mana 1=n; chk can_mana 2=y",
     );
     assert_recoverable_pending(&g);
-    let o = g.observe_seat(0);
-    let mut bans: Vec<_> = visible(&o, "Llanowar Elves")
-        .iter()
-        .map(|e| e.activation_ban)
-        .collect();
-    bans.sort();
+    check(&g, "bans 1=Arrest/All; bans 2=-");
     assert!(
-        bans == [None, Some(VisibleActivationBan::All)]
-            && planned(&g, 0, vec![Color::G]) == Some(vec!["Llanowar Elves".into()])
+        planned(&g, 0, vec![Color::G]) == Some(vec!["Llanowar Elves".into()])
             && planned(&g, 0, vec![Color::G, Color::G]).is_none()
     );
     exec(&mut g, "recover");

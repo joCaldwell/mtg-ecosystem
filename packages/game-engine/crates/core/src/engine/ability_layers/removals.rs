@@ -1,7 +1,7 @@
 //! Layer-6 all-ability removal dependency ordering (CR 613.6, 613.8), printed-ability loss, and static existence.
 
 use super::StaticKey;
-use crate::engine::{CardId, Object, ObjectId, PlayerId, ResolvedChange, RulesTxn, StaticEffect};
+use crate::engine::{CardId, Object, ObjectId, ResolvedChange, RulesTxn, StaticEffect};
 use mtg_contracts::kir::{Change, Lasting, Layer, Open, Scope};
 
 /// A static all-ability removal that exists after layer-6 ordering.
@@ -19,11 +19,6 @@ pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
     changes.iter().map(Change::layer).min()
 }
 
-pub(super) fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> u8 {
-    let seats = u8::try_from(txn.state.rules.players.len().max(1)).unwrap_or(u8::MAX);
-    let active = txn.state.rules.active.map_or(0, |p| p.0) % seats;
-    (player.0 % seats + seats - active) % seats
-}
 pub(super) fn removal_applies(
     txn: &RulesTxn,
     r: &Removal<'_>,
@@ -36,14 +31,7 @@ pub(super) fn removal_applies(
         // KIR admits a control change only as a static's sole change.
         Layer::Control => return Err("layer-2 ability removal".into()),
         Layer::Type => txn.type_layer(target.id)?.applied.contains(&r.key),
-        Layer::Color => {
-            let facts = txn.structural_characteristics(target.id)?;
-            txn.static_matches(r.affects, r.source, target, &facts, target.controller)?
-        }
-        _ => {
-            let facts = txn.color_layer(target.id)?;
-            txn.static_matches(r.affects, r.source, target, &facts, target.controller)?
-        }
+        first => txn.scope_reaches(r.affects, r.source, target, first, None)?,
     })
 }
 pub(super) fn alive_removals<'a>(

@@ -8,6 +8,26 @@ use super::*;
 
 /// The printed group that decides a resolving "may", if it is one.
 pub(super) fn chooser(site: &Site<'_>, path: &str) -> Option<PlayerExpr> {
+    group(site, path)
+}
+
+impl Site<'_> {
+    /// CR 118.12a: the group whose every member the payment condition at
+    /// `path` asks: the one the sentence's instruction acts on.
+    pub(super) fn group_asked(&self, path: &str) -> Result<Option<PlayerExpr>, Failure> {
+        let who = format!("{path}/who");
+        let refs = self.resolution.block_refs(self.index)?;
+        Ok(refs.iter().find_map(|entry| match entry {
+            RefEntry::Ref(row) if row.path == who => match &*row.r#ref {
+                ResolvedRef::BoundVar(member) => group(self, &member.id),
+                _ => None,
+            },
+            _ => None,
+        }))
+    }
+}
+
+fn group(site: &Site<'_>, path: &str) -> Option<PlayerExpr> {
     match crate::resolution::AbilityPaths::operands(site.typed).player(path)? {
         ast::PlayerRef::EachPlayer(_) => Some(PlayerExpr::EachPlayer),
         ast::PlayerRef::EachOpponent(_) => Some(PlayerExpr::opponents(site.context)),
@@ -67,17 +87,14 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
     }
     Ok(Node::Choose {
         var: accepted.id(),
-        chooser: kir::ChoiceBy::Each {
-            member: member.id(),
-            players: group,
-            decider: None,
-        },
+        chooser: kir::ChoiceBy::each(member.id(), group),
         domain: kir::ChoiceDomain::Players {
             players: bound(member.id()),
             minimum: kir::Amount::fixed(0),
             maximum: kir::Amount::fixed(1),
         },
         body: Box::new(body),
+        keep: None,
     })
 }
 
@@ -85,7 +102,7 @@ pub(super) fn lower(vars: &VarIds, group: PlayerExpr, body: Node) -> Result<Node
 /// printed. False when another player performs it, or when an operand this
 /// match does not prove independent of the group could read a member: a
 /// verb or field not listed here is refused, never passed through.
-fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
+pub(super) fn act(verb: &mut Verb, group: &PlayerExpr, acting: &PlayerExpr) -> bool {
     let actor = match verb {
         Verb::Draw { player, amount }
         | Verb::GainLife { player, amount }

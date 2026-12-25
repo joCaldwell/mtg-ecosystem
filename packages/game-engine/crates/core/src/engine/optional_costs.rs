@@ -26,15 +26,21 @@ pub(super) fn printed((key, option): PrintedOption<'_>) -> KeyedOption<'_> {
 /// CR 702.174a: `option` as a cast by `caster` may name it: once, or once for
 /// each opponent. One who left is still an answer given before (CR 702.174k).
 pub(super) fn offers(
+    seating: Seating,
     (key, option): PrintedOption<'_>,
     caster: PlayerId,
 ) -> impl Iterator<Item = KeyedOption<'_>> {
-    let opponents = (option.opponent.then_some(0..4).into_iter().flatten())
-        .map(PlayerId)
-        .filter(move |player| *player != caster)
+    let opponents = (seating.all())
+        .filter(move |player| option.opponent && *player != caster)
         .map(move |opponent| OptionRef::Choosing { key, opponent });
-    let plain = (!option.opponent).then_some(OptionRef::Printed(key));
+    let one = !option.opponent && !option.choice();
+    let plain = one.then_some(OptionRef::Printed(key));
     (plain.into_iter().chain(opponents)).map(|name| (name, Cow::Borrowed(option)))
+}
+
+/// CR 118.8, 601.2b: a row for each cost of the required choices.
+pub(super) fn choices_of_cost(definition: &Definition) -> impl Iterator<Item = KeyedOption<'_>> {
+    (definition.choices_of_cost()).map(|(key, one)| (OptionRef::Printed(key), Cow::Owned(one)))
 }
 
 /// The options `chosen` may name: the printed ones a spell announces and
@@ -44,8 +50,9 @@ pub(super) fn nameable_options<'a>(
     chosen: &'a [ChosenOption],
 ) -> Vec<KeyedOption<'a>> {
     (definition.keyed_cast_options())
-        .filter(|(_, option)| option.announced() && !option.opponent)
+        .filter(|(_, option)| option.announced() && !option.opponent && !option.choice())
         .map(printed)
+        .chain(choices_of_cost(definition))
         .chain((chosen.iter()).filter_map(|row| {
             row.option.opponent()?;
             let option = row.option.resolve(definition)?;
@@ -70,8 +77,7 @@ pub(super) fn alternative_cost_in_zone<'d>(
     zone: Zone,
     permission: Option<&casting::PlayPermissionId>,
 ) -> Option<PrintedOption<'d>> {
-    let own = (permission.and_then(|id| txn.permission_cost(id)))
-        .is_some_and(|cost| cost.alternative.is_some());
+    let own = (permission.and_then(|id| txn.permission_cost(id))).is_some_and(PlayPrice::replaces);
     definition.alternative().filter(|(_, cost)| {
         matches!(zone, Zone::Hand { .. })
             || cost.usable_from.is_empty()
@@ -99,11 +105,11 @@ pub(super) fn validate_cost_selections(
             return Err("duplicate optional cost selection".into());
         }
     }
-    if count_chosen(declarations, selected, CastOption::branch) > 1 {
+    if count_chosen(declarations, selected, |(key, _)| key.one_of()) > 1 {
         return Err("more than one of a required choice of costs".into());
     }
     // CR 118.9a.
-    if count_chosen(declarations, selected, CastOption::alternative) > 1 {
+    if count_chosen(declarations, selected, |(_, option)| option.alternative()) > 1 {
         return Err("more than one alternative cost".into());
     }
     Ok(())
@@ -112,21 +118,21 @@ pub(super) fn validate_cost_selections(
 fn count_chosen(
     declarations: &[KeyedOption<'_>],
     selected: &[ChosenOption],
-    is: impl Fn(&CastOption) -> bool,
+    is: impl Fn(&KeyedOption<'_>) -> bool,
 ) -> usize {
     (declarations.iter())
-        .filter(|(key, option)| is(option) && selected.iter().any(|row| row.option == *key))
+        .filter(|row| is(row) && selected.iter().any(|chosen| chosen.option == row.0))
         .count()
 }
 
-/// CR 118.8, 601.2b: a finished announcement names one branch of a required
-/// choice between costs.
+/// CR 118.8, 601.2b: a finished announcement names one cost of a required
+/// choice.
 fn validate_announced_options(
     declarations: &[KeyedOption<'_>],
     selected: &[ChosenOption],
 ) -> Result<(), String> {
-    if declarations.iter().any(|(_, option)| option.branch())
-        && count_chosen(declarations, selected, CastOption::branch) == 0
+    if declarations.iter().any(|(key, _)| key.one_of())
+        && count_chosen(declarations, selected, |(key, _)| key.one_of()) == 0
     {
         return Err("a required choice of costs is missing".into());
     }
@@ -325,6 +331,7 @@ fn offered_optional_costs<'a>(
     let only = txn.required_option(entry)?.filter(|required| {
         (declarations.iter()).any(|(key, cost)| key.is(*required) && cost.alternative())
     });
+    let counted = txn.modal_declaration(entry)?.and_then(mode_count_option);
     for (key, cost) in &declarations {
         if blocked.is_some_and(|blocked| key.is(blocked))
             || cost.alternative() && only.is_some_and(|only| !key.is(only))
@@ -332,18 +339,19 @@ fn offered_optional_costs<'a>(
         {
             continue;
         }
-        let placed = (cost.terms.iter()).any(|term| term.chosen_counter_placement().is_some());
+        // CR 700.2: nor one that asks for more modes than can be chosen.
+        let modes = counted.is_some_and(|counted| key.is(counted));
         if payer.pays(txn, cost, hand)?
             && target_payments(txn, entry, key, cost)? != Some(0)
-            && (!placed || txn.modal_allows_optional_cost(entry, key)?)
+            && (!modes || txn.modal_allows_optional_cost(entry, key)?)
         {
             offered.push((key.clone(), cost.clone()));
         }
     }
-    // CR 601.2h: one branch has to be named even when none can be paid, and
+    // CR 601.2h: one of a choice has to be named even when none can be paid, and
     // the payment then reverses the cast.
-    if !offered.iter().any(|(_, cost)| cost.branch()) {
-        offered.extend(declarations.into_iter().filter(|(_, cost)| cost.branch()));
+    if !offered.iter().any(|(key, _)| key.one_of()) {
+        offered.extend(declarations.into_iter().filter(|(key, _)| key.one_of()));
     }
     // CR 702.103b: what only the Aura is given needs a way to be one.
     if let Some(gifts) = gifts(txn, entry)? {
@@ -367,20 +375,20 @@ fn target_payments(
         return Ok(None);
     }
     let program = txn.program_for(entry)?;
-    let Some(mtg_contracts::kir::VariableTargetCount::Computed { count }) =
-        program.variable_target_count()
-    else {
-        return Ok(None);
-    };
-    let Some(count) = count
-        .per_payment()
-        .filter(|count| key.is_any(count.options) && !program.has_optional_targets())
-    else {
-        return Ok(None);
-    };
-    let members = actions::entry_occurrence_members(txn, entry, &program.targets[0])?;
-    let members = u32::try_from(members).unwrap_or(u32::MAX);
-    Ok(members.saturating_sub(count.base).checked_div(count.each))
+    let mut limit: Option<u32> = None;
+    for spec in &program.targets {
+        let Some(count) = (spec.number.computed_count())
+            .filter(|_| !spec.number.is_optional())
+            .and_then(|count| count.per_payment())
+            .filter(|count| key.is_any(count.options))
+        else {
+            continue;
+        };
+        let members = txn.count_legal_targets(entry, spec)?;
+        let most = members.saturating_sub(count.base).checked_div(count.each);
+        limit = limit.into_iter().chain(most).min();
+    }
+    Ok(limit)
 }
 
 /// CR 601.2h, 702.157a: the most payments of each repeatable declaration the
@@ -573,7 +581,8 @@ fn own_options<'a>(
         // spell's one alternative cost.
         (definition.keyed_cast_options())
             .filter(|(_, option)| option.announced_extra())
-            .flat_map(|option| offers(option, entry.controller))
+            .flat_map(|option| offers(txn.seating(), option, entry.controller))
+            .chain(choices_of_cost(definition))
             .collect()
     } else {
         // CR 601.2b: the condition was read once, as the cast announced.
@@ -674,8 +683,8 @@ pub(super) fn announced_base(
 ) -> Result<cast::BasePrice, String> {
     let cast = entry.cast_facts()?;
     let effect = match &cast.base {
-        cast::BasePrice::Effect(cost) => cost,
-        _ => &PlayCost::Printed,
+        cast::BasePrice::Effect(cost) => Some(cost),
+        _ => None,
     };
     costs::base_price(
         txn,
@@ -695,7 +704,7 @@ pub(super) fn validate_gifts(
 ) -> Result<(), String> {
     let valid = |row: &ChosenOption| match &row.option {
         OptionRef::Granted(given) => given.valid(txn, definition),
-        OptionRef::Choosing { opponent, .. } => opponent.0 < 4,
+        OptionRef::Choosing { opponent, .. } => txn.seating().has(*opponent),
         OptionRef::Printed(_) => true,
     };
     if !selected.iter().all(valid) {

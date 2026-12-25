@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { CenterStage, Gallery, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CenterStage, Gallery, NameCards, nameRule, placeAll, placementSteps, type GalleryDisplay, type LibraryPlacement, type PlayCard, type PlayPile, type PlayStage } from '@multiverse/game-ui';
 import type { DecisionCompletion, DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
 import { castPool, emptyLook, evenSplit, libraryCards, stagedOrder, type LibraryLayout, type StagedLibrary } from '../../decisions/library-view.ts';
 import type { AutoPayRun, paymentSources } from '../../decisions/payment.ts';
 import { askedPrompt, choiceNote, listNote, seatHandle, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import type { TablePairing } from '../../decisions/table-pairing.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
+import type { FindNames } from '../../presentation/live-names.ts';
 import type { View } from '../../presentation/live-printings.ts';
 import { NO_CARDS, sourceName, type BrowseState } from './live-table-model.ts';
 import styles from './LivePlayTable.module.css';
@@ -39,6 +40,7 @@ export interface LiveStageInput {
   readonly onGalleryChange?: ((display: GalleryDisplay) => void) | undefined;
   readonly browse: BrowseState | null;
   readonly setBrowse: (next: BrowseState | null) => void;
+  readonly findNames?: FindNames | undefined;
   readonly send: (picks: TableDraft) => boolean;
   readonly respond: (response: DecisionCompletion['response']) => boolean;
 }
@@ -47,7 +49,7 @@ export interface LiveStageInput {
 export function useLiveStage({
   model, view, request, asked, explanation, current, identity, requestKey, library, pick, pairing,
   passing, forcing, sources, running, aliases, reachable, cards, cardAt, chipNames, focus,
-  gallery, onGalleryChange, browse, setBrowse, send, respond,
+  gallery, onGalleryChange, browse, setBrowse, findNames, send, respond,
 }: LiveStageInput) {
   const pileCards = model.pileCards;
   // The library panel's arrangement or chosen cards, and whether it is
@@ -91,7 +93,8 @@ export function useLiveStage({
   // Answered, it closes: the draft outlives its decision while another player acts.
   const stageAs = library?.stage && shelved && request && !even ? library.stage : null;
   const onStage = stageAs && library;
-  const stageTitle = stageAs ? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  const stageAsked = stageAs ? stageAs.heading ?? stageAs.title ?? (explanation && askedPrompt(request!, explanation)) ?? '' : '';
+  const stageTitle = stageAs?.of ? `${stageAs.of} library · ${stageAsked.charAt(0).toLowerCase()}${stageAsked.slice(1)}` : stageAsked;
   const stageDetail = onStage && explanation ? choiceNote(request!, explanation) : null;
   // A lone card whose every row has a move takes it straight from the bar.
   const lone = onStage?.mode === 'arrange' && onStage.rows.length > 1 && onStage.rows.every((row) => row.put)
@@ -176,12 +179,36 @@ export function useLiveStage({
   const galleryOpen = galleryOn && galleryAway !== requestKey;
   const eligible = useMemo(() => new Set((pick?.options ?? pairing?.slots.flatMap((slot) => slot.allowed) ?? [])
     .flatMap((option) => option.handle ? [aliases.get(option.handle) ?? option.handle] : [])), [pick, pairing, aliases]);
-  const toggleGallery = () => setGalleryAway(galleryOpen ? requestKey : null);
+  const toggleGallery = () => setGalleryAway(galleryAway === requestKey ? null : requestKey);
   // The decision's Gallery stays mounted, hidden, under a browsed pile: Close
   // finds its search, filters and scroll as they were.
   const decisionGallery = galleryShown && !onStage ? <div key="decision" className={styles.held} data-held={browsed ? '' : undefined} inert={!!browsed}>
     <Gallery key={requestKey} title={galleryShown.title} detail={asked && explanation && listNote(asked, explanation)} cards={galleryShown.cards} zone={galleryShown.origin?.split(':').at(-1) ?? 'pick'}
       search={searching} eligible={eligible} groups={galleryGroups} display={gallery} onDisplay={onGalleryChange ?? (() => {})} onView={() => setGalleryAway(requestKey)} /></div> : null;
+
+  // CR 201.4: a card's name, any there is. The cards core suggests are ones
+  // every player sees, or this one's own.
+  const naming = asked?.shape.shape === 'name' && explanation ? asked.shape : null;
+  const [named, setNamed] = useState<{ key: string; name: string | null } | null>(null);
+  const picked = naming && named?.key === requestKey ? named.name : null;
+  const namingOpen = !!naming && galleryAway !== requestKey;
+  const nameIt = () => { if (current && picked !== null) respond({ answer: 'name', name: picked }); };
+  const suggested = useMemo(() => {
+    const captions = new Map<string, string>();
+    const cards = (naming?.suggestions ?? []).flatMap(({ candidate, name }, i): PlayCard[] => {
+      const c = asked!.candidates[candidate], object = c?.candidate === 'object' ? view.objects.find((o) => o.handle === c.object) : undefined;
+      const card = object && cardAt(object.handle);
+      if (!card) return [];
+      captions.set(`name:${i}`, object.controller === view.viewer ? 'You' : chipNames.get(seatHandle(object.controller)) ?? 'Seat');
+      return [{ id: `name:${i}`, face: { ...card.face, name }, ...(card.otherFace ? { otherFace: card.otherFace } : {}) }];
+    });
+    return { cards, captions };
+  }, [naming, view, cards, chipNames]);
+  const rule = naming ? nameRule(naming.filter) : '';
+  const search = useCallback((text: string, signal: AbortSignal) => naming && findNames ? findNames(text, naming.filter, signal) : Promise.resolve(null), [naming, findNames]);
+  const nameStage = naming && <NameCards key={requestKey} rule={`Any ${rule}, in this game or not`} only={`${explanation!.name || 'This'} can only name a ${rule}.`}
+    quick={suggested.cards} captions={suggested.captions} search={search} picked={picked} onPick={(name) => setNamed({ key: requestKey, name })} onConfirm={nameIt}
+    display={gallery} onDisplay={onGalleryChange ?? (() => {})} />;
 
   const buildStage = (stackStage: PlayStage | null): PlayStage | null =>
     browse && browsed ? { open: browse.open, onToggle: () => setBrowse(null), origin: browsed.id,
@@ -193,11 +220,13 @@ export function useLiveStage({
           rows={onStage.rows} grouped={!!onStage.piles} placement={shelved.placement} onChange={arrange} />
         : <CenterStage key={identity} title={stageTitle} source={stageSource} detail={stageDetail} card={(id) => cardAt(id)!} busy={!current || !!carried} {...onStage.piles}
           choose={{ ids: onStage.ids, off: onStage.off, max: onStage.max, chosen: shelved.chosen, onChoose: (chosen) => setShelf({ ...shelved, chosen }) }} /> }
+    : naming ? { open: namingOpen, onToggle: toggleGallery, origin: null, content: nameStage }
     : stackStage ?? (galleryShown ? { open: galleryOpen, onToggle: toggleGallery, origin: galleryShown.origin, content: <>{decisionGallery}</> } : null);
 
   return {
     shelved, setShelf, shelfDraft, carried, even, libraryDone, stageAs, onStage, stageSource, lone, toggleStage, allMove, arrange, unarrange,
     pileTitle, browsed, pooled, galleryIds, galleryShown, galleryOn, galleryOpen, toggleGallery, tileCopies, buildStage,
+    naming: naming && { open: namingOpen, picked, nameIt },
   };
 }
 

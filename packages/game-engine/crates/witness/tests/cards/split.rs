@@ -209,7 +209,7 @@ fn split_halves_characteristics_privacy_and_departed_queries() {
             Action::CastBackFace { card: h }
         };
         let dec = own.decision.as_ref().unwrap();
-        let ans = Strategy::new(&g.prepared.catalog, Policy::Develop, [0; 4])
+        let ans = Strategy::new(&g.prepared.catalog, Policy::Develop)
             .choose_with_game(&own, &g)
             .unwrap();
         assert_eq!(

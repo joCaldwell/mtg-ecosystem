@@ -98,7 +98,7 @@ pub(super) fn member_choice(
         return Err(step("put-counters", "qualified"));
     }
     let counter = object_counter_kind(&counter.r#type)?;
-    let amount = pilot_amount(cx, count)?;
+    let amount = cx.number(count)?;
     let players = pilot_player(cx, who)?;
     let path =
         crate::references::player_path(who).ok_or_else(|| step("put-counters", "qualified"))?;
@@ -110,14 +110,12 @@ pub(super) fn member_choice(
     let up_to = may || selection.up_to == Some(true);
     let domain = choose_object::selected(set, Some((&selection.count, up_to)), None)?;
     Ok(Some((
-        kir::ChoiceBy::Each {
-            member: member.hold(),
-            players: players.clone(),
-            decider: None,
-        },
+        kir::ChoiceBy::each(member.hold(), players.clone()),
         domain,
         crate::operands::ChosenObjects {
-            rest,
+            rest: rest.map(SetExpr::battlefield),
+            pile: false,
+            single: false,
             whose: (players != PlayerExpr::EachPlayer).then_some(players),
             step: crate::references::step_path(s),
             placed: None,
@@ -167,7 +165,7 @@ pub(super) fn lower(
     let amount = if let Some(filter) = for_each {
         pilot_each_filter(cx, filter, count, None)?
     } else {
-        pilot_amount(cx, count)?
+        cx.number(count)?
     };
     let on = on.as_ref();
     let on = if let Some(set) = referent::tapped_for(cx, on) {
@@ -199,7 +197,7 @@ pub(super) fn lower(
     ) {
         // CR 608.2c: the one permanent the pronoun names.
         match referent::permanent(cx, on)? {
-            Ref::Target { slot } => SetExpr::target(slot),
+            Ref::Target { slot, .. } => SetExpr::target(slot),
             object => SetExpr::One { object },
         }
     } else {
@@ -219,7 +217,7 @@ pub(super) fn player(
     let player = pilot_player(cx, &effect.who)?;
     let amount = match &effect.for_each {
         Some(filter) => pilot_each_filter(cx, filter, &effect.count, Some(&player))?,
-        None => pilot_amount_relative(cx, &effect.count, Some(&player))?,
+        None => cx.number_of(&effect.count, Some(&player))?,
     };
     Ok(cx.act(Verb::GiveCounters {
         player,
@@ -259,7 +257,7 @@ pub(super) fn remove(
         } else if matches!(from, ast::ObjectRef::Target(_)) {
             let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
             SetExpr::One {
-                object: kir::Ref::Target { slot },
+                object: kir::Ref::Target { slot, member: None },
             }
         } else {
             return Err(reject());
@@ -282,7 +280,7 @@ pub(super) fn remove(
         kir::Ref::Source
     } else if matches!(from, ast::ObjectRef::Target(_)) {
         let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
-        kir::Ref::Target { slot }
+        kir::Ref::Target { slot, member: None }
     } else {
         return Err(reject());
     };
@@ -313,6 +311,7 @@ pub(super) fn transfer(
     } else if matches!(&*e.from, ast::ObjectRef::Target(_)) {
         Ref::Target {
             slot: printed_target(cx, &e.from, TargetRequirement::Permanent)?,
+            member: None,
         }
     } else {
         return Err(step("move-counters", "from"));
@@ -324,6 +323,7 @@ pub(super) fn transfer(
     } else {
         Ref::Target {
             slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
+            member: None,
         }
     };
     match &*e.counter {
@@ -339,9 +339,7 @@ pub(super) fn transfer(
                 source_block: cx.source_block,
                 node: Node::Choose {
                     var,
-                    chooser: kir::ChoiceBy::Decision {
-                        player: PlayerExpr::you(cx.context),
-                    },
+                    chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
                     domain: kir::ChoiceDomain::Value {
                         kind: kir::ValueDomain::CounterKind,
                     },
@@ -349,8 +347,11 @@ pub(super) fn transfer(
                         from,
                         to: SetExpr::One { object: to },
                         amount: Amount::Fixed { value: amount },
-                        counter: CounterSelection::Chosen { var },
+                        counter: CounterSelection::Chosen {
+                            of: Ref::answer(var),
+                        },
                     })),
+                    keep: None,
                 },
             })
         }
@@ -377,9 +378,7 @@ fn division(
         source_block: cx.source_block,
         node: kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::Decision {
-                player: PlayerExpr::you(cx.context),
-            },
+            chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Division {
                 among,
                 total,
@@ -391,6 +390,7 @@ fn division(
                 },
                 var,
             ))),
+            keep: None,
         },
     }
 }
@@ -413,7 +413,7 @@ pub(super) fn distribute(
         return Err(step("distribute-counters", "qualified"));
     }
     let counter = object_counter_kind(&d.counter.r#type)?;
-    let total = pilot_amount(cx, &d.count)?;
+    let total = cx.number(&d.count)?;
     let among = SetExpr::battlefield(pilot_filter_relative(cx, &among.filter, None)?);
     Ok(division(cx, among, total, false, |on, var| {
         Verb::put_counters(on, counter, Amount::Share { var })

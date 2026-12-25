@@ -132,6 +132,7 @@ use crate::resolution::{
 };
 use crate::rules::{each_other_player, listed_player_group};
 
+mod action_payments;
 mod admission;
 mod antecedents;
 mod bindings;
@@ -164,25 +165,33 @@ use spans::spans;
 use tree::{
     Choice, EventObjectRole, Member, ScalarEvidence, Tree, ability_node, acts_on, after,
     alternative, announced_x, aura, bound_var, controller, direct, enters_replacement,
-    entry_choices, event_members, event_mention, event_object, event_player_ref, first_instruction,
-    holder, in_quoted, in_scope, index, instruction_scope, kernel_player_ref, letters,
+    event_members, event_mention, event_object, event_player_ref, first_instruction, holder,
+    in_quoted, in_scope, index, instruction_scope, kept_choices, kernel_player_ref, letters,
     names_choice, operand, path_and_scope, permanent, previous_step, printed_number, quoted_at,
     reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
 };
 use trigger_players::trigger_player_mentions;
-use walker::{Payer, Walker, You, refs};
+use walker::{Payer, Walker, XCosts, You, refs};
 
 /// The account Rust proves for `card` with each face's typed abilities,
 /// decoded and split once (each face's lines become its split lines), or
 /// the located shape it declines, which rejects the card.
-pub(super) fn account(
-    card: &mut CardSource,
-) -> Result<(resolution::Resolution, Vec<SplitBlocks>), Failure> {
+pub(super) fn account(card: &mut CardSource) -> Result<Account, Failure> {
     let mut faces = Vec::with_capacity(card.faces.len());
     let mut abilities = Vec::with_capacity(card.faces.len());
-    for (index, (source, face)) in card.faces.iter_mut().enumerate() {
+    let splits: Vec<_> = (card.faces.iter_mut().enumerate())
+        .map(|(index, (_, face))| {
+            super::probe::at_face(index);
+            super::anchor_words::split(face)
+        })
+        .collect::<Result<_, _>>()?;
+    // CR 607.1b, 607.2d: what a permanent of the card keeps, either face reads.
+    let kept: Vec<_> = (splits.iter().filter_map(|split| split.typed.as_deref()))
+        .flat_map(crate::rules::kept_domains)
+        .collect();
+    let kept = crate::operands::open_kept(&kept);
+    for (index, ((source, face), split)) in card.faces.iter().zip(splits).enumerate() {
         super::probe::at_face(index);
-        let split = super::anchor_words::split(face)?;
         let blocks = match face_account(source, face, split.typed)? {
             Ok((blocks, typed)) => {
                 abilities.push((typed, split.anchors));
@@ -203,8 +212,16 @@ pub(super) fn account(
         schema_version: ast::Int,
         faces,
     };
-    Ok((resolution::Resolution::proved(account), abilities))
+    Ok((resolution::Resolution::proved(account), abilities, kept))
 }
+
+/// The proved account, each face's typed blocks, and the answers a permanent
+/// of the card keeps, which its words read for as long as this lives.
+pub(super) type Account = (
+    resolution::Resolution,
+    Vec<SplitBlocks>,
+    crate::operands::ChoiceScope,
+);
 
 type FaceAccount = (Vec<resolution::BlockResolution>, Vec<ast::Ability>);
 
@@ -223,24 +240,36 @@ fn face_account(
         return Ok(Err(no("face:abilities")));
     };
     copy_retarget::join_copy_retargets(&mut typed);
+    action_payments::read_actions_as_costs(&mut typed);
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
     let permanent = permanent(&source.type_line);
-    let entry_choices = entry_choices(&typed);
+    let kept_choices = kept_choices(&typed);
     let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost, a required "pay X
     // life", "waterbend {X}" or a required "X [objects]" term.
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
-            if cost.optional.is_none() && cost.costs.iter().any(|cost| {
-                crate::rules::pays_x_life(cost)
-                    || super::costs::counts_x(cost)
-                    || matches!(cost, ast::Cost::Waterbend(bend)
-                        if bend.symbols.iter().any(|symbol| symbol == "X"))
-            }))
+            if cost.optional.is_none() && cost.costs.iter().any(super::costs::prints_x))
         });
+    // CR 107.3a: X announced for a cost of the card's own keyword, which its
+    // trigger for paying it reads.
+    let keyword_x = |named: &[&str]| {
+        typed.iter().any(|ability| {
+            matches!(ability, ast::Ability::Keywords(block) if block.keywords.iter().any(|one| {
+                named.contains(&one.keyword.as_str())
+                    && one.cost.as_deref().is_some_and(|cost| matches!(cost,
+                        [ast::Cost::Mana(mana)] if mana.symbols.iter().any(|s| s == "X")))
+            }))
+        })
+    };
+    let x_cost = XCosts {
+        cast: x_cost,
+        cycled: keyword_x(&["cycling"]),
+        turned_up: keyword_x(&["morph", "megamorph", "disguise"]),
+    };
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
         .collect();
@@ -274,7 +303,7 @@ fn face_account(
         if let Err(decline) = unadmitted(&tree) {
             return Ok(Err(decline));
         }
-        let linked: Vec<_> = entry_choices
+        let linked: Vec<_> = kept_choices
             .iter()
             .filter(|c| c.block != block)
             .cloned()
@@ -390,6 +419,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 /// | a mana symbol (`{2}`, `{G}`, `{C}`, `{S}`, `{X}`, hybrid `{W/B}`, `{2/U}`, Phyrexian `{U/P}`) | one entry of a `symbols` array, spelled as printed |
 /// | one plain mana symbol opening a spent-to-cast condition | that condition's color and minimum of one |
 /// | `{T}` | a `tap-self` cost |
+/// | `{Q}` | an `untap-self` cost |
 /// | `{E}` | one unit of a fixed energy award or payment |
 /// | "two" … "ten" before a symbol | that many of it ("Add six {G}") |
 ///
@@ -399,8 +429,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 ///
 /// A clause's printed symbols, quoted abilities included, must equal the
 /// symbols its fields read, excluding fields another clause owns. A symbol
-/// with no reading (`{Q}`, whose cost is outside the vocabulary, a `{P}`
-/// mode cost, `{TK}`, an X count of `{E}`) or a
+/// with no reading (a `{P}` mode cost, `{TK}`, an X count of `{E}`) or a
 /// read symbol the clause does not print declines the block.
 fn printed_symbols(
     fields: &SpanFields<'_>,
@@ -532,6 +561,7 @@ fn printed_symbols(
                         *read.entry(format!("{{{symbol}}}")).or_default() += 1;
                     }
                     PrintedSymbol::Tap => *read.entry("{T}".to_owned()).or_default() += 1,
+                    PrintedSymbol::Untap => *read.entry("{Q}".to_owned()).or_default() += 1,
                     PrintedSymbol::Energy(ast::Amount::Fixed(n)) => {
                         let count =
                             u64::try_from(n.value).map_err(|_| no("symbols:energy-count"))?;
@@ -603,7 +633,7 @@ pub(super) fn energy_clause(term: &str, cost: &ast::CostEnergy) -> bool {
         return false;
     };
     let ast::Amount::Fixed(n) = cost.amount.as_ref() else {
-        return false;
+        return matches!(*cost.amount, ast::Amount::X(_)) && body == "X {E}";
     };
     let Some((word, rest)) = body.split_once("{E}") else {
         return false;

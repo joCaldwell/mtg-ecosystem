@@ -111,14 +111,16 @@ mod auth {
 
     #[test]
     fn random_capabilities_are_seat_match_and_operator_scoped() {
-        let (mut hashes, secrets) = CredentialHashes::issue("a123").unwrap();
+        let (mut hashes, secrets) =
+            CredentialHashes::issue("a123", mtg_core::Seating::of(4).unwrap()).unwrap();
         for (seat, token) in secrets.seats.iter().enumerate() {
             assert_eq!(hashes.authenticate_seat(token), Some(seat as u8));
             assert!(!hashes.authenticate_operator(token));
         }
         assert!(hashes.authenticate_operator(&secrets.operator));
         assert!(hashes.authenticate_seat(&secrets.operator).is_none());
-        let (other, _) = CredentialHashes::issue("b456").unwrap();
+        let (other, _) =
+            CredentialHashes::issue("b456", mtg_core::Seating::of(4).unwrap()).unwrap();
         for token in &secrets.seats {
             assert!(other.authenticate_seat(token).is_none());
         }
@@ -154,8 +156,8 @@ mod autopilot {
     use mtg_contracts::Color;
 
     use mtg_core::{
-        Action, ActivatedAbilityIdentity, Answer, Candidate, ManaHint, ObjectHandle, PlayerId,
-        Reason, TurnStep,
+        Action, ActivatedAbilityIdentity, Answer, Candidate, Flag, ManaHint, ObjectHandle,
+        PlayerId, Reason, TurnStep,
     };
     use mtg_server::autopilot::*;
     use mtg_server::protocol::{PassStops, PilotWhy, Verdict};
@@ -232,18 +234,12 @@ mod autopilot {
             assert_eq!(&offered, mutes, "{name}");
             let verdict = status.open.unwrap();
             assert_eq!(verdict.token, token, "{name}");
-            let passes = matches!(
-                verdict.verdict,
-                Verdict::Pass {
-                    floating: false,
-                    ..
-                }
-            );
-            assert_eq!(passes, pass, "{name}");
+            let passes = matches!(verdict.verdict, Verdict::Pass { .. });
+            assert_eq!((passes, verdict.floating), (pass, false), "{name}");
             if name.starts_with("Pass all") {
                 assert_eq!(status.run, Some(2), "{name}");
             }
-            // With mana in the seat's pool the pass waits for the seat.
+            // With mana in the seat's pool it could still use, the pass waits for the seat.
             let mut floating = observation.clone();
             let seat = floating.view.viewer;
             let player = floating.view.players.iter_mut().find(|p| p.player == seat);
@@ -251,12 +247,20 @@ mod autopilot {
                 emptying: true,
                 ..mtg_core::VisibleMana::plain(Color::G, 1.into())
             });
-            let held = pilot.status(Some(&floating)).unwrap().open.unwrap().verdict;
-            assert_eq!(
-                matches!(held, Verdict::Pass { floating: true, .. }),
-                pass,
-                "{name}"
-            );
+            let wasted = pilot.status(Some(&floating)).unwrap().open.unwrap();
+            assert!(!wasted.floating, "{name}");
+            let answered = pilot.answer(&floating);
+            assert_eq!(answered.is_some(), pass, "{name}");
+            let candidates = &mut floating.decision.as_mut().unwrap().candidates;
+            candidates.push(Candidate::Action {
+                action: Action::Cast {
+                    card: ObjectHandle("opt".into()),
+                },
+            });
+            // A usable cast ends an idle pass, asked or not.
+            let held = pilot.status(Some(&floating)).unwrap().open.unwrap();
+            assert!(held.floating, "{name}");
+            let pass = matches!(held.verdict, Verdict::Pass { .. });
             assert_eq!(pilot.answer(&floating), None, "{name}");
             pilot.asked = Some(token.clone());
             let answered = pilot.answer(&floating);
@@ -283,6 +287,31 @@ mod autopilot {
         }
     }
 
+    /// Outside Full control the host refuses an optional payment the seat
+    /// has no mana for, and logs it as unpaid.
+    #[test]
+    fn host_refuses_a_payment_the_seat_cant_make() {
+        let moments: Value = serde_json::from_str(include_str!("../pass-moments.json")).unwrap();
+        let mut observation = super::opening_observation();
+        let decision = observation.decision.as_mut().unwrap();
+        decision.reason = Reason::OptionalEffect;
+        decision.candidates = [Flag::Accept, Flag::Decline]
+            .map(|flag| Candidate::Flag { flag })
+            .into();
+        let mut pilot = Autopilot {
+            stops: serde_json::from_value(moments["stops"].clone()).unwrap(),
+            ..Autopilot::default()
+        };
+        assert_eq!(pilot.answer(&observation), None);
+        observation.decision.as_mut().unwrap().mana_hint = Some(ManaHint::Insufficient);
+        let (answer, logged) = pilot.answer(&observation).unwrap();
+        let picks = vec![vec![1]];
+        assert_eq!(answer, Answer::Pick { picks });
+        assert_eq!(logged.unwrap().why, PilotWhy::Unpaid);
+        pilot.stops.as_mut().unwrap().full = true;
+        assert_eq!(pilot.answer(&observation), None);
+    }
+
     /// The host announces the one payable cost outcome outside Full control.
     #[test]
     fn host_announces_the_only_cost_outcome() {
@@ -292,7 +321,7 @@ mod autopilot {
         decision.reason = Reason::ManaCostChoices;
         decision.mana_hint = Some(ManaHint::CostOutcomes {
             short: vec![0],
-            only: Some(1),
+            announce: Some(1),
         });
         let stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
         let mut pilot = Autopilot {
@@ -306,7 +335,7 @@ mod autopilot {
                 picks: vec![vec![1]]
             }
         );
-        assert_eq!(logged.unwrap().why, PilotWhy::Announce);
+        assert_eq!(logged.unwrap().why, PilotWhy::Announce { only: true });
         // After the seat's Back, the seat announces again itself.
         pilot.backed = true;
         assert_eq!(pilot.answer(&observation), None);
@@ -351,7 +380,7 @@ mod broker {
             supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             draft_admission: Arc::new(Semaphore::new(1)),
-            heads: Arc::new(watch::Sender::new(Some([0; 4]))),
+            heads: Arc::new(watch::Sender::new(Some([0; 4].into()))),
             running: Arc::new(watch::Sender::new(false)),
         }
     }
@@ -412,7 +441,7 @@ mod broker {
                 reason: mtg_server::protocol::RejectionReason::Cancelled,
             },
             status: ExecutionStatus::Waiting,
-            heads: [0; 4],
+            heads: [0; 4].into(),
         };
         for sender in item.replies {
             sender.send(Ok(result.clone())).unwrap();
@@ -423,10 +452,10 @@ mod broker {
     #[tokio::test]
     async fn long_polls_wake_on_their_seats_commit_not_a_timer() {
         let broker = idle();
-        let commit = |heads| {
+        let commit = |heads: [u64; 4]| {
             broker.publish_heads(&WorkerReply::Advanced {
                 status: ExecutionStatus::Waiting,
-                heads,
+                heads: heads.into(),
             })
         };
         let soon = || tokio::time::Instant::now() + Duration::from_millis(50);
@@ -447,7 +476,7 @@ mod broker {
         let mut status = ExecutionStatus::Waiting;
         let running = |status| WorkerReply::Advanced {
             status,
-            heads: [9, 6, 0, 0],
+            heads: [9, 6, 0, 0].into(),
         };
         broker.observe(&mut status, &running(ExecutionStatus::Running));
         let settling = tokio::spawn({
@@ -538,7 +567,8 @@ mod broker {
             }
         };
         let opening = request_at(fixture.worker.resume(0).unwrap());
-        let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
+        let (credentials, capabilities) =
+            CredentialHashes::issue("a1", mtg_core::Seating::of(4).unwrap()).unwrap();
         let broker = idle();
         *broker.reader.lock().unwrap() = Some(fixture.reader());
         let host = Host::new(vec![
@@ -1086,7 +1116,10 @@ mod lifecycle {
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
-            start: BindingStart::Decks(p.decks.clone()),
+            start: BindingStart::Decks {
+                decks: p.decks.clone(),
+                looks: Default::default(),
+            },
             human_origin: "http://127.0.0.1:8787".into(),
         }
     }
@@ -1103,7 +1136,7 @@ mod lifecycle {
         b.catalog_sha256.push('0');
         assert!(check(&b).is_err());
         let mut b = binding();
-        let BindingStart::Decks(decks) = &mut b.start else {
+        let BindingStart::Decks { decks, .. } = &mut b.start else {
             unreachable!()
         };
         decks[3].cards[0].count = 0;
@@ -1111,6 +1144,17 @@ mod lifecycle {
         let mut b = binding();
         b.id = "../bad".into();
         assert!(check(&b).is_err());
+    }
+    #[test]
+    fn lifecycle_draws_who_goes_first_and_a_restart_accepts_it() {
+        let first = check(&binding()).unwrap();
+        let mut starters = std::collections::BTreeSet::from([first.starting_player()]);
+        for _ in 0..64 {
+            let next = check(&binding()).unwrap();
+            assert!(first.same_but_seed(&next));
+            starters.insert(next.starting_player());
+        }
+        assert_eq!(starters.len(), first.decks().len());
     }
     #[test]
     fn lifecycle_stop_generations_fence_old_ensure_but_allow_explicit_recovery() {
@@ -1405,6 +1449,7 @@ mod policy {
             act: mtg_contracts::kir::Declaration::Attack,
             rows: vec![row(0, 0), row(1, 1)],
             pairs: vec![],
+            prices: vec![],
             ends: vec![],
             limits: vec![],
             default: None,
@@ -1455,7 +1500,7 @@ mod process {
                 tasks_max: 32,
             },
             status: ExecutionStatus::Running,
-            heads: [0; 4],
+            heads: [0; 4].into(),
             read: mtg_server::store::ReadDescriptor {
                 generation: 1,
                 bootstrap_sha256: "a".repeat(64),
@@ -1494,7 +1539,7 @@ mod process {
                     tasks_max: ipc::TASKS_MAX,
                 },
                 status: ExecutionStatus::Running,
-                heads: [0; 4],
+                heads: [0; 4].into(),
                 read: f.worker.read_descriptor().unwrap(),
             },
             status: ExecutionStatus::Running,
@@ -2228,7 +2273,7 @@ mod worker {
                 count: 1.into(),
             };
             let pair = vec![Batch { cause }, drawn];
-            std::array::from_fn(|_| vec![pair.clone(); n].concat())
+            mtg_core::Seats::from([(); 4].map(|()| vec![pair.clone(); n].concat()))
         };
         let full = buffer_table_events(events(1000), events(24)).unwrap();
         assert_eq!(full[0].len(), 2048);
@@ -2475,28 +2520,54 @@ mod worker {
         let stalled = PauseReason::AutomationFailed;
         assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
     }
-    #[test]
-    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
-        let temp = Temp::new();
+    /// A match of `players` of the dynamic profile, on exactly its decks' cards.
+    fn dynamic_match(players: usize) -> (Temp, Catalog, Worker) {
         let mut config = super::pod_config();
         config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
-        // The match catalog is exactly the decks' cards.
+        let decks = config.decks.iter().cycle().take(players).cloned();
+        config.decks = mtg_core::Seats::from_vec(decks.collect()).unwrap();
         let mut projection = catalog();
-        projection.definitions.retain(|d| {
-            config
-                .decks
-                .iter()
-                .flat_map(|deck| &deck.cards)
-                .any(|row| row.oracle_id == d.oracle_id)
-        });
-        let mut worker = Worker::create(
-            &temp.pod(),
-            projection.clone(),
-            config,
-            "a1",
-            Instant::now(),
-        )
-        .unwrap();
+        let rows = || config.decks.iter().flat_map(|deck| &deck.cards);
+        (projection.definitions).retain(|d| rows().any(|row| row.oracle_id == d.oracle_id));
+        let (temp, now) = (Temp::new(), Instant::now());
+        let worker = Worker::create(&temp.pod(), projection.clone(), config, "a1", now).unwrap();
+        (temp, projection, worker)
+    }
+    #[test]
+    fn matches_of_two_and_of_six_take_answers_restart_and_play_on() {
+        for (players, modes) in [(2, "person,bot"), (6, "person,bot,bot,bot,bot,bot")] {
+            let (temp, projection, mut worker) = dynamic_match(players);
+            let mut policy = mtg_server::policy::Scripted::default();
+            let mut play = |worker: &mut Worker, ids: std::ops::Range<u64>| {
+                worker.set_automation(super::seats(modes));
+                for id in ids {
+                    while worker.step(now(worker), Worker::advance).unwrap()
+                        == ExecutionStatus::Running
+                    {}
+                    let observation = observe(&worker.game, 0).unwrap();
+                    let token = observation.decision.as_ref().unwrap().id.clone();
+                    let answer = scripted_answer(0, &observation, &mut policy, id);
+                    let command = request(worker, 0, id, CommandBody::Decision { token, answer });
+                    let result = worker.submit(0, command, now(worker)).unwrap();
+                    assert!(matches!(result, SubmissionResult::Accepted { .. }));
+                }
+                observe(&worker.game, 0).unwrap().view
+            };
+            let before = play(&mut worker, 1..20);
+            assert_eq!(before.players.len(), players);
+            assert!(worker.stream_page(players as u8, 0, 32).is_err());
+            let head = worker.head.clone();
+            drop(worker);
+            let mut worker =
+                Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
+            assert_eq!(worker.head, head);
+            assert_eq!(observe(&worker.game, 0).unwrap().view, before);
+            assert!(play(&mut worker, 20..30).turn.number >= before.turn.number);
+        }
+    }
+    #[test]
+    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
+        let (temp, projection, mut worker) = dynamic_match(4);
         worker.set_automation(super::seats("bot,passive,bot,bot"));
         let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
         for _ in 0..10_000 {
@@ -2536,21 +2607,18 @@ mod worker {
     }
     const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
     const FOREST: &str = "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6";
-    /// A board's seat with one card in hand and `mana` floating; seat 3 is empty.
+    /// A board's seat with one card in hand and `mana` floating.
     fn board_seat(seat: u8, hand: &str, mana: serde_json::Value) -> serde_json::Value {
-        if seat == 3 {
-            return serde_json::json!("unused");
-        }
         let card = |zone: &str, i: u8, oracle_id: &str| {
             serde_json::json!({"handle": format!("{seat}{zone}{i}"), "oracle_id": oracle_id,
                 "counters": [], "unexplained": []})
         };
         let library: Vec<_> = (0..9).map(|i| card("library", i, FOREST)).collect();
-        serde_json::json!({"playing": {
+        serde_json::json!({
             "life": "31", "starting_life": "40", "counters": {}, "mana": mana,
             "citys_blessing": false, "ring_temptations": "0", "commanders": [],
             "hand": [card("hand", 0, hand)], "library": library, "graveyard": [],
-            "exile": [], "command": [], "unexplained": []}})
+            "exile": [], "command": [], "unexplained": []})
     }
     fn permanent(
         handle: &str,
@@ -2565,13 +2633,13 @@ mod worker {
             "goaded_by": goaded_by, "back_face": false, "phased_out": false,
             "ring_bearer": false, "unexplained": []})
     }
-    /// Seat 0's main phase on turn 6.
+    /// Seat 0's main phase on turn 6, in the second round.
     fn board_start(
         seats: &[serde_json::Value],
         battlefield: &[serde_json::Value],
     ) -> mtg_core::BoardStart {
         serde_json::from_value(serde_json::json!({
-            "seats": seats, "active": 0, "turn": 6, "step": "precombat_main", "lands_played": 0,
+            "seats": seats, "active": 0, "turn": 6, "round": 2, "step": "precombat_main", "lands_played": 0,
             "battlefield": battlefield, "unexplained": []}))
         .unwrap()
     }
@@ -2590,7 +2658,7 @@ mod worker {
     #[test]
     fn a_drafted_attack_is_forecast_for_its_seat_and_then_shown_to_all() {
         use mtg_server::protocol::{Draft, DraftCheckRequest};
-        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
+        let seats = [0, 1, 2].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let bears = serde_json::json!({"card": {"oracle_id": BEARS}});
         let board = Box::new(board_start(
             &seats,
@@ -2600,7 +2668,8 @@ mod worker {
             mtg_core::board_catalog(&catalog(), &board).unwrap(),
             [3; 32],
         );
-        let start = MatchStart::Board { board, seed };
+        let looks = Default::default();
+        let start = MatchStart::Board { board, looks, seed };
         let temp = Temp::new();
         let mut worker = Worker::create(&temp.pod(), cards, start, "a1", Instant::now()).unwrap();
         let mut id = 0;
@@ -2634,28 +2703,113 @@ mod worker {
         assert_eq!(worker.combat_draft(&draft), None);
         let (token, answer) = (offer.id, Answer::Pick { picks });
         let command = request(&worker, 0, id + 1, CommandBody::Decision { token, answer });
-        let mut streams: [Followed; 4] = Default::default();
+        let mut streams: [Followed; 3] = Default::default();
         let mut shown = |w: &Worker| -> Vec<Option<serde_json::Value>> {
             let views = (0..).zip(&mut streams).map(|(seat, s)| follow(w, seat, s));
             views.map(|v| v.get("combat_forecast").cloned()).collect()
         };
-        assert_eq!(shown(&worker), vec![None; 4]);
+        assert_eq!(shown(&worker), vec![None; 3]);
         worker.submit(0, command, now(&worker)).unwrap();
         settle(&mut worker);
         let rows = serde_json::to_value(rows).unwrap();
-        assert_eq!(shown(&worker), vec![Some(rows); 4]);
+        assert_eq!(shown(&worker), vec![Some(rows); 3]);
         // The damage dealt is the damage forecast, and takes the rows out of every stream.
-        worker.set_automation(super::seats("bot,bot,bot,bot"));
+        worker.set_automation(super::seats("bot,bot,bot"));
         while observe(&worker.game, 0).unwrap().view.players[1].life != 29.into() {
             worker.step(Instant::now(), Worker::advance).unwrap();
         }
-        assert_eq!(shown(&worker), vec![None; 4]);
+        assert_eq!(shown(&worker), vec![None; 3]);
+    }
+    /// Every copy but half of each deck's Forests came in with a look that names
+    /// its card, and the same game without looks never differs.
+    #[test]
+    fn a_card_shows_its_look_to_who_can_see_it_and_nothing_else_changes() {
+        let config = super::pod_config();
+        let look = |oracle_id: &str, copy| format!("{}-{copy}", &oracle_id[..8]);
+        let looks = config.decks.iter().map(|deck| {
+            let rows = deck.cards.iter().map(|row| {
+                let looked = row.count / (1 + u32::from(row.oracle_id == FOREST));
+                let copies = (0..looked).map(|copy| Some(look(&row.oracle_id, copy % 2)));
+                (row.oracle_id.clone(), copies.collect::<Vec<_>>())
+            });
+            rows.collect::<std::collections::BTreeMap<_, _>>()
+        });
+        let looks = looks.collect::<Vec<_>>();
+        let mut many = looks.clone();
+        (many[0].values_mut().next().unwrap()).extend(vec![None; 100]);
+        let start = |looks| MatchStart::Decks {
+            config: config.clone(),
+            looks,
+        };
+        assert!(start(looks.clone()).check_looks().is_ok());
+        assert!(start(many).check_looks().is_err());
+        let (temp, plain) = (Temp::new(), Temp::new());
+        let create = |temp: &Temp, start| {
+            let mut worker =
+                Worker::create(&temp.pod(), catalog(), start, "a1", Instant::now()).unwrap();
+            // Time never ends a step, so both games take the same ones.
+            worker.step_budget = Duration::from_secs(600);
+            worker.set_automation(super::seats("bot,bot,bot,bot"));
+            worker
+        };
+        let mut worker = create(&temp, start(looks));
+        let mut bare = create(&plain, start(Default::default()));
+        let mut streams: [Followed; 4] = Default::default();
+        let (mut shown, mut unlooked) = (std::collections::BTreeSet::new(), 0);
+        let mut recovered = false;
+        loop {
+            for w in [&mut worker, &mut bare] {
+                w.step(now(w), Worker::advance).unwrap();
+            }
+            assert_eq!(worker.state_sha256(), bare.state_sha256());
+            let mut turn = 0;
+            for (seat, stream) in (0..).zip(&mut streams) {
+                let view = follow(&worker, seat, stream);
+                turn = view["view"]["turn"]["number"].as_u64().unwrap();
+                let empty = serde_json::json!({});
+                let looks = view.get("card_looks").unwrap_or(&empty);
+                let mut looks = looks.as_object().unwrap().clone();
+                for row in view["view"]["objects"].as_array().unwrap() {
+                    let (card, zone) = (row["oracle_id"].as_str().unwrap(), &row["zone"]);
+                    match looks.remove(row["handle"].as_str().unwrap()) {
+                        Some(look) => {
+                            let look = look.as_str().unwrap();
+                            assert!(look.starts_with(&card[..8]));
+                            shown.insert((card.to_owned(), look.to_owned()));
+                        }
+                        None if card == FOREST => unlooked += 1,
+                        None => assert!(card.is_empty() || row.get("copied_oracle_id").is_some()),
+                    }
+                    assert!(zone["zone"] != "hand" || zone["owner"] == seat);
+                }
+                assert!(looks.is_empty(), "a look without a card this seat sees");
+            }
+            if turn > 4 && recovered {
+                break;
+            }
+            if turn > 2 && !recovered {
+                recovered = true;
+                let before = last_view(&worker);
+                drop(worker);
+                worker = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+                worker.step_budget = bare.step_budget;
+                worker.set_automation(super::seats("bot,bot,bot,bot"));
+                assert_eq!(last_view(&worker), before);
+            }
+        }
+        assert!(unlooked > 0);
+        let forests = shown.iter().filter(|(card, _)| card == FOREST);
+        assert_eq!(forests.count(), 2);
+        assert!(!last_view(&bare).contains("card_looks"));
+    }
+    fn last_view(worker: &Worker) -> String {
+        canonical(&worker.resume(0).unwrap()).unwrap()
     }
     #[test]
     fn a_board_match_plays_on_and_recovers_and_a_refused_one_leaves_nothing() {
         // Bake into a Pie, which is on no seat's list.
         const FOOD_MAKER: &str = "1b9ec782-0ba1-41f1-bc39-d3302494ecb3";
-        let seats = [0, 1, 2, 3].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
+        let seats = [0, 1, 2].map(|seat| board_seat(seat, FOREST, serde_json::json!({})));
         let food = serde_json::json!({"token": {
             "name": "Food", "legendary": false, "snow": false, "types": ["artifact"],
             "subtypes": ["Food"], "colors": [], "power": null, "toughness": null, "keywords": null,
@@ -2675,7 +2829,8 @@ mod worker {
         let cards = board_cards(composed, &[FOOD_MAKER], &board("1"));
         let board = |damage| {
             let (board, seed) = (Box::new(board(damage)), [3; 32]);
-            MatchStart::Board { board, seed }
+            let looks = Default::default();
+            MatchStart::Board { board, looks, seed }
         };
         let temp = Temp::new();
         // CR 704.5g: the first check would destroy it.
@@ -2693,7 +2848,7 @@ mod worker {
         );
         // Four people could be here: none of them may see the others' hands.
         assert!(worker.board().is_err());
-        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.set_automation(super::seats("person,passive,bot"));
         let Ok(BoardAnswer::Ready { export }) = worker.board() else {
             panic!("an open main phase");
         };
@@ -2705,8 +2860,8 @@ mod worker {
             settle(&mut worker);
         }
         // CR 508.1d: the passive seat's goaded bears must attack seat 0. The turn
-        // after seat 2's is seat 0's, not the unused seat's.
-        worker.set_automation(super::seats("passive,passive,bot,bot"));
+        // after seat 2's is seat 0's.
+        worker.set_automation(super::seats("passive,passive,bot"));
         worker.step_budget = Duration::ZERO;
         let turn = |worker: &Worker| observe(&worker.game, 0).unwrap().view.turn.number;
         for _ in 0..1000 {
@@ -2720,7 +2875,7 @@ mod worker {
             (view.turn.number, view.turn_owner, &view.players[0].life),
             (9, PlayerId(0), &29.into())
         );
-        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.set_automation(super::seats("person,passive,bot"));
         let reason = mtg_core::NotNow::NotMainPhase;
         assert_eq!(worker.board(), Ok(BoardAnswer::NotNow { reason }));
         let (head, state) = (worker.head.clone(), worker.state_sha256().unwrap());
@@ -2736,7 +2891,7 @@ mod worker {
         let food = tokens.next().unwrap();
         assert_eq!(food.creator_oracle_id.as_deref(), Some(FOOD_MAKER));
         // A rule fault keeps the last main phase, though from before the snapshot.
-        recovered.set_automation(super::seats("person,passive,bot,bot"));
+        recovered.set_automation(super::seats("person,passive,bot"));
         let mut kept = None;
         for id in 3.. {
             settle(&mut recovered);
@@ -2777,7 +2932,7 @@ mod worker {
         let mut worker = open(None).unwrap();
         pick(&mut worker, 99, false);
         worker.forced_fault = Some(worker.state_sha256().unwrap());
-        worker.set_automation(super::seats("person,passive,bot,bot"));
+        worker.set_automation(super::seats("person,passive,bot"));
         worker.advance(now(&worker)).unwrap();
         let fault = worker.forced_fault.clone();
         drop(worker);
@@ -2832,7 +2987,7 @@ mod worker {
     /// has gone on as far as it can; with what opens the match again.
     fn wastes(x: i64) -> (Temp, Worker, impl Fn(&Temp) -> Result<Worker, String>) {
         const WASTES: &str = "b2347910-d6c6-4681-8316-7ef27056485c";
-        let seats = [0, 1, 2, 3].map(|seat| match seat {
+        let seats = [0, 1, 2].map(|seat| match seat {
             0 => board_seat(0, WASTES, serde_json::json!({"W": (x + 1).to_string()})),
             _ => board_seat(seat, FOREST, serde_json::json!({})),
         });
@@ -2844,7 +2999,11 @@ mod worker {
         let mut worker = Worker::create(
             &temp.pod(),
             cards.clone(),
-            MatchStart::Board { board, seed },
+            MatchStart::Board {
+                board,
+                looks: Default::default(),
+                seed,
+            },
             "a1",
             Instant::now(),
         )
@@ -3153,7 +3312,7 @@ mod worker {
     /// pays its part, and by hand the unpicked reserve stays.
     #[test]
     fn auto_pay_leaves_the_mana_the_preview_shows() {
-        use mtg_contracts::Color::{self, B, U};
+        use mtg_contracts::Color::{self, B, R, U};
         use mtg_core::CostPart::{self, Color as Of, Generic};
         use mtg_core::{Candidate, ObjectHandle};
         use mtg_server::protocol::{
@@ -3172,6 +3331,8 @@ mod worker {
             /// Each land or artifact, and whether it is untapped afterwards.
             board: &'static [(&'static str, bool)],
             staged: Staged,
+            /// The steps picked for the own cost of another of the board, by hand.
+            funds: &'static [(usize, usize)],
             /// Whether {B} floats, and by hand the part it is picked for.
             floats: bool,
             reserve: Option<Option<CostPart>>,
@@ -3184,6 +3345,7 @@ mod worker {
             spell,
             board,
             staged,
+            funds: &[],
             reserve,
             auto,
             left,
@@ -3262,6 +3424,24 @@ mod worker {
                 true,
                 Some(&[]),
             ),
+            // The first Signet pays for the second. What either has to spare
+            // pays for the third once Auto picks it.
+            Row {
+                funds: &[(1, 2), (2, 1)],
+                ..row(
+                    ADEPT,
+                    &[
+                        (ISLAND, false),
+                        (SIGNET, false),
+                        (SIGNET, false),
+                        (SIGNET, false),
+                    ],
+                    &[(2, Some(Of(U))), (1, None), (0, None), (3, Some(Of(U)))],
+                    Some(None),
+                    true,
+                    Some(&[R]),
+                )
+            },
             row(
                 CROW,
                 &[(ISLAND, true), (MOUNTAIN, true)],
@@ -3278,8 +3458,8 @@ mod worker {
                 0 if row.floats => serde_json::json!({"B": "1"}),
                 _ => serde_json::json!({}),
             };
-            let mut seats = [0, 1, 2, 3].map(|seat| board_seat(seat, row.spell, mana(seat)));
-            let seat = seats[0]["playing"].as_object_mut().unwrap();
+            let mut seats = [0, 1, 2].map(|seat| board_seat(seat, row.spell, mana(seat)));
+            let seat = seats[0].as_object_mut().unwrap();
             let mut buried = seat["hand"][0].clone();
             buried["handle"] = "buried".into();
             seat["graveyard"] = vec![buried].into();
@@ -3296,6 +3476,7 @@ mod worker {
             let cards = board_cards(ir, &extra, &board);
             let start = MatchStart::Board {
                 board: Box::new(board),
+                looks: Default::default(),
                 seed: [3; 32],
             };
             let temp = Temp::new();
@@ -3330,19 +3511,23 @@ mod worker {
                 });
                 taken.push(found.unwrap().handle.clone());
             }
-            let staged: Vec<_> = (row.staged.iter())
+            let mut staged: Vec<_> = (row.staged.iter())
                 .map(|(at, pays)| PlannedMana {
                     source: taken[*at].clone(),
                     option: 0,
                     output: Some(0),
                     hybrid: vec![],
-                    pays: *pays,
+                    pays: pays.map(|part| mtg_core::ManaUse::Part { part }),
                 })
                 .collect();
+            for (step, to) in row.funds {
+                let source = taken[*to].clone();
+                staged[*step].pays = Some(mtg_core::ManaUse::Source { source });
+            }
             let reserve: Option<Vec<_>> = row.reserve.map(|pick| {
                 let pick = pick.map(|part| ReservePick {
-                    group: 0,
-                    pays: mtg_core::ReserveUse::Part { part },
+                    mana: mtg_core::PickedMana::Pool { group: 0 },
+                    pays: mtg_core::ManaUse::Part { part },
                     amount: 1.into(),
                 });
                 pick.into_iter().collect()
@@ -3696,7 +3881,7 @@ mod worker {
             let mut cursor = ReplayCursor {
                 game: initial_game.fork(),
                 host: initial_host.clone(),
-                recent: Recent::default(),
+                recent: Recent::new(initial_game.seating(), Default::default()),
                 expected_head: initial_head.clone(),
                 forced_fault: None,
             };
@@ -3745,7 +3930,7 @@ mod worker {
     #[test]
     fn snapshot_and_tail_recovery_matches_a_full_replay() {
         use mtg_core::PayAnswer::Finish;
-        use mtg_server::policy::{Scripted, Seats};
+        use mtg_server::policy::Scripted;
         let (temp, mut worker) = create();
         worker.set_automation(super::seats("bot,bot,bot,bot"));
         while worker.snapshot_sequence == 0 {
@@ -3757,7 +3942,7 @@ mod worker {
                 .unwrap();
         }
         // Snapshot at Pay::Finish, then replay an advance with unchanged views.
-        worker.set_automation(Seats::scripted(Default::default()));
+        worker.set_automation(super::seats("person,person,person,person"));
         let (mut policy, mut id) = (Scripted::default(), 1u64);
         let (seat, body) = loop {
             let (seat, dec) = decision(&worker);
@@ -4259,7 +4444,7 @@ mod worker {
         binding.id = src_id.clone();
         let profile = mtg_core::match_profile(&binding.profile).unwrap();
         let cat = profile.catalog();
-        let cfg = MatchStart::Decks(
+        let cfg = MatchStart::from(
             mtg_core::MatchConfig::for_profile(&profile.name, [7u8; 32], PlayerId(0)).unwrap(),
         );
         for (name, body) in [

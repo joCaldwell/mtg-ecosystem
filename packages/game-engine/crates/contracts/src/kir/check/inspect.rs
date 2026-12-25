@@ -62,7 +62,7 @@ impl Walk<'_, '_> {
                 } else {
                     self.inspected_player(player)?;
                 }
-                self.inspected_count(count, until.is_some())?;
+                self.shows_cards(count, until.is_some())?;
                 // CR 701.20a: only a reveal runs "until" a match.
                 if until.is_some() && visibility != InspectVisibility::Public {
                     return unaudited("private inspection until");
@@ -101,8 +101,8 @@ impl Walk<'_, '_> {
         // CR 701.20a: the found cards are revealed library cards;
         // their filter reads no hidden or private state.
         if let Some(until) = until {
-            let found = self
-                .until_filter(&until.filter)
+            let found = (self.pred(&until.filter))
+                .and_then(|()| self.reads_cards(&until.filter))
                 .and_then(|()| self.bind(until.found, RefKind::Inspected));
             if let Err(error) = found {
                 self.bound.pop();
@@ -125,7 +125,6 @@ impl Walk<'_, '_> {
                 _ => None,
             },
         };
-        let own = matches!(&zone, Some((player, false)) if player.is_you());
         if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
@@ -142,18 +141,8 @@ impl Walk<'_, '_> {
         if looked {
             self.looked.push(var);
         }
-        let previous = self.public_prefix;
-        if own
-            && visibility == InspectVisibility::Public
-            && let InspectSource::LibraryTop {
-                count, until: None, ..
-            } = source
-        {
-            // CR 700.3: only a prefix of a fixed size is split into piles.
-            self.public_prefix = fixed_count(count).map(|count| (var, count));
-        }
-        let result = self.nested(body, true);
-        self.public_prefix = previous;
+        // CR 608.2c: a look or a reveal performs its body once.
+        let result = self.nested_with(body, true, false);
         if looked {
             self.looked.pop();
         }
@@ -172,16 +161,16 @@ impl Walk<'_, '_> {
         if self.scan || self.dread_actor(player) {
             return Ok(());
         }
-        if !Self::evaluated_singleton(player) {
+        if !player.names_one() {
             return unaudited("inspecting player");
         }
-        self.audit_evaluated_player(player)
+        self.names(player)
     }
 
     /// CR 107.3a, 608.2h: how many cards an inspection shows: a fixed
     /// positive number, the announced X, or a number the game state supplies
     /// as it begins. A reveal "until" stops at a fixed number of matches.
-    fn inspected_count(&mut self, count: &Amount, until: bool) -> Result<(), KirError> {
+    fn shows_cards(&mut self, count: &Amount, until: bool) -> Result<(), KirError> {
         self.amount(count)?;
         if fixed_count(count).is_some() {
             return Ok(());
@@ -192,7 +181,7 @@ impl Walk<'_, '_> {
         if self.scan || count.is_announced_x() {
             return Ok(());
         }
-        self.audit_verb_amount(count)
+        self.counts(Read::Step, count)
     }
 
     /// CR 701.40a, 701.40e: a player manifests the top cards of their own
@@ -217,7 +206,7 @@ impl Walk<'_, '_> {
         };
         let actor = self.scan
             || viewer.is_you()
-            || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot } }
+            || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot, .. } }
                 if self.env.targets.len() == 1 && *slot == 0);
         // CR 701.40a: you may manifest from the event player's library.
         let library = self.scan
@@ -269,7 +258,8 @@ impl Walk<'_, '_> {
         self.single_player(player)?;
         self.bind(var, RefKind::Inspected)?;
         self.manifested.push((*member, controller.clone()));
-        let result = self.nested(body, true);
+        // One look performs its body once.
+        let result = self.nested_with(body, true, false);
         self.manifested.pop();
         self.bound.pop();
         result

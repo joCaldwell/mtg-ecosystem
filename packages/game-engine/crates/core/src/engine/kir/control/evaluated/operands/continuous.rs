@@ -2,12 +2,13 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Amount, Change, ChangeOp, ChosenValue, ColorsValue, Evaluated, Fixed, Lasting, PlayerExpr, Ref,
+    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
-use super::super::super::{Binding, Task, attach};
+use super::super::super::{Task, attach};
 use super::{battlefield_result, in_result_zone};
+use crate::engine::kir::exec::continuous;
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
     emptying, replacement, turns,
@@ -95,6 +96,17 @@ impl RulesTxn {
         block: u32,
     ) -> Result<(), String> {
         nested_lose_mana(self, task, player, block)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn nested_game_result(
+        &mut self,
+        task: Task,
+        player: &PlayerExpr,
+        result: mtg_contracts::kir::PlayerResult,
+        block: u32,
+    ) -> Result<(), String> {
+        nested_game_result(self, task, player, result, block)
     }
 
     #[inline]
@@ -196,7 +208,6 @@ fn nested_continuous_targets(
 ) -> Result<Vec<ObjectId>, String> {
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
     let mut targets = match what {
-        SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
         // CR 109.2b: the spell arm of a checked target.
         _ if spell.is_some() => spell.and_then(|spell| spell.source).into_iter().collect(),
         _ => match txn.evaluated_objects(task, what)? {
@@ -272,10 +283,9 @@ fn resolve_nested_change(
         // as the effect begins.
         Change::Colors {
             op,
-            colors: ColorsValue::Chosen { var },
+            colors: ColorsValue::Chosen { of },
         } => {
-            let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
-            else {
+            let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::Colors {
@@ -288,13 +298,10 @@ fn resolve_nested_change(
         Change::Subtypes {
             op,
             family,
-            subtypes: SubtypesValue::Chosen { var },
+            subtypes: SubtypesValue::Chosen { of },
         } => {
-            let subtype = match task.bindings.get(var) {
-                Some(Binding::Value(value)) => value.subtype(),
-                _ => None,
-            };
-            let subtype = subtype.ok_or("missing chosen subtype")?;
+            let subtype =
+                (task.answer(of).and_then(PickedValue::subtype)).ok_or("missing chosen subtype")?;
             ResolvedChange::Types {
                 types: Change::Subtypes {
                     op: *op,
@@ -306,10 +313,9 @@ fn resolve_nested_change(
         // CR 608.2d, 105.4: the colour the enclosing choice named, saved
         // as its protection keyword.
         Change::ColorProtection {
-            colors: ColorsValue::Chosen { var },
+            colors: ColorsValue::Chosen { of },
         } => {
-            let Some(Binding::Value(ChosenValue::Colors { colors })) = task.bindings.get(var)
-            else {
+            let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
             ResolvedChange::AddKeywords {
@@ -323,41 +329,34 @@ fn resolve_nested_change(
                     .collect::<Result<_, _>>()?,
             }
         }
+        Change::QualityProtection { qualities }
+            if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) =>
+        {
+            let told = |q: &mtg_contracts::kir::Pred| {
+                q.answered(&mut |of| Ok::<_, String>(Some(task.answer(of).cloned())))
+            };
+            ResolvedChange::QualityProtection {
+                qualities: qualities.iter().map(told).collect::<Result<_, _>>()?,
+            }
+        }
         Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
             step: txn.grant_step(txn.kernel_root()?.stack_id, |step| step == verb)?,
         },
         // CR 608.2h, 611.2c: save a settled count as the effect begins.
-        Change::PowerToughness { power, toughness } if !change.fixed_amounts() => {
-            let delta = |amount: &Amount| {
-                if let Some(value) = amount.as_fixed() {
-                    return Ok(Some(value.clone()));
-                }
-                let (negated, count) = amount.sign_split();
-                Ok::<_, String>(match txn.evaluated_amount(task, count)? {
-                    Resolved::Present(count) => Some(
-                        crate::engine::kir::exec::continuous::signed_delta(negated, count),
-                    ),
-                    Resolved::Absent(_) => None,
-                })
-            };
-            match crate::engine::kir::exec::continuous::pump(txn, targets, power, toughness, delta)?
-            {
+        Change::PowerToughness { power, toughness } => {
+            match continuous::pump(targets.len(), power, toughness, |n| txn.number(task, n))? {
                 Some(pump) => pump,
                 None => return Ok(None),
             }
         }
-        // CR 107.1b, 611.2d, 613.4b: a base stat keeps its sign.
+        Change::MultiplyPowerToughness { power, toughness } => {
+            continuous::multiplied(txn, targets, *power, *toughness)?
+        }
         Change::SetPowerToughness { power, toughness } => {
-            let mut stats = [None, None];
-            for (stat, amount) in stats.iter_mut().zip([power, toughness]) {
-                let Some(amount) = amount else { continue };
-                let Resolved::Present(value) = txn.evaluated_amount(task, amount)? else {
-                    return Ok(None);
-                };
-                *stat = Some(value);
+            match continuous::set_stats(power, toughness, |n| txn.number(task, n))? {
+                Some(set) => set,
+                None => return Ok(None),
             }
-            let [power, toughness] = stats;
-            ResolvedChange::SetPowerToughness { power, toughness }
         }
         change => RulesTxn::fixed_resolved_change(change, targets.len())?
             .ok_or("nested continuous amount")?,
@@ -393,10 +392,14 @@ fn nested_continuous_kind(
         };
         resolved.push(change);
     }
+    let announced_x = match changes.iter().any(RulesTxn::reads_announced_x) {
+        true => txn.announced_x(txn.entry(txn.kernel_root()?.stack_id)?)?,
+        false => None,
+    };
     Ok(Some(ResolvedEffectKind::Continuous {
         targets,
         changes: resolved,
-        announced_x: None,
+        announced_x,
     }))
 }
 
@@ -419,8 +422,8 @@ fn nested_continuous(
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.
     let targets = match &kind {
-        ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-        ResolvedEffectKind::Copy { target, .. } => std::slice::from_ref(target),
+        ResolvedEffectKind::Continuous { targets, .. }
+        | ResolvedEffectKind::Copy { targets, .. } => targets.as_slice(),
         _ => return Err("unexpected nested continuous effect".into()),
     };
     let result = battlefield_result(txn, targets)?;
@@ -524,6 +527,24 @@ fn nested_lose_mana(
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
         emptying::lose_all(txn, &players, cause)?;
+    }
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 104.2b, 104.3e: "if you don't, you lose the game".
+fn nested_game_result(
+    txn: &mut RulesTxn,
+    task: Task,
+    player: &PlayerExpr,
+    result: mtg_contracts::kir::PlayerResult,
+    block: u32,
+) -> Result<(), String> {
+    if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        // The game ends in the middle of the instruction.
+        if txn.game_result(players, result, cause)? {
+            return Ok(());
+        }
     }
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

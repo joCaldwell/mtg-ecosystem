@@ -2,8 +2,10 @@
 //! as generated `crates/core/formats/*.shape` files.
 //! Observation's wire is the SDK schema snapshot (`sdk_schema_export`).
 use super::*;
+use mtg_contracts::kir::{Pred, StackPlace, TargetKind};
 use mtg_contracts::{
-    CastDeparture, CastForm, CastKeyword, CastOption, CastRole, CastZone, ModeCost, canonical,
+    Act, CastDeparture, CastForm, CastKeyword, CastOption, CastRole, CastZone, Cost, CostN,
+    CostTerm, ModeCost, On, Price, Things, canonical,
 };
 use mtg_core::testkit::formats::*;
 use serde_json::{Value, json};
@@ -447,7 +449,7 @@ fn attack_payment_restore_authenticates_declaration_taps() {
     Game::restore(prep.clone(), &raw).unwrap();
     let forge = |rep: Vec<ObjectId>| {
         rehash_json(&raw, |f| {
-            let t = &mut f["state"]["frame"]["payment"]["declaration"]["declaration_taps"];
+            let t = &mut f["state"]["frame"]["payment"]["purpose"]["chosen"]["declaration_taps"];
             assert_eq!(*t, json!([g.obj(0)]));
             *t = json!(rep);
         })
@@ -513,9 +515,33 @@ fn finish_sac_order(g: &mut Game, bears: ObjectId, save_mid: Option<&mut Vec<Gam
     assert_restorable(g);
 }
 
+fn creature_sacrifice() -> CostTerm {
+    CostTerm::Things(Things::new(
+        Act::Sacrifice,
+        mtg_contracts::kir::Pred::creatures(),
+        1,
+    ))
+}
+
+/// "Remove any number of `kind` counters from this."
+fn any_removed(kind: &str) -> CostTerm {
+    CostTerm::Counters {
+        put: false,
+        on: On::The(mtg_contracts::kir::Ref::Source),
+        kind: Some(j(kind)),
+        n: CostN::Any,
+    }
+}
+
+fn with_term(cost: &Cost, term: CostTerm) -> Price {
+    let mut terms = cost.terms.clone();
+    terms.push(term);
+    Cost::of(cost.mana.clone(), terms).into()
+}
+
 fn suspended_cast_order() -> Game {
     let mut cat = qty_repl_cat();
-    let sac = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}"#;
+    let sac = creature_sacrifice();
     patch_def(&mut cat, "Unsummon", |s| {
         let mut extra = CastOption::new(
             None,
@@ -524,10 +550,10 @@ fn suspended_cast_order() -> Game {
                 repeat: false,
             },
         );
-        extra.terms = vec![j(sac)];
+        extra.price = Cost::of(None, vec![sac]).into();
         let mut flashback = CastOption::new(Some(CastKeyword::Flashback), CastRole::Instead);
-        flashback.mana = Some(s.characteristics.mana_cost.clone());
-        flashback.terms = vec![j(r#"{"term":"pay_life","amount":{"fixed":"3"}}"#)];
+        let mana = s.characteristics.mana_cost.clone().into();
+        flashback.price = Cost::of(Some(mana), vec![CostTerm::Life(CostN::of(3))]).into();
         flashback.opens = vec![CastZone::Graveyard];
         flashback.usable_from = flashback.opens.clone();
         flashback.then = Some(CastDeparture::Exile);
@@ -553,22 +579,23 @@ fn stack_target_and_shields() -> Game {
     let mut cat = W.get().clone();
     let shield = kir::Replacement {
         uses: kir::ReplacementUses::Next,
-        ..kir::Replacement::regeneration(kir::Scope::one(kir::Ref::Target { slot: 0 }))
+        ..kir::Replacement::regeneration(kir::Scope::one(kir::Ref::target(0)))
     };
     let i0 = json!([{"node": {"do": {"replacement": shield, "until": "end_of_turn", "verb": "install_replacement"}}, "op": "kernel", "source_block": 0}]).to_string();
     let i0 = i0.as_str();
     let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
     let sp = [
-        ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
-        ("Giant Growth", TargetDomain::stack_spells(), i1),
+        ("Unsummon", TargetKind::permanent(Pred::creatures()), i0),
+        (
+            "Giant Growth",
+            TargetKind::stack(StackPlace::SPELLS, Pred::default()),
+            i1,
+        ),
     ];
-    for (name, dom, inst) in sp {
+    for (name, kind, inst) in sp {
         patch_def(&mut cat, name, |s| {
             let p = s.spell.as_mut().unwrap();
-            let bf = dom == TargetDomain::BattlefieldPermanent;
-            p.targets[0].filter =
-                bf.then(|| PermanentFilter::any().with_types([CardKind::Creature]));
-            (p.targets[0].domain, p.instructions) = (dom, j(inst));
+            (p.targets[0].things, p.instructions) = (vec![kind.clone()], j(inst));
         });
     }
     let h = "Unsummon;Unsummon;Unsummon;Giant Growth";
@@ -629,10 +656,8 @@ fn saga_chapter() -> Game {
 fn registered_move_capture() -> Game {
     let mc = ManaCost::new(0, vec![Color::G]);
     let cat = edit_def(B, "Grizzly Bears", |b| {
-        b.activated.push(ActivatedAbility::unearth(
-            0,
-            mtg_contracts::ActivationCost(vec![CostTerm::Mana { cost: mc }]),
-        ))
+        b.activated
+            .push(ActivatedAbility::unearth(0, Cost::mana(mc).into()))
     });
     let gy = Zone::Graveyard { owner: PlayerId(0) };
     let b = Board::from_catalog(cat, "fmt")
@@ -650,7 +675,8 @@ fn registered_move_capture() -> Game {
 fn registered_death_watch() -> Game {
     let raw = r#"[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next","until":"end_of_turn"},"take":[{"id":0,"from":{"take":"target","slot":0}}]}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
-        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+        let any = TargetKind::permanent(Pred::default());
+        (p.targets[0].things, p.instructions) = (vec![any], j(raw));
     });
     let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -680,7 +706,8 @@ fn installed_move_replacement_shape(nested: bool) -> Game {
         r#"[{"node":{"do":{"replacement":{"change":{"instead":"destination","to":{"to":"exile"}},"event":{"event":"move","from":{"zone":"battlefield"},"object":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"to":{"zone":"graveyards"}}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
     };
     let cat = edit_sp(W, "Unsummon", |p| {
-        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+        let any = TargetKind::permanent(Pred::default());
+        (p.targets[0].things, p.instructions) = (vec![any], j(raw));
     });
     let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -701,10 +728,10 @@ fn nested_installed_move_replacement_restores() {
 }
 
 fn chosen_counter_removal_offer() -> Game {
-    let rm = r#"{"term":"remove_source_counters","cost":{"kind":{"counter":"lore"},"amount":{"minimum":"0"}}}"#;
+    let removal = any_removed(r#"{"counter":"lore"}"#);
     let cat = edit_def(W, "The Birth of Meletis", |s| {
         Driver::add_damage_activation(s, 2.into());
-        s.activated[0].cost.0.push(j(rm));
+        s.activated[0].price = with_term(s.activated[0].cost(), removal);
     });
     let mut g = g_lib(
         cat,
@@ -721,12 +748,12 @@ fn chosen_counter_removal_offer() -> Game {
 
 fn chosen_mana_counter_removal_offer() -> Game {
     let sa = r#"{"functioning_zone":"battlefield","effect":{"enters_with_counters":{"affects":{"scope":"source"},"kind":{"counter":"named","name":"storage"},"amount":{"amount":"fixed","value":"3"}}}}"#;
-    let rm = r#"{"term":"remove_source_counters","cost":{"kind":{"counter":"named","name":"storage"},"amount":{"minimum":"0"}}}"#;
+    let removal = any_removed(r#"{"counter":"named","name":"storage"}"#);
     let pr = r#"{"options":[[{"colors":{"from":"listed","colors":["G"]},"amount":{"amount":"var","of":{"ref":"past","of":{"past":"cost"},"role":"amount"}},"split":"each"}]]}"#;
     let cat = edit_def(W, "Yavimaya Coast", |l| {
         l.static_abilities.push(j(sa));
         l.mana_abilities.truncate(1);
-        l.mana_abilities[0].costs.0.push(j(rm));
+        l.mana_abilities[0].price = with_term(l.mana_abilities[0].cost(), removal);
         l.mana_abilities[0].production = j(pr);
     });
     let mut b = Board::from_catalog(cat, "fmt")
@@ -748,7 +775,6 @@ fn chosen_mana_counter_removal_offer() -> Game {
 fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
     let modal = mode_samples.is_some();
     let trig = r#"{"condition":{"event":{"pattern":{"caster":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"cast","spell":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"stack","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"copier":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"count":{"amount":"difference","minuend":{"amount":"history","query":{"aggregate":{"aggregate":"count"},"event":{"event":"cast","filter":{}},"player":"any","window":"event_prefix"}},"subtrahend":{"amount":"fixed","value":"1"}},"may_retarget":true,"verb":"copy_stack_object","what":{"ref":"event_stack_object"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
-    let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":{"fixed":"2"},"another":false}}"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000000";
     let cat = clone_def("Lightning Bolt", "Copy Source", oid, |cs| {
         if mode_samples.is_some() {
@@ -756,7 +782,9 @@ fn suspended_copy_targets(mut mode_samples: Option<&mut Vec<Game>>) -> Game {
             let mut mode = cs.spell.replace(sp).unwrap();
             mode.targets[0].mode = Some(0);
             let sb = mode.instructions[0].source_block();
-            let ms = json!({"source_block": sb, "min": 1, "max": 1, "labels": ["First mode", "Second mode"], "repeat": false, "mode_cost": {"for": "all", "terms": [j::<CostTerm>(sac2)]}, "conditional_count": null, "selections": {"1": mode, "2": mode, "3": mode}});
+            let sac2 = Things::new(Act::Sacrifice, Default::default(), 2);
+            let sac2 = CostTerm::Things(sac2);
+            let ms = json!({"source_block": sb, "min": 1, "max": 1, "labels": ["First mode", "Second mode"], "repeat": false, "mode_cost": {"for": "all", "cost": Cost::of(None, vec![sac2])}, "conditional_count": null, "selections": {"1": mode, "2": mode, "3": mode}});
             cs.modal_spell = Some(jval(ms));
         }
         cs.triggered.push(j(trig));
@@ -829,7 +857,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Granted mana
     let mut sa = 0;
-    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"hold":{"scope":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]}},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"costs":[{"term":"tap_source"}],"production":{"options":[[{"colors":{"from":"listed","colors":["W","U","B","R","G"]},"split":"one"}]]},"source_block":0}}}]}}}"#;
+    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"hold":{"scope":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]}},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"price":[{"terms":["tap"]}],"production":{"options":[[{"colors":{"from":"listed","colors":["W","U","B","R","G"]},"split":"one"}]]},"source_block":0}}}]}}}"#;
     let cat = edit_def(W, "Darksteel Relic", |r| {
         sa = r.static_abilities.len() as u32;
         r.static_abilities.push(j(grant_sa));
@@ -849,9 +877,9 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Chosen discard / tap activation costs
     let cat = edit_def(W, "Forest", |f| {
-        for act in ["discard", "tap"] {
+        for (act, zone) in [("discard", "hand"), ("tap", "battlefield")] {
             let ab = format!(
-                r#"{{"cost":[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"land"}}],"count":{{"fixed":"1"}},"another":false}}}}],"functioning_zone":"battlefield","program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{{"do":{{"verb":"draw","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"1"}}}}}}}}]}}}}"#
+                r#"{{"price":[{{"terms":[{{"things":{{"act":"{act}","n":{{"is":{{"amount":"fixed","value":"1"}}}},"any_of":[{{"filter":[{{"atom":"type","kind":"land"}}],"zone":"{zone}"}}]}}}}]}}],"functioning_zone":"battlefield","program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{{"do":{{"verb":"draw","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"1"}}}}}}}}]}}}}"#
             );
             f.activated.push(j(&ab));
         }
@@ -872,11 +900,10 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Sol Ring chosen mana tap (2) & sacrifice (1)
     let sol = |act, n| {
-        let c = format!(
-            r#"[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"artifact"}}],"count":{{"fixed":"{n}"}},"another":false}}}}]"#
-        );
+        let artifact = j(r#"[{"atom":"type","kind":"artifact"}]"#);
+        let things = CostTerm::Things(Things::new(act, artifact, n));
         let cat = edit_def(W, "Sol Ring", |r| {
-            r.mana_abilities[0].costs = j(&c);
+            r.mana_abilities[0].price = Cost::of(None, vec![things]).into();
             r.mana_abilities[0].production = j(
                 r#"{"options":[[{"colors":{"from":"listed","colors":["W","U","B","R","G"]},"split":"one"}]]}"#,
             );
@@ -885,14 +912,14 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         act_mana(&mut g, 0);
         g
     };
-    let mut g = sol("tap", 2);
+    let mut g = sol(Act::Tap, 2);
     assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
     push_r(&mut out, g.fork());
     let picks = vec![vec![0, 1]];
     ans(&mut g, Answer::Pick { picks });
     assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
     push_r(&mut out, g);
-    let mut g = sol("sacrifice", 1);
+    let mut g = sol(Act::Sacrifice, 1);
     assert_eq!(g.req().reason, Reason::SacrificeCost);
     pick_obj(&mut g, 1);
     assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
@@ -900,7 +927,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
 
     // Activation condition shapes
     let mut cat = W.get().clone();
-    let f_ab = r#"{"cost":[{"cost":{"colored":[],"generic":"2"},"term":"mana"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"},"restriction":{"condition":{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}}}"#;
+    let f_ab = r#"{"price":[{"mana":{"base":{"colored":[],"generic":"2"}}}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"},"restriction":{"condition":{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}}}"#;
     let s_cond = r#"{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"type","kind":"artifact"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}"#;
     patch_def(&mut cat, "Forest", |d| d.activated.push(j(f_ab)));
     patch_def(&mut cat, "Sol Ring", |d| {
@@ -934,10 +961,10 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
         push_r(&mut out, g);
     }
-    let m1 = r#"{"term":"mana","cost":{"generic":"1","colored":[]}}"#;
     let rep_p = r#"{"options":[[{"colors":{"from":"listed","colors":["C"]},"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}},"split":"each"}]]}"#;
     let cat = edit_def(W, "Sol Ring", |r| {
-        r.mana_abilities[0].costs.0.push(j(m1));
+        let taps = r.mana_abilities[0].cost().terms.clone();
+        r.mana_abilities[0].price = Cost::of(Some(ManaCost::new(1, vec![]).into()), taps).into();
         r.mana_abilities[0].production = j(rep_p);
     });
     let mut g = g0(cat, "", "0:Sol Ring;0:Forest");
@@ -945,7 +972,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
+    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"supertype","supertype":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"supertype","supertype":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
     let cat = edit_def(W, "Llanowar Elves", |p| {
         p.mana_abilities[0].spend_restriction = Some(j(rest_r))
     });
@@ -1013,18 +1040,23 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // CR 107.14. Suspended scalar offer and the paid mana output choice.
-    let term = json!({"term":"remove_player_counters","counter":"energy","amount":"1"});
     let award = j::<Value>(energy);
-    let payment = json!({"op":"kernel","source_block":0,"node":{"if_pays":{
-        "payer":award["node"]["do"]["player"], "payment":term,
-        "node":{"do":{"verb":"draw","player":award["node"]["do"]["player"],"amount":{"amount":"fixed","value":"1"}}}
-    }}});
+    let one = json!({"amount":"fixed","value":"1"});
+    let term = json!({"player":{"kind":"energy","n":{"is":one}}});
+    let you = &award["node"]["do"]["player"];
+    let payment = json!({"op":"kernel","source_block":0,"node":{"seq":[
+        {"keep":{"id":0,"node":{"pay":{
+            "who":you, "price":[{"terms":[term]}]
+        }}}},
+        {"if":{"condition":{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"},
+            "then":{"do":{"verb":"draw","player":you,"amount":one}}}}
+    ]}});
     let mut cat = edit_sp(W, "Unsummon", |p| {
         (p.targets, p.instructions) = (vec![], vec![j(energy), jval(payment)]);
     });
     patch_def(&mut cat, "Sol Ring", |r| {
         let ability = &mut r.mana_abilities[0];
-        ability.costs.0.push(jval(term));
+        ability.price = with_term(ability.cost(), jval(term));
         ability.production = mtg_contracts::ManaProduction::any_color();
     });
     let mut g = g4(cat, "Unsummon", "0:Island;0:Sol Ring", "Forest");
@@ -1038,10 +1070,11 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
 
     // Activation orders (ability & mana)
     let mut cat = qty_repl_cat();
-    let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":{"fixed":"1"},"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
+    let act_ab_j = r#"{"price":[{}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
     patch_def(&mut cat, "Sol Ring", |r| {
-        let ab: ActivatedAbility = j(act_ab_j);
-        r.mana_abilities[0].costs = j(&serde_json::to_string(&ab.cost).unwrap());
+        let mut ab: ActivatedAbility = j(act_ab_j);
+        ab.price = Cost::of(None, vec![CostTerm::Tap, creature_sacrifice()]).into();
+        r.mana_abilities[0].price = ab.price.clone();
         r.activated.push(ab);
     });
     let bf = "0:Sol Ring;0:Grizzly Bears;0:Darksteel Relic;0:Forest";
@@ -1128,29 +1161,24 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         };
         let mut g = Game::new(b.libraries("Island", 2).prepare());
         Driver::cast(&mut g, CardId(0));
-        if convoke {
-            // Save each side of a reservation, including its pending answer.
-            let d = g.req();
-            let candidate = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
-            let tap = |picks| Answer::Pay {
-                pay: PayAnswer::Tap { picks },
-            };
-            g.reply(
-                &d,
-                tap(vec![TapPick {
-                    candidate,
-                    pay: None,
-                }]),
-            );
-            push_r(&mut out, g.fork());
-            let mut cleared = g.fork();
-            ans(&mut cleared, tap(vec![]));
-            push_r(&mut out, cleared);
-        }
+        // Save each side of a reservation, including its pending answer.
+        let d = g.req();
+        let candidate = d.index(&Candidate::Object { object: g.obj(1) }).unwrap();
+        let tap = |picks| Answer::Pay {
+            pay: PayAnswer::Tap { picks },
+        };
+        g.reply(
+            &d,
+            tap(vec![TapPick {
+                candidate,
+                pay: None,
+            }]),
+        );
+        push_r(&mut out, g.fork());
+        let mut cleared = g.fork();
+        ans(&mut cleared, tap(vec![]));
+        push_r(&mut out, cleared);
         ans(&mut g, finish_pay(true));
-        if !convoke {
-            pick_obj(&mut g, 1);
-        }
         g.req();
         out.push(g);
     }
@@ -1170,7 +1198,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     push_r(&mut out, g);
 
     // Repeatable kicker + targetless overload + dash permanent completion
-    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{"repeat":true}},"mana":{"generic":"1","colored":[]}}"#;
+    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{"repeat":true}},"price":[{"mana":{"base":{"generic":"1","colored":[]}}}]}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(kick)));
     let forests = "0:Forest;0:Forest;0:Forest;0:Forest";
     let mut g = g4(cat, "Grizzly Bears", forests, "Forest");
@@ -1191,7 +1219,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         let mut alt = s.spell.clone().unwrap();
         (alt.targets, alt.instructions) = (vec![], j(ov_i));
         let mut overload = CastOption::new(Some(CastKeyword::Overload), CastRole::Instead);
-        overload.mana = Some(j(r#"{"generic":"2","colored":["U"]}"#));
+        overload.price = Cost::mana(ManaCost::new(2, vec![Color::U])).into();
         overload.becomes = Some(CastForm::Program(Box::new(alt)));
         s.cast_options.push(overload);
     });
@@ -1201,7 +1229,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","mana":{"generic":"0","colored":["G"]},"completion":{"delayed":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"became"}}]}},"grant_haste":true}}"#;
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","price":[{"mana":{"base":{"generic":"0","colored":["G"]}}}],"completion":{"delayed":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"became"}}]}},"grant_haste":true}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));
@@ -1256,13 +1284,13 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     let ms = g.definition(src_c).unwrap().modal_spell.as_ref();
     let mc = ms.unwrap().mode_cost.as_ref().unwrap();
     assert!(
-        matches!(mc, ModeCost::All { terms } if terms.len() == 1 && terms[0].chosen_object().is_some())
+        matches!(mc, ModeCost::All { cost } if cost.terms.len() == 1 && cost.terms.things().is_some())
     );
     push_r(&mut out, g);
 
     let mut cat = W.get().clone();
     let shock = r#"{"functioning_zone":"battlefield","effect":{"pay_life_or_enter_tapped":{"amount":"2"}}}"#;
-    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["land"],"non_types":[],"non_colors":[],"opponent":false}}]"#;
+    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"land"}]}]}]"#;
     let cp_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"parts":[{"count":{"amount":"fixed","value":"2"},"token":{"token":"copy","original":{"ref":"target","slot":0}}}]}}}]"#;
     patch_def(&mut cat, "Swamp", |l| l.static_abilities.push(j(shock)));
     patch_def(&mut cat, "Unsummon", |s| {
@@ -1444,7 +1472,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         d.characteristics.subtypes = vec!["Vehicle".into()];
         d.characteristics.power = Some(5.into());
         d.characteristics.toughness = Some(5.into());
-        d.activated.push(j(r#"{"cost":[{"cost":{"action":"tap","another":true,"count":{"fixed":"1"},"filter":[{"atom":"type","kind":"creature"}],"minimum_power":3,"subject":"chosen"},"term":"object"}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"continuous","hold":{"what":{"object":{"ref":"source"},"set":"one"},"until":"end_of_turn"},"changes":[{"change":"add_types","kinds":["artifact","creature"]}]}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        let crew = Cost::of(None, vec![CostTerm::Things(Things::crewed_by(3))]);
+        d.activated.push(j(r#"{"price":[{}],"functioning_zone":"battlefield","keyword":"crew","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"continuous","hold":{"what":{"object":{"ref":"source"},"set":"one"},"until":"end_of_turn"},"changes":[{"change":"add_types","kinds":["artifact","creature"]}]}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.activated.last_mut().unwrap().price = crew.into();
     });
     patch_def(&mut cat, "Grizzly Bears", |d| {
         d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
@@ -1473,7 +1503,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     // CR 122.5: counter-kind choice, suspended credit and signed result.
     let mut cat = qty_repl_cat();
     patch_def(&mut cat, "Darksteel Relic", |d| {
-        d.activated.push(j(r#"{"cost":[{"cost":{"colored":[],"generic":"1"},"term":"mana"},{"term":"tap_source"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"var":0}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","domain":"controlled_battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"announcement":{"distinct_from":[0]},"chooser":"controller","domain":"battlefield_permanent","filter":{"non_colors":[],"non_types":[],"opponent":false,"types":[]},"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
+        d.activated.push(j(r#"{"price":[{"mana":{"base":{"colored":[],"generic":"1"}},"terms":["tap"]}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"counter":{"chosen":{"of":{"ref":"answer","of":{"choice":"var","id":0}}}},"from":{"ref":"target","slot":0},"to":{"set":"one","object":{"ref":"target","slot":1}},"verb":"transfer_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"domain":{"domain":"value","kind":{"value":"counter_kind"}},"var":0}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[{"chooser":"controller","things":[{"place":{"at":"battlefield"},"is":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}]}],"selection_id":"line:1:8","slot":0,"stage":"announcement"},{"distinct_from":[0],"chooser":"controller","things":[{"place":{"at":"battlefield"}}],"selection_id":"line:1:15","slot":1,"stage":"announcement"}],"timing":"main_phase"}}"#))
     });
     let mut g = g4(
         cat,
@@ -1540,14 +1570,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     out.push(jstr(&moves));
 
     let mut special = base.clone();
-    special["state"]["frame"] = json!({"stage":"special_action","payment":{
-        "kind":{"turn_face_up":{"route":"morph"}},"player":0,"object":obj,"stage":"mana",
-        "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
+    special["state"]["frame"] = json!({"stage":"paying","payment":{
+        "purpose":{"for":"action","kind":{"turn_face_up":{"route":"morph"}},"object":obj,
+            "price":{"mana":{"base":{"generic":"1","colored":[]}}},"look_tops":[[0,obj]]},
+        "payer":0,"stage":"mana","cost":{"mana":{"generic":"1","colored":[]}}
     }});
     chk_fr(&special["state"]["frame"]);
     out.push(jstr(&special));
     // CR 107.4f, 701.40b: an announced Phyrexian symbol on the creature route.
-    special["state"]["frame"]["payment"]["kind"] = json!({"turn_face_up":{"route":"mana_cost"}});
+    special["state"]["frame"]["payment"]["purpose"]["kind"] =
+        json!({"turn_face_up":{"route":"mana_cost"}});
     special["state"]["frame"]["payment"]["hybrid"] = json!(["pay_two_life"]);
     chk_fr(&special["state"]["frame"]);
     out.push(jstr(&special));
@@ -1577,7 +1609,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     out.push(jstr(&rs));
 
     // Loyalty activation + extra source facts
-    let l_ab = r#"{"cost":[{"term":"loyalty","change":"-1"}],"functioning_zone":"battlefield","program":{"timing":"main_phase","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
+    let l_ab = r#"{"price":[{"terms":[{"loyalty":{"up":false,"n":{"is":{"amount":"fixed","value":"1"}}}}]}],"functioning_zone":"battlefield","program":{"timing":"main_phase","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
     let cat = edit_def(W, "Darksteel Relic", |w| {
         (w.static_abilities, w.keywords) = (vec![], vec![]);
         let l = Some(3.into());
@@ -1636,12 +1668,12 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     out.push(lg.snapshot().unwrap());
 
     // Retarget shapes
-    let sh_d = r#"{"stack":{"classes":["spell"],"target_count":1}}"#;
+    let sh_d = r#"[{"place":{"at":"stack","holds":{"spells":true,"chosen":1}}}]"#;
     let sh_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"retarget_stack_object","what":{"ref":"target","slot":0},"mode":"change_all"}}}]"#;
     let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000001";
     let cat = clone_def("Lightning Bolt", "Single-target change", oid, |sh| {
         let p = sh.spell.as_mut().unwrap();
-        (p.targets[0].domain, p.instructions) = (j(sh_d), j(sh_i));
+        (p.targets[0].things, p.instructions) = (j(sh_d), j(sh_i));
     });
     let h = "Lightning Bolt;Single-target change";
     let mut rg = g4(cat, h, "0:Mountain;0:Mountain", "Mountain");
@@ -1701,11 +1733,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let (kcs, kco) = (snap(&kc), kc.obj(0));
     let kcases = json!([
         [{"stage": "optional_draws", "remaining": [1], "choices": [[0, "1"]]}, {}],
-        [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "choosing", "asked": [{"by": 0, "for": 0}], "remaining": [{"by": 0, "for": 0}]}, {}],
         [{"stage": "run"}, {"0": {"objects": [kco]}, "1": {"die": {"natural": 14, "value": 15}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
-        [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],
+        [{"stage": "run"}, {"0": {"answers": {"answers": [
+            {"by": 0, "for": 0, "picked": {"value": {"value": "creature_type", "kind": "Bear"}}},
+            {"for": 1, "picked": {"value": {"value": "card_type", "kind": "artifact"}}},
+            {"by": 2, "for": 2, "picked": {"value": {"value": "colors", "colors": ["U"]}}},
+            {"by": 3, "for": 3, "picked": {"things": [kco]}},
+            {"by": 3, "for": 3, "picked": {"players": [1]}},
+            {"by": 3, "for": 3, "picked": "nothing"},
+        ]}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": "all"}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": {"only": 0}}}}]
     ]);
@@ -1718,7 +1755,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     }
 
     // Intervening condition evidence
-    let obss = json!([[{"read": "value", "value": "5"}], [{"read": "absent"}], [{"read": "members", "value": [1, 2]}, {"read": "value", "value": "2"}, {"read": "value", "value": "3"}]]);
+    let obss = json!([[{"read": "value", "value": "5"}], [{"read": "absent"}], [{"read": "value", "value": "2"}, {"read": "value", "value": "3"}]]);
     for obs in obss.as_array().unwrap() {
         let mut s = base.clone();
         let ce: ConditionEvidence = jval(json!({"passed": true, "observed": obs}));
@@ -1769,7 +1806,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true, "undestroyed": "regenerated"}],
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
-        [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
+        [{"proposal": "counter_stack_object", "target": 0, "countering": 1}, {}],
         [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
@@ -2011,7 +2048,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     saved["data"]["task"]["builder"]["decision"] = dec;
     samples.push(jstr(&saved));
 
-    let ct = r#"{"slot":0,"selection_id":"line:0:0","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["creature"],"non_types":[],"non_colors":[],"opponent":false,"predicate":[{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}}"#;
+    let ct = r#"{"slot":0,"selection_id":"line:0:0","chooser":"controller","stage":"announcement","things":[{"place":{"at":"battlefield"},"is":[{"atom":"type","kind":"creature"},{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}]}"#;
     let cat = edit_sp(B, "Unsummon", |p| p.targets[0] = j(ct));
     let mut cg = g0(cat, "Unsummon", "0:Grizzly Bears;0:Island");
     Driver::cast(&mut cg, CardId(0));

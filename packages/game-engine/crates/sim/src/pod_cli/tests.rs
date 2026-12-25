@@ -3,7 +3,7 @@ use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, sha256};
 use mtg_core::{DeckRole, DynamicDeckEntry, match_profile};
 use std::io::Cursor;
 
-fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
+fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let mut cat = match_profile("commander-foundations-v1")
         .unwrap()
         .catalog()
@@ -65,7 +65,7 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
         &a.parser_source_sha256,
     );
     let mraw = format!(
-        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{},"rules_edition":"{}","rules_sha256":"{}","producer_build_id":"{}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
+        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{},"rules_edition":"{}","rules_sha256":"{}","producer_build_id":"{}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"names":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
         mtg_contracts::CURRENT_IR_VERSION,
         mtg_contracts::RULES_EDITION,
         mtg_contracts::RULES_SHA256,
@@ -77,13 +77,14 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
     let mp = proof(&canonical(&m).unwrap());
     let pin = mp.sha256.clone();
     let art = BulkArtifact::verify((m, mp), &pin, crate::BUILD.id, (cat, cp), (idx, ip)).unwrap();
-    (art, std::array::from_fn(|_| deck.clone()))
+    (art, deck)
 }
 
 #[test]
 #[ignore = "slow tier"]
 fn pod_replays_bind_the_staged_admission_and_seed() {
-    let (art, decks) = mirror_artifact();
+    let (art, deck) = mirror_artifact();
+    let decks = Seating::of(3).unwrap().seats(|_| deck.clone());
     let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
     let build = *crate::BUILD;
     mtg_core::install_build_identity(build).unwrap();
@@ -103,7 +104,7 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
         start,
         false,
         Policy::Develop,
-        [2, 0, 1, 2],
+        [2, 0, 1].into(),
         1024,
         None,
         |r| {
@@ -131,4 +132,20 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
     ev.config.admission.admission_digest = dig;
     ev.config.pod.seed[0] ^= 1;
     assert_eq!(ev.config.prepare(&tpl).err().as_deref(), bad);
+}
+
+/// CR 800.1: bots play a game of any admitted size to its end, and every seat has a place in it.
+#[test]
+fn bots_finish_pods_of_two_and_of_six() {
+    let (art, deck) = mirror_artifact();
+    for players in [2, 6] {
+        let decks = Seating::of(players).unwrap().seats(|_| deck.clone());
+        let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
+        let args = ["--games", "1", "--seed-start", "5"].map(String::from);
+        let options = Options::parse(&args).unwrap();
+        let (report, verified) = run(*crate::BUILD, PodSource::Dynamic(&tpl), &options).unwrap();
+        assert!(verified && report["outcomes"]["win"] == 1, "{report}");
+        let places = report["rows"][0]["placements"].as_array().unwrap();
+        assert!(places.len() == players && places.iter().all(|place| !place.is_null()));
+    }
 }

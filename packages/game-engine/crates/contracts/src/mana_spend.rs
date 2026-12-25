@@ -2,7 +2,7 @@
 //! Purchase predicates cover spells, activated abilities and special actions
 //! (CR 116.2, 601.2h, 602.2b); static "as though" rules name the same
 //! purchases (CR 609.4b). They share the KIR characteristic
-//! atoms and linked creature-type choice (CR 205, 607.2d). A spend effect
+//! atoms and linked chosen values (CR 205, 607.2d). A spend effect
 //! can prohibit countering the paid spell (CR 101.2, 701.6), or carry the
 //! delayed trigger its mana ability created (CR 106.6, 603.7a, 603.7e), or
 //! make the permanent the paid spell becomes enter with additional counters
@@ -10,8 +10,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::kir::{
-    Amount, Atom, Cmp, CounterKind, CreatureType, HistoryQuery, HistoryZone, PlayerExpr, Pred, Ref,
-    SpendAs,
+    Amount, Atom, Cmp, Compared, CounterKind, FoundOn, HistoryQuery, HistoryZone, Knows,
+    PickedValue, PlayerExpr, Pred, Ref, SpendAs, ValueKind, described,
 };
 use std::collections::BTreeMap;
 
@@ -244,7 +244,7 @@ pub enum ManaSpendEffect {
     /// CR 106.6, 614.1c, 614.12: the permanent the paid spell becomes enters
     /// with `amount` additional counters of `kind`, once per unit spent
     /// (CR 106.6a). `amount` stays unevaluated until that permanent enters
-    /// and is read with it as Source; see [`ManaUnitRule::entry_amount`].
+    /// and is read with it as Source; see [`ManaUnitRule::counters_given`].
     /// `spell` alone may name "your commander" (`CommanderOf`, CR 903.3d),
     /// tested on the spell's card.
     EntryCounters {
@@ -309,7 +309,7 @@ impl ManaUnitRule {
             _ => true,
         };
         let entry = match &self.on_spend {
-            Some(ManaSpendEffect::EntryCounters { amount, .. }) => Self::entry_amount(amount),
+            Some(ManaSpendEffect::EntryCounters { amount, .. }) => Self::counters_given(amount),
             _ => true,
         };
         let sorted = |purchases: &[ManaPurchase]| purchases.windows(2).all(|p| p[0] < p[1]);
@@ -321,9 +321,9 @@ impl ManaUnitRule {
             && self.predicates().all(|pred| {
                 valid_predicate(
                     pred,
-                    PredicateUse {
+                    Payment {
                         linked,
-                        ..PredicateUse::default()
+                        source: false,
                     },
                 )
             })
@@ -332,7 +332,7 @@ impl ManaUnitRule {
     /// CR 106.6, 903.8: the amounts an entry-counter rider carries: a fixed
     /// positive count, or how many times the entering permanent's card has
     /// been cast from the command zone this game.
-    pub fn entry_amount(amount: &Amount) -> bool {
+    pub fn counters_given(amount: &Amount) -> bool {
         match amount {
             Amount::Fixed { value } => *value > Quantity::zero(),
             Amount::History { query } => **query == HistoryQuery::source_command_casts(),
@@ -365,16 +365,25 @@ impl ManaUnitRule {
             .chain((self.on_spend.iter_mut()).filter_map(ManaSpendEffect::spell_mut))
     }
 
-    pub fn reads_creature_type_choice(&self) -> bool {
-        self.predicates().any(reads_choice)
+    pub fn reads_choice(&self) -> bool {
+        self.predicates().any(Pred::reads_kept_answer)
+    }
+
+    /// The answers its predicates read, each with the kind it names.
+    pub fn answers_read(&self) -> Vec<(Ref, ValueKind)> {
+        let mut read = vec![];
+        for pred in self.predicates() {
+            pred.answers_read(&mut read);
+        }
+        read
     }
 
     /// CR 607.2d, 106.6: the producing source's choice travels with the mana.
-    pub fn bind_creature_type(mut self, kind: Option<CreatureType>) -> Self {
-        if !self.reads_creature_type_choice() {
+    pub fn bind_answers(mut self, kept: impl Fn(u32) -> Option<PickedValue>) -> Self {
+        if !self.reads_choice() {
             return self;
         }
-        (self.predicates_mut()).for_each(|pred| bind_choice(pred, kind));
+        (self.predicates_mut()).for_each(|pred| bind_answer(pred, &kept));
         self.normal()
     }
 
@@ -432,9 +441,9 @@ impl ManaSpendEffect {
 
 /// CR 609.4b: whether a static ability can name these purchases.
 pub fn valid_static_purchases(purchases: &[ManaPurchase]) -> bool {
-    let site = PredicateUse {
+    let site = Payment {
+        linked: false,
         source: true,
-        ..PredicateUse::default()
     };
     purchases.windows(2).all(|pair| pair[0] < pair[1])
         && (purchases.iter().filter_map(ManaPurchase::filter))
@@ -484,78 +493,65 @@ fn normalize(pred: &mut Pred) {
     pred.0.dedup();
 }
 
-#[derive(Clone, Copy, Default)]
-struct PredicateUse {
+/// CR 106.6: the spell or ability the mana is spent on, as it is paid for.
+#[derive(Clone, Copy)]
+struct Payment {
     /// The producer's choice is still to be bound.
     linked: bool,
     /// A static ability asks, which has a source.
     source: bool,
 }
 
-fn valid_predicate(pred: &Pred, site: PredicateUse) -> bool {
-    let whose = |player: &PlayerExpr| {
+impl Knows for Payment {
+    fn here(&self) -> FoundOn {
+        FoundOn::SPELL
+    }
+    fn player(&self, player: &PlayerExpr) -> bool {
         player.is_you() || player.is_opponents_of_you() || player.is_each_other_than_you()
-    };
-    pred.0.windows(2).all(|pair| pair[0] < pair[1])
-        && pred.0.iter().all(|atom| match atom {
-            Atom::AnyOf { alternatives } => {
-                (!(site.linked || site.source) || !alternatives.is_empty())
-                    && alternatives.windows(2).all(|pair| pair[0] < pair[1])
-                    && alternatives.iter().all(|pred| valid_predicate(pred, site))
-            }
-            Atom::AnyType { kinds } => {
-                !kinds.is_empty() && kinds.windows(2).all(|pair| pair[0] < pair[1])
-            }
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-            Atom::Color { color } | Atom::NotColor { color } => *color != Color::C,
-            Atom::Type { .. }
-            | Atom::NotType { .. }
-            | Atom::Legendary
-            | Atom::NotLegendary
-            | Atom::Basic
-            | Atom::NotBasic
+    }
+    fn object(&self, object: &Ref, names: Compared) -> bool {
+        self.source && *object == Ref::Source && names == Compared::Same
+    }
+    fn answer(&self, what: ValueKind, of: &Ref) -> bool {
+        self.linked && what != ValueKind::Number && of.answer_link().is_some()
+    }
+    fn unanswered(&self) -> bool {
+        !(self.linked || self.source)
+    }
+    fn closed(&self, atom: &Atom, _part: bool) -> bool {
+        match atom {
+            Atom::CommanderOf { player } => !player.is_you(),
+            Atom::Color { color } | Atom::NotColor { color } => *color == Color::C,
+            Atom::Chosen { .. }
+            | Atom::OwnedBy { .. }
+            | Atom::ControlledBy { .. }
+            | Atom::Is { .. }
             | Atom::FaceDown
-            | Atom::Snow
-            | Atom::ManaCostX {} => true,
-            Atom::ManaValue {
-                value: Amount::Fixed { value },
-                ..
-            } => !value.is_negative(),
-            Atom::SourceChosenCreatureType {} => site.linked,
-            Atom::CommanderOf { player } => player.is_you(),
-            Atom::OwnedBy { player } | Atom::ControlledBy { player } => whose(player),
-            Atom::Is {
-                object: Ref::Source,
-            } => site.source,
-            _ => false,
-        })
+            | Atom::ManaValue { .. } => false,
+            atom => !atom.is_characteristic(),
+        }
+    }
 }
 
-fn reads_choice(pred: &Pred) -> bool {
-    pred.0.iter().any(|atom| match atom {
-        Atom::SourceChosenCreatureType {} => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(reads_choice),
-        _ => false,
-    })
+fn valid_predicate(pred: &Pred, site: Payment) -> bool {
+    let mut normal = pred.clone();
+    normalize(&mut normal);
+    normal == *pred && described(&site, pred).is_ok()
 }
 
-fn bind_choice(pred: &mut Pred, kind: Option<CreatureType>) {
+fn bind_answer(pred: &mut Pred, kept: &impl Fn(u32) -> Option<PickedValue>) {
     for atom in &mut pred.0 {
         match atom {
-            Atom::SourceChosenCreatureType {} => {
-                *atom = match kind {
-                    Some(kind) => Atom::Subtype {
-                        subtype: kind.name().to_owned(),
-                    },
-                    None => Atom::AnyOf {
-                        alternatives: vec![],
-                    },
-                };
+            atom if let Some((of, _)) = atom.answer_read() => {
+                let value = of.answer_link().and_then(kept);
+                *atom = (value.and_then(|value| atom.told(&value))).unwrap_or(Atom::AnyOf {
+                    alternatives: vec![],
+                });
             }
             Atom::AnyOf { alternatives } => {
                 alternatives
                     .iter_mut()
-                    .for_each(|pred| bind_choice(pred, kind));
+                    .for_each(|pred| bind_answer(pred, kept));
             }
             _ => (),
         }

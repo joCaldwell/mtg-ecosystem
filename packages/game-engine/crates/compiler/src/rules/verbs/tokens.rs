@@ -123,7 +123,7 @@ pub(super) fn copied_object(
         } else {
             printed_target(cx, what, TargetRequirement::Permanent)?
         };
-        return Ok(kir::Ref::Target { slot });
+        return Ok(kir::Ref::Target { slot, member: None });
     }
     if let Some(earlier) = super::named::measured(cx, what)? {
         return Ok(earlier);
@@ -160,9 +160,7 @@ fn recipe(
                 spec.blocking.is_some(),
             )?;
             return Ok((
-                kir::TokenSpec::Recipe(lower_token_recipe(spec, &mut |stat| {
-                    pilot_amount(cx, stat)
-                })?),
+                kir::TokenSpec::Recipe(lower_token_recipe(spec, &mut |stat| cx.number(stat))?),
                 spec.tapped == Some(true),
                 attacking,
             ));
@@ -233,30 +231,10 @@ fn amount(
         }
         return board_for_each(cx, for_each, count);
     }
-    // A player's counters go to the shared evaluator below.
-    let on_object = |amount: &ast::Amount| {
-        matches!(amount, ast::Amount::CounterCount(count)
-            if matches!(*count.on, ast::AmountCounterCountOn::ObjectRef(_)))
-    };
     match count {
-        ast::Amount::Count(counted) if counted.of.controlled_by.is_some() => {
-            named_board_count(cx, &counted.of)
-        }
-        ast::Amount::Count(counted) => lower_count(counted, cx.context),
-        ast::Amount::CounterCount(_) if on_object(count) => {
-            source_counter_amount(count, &PlayerExpr::you(cx.context))
-        }
-        // CR 122.1: "N for each counter on this" keeps the source's counter
-        // read; any other product goes to the shared evaluator below.
-        ast::Amount::Product(product) if product.factors.iter().any(on_object) => {
-            source_counter_amount(count, &PlayerExpr::you(cx.context))
-        }
         ast::Amount::Fixed(_) => Ok(Amount::Fixed {
             value: fixed_positive_amount(count)?,
         }),
-        // CR 608.2h: any other number the shared evaluator measures when
-        // the step is performed ("that many", a life total, an object's
-        // stat with last-known information).
-        other => pilot_amount(cx, other),
+        other => cx.number(other),
     }
 }

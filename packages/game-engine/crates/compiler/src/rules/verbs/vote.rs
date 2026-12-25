@@ -1,14 +1,16 @@
 //! CR 701.38a-b: "starting with you, each player votes for <word> or
 //! <word>" and the instructions after it that read its tally. It lowers to
-//! one [`kir::Node::Choose`] by [`kir::ChoiceBy::Vote`] over
+//! one [`kir::Node::Choose`] by a voting [`kir::ChoiceBy::Each`] over
 //! [`kir::ChoiceDomain::Words`]; every later sentence of the block lowers
 //! inside it, so "for each <word> vote" ([`kir::Amount::Votes`]) and "if
 //! <word> gets more votes [or the vote is tied]" read the finished vote.
 //! "Gets more votes" is a strict majority: at least one vote more than the
 //! other word.
 //!
+//! A vote for objects binds those with the most votes, ties included.
+//!
 //! A vote another player starts, a secret vote, extra or repeated votes, a
-//! vote over objects or players, more than two words, a "most" result and a
+//! vote for players, a "most" result, a result among more than two words and a
 //! reader the vote does not enclose reject under `verb:vote:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -71,30 +73,79 @@ pub(super) fn lower(
     if !player.is_you() {
         return Err(reject("starting_player"));
     }
-    let words = match &**choices {
-        ast::VoteChoices::Named(named) => named.names.clone(),
-        ast::VoteChoices::Objects(_) => return Err(reject("object_votes")),
-        ast::VoteChoices::Players(_) => return Err(reject("player_votes")),
-    };
-    if words.len() != 2 {
-        return Err(reject("word_count"));
-    }
-    if words.iter().any(String::is_empty) || words[0] == words[1] {
-        return Err(reject("words"));
-    }
     if rest.is_empty() {
         return Err(reject("unread"));
     }
+    let words = match &**choices {
+        ast::VoteChoices::Named(named) => named.names.clone(),
+        ast::VoteChoices::Objects(things) => {
+            return for_objects(cx, s, &things.filter, player, |cx| {
+                coin::outcome(cx, &mut branch, rest, reject)
+            });
+        }
+        ast::VoteChoices::Players(_) => return Err(reject("player_votes")),
+    };
+    if words.len() < 2 {
+        return Err(reject("word_count"));
+    }
+    if words.iter().any(String::is_empty)
+        || words.iter().collect::<BTreeSet<_>>().len() != words.len()
+    {
+        return Err(reject("words"));
+    }
     let vote = cx.vars.bind();
+    let member = cx.vars.bind().id();
     let var = vote.id();
-    let chosen = crate::operands::bind_chosen(var, crate::operands::Chosen::Vote(words.clone()));
+    let chosen =
+        crate::operands::open_choice(var, crate::operands::Named::Votes(words.clone()), false);
+    let body = guarded(cx, &mut branch, rest, reject, |_, condition, kind| {
+        result(var, &words, condition, kind)
+    })?;
+    drop(chosen);
+    drop(vote);
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::Each {
+                member,
+                players: PlayerExpr::EachPlayer,
+                decider: None,
+                start: Some(player),
+                vote: true,
+                secret: false,
+            },
+            domain: kir::ChoiceDomain::Words { words },
+            body: Box::new(body),
+            keep: None,
+        },
+    })
+}
+
+/// The sentences `rest` inside a choice's body, each conditional one under
+/// what `test` makes of its condition.
+pub(super) fn guarded(
+    cx: &mut StepCx<'_>,
+    branch: &mut impl FnMut(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+    rest: &[ast::Sentence],
+    reject: fn(&str) -> Failure,
+    test: impl Fn(
+        &mut StepCx<'_>,
+        &ast::Condition,
+        Option<ast::SentenceConditionKind>,
+    ) -> Result<kir::Cond, Failure>,
+) -> Result<kir::Node, Failure> {
     let mut nodes = Vec::new();
     let mut at = 0;
     while at < rest.len() {
         let sentence = &rest[at];
         if let Some(condition) = sentence.condition.as_deref() {
-            let condition = result(var, &words, condition, sentence.condition_kind)?;
-            // The condition is the vote's, so its sentence lowers without it.
+            let condition = test(cx, condition, sentence.condition_kind)?;
+            // The condition is the choice's, so its sentence lowers without it.
             let stripped = crate::references::copied_sentences(
                 &rest[at..=at],
                 vec![ast::Sentence {
@@ -104,7 +155,7 @@ pub(super) fn lower(
                     ..sentence.clone()
                 }],
             );
-            let then = super::coin::outcome(cx, &mut branch, &stripped, reject)?;
+            let then = super::coin::outcome(cx, branch, &stripped, reject)?;
             nodes.push(kir::Node::If {
                 condition,
                 then: Box::new(then),
@@ -116,27 +167,60 @@ pub(super) fn lower(
                 .iter()
                 .position(|sentence| sentence.condition.is_some())
                 .map_or(rest.len(), |offset| at + offset);
-            match super::coin::outcome(cx, &mut branch, &rest[at..end], reject)? {
+            match super::coin::outcome(cx, branch, &rest[at..end], reject)? {
                 kir::Node::Seq(run) => nodes.extend(run),
                 node => nodes.push(node),
             }
             at = end;
         }
     }
-    drop(chosen);
-    drop(vote);
-    let body = if nodes.len() == 1 {
+    Ok(if nodes.len() == 1 {
         nodes.pop().expect("one node")
     } else {
         kir::Node::Seq(nodes)
-    };
+    })
+}
+
+/// CR 701.38b: "each player votes for a [thing]", and what is done to the
+/// things with the most votes or tied for most.
+fn for_objects(
+    cx: &mut StepCx<'_>,
+    s: &ast::Effect,
+    filter: &ast::ObjectFilter,
+    start: PlayerExpr,
+    rest: impl FnOnce(&mut StepCx<'_>) -> Result<kir::Node, Failure>,
+) -> Result<Instruction, Failure> {
+    let set = choose_object::public_pool(cx, filter)?.ok_or_else(|| reject("pool"))?;
+    let (voted, member) = (cx.vars.bind(), cx.vars.bind());
+    let leaders = crate::operands::Named::Objects(crate::operands::ChosenObjects {
+        rest: Some(set.clone()),
+        step: crate::references::step_path(s),
+        ..Default::default()
+    });
+    let scope = crate::operands::open_choice(voted.id(), leaders, false);
+    let body = rest(cx)?;
+    if !scope.read() {
+        return Err(reject("unread"));
+    }
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
         node: kir::Node::Choose {
-            var,
-            chooser: kir::ChoiceBy::Vote { starting: player },
-            domain: kir::ChoiceDomain::Words { words },
+            var: voted.id(),
+            chooser: kir::ChoiceBy::Each {
+                member: member.id(),
+                players: PlayerExpr::EachPlayer,
+                decider: None,
+                start: Some(start),
+                vote: true,
+                secret: false,
+            },
+            domain: kir::ChoiceDomain::Objects {
+                set,
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+            },
             body: Box::new(body),
+            keep: None,
         },
     })
 }
@@ -154,6 +238,9 @@ fn result(
     };
     if kind != Some(ast::SentenceConditionKind::If) {
         return Err(reject("condition_kind"));
+    }
+    if words.len() != 2 {
+        return Err(reject("result:word_count"));
     }
     let word = words
         .iter()

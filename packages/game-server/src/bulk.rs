@@ -6,8 +6,9 @@ use mtg_contracts::{
     Catalog, Color, Sha256Sink, SourceProvenance,
     bulk_catalog::{
         ARCHIVE_MAX_RECORDS, BulkArtifact, BulkManifest, MANIFEST_MAX_BYTES, ProvenanceText,
-        read_bulk_file,
+        read_bulk_file, read_card_names,
     },
+    card_names::CardNames,
     strict_read,
 };
 use mtg_core::{DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
@@ -17,6 +18,7 @@ use std::{
     io::Read,
     os::unix::fs::FileExt,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 /// `MULTIVERSE_CATALOG_DIR`, else `catalog/` in the install root, the parent
@@ -44,9 +46,22 @@ pub fn load(directory: &Path, pin: Option<&str>) -> Result<BulkArtifact, String>
     BulkArtifact::load(directory, pin, crate::ENGINE_BUILD.id)
 }
 
+/// Every card name a player may choose, from the shipped catalog, read once.
+pub fn card_names() -> Result<&'static CardNames, String> {
+    static NAMES: OnceLock<Result<CardNames, String>> = OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            read_card_names(&directory()?, crate::ENGINE_BUILD.id)
+                .map(CardNames::new)
+                .inspect_err(|error| eprintln!("card names: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 /// Each deck passes the dynamic inspection: every card executes, and the deck
 /// is Commander-legal.
-fn admissible(artifact: &BulkArtifact, decks: &[Decklist; 4]) -> Result<(), String> {
+fn admissible(artifact: &BulkArtifact, decks: &mtg_core::Seats<Decklist>) -> Result<(), String> {
     for (seat, deck) in decks.iter().enumerate() {
         let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
         if !inspection.admissible() {
@@ -155,7 +170,7 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .collect()
 }
 
-/// A new match's catalog: the definitions its four admissible decks hold, or
+/// A new match's catalog: the definitions its admissible decks hold, or
 /// `board_catalog`'s (`MatchStart::prepare` judges the board), with their
 /// pinned source text attached for the presentation.
 pub fn projection(
@@ -180,7 +195,7 @@ pub fn projection_indexed(
     }
     let bulk = artifact.catalog().catalog();
     let mut catalog = match start {
-        MatchStart::Decks(config) => {
+        MatchStart::Decks { config, .. } => {
             admissible(artifact, &config.decks)?;
             let rows = config.decks.iter().flat_map(|deck| &deck.cards);
             let ids: BTreeSet<_> = rows.map(|row| row.oracle_id.as_str()).collect();

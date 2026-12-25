@@ -9,6 +9,9 @@
 .tile.round { border-radius: 999px; }
 /* The count sits on the tile's corner, clear of its ring. */
 .slot .button > :nth-child(2) { inset-block-start: -5px; inset-inline-end: -6px; min-inline-size: 16px; block-size: 16px; padding-inline: 4px; border-radius: 8px; font-size: 11px; line-height: 16px; }
+/* How many of its objects can be chosen, as a pile's corner counts them. */
+.choices { position: absolute; inset-block-end: -5px; inset-inline-end: -6px; z-index: 1; display: inline-flex; align-items: center; gap: 2px; padding-inline: 4px; border-radius: 999px; background: color-mix(in srgb, var(--game-good) 85%, black); color: #fff; font: 700 11px/16px var(--game-sans); font-variant-numeric: tabular-nums; pointer-events: none; }
+.choices svg { inline-size: 11px; block-size: 11px; }
 /* A departing object's art, lifting off the button (departStack). */
 .ghost { position: absolute; inset: 0; pointer-events: none; }
 /* The button's own marks, a step outside the tile's ring: the stack is open,

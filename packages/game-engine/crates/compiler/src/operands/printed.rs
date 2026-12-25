@@ -42,36 +42,13 @@ pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
 }
 
 /// CR 115.1, 202.3e, 608.2b: a spell target reads printed characteristics
-/// and fixed stack mana value at choice and resolution. CR 109.5: "you
-/// control" compares the spell's controller with `you`.
-pub(crate) fn lower_stack_spell_filter(
+/// and fixed stack mana value at choice and resolution. The caller reads who
+/// controls it.
+pub(super) fn lower_stack_spell_filter(
     filter: &ast::ObjectFilter,
-    you: &PlayerExpr,
+    context: Context,
 ) -> Result<Pred, Failure> {
-    let mut spell = filter.clone();
-    spell.single_target = None;
-    let control = lower_stack_control(spell.control.take(), you)?;
-    let mut pred = lower_printed_filter(&spell, PrintedSite::StackTarget)?;
-    pred.0.extend(control);
-    Ok(pred)
-}
-
-/// CR 109.5: "you control" on a stack object, a spell or an ability, reads
-/// its controller against `you`; other controllers are not read yet.
-pub(crate) fn lower_stack_control(
-    control: Option<ast::ObjectFilterControl>,
-    you: &PlayerExpr,
-) -> Result<Option<Atom>, Failure> {
-    match control {
-        None => Ok(None),
-        Some(ast::ObjectFilterControl::You) => {
-            lower_control(&ast::ObjectFilterControl::You, you).map(Some)
-        }
-        Some(other) => Err(unsupported(
-            "effects.steps",
-            format!("verb:stack-target:control:{}", variant(&other)),
-        )),
-    }
+    lower_printed_filter(filter, PrintedSite::StackTarget { context })
 }
 
 /// Which characteristics and linked answers the reader can supply.
@@ -81,13 +58,22 @@ enum PrintedSite {
     LinkedCard,
     PickedCard { announced: bool },
     Cast,
-    StackTarget,
+    StackTarget { context: Context },
+}
+
+impl PrintedSite {
+    fn refused(self) -> Failure {
+        match self {
+            Self::StackTarget { .. } => super::stack_objects::invalid(),
+            _ => trigger_field("cast", "what"),
+        }
+    }
 }
 
 fn lower_printed_filter(filter: &ast::ObjectFilter, site: PrintedSite) -> Result<Pred, Failure> {
     let (pred, needs_creature) = printed_terms(filter, site, 0)?;
     if needs_creature {
-        return Err(trigger_field("cast", "what"));
+        return Err(site.refused());
     }
     Ok(pred)
 }
@@ -101,35 +87,35 @@ fn printed_terms(
     depth: usize,
 ) -> Result<(Pred, bool), Failure> {
     use ast::PropertyConstraintProperty::{ManaValue, Power, Toughness};
-    let source_choice = matches!(
-        site,
-        PrintedSite::LinkedCard | PrintedSite::PickedCard { .. } | PrintedSite::Cast
-    ) && !crate::references::in_quoted();
-    let spell = matches!(site, PrintedSite::Cast | PrintedSite::StackTarget);
+    let source_choice = matches!(site, PrintedSite::LinkedCard | PrintedSite::Cast)
+        && !crate::references::in_quoted();
+    let spell = matches!(site, PrintedSite::Cast | PrintedSite::StackTarget { .. });
     let mut needs_creature = false;
     if spell {
-        let error = || match site {
-            PrintedSite::Cast => trigger_field("cast", "what"),
-            _ => unsupported(
-                "effects.steps",
-                "verb:stack-target:object classes or spell characteristics",
-            ),
-        };
         for property in filter.properties.iter().flatten() {
             match property.property {
                 ManaValue => {}
-                Power | Toughness if matches!(site, PrintedSite::Cast) => needs_creature = true,
-                _ => return Err(error()),
+                Power | Toughness => needs_creature = true,
+                _ => return Err(site.refused()),
             }
         }
+        // "An Equipment spell or a spell that …" says it of each.
+        let each_spell = |arms: &Vec<ast::ObjectFilter>| {
+            (arms.iter()).all(|arm| arm.cls == Some(ast::ObjectFilterCls::Spell))
+        };
         if depth > 8
-            || (depth == 0 && filter.cls != Some(ast::ObjectFilterCls::Spell))
+            || (depth == 0
+                && filter.cls != Some(ast::ObjectFilterCls::Spell)
+                && !filter.any_of.as_ref().is_some_and(each_spell))
             || filter
                 .cls
                 .is_some_and(|class| class != ast::ObjectFilterCls::Spell)
             || present_fields(filter).into_iter().any(|field| {
-                if field == "chosen_type" {
+                if CHOSEN_TERMS.contains(&field) {
                     return !source_choice;
+                }
+                if matches!(field, "other" | "own") {
+                    return !matches!(site, PrintedSite::Cast);
                 }
                 !matches!(
                     field,
@@ -138,22 +124,45 @@ fn printed_terms(
                         | "non_types"
                         | "subtypes"
                         | "supertypes"
+                        | "non_subtypes"
+                        | "non_supertypes"
                         | "colors"
+                        | "non_colors"
                         | "colorless"
+                        | "monocolored"
                         | "multicolored"
                         | "mana_cost_contains"
                         | "properties"
+                        | "with_ability"
+                        | "permanent"
+                        | "targets"
+                        | "targets_only"
                         | "all_of"
                         | "any_of"
                 )
             })
         {
-            return Err(error());
+            return Err(site.refused());
         }
     }
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let mut told = match site {
+        PrintedSite::StackTarget { context } => aimed(
+            filter,
+            |target| lower_target_filter(target, &TargetReads::new(context, false)),
+            context,
+        )?,
+        PrintedSite::Cast => aimed(filter, lower_event_filter, Context::Triggered)?,
+        _ => vec![],
+    };
+    if spell {
+        (plain.targets, plain.targets_only) = (None, None);
+        if plain.other.is_some() {
+            told.extend(excluded_object(&plain)?.map(|object| Atom::IsNot { object }));
+            plain.other = None;
+        }
+    }
+    (plain.all_of, plain.any_of) = (None, None);
     let permanent = plain.permanent.take().map(|_| Atom::permanent_card());
     // CR 107.3, 202.1: "with {X} in its mana cost"; no other symbol is read.
     let mana_cost_x = match plain.mana_cost_contains.take().as_deref() {
@@ -169,12 +178,12 @@ fn printed_terms(
     if let Some(field) = present_fields(&plain).into_iter().find(|field| {
         matches!(
             *field,
-            "control" | "status" | "non_token" | "with_ability" | "without_ability"
-        )
+            "control" | "status" | "non_token" | "without_ability"
+        ) || *field == "with_ability" && !spell
     }) {
         return Err(operand("filter", format!("library_card:{field}")));
     }
-    // Context only names "you" for a control atom, which is rejected above.
+    // "You" is named only for who owns a cast spell.
     let terms = FilterSite {
         announced: matches!(
             site,
@@ -183,8 +192,13 @@ fn printed_terms(
         source_choice,
         source_stat: matches!(site, PrintedSite::PickedCard { .. })
             && !crate::references::in_quoted(),
-        ..FilterSite::new(PlayerExpr::you(Context::Spell))
+        ..FilterSite::new(PlayerExpr::you(if spell {
+            Context::Triggered
+        } else {
+            Context::Spell
+        }))
     };
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &terms)?;
     pred.0.extend(permanent);
     pred.0.extend(mana_cost_x);
@@ -193,20 +207,23 @@ fn printed_terms(
         pred.0
             .sort_by_key(|atom| !matches!(atom, Atom::Subtype { .. }));
     }
+    pred.0.extend(told);
     let mut nested = |child: &ast::ObjectFilter| {
         let (pred, needs) = printed_terms(child, site, depth + 1)?;
         needs_creature |= needs;
         Ok::<_, Failure>(pred)
     };
-    if let Some(children) = each {
+    if let Some(children) = &filter.all_of {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(nested(child)?.0);
         }
     }
-    if let Some(children) = any {
+    if let Some(children) = &filter.any_of
+        && !(spell && aims(filter).is_some())
+    {
         if children.is_empty() {
             return Err(operand("filter", "any_of:empty"));
         }
@@ -220,19 +237,20 @@ fn printed_terms(
 /// The chosen-cost action supplies the zone and controller (CR 118.1).
 /// Preserve conjunctions and alternatives from the printed qualifier.
 pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    let site = FilterSite::new(PlayerExpr::you(Context::Activated));
+    let site = FilterSite::linked(PlayerExpr::you(Context::Activated));
     if let Ok(pred) = lower_filter_for(filter, &site) {
         return Ok(pred);
     }
     let mut plain = filter.clone();
-    let all = plain.all_of.take();
-    let any = plain.any_of.take();
+    let all = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &site)?;
     if let Some(children) = all {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(lower_cost_permanent_filter(child)?.0);
         }
     }
@@ -244,6 +262,17 @@ pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<
         pred.0.push(Atom::AnyOf { alternatives });
     }
     Ok(pred)
+}
+
+/// Leaves the conjunctions and alternatives of `filter` out of its copy
+/// `plain`. They are lowered where they stand, as the account knows them.
+fn with_groups_apart<'a>(
+    plain: &mut ast::ObjectFilter,
+    filter: &'a ast::ObjectFilter,
+) -> &'a Option<Vec<ast::ObjectFilter>> {
+    plain.all_of = None;
+    plain.any_of = None;
+    &filter.all_of
 }
 
 /// CR 109.1, 201.5: "other than this" in an ability's own filter is the
@@ -261,30 +290,21 @@ pub(super) fn excludes_this(filter: &ast::ObjectFilter) -> bool {
 /// CR 109.5, 201.5: bind a live static predicate, including "other".
 pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let each = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
     plain.other = None;
     let mut other = excluded_object(filter)?;
-    let chosen_color = plain.chosen_color.take();
     if excludes_this(&plain) {
         plain.other_than = None;
         other = Some(kir::Ref::Source);
     }
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
-    if let Some(chosen) = chosen_color {
-        if chosen_value_bound() {
-            return Err(operand("filter", "chosen-color:resolution"));
-        }
-        if chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
-            return Err(operand("filter", "chosen-color:which"));
-        }
-        pred.0.push(Atom::SourceChosenColor {});
-    }
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(lower_static_filter(child)?.0);
         }
     }
@@ -306,8 +326,8 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
 /// current object at each declaration, so any keyword may be tested.
 pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let each = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
     if plain.other.is_some() {
         return Err(operand("filter", "declaration:other"));
     }
@@ -328,6 +348,7 @@ pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pre
     if postmodified && (each.iter().flatten().any(nouns) || nouns(filter)) {
         return Err(operand("filter", "declaration:postmodified_alternatives"));
     }
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &FilterSite::new(PlayerExpr::static_controller()))?;
     for child in each.iter().flatten() {
         pred.0.extend(lower_declaration_filter(child)?.0);
@@ -376,16 +397,17 @@ pub(crate) fn lower_permanent_filter(
 
 fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let each = plain.all_of.take();
-    let any = plain.any_of.take();
+    let each = with_groups_apart(&mut plain, filter);
+    let any = &filter.any_of;
     plain.other = None;
     let other = excluded_object(filter)?;
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, site)?;
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
-        for child in &children {
+        for child in children {
             pred.0.extend(lower_filter_at(child, site)?.0);
         }
     }

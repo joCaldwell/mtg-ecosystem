@@ -10,7 +10,7 @@ use crate::engine::{
     RulesTxn, StackId, StackInstance, TurnStep, Zone, day_night, optional_costs,
     resolution_triggers, spell_copy, tokens,
 };
-use mtg_contracts::kir::{HistoryCombatRole, Ref};
+use mtg_contracts::kir::{HistoryCombatRole, KeywordAction, Ref};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate_history_appearance(
@@ -204,7 +204,7 @@ fn validate_cast_record<'a>(
     Ok(id.0 < rules.next_stack_id
         && cast.spell.zone == Zone::Stack
         && cast.spell.controller == record.player
-        && rules.original_seating.contains(&record.player)
+        && txn.seating().has(record.player)
         && valid_player(cast.active)
         && (cast.announcement_sha256.is_none() || txn.has_frozen_cast(id))
         && !cast.mana_value.is_negative()
@@ -371,6 +371,7 @@ fn validate_keyword_action_fact<'a>(
                 action,
                 mtg_contracts::kir::KeywordAction::Tempt
                     | mtg_contracts::kir::KeywordAction::ManifestDread
+                    | mtg_contracts::kir::KeywordAction::WinClash
             )
             || chosen.is_some() && !action.chooses_object()
             || !completed.insert(origin)
@@ -422,7 +423,7 @@ fn validate_keyword_action_fact<'a>(
     {
         txn.validate_fact_identity(object)?;
         if *paid != action
-            || action != mtg_contracts::kir::KeywordAction::Exert
+            || !matches!(action, KeywordAction::Exert | KeywordAction::Behold)
             || object.zone != Zone::Battlefield
             || object.controller != record.player
         {
@@ -566,16 +567,26 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
     {
         return Err(invalid());
     }
-    let mut previous_turn = turn.saturating_sub(1);
+    if (history.last_turns.iter()).any(|(player, last)| *last >= turn || !valid_player(*player)) {
+        return Err(invalid());
+    }
+    let mut previous_turn = 0;
     let mut seen = BTreeSet::new();
     let mut casts = BTreeMap::new();
     let mut counter_placements = BTreeMap::new();
     let mut completed = BTreeSet::new();
     let mut action_placements = BTreeMap::new();
     let mut carriers = BTreeSet::new();
+    let mut graveyard_cards = BTreeSet::new();
     let mut departures = BTreeMap::new();
     for record in history.records.iter() {
-        if record.turn < previous_turn || record.turn > turn || !valid_player(record.player) {
+        let kept = record.turn >= turn.saturating_sub(1)
+            || super::in_last_turn(&history.last_turns, record);
+        if !kept
+            || record.turn < previous_turn
+            || record.turn > turn
+            || !valid_player(record.player)
+        {
             return Err(invalid());
         }
         previous_turn = record.turn;
@@ -668,6 +679,36 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Damaged { source, amount, .. } if positive(amount) => {
                         txn.validate_history_appearance(source, record.turn)?;
                         1
+                    }
+                    HistoryFact::EnteredGraveyard { card, .. }
+                    | HistoryFact::LeftGraveyard { card }
+                        if card.zone
+                            == (Zone::Graveyard {
+                                owner: record.player,
+                            })
+                            && card.controller == record.player =>
+                    {
+                        txn.validate_history_appearance(card, record.turn)?;
+                        // CR 731.3: one row for each card of a merged permanent.
+                        if !graveyard_cards.insert((&record.id, card.object)) {
+                            return Err(invalid());
+                        }
+                        continue;
+                    }
+                    HistoryFact::ObjectDamaged {
+                        object,
+                        source,
+                        amount,
+                        excess,
+                        ..
+                    } if positive(amount)
+                        && !excess.is_negative()
+                        && object.zone == Zone::Battlefield
+                        && object.controller == record.player =>
+                    {
+                        txn.validate_history_appearance(object, record.turn)?;
+                        txn.validate_history_appearance(source, record.turn)?;
+                        8
                     }
                     HistoryFact::Life { amount, .. } if positive(amount) => 2,
                     HistoryFact::Drew {} => 3,

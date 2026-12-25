@@ -108,11 +108,11 @@ export function useLiveForm({
     // A cost order has nothing to take back: only the bar's Cancel gives up the action.
     onOverlayDismiss: payment.orderAt ? undefined : () => { if (payment.follow && asked?.cancel) payment.cancel(); else if (payment.follow) payment.stage(payment.manual); else if (payment.edited?.picks) payment.openChooser(null); else payment.resetEdit(); },
   } : splitting && current && (splitting.pick ? pile : attacking) && splitting.identity === identity ? {
-    overlay: <CountPrompt title={pile ? `Choose ${cardAt(splitting.at)?.face.name ?? 'cards'}` : `Attack ${chipNames.get(splitting.at) ?? 'that seat'}`}
+    overlay: <CountPrompt title={pile ? `Choose ${cardAt(splitting.at)?.face.name ?? 'cards'}` : `Attack ${chipNames.get(splitting.at) ?? cardAt(splitting.at)?.face.name ?? 'that seat'}`}
       verb={pile ? 'Choose' : 'Attack'} max={pile?.most ?? splitting.ids.length} onClose={closeSplit}
       {...pile && { min: 0, start: pile.start, all: pile.most === splitting.ids.length }}
       onSubmit={(n) => { if (pile) pile.set(n); else onSplitAttack(splitting.ids.slice(-n), splitting.at); closeSplit(); }} />,
-    overlayAnchor: splitting.at, overlayPlacement: pile ? 'card' as const : 'popover' as const, onOverlayDismiss: () => setSplitting(null),
+    overlayAnchor: splitting.at, overlayPlacement: chipNames.has(splitting.at) ? 'popover' as const : 'card' as const, onOverlayDismiss: () => setSplitting(null),
   } : {};
 
   return {

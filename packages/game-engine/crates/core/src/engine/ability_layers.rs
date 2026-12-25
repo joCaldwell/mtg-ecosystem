@@ -49,7 +49,7 @@ pub(in crate::engine) use grants::{
 };
 pub(in crate::engine) use removals::{Removal, first_layer};
 pub(super) use summary::graveyard_grantor;
-pub(in crate::engine) use summary::{is_self_pt_only_continuous, pred_reads_board, pred_reads_pt};
+pub(in crate::engine) use summary::is_self_pt_only_continuous;
 
 /// One static ability of one functioning object incarnation, or of one
 /// emblem in the command zone (CR 114.4).
@@ -114,7 +114,9 @@ pub(in crate::engine) enum AbilityRow<'a> {
     Grant(&'a [Keyword]),
     /// A keyword that is whole by its name.
     GrantName(KeywordAbility),
-    Qualities(&'a [mtg_contracts::kir::Pred]),
+    Qualities(std::borrow::Cow<'a, [mtg_contracts::kir::Pred]>),
+    /// CR 702.16k: protection from a player.
+    FromPlayer(PlayerId),
     Remove(&'a [KeywordAbility]),
     RemoveAll,
     /// A quoted or borrowed ability and its grant (CR 113.10a, 607.2a).
@@ -167,11 +169,11 @@ impl RulesTxn {
         summary::ability_removers(self, sources)
     }
 
-    /// CR 613.7m: the active player's objects first, then turn order, as of
-    /// the moment the timestamp is assigned (`Object::keyword_rank`).
+    /// CR 101.4, 613.7m, 800.4j: `player`'s place in turn order from whose
+    /// turn it is, who may have left the game.
     #[inline]
     pub(in crate::engine) fn apnap_rank(&self, player: PlayerId) -> u8 {
-        removals::apnap_rank(self, player)
+        self.seating().distance(self.state.rules.turn_owner, player) as u8
     }
 
     /// Whether the layer-6 removal `r` applies to `target`, read in the

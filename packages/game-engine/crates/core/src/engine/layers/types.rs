@@ -10,8 +10,8 @@
 //! except for the effect doing so (an effect never depends on itself).
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::super::Binder;
 use super::super::ability_layers::{StaticKey, first_layer};
-use super::super::condition::CondCtx;
 use super::super::*;
 use mtg_contracts::kir::{
     Change, ChangeOp, Cond, Lasting, Layer, Open, Scope, SubtypeFamily, SubtypesValue, Supertype,
@@ -226,28 +226,33 @@ fn type_changes(changes: &[Change]) -> Vec<Cow<'_, Change>> {
 /// first. CR 607.2d: a chosen type is the one `source` chose as it entered;
 /// with none chosen that change is left out.
 fn static_effect<'a>(
+    txn: &RulesTxn,
     source: &'a Object,
     key: StaticKey,
     lasting: &'a Lasting<Open>,
     made: usize,
 ) -> Eff<'a> {
+    let kept = txn.kept(source);
     let mut changes = type_changes(&lasting.changes);
     changes.retain_mut(|change| {
         let Change::Subtypes {
             op,
             family,
-            subtypes: SubtypesValue::SourceChosen {},
+            subtypes: SubtypesValue::Chosen { of },
         } = &**change
         else {
             return true;
         };
-        let Some(EntrySelection::CreatureType { kind }) = &source.entry_selection else {
+        let chosen = of
+            .answer_link()
+            .and_then(|link| kept.value(link)?.subtype());
+        let Some(subtype) = chosen else {
             return false;
         };
         *change = Cow::Owned(Change::Subtypes {
             op: *op,
             family: *family,
-            subtypes: SubtypesValue::list([kind.name()]),
+            subtypes: SubtypesValue::list([subtype]),
         });
         true
     });
@@ -570,7 +575,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         if first_layer(&lasting.changes) != Some(Layer::Type) {
             continue;
         }
-        let effect = static_effect(source, key, lasting, effects.len());
+        let effect = static_effect(txn, source, key, lasting, effects.len());
         match lasting.defines() {
             true => defining.push(effect),
             false => effects.push(effect),
@@ -628,7 +633,7 @@ fn off_battlefield_types(
         if first_layer(&lasting.changes) == Some(Layer::Type)
             && zone.is_some_and(|zone| zone_reaches(zone, target))
         {
-            effects.push(static_effect(source, key, lasting, effects.len()));
+            effects.push(static_effect(txn, source, key, lasting, effects.len()));
         }
     }
     // It became an Aura as it became a spell, after every permanent.
@@ -693,6 +698,8 @@ fn layer4_application(
     state: &Layer4<'_>,
 ) -> Result<Application, String> {
     let facts = |target: ObjectId| txn.layer4_facts(state, target);
+    let at = effects::ReadAt::InLayer4(state);
+    let told = |target| txn.facts_at(at, target, mtg_contracts::kir::Needs::default(), None);
     let recipients = match &effect.kind {
         // CR 611.2c: fixed as the effect began.
         EffKind::Resolved { targets } => targets.clone(),
@@ -704,13 +711,7 @@ fn layer4_application(
             affects: Scope::Matching { filter, zone, .. },
             ..
         } => in_zone(txn, state, zone, |target| {
-            txn.static_predicate(
-                filter,
-                effects::Holder::resolved(*owner),
-                target,
-                &*facts(target.id)?,
-                target.controller,
-            )
+            txn.static_predicate(filter, effects::Holder::resolved(*owner), &told(target)?)
         })?,
         EffKind::Emblem { .. } => return Err("emblem static outside its admitted form".into()),
         EffKind::Static { source, .. }
@@ -721,13 +722,7 @@ fn layer4_application(
         EffKind::Static {
             source, condition, ..
         } if let Some(condition) = condition
-            && !txn.evaluate_condition(
-                &CondCtx::Static {
-                    source,
-                    types: Some(state),
-                },
-                condition,
-            )? =>
+            && !txn.evaluate_condition(&Binder::holding(source, at), condition)? =>
         {
             return Ok(vec![]);
         }
@@ -744,8 +739,7 @@ fn layer4_application(
                 .and_then(|t| txn.current(t).ok())
                 .filter(|t| t.present_on_battlefield())
                 .map(|target| {
-                    let facts = facts(target.id)?;
-                    let matches = txn.attachment_matches(rest, source, target, &facts)?;
+                    let matches = txn.attachment_matches(rest, source, &told(target)?)?;
                     Ok::<_, String>(matches.then_some(target.id))
                 })
                 .transpose()?
@@ -753,13 +747,7 @@ fn layer4_application(
                 .into_iter()
                 .collect(),
             Scope::Matching { zone, .. } => in_zone(txn, state, zone, |target| {
-                txn.static_matches(
-                    affects,
-                    source,
-                    target,
-                    &*facts(target.id)?,
-                    target.controller,
-                )
+                txn.static_matches(affects, source, &told(target)?)
             })?,
         },
     };
@@ -781,13 +769,13 @@ fn layer4_application(
 
 /// The objects `zone` reaches that `matches` takes, or the one object off
 /// the battlefield whose layer 4 is read.
-fn in_zone(
-    txn: &RulesTxn,
-    state: &Layer4<'_>,
-    zone: &ZoneExpr,
-    matches: impl Fn(&Object) -> Result<bool, String>,
+fn in_zone<'t>(
+    txn: &'t RulesTxn,
+    state: &'t Layer4<'_>,
+    zone: &'t ZoneExpr,
+    matches: impl Fn(&'t Object) -> Result<bool, String>,
 ) -> Result<Vec<ObjectId>, String> {
-    let candidates: Box<dyn Iterator<Item = &Object>> = match &state.off {
+    let candidates: Box<dyn Iterator<Item = &'t Object> + 't> = match &state.off {
         Some(off) => Box::new(std::iter::once(off)),
         None => Box::new(txn.state.rules.objects.values()),
     };

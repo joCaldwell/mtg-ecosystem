@@ -10,8 +10,8 @@ use super::{
     AUTOMATED_STREAK, Action, AdvanceStop, BRANCH_CHECKPOINT_BYTES, Bootstrap, CoreOperation,
     DECISION_CLOCK_NS, HostState, INITIAL_CHECKPOINT_BYTES, PauseReason, QUANTUM, STEP_BUDGET,
     VERSION, Visit, Worker, WorkerIdentity, WorkerPhase, WorkerRecord, bounded_read, debit,
-    kept_board, limit_stop, observe_committed, observe_rules, private_file, rule_fault,
-    strict_read, valid_match_id,
+    kept_board, limit_stop, no_table_events, observe_committed, observe_rules, private_file,
+    rule_fault, strict_read, valid_match_id,
 };
 use crate::protocol::{CommandEnvelope, CommandExecutionStatus, RejectionReason, SubmissionResult};
 use crate::recent::Recent;
@@ -19,7 +19,7 @@ use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
 use crate::start::MatchStart;
 use crate::store::{DurableRecord, ExecutionUpdate, Head, MAX_BOOTSTRAP_BYTES, MatchStore};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
-use mtg_core::{Game, PlayerId, Prepared, TraceMode};
+use mtg_core::{Game, PlayerId, Prepared, Seats, TraceMode};
 
 impl Worker {
     /// The worker in `directory`: recovered once its bootstrap exists,
@@ -108,6 +108,7 @@ impl Worker {
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = config.prepare(catalog.clone())?;
         let identity = WorkerIdentity::from_prepared(&prepared, match_id);
+        let looks = config.looks(&prepared);
         let game = branch.unwrap_or_else(|| Game::with_trace(prepared, TraceMode::Off));
         let initial_boundary = game.rule_boundary();
         let (checkpoint, initial_state_sha256) = game.snapshot_with_digest()?;
@@ -142,12 +143,14 @@ impl Worker {
         private_file(directory, "bootstrap.json", bootstrap_text.as_bytes())?;
         let store = MatchStore::open(
             directory,
+            game.seating(),
             &serde_json::to_value(&bootstrap).map_err(|e| e.to_string())?,
             initial_boundary,
             &initial_state_sha256,
         )?;
         let head = store.head()?;
-        let host = HostState::default();
+        let seating = game.seating();
+        let host = HostState::new(seating);
         let host_sha256 = digest(&host)?;
         let mut held_board = None;
         kept_board::hold(&mut held_board, &profile, &game);
@@ -155,6 +158,7 @@ impl Worker {
             decoder: crate::protocol::CommandDecoder::new()?,
             identity,
             profile,
+            pending_events: Some(no_table_events(&game)),
             game,
             held_board,
             directory: directory.into(),
@@ -162,21 +166,20 @@ impl Worker {
             head,
             host,
             host_sha256,
-            recent: Recent::default(),
+            recent: Recent::new(seating, looks),
             last_sample: Some(
                 now.checked_add(busy.elapsed())
                     .ok_or("clock anchor overflow")?,
             ),
             automation: None,
-            automated_seats: [false; 4],
+            automated_seats: seating.seats(|_| false),
             cached_ready: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
             streak: None,
             streak_limit: AUTOMATED_STREAK,
             forced_fault: None,
-            pending_events: Some(Default::default()),
-            autopilot: Default::default(),
+            autopilot: seating.seats(|_| Default::default()),
             catalog: kept.clone(),
             halted: false,
             snapshot_sequence: 0,
@@ -247,8 +250,10 @@ impl Worker {
             return Err("worker bootstrap identity mismatch".into());
         }
         let identity = WorkerIdentity::from_prepared(&prepared, &bootstrap.match_id);
+        let seating = prepared.seating();
         let store = MatchStore::open(
             directory,
+            seating,
             &serde_json::to_value(&bootstrap).map_err(|e| e.to_string())?,
             bootstrap.initial_boundary,
             &bootstrap.initial_state_sha256,
@@ -310,7 +315,7 @@ impl Worker {
                 .ok_or("clock anchor overflow")?,
         );
         let host_sha256 = digest(&cursor.host)?;
-        let mut autopilot: [crate::autopilot::Autopilot; 4] = Default::default();
+        let mut autopilot = seating.seats(|_| crate::autopilot::Autopilot::default());
         if bootstrap.initial_boundary > 0 && cursor.expected_head.sequence <= 1 {
             autopilot[0].hold_initial = observe_rules(&cursor.game, 0)
                 .ok()
@@ -322,6 +327,7 @@ impl Worker {
             decoder,
             identity,
             profile,
+            pending_events: Some(no_table_events(&cursor.game)),
             game: cursor.game,
             held_board,
             directory: directory.into(),
@@ -333,14 +339,13 @@ impl Worker {
             last_sample,
             halted: false,
             automation: None,
-            automated_seats: [false; 4],
+            automated_seats: seating.seats(|_| false),
             cached_ready: None,
             last_automated: None,
             step_budget: STEP_BUDGET,
             streak: None,
             streak_limit: AUTOMATED_STREAK,
             forced_fault: cursor.forced_fault,
-            pending_events: Some(Default::default()),
             autopilot,
             catalog: kept.clone(),
             snapshot_sequence,
@@ -357,11 +362,13 @@ fn restore_initial_cursor(
     prepared: Prepared,
     forced_fault: Option<String>,
     use_snapshot: bool,
-) -> Result<(ReplayCursor, [u64; 4]), String> {
+) -> Result<(ReplayCursor, Seats<u64>), String> {
     // This cursor is speculative, private and unusable by any live Worker,
     // IPC or policy. Its expected head is NOT a verified digest cache while
     // a batch is in flight. No Worker is constructed until every actual
     // after-State hash, every ledger proof and every global check passes.
+    let seating = prepared.seating();
+    let looks = bootstrap.config.looks(&prepared);
     match store.snapshot()?.filter(|_| use_snapshot) {
         // Start at the newest snapshot: its recomputed digest must be the
         // one its step-end record bound, and that record's host state is
@@ -381,17 +388,20 @@ fn restore_initial_cursor(
                     .as_deref()
                     .ok_or("snapshot record binds no digest")?,
             )?;
-            let host = strict_read::<WorkerRecord>(&canonical(&record.record)?)?.after_host;
+            let body = canonical(&record.record)?;
+            let host = seating
+                .reading(|| strict_read::<WorkerRecord>(&body))?
+                .after_host;
             if game.rule_boundary() != record.head.boundary {
                 return Err("snapshot boundary differs from its record".into());
             }
-            let mut recent = Recent::default();
+            let mut recent = Recent::new(seating, looks);
             let forecasts = game.combat_forecasts();
-            for seat in 0..4u8 {
+            for PlayerId(seat) in seating.all() {
                 let index = usize::from(seat);
                 let mut entries = store.latest_entries(seat)?.1;
                 entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
-                let view = observe_committed(&game, seat, &forecasts)?;
+                let view = observe_committed(&game, seat, &forecasts, recent.looks())?;
                 recent.seed(index, &entries, view)?;
             }
             let cursor = ReplayCursor {
@@ -434,8 +444,8 @@ fn restore_initial_cursor(
             };
             let cursor = ReplayCursor {
                 game,
-                host: HostState::default(),
-                recent: Recent::default(),
+                host: HostState::new(seating),
+                recent: Recent::new(seating, looks),
                 expected_head: Head {
                     sequence: 0,
                     boundary: bootstrap.initial_boundary,
@@ -443,7 +453,7 @@ fn restore_initial_cursor(
                 },
                 forced_fault,
             };
-            Ok((cursor, [0; 4]))
+            Ok((cursor, seating.seats(|_| 0)))
         }
     }
 }
@@ -454,7 +464,7 @@ fn verify_recovered_store(
     cursor: &ReplayCursor,
     durable_head: &Head,
     commands: &std::collections::BTreeSet<(u8, String)>,
-    prior_commands: [u64; 4],
+    prior_commands: Seats<u64>,
 ) -> Result<(), String> {
     if cursor.expected_head != *durable_head {
         return Err("recovered worker head differs from store".into());
@@ -462,7 +472,7 @@ fn verify_recovered_store(
     if !store.records_after(durable_head.sequence, 1)?.is_empty() {
         return Err("orphan operations beyond durable head".into());
     }
-    for seat in 0..4u8 {
+    for PlayerId(seat) in cursor.game.seating().all() {
         let expected_commands = commands.iter().filter(|(owner, _)| *owner == seat).count();
         if store.command_count(seat)?
             != u64::try_from(expected_commands)
@@ -617,7 +627,7 @@ impl ReplayCursor {
                 request,
                 reason,
             } => {
-                if *seat >= 4 {
+                if !self.game.seating().has(PlayerId(*seat)) {
                     return Err("rejected record has invalid seat".into());
                 }
                 decoder.decode(&canonical(request)?)?;
@@ -651,7 +661,7 @@ impl ReplayCursor {
                 ));
             }
             Action::Cancelled { seat, request } => {
-                if *seat >= 4 {
+                if !self.game.seating().has(PlayerId(*seat)) {
                     return Err("cancel record has invalid seat".into());
                 }
                 decoder.decode(&canonical(request)?)?;
@@ -679,7 +689,7 @@ impl ReplayCursor {
             terminal,
             // A replay knows no animation facts: its views carry no events.
             None,
-            [true; 4],
+            self.game.seating().seats(|_| true),
         )?;
         let command_key = verify_staged_record(
             store,

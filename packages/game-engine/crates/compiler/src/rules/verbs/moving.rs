@@ -56,7 +56,7 @@ pub(super) fn picked(
             chooser: if cards.random {
                 kir::ChoiceBy::Random { player }
             } else {
-                kir::ChoiceBy::Decision { player }
+                kir::ChoiceBy::decision(player)
             },
             domain: kir::ChoiceDomain::Objects {
                 set: SetExpr::Matching {
@@ -75,6 +75,7 @@ pub(super) fn picked(
                 },
                 to,
             })),
+            keep: None,
         },
         source_block: cx.source_block,
     }
@@ -137,7 +138,10 @@ pub(super) fn own_pick(
             filter: crate::operands::zoned_card_filter(&selection.filter)?,
         }
     } else {
-        choose_object::member_pool(cx, &selection.filter, who, &players, &subject)?.0
+        crate::operands::as_member(member.id(), || {
+            choose_object::member_pool(cx, &selection.filter, who, &players, &subject)
+        })?
+        .0
     };
     let count = (selection.count.as_ref(), selection.up_to == Some(true));
     let domain = choose_object::selected(set, Some(count), None)?;
@@ -152,13 +156,10 @@ pub(super) fn own_pick(
     Ok(Some(Instruction::Kernel {
         node: kir::Node::Choose {
             var: picks.id(),
-            chooser: kir::ChoiceBy::Each {
-                member: member.id(),
-                players,
-                decider: None,
-            },
+            chooser: kir::ChoiceBy::each(member.id(), players),
             domain,
             body: Box::new(body),
+            keep: None,
         },
         source_block: cx.source_block,
     }))
@@ -235,14 +236,12 @@ pub(super) fn place(
 /// who shuffle even when it names no card.
 pub(super) fn shuffled(cx: &StepCx<'_>, what: &SetExpr) -> Option<Destination> {
     let owner = |object: Ref| match object {
-        // CR 400.3: a card of your graveyard is yours, chosen or not.
-        Ref::Target { slot }
-            if matches!(
-                cx.program.targets.get(slot as usize)?.domain,
-                TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-            ) =>
+        // CR 400.3: a card of a named player's graveyard is that player's,
+        // chosen or not.
+        Ref::Target { slot, .. }
+            if let Some(player) = cx.program.targets.get(slot as usize)?.owned_by() =>
         {
-            Some(PlayerExpr::you(cx.context))
+            Some(player)
         }
         object => Some(PlayerExpr::OwnerOf { object }),
     };
@@ -251,7 +250,7 @@ pub(super) fn shuffled(cx: &StepCx<'_>, what: &SetExpr) -> Option<Destination> {
         let found = match part {
             SetExpr::One { object } => vec![owner(*object)?],
             SetExpr::Targets { slots } => (slots.iter())
-                .map(|slot| owner(Ref::Target { slot: *slot }))
+                .map(|slot| owner(Ref::target(*slot)))
                 .collect::<Option<_>>()?,
             SetExpr::Matching {
                 zone: kir::ZoneExpr::Graveyard { of } | kir::ZoneExpr::Hand { of },

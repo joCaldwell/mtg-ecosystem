@@ -157,7 +157,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         if (preloadedOpening || !cardImages || typeof Image === 'undefined' || read.state.status !== 'available') return;
         preloadedOpening = true;
         const images = ownOriginImages(cardImages);
-        const printed = printedCards(metadata);
+        const printed = printedCards(metadata, undefined, read.state.observation.card_looks);
         const { view } = read.state.observation;
         const urls = new Set<string>();
         for (const object of view.objects) {
@@ -225,6 +225,8 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
             }
           }
         },
+        cardNames: async (request, readSignal) => (await bounded(readSignal, deadline =>
+          sdk.cardNames({ ...request, protocol_version: PROTOCOL_VERSION }, { signal: deadline }))).found,
         paymentAdvice: ({ revision, token, staged, reserve }, readSignal) => bounded(readSignal, deadline =>
           sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token,
             ...(staged.length && { staged: [...staged] }), ...(reserve && { reserve: [...reserve] }) }, { signal: deadline })),

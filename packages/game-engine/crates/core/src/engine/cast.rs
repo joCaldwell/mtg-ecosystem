@@ -2,7 +2,6 @@
 //! it owes and paid, and the facts only a cast has. The announcement steps
 //! and settlement are the only writers.
 use super::*;
-use mtg_contracts::kir::PermissionMana;
 
 /// CR 601.2b, 702.33c-d: an option announced for a spell, and how often.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,11 +58,27 @@ impl OptionRef {
         }
     }
 
+    /// The option with the one cost this names.
+    pub(super) fn priced<'d>(
+        &'d self,
+        definition: &'d Definition,
+    ) -> Option<std::borrow::Cow<'d, CastOption>> {
+        match self {
+            Self::Printed(key) => definition.priced_option(*key),
+            _ => self.resolve(definition).map(std::borrow::Cow::Borrowed),
+        }
+    }
+
+    /// Whether it is one cost of a required choice.
+    pub(super) fn one_of(&self) -> bool {
+        self.key().is_some_and(CastOptionKey::one_of)
+    }
+
     pub(super) fn is(&self, key: CastOptionKey) -> bool {
         self.key() == Some(key)
     }
 
-    fn key(&self) -> Option<CastOptionKey> {
+    pub(super) fn key(&self) -> Option<CastOptionKey> {
         match self {
             Self::Printed(key) | Self::Choosing { key, .. } => Some(*key),
             Self::Granted(_) => None,
@@ -139,6 +154,10 @@ pub struct Declaration {
     /// Private program key. Repeat declarations use an ordinal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modes: Option<u8>,
+    /// CR 700.2e: the opponent the controller has choose the modes, then the
+    /// one who chose them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode_chooser: Option<PlayerId>,
     /// The options announced; none until the question is answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<Vec<ChosenOption>>,
@@ -146,14 +165,6 @@ pub struct Declaration {
     pub x: Option<Quantity>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hybrid: Vec<HybridPayment>,
-    /// CR 601.2d, 608.2d: the announced share of each bound target, in
-    /// slot order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub divided: Vec<Quantity>,
-    /// CR 601.2c: a per-player pick's player for each `targets` member, in
-    /// turn order from the controller; empty for every other program.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub target_players: Vec<PlayerId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) counter_removal: Option<CounterRemoval>,
     /// CR 601.2h: the chosen objects the cost was paid with.
@@ -290,7 +301,7 @@ pub enum BasePrice {
     /// CR 118.9: the price its permission states.
     Permission,
     /// CR 608.2g: the price the effect casting it states.
-    Effect(PlayCost),
+    Effect(PlayPrice),
     /// CR 702.37a, c.
     FaceDown,
 }
@@ -311,7 +322,7 @@ impl BasePrice {
             Self::Printed => true,
             Self::Permission => permission
                 .and_then(|id| txn.permission_cost(id))
-                .is_some_and(|cost| matches!(cost.alternative, Some(PermissionMana::OwnManaCost))),
+                .is_some_and(PlayPrice::own_mana),
             Self::Option { .. } | Self::Effect(_) | Self::FaceDown => false,
         }
     }
@@ -343,15 +354,7 @@ impl StackInstance {
         let declared = &mut self.declaration;
         declared.x = None;
         declared.hybrid.clear();
-        declared.divided.clear();
-        declared.target_players.clear();
         self.targets.clear();
-        self.player_targets.clear();
-        self.stack_targets.clear();
-        self.entity_targets.clear();
-        self.announced_targets.iter_mut().for_each(Vec::clear);
-        self.announced_stack_targets.clear();
-        self.announced_entity_targets.clear();
         self.target_triggers.clear();
     }
 

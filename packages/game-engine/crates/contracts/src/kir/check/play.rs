@@ -37,7 +37,7 @@ fn audited_quality(spell: &Pred) -> Result<(), KirError> {
         _ => unaudited("resolution cast quality"),
     })?;
     match fixed {
-        Resolved::Present(fixed) => Walk::audited_filter(&ZoneExpr::Graveyards, &fixed),
+        Resolved::Present(fixed) => described(&Plain::CARD, &fixed),
         Resolved::Absent(_) => unaudited("resolution cast quality"),
     }
 }
@@ -117,16 +117,13 @@ impl VerbDesc for Play {
                 let graveyard = *until == Until::EndOfTurn
                     && match what {
                         SetExpr::One {
-                            object: Ref::Target { slot },
-                        } => matches!(
-                            walk.domain(*slot)?,
-                            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
-                        ),
+                            object: Ref::Target { slot, .. },
+                        } => walk.target(*slot)?.is_own_graveyard(),
                         SetExpr::Matching {
                             zone: ZoneExpr::Graveyard { of },
                             filter,
                         } if of.is_you() => {
-                            Walk::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                            walk.reads(&ZoneExpr::Graveyards, filter)?;
                             true
                         }
                         _ => false,
@@ -150,17 +147,9 @@ impl VerbDesc for Play {
                     }
                     let eligible = match what {
                         SetExpr::One {
-                            object: Ref::Target { slot },
-                        } => walk.env.targets[*slot as usize]
-                            .filter
-                            .as_ref()
-                            .is_some_and(|filter| {
-                                spell_types(&filter.types)
-                                    || filter
-                                        .predicate
-                                        .as_ref()
-                                        .is_some_and(requires_instant_or_sorcery)
-                            }),
+                            object: Ref::Target { slot, .. },
+                        } => (walk.target(*slot)?.graveyard())
+                            .is_some_and(|(_, is)| requires_instant_or_sorcery(is)),
                         SetExpr::Matching { filter, .. } => requires_instant_or_sorcery(filter),
                         _ => false,
                     };
@@ -188,6 +177,10 @@ impl VerbDesc for Play {
                 spell,
                 ..
             } if !spell.is_empty() => unaudited("resolution play quality"),
+            // CR 118.9: it replaces the mana cost with stated mana.
+            Evaluated::Play {
+                cost: Some(cost), ..
+            } if !cost.valid() || cost.stated_mana().is_none() => unaudited("resolution play cost"),
             Evaluated::Play { what, spell, .. } => {
                 let admitted = match what {
                     SetExpr::Past {
@@ -239,7 +232,7 @@ impl VerbDesc for Play {
 
     fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::AdditionalLandPlays { .. } => walk.nested_durable(verb, true),
+            Verb::AdditionalLandPlays { .. } => walk.nested_durable(verb),
             _ => nested_default(verb),
         }
     }

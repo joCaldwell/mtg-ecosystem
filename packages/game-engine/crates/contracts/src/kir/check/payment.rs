@@ -1,353 +1,313 @@
-//! Optional deciders and object payments (CR 608.2d, 118.12a, 702.21a).
+//! Optional deciders and resolution payments (CR 608.2d, 118.12, 702.21a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::HybridPayment;
+use crate::kir::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, Pay, Things};
 
 impl Walk<'_, '_> {
     /// CR 608.2d, 118.12: the one named player who decides an optional
-    /// action or a payment, checked by [`Self::control_player`] or the
-    /// targeting event audit in [`Self::counter_payment`].
+    /// action or a payment, checked by [`Self::control_player`] or
+    /// [`Self::payer`].
     /// CR 608.2b: a target player decides only as the program's one
     /// required target, so an illegal one leaves nothing to resolve; core
     /// records a departed decider as unable (CR 800.4a).
-    pub(super) fn decider(&self, player: &PlayerExpr, payment: bool) -> Result<(), KirError> {
+    pub(super) fn decider(&self, player: &PlayerExpr) -> Result<(), KirError> {
         match player {
             PlayerExpr::Is {
                 who: Ref::Target { .. },
-            } if !matches!(self.env.targets, [only] if !only.announcement.optional) => {
+            } if !matches!(self.env.targets, [only] if only.number.is_one()) => {
                 unaudited("target decider beside other targets")
             }
             PlayerExpr::Is { .. } => Ok(()),
-            // CR 702.21a: the targeting spell or ability has one controller.
-            PlayerExpr::ControllerOf {
-                object: Ref::EventStackObject,
-            } if payment && self.targeting_event() => Ok(()),
             _ => unaudited("optional choice on behalf of another player"),
         }
     }
 
-    pub(super) fn object_payment(
-        &self,
-        payer: &PlayerExpr,
-        cost: &ObjectCost,
-    ) -> Result<(), KirError> {
-        let ObjectCost::Chosen(
-            cost @ ChosenObjectCost {
-                action,
-                filter,
-                minimum_power: None,
-                another,
-                ..
-            },
-        ) = cost
-        else {
-            return unaudited("unsupported resolution object payment");
+    /// CR 118.12a, 702.21a: who pays: a player, or the one controller of a
+    /// spell or ability on the stack.
+    fn payer(&mut self, who: &PlayerExpr) -> Result<(), KirError> {
+        let PlayerExpr::ControllerOf { object } = who else {
+            return self.control_player(who, true);
         };
-        // CR 118.12a: the payer pays with one object the
-        // activation cost names. "Another" excludes the
-        // source of a permanent action only.
-        let permanents = action.takes_permanents();
-        if cost.fixed_count() != Some(1)
-            || cost.random
-            || !cost_characteristic_predicate(filter, permanents)
-            || *another && !permanents
-            || matches!(
-                *action,
-                ChosenCostAction::EXILE_FROM_BATTLEFIELD | ChosenCostAction::EXILE_FROM_EITHER
-            )
+        // It has no target list to judge the payer against.
+        if self.scan {
+            return self.player(who);
+        }
+        let on_stack = match object {
+            Ref::EventStackObject => self.targeting_event(),
+            Ref::Target { slot, .. } => {
+                (self.target(*slot)?.stack()).is_some_and(|holds| holds.spells)
+            }
+            _ => false,
+        };
+        match on_stack {
+            true => self.player(who),
+            false => self.control_player(who, true),
+        }
+    }
+
+    /// CR 118.12a: the payer pays with objects an activation cost could name.
+    /// CR 400.2: a hand payment offers the payer's own hand, privately.
+    fn chosen_payment(&self, who: &PlayerExpr, things: &Things) -> Result<(), KirError> {
+        let permanents = things.only_from(CostCardZone::Battlefield);
+        if !things.valid()
+            || !matches!(things.total(), None | Some((Stat::ManaValue, _)))
+            || matches!(things.act, Act::Behold | Act::Untap)
+            // "Another" excludes the source of a permanent action only.
+            || things.excludes_source() && !permanents
+            || things.only_from(CostCardZone::BattlefieldOrGraveyard)
         {
             return unaudited("unsupported resolution object payment");
         }
-        // CR 400.2: a hand payment offers the payer's own
-        // hand, privately, to them.
-        self.decider(payer, true)
+        match who {
+            PlayerExpr::ControllerOf { .. }
+            | PlayerExpr::EachPlayer
+            | PlayerExpr::OpponentsOf { .. } => Ok(()),
+            who => self.decider(who),
+        }
     }
 
-    /// CR 107.3c, 107.3f, 608.2h: a payment X's definition or maximum, read
-    /// outside the X's own scope. A maximum is read again while the payer
-    /// pays, so only one that cannot fall meanwhile is admitted: a number,
-    /// the triggering event's amount, or the life the payer lost this turn.
-    fn paid_x_value(&mut self, value: &PaidXValue) -> Result<(), KirError> {
-        let amount = match value {
-            PaidXValue::Chosen { maximum: None } => return Ok(()),
-            PaidXValue::Chosen {
-                maximum: Some(maximum),
-            } => {
+    /// CR 107.3c, 107.3f, 608.2h: what gives a payment its X. A maximum is
+    /// read again while the payer pays, so only one that cannot fall
+    /// meanwhile is admitted: a number, the triggering event's amount, or the
+    /// life the payer lost this turn.
+    fn price_x(&mut self, x: &CostX) -> Result<(), KirError> {
+        let amount = match x {
+            CostX::Chosen { most: None } => return Ok(()),
+            CostX::Chosen { most: Some(most) } => {
                 let lost =
                     HistoryQuery::life(HistoryWindow::Turn, HistoryPlayer::Controller, false);
                 if !matches!(
-                    maximum,
+                    most,
                     Amount::Fixed { .. }
                         | Amount::Var {
                             of: Ref::EventAmount
                         }
-                ) && !matches!(maximum, Amount::History { query } if **query == lost)
+                ) && !matches!(most, Amount::History { query } if **query == lost)
                 {
                     return unaudited("resolution payment X maximum");
                 }
-                maximum
+                most
             }
-            PaidXValue::Defined { amount } => amount,
+            CostX::Is(amount) => amount,
         };
         self.amount(amount)?;
         if self.scan {
             return Ok(());
         }
-        self.audit_quantity(amount)
+        self.counts(Read::Step, amount)
     }
 
-    /// Check `Node::UnlessPays` and `Node::IfPays`, including reflexive
-    /// payment triggers (CR 603.12) and chosen X mana payments (CR 107.3f).
-    pub(super) fn payment(
-        &mut self,
-        node: &Node,
-        payer: &PlayerExpr,
-        payment: &ResolutionCost,
-        body: &Node,
-        in_control: bool,
-    ) -> Result<(), KirError> {
-        self.control_player(payer, true)?;
-        // CR 702.24a: the whole price is asked for at once, so each kind of
-        // cost says how it is multiplied.
-        if let Node::UnlessPays {
-            times: Some(times), ..
-        } = node
-        {
-            self.nonnegative_control_amount(times)?;
-            if !matches!(
-                payment,
-                ResolutionCost::Mana { .. } | ResolutionCost::PayLife { .. }
-            ) {
-                return unaudited("repeated resolution payment");
+    /// CR 608.2h: a number a price asks for, never below zero.
+    fn price_number(&mut self, who: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
+        match who {
+            PlayerExpr::ControllerOf { .. } => {
+                self.amount(amount)?;
+                self.counts(Read::Price, amount)
             }
+            _ => self.nonnegative_question_amount(amount),
         }
-        if let Node::IfPays {
-            times: Some(times),
-            x,
-            ..
-        } = node
-        {
-            let chosen = matches!((x, times),
-                (Some(PaidX { var, value: PaidXValue::Chosen { .. } }), Amount::Var { of: Ref::BoundVar { id } })
-                    if var == id);
-            if !chosen
-                || !matches!(payment, ResolutionCost::Mana { cost }
-                    if cost.hybrid_mana.is_empty() && cost.generic.as_fixed().is_some())
-            {
-                return unaudited("repeated resolution payment");
-            }
-        }
-        // A scan has no target list or event to judge the decider against.
-        // Both ordinary and counter payments read the payer, any variable
-        // price and the child. Reflexive children keep their own event scope.
+    }
+
+    /// CR 118.12: one [`Node::Pay`].
+    pub(super) fn pay(&mut self, pay: &Pay) -> Result<(), KirError> {
+        let Pay {
+            who,
+            price,
+            must,
+            times,
+            first,
+        } = pay;
+        // CR 101.4: each of a group is asked in turn.
+        let group = matches!(who, PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. });
+        match group {
+            true => self.control_player(who, false),
+            false => self.payer(who),
+        }?;
         if self.scan {
-            if let Node::IfPays {
-                x: Some(PaidX { value, .. }),
-                ..
-            } = node
-            {
-                self.paid_x_value(value)?;
+            for cost in &price.0 {
+                let mana = cost.mana.iter().flat_map(|mana| &mana.plus);
+                let terms = cost.terms.iter().filter_map(CostTerm::number);
+                mana.chain(terms.filter_map(CostN::amount))
+                    .chain(times.iter().filter_map(CostN::amount))
+                    .try_for_each(|amount| self.amount(amount))?;
+                cost.x.iter().try_for_each(|x| self.price_x(x))?;
             }
-            match payment {
-                ResolutionCost::Mana { cost } => self.amount(&cost.generic)?,
-                ResolutionCost::PayLife { amount } => self.amount(amount)?,
-                _ => {}
-            }
-            return self.control_body(body, true);
+            return Ok(());
         }
-        // CR 603.12: "When you do" after this payment is its
-        // reflexive trigger, created by the decision to pay.
-        let reflexive = match node {
-            Node::IfPays {
-                node: child,
-                required,
-                x,
-                ..
-            } if node.reflexive_payment().is_some() => {
-                if in_control {
-                    return unaudited("reflexive trigger control scope");
+        // CR 107.3, 702.24a: an X or a repeated price is one cost of one
+        // player.
+        let chosen = |cost: &Cost| matches!(cost.x, Some(CostX::Chosen { .. }));
+        let plain = times.is_none() && !price.0.iter().any(chosen);
+        if price.0.is_empty()
+            || !plain && (group || price.0.len() > 1)
+            || *first && !group
+            || *must && (group || !plain)
+        {
+            return unaudited("unsupported resolution payment");
+        }
+        for cost in &price.0 {
+            self.pay_cost(pay, cost)?;
+        }
+        Ok(())
+    }
+
+    /// One of the costs of `pay`.
+    fn pay_cost(&mut self, pay: &Pay, cost: &Cost) -> Result<(), KirError> {
+        let Pay {
+            who, must, times, ..
+        } = pay;
+        let Cost { mana, terms, x } = cost;
+        // CR 107.3: only the payment and what it buys read its X.
+        let reads_x = mana.as_ref().is_some_and(|mana| mana.xs > 0)
+            || terms.iter().any(|term| term.number() == Some(&CostN::X))
+            || *times == Some(CostN::X);
+        if let Some(x) = x {
+            let plain = mana.as_ref().is_some_and(|mana| mana.hybrid.is_empty());
+            let fits = match x {
+                CostX::Chosen { .. } => plain && (who.is_you() || pay.any_amount()),
+                CostX::Is(_) => plain || who.is_you(),
+            };
+            if !fits {
+                return unaudited("resolution payment X");
+            }
+            self.price_x(x)?;
+        }
+        if reads_x != x.is_some() {
+            return unaudited("resolution payment X");
+        }
+        // CR 702.24a: the whole price is asked for at once.
+        match times {
+            None => {}
+            Some(CostN::Is(times)) => self.nonnegative_question_amount(times)?,
+            Some(CostN::Any | CostN::UpTo(_) | CostN::All) => {
+                return unaudited("repeated resolution payment");
+            }
+            Some(CostN::X)
+                if matches!(x, Some(CostX::Chosen { .. }))
+                    && terms.is_empty()
+                    && (mana.as_ref()).is_some_and(|mana| mana.xs == 0 && mana.plus.is_none()) => {}
+            Some(CostN::X) => return unaudited("repeated resolution payment"),
+        }
+        // Every order of them is tried (CR 601.2h).
+        if mana.is_none() && terms.is_empty() || terms.len() > 4 {
+            return unaudited("unsupported resolution payment");
+        }
+        // CR 601.2h, 701.9b: drawn cards are the whole cost.
+        let random = |term: &CostTerm| term.things().is_some_and(|things| things.random);
+        if terms.iter().any(random) && (mana.is_some() || terms.len() > 1) {
+            return unaudited("random card beside another payment");
+        }
+        if let Some(mana) = mana {
+            // "If you can't" has no mana window to fail in.
+            if *must {
+                return unaudited("unsupported required resolution payment");
+            }
+            self.mana_payment(who, mana)?;
+        }
+        terms
+            .iter()
+            .try_for_each(|term| self.term_payment(pay, term))
+    }
+
+    fn mana_payment(&mut self, who: &PlayerExpr, mana: &ManaPrice) -> Result<(), KirError> {
+        // CR 107.4e: each symbol is two distinct colors.
+        let two = |symbol: &crate::ColorHybridSymbol| {
+            matches!(symbol.colors[..], [HybridPayment::Mana(a), HybridPayment::Mana(b)]
+                if a != b && a != crate::Color::C && b != crate::Color::C)
+        };
+        if mana.own || !mana.hybrid.iter().all(two) {
+            return unaudited("invalid hybrid resolution payment");
+        }
+        if mana.base.generic.is_negative() || !mana.base.colored.is_empty() && mana.plus.is_some() {
+            return unaudited("invalid fixed mana payment");
+        }
+        match &mana.plus {
+            Some(plus) => self.price_number(who, plus),
+            None => Ok(()),
+        }
+    }
+
+    fn term_payment(&mut self, pay: &Pay, term: &CostTerm) -> Result<(), KirError> {
+        let Pay { who, must, .. } = pay;
+        match term {
+            CostTerm::Life(CostN::X) => Ok(()),
+            CostTerm::Life(CostN::Is(amount)) => self.price_number(who, amount),
+            CostTerm::Player { kind, n } => {
+                let some = n.fixed().is_some_and(Quantity::is_positive);
+                match *kind == crate::kir::PlayerCounterKind::Energy && some {
+                    true => Ok(()),
+                    false => unaudited("unsupported resolution payment"),
                 }
-                if *required || !payer.is_you() {
-                    return unaudited("reflexive trigger payer");
+            }
+            CostTerm::Top { n, .. } if !must && n.fixed().is_some_and(Quantity::is_positive) => {
+                Ok(())
+            }
+            CostTerm::The {
+                act,
+                what: Ref::Source,
+            } => {
+                // CR 400.7, 603.10a: a self-death trigger functions on the
+                // battlefield but its "it" would name the graveyard successor.
+                if self.env.source_zone != FunctioningZone::Battlefield
+                    || !matches!(self.env.context, Context::Triggered | Context::Activated)
+                    || self.env.event.is_some_and(|event| {
+                        event.alternatives().any(|e| {
+                            e.looks_back() && e.object().is_some_and(|p| p.is_ref(Ref::Source))
+                        })
+                    })
+                {
+                    return unaudited("payment:source_not_on_battlefield");
                 }
-                // CR 118.3a: a payment of nothing is no event. A chosen X
-                // may be zero (CR 118.5).
-                let nonzero = match payment {
-                    ResolutionCost::Mana { .. } if x.is_some() => true,
-                    ResolutionCost::Mana { cost } => {
-                        cost.hybrid_mana.is_empty()
-                            && cost.generic.as_fixed().is_some_and(|generic| {
-                                !cost.colored.is_empty() || *generic > Quantity::zero()
-                            })
-                    }
-                    ResolutionCost::PayLife { amount } => amount
-                        .as_fixed()
-                        .is_some_and(|amount| *amount > Quantity::zero()),
-                    ResolutionCost::RemovePlayerCounters { amount, .. } => {
-                        *amount > Quantity::zero()
-                    }
-                    ResolutionCost::Object { .. } => true,
-                    _ => false,
-                };
-                if !nonzero {
-                    return unaudited("reflexive trigger payment");
+                match who.is_you() && matches!(act, Act::Sacrifice | Act::Exile) {
+                    true => Ok(()),
+                    false => unaudited("unsupported source payment"),
                 }
-                Some(child.as_ref())
+            }
+            CostTerm::Things(things) if *must && things.act != Act::Sacrifice => {
+                unaudited("unsupported required resolution payment")
+            }
+            CostTerm::Things(things) => self.chosen_payment(who, things),
+            _ => unaudited("unsupported resolution payment"),
+        }
+    }
+
+    /// CR 603.12, 118.12: what the text of "When you do" after `pay` reads of
+    /// it: the permanent sacrificed (CR 608.2h).
+    pub(super) fn paid_event(&self, pay: &Pay) -> Result<Option<EventPattern>, KirError> {
+        if pay.must || !pay.who.is_you() {
+            return unaudited("reflexive trigger payer");
+        }
+        // CR 118.3a: a payment of nothing is no event. A chosen X may be
+        // zero (CR 118.5).
+        let nothing = |cost: &Cost| {
+            cost.x.is_none()
+                && (cost.mana.iter()).all(|mana| {
+                    mana.hybrid.is_empty()
+                        && (mana.plus.is_some() || mana.base == crate::ManaCost::default())
+                })
+                && (cost.terms.iter()).all(|term| {
+                    matches!(term, CostTerm::Life(n) if n.fixed().is_none_or(|n| !n.is_positive()))
+                })
+        };
+        if pay.price.0.iter().any(nothing) {
+            return unaudited("reflexive trigger payment");
+        }
+        Ok(match pay.price.sole_term() {
+            Some(CostTerm::Things(things))
+                if things.act == Act::Sacrifice
+                    && let [part] = things.any_of.as_slice() =>
+            {
+                Some(EventPattern::Sacrifices {
+                    player: pay.who.clone(),
+                    object: part.filter.clone(),
+                })
+            }
+            // CR 603.12: only a sacrifice's object has a reader.
+            Some(CostTerm::The { .. }) => {
+                return unaudited("reflexive trigger object payment");
             }
             _ => None,
-        };
-        // CR 107.3f: an X nothing else defines is chosen by the
-        // controller as they start an optional mana payment, whose
-        // price is a fixed amount plus that X. CR 107.3c: an X the text
-        // defines is the whole of an optional life payment. Only the
-        // payment and its body read either.
-        if let Node::IfPays {
-            x: Some(PaidX { var, value }),
-            times,
-            ..
-        } = node
-        {
-            let reads_x = |amount: &Amount| matches!(amount, Amount::Var { of: Ref::BoundVar { id } } if id == var);
-            let price = match (value, payment) {
-                (PaidXValue::Chosen { .. }, ResolutionCost::Mana { cost }) if times.is_some() => {
-                    Some(&cost.generic)
-                }
-                (PaidXValue::Chosen { .. }, ResolutionCost::Mana { cost })
-                    if cost.hybrid_mana.is_empty() =>
-                {
-                    match &cost.generic {
-                        Amount::Sum { terms } => matches!(terms.as_slice(),
-                            [Amount::Fixed { .. }, x] if reads_x(x)),
-                        generic => reads_x(generic),
-                    }
-                    .then_some(&cost.generic)
-                }
-                (PaidXValue::Defined { .. }, ResolutionCost::PayLife { amount }) => {
-                    reads_x(amount).then_some(amount)
-                }
-                _ => None,
-            };
-            let Some(price) = price else {
-                return unaudited("resolution payment X");
-            };
-            if !(payer.is_you() || node.pays_any())
-                || reflexive.is_some() && matches!(value, PaidXValue::Defined { .. })
-                || matches!(node, Node::IfPays { required: true, .. })
-            {
-                return unaudited("resolution payment X");
-            }
-            self.paid_x_value(value)?;
-            self.bind(*var, RefKind::Number)?;
-            let result = self
-                .nonnegative_control_amount(price)
-                .and_then(|()| match reflexive {
-                    // CR 107.3, 603.12: its own ability reads the same X.
-                    Some(_) => Ok(()),
-                    None => self.control_body(body, true),
-                });
-            self.bound.pop();
-            if let Some(trigger) = reflexive {
-                result?;
-                return self.reflexive_texts(trigger, None, None, true);
-            }
-            return result;
-        }
-        if let ResolutionCost::Object {
-            cost: ObjectCost::Source { action },
-        } = payment
-        {
-            // CR 400.7, 603.10a: a self-death trigger functions on the
-            // battlefield but its "it" would name the graveyard successor.
-            if self.env.source_zone != FunctioningZone::Battlefield
-                || !matches!(self.env.context, Context::Triggered | Context::Activated)
-                || self.env.event.is_some_and(|event| {
-                    event.alternatives().any(|e| {
-                        e.looks_back() && e.object().is_some_and(|p| p.is_ref(Ref::Source))
-                    })
-                })
-            {
-                return unaudited("payment:source_not_on_battlefield");
-            }
-            if !matches!(node, Node::IfPays { required: true, .. })
-                || !payer.is_you()
-                || !matches!(
-                    *action,
-                    ChosenCostAction::Sacrifice | ChosenCostAction::EXILE_FROM_BATTLEFIELD
-                )
-            {
-                return unaudited("unsupported source payment");
-            }
-            return self.control_body(body, true);
-        }
-        if matches!(node, Node::IfPays { required: true, .. })
-            && !matches!(
-                payment,
-                ResolutionCost::Object {
-                    cost: ObjectCost::Chosen(ChosenObjectCost {
-                        action: ChosenCostAction::Sacrifice,
-                        ..
-                    }),
-                }
-            )
-        {
-            return unaudited("unsupported required resolution payment");
-        }
-        match payment {
-            ResolutionCost::RemovePlayerCounters {
-                counter: crate::kir::PlayerCounterKind::Energy,
-                amount,
-            } if *amount > Quantity::zero()
-                && payer.is_you()
-                && matches!(
-                    node,
-                    Node::IfPays {
-                        required: false,
-                        x: None,
-                        ..
-                    }
-                ) => {}
-            ResolutionCost::PayLife { amount } => self.nonnegative_control_amount(amount)?,
-            ResolutionCost::Mana { cost } if cost.hybrid_mana.is_empty() => {
-                if !cost.colored.is_empty() && cost.generic.as_fixed().is_none() {
-                    return unaudited("invalid fixed mana payment");
-                }
-                self.nonnegative_control_amount(&cost.generic)?;
-            }
-            ResolutionCost::Mana { cost }
-                if cost.hybrid_choices().is_some()
-                    && cost.colored.is_empty()
-                    && cost
-                        .generic
-                        .as_fixed()
-                        .is_some_and(|value| *value == Quantity::zero())
-                    && payer.is_you() => {}
-            ResolutionCost::Mana { .. } => {
-                return unaudited("invalid hybrid resolution payment");
-            }
-            ResolutionCost::Object { cost } => self.object_payment(payer, cost)?,
-            _ => return unaudited("unsupported resolution payment"),
-        }
-        match reflexive {
-            Some(trigger) => {
-                // CR 603.12, 608.2h: a sacrifice payment is the
-                // body's event; its sacrificed permanent is that
-                // event's object, read from last known information.
-                let event = match payment {
-                    ResolutionCost::Object {
-                        cost:
-                            ObjectCost::Chosen(ChosenObjectCost {
-                                action: ChosenCostAction::Sacrifice,
-                                filter,
-                                ..
-                            }),
-                    } => Some(EventPattern::Sacrifices {
-                        player: payer.clone(),
-                        object: filter.clone(),
-                    }),
-                    _ => None,
-                };
-                self.reflexive_texts(trigger, None, event.as_ref(), false)
-            }
-            None => self.control_body(body, true),
-        }
+        })
     }
 }

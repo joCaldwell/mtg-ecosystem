@@ -2,7 +2,25 @@
 //! exported: a policy can obtain these facts only from a permitted view.
 use super::*;
 use crate::query::{ObjectFacts, Tri};
+use mtg_contracts::kir::Relation;
 use std::borrow::Cow;
+
+thread_local! {
+    static UNSUPPLIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// CR 613: a description asked a fact its reader doesn't have. The card check
+/// should have refused it; the game goes on, and the answer is no.
+pub(in crate::engine) fn unsupplied<T>(answer: T) -> T {
+    UNSUPPLIED.with(|count| count.set(count.get() + 1));
+    answer
+}
+
+/// How often that happened on this thread. Tests and simulated games fail on
+/// more than none.
+pub fn unsupplied_facts() -> u64 {
+    UNSUPPLIED.with(std::cell::Cell::get)
+}
 
 pub struct DerivedObject<'a> {
     game: &'a RulesTxn,
@@ -102,6 +120,18 @@ impl DerivedObject<'_> {
 }
 
 impl ObjectFacts for DerivedObject<'_> {
+    fn did(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let of = (self.object.id, self.object.controller);
+        self.game.history_of(of, query, you, source)
+    }
+    fn unsupplied(&self) {
+        unsupplied(());
+    }
     /// CR 202.3e: a spell on the stack counts its own announced X.
     fn mana_value(&self) -> Option<Quantity> {
         let c = self.copiable()?;
@@ -114,13 +144,23 @@ impl ObjectFacts for DerivedObject<'_> {
             .then(|| self.object.counters_of(kind))
     }
 
-    fn equipped(&self) -> Tri {
+    fn bears(&self, attachment: &str) -> Tri {
         if self.proposed_face.is_some() {
             return Tri::Unknown;
         }
         self.game
-            .is_equipped(self.object)
+            .bears(self.object, attachment)
             .map_or(Tri::Unknown, Tri::from)
+    }
+    fn transformed(&self) -> Tri {
+        self.game.is_transformed(self.object).into()
+    }
+    fn base(&self) -> Option<Cow<'_, Characteristics>> {
+        if self.proposed_face.is_some() || self.exiled_face_down() {
+            return self.as_aura().or_else(|| self.copiable());
+        }
+        let base = self.game.base_characteristics(self.object.id, None);
+        base.ok().map(Cow::Owned)
     }
 
     fn modified(&self) -> Tri {
@@ -251,6 +291,12 @@ impl ObjectFacts for DerivedObject<'_> {
             .unblocked_attacker(|attacker| attacker == self.object.id)
             .into()
     }
+    fn blocked(&self) -> Tri {
+        let mut attacks = self.game.state.rules.combat.iter();
+        attacks
+            .any(|attack| attack.blocked && attack.attacker == self.object.id)
+            .into()
+    }
     fn blocking(&self) -> Tri {
         self.game
             .state
@@ -261,11 +307,63 @@ impl ObjectFacts for DerivedObject<'_> {
     }
 }
 
+impl RulesTxn {
+    /// CR 701.27h: a double-faced permanent with its back face up, of one
+    /// card.
+    fn is_transformed(&self, object: &Object) -> bool {
+        object.zone == Zone::Battlefield
+            && object.merged.is_empty()
+            && object.face_down.is_none()
+            && object.face() == mtg_contracts::CardFace::Back
+            && copiable_identity::definition(self, object.id.card).is_ok_and(Definition::transforms)
+    }
+    pub(super) fn was_transformed(&self, fact: &ObjectBefore) -> bool {
+        self.is_transformed(&fact.restored_object())
+    }
+
+    /// Whether `object` stands so to `other` now.
+    pub(super) fn is_related(&self, object: &Object, how: Relation, other: ObjectId) -> bool {
+        let rules = &self.state.rules;
+        // CR 509.1g-h, 506.4: both are still in combat.
+        let blocks = |blocker, attacker| {
+            rules.blocking_creatures.contains(&blocker)
+                && (rules.combat.iter())
+                    .any(|row| row.attacker == attacker && row.blockers.contains(&blocker))
+        };
+        match how {
+            Relation::Attached => object.is_attached_to(other),
+            Relation::Blocking => blocks(object.id, other),
+            Relation::Blocked => blocks(other, object.id),
+        }
+    }
+
+    /// CR 608.2b, 608.2h: whether `object` stood so to another that has left
+    /// since, by what that one last was; in combat, only while it still is.
+    pub(super) fn was_related(&self, object: ObjectId, how: Relation, last: &ObjectBefore) -> bool {
+        let rules = &self.state.rules;
+        let opposed = || last.combat.opposed.contains(&object);
+        match how {
+            Relation::Attached => last.bearing.iter().any(|row| row.object == object),
+            Relation::Blocking => rules.blocking_creatures.contains(&object) && opposed(),
+            Relation::Blocked => rules.combat.iter().any(|row| row.attacker == object) && opposed(),
+        }
+    }
+}
+
 fn same_incarnation(left: ObjectId, right: ObjectId) -> bool {
     left.card == right.card && left.incarnation == right.incarnation
 }
 
 impl ObjectFacts for BeforeFacts<'_> {
+    fn did(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let of = (self.fact.object, self.fact.controller);
+        self.game.history_of(of, query, you, source)
+    }
     fn zone(&self) -> Zone {
         self.fact.zone
     }
@@ -326,30 +424,30 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn player_is_live(&self, player: PlayerId) -> Tri {
         self.game.is_live(player).into()
     }
+    // CR 506.4, 608.2h: as it was then, whatever combat is like now.
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
-        Some(
-            self.game
-                .state
-                .rules
-                .combat
-                .iter()
-                .find(|attack| same_incarnation(attack.attacker, self.fact.object))
-                .map(Attacker::attacked),
-        )
+        Some(self.fact.combat.attacked)
     }
     fn unblocked(&self) -> Tri {
-        self.game
-            .unblocked_attacker(|attacker| same_incarnation(attacker, self.fact.object))
-            .into()
+        self.fact.combat.unblocked.into()
+    }
+    fn blocked(&self) -> Tri {
+        self.fact.combat.blocked.into()
     }
     fn blocking(&self) -> Tri {
-        self.game
-            .state
-            .rules
-            .blocking_creatures
-            .iter()
-            .any(|blocker| same_incarnation(*blocker, self.fact.object))
-            .into()
+        self.fact.combat.blocking.into()
+    }
+    fn bears(&self, attachment: &str) -> Tri {
+        self.fact.bore(attachment).into()
+    }
+    fn transformed(&self) -> Tri {
+        self.game.was_transformed(self.fact).into()
+    }
+    fn base(&self) -> Option<Cow<'_, Characteristics>> {
+        Some(self.fact.base_characteristics())
+    }
+    fn unsupplied(&self) {
+        unsupplied(());
     }
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
         Some(self.fact.counter_balance(kind))

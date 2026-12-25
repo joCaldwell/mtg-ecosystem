@@ -6,27 +6,21 @@ use crate::compose::vars::BoundId;
 /// CR 701.41a: support defines its targets at announcement.
 pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
     let count = crate::operands::fixed_count(amount).ok_or_else(|| step("support", "amount"))?;
-    let mut filter = mtg_contracts::PermanentFilter::any().with_types([CardKind::Creature]);
+    let mut filter = Pred::creatures();
     if cx.context != Context::Spell && !cx.spell_source {
-        filter.predicate = Some(Pred(vec![Atom::IsNot {
+        filter.0.push(Atom::IsNot {
             object: Ref::Source,
-        }]));
+        });
     }
-    crate::operands::optional_targets(
+    let slot = crate::operands::bind_target(
         cx.program,
         cx.slots,
         "support",
-        count,
-        TargetDomain::BattlefieldPermanent,
-        filter,
+        vec![kir::TargetKind::permanent(filter)],
     )?;
-    let on = if count == 1 {
-        SetExpr::target(0)
-    } else {
-        SetExpr::Targets {
-            slots: (0..count).collect(),
-        }
-    };
+    let target = &mut cx.program.targets[slot as usize];
+    target.number = TargetNumber::up_to(count);
+    let on = targets::announced_set(cx, slot);
     Ok(cx.act(Verb::put_counters(
         on,
         kir::CounterKind::PlusOnePlusOne,
@@ -39,7 +33,7 @@ pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
 /// them, and puts N +1/+1 counters on it. Not targeted; a tie is the
 /// controller's choice and with no creature nothing happens.
 pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
-    let count = crate::operands::fixed_positive_amount(amount)?;
+    let count = cx.number(amount)?;
     let you = PlayerExpr::you(cx.context);
     let yours = || {
         Pred(vec![
@@ -70,6 +64,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
     filter.0.push(Atom::Toughness {
         cmp: Cmp::AtMost,
         value: least,
+        base: false,
     });
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
@@ -89,8 +84,9 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
                     pool: Ref::BoundVar { id: chosen.id() },
                 },
                 kir::CounterKind::PlusOnePlusOne,
-                Amount::Fixed { value: count },
+                count,
             ))),
+            keep: None,
         },
     })
 }
@@ -115,7 +111,7 @@ pub(super) fn incubate(
     e: &ast::EffectIncubate,
 ) -> Result<Instruction, Failure> {
     let controller = pilot_player(cx, &e.who)?;
-    let amount = pilot_amount(cx, &e.amount)?;
+    let amount = cx.number(&e.amount)?;
     repeated(cx, "incubate", e.times.as_deref(), |_| {
         kir::Node::Do(Verb::CreateTokens {
             controller: controller.clone(),
@@ -158,7 +154,7 @@ fn repeated(
         // pass and then N - 1 more, each pass complete before the next, and
         // N <= 0 performs none.
         Some(n) => {
-            let n = pilot_amount(cx, n)?;
+            let n = cx.number(n)?;
             let body = once(cx);
             return Ok(Instruction::Kernel {
                 source_block: cx.source_block,
@@ -235,6 +231,7 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                 var: cx.vars.bind().id(),
                 chooser,
                 domain: ChoiceDomain::Instructions {
+                    may_be_impossible: false,
                     options: vec![
                         Node::Do(Verb::put_counters(
                             SetExpr::One { object },
@@ -249,8 +246,10 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                     ],
                 },
                 body: Box::new(Node::Seq(vec![])),
+                keep: None,
             }),
         }),
+        keep: None,
     }
 }
 
@@ -302,6 +301,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     attacking: None,
                     counters: vec![],
                 })),
+                keep: None,
             }
         }
         // CR 701.34a: choose any number of permanents and/or players with
@@ -367,7 +367,9 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                         }),
                         amount: Amount::fixed(1),
                     })),
+                    keep: None,
                 }),
+                keep: None,
             }
         }
     }
@@ -382,7 +384,7 @@ pub(super) fn fight(
         // CR 608.2c, 701.14b: a creature named earlier; whether it still is
         // one is checked as it fights.
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, a)?,
-        _ => match super::filters::attached_host(cx, a, TargetRequirement::Creature)? {
+        _ => match super::filters::attached_host(cx, a, TargetRequirement::Permanent)? {
             Some(host) => host,
             None => fighter(cx, a)?,
         },
@@ -391,14 +393,14 @@ pub(super) fn fight(
     Ok(cx.act(Verb::Fight { first, second }))
 }
 
+/// CR 701.14b: a fighter that is not a creature on the battlefield at
+/// resolution deals and is dealt no damage; the runtime checks both.
 fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
     match object {
-        // CR 701.14a: an announced fighter must be a creature.
         ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
-            slot: printed_target(cx, object, TargetRequirement::Creature)?,
+            slot: printed_target(cx, object, TargetRequirement::Permanent)?,
+            member: None,
         }),
-        // CR 701.14b: a fighter that is not a creature on the battlefield at
-        // resolution deals and is dealt no damage; the runtime checks both.
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
             if crate::references::names_source(object) && cx.context != Context::Spell =>
         {
@@ -535,8 +537,11 @@ pub(super) fn monstrosity(
         object: Ref::Source,
     };
     let designation = ObjectDesignation::Monstrous;
-    let amount = Amount::Fixed {
-        value: fixed_positive_amount(amount)?,
+    let amount = match amount {
+        ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        fixed => Amount::Fixed {
+            value: fixed_positive_amount(fixed)?,
+        },
     };
     let already = Cond::Satisfies {
         object: Ref::Source,
@@ -645,18 +650,14 @@ pub(super) fn blight(
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
     let players = pilot_player(cx, who)?;
-    let amount = pilot_amount(cx, amount)?;
+    let amount = cx.number(amount)?;
     let member = cx.vars.bind();
     let chosen = cx.vars.bind();
     let (chooser, player) = if players.is_group() {
         let player = PlayerExpr::Is {
             who: Ref::BoundVar { id: member.id() },
         };
-        let each = kir::ChoiceBy::Each {
-            member: member.id(),
-            players,
-            decider: None,
-        };
+        let each = kir::ChoiceBy::each(member.id(), players);
         (each, player)
     } else {
         (kir::ChoiceBy::decision(players.clone()), players)
@@ -683,6 +684,7 @@ pub(super) fn blight(
                 kir::CounterKind::MinusOneMinusOne,
                 amount,
             ))),
+            keep: None,
         },
     })
 }
@@ -742,7 +744,7 @@ pub(super) fn airbend(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Inst
         },
         action: kir::PlayAction::Cast,
         holder: kir::PlayHolder::Owner,
-        cost: Some(kir::PermissionCost::mana(ManaCost::new(2, vec![]))),
+        cost: Some(kir::PlayPrice::instead(ManaCost::new(2, vec![]))),
         spend: None,
         until: kir::Until::Indefinite,
     };

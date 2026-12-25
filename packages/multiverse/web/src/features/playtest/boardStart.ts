@@ -8,14 +8,16 @@ import { faceOf } from "../../domain/table.ts";
 // unknown, so the engine refuses it and the player settles it.
 export type Session = Pick<PlaytestView["session"], "frame" | "cards">;
 export type Frame = Session["frame"];
-export type Playing = Exclude<BoardStart["seats"][number], string>["playing"];
+export type Playing = BoardStart["seats"][number];
 export type Card = Playing["hand"][number];
 export type Permanent = BoardStart["battlefield"][number];
 export type Token = Extract<Permanent["kind"], { token: unknown }>["token"];
 type Fact = BoardStart["unexplained"][number];
 export type FaceDownKind = Exclude<NonNullable<Permanent["face_down"]>, "unknown">;
-/** What a card remembers being chosen as it entered, or that nothing was; the engine never asks for a player. */
-export type Remembered = Exclude<NonNullable<Permanent["remembered"]>, { chosen: "player" }> | "nothing";
+/** One answer to a choice made as a card entered; the engine never asks for a player or a hidden one. */
+export type Chosen = Exclude<NonNullable<Permanent["remembered"]>[number], { chosen: "player" | "hidden" }>;
+/** What a card remembers being chosen as it entered, a choice at a time, or that nothing was. */
+export type Remembered = Chosen[] | "nothing";
 
 /** A deck dealt to a seat in the panel: its cards, the library shuffled. */
 export interface Deal {
@@ -26,7 +28,7 @@ export interface Deal {
   hand: DealtCard[];
   library: DealtCard[];
 }
-export interface DealtCard { handle: string; oracle_id: string; name: string }
+export interface DealtCard { printing?: string; handle: string; oracle_id: string; name: string }
 export const dealtCards = ({ commanders, hand, library }: Deal): DealtCard[] => [...commanders, ...hand, ...library];
 /** What the player settled in the panel. None of it changes the playtest. */
 export interface BoardChoices {
@@ -81,24 +83,15 @@ export const shownBy = (f: Pick<Frame, "objects">, id: string): string => JSON.s
   return [card, face, face_down, ...(copied === undefined ? [] : [copied])];
 }));
 
-/** The playtest seats still in the game, you first. */
+/** The playtest seats still in the game, you first: the game's own seats, in order. */
 export const liveSeats = (f: Frame): number[] => [0, ...f.opponents.flatMap((o, i) => o.defeated_turn === null ? [i + 1] : [])];
-/** The playtest seat in each of the engine's four, null where nobody plays.
- * With three opponents or fewer every seat keeps its place. */
-export function engineSeats(f: Frame): (number | null)[] {
-  const live = liveSeats(f);
-  return [0, 1, 2, 3].map((at) => f.opponents.length <= 3 ? (live.includes(at) ? at : null) : live[at] ?? null);
-}
-/** The engine's turn number for a playtest turn ("your" count) at an engine
- * seat. The engine counts every seat's turn, and the live game shows a round
- * per four, unused seats and players who left included, so a game opens on the
- * round the playtest called its turn. */
-export const engineTurn = (turn: number, seat: number) => (Math.max(1, turn) - 1) * 4 + seat + 1;
+/** The round a game opens on: the playtest's turn, which counts yours. */
+const roundOf = (f: Frame) => Math.max(1, f.turn);
 export const seatMode = (f: Frame, seat: number, choices: BoardChoices): Opponents[number] =>
   choices.modes[seat] ?? (f.opponents[seat - 1]?.deck ? "bot" : "passive");
-/** How seats 1-3 play; an unused seat's mode says nothing. */
+/** How each opponent in the game plays. */
 export const opponentModes = (f: Frame, choices: BoardChoices): Opponents =>
-  engineSeats(f).slice(1).map((seat) => seat === null ? "passive" : seatMode(f, seat, choices)) as Opponents;
+  liveSeats(f).slice(1).map((seat) => seatMode(f, seat, choices));
 const dealFor = (f: Frame, seat: number, choices: BoardChoices) =>
   seatMode(f, seat, choices) === "bot" && !f.opponents[seat - 1]?.deck ? choices.deals[seat] : undefined;
 
@@ -172,12 +165,12 @@ export const tokenIds = ({ frame: f, cards }: Session): string[] =>
 
 /** `tokens`: the catalog's facts for `tokenIds`, their best makers first. */
 export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record<string, KnownToken>>, choices: BoardChoices = NO_CHOICES): BoardStart {
-  const seats = engineSeats(f);
+  const seats = liveSeats(f);
   const at = (seat: number) => seats.indexOf(seat);
   const held = (zone: Zone) => f.zones[zone].filter((id) => !leftOut(f, choices, id));
   const onField = held("battlefield").flatMap((id) => pileCards(f, id));
   const stateOf = (seat: number) => seat ? f.opponents[seat - 1]! : f.player;
-  const bearers = new Set(liveSeats(f).map((seat) => stateOf(seat).ring_bearer));
+  const bearers = new Set(seats.map((seat) => stateOf(seat).ring_bearer));
   const thisTurn = (mark: { turn: number; seat: number } | undefined) => mark?.turn === f.turn && mark.seat === f.active;
   const noted = (names: (effect: NonNullable<Frame["effects"]>[number]) => boolean): Fact[] => f.effects?.some(names) ? ["note"] : [];
   const sizeSet = (obj: TableObject): Fact[] => obj.power !== null || obj.toughness !== null ? ["power_toughness_set"] : [];
@@ -196,7 +189,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     const obj = f.objects[id]!;
     return obj.token && obj.owner === seat && obj.oracle_id === oracleId;
   });
-  const dealtOut = new Set(liveSeats(f).flatMap((seat) => dealFor(f, seat, choices)?.commanders.map((c) => commanderOut(seat, c.oracle_id)) ?? []));
+  const dealtOut = new Set(seats.flatMap((seat) => dealFor(f, seat, choices)?.commanders.map((c) => commanderOut(seat, c.oracle_id)) ?? []));
 
   const isCard = (obj: TableObject) => !obj.token || dealtOut.has(obj.id);
   function kind(obj: TableObject): Permanent["kind"] {
@@ -220,7 +213,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       attached_to: obj.attached_player === undefined ? host : { player: at(obj.attached_player) },
       class_level: obj.class_level ?? null, prepared: !!obj.prepared, monstrous: !!obj.monstrous, goaded_by: (obj.goaded ?? []).map(at),
       unlocked: pileCards(f, id).some((card) => !f.objects[card]!.face_down && hasType(playedCard(cards, f.objects[card]!), "Room")) ? (["left", "right"] as const).filter((half) => !obj.locked?.includes(half)) : [],
-      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
+      phased_out: !!obj.phased_out, ring_bearer: bearers.has(id), ...(answer === "nothing" ? { nothing_chosen: true } : { remembered: answer ?? [] }), ...(exiled ? { exiled_with: exiled } : {}), ...(saidNoEffect(f, choices, id) ? { no_effect_running: true } : {}),
       ...(obj.covered?.length ? { merged: obj.covered.map(component) } : {}),
       unexplained: [...sizeSet(obj), ...noted((effect) => effect.cards.includes(id)),
         ...(obj.attacking !== null ? ["attacking" as const] : []), ...(obj.blocking ? ["blocking" as const] : [])],
@@ -238,7 +231,7 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
     // A card left out of a dealt hand is replaced from the top of its library.
     const drawn = deal ? [...deal.hand, ...deal.library].filter(inGame) : [], size = deal?.hand.length ?? 0;
     const took = (id: string) => Object.fromEntries(seats.flatMap((other, i) => {
-      const damage = other === null ? 0 : stateOf(other).commander_damage[id];
+      const damage = stateOf(other).commander_damage[id];
       return damage ? [[i, amount(damage)]] : [];
     }));
     // One on the stack is in no list a commander could be found in.
@@ -272,10 +265,10 @@ export function boardStart({ frame: f, cards }: Session, tokens: Readonly<Record
       commanders, ...zones, unexplained,
     };
   }
-  const monarch = seats.findIndex((seat) => seat !== null && stateOf(seat).monarch);
+  const monarch = seats.findIndex((seat) => stateOf(seat).monarch);
   return {
-    seats: seats.map((seat) => seat === null ? "unused" : { playing: player(seat) }) as BoardStart["seats"],
-    active: at(f.active), turn: engineTurn(f.turn, at(f.active)), step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
+    seats: seats.map(player),
+    active: at(f.active), round: roundOf(f), turn: (roundOf(f) - 1) * seats.length + at(f.active) + 1, step: STEPS[f.phase], lands_played: choices.lands ?? f.lands_played ?? 0,
     monarch: monarch < 0 ? null : monarch, day_night: f.day_night === "neither" ? null : f.day_night,
     // Timestamp order (CR 613.7); a permanent without one is older than any with.
     battlefield: held("battlefield").sort((a, b) => (f.objects[a]!.timestamp ?? 0) - (f.objects[b]!.timestamp ?? 0)).map(permanent),

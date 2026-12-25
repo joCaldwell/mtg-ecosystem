@@ -95,6 +95,10 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     if let Some(counters) = counters {
         return with_counters(cx, what, optional.is_some(), counters);
     }
+    if let (None, None, Some((what, _))) = (who, optional, crate::operands::chosen_cards_of(what)) {
+        let to = Destination::exile();
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let mover = if let Some(who) = who {
         if let Some(pick) = moving::own_pick(cx, who, what, Destination::exile())? {
@@ -114,11 +118,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     } else {
         None
     };
-    // CR 608.2d, 607.2a: or a card you choose from your own hand.
+    // CR 608.2d, 607.2a: or a card you choose from your own hand, or chance
+    // does from your graveyard.
     let chosen = crate::operands::chosen_cards(what, &Owner::Your)
         .ok()
         .flatten()
-        .filter(|c| c.from == ast::Zone::Hand && mover.is_none());
+        .filter(|c| (c.from == ast::Zone::Hand || c.random) && mover.is_none());
     let movement = match chosen {
         Some(cards) => moving::picked(cx, PlayerExpr::you(cx.context), cards, Destination::exile()),
         None => exile_object(cx, what, mover)?,
@@ -239,7 +244,7 @@ pub(super) fn exile_object(
                 },
             )?,
         };
-        let amount = pilot_amount(cx, count)?;
+        let amount = cx.number(count)?;
         return Ok(cx.act(Verb::ExileLibraryTop {
             player,
             amount,
@@ -280,7 +285,7 @@ pub(super) fn exile_object(
         }));
     }
     let to = Destination::exile();
-    let what = moving::which(cx, what, &to, TargetRequirement::Permanent)?;
+    let what = moving::which(cx, what, &to, TargetRequirement::Object)?;
     Ok(cx.act(Verb::Move { what, to }))
 }
 
@@ -402,10 +407,11 @@ pub(super) fn casts_hit(sentence: &ast::Sentence) -> bool {
     let [ast::Effect::PlayCard(play)] = sentence.steps.as_slice() else {
         return false;
     };
-    let Ok((play, kir::PlayCost::Free)) = play_card::offered(play) else {
+    let Ok((play, Some(price))) = play_card::offered(play) else {
         return false;
     };
-    reveal::plain(sentence)
+    price == kir::PlayPrice::free()
+        && reveal::plain(sentence)
         && play.action == ast::CardPlayInstructionAction::Cast
         && play.from.is_none()
         && play.from_among.is_none()
@@ -515,7 +521,7 @@ pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
         },
         action: kir::PlayAction::Cast,
         spell: filter,
-        cost: kir::PlayCost::Free,
+        cost: Some(kir::PlayPrice::free()),
         any_number: false,
         graveyard_exile: false,
     })
@@ -586,7 +592,7 @@ pub(super) fn discover(
     if !matches!(&**who, ast::PlayerRef::You(_)) {
         return Err(step("discover", "player"));
     }
-    let value = pilot_amount(cx, amount)?;
+    let value = cx.number(amount)?;
     let found = kir::Pred(vec![
         kir::Atom::NotType {
             kind: CardKind::Land,

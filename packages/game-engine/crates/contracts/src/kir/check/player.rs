@@ -148,7 +148,7 @@ impl VerbDesc for Player {
                     ..
                 },
             )) => {
-                walk.audit_evaluated_player(player)?;
+                walk.names(player)?;
                 if random && amount.is_none() && what.is_none() {
                     return kind("random discard requires a count");
                 }
@@ -191,24 +191,20 @@ impl VerbDesc for Player {
                         player,
                         object: Ref::Source,
                         stat: Stat::Power | Stat::Toughness,
-                    } if walk.env.context != Context::Spell => walk.audit_evaluated_player(player),
+                    } if walk.env.context != Context::Spell => walk.names(player),
                     Verb::ExchangeLife { .. } => unaudited("exchanged value"),
                     // CR 500.8: one or more whole combat or main phases.
                     Verb::AddPhases { phases } if !phases.is_empty() => Ok(()),
                     Verb::AddPhases { .. } => kind("no phase added"),
-                    Verb::AddTurns { player, count } if *count > 0 => {
-                        walk.audit_evaluated_player(player)
-                    }
+                    Verb::AddTurns { player, count } if *count > 0 => walk.names(player),
                     Verb::AddTurns { .. } => kind("no turn added"),
-                    Verb::LoseMana { player } => walk.audit_evaluated_player(player),
+                    Verb::LoseMana { player } => walk.names(player),
                     Verb::Skip {
                         player,
                         what,
                         times,
                         during,
-                    } if what.skipped_by_effect(*times, *during) => {
-                        walk.audit_evaluated_player(player)
-                    }
+                    } if what.skipped_by_effect(*times, *during) => walk.names(player),
                     Verb::Skip { .. } => kind("skipped part"),
                     _ => foreign(verb),
                 }?;
@@ -221,6 +217,7 @@ impl VerbDesc for Player {
         match verb {
             Verb::AddPhases { .. }
             | Verb::AddTurns { .. }
+            | Verb::GameResult { .. }
             | Verb::LoseMana { .. }
             | Verb::Skip { .. }
             | Verb::SetDayNight { .. } => Ok(()),

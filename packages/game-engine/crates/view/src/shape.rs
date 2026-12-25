@@ -4,6 +4,7 @@ use crate::{GroupSpend, TapPayKind, VisibleMana};
 use mtg_contracts::mana_spend::{self, Fund};
 use mtg_contracts::{
     Color, ManaCost, Quantity,
+    card_names::CardNameFilter,
     kir::{Declaration, SpendAs},
 };
 use mtg_contracts::{ManaTest, SourceMark, SourceMarks};
@@ -50,6 +51,15 @@ pub enum Shape<S: Space = Viewer> {
         min: Quantity,
         max: Option<Quantity>,
     },
+    /// CR 201.4: the name of any card that fits `filter`, in this match or
+    /// not. The host's card name search finds them.
+    Name {
+        filter: CardNameFilter,
+        /// The fitting names of cards everyone can see, opponents' first.
+        suggestions: Vec<NameSuggestion>,
+        /// A name that fits, for a player who gives none.
+        fallback: String,
+    },
     Pay {
         /// What this payment is for, derived from the pending payment. Saved
         /// only inside a retained issued decision, which restore re-derives and
@@ -72,6 +82,14 @@ pub enum Shape<S: Space = Viewer> {
         pool: ManaPool,
         step: PayStep,
     },
+}
+
+/// One name of the card `candidate`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NameSuggestion {
+    pub candidate: u32,
+    pub name: String,
 }
 
 /// The symbols a spell owes and which mana may pay them.
@@ -139,6 +157,15 @@ impl<S: Space> Shape<S> {
                 default_amounts,
             },
             Self::Number { min, max } => Shape::Number { min, max },
+            Self::Name {
+                filter,
+                suggestions,
+                fallback,
+            } => Shape::Name {
+                filter,
+                suggestions,
+                fallback,
+            },
             Self::Pay {
                 anchor,
                 cost,
@@ -189,6 +216,9 @@ pub struct Declare {
     pub rows: Vec<DeclareRow>,
     /// The pairs with a requirement or a price.
     pub pairs: Vec<DeclarePair>,
+    /// What each charge named in `pairs` costs (CR 508.1h, 509.1d).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prices: Vec<DeclarePrice>,
     /// The candidates with a requirement or a number of creatures of their own.
     pub ends: Vec<DeclareEnd>,
     /// For any two that name candidates, one holds the other or they are apart.
@@ -220,6 +250,18 @@ pub struct DeclarePair {
     pub wants: u32,
     /// 0 when free. One payment covers a row's pairs that share a charge.
     pub charge: u32,
+}
+
+/// The price of a row's `charge` were its creature declared alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarePrice {
+    pub row: u32,
+    pub charge: u32,
+    pub mana: ManaCost,
+    /// Symbols paid with either color, or with life (CR 107.4e-f).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hybrid: Vec<mtg_contracts::ColorHybridSymbol>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -275,6 +317,13 @@ pub enum JointRule {
     WeightAtLeast {
         weights: Vec<Quantity>,
         min: Quantity,
+    },
+    /// CR 601.2c: the picks of `slots` all have one key, or each a key of its
+    /// own. One key per candidate in table order.
+    Keys {
+        slots: Vec<u32>,
+        keys: Vec<u32>,
+        same: bool,
     },
     /// The number of nonempty slots among `slots` lies in `[min, max]`; a
     /// slot listed n times counts n times. It counts subjects, not picks.
@@ -432,18 +481,13 @@ pub enum PayStep {
         /// first, then request the newly offered symbol explicitly. The live
         /// client leaves all picks open so the engine can reassign them together.
         tap_payers: Vec<TapPayer>,
-        /// Reservations in answer order with assigned symbols. No tap occurs until payment.
+        /// Reservations in answer order with assigned symbols. Nothing is tapped
+        /// or exiled until payment.
         tapped: Vec<TapPick>,
         /// CR 701.67b: how many taps beyond `tapped` can still pay under
         /// waterbend: the generic mana of its cost that is left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waterbend: Option<u32>,
-        /// CR 601.2h, 702.66a: how many cards in the payer's graveyard could
-        /// pay this spell's generic mana, from the first question on. They
-        /// are chosen after `PayAnswer::Finish`, which asks for them once the
-        /// mana made can pay the rest.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        delve: Option<u32>,
         equivalent: bool,
     },
     Spend {
@@ -467,7 +511,8 @@ pub enum CreaturePayer {
 }
 
 /// A permanent that may tap to pay one of the listed ways (CR 701.67a,
-/// 702.51a, 702.126a).
+/// 702.51a, 702.126a), or a card in the payer's graveyard that delve may exile
+/// for generic mana (CR 702.66a).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
@@ -490,7 +535,8 @@ pub struct TapPick {
 /// One way a tap pays: the keyword it pays under (CR 702.51a convoke: a
 /// creature, for generic or one of its colours; CR 702.126a improvise: an
 /// artifact, for generic; CR 701.67a waterbend: either, for the generic of the
-/// waterbend cost) and the symbol it pays. Only a convoke tap convokes the
+/// waterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)
+/// and the symbol it pays. Only a convoke tap convokes the
 /// spell (CR 702.51c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -543,6 +589,10 @@ pub struct ManaOption {
     /// The mana carries a spend restriction (CR 106.6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restricted: bool,
+    /// With `restricted`: what the mana may be spent on or does when spent, as
+    /// the pool says it ([`VisibleManaRule::label`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule: String,
     /// With `restricted`: this payment may spend the mana (CR 106.6).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub eligible: bool,
@@ -622,7 +672,8 @@ impl ManaOption {
         !self.taps
             && self.then <= ManaSteps::Harmless
             && (paid || !self.hybrid.is_empty())
-            && (self.effects.iter()).all(|effect| matches!(effect, ManaEffect::Step { .. }))
+            && (self.effects.iter())
+                .all(|effect| matches!(effect, ManaEffect::Step { .. } | ManaEffect::LastUse))
     }
 }
 
@@ -643,6 +694,19 @@ pub enum ManaEffect {
     Sacrifice {
         source: bool,
     },
+    /// Exiles the source itself, or (false) a chosen permanent or card.
+    Exile {
+        source: bool,
+    },
+    /// Returns the source itself, or (false) a chosen permanent, to its
+    /// owner's hand.
+    ReturnToHand {
+        source: bool,
+    },
+    /// Discards cards.
+    Discard,
+    /// CR 702.177a: uses up an ability that may be activated only once.
+    LastUse,
     /// Taps or otherwise uses another chosen object.
     TapOther,
     /// CR 118.3, 122.1: removes a fixed number of counters from the source
@@ -657,6 +721,29 @@ pub enum ManaEffect {
         text: String,
     },
     Other,
+}
+
+impl ManaEffect {
+    /// Whether the source itself leaves.
+    pub fn takes_source(&self) -> bool {
+        matches!(
+            self,
+            Self::Sacrifice { source: true }
+                | Self::Exile { source: true }
+                | Self::ReturnToHand { source: true }
+        )
+    }
+
+    /// Whether it gives up a permanent or card other than the source.
+    pub fn takes_another(&self) -> bool {
+        matches!(
+            self,
+            Self::Sacrifice { source: false }
+                | Self::Exile { source: false }
+                | Self::ReturnToHand { source: false }
+                | Self::Discard
+        )
+    }
 }
 
 #[mtg_de::via_value]
@@ -674,6 +761,9 @@ pub enum Answer {
     },
     Number {
         value: Quantity,
+    },
+    Name {
+        name: String,
     },
     Pay {
         pay: PayAnswer,

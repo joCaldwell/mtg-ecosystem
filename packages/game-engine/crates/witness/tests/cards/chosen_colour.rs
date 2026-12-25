@@ -82,9 +82,9 @@ fn an_anchor_word_says_what_it_does_and_keeps_its_trigger() {
     exec(&mut g, "cast 0; pay 1..=4; choice");
     let mut offered = g.observe_seat(0).decision_context.unwrap().candidates;
     offered.truncate(2);
-    for (ability, option) in (0..).zip(offered) {
+    for option in offered {
         let source = option.source.unwrap();
-        assert_eq!((source.ability, source.object), (Some(ability), None));
+        assert_eq!(source.object, None);
         assert!(source.text.starts_with(&option.text));
     }
     exec(&mut g, "inst 0; settle; to_turn 0; chk exile=1");

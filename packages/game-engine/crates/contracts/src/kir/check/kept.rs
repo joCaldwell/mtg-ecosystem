@@ -65,6 +65,8 @@ struct KeptStep {
     /// CR 118.12: for a step that records a decision, whether an `If`
     /// guards it ([`crate::kir::decided_step`]'s path is not empty).
     decision: Option<bool>,
+    /// CR 603.12: the payment itself, for "When you do".
+    pay: Option<Box<Pay>>,
     /// CR 611.2c: how long the step's own continuous effect lasts, for a
     /// later effect over the set it captured.
     until: Option<Until>,
@@ -90,7 +92,7 @@ pub(super) struct StepProducer {
     acts_on: Option<SetExpr>,
     /// Even an empty mandatory discard or sacrifice round settles its
     /// player projection. A guarded leaf can skip the round altogether.
-    pub(super) settled_group_movement: bool,
+    pub(super) settled_players: bool,
     /// CR 603.12: whether "When you do" may read this step, and whether
     /// it then leaves one movement ([`signatures::performed_movement`]).
     pub(super) performed: Result<bool, signatures::PerformedRejection>,
@@ -149,14 +151,18 @@ impl StepProducer {
             known_before: false,
             left_battlefield: false,
             acts_on: None,
-            settled_group_movement: false,
+            settled_players: false,
             performed: Err(signatures::PerformedRejection::Producer),
         }
     }
 
     fn of(node: &Node, singles: Singles<'_>, shown: &dyn Fn(u32) -> bool) -> Option<Self> {
         if node.projects_players() {
-            return Some(Self::projection(StepRole::Player));
+            return Some(Self {
+                // An empty round of answers is recorded too.
+                settled_players: node.done_by().is_none(),
+                ..Self::projection(StepRole::Player)
+            });
         }
         if node.projects_number() {
             return Some(Self::projection(StepRole::Amount));
@@ -179,7 +185,7 @@ impl StepProducer {
                 )
             ),
             acts_on: verb.acted_set().cloned(),
-            settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
+            settled_players: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
                 .map(|verb| signatures::performed_movement(verb).is_some()),
         })
@@ -289,10 +295,7 @@ impl Walk<'_, '_> {
     pub(super) fn gathers(&self, node: &Node) -> bool {
         node.kept().is_some()
             && node.verb().is_none()
-            && !matches!(
-                node.unnamed(),
-                Node::If { .. } | Node::IfPays { .. } | Node::Optional { .. }
-            )
+            && !matches!(node.unnamed(), Node::If { .. } | Node::Optional { .. })
             && node.controller_creation().is_some()
     }
 
@@ -309,6 +312,7 @@ impl Walk<'_, '_> {
                 id,
                 producer,
                 decision: None,
+                pay: None,
                 until: None,
                 provable: Some((false, Home::Stay)),
             });
@@ -370,10 +374,7 @@ impl Walk<'_, '_> {
 
     /// Whether every member of `what` is on the battlefield.
     fn all_permanents(&self, what: &SetExpr) -> bool {
-        let target = |slot: u32| {
-            self.domain(slot)
-                .is_ok_and(TargetDomain::is_battlefield_permanent)
-        };
+        let target = |slot: u32| self.permanent_target(slot) == Ok(true);
         match what {
             SetExpr::One {
                 object: Ref::Source,
@@ -382,7 +383,7 @@ impl Walk<'_, '_> {
                     && self.env.source_zone == FunctioningZone::Battlefield
             }
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => target(*slot),
             SetExpr::One {
                 object: Ref::EventObject { role },
@@ -461,6 +462,11 @@ impl Walk<'_, '_> {
             } if filter.is_empty() => self.producer(*id),
             _ => None,
         }
+    }
+
+    /// CR 118.12: the payment saved as `id`.
+    pub(super) fn kept_payment(&self, id: u32) -> Option<Box<Pay>> {
+        self.kept_step(id)?.pay.clone()
     }
 
     /// CR 118.12: whether an `If` guards the decision saved as `id`.
@@ -555,16 +561,8 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let kept = self.give(node)?;
         let node = node.unnamed();
-        let final_followup = !in_control
-            && last
-            && (matches!(
-                node,
-                Node::Reflexive {
-                    when: ReflexiveWhen::Did { .. },
-                    ..
-                }
-            ) || matches!(node, Node::IfPays { .. }) && node.reflexive_payment().is_some());
-        // CR 603.7a: a condition or payment may guard one delayed trigger.
+        let final_followup = !in_control && last && matches!(node, Node::Reflexive { .. });
+        // CR 603.7a: a condition may guard one delayed trigger.
         let delay = !in_control && node.guarded_delay().is_some();
         // CR 608.2c, 611.2c: a direct member may be a continuous instruction
         // over a battlefield query; later members read the set it captured.
@@ -598,9 +596,8 @@ impl Walk<'_, '_> {
         // in one event, and that set may be an earlier step's result.
         let owners = !in_control && node.returned_to_owners().is_some();
         // CR 608.2c: a member reads earlier steps directly or
-        // through single-child control bodies (`control_body`);
-        // an object choice reads them in its domain only (its
-        // body is walked `nested`, without them).
+        // through control bodies performed once (`control_body`,
+        // a choice's body or option).
         let direct = final_followup
             || matches!(
                 node,
@@ -608,12 +605,8 @@ impl Walk<'_, '_> {
                     | Node::If { .. }
                     | Node::Optional { .. }
                     | Node::Attempt { .. }
-                    | Node::IfPays { .. }
-                    | Node::UnlessPays { .. }
-                    | Node::Choose {
-                        domain: ChoiceDomain::Objects { .. },
-                        ..
-                    }
+                    | Node::Pay(_)
+                    | Node::Choose { .. }
                     | Node::ForEach {
                         over: Domain::Players { .. },
                         ..
@@ -668,6 +661,10 @@ impl Walk<'_, '_> {
                 id,
                 producer,
                 decision,
+                pay: match node {
+                    Node::Pay(pay) => Some(Box::new(pay.clone())),
+                    _ => None,
+                },
                 until: own_until.cloned(),
             });
         }

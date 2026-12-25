@@ -131,7 +131,7 @@ impl Game {
     }
     /// Advance to the next decision, keeping each seat's published `Revealed`
     /// table events as `(player, from, cards, source, looked)`.
-    pub fn advance_reveals(&mut self) -> [Vec<Reveal>; 4] {
+    pub fn advance_reveals(&mut self) -> mtg_view::Seats<Vec<Reveal>> {
         let (_, events) = self.advance_with_table_events(Budget::unlimited());
         events.map(|seat| {
             seat.into_iter()

@@ -127,6 +127,9 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
   const done = (options: ReactNode, trayed: boolean, progress: string | null = null): LiveForm => ({ options, trayed, progress, answer });
   const mark = (option: Option) => option.color ? <PlayManaSymbol symbol={option.color} /> : media(option);
   switch (control.kind) {
+    // Its own stage names the card (use-live-stage.tsx).
+    case 'name':
+      return done(null, false);
     case 'quantity': {
       const min = shape.shape === 'number' ? shape.min : '0', max = shape.shape === 'number' ? shape.max ?? null : null;
       const name = reason.reason === 'announce_x' ? 'X' : null;
@@ -171,7 +174,7 @@ export function liveForm({ request, labels, context, control, draft, onDraft, on
           {slot.options.map((option) => {
             const id = `${s}/${option.id}`;
             return <TableActionStepper key={id} label={option.label} media={mark(option)} value={draftValue(draft, id) || '0'} min="0"
-              max={String(slot.repeat ? slot.maximum : 1)} up={total < BigInt(slot.maximum)} disabled={disabled}
+              max={String(slot.repeat ? slot.maximum : 1)} up={total < BigInt(slot.maximum)} disabled={disabled} sends
               onChange={(next) => onDraft(setDraftValue(draft, id, next))}><PlayManaText text={option.label} /></TableActionStepper>;
           })}
         </Fragment>;

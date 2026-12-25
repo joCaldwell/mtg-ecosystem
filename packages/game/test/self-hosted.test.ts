@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, request } from "node:http";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,14 +98,14 @@ test("a board is checked and started on the owner's server over the relay", asyn
     f.local.checkBoard = async () => ({ state: "checked", identity, refusals: refusals as never });
     assert.deepEqual((await post("/api/games/board/check", {})).admission, { state: "refused", refusals });
     f.local.checkBoard = check;
-    const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], deck_id: f.deck, request_id: "self_hosted_board_01" });
-    assert.match((await launch("person")).error, /opponents/);
+    const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], board_seats: [0, 1, 2, 3], deck_id: f.deck, request_id: "self_hosted_board_01" });
+    assert.match((await launch("person")).error, /opponent/);
     const { game } = await launch("bot");
     assert.deepEqual([game.state, game.bots], ["active", null]);
     assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));
     // The game as a board comes back the same way, or the reason it can't yet.
     const read = (path: string) => f.api(`/api/games/${game.id}/${path}`, {}).then(r => r.json());
-    assert.deepEqual((await read("board")).board, { state: "ready", before: "pause", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] } });
+    assert.deepEqual((await read("board")).board, { state: "ready", before: "pause", started: { turn: 3 }, export: { board: { turn: 9 }, dropped: [] }, seats: [0, 1, 2, 3] });
     f.local.board = async () => ({ started: {}, answer: { state: "not_now", reason: "deciding" } }) as never;
     assert.deepEqual([(await read("board")).board, await read("board/ready")], [{ state: "not_now", reason: "deciding" }, { not_now: "deciding" }]);
     f.setStatus({ rule_fault: true }); await until(() => f.record(game.id).state === "paused", "rules error");
@@ -151,8 +151,7 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     assert.ok(f.calls.filter(c => c === `ensure:${game.id}`).length > ensures);
     assert.equal(resumed.id, game.id);
 
-    // Removing the server revokes its key: the open connection is closed by
-    // the next heartbeat, and a reconnect learns it was removed for good.
+    // Removing the server interrupts the game and revokes the key on reconnect.
     assert.equal((await f.api(`/api/servers/${f.server.id}`, { method: "DELETE" })).status, 200);
     await until(() => f.record(game.id).state === "interrupted", "removal interrupts");
     assert.equal(f.record(game.id).outcome, null); assert.equal(f.record(game.id).consumers_stopped, true);
@@ -180,23 +179,26 @@ test("replies to the site's own requests never spend the relay's frame budget", 
   } finally { await f.close(); }
 });
 
-test("the relay refuses keys in URLs, browser origins and unknown keys; hello is strict", async () => {
-  const f = await fixture();
+test("the relay checks upgrades and hello, then disconnects a banned owner", async () => {
+  const f = await fixture({ heartbeat_ms: 20 });
   try {
     const upgrade = (headers: Record<string, string>, path = "/api/servers/relay") => new Promise<number>(resolve => {
-      import("node:http").then(({ request }) => {
-        const req = request(f.base + path, { headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": randomBytes(16).toString("base64"), ...headers } });
-        req.on("response", res => { res.resume(); resolve(res.statusCode!); });
-        req.on("upgrade", (res, socket) => { socket.destroy(); resolve(res.statusCode!); });
-        req.on("error", () => resolve(0));
-        req.end();
-      });
+      const req = request(f.base + path, { headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": randomBytes(16).toString("base64"), ...headers } });
+      req.on("response", res => { res.resume(); resolve(res.statusCode!); });
+      req.on("upgrade", (res, socket) => { socket.destroy(); resolve(res.statusCode!); });
+      req.on("error", () => resolve(0));
+      req.end();
     });
     assert.equal(await upgrade({}), 401);
     assert.equal(await upgrade({ Authorization: `Bearer mvh_${randomBytes(32).toString("base64url")}` }), 401);
     assert.equal(await upgrade({ Authorization: `Bearer ${f.key}`, Origin: f.base }), 403);
     assert.equal(await upgrade({}, `/api/servers/relay?key=${f.key}`), 404);
-    assert.equal(await upgrade({ Authorization: `Bearer ${f.key}` }), 101);
+    const bridge = f.connect();
+    await f.online(f.server.id);
+    f.db.prepare("UPDATE users SET standing = 'banned' WHERE id = ?").run(OWNER.user_id);
+    let revoked = false;
+    void bridge.done.then(result => { revoked = result === "revoked"; });
+    await until(() => revoked, "ban closes the open relay");
     const hello = { type: "hello", version: 1, server_version: "0.1.0", platform: "Linux x64", identity, human_origin: HUMAN, lifecycle_qualified: true, payload_sha256: "e".repeat(64) };
     assert.ok(parseHello(hello)); assert.ok(parseHello({ ...hello, payload_sha256: null }));
     for (const bad of [{ human_origin: "http://example.com:1" }, { human_origin: "http://localhost:8791" }, { version: 2 }, { identity: { ...identity, catalog_sha256: "x" } }, { lifecycle_qualified: "yes" }, { payload_sha256: "E".repeat(64) }, { payload_sha256: undefined }])

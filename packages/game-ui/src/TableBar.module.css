@@ -193,6 +193,7 @@
 .goFrame, .statusFrame { display: inline-flex; align-items: center; min-width: 0; }
 .goFrame { display: block; white-space: normal; text-wrap: balance; overflow-wrap: break-word; }
 .goKeys { margin-inline-start: 8px; vertical-align: middle; }
+.goKeys[data-idle] { visibility: hidden; }
 .goFrame [data-gone] { display: none; }
 .statusFrame { gap: 10px; }
 .go[data-flowing] > .goFrame, .status[data-flowing] > .statusFrame { flex-shrink: 0; }

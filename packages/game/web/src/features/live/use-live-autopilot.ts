@@ -9,7 +9,7 @@ import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
 import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
-import { canonical, nothingToChoose, sourceName, type Move, type TableRules } from './live-table-model.ts';
+import { canonical, nothingToChoose, paymentOf, sourceName, spendsItself, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
 /** How long presses on the stops pause before the host lets go of one taken away. */
@@ -176,8 +176,12 @@ export function useLiveAutopilot({
   // once and shows no step. Core still asks every seat about opening-hand
   // actions (CR 103.6) so no seat learns who holds one.
   // A look that took in cards waits, though none may be taken: they are seen.
-  const forced = !hostPass && !!request && request.player === view.viewer && nothingToChoose(request)
-    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length);
+  // The Pay the player last said: the payment and the step it was said at.
+  const [saidPay, setSaidPay] = useState<{ readonly payment: string; readonly token: string } | null>(null);
+  const spending = saidPay && request && request.player === view.viewer ? spendsItself(request, saidPay.payment) : null;
+  const sayPay = (at: DecisionRequest | null) => setSaidPay(at && { payment: paymentOf(at), token: at.token });
+  const forced = !hostPass && !!request && request.player === view.viewer && (!!spending || (nothingToChoose(request)
+    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length)));
   // A search that finds nothing says so for a moment before it is answered.
   const fruitless = forced && request.reason.reason === 'search_library';
   const [read, setRead] = useState('');
@@ -213,7 +217,10 @@ export function useLiveAutopilot({
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (warn && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (!warn || !dialog.current || dialog.current.open) return;
+    dialog.current.showModal();
+    // Pass answers Space; Escape keeps priority.
+    dialog.current.querySelector<HTMLElement>('[aria-keyshortcuts="Space"]')?.focus();
   }, [warn]);
   const keepMana = () => {
     latched.current.add(requestKey);
@@ -233,10 +240,10 @@ export function useLiveAutopilot({
       else if (!result || result.status?.open?.token === token) setAsking((was) => was?.key === key ? { key, to: 'player' } : was);
     });
   };
-  // Floating mana: the host passes only when asked, so the warning comes first.
-  const floatWarn = () => manaWarning && !view.stack.length;
   /** Mana the player would lose as this step ends (core's `emptying`). */
   const emptying = () => (view.players.find((p) => p.player === view.viewer)?.mana ?? []).filter((mana) => mana.emptying);
+  /** Whether passing asks first: the host says the emptying mana could still do something; until it has judged this decision, any such mana counts. */
+  const floatWarn = (token: string) => manaWarning && !view.stack.length && (pilotStatus?.open?.token === token ? !!pilotStatus.open.floating : emptying().length > 0);
   useEffect(() => {
     // A verdict by stops since changed waits for the host's next one.
     if (!passing || !request || askState || inFlight || move || waiting || hostSent.current !== hostKey) return;
@@ -247,13 +254,13 @@ export function useLiveAutopilot({
       answerBy(token, key, hostPassStops(stops, next, ruleList, full, rules.mutes));
       return;
     }
-    if (hostPass.floating && floatWarn()) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
+    if (floatWarn(token)) { if (current && !warn) setWarning({ key, go: () => answerBy(token, key) }); return; }
     answerBy(token, key);
   });
   /** Passes the open decision for the player, warning first about floating mana. */
   const passNow = (confirmed = false) => {
     if (passIndex === null) return;
-    if (!confirmed && floatWarn() && emptying().length) {
+    if (!confirmed && asked && floatWarn(asked.token)) {
       if (!warn) setWarning({ key: passKey, go: () => passNow(true) });
       return;
     }
@@ -266,7 +273,7 @@ export function useLiveAutopilot({
     if (step !== 'send' || (fruitless && read !== requestKey) || waiting || !asked || passKey !== requestKey || sent.current.has(passKey)) return;
     sent.current.add(passKey);
     sendingPass.current = true;
-    respond(tableAnswer(asked, emptyTableDraft(asked)));
+    respond(spending ? { answer: 'pay', pay: spending } : tableAnswer(asked, emptyTableDraft(asked)));
     sendingPass.current = false;
   });
   const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
@@ -284,7 +291,7 @@ export function useLiveAutopilot({
     if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
     if (!pilot) { passNow(); return; }
     const token = asked.token, key = passKey, stopsNow = hostPassStops(stops, next, ruleList, full, rules.mutes);
-    if (floatWarn() && emptying().length) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
+    if (floatWarn(token)) { if (!warn) setWarning({ key, go: () => answerBy(token, key, stopsNow) }); return; }
     answerBy(token, key, stopsNow);
   };
   const topName = topSource ?? 'This object';
@@ -308,7 +315,7 @@ export function useLiveAutopilot({
 
   return {
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
-    pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping,
+    pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping, saidPay, spending, sayPay,
     topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
     warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
   };

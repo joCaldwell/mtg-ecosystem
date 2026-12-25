@@ -25,7 +25,7 @@ pub(super) fn lower(
     match (optional, regeneration_forbidden) {
         (false, forbidden) => match what {
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => Ok(Instruction::destroy_target(
                 slot,
                 forbidden,
@@ -87,7 +87,8 @@ fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fa
                 kir::HistoryWindow::Turn,
                 kir::HistoryEvent::Damage {
                     source: Pred::source(),
-                    combat: true,
+                    kind: kir::DamageKindFilter::Combat,
+                    candidate: false,
                 },
                 kir::HistoryPlayer::CandidateController,
             )

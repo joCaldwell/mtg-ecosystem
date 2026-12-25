@@ -1,5 +1,5 @@
 use super::costs::{cost_conditions, paid_cost_reads};
-use super::programs::{modal_shape, validate_program};
+use super::programs::{modal_links, modal_shape, validate_program};
 use super::{attachment_source, cell};
 use crate::*;
 
@@ -84,24 +84,24 @@ fn action_allowance(a: &TriggeredAbility) -> Result<(), &'static str> {
     let mut payment = false;
     for node in nodes() {
         node.each_node(&mut |node| match node {
-            kir::Node::Optional { .. }
-            | kir::Node::IfPays {
-                required: false, ..
-            } => optional += 1,
-            kir::Node::IfPays { .. } | kir::Node::UnlessPays { .. } => payment = true,
+            kir::Node::Optional { .. } => optional += 1,
+            kir::Node::Pay(pay) if !pay.must => optional += 1,
+            kir::Node::Pay(_) => payment = true,
             _ => {}
         });
     }
-    if payment {
+    let steps: Vec<_> = nodes().collect();
+    if payment
+        || (steps.windows(2)).any(|step| matches!(step[0].bought(step[1]), Some((_, false, _))))
+    {
         return Err("payment");
     }
     if optional != 1 {
         return Err("optional_count");
     }
-    match nodes().find_map(|node| match node {
-        kir::Node::Optional { chooser, .. } | kir::Node::IfPays { payer: chooser, .. } => {
-            Some(chooser)
-        }
+    match nodes().find_map(|node| match node.unnamed() {
+        kir::Node::Optional { chooser, .. } => Some(chooser),
+        kir::Node::Pay(pay) => Some(&pay.who),
         _ => None,
     }) {
         None => Err("nested"),
@@ -132,7 +132,8 @@ fn state_trigger(d: &Definition, a: &TriggeredAbility, state: &kir::Cond) -> Res
     {
         return cell("trigger", "state:source");
     }
-    kir::check_cond(kir::CondSite::Rule { source: true }, state)
+    kir::Asker::PERMANENT
+        .check(state)
         .map_err(|e| format!("cell:trigger:state:{e}"))
 }
 
@@ -144,7 +145,7 @@ fn event_trigger(
 ) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let key = a.condition.reporting_key();
-    kir::check_event(pattern, d.attaches(), kir::statics::entry_choice(d, false))
+    kir::check_event(pattern, d.attaches(), kir::Links::of(d))
         .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern.names_enchanted_player() && !kir::statics::enchants_player(d) {
         return cell("trigger", "enchanted_player:aura_host");
@@ -188,8 +189,11 @@ fn event_trigger(
         action_allowance(a).map_err(|what| format!("cell:trigger:action_once_each_turn:{what}"))?;
     }
     if let Some(condition) = a.condition.intervening_if() {
-        if kir::check_cond(kir::CondSite::Trigger { pattern }, condition).is_err() {
+        if kir::Asker::trigger(pattern).check(condition).is_err() {
             return cell("trigger", format!("{key}:intervening_if"));
+        }
+        if !kir::words_linked(condition, d) {
+            return cell("trigger", "unchosen_word_condition");
         }
         // CR 607.2i, 702.33e, 702.74a: a condition on this card's own entry
         // or cast reads a cost declared by its own face. A trigger on another
@@ -264,7 +268,11 @@ fn event_trigger(
 fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
     // CR 607.2d: the chosen color is an answer this definition asks for.
-    if a.reads_source_chosen_color() && !kir::statics::entry_choice(d, true) {
+    let links = kir::Links::of(d);
+    if !a
+        .chosen_mana()
+        .all(|of| links.answers(&of, kir::ValueKind::Colors))
+    {
         return cell("trigger", "mana-production:source-chosen-color");
     }
     if let Some(modal) = &a.modal {
@@ -272,6 +280,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
             return cell("modal", "announced_count");
         }
         modal_shape(&a.program, modal, Context::Triggered)?;
+        modal_links(d, modal)?;
     }
     for p in a.programs() {
         // CR 702.138b: a step "if"/"unless" reads a cost this card declares.
@@ -296,7 +305,7 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
                 false,
                 false,
                 a.condition.only_in_combat(),
-                kir::statics::entry_choice(d, false),
+                kir::Links::of(d),
                 d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             )?;
         }

@@ -9,6 +9,7 @@ mod handles;
 mod objects;
 mod players;
 mod random;
+mod seating;
 mod stack;
 mod turn;
 mod view;
@@ -29,6 +30,7 @@ pub use players::{
     VisibleCommander, VisibleCommanderReturnChoice, VisiblePlayer, Zone,
 };
 pub use random::*;
+pub use seating::{PlayerCount, SeatList, Seating, Seats};
 pub use stack::*;
 pub use turn::*;
 pub use view::*;

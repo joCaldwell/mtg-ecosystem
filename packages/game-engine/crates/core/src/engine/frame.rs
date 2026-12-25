@@ -78,18 +78,16 @@ macro_rules! frame_walk {
                 | Frame::AnnounceX { cast: _ } | Frame::AnnounceCounterRemoval { cast: _ }
                 | Frame::HybridCost { cast: _ }
                 | Frame::ChosenObjectCost { cast: _, counter_source: _ }
-                | Frame::EntityTargets { cast: _ }
                 | Frame::Divide { cast: _ }
-                | Frame::StackTargets { cast: _ }
-                | Frame::PlayerTargets { cast: _ }
                 | Frame::SpendMana { cast: _ }
                 | Frame::Targets { cast: _ }
                 | Frame::Mana { cast: _ }
                 | Frame::Payment { .. } => {},
-                Frame::ResolutionPayment { frame, payment: _ } => visit($Held::Invocation(frame.stack_id)),
+                Frame::Paying { payment } => match payment.for_ {
+                    payment::PayFor::Step { stack, resume: _ } => visit($Held::Invocation(stack)),
+                    payment::PayFor::Action(_) | payment::PayFor::Declaration(_) => {}
+                },
                 Frame::ManaAbility { activation: _ } | Frame::ManaTrigger { mana: _ } => {}
-                Frame::SpecialAction { payment: _ } => {}
-                Frame::DeclarationPayment { payment: _ } => {}
                 Frame::CounterPlacement { transaction } => visit($Held::Invocation(transaction.frame.stack_id)),
                 Frame::TriggerOrder { placement: _ } => {}
                 Frame::TriggerTargets {
@@ -170,7 +168,10 @@ macro_rules! frame_parent {
     ($name:ident $(, $mutable:tt)?) => {
     fn $name(&$($mutable)? self) -> Option<&$($mutable)? FrameLink> {
         match self {
-            Self::ResolutionPayment {payment, ..} => Some(&$($mutable)? payment.resume),
+            Self::Paying { payment } => match &$($mutable)? payment.for_ {
+                payment::PayFor::Step { resume, .. } => Some(resume),
+                payment::PayFor::Action(_) | payment::PayFor::Declaration(_) => None,
+            },
             Self::Kernel { task } => Some(&$($mutable)? task.resume),
             Self::Stabilize { resume, .. }
             | Self::LegendRule { resume, .. }
@@ -209,10 +210,7 @@ macro_rules! frame_parent {
             | Self::AnnounceX { cast } | Self::AnnounceCounterRemoval { cast }
             | Self::HybridCost { cast }
             | Self::ChosenObjectCost { cast, .. }
-            | Self::EntityTargets { cast }
             | Self::Divide { cast }
-            | Self::StackTargets { cast }
-            | Self::PlayerTargets { cast }
             | Self::SpendMana { cast }
             | Self::Targets { cast }
             | Self::Mana { cast }
@@ -221,9 +219,7 @@ macro_rules! frame_parent {
 
 
 
-            Self::SpecialAction { .. }
-            | Self::DeclarationPayment { .. }
-            | Self::Setup
+            Self::Setup
             | Self::Attackers
             | Self::Blockers { .. }
             | Self::Damage
@@ -288,10 +284,7 @@ impl Frame {
             | Frame::AnnounceCounterRemoval { cast }
             | Frame::HybridCost { cast }
             | Frame::ChosenObjectCost { cast, .. }
-            | Frame::EntityTargets { cast }
             | Frame::Divide { cast }
-            | Frame::StackTargets { cast }
-            | Frame::PlayerTargets { cast }
             | Frame::SpendMana { cast }
             | Frame::Targets { cast }
             | Frame::Mana { cast }
@@ -316,12 +309,7 @@ impl Frame {
                 ability: _,
                 resume: _,
             }
-            | Frame::ResolutionPayment {
-                frame: _,
-                payment: _,
-            }
-            | Frame::SpecialAction { payment: _ }
-            | Frame::DeclarationPayment { payment: _ }
+            | Frame::Paying { payment: _ }
             | Frame::Kernel { task: _ }
             | Frame::ManaAbility { activation: _ }
             | Frame::ManaTrigger { mana: _ }

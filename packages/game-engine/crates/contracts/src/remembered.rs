@@ -10,7 +10,7 @@ use crate::{
 };
 use crate::{
     ManaTest, SourceMarks, StaticEffect,
-    kir::{EntryChoiceSpec, Pred},
+    kir::{EntryChoice, Pred},
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -34,18 +34,41 @@ pub enum RememberedFact {
 }
 
 impl Definition {
-    /// CR 614.12a: what this face's controller chooses as it enters.
-    pub fn entry_choice(&self) -> Option<&EntryChoiceSpec> {
+    /// CR 614.12a: what is chosen as a permanent with this face enters, in the
+    /// order printed.
+    pub fn entry_choices(&self) -> impl Iterator<Item = &EntryChoice> {
         self.static_abilities
             .iter()
-            .find_map(|ability| match &ability.effect {
+            .filter_map(|ability| match &ability.effect {
                 StaticEffect::ChooseOnEntry { choice } => Some(choice),
                 _ => None,
             })
     }
 
+    /// CR 607.2d: each choice whose answer a permanent with this face keeps:
+    /// those made as it enters, then those its triggered abilities make.
+    pub fn kept_choices(
+        &self,
+    ) -> impl Iterator<Item = (u32, &crate::kir::ChoiceBy, &crate::kir::ChoiceDomain)> {
+        let triggered = (self.triggered.iter()).flat_map(|ability| &ability.program.instructions);
+        (self
+            .entry_choices()
+            .map(|choice| (choice.link, &choice.chooser, &choice.domain)))
+        .chain(
+            triggered.filter_map(|crate::Instruction::Kernel { node, .. }| match node {
+                crate::kir::Node::Choose {
+                    keep: Some(link),
+                    chooser,
+                    domain,
+                    ..
+                } => Some((*link, chooser, domain)),
+                _ => None,
+            }),
+        )
+    }
+
     /// The facts this card's abilities need remembered while it is on the
-    /// battlefield, besides [`Self::entry_choice`]. Its own entry is past, so
+    /// battlefield, besides [`Self::entry_choices`]. Its own entry is past, so
     /// an enters trigger and the counters it enters with need none.
     pub fn remembered_facts(&self) -> BTreeSet<RememberedFact> {
         let mut facts = BTreeSet::new();
@@ -127,6 +150,7 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
         r#""aggregate":"same_color""#,
         r#""by":{"#,
         r#""spend_only""#,
+        r#""x_from""#,
     ];
     if !asks.iter().any(|form| text.contains(form)) {
         return (false, SourceMarks::NONE);
@@ -152,6 +176,7 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
         let pays = [
             object.get("by"),
             object.get("spend_only").and_then(|only| only.get("mana")),
+            object.get("x_from").and_then(|only| only.get("mana")),
         ];
         for test in pays.into_iter().flatten() {
             if let Ok(test) = serde_json::from_value::<ManaTest>(test.clone()) {

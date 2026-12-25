@@ -2,7 +2,7 @@
 //!
 //! Every KIR construct that binds a variable over a body (`ForEach`,
 //! `Choose` (of objects or of a value), `Inspect` and its found subset,
-//! `Cond::AnyPlayer`) takes its id from the one allocator of the ability it
+//! `PlayerExpr::Where`) takes its id from the one allocator of the ability it
 //! lowers. Ids are lexical: an id is held while its binder's body is lowered,
 //! so nested binders get distinct ids and siblings reuse them. The kernel
 //! checker rejects an id that is already in scope

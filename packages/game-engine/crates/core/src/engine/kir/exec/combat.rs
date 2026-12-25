@@ -74,7 +74,7 @@ fn combat_rule_kinds(
                 {
                     // CR 107.3a, 608.2h: the announced X is fixed now, and a
                     // price of {0} is no price.
-                    *mana = mana.times(&txn.kernel_amount(frame, &by)?)?;
+                    *mana = mana.times(&Binder::resolving(txn, frame, None)?.amount(txn, &by)?)?;
                     if mana.is_zero() {
                         continue;
                     }
@@ -122,7 +122,7 @@ fn combat_rule_kinds(
                 None => None,
             };
             return Ok(vec![kind(Scope::Matching {
-                filter: filter.clone(),
+                filter: txn.told_in_frame(frame, task, filter)?,
                 of,
                 except,
             })]);
@@ -180,15 +180,11 @@ fn rule_object(
     let object = match object {
         // CR 608.2b: the saved legality is the printed filter's recheck as
         // resolution starts.
-        Ref::Target { slot } => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) != Some(&true) {
+        Ref::Target { slot, member } => {
+            let Some(object) = frame.legal_object(entry, TargetUse::of(slot, member)) else {
                 return Ok(None);
-            }
-            Some(
-                *txn.bound_object_target(entry, slot)
-                    .ok_or("missing combat rule target")?,
-            )
+            };
+            Some(object)
         }
         Ref::Source => Some(entry.source_id()?),
         // CR 301.5f, 303.4m, 608.2h: the host the source is attached to, or

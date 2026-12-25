@@ -93,7 +93,7 @@ fn shared_capture_is_seed_free_survives_cow_and_rejects_tamper_and_stale_work() 
             other => panic!("unexpected {other:?}"),
         }
     }
-    let want = std::array::from_fn(|s| view_chain(live[s].iter().cloned()));
+    let want = (fg.seating()).seats(|s| view_chain(live[usize::from(s.0)].iter().cloned()));
     assert!(fg.view_history_sha256().unwrap() == want && live.iter().all(|v| v.len() > 1));
 }
 
@@ -124,7 +124,7 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
     let exp = format!("observation.view.objects[{row}].visibility");
     assert_eq!((path, g.state_digest().unwrap()), (exp, before));
 
-    let fd = r#"{"kind":"morph","cost":{"generic":"1","colored":[]}}"#;
+    let fd = r#"{"kind":"morph","cost":{"mana":{"base":{"generic":"1","colored":[]}}}}"#;
     let cat = edit_def(FixtureCatalog::Witness, "Grizzly Bears", |b| {
         b.face_down = Some(serde_json::from_str(fd).unwrap())
     });
@@ -205,7 +205,7 @@ pub(crate) fn format_projection_capture() -> String {
 }
 
 pub(crate) fn format_completion_capture() -> String {
-    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{}},"mana":{"generic":"1","colored":[]}}"#;
+    let kick = r#"{"keyword":"kicker","label":"Kicker","role":{"extra":{}},"price":[{"mana":{"base":{"generic":"1","colored":[]}}}]}"#;
     let cat = edit_def(FixtureCatalog::Witness, "Grizzly Bears", |b| {
         b.cast_options.push(serde_json::from_str(kick).unwrap())
     });

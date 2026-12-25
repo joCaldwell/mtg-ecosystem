@@ -4,13 +4,14 @@ use super::format::{
     initial_execution_status_json,
 };
 use super::{
-    CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_PUBLICATIONS_PER_SEAT,
+    CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_OUTSTANDING, MAX_PUBLICATIONS_PER_SEAT,
     MAX_RECORD_BYTES, MAX_SNAPSHOT_BYTES, MAX_VIEW_BYTES, MatchStore, Transition, error,
     hash_valid, head, integer,
 };
 use crate::codec::exact as strict_read;
 use crate::protocol::{CommandExecutionStatus, SubmissionResult};
 use mtg_contracts::canonical;
+use mtg_core::Seats;
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::fs::File;
 
@@ -18,7 +19,7 @@ struct TransitionRows<'a> {
     generation: u64,
     expected: &'a Head,
     next: &'a Head,
-    publications: [Vec<crate::views::Encoded>; 4],
+    publications: Seats<Vec<crate::views::Encoded>>,
     command: Option<PreparedCommandCommit>,
     execution_updates: Vec<ExecutionUpdate>,
 }
@@ -60,8 +61,8 @@ fn write_latest(
 /// plus that record's state snapshot when the caller took one.
 fn write_batch_tail(
     connection: &Connection,
-    cursors: [i64; 4],
-    cursors_dirty: [bool; 4],
+    cursors: Seats<i64>,
+    cursors_dirty: Seats<bool>,
     latest: std::collections::BTreeMap<(u8, &'static str), (i64, crate::views::LatestPayload)>,
     deferred: Option<DeferredRecord>,
     state_sha256: Option<String>,
@@ -71,7 +72,7 @@ fn write_batch_tail(
         let mut stmt = connection
             .prepare_cached("UPDATE viewer_heads SET cursor=?2 WHERE seat=?1")
             .map_err(error)?;
-        for (seat, (&cursor, &dirty)) in cursors.iter().zip(&cursors_dirty).enumerate() {
+        for (seat, (&cursor, &dirty)) in cursors.zip(&cursors_dirty).enumerate() {
             if dirty {
                 stmt.execute(params![seat as u8, cursor]).map_err(error)?;
             }
@@ -92,10 +93,10 @@ fn write_batch_tail(
     record.head_mut().state_sha256 = state_sha256;
     insert_deferred(connection, &record)?;
     if let Some(body) = snapshot.filter(|body| body.len() <= MAX_SNAPSHOT_BYTES) {
-        let mut commands = [0_u64; 4];
         let mut count_stmt = connection
             .prepare_cached("SELECT COUNT(*) FROM commands WHERE seat=?1")
             .map_err(error)?;
+        let mut commands = cursors.map(|_| 0_u64);
         for (seat, count) in (0_u8..).zip(&mut commands) {
             *count = count_stmt
                 .query_row([seat], |r| r.get::<_, i64>(0))
@@ -131,14 +132,13 @@ fn apply_execution_updates(
     execution_updates: &[ExecutionUpdate],
     pending_in_batch: Option<&[(u8, String)]>,
 ) -> Result<Vec<usize>, String> {
-    if execution_updates.len() > 4 {
+    if execution_updates.len() > MAX_OUTSTANDING {
         return Err("execution update bound".into());
     }
     let mut consumed = Vec::new();
     let mut updated = std::collections::BTreeSet::new();
     for update in execution_updates {
-        if update.seat >= 4
-            || !updated.insert((update.seat, update.command_id.clone()))
+        if !updated.insert((update.seat, update.command_id.clone()))
             || !matches!(
                 update.status,
                 CommandExecutionStatus::ConsumedByRules
@@ -290,7 +290,7 @@ impl MatchStore {
         self.connection
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(error)?;
-        let setup = (|| -> Result<(Head, [i64; 4]), String> {
+        let setup = (|| -> Result<(Head, Seats<i64>), String> {
             let persisted_generation: String = self
                 .connection
                 .prepare_cached("SELECT value FROM metadata WHERE key='generation'")
@@ -301,7 +301,7 @@ impl MatchStore {
                 return Err("stale durable state or worker generation".into());
             }
             let current_head = head(&self.connection)?;
-            let mut cursors = [0_i64; 4];
+            let mut cursors = self.seating.seats(|_| 0_i64);
             let mut stmt = self
                 .connection
                 .prepare_cached("SELECT cursor FROM viewer_heads WHERE seat=?1")
@@ -315,7 +315,7 @@ impl MatchStore {
             Ok((current_head, cursors)) => {
                 self.batch_head = Some(current_head);
                 self.batch_cursors = cursors;
-                self.batch_cursors_dirty = [false; 4];
+                self.batch_cursors_dirty = self.seating.seats(|_| false);
                 self.batch_pending_commands.clear();
                 self.batch = true;
                 Ok(())
@@ -345,7 +345,7 @@ impl MatchStore {
         }
         self.batch_head = None;
         let cursors = self.batch_cursors;
-        let cursors_dirty = std::mem::take(&mut self.batch_cursors_dirty);
+        let cursors_dirty = self.batch_cursors_dirty.take();
         self.batch_pending_commands.clear();
         let latest = std::mem::take(&mut self.latest);
         let deferred = self.deferred.take();
@@ -442,9 +442,7 @@ impl MatchStore {
         }
         let command = match transition.command {
             Some(command) => {
-                if command.seat >= 4 {
-                    return Err("invalid command seat".into());
-                }
+                self.check_seat(command.seat)?;
                 let id = match &command.result {
                     SubmissionResult::Accepted { command_id }
                     | SubmissionResult::Rejected { command_id, .. } => command_id,
@@ -508,7 +506,7 @@ impl MatchStore {
         next: Head,
         record: DeferredRecord,
         command: Option<PreparedCommandCommit>,
-        publications: [Vec<crate::views::Encoded>; 4],
+        publications: Seats<Vec<crate::views::Encoded>>,
         execution_updates: Vec<ExecutionUpdate>,
     ) -> Result<CommitResult, String> {
         // A commit anyone can observe (a command result, an execution status or

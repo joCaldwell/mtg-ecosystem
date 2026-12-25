@@ -100,7 +100,7 @@ impl SpellCast<'_> {
                 continue;
             };
             if wanted(&grant.gives)
-                && txn.static_player(&grant.caster, source.controller, self.caster)
+                && txn.static_player(&grant.caster, txn.seats(source), self.caster)
                 && self.reaches(grant.from, &grant.spells)
                 && self.is_nth(txn, grant)?
             {
@@ -230,10 +230,15 @@ impl GivenOption {
         }
     }
 
+    /// CR 702.78a, 702.153a: the trigger that comes with the option.
+    pub(super) fn trigger<'t>(&self, txn: &'t RulesTxn) -> Option<&'t TriggeredAbility> {
+        self.printed(txn)?.trigger.as_ref()
+    }
+
     /// CR 107.3a, 702.56a: whether each payment repeats the spell's own mana
     /// cost, with its X and hybrid symbols.
     pub(super) fn own_mana(&self, txn: &RulesTxn) -> bool {
-        self.printed(txn).is_some_and(|given| given.own_mana)
+        (self.printed(txn)).is_some_and(|given| given.option.cost().own_mana())
     }
 
     /// The ability, when it may be used only so often each turn.
@@ -281,8 +286,9 @@ pub(super) fn times_paid(
 /// The option a gift is for a spell with this `definition`.
 fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
     let mut option = (*given.option).clone();
-    if given.own_mana {
-        option.mana = Some(definition.characteristics.mana_cost.clone());
+    if option.cost().own_mana() {
+        let own = definition.characteristics.mana_cost.clone();
+        (option.price.0.iter_mut()).for_each(|cost| cost.mana = Some(own.clone().into()));
     }
     option
 }
@@ -372,7 +378,7 @@ pub(super) fn given_options(
         matches!(gift, SpellRuleGift::Option(given)
             if (instead || !given.option.alternative())
                 // CR 118.6: a spell without a mana cost can't repeat it.
-                && !(given.own_mana && no_mana_cost))
+                && !(given.option.cost().own_mana() && no_mana_cost))
     };
     for (key, grant) in cast.grants(txn, wanted)? {
         let SpellRuleGift::Option(gift) = &grant.gives else {

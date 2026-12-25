@@ -9,6 +9,7 @@ use crate::protocol::{
     SubmissionResult,
 };
 use mtg_contracts::{canonical, sha256};
+use mtg_core::PlayerId;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
@@ -37,9 +38,6 @@ pub fn head_record(connection: &Connection) -> Result<Option<Value>, String> {
 /// One seat's stored latest publication of each kind, ordered by cursor and
 /// bounded in SQL before a corrupt body is materialized.
 fn latest_entries(connection: &Connection, seat: u8) -> Result<(u64, Vec<StreamEntry>), String> {
-    if seat >= 4 {
-        return Err("invalid resume seat".into());
-    }
     let head: i64 = connection
         .prepare_cached("SELECT cursor FROM viewer_heads WHERE seat=?1")
         .map_err(error)?
@@ -139,10 +137,12 @@ fn lookup(
 }
 
 impl MatchStore {
+    pub(super) fn check_seat(&self, seat: u8) -> Result<(), String> {
+        let seated = self.seating.has(PlayerId(seat));
+        seated.then_some(()).ok_or_else(|| "invalid seat".into())
+    }
     pub fn execution(&self, seat: u8, id: &str) -> Result<Option<CommandExecution>, String> {
-        if seat >= 4 {
-            return Err("invalid command seat".into());
-        }
+        self.check_seat(seat)?;
         let status: Option<String> = self
             .connection
             .prepare_cached("SELECT status FROM execution WHERE seat=?1 AND command_id=?2")
@@ -160,9 +160,7 @@ impl MatchStore {
             .transpose()
     }
     pub fn execution_count(&self, seat: u8) -> Result<u64, String> {
-        if seat >= 4 {
-            return Err("invalid command seat".into());
-        }
+        self.check_seat(seat)?;
         let count: i64 = self
             .connection
             .prepare_cached("SELECT COUNT(*) FROM execution WHERE seat=?1")
@@ -172,9 +170,7 @@ impl MatchStore {
         u64::try_from(count).map_err(error)
     }
     pub fn command_count(&self, seat: u8) -> Result<u64, String> {
-        if seat >= 4 {
-            return Err("invalid command seat".into());
-        }
+        self.check_seat(seat)?;
         let count: i64 = self
             .connection
             .prepare_cached("SELECT COUNT(*) FROM commands WHERE seat=?1")
@@ -184,9 +180,7 @@ impl MatchStore {
         u64::try_from(count).map_err(error)
     }
     pub fn viewer_cursor(&self, seat: u8) -> Result<u64, String> {
-        if seat >= 4 {
-            return Err("invalid viewer seat".into());
-        }
+        self.check_seat(seat)?;
         if self.batch {
             return u64::try_from(self.batch_cursors[usize::from(seat)]).map_err(error);
         }
@@ -222,9 +216,7 @@ impl MatchStore {
         command_id: &str,
         request_json: &str,
     ) -> Result<Option<SubmissionResult>, String> {
-        if seat >= 4 {
-            return Err("invalid seat".into());
-        }
+        self.check_seat(seat)?;
         lookup(&self.connection, seat, command_id, request_json)
     }
     /// This seat's committed cursor and latest publication of each kind.
@@ -293,7 +285,7 @@ impl MatchStore {
         row.map(|(sequence, commands, body)| {
             Ok(Snapshot {
                 sequence: u64::try_from(sequence).map_err(error)?,
-                commands: strict_read(&commands)?,
+                commands: self.seating.reading(|| strict_read(&commands))?,
                 body: body.ok_or("snapshot type or byte bound")?,
             })
         })

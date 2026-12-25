@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import type { GameIdentity } from "../shared/contracts.ts";
 
 /** Rust `start::MAX_BOARD_REQUEST_BYTES`; the service holds deck requests to less. */
-export const MAX_BOARD_REQUEST_BYTES = 768 * 1024;
+export const MAX_BOARD_REQUEST_BYTES = 1_248 * 1024;
 const DEFAULT_MAX_REPLY_BYTES = 1 << 20;
 const READY_TIMEOUT_MS = 60_000;
 const HARD_REQUEST_TIMEOUT_MS = 30_000;

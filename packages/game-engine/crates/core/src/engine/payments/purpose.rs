@@ -126,7 +126,7 @@ impl ManaUse {
         let owed = &entry.payment.total;
         if !entry.kind.is_spell() {
             let activated = txn.entry_activated(entry)?;
-            let marks = CostMarks::of(owed).with_x(activated.x_mana > 0);
+            let marks = CostMarks::of(owed).with_x(activated.cost().xs() > 0);
             let last = entry.source_facts.as_ref();
             let keyword = activated.keyword;
             return Self::activation(txn, entry.controller, source, last, keyword, marks);
@@ -184,7 +184,8 @@ impl ManaUse {
             .collect();
         paid.extend(casting::cast_offer_route(txn, cast)?.keyword);
         let from = cast_zone(cast.cast_from, player);
-        let x = definition.announces_x() || definition.cast_options.iter().any(|o| o.x > 0);
+        let x =
+            definition.announces_x() || definition.cast_options.iter().any(|o| o.cost().xs() > 0);
         let marks = CostMarks::of(&printed.mana_cost).with_x(x);
         let spell = paid_spell(paid_for, from, definition, paid);
         let about = Some(cast.source());
@@ -258,7 +259,7 @@ fn route_keyword(
     entry: &StackInstance,
 ) -> Result<Option<CastKeyword>, String> {
     if let Some(cost) = (entry.permission()).and_then(|id| txn.permission_cost(id)) {
-        return Ok(cost.exile_on_leave.then_some(CastKeyword::Flashback));
+        return Ok(cost.exiles().then_some(CastKeyword::Flashback));
     }
     let from = entry.cast_facts()?.from;
     Ok(costs::opened_or_transformed(txn, source, from, None)?
@@ -300,7 +301,7 @@ fn static_spend(
             } => {
                 let own = about == Some(source.id);
                 let covers = on.is_empty() || on.iter().any(|purchase| purchase.is(paying, own));
-                (covers && txn.static_player(who, source.controller, player)).then_some(*spend)
+                (covers && txn.static_player(who, txn.seats(source), player)).then_some(*spend)
             }
             _ => None,
         })

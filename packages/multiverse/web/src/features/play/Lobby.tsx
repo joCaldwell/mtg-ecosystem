@@ -1,15 +1,16 @@
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { api, type BlockedDeck, type DeckSummary, type SeatChoice } from "../../api/client.ts";
-import { useQuery } from "../../api/useQuery.ts";
+import { api, type BlockedDeck, type DeckSummary, type PreconSummary, type SeatChoice } from "../../api/client.ts";
+import { useQuery, type Query } from "../../api/useQuery.ts";
 import { creditedArt } from "../../domain/art.ts";
 import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
 import { Button, Chevron, Icon, IconButton, Segmented, TextField, useLocalStorage } from "../../ui/index.ts";
 import type { DeckRecord } from "../../domain/gameHistory.ts";
-import { commanderNames, dealBots, deckKey as keyOf, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
+import { commanderNames, dealBots, deckKey as keyOf, PLAYER_COUNTS, type MatchDeck as Deck, type Strength } from "../../domain/lineup.ts";
 import { GameLaunch } from "./GameLaunch.tsx";
 import styles from "./PlayPage.module.css";
 
+const PLAYERS = PLAYER_COUNTS.map(n => ({ value: String(n), label: n }));
 const choice = (deck: Deck): SeatChoice => "revision" in deck ? { deck_id: deck.id, revision: deck.revision } : { precon: deck.id };
 
 function Seat({ index, deck, follows, gallery, disabled, onClick }: {
@@ -27,7 +28,7 @@ function Seat({ index, deck, follows, gallery, disabled, onClick }: {
     {deck ? <>
       {deck.color_identity != null && <ColorIdentity colors={deck.color_identity} />}
       <span className={styles.details}>
-        <strong><span>{deck.name}</span>{gallery && <Chevron />}</strong>
+        <strong data-long={deck.name.length > 40 || undefined}><span>{deck.name}</span>{gallery && <Chevron />}</strong>
         <span>{commanderNames(deck)}</span>
       </span>
       {gallery && !!art.length && <span className={styles.credit}>Art by {art.map(c => c.artist).join(" / ")}</span>}
@@ -42,13 +43,13 @@ function Seat({ index, deck, follows, gallery, disabled, onClick }: {
 
 const DeckPicker = lazy(() => import("./DeckPicker.tsx").then(m => ({ default: m.DeckPicker })));
 
-export function Lobby({ playerKey, decks, playable, blocked, records, host, gameOpen, onDeck, onImport, onLaunching, onConflict }: {
+export function Lobby({ playerKey, precons, decks, playable, blocked, records, host, gameOpen, onDeck, onImport, onLaunching, onConflict }: {
+  precons: Query<{ precons: PreconSummary[] }>;
   playerKey?: string; decks: DeckSummary[]; playable: Set<number> | null | undefined; blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[]; host: { server?: string } | null; gameOpen: boolean;
   onDeck(deck: Deck): void; onImport(): void; onLaunching(on: boolean): void; onConflict(): void;
 }) {
-  const precons = useQuery(api.listPrecons, [], { resources: [] });
   const brackets = useQuery(api.deckBrackets, [], "decks");
-  const { bots, setBots, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
+  const { bots, setBots, setPlayers, editing, setEditing, title, setTitle, strength, setStrength } = usePlaySetup();
   const [custom, setCustom] = useState(false);
   const [view, setView] = useLocalStorage("play.view", value => value === "list" ? "list" : "gallery", String);
   const gallery = view === "gallery";
@@ -69,9 +70,15 @@ export function Lobby({ playerKey, decks, playable, blocked, records, host, game
   const loading = playable === undefined || precons.loading || brackets.loading;
   useEffect(() => {
     if (!player || frozen || loading) return;
-    const next = dealBots(player, bots, library, ratings, strength, false);
+    const available = bots.map(seat => {
+      if (!seat.key || seat.key === "self" || (seat.key.startsWith("precon:") && !precons.data)) return seat;
+      const deck = library.get(seat.key);
+      if (deck && ("revision" in deck ? !playable || playable.has(deck.id) : deck.commanders_playable !== false)) return seat;
+      return { key: "", locked: false };
+    });
+    const next = dealBots(player, available, library, ratings, strength, false);
     if (next.some((seat, i) => seat.key !== bots[i]?.key)) setBots(next);
-  }, [player, frozen, loading, library, ratings, strength, bots, setBots]);
+  }, [player, frozen, loading, library, ratings, strength, bots, setBots, playable, precons.data]);
   const lineup = frozen?.lineup ?? [player, ...bots.map(b => b.key === "self" ? player : library.get(b.key))];
   const ready = lineup.every(deck => deck !== undefined);
   const blockedCommander = lineup.some(deck => deck && "commanders_playable" in deck && deck.commanders_playable === false);
@@ -90,6 +97,10 @@ export function Lobby({ playerKey, decks, playable, blocked, records, host, game
   return <>
     <div className={styles.strip}>
       <h2>{custom ? "Customize match" : title.trim() || "Play vs bots"}</h2>
+      <div className={styles.players}><span aria-hidden="true">Players</span>
+        <Segmented label="Players" disabled={!!frozen} value={String(bots.length + 1)} options={PLAYERS}
+          onChange={value => setPlayers(Number(value))} />
+      </div>
       <Button className={styles.shuffle} icon={<Icon name="shuffle" />} disabled={!canShuffle} aria-label="Shuffle opponents"
         title={bots.every(b => b.locked) ? "Unlock an opponent to shuffle" : "Shuffle unlocked opponents"} onClick={() => shuffle(strength)}>
         <span>Shuffle<span className={styles.long}> opponents</span></span>
@@ -99,7 +110,7 @@ export function Lobby({ playerKey, decks, playable, blocked, records, host, game
         { value: "list", label: <><Icon name="log" /><span>List</span></> },
       ]} />
     </div>
-    <div className={gallery ? styles.gallery : styles.list} role="group" aria-label="Game seats">
+    <div className={gallery ? styles.gallery : styles.list} role="group" aria-label="Game seats" data-players={lineup.length}>
       {lineup.map((deck, i) => {
         const seat = bots[i - 1];
         return <div className={styles.place} key={i}>

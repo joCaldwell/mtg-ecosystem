@@ -23,11 +23,15 @@ use crate::protocol::{
     RulesResult, SubmissionResult,
 };
 use format::DeferredRecord;
+use mtg_core::{Seating, Seats};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const MAX_RECORD_BYTES: usize = 131_072;
+/// Commands taken and not yet processed: a decision and a concession at each
+/// seat of the largest game.
+pub(crate) const MAX_OUTSTANDING: usize = 2 * mtg_core::PlayerCount::MAX;
 /// The match's saved start and its identities.
 pub const MAX_BOOTSTRAP_BYTES: usize = crate::start::MAX_START_BYTES + MAX_RECORD_BYTES;
 /// One seat's full view. A four-player board near turn 140 is ~64 KiB
@@ -59,7 +63,7 @@ pub struct DurableRecord {
 /// idempotency rows at that record.
 pub struct Snapshot {
     pub sequence: u64,
-    pub commands: [u64; 4],
+    pub commands: Seats<u64>,
     pub body: String,
 }
 pub struct CommandCommit {
@@ -80,7 +84,7 @@ pub struct Transition {
     pub state_sha256: Option<String>,
     pub record: Value,
     pub command: Option<CommandCommit>,
-    pub publications: [Vec<crate::views::Encoded>; 4],
+    pub publications: Seats<Vec<crate::views::Encoded>>,
     pub execution_updates: Vec<ExecutionUpdate>,
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -108,6 +112,7 @@ pub struct ReadDescriptor {
 
 pub struct MatchStore {
     connection: Connection,
+    seating: Seating,
     wal: std::path::PathBuf,
     /// Tracks whether SQLite `PRAGMA synchronous` is currently FULL (`true`) or NORMAL (`false`).
     sync_full: bool,
@@ -118,8 +123,8 @@ pub struct MatchStore {
     /// Authoritative in-batch head and viewer cursors (validated once at `begin_batch`
     /// under `BEGIN IMMEDIATE` and flushed once in `end_batch`).
     batch_head: Option<Head>,
-    batch_cursors: [i64; 4],
-    batch_cursors_dirty: [bool; 4],
+    batch_cursors: Seats<i64>,
+    batch_cursors_dirty: Seats<bool>,
     /// Accepted commands inserted during the current batch whose execution status
     /// is still `Pending`, avoiding a SELECT+JSON decode on immediate consumption.
     batch_pending_commands: Vec<(u8, String)>,

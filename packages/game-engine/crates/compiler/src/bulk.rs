@@ -3,7 +3,7 @@ use crate::{
     coverage::{RecordAssessment, assess_record},
     ingest::{CurrentEvidence, Line, VerifiedRow, archive_threads, fold_rows},
 };
-use mtg_contracts::{bulk_catalog::*, *};
+use mtg_contracts::{bulk_catalog::*, card_names::CardNameRow, *};
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat, unlinkat};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -58,6 +58,7 @@ pub(crate) struct Intake {
     pub identity: &'static AcceptedArchive,
     pub catalog: Catalog,
     pub index: BulkIndex,
+    pub names: Vec<CardNameRow>,
     pub counts: BTreeMap<BulkStatus, usize>,
     pub outcomes: Vec<OutcomeRow>,
 }
@@ -99,10 +100,11 @@ fn line_text(bytes: &[u8]) -> Result<&str, String> {
     std::str::from_utf8(trimmed).map_err(|e| e.to_string())
 }
 
-/// The assessed catalog, index, status counts and outcomes of one archive.
+/// The assessed catalog, index, card names, status counts and outcomes of one archive.
 type IntakeRows = (
     Catalog,
     BulkIndex,
+    Vec<CardNameRow>,
     BTreeMap<BulkStatus, usize>,
     Vec<OutcomeRow>,
 );
@@ -112,6 +114,7 @@ type IntakeRows = (
 struct AssessedRows {
     definitions: Vec<Definition>,
     rows: Vec<BulkIndexRow>,
+    names: Vec<CardNameRow>,
     counts: BTreeMap<BulkStatus, usize>,
     outcomes: Vec<OutcomeRow>,
 }
@@ -151,6 +154,12 @@ fn assess_rows(
         Ok::<_, String>((
             facts,
             assess_record(archive, row),
+            // An excluded record is no card of this format.
+            if row.exclusion.is_none() {
+                CardNameRow::from_source(&row.source)
+            } else {
+                Vec::new()
+            },
             sha256(line.text.as_bytes()),
             sha256(line.row().as_bytes()),
         ))
@@ -170,7 +179,8 @@ fn assess_rows(
                     "duplicate Oracle identity on archive line {archive_line}: {id}"
                 ));
             }
-            let (facts, assessment, raw_row_sha256, record_sha256) = worked?;
+            let (facts, assessment, names, raw_row_sha256, record_sha256) = worked?;
+            assessed.names.extend(names);
             let (status, reason_code, phase, location) = match assessment {
                 RecordAssessment::Definition(definition) => {
                     assessed.definitions.push(definition);
@@ -242,6 +252,7 @@ fn intake(
     let AssessedRows {
         mut definitions,
         mut rows,
+        mut names,
         counts,
         mut outcomes,
     } = assess_rows(
@@ -259,13 +270,14 @@ fn intake(
     definitions.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     rows.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     outcomes.sort_unstable_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    names.sort_unstable();
     let catalog = Catalog {
         schema_version: CURRENT_IR_VERSION,
         rules_edition: RULES_EDITION.into(),
         rules_sha256: RULES_SHA256.into(),
         definitions,
     };
-    Ok((catalog, BulkIndex { rows }, counts, outcomes))
+    Ok((catalog, BulkIndex { rows }, names, counts, outcomes))
 }
 
 /// Open, verify and assess an accepted archive. `Compiler` marks only the
@@ -292,19 +304,20 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     read_line(&mut reader, &mut header, ARCHIVE_MAX_LINE_BYTES).map_err(reader_error)?;
     let identity = crate::ingest::current_manifest(line_text(&header).map_err(reader_error)?)
         .map_err(reader_error)?;
-    let (catalog, index, counts, outcomes) =
+    let (catalog, index, names, counts, outcomes) =
         intake(reader, &header, identity, threads).map_err(reader_error)?;
     catalog.validate().map_err(IntakeError::Compiler)?;
     Ok(Intake {
         identity,
         catalog,
         index,
+        names,
         counts,
         outcomes,
     })
 }
 
-/// Write the four bulk format-2 files into `stage`. The catalog and its
+/// Write the five bulk format-2 files into `stage`. The catalog and its
 /// `provenance.json` sidecar are written from the catalog `read_archive`
 /// validated against its source text.
 pub(crate) fn write_bulk(
@@ -316,6 +329,7 @@ pub(crate) fn write_bulk(
         identity,
         catalog,
         index,
+        names,
         counts,
         ..
     } = intake;
@@ -328,6 +342,9 @@ pub(crate) fn write_bulk(
         })?;
     let index_proof = write_payload(&stage.join("index.json"), INDEX_MAX_BYTES, |w| {
         Ok(serde_json::to_writer(w, index)?)
+    })?;
+    let names_proof = write_payload(&stage.join("names.json"), NAMES_MAX_BYTES, |w| {
+        Ok(serde_json::to_writer(w, names)?)
     })?;
     let manifest = BulkManifest {
         format_version: BULK_FORMAT_VERSION,
@@ -343,6 +360,7 @@ pub(crate) fn write_bulk(
         catalog: catalog_proof,
         index: index_proof,
         provenance: provenance_proof,
+        names: names_proof,
         outcome_counts: counts.clone(),
     };
     manifest.validate(producer)?;
@@ -357,12 +375,13 @@ pub(crate) fn write_bulk(
     })
 }
 
-/// Published file names and proofs of the four bulk format-2 files.
+/// Published file names and proofs of the five bulk format-2 files.
 pub(crate) fn bulk_files(stage: &Path, report: &BulkBuildReport) -> Result<StagedFiles, String> {
     Ok(vec![
         ("catalog.json", report.manifest.catalog.clone()),
         ("index.json", report.manifest.index.clone()),
         ("provenance.json", report.manifest.provenance.clone()),
+        ("names.json", report.manifest.names.clone()),
         (
             "manifest.json",
             JsonByteProof {
@@ -533,10 +552,11 @@ fn sync_dir(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot sync {}: {e}", path.display()))
 }
 
-const BUNDLE_FILES: [&str; 6] = [
+const BUNDLE_FILES: [&str; 7] = [
     "catalog.json",
     "index.json",
     "provenance.json",
+    "names.json",
     "manifest.json",
     "outcomes.jsonl",
     "compile-manifest.json",
@@ -884,7 +904,7 @@ mod tests {
     #[test]
     fn rows_are_equal_at_any_thread_count() {
         const UNSUPPORTED: &str =
-            include_str!("../../../tests/fixtures/cards/3c414ace-fd04-4fac-9379-24f5910f20e4.json");
+            include_str!("../../../tests/fixtures/cards/3a30089d-cd2d-49be-9b06-7a2454117692.json");
         const UNPARSED: &str =
             include_str!("../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json");
         let archive = accepted_manifest(crate::tests::CURRENT).unwrap();

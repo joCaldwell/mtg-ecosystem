@@ -11,7 +11,7 @@ pub enum Cmp {
     Exactly,
 }
 
-/// Overlap of current values (CR 201.2a, 205.3m, 105.2c).
+/// Overlap of current values (CR 201.2a, 205.2a, 205.3m, 105.2c).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -20,6 +20,7 @@ pub enum SharedCharacteristic {
     Name,
     CreatureType,
     Color,
+    CardType,
 }
 
 /// One conjunct of an object predicate. Card types, supertypes and subtypes
@@ -51,17 +52,13 @@ pub enum Atom {
     NotSubtype {
         subtype: String,
     },
-    #[serde(deserialize_with = "no_operands")]
-    Legendary,
-    #[serde(deserialize_with = "no_operands")]
-    NotLegendary,
-    #[serde(deserialize_with = "no_operands")]
-    Basic,
-    #[serde(deserialize_with = "no_operands")]
-    NotBasic,
-    /// CR 205.4g.
-    #[serde(deserialize_with = "no_operands")]
-    Snow,
+    /// CR 205.4b.
+    Supertype {
+        supertype: Supertype,
+    },
+    NotSupertype {
+        supertype: Supertype,
+    },
     /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
     /// the printed cost, whatever X was announced.
     ManaCostX {},
@@ -83,12 +80,12 @@ pub enum Atom {
         color: Color,
     },
     /// CR 607.2d: read the source's linked choice in a continuous scope.
-    SourceChosenColor {},
-    SourceChosenCreatureType {},
-    /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
-    /// `var` ([`ChosenValue::atom`]); `negated`: "isn't of the chosen type".
-    ChosenValue {
-        var: u32,
+    /// CR 607.2d, 608.2c-d: has the value the answer `of` names, whose kind
+    /// `what` the card prints ("of the chosen type"); `negated`: "isn't of the
+    /// chosen type".
+    Chosen {
+        what: ValueKind,
+        of: Ref,
         #[serde(default, skip_serializing_if = "super::is_false")]
         negated: bool,
     },
@@ -134,8 +131,18 @@ pub enum Atom {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defender: Option<AttackDefenderTest>,
     },
-    #[serde(deserialize_with = "no_operands")]
-    Blocking,
+    /// CR 509.1g: a blocking creature; with `attacker`, one that blocks the
+    /// referenced creature.
+    Blocking {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacker: Option<Ref>,
+    },
+    /// CR 509.1h: a blocked creature; with `by`, one the referenced creature
+    /// blocks.
+    Blocked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Ref>,
+    },
     /// CR 509.1h: an attacking creature with no creatures declared as
     /// blockers for it, from the declare blockers step until combat ends
     /// (CR 508.4d, 506.3d: one put onto the battlefield attacking after
@@ -152,17 +159,28 @@ pub enum Atom {
     NotKeyword {
         keyword: KeywordAbility,
     },
+    /// CR 208.4b: with `base`, the value before anything that changes it
+    /// without setting it.
     Power {
         cmp: Cmp,
         value: Amount,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        base: bool,
     },
     Toughness {
         cmp: Cmp,
         value: Amount,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        base: bool,
     },
     ManaValue {
         cmp: Cmp,
         value: Amount,
+    },
+    /// CR 107.1: the value is odd, or even; zero is even.
+    Parity {
+        stat: Stat,
+        is: Parity,
     },
     /// CR 122.1: compare the current count of one kind, or of all counters.
     Counters {
@@ -177,6 +195,12 @@ pub enum Atom {
     /// CR 301.5a/d: a current Equipment is attached, whoever controls it.
     #[serde(deserialize_with = "no_operands")]
     Equipped,
+    /// CR 303.4b: an Aura is attached, whoever controls it.
+    #[serde(deserialize_with = "no_operands")]
+    Enchanted,
+    /// CR 701.27h: "transformed": a double-faced permanent with its back face up.
+    #[serde(deserialize_with = "no_operands")]
+    BackFaceUp,
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {
@@ -192,6 +216,19 @@ pub enum Atom {
     AttachedTo {
         host: Ref,
     },
+    /// CR 115.9b-c: a spell or ability that targets one of `things` as it is
+    /// now, or, with `only`, that chose no other object or player. A target
+    /// that left its zone or the game is ignored.
+    Targets {
+        things: Vec<TargetKind>,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        only: bool,
+    },
+    /// CR 113.7a: an ability of a source that is such an object now, or was
+    /// as it last existed.
+    From {
+        source: Pred,
+    },
     /// Satisfies at least one alternative.
     AnyOf {
         alternatives: Vec<Pred>,
@@ -203,8 +240,46 @@ pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -
     !value.is_negative() && kind.is_none_or(CounterKind::admitted)
 }
 
+/// How a permanent stands to one other permanent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// CR 301.5, 303.4b: attached to it.
+    Attached,
+    /// CR 509.1g: blocking it.
+    Blocking,
+    /// CR 509.1h: blocked by it.
+    Blocked,
+}
+
 const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 impl Atom {
+    pub const LEGENDARY: Self = Self::Supertype {
+        supertype: Supertype::Legendary,
+    };
+    pub const BASIC: Self = Self::Supertype {
+        supertype: Supertype::Basic,
+    };
+
+    /// What this says of the object and another permanent, and which one.
+    pub fn relation(&self) -> Option<(Relation, &Ref)> {
+        match self {
+            Self::AttachedTo { host } => Some((Relation::Attached, host)),
+            Self::Blocking {
+                attacker: Some(attacker),
+            } => Some((Relation::Blocking, attacker)),
+            Self::Blocked { by: Some(by) } => Some((Relation::Blocked, by)),
+            _ => None,
+        }
+    }
+
+    /// CR 208.4b: compares base power or toughness.
+    pub fn reads_base(&self) -> bool {
+        matches!(
+            self,
+            Self::Power { base: true, .. } | Self::Toughness { base: true, .. }
+        )
+    }
+
     /// CR 608.2h: "that player controls": the player, unless it is "you".
     pub fn named_controller(&self) -> Option<&Ref> {
         match self {
@@ -250,6 +325,12 @@ impl Atom {
             })
             .collect();
         Atom::AnyOf { alternatives }
+    }
+
+    /// CR 607.2d, 508.1b: whether this asks if something attacks the player
+    /// its source chose.
+    pub(in crate::kir) fn attacks_chosen(&self) -> bool {
+        matches!(self, Self::Attacking { defender: Some(test) } if test.reads_chosen())
     }
 
     /// An attacking test no object reader answers
@@ -316,11 +397,8 @@ impl Atom {
             Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
             Self::Subtype { subtype } => c.has_subtype(subtype),
             Self::NotSubtype { subtype } => !c.has_subtype(subtype),
-            Self::Legendary => c.legendary,
-            Self::NotLegendary => !c.legendary,
-            Self::Basic => c.basic,
-            Self::NotBasic => !c.basic,
-            Self::Snow => c.snow,
+            Self::Supertype { supertype } => supertype.of(c),
+            Self::NotSupertype { supertype } => !supertype.of(c),
             Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
             Self::NotColor { color } => !c.colors.contains(color),
@@ -339,11 +417,8 @@ impl Atom {
             | Self::NotSubtype { .. }
             | Self::Color { .. }
             | Self::NotColor { .. }
-            | Self::Legendary
-            | Self::NotLegendary
-            | Self::Basic
-            | Self::NotBasic
-            | Self::Snow
+            | Self::Supertype { .. }
+            | Self::NotSupertype { .. }
             | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
@@ -374,8 +449,16 @@ impl Pred {
         )
     }
 
+    /// CR 105.2c: no color.
+    pub fn colorless() -> Self {
+        Self(COLORS.map(|color| Atom::NotColor { color }).into())
+    }
+
     /// CR 702.16a: the quality as printed and shown in prevention choices.
     pub fn protection_name(&self) -> Option<String> {
+        if *self == Self::colorless() {
+            return Some("colorless".into());
+        }
         let mut words = vec![];
         let mut atoms = self.0.as_slice();
         if let [Atom::Type { kind }, rest @ ..] = atoms {
@@ -394,8 +477,7 @@ impl Pred {
         }
         for atom in atoms.iter().rev() {
             words.push(match atom {
-                Atom::Legendary => "legendary".into(),
-                Atom::Basic => "basic".into(),
+                Atom::Supertype { supertype } => supertype.word().into(),
                 Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
                 Atom::Subtype { subtype } => subtype.clone(),
                 Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
@@ -430,7 +512,7 @@ impl Pred {
                     _ => true,
                 })
         }
-        self.characteristics_only() && fixed(self)
+        self.told_characteristics() && fixed(self)
     }
 
     /// CR 702.11d, 702.16a: the words after "from": a colour's name or
@@ -515,43 +597,78 @@ impl Pred {
         Ok(Resolved::Present(Pred(atoms)))
     }
 
+    /// [`Self::matches_characteristics`], of a card or spell whose names are
+    /// `names`, so that a name is read too (CR 201.2).
+    pub fn matches_card(&self, names: &[&str], c: &crate::Characteristics) -> Option<bool> {
+        self.0.iter().try_fold(true, |all, atom| {
+            Some(
+                match atom {
+                    Atom::Named { name } => names.contains(&name.as_str()),
+                    Atom::NotNamed { name } => !names.contains(&name.as_str()),
+                    Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
+                        alternatives.iter().try_fold(false, |any, alternative| {
+                            Some(alternative.matches_card(names, c)? || any)
+                        })?
+                    }
+                    atom => atom.matches_characteristics(c)?,
+                } && all,
+            )
+        })
+    }
+
+    /// Whether it names a card by the source's choice or outright.
+    pub fn reads_name(&self) -> bool {
+        self.has(&|atom| {
+            let what = ValueKind::CardName;
+            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
+                || matches!(atom, Atom::Chosen { what: read, .. } if *read == what)
+        })
+    }
+
+    /// Whether [`Self::matches_card`] reads it once what it says of a chosen
+    /// value is told.
+    pub fn told_card(&self) -> bool {
+        (self.0.iter()).all(|atom| match atom {
+            Atom::Chosen { .. } | Atom::Named { .. } | Atom::NotNamed { .. } => true,
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Self::told_card)
+            }
+            atom => atom.is_characteristic(),
+        })
+    }
+
     /// Whether [`Self::matches_characteristics`] reads every atom.
     pub fn characteristics_only(&self) -> bool {
         self.0.iter().all(Atom::is_characteristic)
     }
 
-    /// Whether the predicate tests the creature type its source chose.
-    pub fn reads_source_type(&self) -> bool {
-        self.0.iter().any(|atom| match atom {
-            Atom::SourceChosenCreatureType {} => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_source_type),
-            _ => false,
-        })
+    /// Whether it reads characteristics alone once what it says of a chosen
+    /// value is told: each such value names one.
+    pub fn told_characteristics(&self) -> bool {
+        self.told_card() && !self.reads_name()
     }
 
-    /// CR 607.2d: the predicate with the source's linked "as this enters,
-    /// choose a creature type" answer read in, through [`ChosenValue::atom`].
-    /// A source with no answer is of no chosen type, so the term matches
-    /// nothing.
-    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Pred {
+    /// CR 109.1: the description without "other": whoever reads the rest
+    /// leaves the source out.
+    pub fn others(&self) -> Pred {
+        let other = Atom::IsNot {
+            object: Ref::Source,
+        };
         Pred(
             self.0
                 .iter()
-                .map(|atom| match atom {
-                    Atom::SourceChosenCreatureType {} => chosen
-                        .filter(|value| matches!(value, ChosenValue::CreatureType { .. }))
-                        .and_then(|value| value.atom(false))
-                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
-                    Atom::AnyOf { alternatives } => Atom::AnyOf {
-                        alternatives: alternatives
-                            .iter()
-                            .map(|alternative| alternative.with_source_choice(chosen))
-                            .collect(),
-                    },
-                    other => other.clone(),
-                })
+                .filter(|atom| **atom != other)
+                .cloned()
                 .collect(),
         )
+    }
+
+    /// Whether `is` holds of an atom at any depth.
+    pub fn has(&self, is: &impl Fn(&Atom) -> bool) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred.has(is)),
+            atom => is(atom),
+        })
     }
 }
 
@@ -694,6 +811,32 @@ pub enum Stat {
     ManaValue,
 }
 
+/// "Odd", "even" or "of the chosen quality".
+#[mtg_de::via_value(crate)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "parity", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Parity {
+    #[serde(deserialize_with = "no_operands")]
+    Odd,
+    #[serde(deserialize_with = "no_operands")]
+    Even,
+    /// The one the answer `of` names.
+    Chosen { of: Ref },
+}
+
+impl Parity {
+    /// Whether `value` is so; `None` for one an answer names.
+    pub fn holds(self, value: &Quantity) -> Option<bool> {
+        match self {
+            Self::Odd => Some(value.is_odd()),
+            Self::Even => Some(!value.is_odd()),
+            Self::Chosen { .. } => None,
+        }
+    }
+}
+
 impl Pred {
     /// CR 608.2h: a controller read from the resolving frame must remain
     /// at the top level of its own set. AnyOf tests only candidate facts.
@@ -722,6 +865,52 @@ impl Pred {
     /// CR 308.2: a bare subtype cannot prove creature membership.
     pub fn only_creatures(&self) -> bool {
         self.creature_filter(false)
+    }
+
+    /// CR 301.7: everything the filter admits is a Vehicle.
+    pub fn only_vehicles(&self) -> bool {
+        (self.0.iter())
+            .any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Vehicle"))
+    }
+
+    /// CR 115.9b: "that targets this permanent".
+    pub fn aims_at_source(&self) -> bool {
+        let source = |kind: &TargetKind| {
+            kind.is.0.contains(&Atom::Is {
+                object: Ref::Source,
+            })
+        };
+        self.0.iter().any(|atom| match atom {
+            Atom::Targets { things, .. } => things.iter().any(source),
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::aims_at_source),
+            _ => false,
+        })
+    }
+
+    /// CR 115.9b: whether some term asks what a spell or ability targets.
+    pub fn reads_targets(&self) -> bool {
+        self.0.iter().any(|atom| match atom {
+            Atom::Targets { .. } => true,
+            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_targets),
+            _ => false,
+        })
+    }
+
+    /// CR 120.3: everything this names can be dealt damage. One conjunct
+    /// proves it for the whole; a disjunction needs every alternative to
+    /// prove it (CR 120.1a, 120.3h: battles are not admitted). CR 506.3:
+    /// only creatures attack and block.
+    pub fn damageable(&self) -> bool {
+        let kind = |kind: &CardKind| matches!(kind, CardKind::Creature | CardKind::Planeswalker);
+        self.0.iter().any(|atom| match atom {
+            Atom::Type { kind: one } => kind(one),
+            Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(kind),
+            Atom::Attacking { .. } | Atom::Blocking { .. } | Atom::Blocked { .. } => true,
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(Pred::damageable)
+            }
+            _ => false,
+        })
     }
 
     /// CR 109.2: "Zombies you control" means creatures, as a keyword that
@@ -812,8 +1001,12 @@ impl SetExpr {
     }
     pub fn target(slot: u32) -> Self {
         Self::One {
-            object: Ref::Target { slot },
+            object: Ref::target(slot),
         }
+    }
+    /// CR 608.2b: every legal pick of one target group.
+    pub fn group(slot: u32) -> Self {
+        Self::Targets { slots: vec![slot] }
     }
     pub fn source() -> Self {
         Self::One {
@@ -829,7 +1022,7 @@ impl SetExpr {
     pub fn target_slot(&self) -> Option<u32> {
         match self {
             Self::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => Some(*slot),
             _ => None,
         }

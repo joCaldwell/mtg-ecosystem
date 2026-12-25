@@ -28,7 +28,6 @@ pub(super) fn activation(
         Context::Activated,
         Scope {
             own_zone_source: own_zone.is_some(),
-            counter_x: costs.iter().any(crate::rules::removes_x_counters),
             ..Scope::default()
         },
         vars,
@@ -88,25 +87,21 @@ pub(super) fn activation_header(
     costs::printed(costs, printed)?;
     let waterbend = costs::waterbend(costs);
     let costs = waterbend.as_deref().unwrap_or(costs);
-    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::source_zone(costs)? {
+    let (mut cost, functioning_zone) = match costs::source_zone(costs)? {
         Some(cost) => cost,
-        None => {
-            let (cost, hybrid, x) = costs::announced_terms(costs)?;
-            (cost, FunctioningZone::Battlefield, hybrid, x)
-        }
+        None => (costs::activation(costs)?, FunctioningZone::Battlefield),
     };
+    if let (true, Some(mana)) = (waterbend.is_some(), &mut cost.mana) {
+        mana.by_tapping = true;
+    }
     Ok(ActivatedAbility {
         keyword: None,
         name: None,
-        x_mana,
-        spend_only: None,
-        hybrid_mana,
-        tap_generic: waterbend.is_some(),
         modal: None,
         cost_changes: vec![],
         functioning_zone,
         restriction: None,
-        cost,
+        price: cost.into(),
         program: SpellProgram::instructions(timing),
     })
 }
@@ -336,6 +331,9 @@ fn trigger_event(
                     return read
                         .map(Some)
                         .map_err(|why| unsupported("abilities.condition", why));
+                }
+                if turn_facts::asks_tribute(clause) {
+                    return Ok(super::keywords::tribute_paid());
                 }
                 Ok(turn_facts::trigger_cast(&pattern, refs, path, clause)
                     .map(|check| check.query.compare(check.cmp, check.value)))

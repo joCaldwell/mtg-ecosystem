@@ -269,7 +269,7 @@ pub(super) fn validate_library_orders(
         .map(|(_, owed)| owed)
         .unwrap_or_default();
     let seat = |player: PlayerId| txn.apnap_seats().position(|p| p == player);
-    if orders.iter().any(|(owner, _)| owner.0 >= 4)
+    if orders.iter().any(|(owner, _)| !txn.seating().has(*owner))
         || !orders
             .windows(2)
             .all(|pair| seat(pair[0].0) < seat(pair[1].0))

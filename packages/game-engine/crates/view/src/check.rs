@@ -62,6 +62,8 @@ impl<S: Space> Shape<S> {
             {
                 Ok(())
             }
+            // Whether it is a card's name, the match says.
+            (Self::Name { .. }, Answer::Name { name }) if !name.is_empty() => Ok(()),
             (
                 _,
                 Answer::Pay {
@@ -411,6 +413,49 @@ fn distinct<'a>(mut indices: impl Iterator<Item = &'a u32>) -> bool {
     indices.all(|i| seen.insert(*i))
 }
 
+impl JointRule {
+    /// Whether these picks, one list per slot, satisfy the rule.
+    pub fn holds(&self, picks: &[Vec<u32>]) -> bool {
+        match self {
+            Self::Distinct { slots } => {
+                let mut seen = BTreeSet::new();
+                slots.iter().all(|slot| {
+                    picks
+                        .get(*slot as usize)
+                        .is_some_and(|picked| picked.iter().all(|i| seen.insert(*i)))
+                })
+            }
+            Self::PickedAtMost { candidates, count } => candidates.iter().all(|candidate| {
+                picks.iter().flatten().filter(|i| *i == candidate).count() <= *count as usize
+            }),
+            Self::WeightAtLeast { weights, min } => {
+                crate::pick_search::picked_weight(weights, picks).is_some_and(|sum| sum >= *min)
+            }
+            Self::Filled { slots, min, max } => within(
+                slots
+                    .iter()
+                    .filter(|slot| picks.get(**slot as usize).is_some_and(|p| !p.is_empty()))
+                    .count(),
+                *min,
+                *max,
+            ),
+            Self::Keys { slots, keys, same } => {
+                let picked: Vec<_> = (slots.iter())
+                    .filter_map(|slot| picks.get(*slot as usize))
+                    .flatten()
+                    .map(|pick| keys.get(*pick as usize))
+                    .collect();
+                let kinds: BTreeSet<_> = picked.iter().collect();
+                if *same {
+                    kinds.len() <= 1
+                } else {
+                    kinds.len() == picked.len()
+                }
+            }
+        }
+    }
+}
+
 fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Result<(), String> {
     if slots.len() != picks.len() {
         return Err("expected one selection per slot".into());
@@ -424,31 +469,7 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
         }
     }
     for rule in rules {
-        let satisfied = match rule {
-            JointRule::Distinct { slots } => {
-                let mut seen = BTreeSet::new();
-                slots.iter().all(|slot| {
-                    picks
-                        .get(*slot as usize)
-                        .is_some_and(|picked| picked.iter().all(|i| seen.insert(*i)))
-                })
-            }
-            JointRule::PickedAtMost { candidates, count } => candidates.iter().all(|candidate| {
-                picks.iter().flatten().filter(|i| *i == candidate).count() <= *count as usize
-            }),
-            JointRule::WeightAtLeast { weights, min } => {
-                crate::pick_search::picked_weight(weights, picks).is_some_and(|sum| sum >= *min)
-            }
-            JointRule::Filled { slots, min, max } => within(
-                slots
-                    .iter()
-                    .filter(|slot| picks.get(**slot as usize).is_some_and(|p| !p.is_empty()))
-                    .count(),
-                *min,
-                *max,
-            ),
-        };
-        if !satisfied {
+        if !rule.holds(picks) {
             return Err("selection violates joint rule".into());
         }
     }

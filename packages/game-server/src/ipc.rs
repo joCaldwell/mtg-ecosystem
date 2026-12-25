@@ -73,7 +73,7 @@ impl WorkerCommand {
             Self::CombatDraft { draft } => Some(draft.seat),
             _ => None,
         };
-        if seat.is_some_and(|seat| seat >= 4)
+        if seat.is_some_and(|seat| usize::from(seat) >= mtg_core::PlayerCount::MAX)
             || matches!(self, Self::Page {limit,..} if !(1..=crate::recent::PAGE_ENTRIES).contains(limit))
             || matches!(self, Self::Execution {command_id,..}
                 if command_id.len()!=32 || !command_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
@@ -113,7 +113,7 @@ pub struct WorkerReady {
 }
 /// Each seat's last committed own-stream cursor. Every reply to a command that
 /// can commit carries it; the broker wakes long-polls from it (no re-query).
-pub type Heads = [u64; 4];
+pub type Heads = mtg_core::Seats<u64>;
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case", deny_unknown_fields)]
@@ -576,6 +576,9 @@ fn serve(
     } else {
         Worker::recover(directory, catalog, match_id, Instant::now())?
     };
+    if automation.seats.seating() != worker.game.seating() {
+        return Err("automation names another number of seats".into());
+    }
     if automation.automated().contains(&true) {
         let seats = crate::practice::Practice::seats(automation, &worker.catalog);
         worker.set_automation(seats);

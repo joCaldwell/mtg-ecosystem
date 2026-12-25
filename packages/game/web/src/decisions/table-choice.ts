@@ -1,5 +1,5 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, declareSlots, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
+import { candidateObject, candidateOption, declareSlots, keysHold, pickError, pickedWeight, seatHandle, type DecisionContext, type Label, type Option, type PickShape } from './controls.ts';
 import { priceText } from './payment.ts';
 
 export { seatHandle };
@@ -122,7 +122,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const slotLabel = context?.slots?.[i];
     // The tray names the prior target. Seat chips use the shorter action.
     const role = namedSlot(request, slot) && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
-    const verb = role ?? label?.verb;
+    // A seat's chip names it already.
+    const verb = role ?? label?.verb ?? (request.candidates[index]?.candidate === 'player' ? 'Choose' : null);
     return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
@@ -207,23 +208,34 @@ export function targetNote(request: Decision, { source, slots }: Pick<DecisionCo
 /** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
  * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
  * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
- * by name (scry), for a line that says no more than the question, and for core's stand-in for one, which
- * gives only a handle (`kernel_provenance`, decision_context/sources.rs). */
+ * by name (scry), and for a line that says no more than the question. */
 function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
   const { reason: { reason }, shape } = request, line = instruction?.text, asked = askedPrompt(request, { prompt, detail: detail ?? null });
   const said = detailNote({ prompt: asked, detail: detail ?? null });
-  if (!line || /^Choose an option for \S+\.$/.test(line) || shape?.shape === 'order' || reason === 'library_partition') return null;
+  if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
   if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
   const question = [prompt, asked].find((q) => line.startsWith(`${q}. `));
   if (question) return line.slice(question.length + 2);
   return !/[.;] /.test(line) && [prompt, asked].some((q) => plain(line).endsWith(plain(q))) ? null : line;
 }
 
+/** What a cost's own card decides ("If the discarded card wasn't a land card, …"): the printed line that says so, without the cost. */
+function costNote({ reason: { reason } }: Decision, source: DecisionContext['source'] | undefined): string | null {
+  if (reason !== 'chosen_object_cost' && reason !== 'sacrifice_cost') return null;
+  const lines = (source?.text ?? '').split('\n').filter((line) => !/^As an additional cost\b/.test(line));
+  const said = source?.kind === 'spell' ? lines : lines.map((line) => line.slice(line.lastIndexOf(': ') + 1).trim());
+  return said.filter((line) => /\b(discarded|sacrificed|exiled|returned|revealed|tapped) /i.test(line)).join('\n') || null;
+}
+
+/** The whole question about another spell's targets (CR 115.7), where only a short one fits the bar. */
+export const keepsWords = (context: Pick<DecisionContext, 'prompt' | 'detail' | 'slots'> | null | undefined): string | null =>
+  context?.slots?.some((slot) => slot.original) ? detailNote(context) : null;
+
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
- * for a trigger's targets, its `targetNote`; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
-export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
+ * for a trigger's targets, its `targetNote`; for a cost, what its card decides; for who chooses modes, the modes; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
+export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots' | 'vote'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
@@ -232,8 +244,9 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   // Core lists every permanent a limit covers: like ones read once, with their number.
   if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
     ?.replace(/(among |, )([^,·]+)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
-  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
-  return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
+  if (request.reason.reason === 'choose_value' && context.vote != null) return shown ? null : context.instruction?.text || context.source?.text || null;
+  const whole = request.reason.reason === 'choose_modes' ? detailNote(context) : keepsWords(context);
+  return targetNote(request, context) || (shown ? null : costNote(request, context.source) ?? whole ?? resolvingNote(request, context));
 }
 
 /** A number's commit at none: "Draw none", "Set X to 0". */
@@ -335,6 +348,26 @@ export function castCosts(request: Decision, context: Pick<DecisionContext, 'can
     said.set(c.action.card, (said.get(c.action.card) ?? new Set()).add(label ? priceText(label) : ''));
   }
   return new Map([...said].flatMap(([card, [cost, ...more]]) => cost && !more.length ? [[card, cost]] : []));
+}
+
+/** What the spell costs with each target, by candidate, where core prices them apart
+ * (CR 601.2f): nothing when all that have a price have the same. */
+export function targetPrices(request: Decision, context: Pick<DecisionContext, 'candidates'> | null): ReadonlyMap<number, string> {
+  const prices = request.reason.reason === 'targets' ? request.candidates.flatMap((_, i) => {
+    const label = context?.candidates?.[i], price = label ? priceText(label) : '';
+    return price ? [[i, price] as const] : [];
+  }) : [];
+  return new Map(new Set(prices.map(([, price]) => price)).size > 1 ? prices : []);
+}
+
+/** Whether the payment asked now can go back to the choice of its targets, as core says. */
+export const reopensTargets = (request: Pick<Decision, 'back'> | null | undefined): boolean => request?.back === 'targets';
+
+/** The way back to that choice, in the words it was asked with: "Choose a creature" is "Choose another creature".
+ * Several targets, a long description and one core no longer words are "target". */
+export function anotherTarget(prompt: string | undefined): string {
+  const what = /^Choose an? (.+)$/.exec(prompt ?? '')?.[1];
+  return `Choose another ${what && what.length <= 24 ? what : 'target'}`;
 }
 
 /** What picking each object takes off the price of the spell being cast, where
@@ -458,6 +491,7 @@ export function admitsTablePick(request: Decision, draft: TableDraft, option: Pi
       const filled = rule.slots.filter((i) => (all[i]?.length ?? 0) > 0).length;
       return at.length > 0 || filled + rule.slots.filter((i) => i === option.slot).length <= rule.max;
     }
+    if (rule.rule === 'keys') return !rule.slots.includes(option.slot) || keysHold(rule, all.map((picks, i) => (i === option.slot ? [...picks, option.index] : picks)));
     // Where no pick adds weight, one that breaks the rule can't be made up for.
     if (!onlyCosts(rule)) return true;
     const sum = pickedWeight(rule.weights, [...all, [option.index]]);
@@ -632,7 +666,11 @@ export function tableProgress(request: Decision, draft: TableDraft): string {
   const [done, least, most] = joint?.rule === 'filled' ? [filledSlots(joint.slots), joint.min, joint.max]
     : slots.length > 1 && slots.every((slot) => slot.max === 1) ? [filledSlots(slots.map((_, i) => i)), slots.filter((slot) => slot.min > 0).length, slots.length]
     : [draft.reduce((n, picks) => n + picks.length, 0), slots.reduce((n, slot) => n + slot.min, 0), tableMost(request)];
-  return least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  const chosen = least >= most && most <= 99 ? `${done} of ${most}` : `${done} chosen`;
+  // CR 601.2c: "with total mana value 8 or less" says how much of it is used.
+  const cap = request.reason.reason === 'chosen_object_cost' ? undefined : shape?.rules.find((rule): rule is WeightRule => rule.rule === 'weight_at_least' && onlyCosts(rule) && rule.weights.some((weight) => BigInt(weight) < -1n));
+  const used = cap && pickedWeight(cap.weights, draft);
+  return cap && used != null ? `${chosen} · total ${-used} of ${-BigInt(cap.min)}` : chosen;
 }
 
 /** Repeated instructions show both the round and its draft, e.g. "Round 1 of 3 · 2 chosen". */

@@ -13,7 +13,9 @@ pub(super) use choices::entry_offer;
 #[cfg(feature = "testkit")]
 pub(crate) use choices::with_fixture_entry_allowed;
 pub(in crate::engine) use replacements::own_entry_copy;
-pub(super) use replacements::{entry_definition, entry_preview, place_entry_counters};
+pub(super) use replacements::{
+    entry_counter_asks, entry_definition, entry_preview, place_entry_counters,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -129,7 +131,7 @@ fn new_zone_object(
     modifiers: &EntryModifiers,
 ) -> Object {
     Object {
-        entry_selection: None,
+        choices: vec![],
         completion_costs: None,
         id,
         controller,

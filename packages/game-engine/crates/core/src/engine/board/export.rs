@@ -26,9 +26,95 @@ pub fn export_board(txn: &RulesTxn) -> Result<Result<BoardExport, NotNow>, Strin
         handles: handles(txn),
         dropped: vec![],
     };
-    let board = export.board(active)?;
-    let dropped = export.dropped;
-    Ok(Ok(BoardExport { board, dropped }))
+    let mut board = export.board(active)?;
+    let mut dropped = export.dropped;
+    let seats = txn.live_players();
+    renumber(&mut board, &mut dropped, &seats)?;
+    Ok(Ok(BoardExport {
+        board,
+        seats,
+        dropped,
+    }))
+}
+
+/// Names every player on the board by their place among `seats`, the game's
+/// seats it kept.
+fn renumber(
+    board: &mut BoardStart,
+    dropped: &mut [BoardDrop],
+    seats: &[PlayerId],
+) -> Result<(), String> {
+    let place = |seat: PlayerId| {
+        let place = seats.iter().position(|kept| *kept == seat);
+        let place = place.ok_or("the board names a player who left")?;
+        Ok::<_, String>(PlayerId(place as u8))
+    };
+    let here = |seat: &mut PlayerId| place(*seat).map(|new| *seat = new);
+    let BoardStart {
+        seats: players,
+        active,
+        turn: _,
+        round: _,
+        step: _,
+        lands_played: _,
+        monarch,
+        day_night: _,
+        battlefield,
+        unexplained: _,
+    } = board;
+    here(active)?;
+    monarch.iter_mut().try_for_each(here)?;
+    for BoardPlayer {
+        life: _,
+        starting_life: _,
+        counters: _,
+        mana: _,
+        citys_blessing: _,
+        ring_temptations: _,
+        commanders,
+        hand,
+        library,
+        graveyard,
+        exile,
+        command,
+        unexplained: _,
+    } in players
+    {
+        for commander in commanders {
+            let damage = std::mem::take(&mut commander.damage).into_iter();
+            let damage = damage.map(|(hit, amount)| Ok((place(hit)?, amount)));
+            commander.damage = damage.collect::<Result<_, String>>()?;
+        }
+        for card in [hand, library, graveyard, exile, command]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(BoardExile::OnAdventure { by: Some(by) }) = &mut card.exiled {
+                here(by)?;
+            }
+        }
+    }
+    for permanent in battlefield {
+        here(&mut permanent.owner)?;
+        here(&mut permanent.controller)?;
+        permanent.goaded_by.iter_mut().try_for_each(here)?;
+        if let Some(BoardHost::Player(player)) = &mut permanent.attached_to {
+            here(player)?;
+        }
+        for answer in &mut permanent.remembered {
+            if let VisibleAnswer::Player { player } = answer {
+                here(player)?;
+            }
+        }
+        let under = permanent.merged.iter_mut();
+        under.map(|part| &mut part.owner).try_for_each(here)?;
+    }
+    for drop in dropped {
+        if let At::Player(player) = &mut drop.at {
+            here(player)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether [`export_board`] would give a board now, or its reason not to: a
@@ -170,6 +256,7 @@ impl Export<'_> {
             activation_uses,
             trigger_uses,
             action_uses,
+            ability_uses,
             cast_uses,
             emblems,
             effects,
@@ -213,11 +300,10 @@ impl Export<'_> {
             cleanup_repeat: _,
             // What pooled mana's rule names; that mana is dropped by kind.
             departed_facts: _,
-            // The opening procedure's record, public records, fixed seats.
+            // The opening procedure's record, public records.
             match_state: _,
             random_outcomes: _,
             votes: _,
-            original_seating: _,
             // Counters that only number what comes next.
             next_effect_id: _,
             next_damage_transaction_id: _,
@@ -227,8 +313,7 @@ impl Export<'_> {
         } = &**cold;
         let TurnState {
             number,
-            // Not kept: a loaded board counts its round from `number`.
-            round: _,
+            round,
             step,
             lands_played,
             schedule,
@@ -251,11 +336,9 @@ impl Export<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         self.ability_order(&permanents)?;
         self.held(&permanents)?;
-        let mut seats = [const { BoardSeat::Unused }; 4];
-        for (seat, (player, facts)) in (0..4).map(PlayerId).zip(seats.iter_mut().zip(&**players)) {
-            if txn.is_live(seat) {
-                *player = BoardSeat::Playing(Box::new(self.player(seat, facts)?));
-            }
+        let mut seats = vec![];
+        for seat in txn.live_players() {
+            seats.push(self.player(seat, &players[usize::from(seat.0)])?);
         }
 
         // A pending effect starts in a later turn (CR 611.2a).
@@ -279,6 +362,7 @@ impl Export<'_> {
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
+        used.extend(ability_uses.iter().map(|used| used.source));
         used.extend((cast_uses.iter().flatten()).map(|used| used.limited.source));
         for id in used {
             if let Some(at) = self.row(id) {
@@ -293,9 +377,10 @@ impl Export<'_> {
             self.drop_fact(At::Board, None, DropKind::TurnOrder);
         }
         Ok(BoardStart {
-            seats,
+            seats: Seats::from_vec(seats)?,
             active,
             turn: *number,
+            round: *round,
             step: *step,
             lands_played: *lands_played,
             monarch: *monarch,
@@ -412,7 +497,7 @@ impl Export<'_> {
         let txn = self.txn;
         let turn = txn.state.rules.turn.number;
         let Object {
-            entry_selection,
+            choices,
             phased_out,
             attached_to,
             battlefield_entry_turn,
@@ -475,7 +560,8 @@ impl Export<'_> {
         let copy = txn.effective_copy(object);
         let face_down = object.component_face_down();
         let mut inexact = self.inexact_values(object, copy)?;
-        let mut chosen = None;
+        let mut asks = None;
+        let mut entered: Vec<u32> = vec![];
         let mut memory = inspect::ExileMemory::default();
         let mut keeps_effect = false;
         let mut parts = vec![];
@@ -516,7 +602,8 @@ impl Export<'_> {
             let copying = kind.copying().is_some();
             let card = inspect::Shown::of(root, face, copying, back_face, down);
             if first {
-                chosen = card.entered.entry_choice().map(ChoiceAsk::of);
+                asks = Some(card.entered);
+                entered = card.entered.entry_choices().map(|c| c.link).collect();
             }
             let paid = |fact: &RememberedFact| {
                 matches!(fact, RememberedFact::PaidCost | RememberedFact::X)
@@ -567,11 +654,21 @@ impl Export<'_> {
             let source = source.or_else(|| own_id.clone());
             self.drop_fact(at.clone(), source, DropKind::CopiedValues);
         }
-        let options = chosen.as_ref().and_then(Option::as_ref);
-        let remembered = entry_selection
-            .clone()
-            .filter(|answer| options.is_some_and(|ask| ask.admits(answer)));
-        if entry_selection.is_some() && remembered.is_none() {
+        let kept = txn.kept(object);
+        let answers: Option<Vec<_>> = (entered.iter()).map(|&link| kept.shown(link)).collect();
+        // The table of every name is read only for a name.
+        let named = |answer: &VisibleAnswer| matches!(answer, VisibleAnswer::CardName { .. });
+        let names = match answers.iter().flatten().any(named) {
+            true => txn.nameable()?,
+            false => Nameable {
+                every: None,
+                own: &txn.prepared.catalog,
+            },
+        };
+        let remembered = answers
+            .filter(|answers| asks.is_some_and(|face| kept::answers_all(face, answers, &names)))
+            .unwrap_or_default();
+        if choices.len() > remembered.len() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
         if *entry_haste {
@@ -629,7 +726,7 @@ impl Export<'_> {
             phased_out: phased_out.is_some(),
             ring_bearer: *ring_bearer,
             remembered,
-            nothing_chosen: chosen.is_some() && entry_selection.is_none(),
+            nothing_chosen: !entered.is_empty() && choices.is_empty(),
             // One that is running is dropped by its own kind.
             no_effect_running: keeps_effect,
             exiled_with,
@@ -735,7 +832,7 @@ impl Export<'_> {
     ) -> Result<Option<Option<String>>, String> {
         let rules = &self.txn.state.rules;
         let ending = rules.effects.iter().find(|effect| {
-            matches!(effect.kind, ResolvedEffectKind::Copy { target, .. } if target == object.id)
+            matches!(&effect.kind, ResolvedEffectKind::Copy { targets, .. } if targets.contains(&object.id))
                 && effect.duration.until != Until::Indefinite
         });
         if let Some(effect) = ending {

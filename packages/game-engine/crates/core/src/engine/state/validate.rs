@@ -10,9 +10,46 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(crate) fn seats_fit(&self) -> Result<(), RuleError> {
+        seats_fit(self)
+    }
+
     pub(crate) fn validate_state(&self) -> Result<(), RuleError> {
         validate_state(self)
     }
+}
+
+/// Every list with one place for each seat, or for each seat and member, fits
+/// this game's seating. Everything after this may read by seat.
+fn seats_fit(txn: &RulesTxn) -> Result<(), RuleError> {
+    let (rules, seating) = (&txn.state.rules, txn.seating());
+    let tables = [
+        rules.players.len(),
+        rules.graveyards.len(),
+        rules.cast_uses.len(),
+        txn.state.knowledge.visibility.len(),
+    ];
+    let matched = rules.match_state.as_ref().is_none_or(|state| {
+        let opening = state.setup.as_ref().map(|setup| setup.players.seating());
+        [
+            state.library_shuffles.seating(),
+            state.random.seat_random.seating(),
+            opening.unwrap_or(seating),
+        ] == [seating; 3]
+    });
+    let whole =
+        |handles: &[publish::StoredObjectHandle]| handles.len().is_multiple_of(seating.len());
+    let mut entries = rules.stack.iter().chain(rules.detached.values());
+    let mut effects = rules.effects.iter().chain(&rules.pending_effects);
+    if tables.iter().any(|rows| *rows != seating.len())
+        || !matched
+        || !entries.all(|entry| whole(&entry.effect_source_handles))
+        || !effects.all(|e| whole(&e.origin.source_handles) && whole(&e.target_handles))
+        || !(rules.pending_triggers.iter()).all(|trigger| whole(&trigger.source_handles))
+    {
+        return Err("snapshot seating invariant".into());
+    }
+    Ok(())
 }
 
 fn validate_stack_links(txn: &RulesTxn) -> Result<(), RuleError> {
@@ -193,16 +230,7 @@ pub(in crate::engine) fn validate_object_row(
         object.zone,
         object.completion_costs.as_deref(),
     )?;
-    if object.entry_selection.as_ref().is_some_and(|selection| {
-        object.zone != Zone::Battlefield
-            || match selection {
-                EntrySelection::Color { color } => *color == Color::C,
-                EntrySelection::Player { player } => player.0 as usize >= num_players,
-                EntrySelection::CreatureType { .. } => false,
-                // CR 614.12c: an anchor word is printed, never empty.
-                EntrySelection::Anchor { word } => word.trim().is_empty(),
-            }
-    }) {
+    if !kept::valid(object, num_players) {
         return Err("snapshot has an impossible entry choice".into());
     }
     // CR 702.103b, f: only an attached permanent is bestowed. It stays so as a
@@ -263,8 +291,8 @@ pub(in crate::engine) fn validate_object_row(
 }
 /// The rest of [`validate_object_row`] for a physical card's row.
 pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result<(), RuleError> {
-    if o.controller.0 >= 4
-        || o.default_controller.0 >= 4
+    if !txn.seating().has(o.controller)
+        || !txn.seating().has(o.default_controller)
         || !txn.is_live(o.controller)
         || (o.tapped && o.zone != Zone::Battlefield)
         || (o.deathtouch_damage && (o.zone != Zone::Battlefield))
@@ -291,6 +319,7 @@ pub(in crate::engine) fn validate_card_row(txn: &RulesTxn, o: &Object) -> Result
     Ok(())
 }
 fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
+    txn.seats_fit()?;
     replacement::body::validate(txn)?;
     match replacement::body::views(txn).split_first() {
         None => validate_tables(txn),
@@ -449,13 +478,13 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         return Err("turn phase schedule invariant".into());
     }
     s.rules.turn.validate_skipped()?;
-    (s.rules.turn_order).validate(&s.rules.turn, s.rules.turn_owner)?;
+    (s.rules.turn_order).validate(txn.seating(), &s.rules.turn, s.rules.turn_owner)?;
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.
     let passes_unique = {
         let mut mask = 0u8;
         s.rules.passes.iter().all(|p| {
-            if p.0 >= 4 {
+            if !txn.seating().has(*p) {
                 return false;
             }
             let bit = 1u8 << p.0;
@@ -464,13 +493,10 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             fresh
         })
     };
-    if s.rules.players.len() != 4
-        || s.knowledge.visibility.len() != 4
-        || s.rules.turn_owner.0 >= 4
+    if !txn.seating().has(s.rules.turn_owner)
         || s.rules.turn.round == 0
         || s.rules.active.is_some_and(|p| !txn.is_live(p))
-        || *s.rules.original_seating != [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
-        || s.rules.priority.0 >= 4
+        || !txn.seating().has(s.rules.priority)
         || (!txn.is_live(s.rules.priority) && !matches!(s.rules.frame, Frame::Draw))
         || s.rules.passes.len() > txn.live_players().len()
         || s.rules.passes.iter().any(|p| !txn.is_live(*p))
@@ -529,6 +555,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_counter_placement_state()?;
     txn.validate_mana_uses()?;
     txn.validate_activation_uses()?;
+    txn.validate_ability_uses()?;
     txn.validate_activated_entries()?;
     txn.validate_turn_history()?;
     txn.validate_resolution_triggers()?;
@@ -559,8 +586,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_commander_state()?;
     txn.validate_actions_state()?;
 
-    // CR 608.2h: a retained row is an earlier incarnation's, last seen on
-    // the battlefield.
+    // CR 608.2h, 702.26b: a retained row is an earlier incarnation's or a
+    // phased-out permanent's, last seen on the battlefield.
     let ledger = &s.rules.departed_facts;
     if !ledger
         .windows(2)
@@ -574,7 +601,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
             || s.rules
                 .objects
                 .get(&object.card)
-                .is_some_and(|o| o.id == object)
+                .is_some_and(|o| o.id == object && o.phased_out.is_none())
         {
             return Err("snapshot departed facts invariant".into());
         }
@@ -622,14 +649,6 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
         txn.validate_stack_bindings(stack)?;
         txn.validate_stack_cast_history(stack)?;
         let program = txn.program_for(stack)?;
-        if stack.announced_targets.len() != 4
-            || stack
-                .announced_targets
-                .iter()
-                .any(|a| a.len() != stack.targets.len())
-        {
-            return Err("snapshot target announcement invariant".into());
-        }
         let incomplete_top = index + 1 == s.rules.stack.len()
             && (matches!(
                 txn.underlying_mana_frame(&s.rules.frame)?,
@@ -641,10 +660,7 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::HybridCost { .. }
                     | Frame::AnnounceX { .. }
                     | Frame::AnnounceCounterRemoval { .. }
-                    | Frame::EntityTargets { .. }
                     | Frame::Targets { .. }
-                    | Frame::StackTargets { .. }
-                    | Frame::PlayerTargets { .. }
                     | Frame::Mana { .. }
                     | Frame::SpendMana { .. }
                     | Frame::ChosenObjectCost { .. }
@@ -656,12 +672,8 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
                 && !txn.is_spell_copy(stack)));
         // CR 601.2c, 601.2f, 602.2b: targets are bound before the cost
         // locks, so a locked entry keeps them even when the game ends unpaid.
-        if (!incomplete_top
-            || stack.payment.lock.is_some()
-            || !stack.declaration.target_players.is_empty())
-            && !txn.announced_target_count_valid(program, stack)?
-        {
-            return Err("snapshot announced target invariant".into());
+        if !incomplete_top || stack.payment.lock.is_some() || !stack.targets.unannounced() {
+            txn.validate_targets(stack)?;
         }
         if !txn.division_valid(program, stack)? {
             return Err("snapshot division invariant".into());
@@ -697,16 +709,10 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_nested_mana_frame(&s.rules.frame)?;
     // Paid mana damage can retain the resolving instruction even after its
     // payer departs and the activation no longer has a live mana window.
-    if let Frame::ResolutionPayment { frame, payment } =
+    if let Frame::Paying { payment } =
         frame::retained_effect_frame(&txn.state.rules.frames, &s.rules.frame)
     {
-        txn.validate_resolution_payment(frame, payment)?;
-    }
-    if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_special_payment(payment)?;
-    }
-    if let Frame::DeclarationPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_declaration_payment(payment)?;
+        payment::paying::validate(txn, payment)?;
     }
     match txn.underlying_mana_frame(&s.rules.frame)? {
         Frame::ChooseModes { cast }
@@ -714,11 +720,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::HybridCost { cast }
         | Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
-        | Frame::EntityTargets { cast }
         | Frame::Divide { cast }
         | Frame::Targets { cast }
-        | Frame::StackTargets { cast }
-        | Frame::PlayerTargets { cast }
         | Frame::Mana { cast }
         | Frame::SpendMana { cast }
         | Frame::ChosenObjectCost { cast, .. }
@@ -786,11 +789,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::HybridCost { .. }
                         | Frame::AnnounceX { .. }
                         | Frame::AnnounceCounterRemoval { .. }
-                        | Frame::EntityTargets { .. }
                         | Frame::Divide { .. }
                         | Frame::Targets { .. }
-                        | Frame::PlayerTargets { .. }
-                        | Frame::StackTargets { .. }
                 ) && (!cast.mana_activations.is_empty() || cast.undo_mana))
                 || (matches!(
                     txn.underlying_mana_frame(&s.rules.frame)?,
@@ -800,32 +800,20 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                 return Err("snapshot casting mana receipt invariant".into());
             }
             let stage = txn.underlying_mana_frame(&s.rules.frame)?;
-            if cast.delve.is_some() || cast.tap_payment.is_some() {
-                let valid_stage = match stage {
-                    Frame::Mana { .. } => cast.delve.is_none(),
-                    Frame::SpendMana { .. }
-                    | Frame::ChosenObjectCost { .. }
-                    | Frame::Payment { order: Some(_), .. } => true,
-                    _ => false,
-                };
+            if cast.tap_payment.is_some() {
+                let valid_stage = matches!(
+                    stage,
+                    Frame::Mana { .. }
+                        | Frame::SpendMana { .. }
+                        | Frame::ChosenObjectCost { .. }
+                        | Frame::Payment { order: Some(_), .. }
+                );
                 if !valid_stage || cast.tap_payment.as_ref().is_some_and(Vec::is_empty) {
                     return Err("snapshot spell payment stage invariant".into());
                 }
                 txn.mana_due(top, cast)?;
             }
-            let target_stage = matches!(
-                stage,
-                Frame::EntityTargets { .. }
-                    | Frame::Targets { .. }
-                    | Frame::PlayerTargets { .. }
-                    | Frame::StackTargets { .. }
-            );
-            if target_stage
-                && txn.program()?.uses_mixed_entity_targets()
-                && !matches!(stage, Frame::EntityTargets { .. })
-            {
-                return Err("snapshot mixed entity target frame invariant".into());
-            }
+            let target_stage = matches!(stage, Frame::Targets { .. });
             if (target_stage
                 || matches!(
                     stage,
@@ -835,16 +823,13 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                         | Frame::AnnounceX { .. }
                         | Frame::AnnounceCounterRemoval { .. }
                 ))
-                && txn.bound_target_count(top) != 0
+                && !top.targets.unannounced()
             {
                 return Err("snapshot announcement target invariant".into());
             }
             // CR 601.2b-c: the X or payments announced leave that many
             // targets to choose.
-            if target_stage
-                && txn.program()?.variable_target_count().is_some()
-                && !txn.top_has_target_domain()?
-            {
+            if target_stage && !txn.top_has_required_targets()? {
                 return Err("snapshot announced target invariant".into());
             }
             if matches!(
@@ -853,9 +838,8 @@ fn validate_work(txn: &RulesTxn) -> Result<(), RuleError> {
                     | Frame::SpendMana { .. }
                     | Frame::ChosenObjectCost { .. }
                     | Frame::Payment { .. }
-            ) && !txn.announced_target_count_valid(txn.program()?, top)?
-            {
-                return Err("snapshot payment target invariant".into());
+            ) {
+                txn.validate_targets(top)?;
             }
             if let Frame::ChosenObjectCost { counter_source, .. } = stage {
                 txn.validate_chosen_cost_frame(top, cast, *counter_source)?;

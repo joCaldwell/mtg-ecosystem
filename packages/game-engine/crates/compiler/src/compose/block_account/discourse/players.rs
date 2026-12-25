@@ -4,8 +4,8 @@ use super::position::{instruction, mode_step, sentence_of};
 use super::{Candidate, Named, PlayerAnaphor, Pronoun, within};
 use crate::ast;
 use crate::compose::block_account::{
-    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, admission, entry_path, event_mention,
-    mode_split, no, step_result, target_ref,
+    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, admission, bound_var, entry_path,
+    event_mention, mode_split, no, step_result, target_ref,
 };
 use crate::resolution::{self, PlayerRelation};
 
@@ -106,6 +106,12 @@ impl Walker<'_> {
                         && within(&sentence, at)
                         && self.before(at, path) == Some(true)
                     {
+                        let asks = self.paths.condition(&format!("{sentence}/condition"));
+                        if matches!(asks, Some(ast::Condition::Pays(_)))
+                            && at == format!("{sentence}/steps/0/who")
+                        {
+                            return Ok(Candidate::Named(bound_var(at)));
+                        }
                         return Err(no("ref:evaluated"));
                     }
                     continue;
@@ -236,7 +242,7 @@ impl Walker<'_> {
     /// nearest located ancestor, so it is ordered only against mentions
     /// outside that ancestor; a trigger condition is printed first
     /// (CR 603.1).
-    fn before(&self, at: &str, path: &str) -> Option<bool> {
+    pub(in super::super) fn before(&self, at: &str, path: &str) -> Option<bool> {
         let trigger = |p: &str| within("/trigger", p);
         if trigger(at) != trigger(path) {
             return Some(trigger(at));

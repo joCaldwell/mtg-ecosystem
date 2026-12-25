@@ -139,7 +139,7 @@ fn exported_schemas_are_self_contained_draft7_public_contracts() {
     );
     let defs = unified["$defs"].as_object().expect("unified $defs object");
     let roots = unified["roots"].as_object().expect("unified roots object");
-    assert_eq!(roots.len(), 14);
+    assert_eq!(roots.len(), 16);
     for (root_name, target) in roots {
         let reference = target
             .get("$ref")
@@ -220,12 +220,15 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
     assert!(!directory.exists());
     let mut store = MatchStore::open(
         &directory,
+        mtg_core::Seating::of(4).unwrap(),
         &json!({"structural_codec_fixture":1}),
         0,
         &"0".repeat(64),
     )
     .unwrap();
-    let mut publications: [Vec<Encoded>; 4] = std::array::from_fn(|_| vec![]);
+    let mut publications = mtg_core::Seating::of(4)
+        .unwrap()
+        .seats(|_| Vec::<Encoded>::new());
     publications[0].push(Encoded::of(&typed).unwrap());
     let transition = Transition {
         expected: store.head().unwrap(),

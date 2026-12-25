@@ -1,5 +1,5 @@
-//! The tap keywords a spell has (CR 702.51a convoke, 702.126a improvise):
-//! printed, given by a battlefield static as it is now (CR 611.3a), or
+//! The tap keywords a spell has (CR 702.51a convoke, 702.126a improvise,
+//! and 702.66a delve, which exiles instead): printed, given by a battlefield static as it is now (CR 611.3a), or
 //! given by a resolved rule (CR 611.2f); and the waterbend costs of a spell
 //! or an ability (CR 701.67a). The one reader of every payment, offer and
 //! hint.
@@ -14,6 +14,8 @@ use spell_gifts::SpellCast;
 pub(in crate::engine) struct TapKeywords {
     pub convoke: bool,
     pub improvise: bool,
+    /// CR 702.66a: cards in the graveyard, exiled rather than tapped.
+    pub delve: bool,
     /// CR 701.67b: the generic mana of its waterbend costs, all that a tap
     /// under them can pay.
     pub waterbend: u32,
@@ -24,6 +26,7 @@ impl TapKeywords {
         Self {
             convoke: definition.convoke,
             improvise: definition.improvise,
+            delve: definition.delve,
             waterbend: 0,
         }
     }
@@ -36,17 +39,17 @@ impl TapKeywords {
     }
 
     pub(in crate::engine) fn any(self) -> bool {
-        self.convoke || self.improvise || self.waterbend > 0
+        self.convoke || self.improvise || self.delve || self.waterbend > 0
     }
 
     /// With the most mana the waterbend costs of `definition` can still have
     /// once every option and X is announced.
     fn before_options(self, definition: &Definition) -> Self {
         let most = (definition.cast_options.iter())
-            .filter(|option| option.tap_generic)
-            .map(|option| match &option.mana {
-                Some(mana) if option.x == 0 && !option.repeats() => {
-                    mana.generic.to_u32().unwrap_or(u32::MAX)
+            .filter(|option| option.cost().by_tapping())
+            .map(|option| match &option.cost().mana {
+                Some(mana) if option.cost().xs() == 0 && !option.repeats() => {
+                    mana.base.generic.to_u32().unwrap_or(u32::MAX)
                 }
                 _ => u32::MAX,
             })
@@ -65,23 +68,28 @@ fn waterbend_mana(txn: &RulesTxn, entry: &StackInstance) -> Result<u32, String> 
     let mut mana = Quantity::zero();
     if entry.kind.is_spell() {
         let definition = txn.stack_definition(entry)?;
-        for option in definition.cast_options.iter().filter(|o| o.tap_generic) {
+        for option in definition
+            .cast_options
+            .iter()
+            .filter(|o| o.cost().by_tapping())
+        {
             if option.required() {
-                mana.add(&x(option.x));
-                mana.add(&option.mana_paid().generic);
+                mana.add(&x(option.cost().xs()));
+                mana.add(&option.cost().base_mana().generic);
             }
         }
         for row in entry.declaration.chosen() {
-            let option = row.option.resolve(definition).filter(|o| o.tap_generic);
-            for _ in 0..option.map_or(0, |_| row.times) {
-                mana.add(&option.map_or_else(Quantity::zero, |o| o.mana_paid().generic));
+            let option = (row.option.priced(definition)).filter(|o| o.cost().by_tapping());
+            if let Some(option) = option {
+                let bend = option.cost().base_mana().generic;
+                (0..row.times).for_each(|_| mana.add(&bend));
             }
         }
     } else if entry.kind.activated().is_some() {
         let ability = txn.entry_activated(entry)?;
-        if ability.tap_generic {
-            mana.add(&x(ability.x_mana));
-            mana.add(&ability.cost.fixed_mana().generic);
+        if ability.cost().by_tapping() {
+            mana.add(&x(ability.cost().xs()));
+            mana.add(&ability.cost().base_mana().generic);
         }
     }
     Ok(mana.to_u32().unwrap_or(u32::MAX))
@@ -133,9 +141,9 @@ pub(in crate::engine) fn open_tap_keywords(
 
 /// [`open_tap_keywords`] of an ability not yet activated.
 pub(in crate::engine) fn activation_tap_keywords(ability: &ActivatedAbility) -> TapKeywords {
-    let waterbend = match ability.tap_generic {
-        true if ability.x_mana > 0 => u32::MAX,
-        true => (ability.cost.fixed_mana().generic.to_u32()).unwrap_or(u32::MAX),
+    let waterbend = match ability.cost().by_tapping() {
+        true if ability.cost().xs() > 0 => u32::MAX,
+        true => (ability.cost().base_mana().generic.to_u32()).unwrap_or(u32::MAX),
         false => 0,
     };
     TapKeywords {
@@ -191,7 +199,8 @@ fn granted(txn: &RulesTxn, cast: &SpellCast<'_>, keywords: &mut TapKeywords) -> 
 /// convoke for generic or one of its colours, an artifact under improvise
 /// for generic, either under waterbend for generic, and each way that fits
 /// when several do, waterbend last. Each is tapped once; only a convoke tap
-/// convokes (CR 702.51c).
+/// convokes (CR 702.51c). CR 702.66a: under delve also each card in their
+/// graveyard, exiled for generic.
 pub(in crate::engine) fn tap_candidates_for(
     txn: &RulesTxn,
     controller: PlayerId,
@@ -201,6 +210,15 @@ pub(in crate::engine) fn tap_candidates_for(
         return Ok(vec![]);
     }
     let mut candidates = vec![];
+    if keywords.delve {
+        let pay = TapPay {
+            via: mtg_view::TapPayKind::Delve,
+            symbol: CostPart::Generic,
+        };
+        let grave = Zone::Graveyard { owner: controller };
+        let cards = (txn.state.rules.objects.values()).filter(|object| object.zone == grave);
+        candidates.extend(cards.map(|object| (object.id, vec![pay])));
+    }
     for object in txn.state.rules.objects.values().filter(|object| {
         object.present_on_battlefield() && object.controller == controller && !object.tapped
     }) {

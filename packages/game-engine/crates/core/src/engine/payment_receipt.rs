@@ -5,12 +5,15 @@
 //! loyalty are read from the locked terms.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use activation_payment::BoundCostTerm;
 use actuals::CounterHolder;
+use payment::BoundCostTerm;
 use state::{PaidCounters, PaidPermanent};
 
 /// The terms `entry` paid, as BoundPayment read them (CR 601.2f, 602.2b).
-pub(super) fn locked_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
+pub(super) fn locked_terms(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<Vec<LockedTerm>, String> {
     if entry.kind.is_spell() {
         txn.spell_cost_terms(entry)
     } else {
@@ -19,8 +22,11 @@ pub(super) fn locked_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<
 }
 
 /// An announced source removal (CR 107.1c) is owned by `counter_removal`.
-fn announced_removal(term: &CostTerm) -> bool {
-    matches!(term, CostTerm::RemoveSourceCounters { cost } if cost.amount.fixed().is_none())
+fn announced_removal(term: &LockedTerm) -> bool {
+    matches!(
+        term,
+        CostTerm::Counters { put: false, on: On::The(_), n, .. } if n.fixed().is_none()
+    )
 }
 
 /// CR 400.7, 708.2a: a permanent with the handles and public name it had
@@ -85,18 +91,14 @@ pub(super) fn counter_rows(
     let mut rows = vec![];
     for term in bound {
         let holder = match &term.term {
-            CostTerm::RemoveSourceCounters { .. }
-            | CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Source,
-                ..
-            } => Some(term.source),
-            CostTerm::PlaceCounters { .. } | CostTerm::RemoveChosenCounters { .. } => Some(
+            CostTerm::Counters { on: On::The(_), .. } => Some(term.subject()?),
+            CostTerm::Counters { on: On::One(_), .. } => Some(
                 *term
                     .selected
                     .first()
                     .ok_or("missing counter cost subject")?,
             ),
-            CostTerm::RemovePlayerCounters { .. } => None,
+            CostTerm::Player { .. } => None,
             _ => continue,
         };
         // Bound terms keep the locked order; an announced removal of 0 was
@@ -105,7 +107,14 @@ pub(super) fn counter_rows(
             .find(|&i| {
                 locked[i] == term.term
                     || announced_removal(&locked[i])
-                        && matches!(term.term, CostTerm::RemoveSourceCounters { .. })
+                        && matches!(
+                            term.term,
+                            CostTerm::Counters {
+                                put: false,
+                                on: On::The(_),
+                                ..
+                            }
+                        )
             })
             .ok_or("counter cost term outside the locked terms")?;
         next = index + 1;
@@ -137,16 +146,13 @@ pub(super) fn counter_rows(
         if count == Quantity::zero() {
             continue;
         }
-        let chosen = term.term.chosen_counter_subject().is_some();
+        let chosen = term.term.counters_on_one().is_some();
         rows.push(PaidCounters {
             term: u8::try_from(index).map_err(|_| "cost term index out of range")?,
             count,
-            kind: matches!(
-                term.term,
-                CostTerm::RemoveChosenCounters { counter: None, .. }
-            )
-            .then(|| term.counter.clone())
-            .flatten(),
+            kind: matches!(term.term, CostTerm::Counters { kind: None, .. })
+                .then(|| term.counter.clone())
+                .flatten(),
             on: holder
                 .filter(|_| chosen)
                 .map(|id| paid_permanent(pre, id))
@@ -203,13 +209,10 @@ pub(super) fn validate(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Stri
             .get(usize::from(row.term))
             .filter(|term| !announced_removal(term));
         let shape = match term {
-            Some(CostTerm::RemoveChosenCounters { counter, .. }) => Some((counter.is_none(), true)),
-            Some(term @ CostTerm::PlaceCounters { .. }) => {
-                Some((false, term.chosen_counter_subject().is_some()))
+            Some(CostTerm::Counters { on, kind, .. }) => {
+                Some((kind.is_none(), matches!(on, On::One(_))))
             }
-            Some(CostTerm::RemoveSourceCounters { .. } | CostTerm::RemovePlayerCounters { .. }) => {
-                Some((false, false))
-            }
+            Some(CostTerm::Player { .. }) => Some((false, false)),
             _ => None,
         };
         if prior.is_some_and(|prior| prior >= row.term)

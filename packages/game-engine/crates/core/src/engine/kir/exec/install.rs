@@ -83,12 +83,7 @@ fn installed_players(
         mtg_contracts::kir::Resolved::Present(players) => players,
         mtg_contracts::kir::Resolved::Absent(_) => vec![],
     };
-    let players: Vec<PlayerId> = txn
-        .state
-        .rules
-        .original_seating
-        .iter()
-        .copied()
+    let players: Vec<PlayerId> = (txn.seating().all())
         .filter(|player| denoted.contains(player) && txn.is_live(*player))
         .collect();
     Ok((!players.is_empty()).then_some(players))
@@ -139,16 +134,13 @@ fn installed_rule_kinds(
         // must still be on the battlefield; the ban then follows that
         // incarnation whoever controls it.
         InstallableRule::Activation(ActivationProhibition {
-            affects: Ref::Target { slot },
+            affects: Ref::Target { slot, member },
             abilities,
         }) => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) != Some(&true) {
+            let entry = txn.entry(frame.stack_id)?;
+            let Some(object) = frame.legal_object(entry, TargetUse::of(slot, member)) else {
                 return Ok(vec![]);
-            }
-            let object = *txn
-                .bound_object_target(txn.entry(frame.stack_id)?, slot)
-                .ok_or("missing activation ban target")?;
+            };
             txn.is_battlefield_object(object)
                 .then_some(ResolvedEffectKind::ActivationProhibition {
                     target: object,
@@ -182,10 +174,10 @@ fn installed_rule_kinds(
                             SpellGift::TapPayment { keyword: *keyword }
                         }
                         SpellRuleGift::AsThoughFlash => SpellGift::AsThoughFlash,
-                        SpellRuleGift::Cost { change, multiplier } => SpellGift::Cost {
-                            change: change.clone(),
-                            times: (multiplier.as_ref())
-                                .map(|by| txn.kernel_amount(frame, by))
+                        SpellRuleGift::Cost(change) => SpellGift::Cost {
+                            change: change.by.clone(),
+                            times: (change.for_each.as_ref())
+                                .map(|by| Binder::resolving(txn, frame, None)?.amount(txn, by))
                                 .transpose()?
                                 .map(|times| times.max(Quantity::zero())),
                         },
@@ -212,8 +204,10 @@ fn installed_rule_kinds(
             let objects = match affects {
                 SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
                 SetExpr::One {
-                    object: Ref::Target { slot },
-                } => txn.legal_kernel_object_targets(frame, &[*slot])?,
+                    object: Ref::Target { slot, member },
+                } => (frame.legal_object(txn.entry(frame.stack_id)?, TargetUse::of(slot, member)))
+                    .into_iter()
+                    .collect(),
                 SetExpr::One {
                     object: Ref::EventObject { role },
                 } => txn

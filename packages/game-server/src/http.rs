@@ -35,8 +35,8 @@ pub struct HostedMatch {
     pub broker: Broker,
     /// Per-seat long-poll owner: a new poll takes the seat and the held one
     /// returns 429, so a dropped browser poll never locks the seat out.
-    polls: [watch::Sender<u64>; 4],
-    resumes: [Arc<Semaphore>; 4],
+    polls: Vec<watch::Sender<u64>>,
+    resumes: Vec<Arc<Semaphore>>,
 }
 impl HostedMatch {
     pub fn new(
@@ -48,13 +48,14 @@ impl HostedMatch {
         if credentials.match_id != manifest.match_id || !valid_match_id(&manifest.match_id) {
             return Err("match identity mismatch".into());
         }
+        let seating = manifest.decks.seating();
         Ok(Self {
             credentials,
             manifest,
             catalog,
             broker,
-            polls: std::array::from_fn(|_| watch::Sender::new(0)),
-            resumes: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
+            polls: seating.all().map(|_| watch::Sender::new(0)).collect(),
+            resumes: seating.all().map(|_| Arc::new(Semaphore::new(1))).collect(),
         })
     }
 }
@@ -112,6 +113,7 @@ impl Host {
                 Router::new()
                     .route(protocol::DRAFT_CHECK_ROUTE, post(draft_check))
                     .route(protocol::PAYMENT_ADVICE_ROUTE, post(payment_advice))
+                    .route(protocol::CARD_NAMES_ROUTE, post(card_names))
                     .layer(middleware::from_fn_with_state(
                         self.0.advice_requests.clone(),
                         bound_request,
@@ -625,6 +627,31 @@ async fn draft_check(
         }
         Ok(None) => failure(StatusCode::CONFLICT),
         Err(error) => broker_failure(error),
+    }
+}
+
+async fn card_names(
+    State(host): State<Host>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    let read = advice_request(
+        &host,
+        &id,
+        request,
+        protocol::MAX_COMMAND_BYTES,
+        |r: &protocol::CardNamesRequest| r.protocol_version,
+    );
+    let request = match read.await {
+        Ok((_, _, request)) if request.text.len() <= 256 => request,
+        Ok(_) => return failure(StatusCode::BAD_REQUEST),
+        Err(status) => return failure(status),
+    };
+    let find = move || crate::bulk::card_names().map(|names| request.find(names));
+    let found = tokio::task::spawn_blocking(find);
+    match found.await {
+        Ok(Ok(found)) => json(&found),
+        _ => failure(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 

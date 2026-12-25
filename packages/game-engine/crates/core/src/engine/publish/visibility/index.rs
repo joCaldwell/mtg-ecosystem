@@ -2,13 +2,13 @@
 use super::*;
 
 // Scratch for one publication or one query's Work. Rules are stable while the
-// four observers' handles and histories are updated, and for as long as a
+// observers' handles and histories are updated, and for as long as a
 // Work's state token is current. Lists preserve object-table order.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct ProjectionIndex {
     pub(super) outside_libraries: Vec<CardId>,
-    pub(super) hand_counts: [usize; 4],
-    pub(super) library_counts: [usize; 4],
+    pub(super) hand_counts: Seats<usize>,
+    pub(super) library_counts: Seats<usize>,
     pub(super) attachments: BTreeMap<ObjectId, Vec<ObjectId>>,
     pub(super) static_sources: Vec<CardId>,
     pub(super) core_static_sources: Vec<CardId>,
@@ -16,8 +16,8 @@ pub struct ProjectionIndex {
     pub(super) self_dynamic_sources: Vec<CardId>,
 }
 // Derived publication data. The index and characteristics are shared by forks
-// and by all four viewers. Each is carried forward only across its dependencies.
-#[derive(Clone, Default)]
+// and by every viewer. Each is carried forward only across its dependencies.
+#[derive(Clone)]
 pub(in crate::engine::publish) struct ProjectionCache {
     pub(super) layer_epoch: u64,
     pub(super) index: Arc<ProjectionIndex>,
@@ -104,6 +104,13 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         !matches!(ban.affects, mtg_contracts::kir::Scope::Source)
                     }
                     mtg_contracts::kir::StaticRule::SpellAbility(_) => true,
+                    // CR 602.5: shown on each permanent it covers.
+                    mtg_contracts::kir::StaticRule::PlayerRestriction(ban) => {
+                        matches!(
+                            ban.action,
+                            mtg_contracts::kir::PlayerAction::Activate { .. }
+                        )
+                    }
                     _ => false,
                 },
                 _ => false,
@@ -119,7 +126,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         zone: old_zone,
         controller: old_controller,
         default_controller: old_default_controller,
-        entry_selection: old_entry_selection,
+        choices: old_choices,
         completion_costs: old_completion_costs,
         exiled_face_down: old_exiled_face_down,
         exile_permission: old_exile_permission,
@@ -156,7 +163,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_zone == now.zone
         && *old_controller == now.controller
         && *old_default_controller == now.default_controller
-        && *old_entry_selection == now.entry_selection
+        && *old_choices == now.choices
         && *old_completion_costs == now.completion_costs
         && *old_exiled_face_down == now.exiled_face_down
         && *old_exile_permission == now.exile_permission
@@ -265,7 +272,16 @@ fn static_source_index(txn: &RulesTxn) -> &[CardId] {
     })
 }
 fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
-    let mut index = ProjectionIndex::default();
+    let mut index = ProjectionIndex {
+        outside_libraries: vec![],
+        hand_counts: txn.seating().seats(|_| 0),
+        library_counts: txn.seating().seats(|_| 0),
+        attachments: BTreeMap::new(),
+        static_sources: vec![],
+        core_static_sources: vec![],
+        cda_cards: vec![],
+        self_dynamic_sources: vec![],
+    };
     for (card, object) in &txn.state.rules.objects {
         if !matches!(object.zone, Zone::Library { .. }) {
             index.outside_libraries.push(card);

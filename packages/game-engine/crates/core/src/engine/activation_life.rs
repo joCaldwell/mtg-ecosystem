@@ -1,9 +1,9 @@
 //! CR 119.4, 601.2f, 602.2b: the life a stack ability's cost pays.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use activation_payment::check_terms_beside_life;
 use mtg_contracts::kir::Amount;
-use mtg_contracts::{Color, LifeAmount};
+use mtg_contracts::kir::{CostNumber, Resolved};
+use payment::check_terms_beside_life;
 
 /// The life a cost term pays now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,8 +14,22 @@ pub(super) enum ActivationLife {
 }
 
 /// A printed life amount the payer can quote before the cost locks.
-pub(super) trait LifeQuote: LifeAmount {
+pub(super) trait LifeQuote: CostNumber {
     fn quote(&self, txn: &RulesTxn, player: PlayerId) -> Result<ActivationLife, String>;
+}
+
+/// A cost's life, where an X still to be announced can be 0 (CR 107.3a).
+pub(super) trait LifeNumber {
+    fn quote(&self, txn: &RulesTxn, player: PlayerId) -> Result<ActivationLife, String>;
+}
+
+impl<A: LifeQuote> LifeNumber for CostN<A> {
+    fn quote(&self, txn: &RulesTxn, player: PlayerId) -> Result<ActivationLife, String> {
+        match self {
+            CostN::Is(amount) => amount.quote(txn, player),
+            _ => Ok(ActivationLife::Pay(Quantity::zero())),
+        }
+    }
 }
 
 impl LifeQuote for Quantity {
@@ -31,7 +45,7 @@ impl LifeQuote for Amount {
 }
 
 /// CR 601.2f, 602.2b: the life `player` pays for an activation's admitted
-/// life amount (`computed_life_cost`). Half your life uses its printed
+/// life amount (`life_price`). Half your life uses its printed
 /// rounding (CR 107.1a) and is never below 0 (CR 107.1b). Commander colors
 /// count each color once across partners (CR 702.124c) and are undefined
 /// without a commander (CR 903.4f).
@@ -40,36 +54,11 @@ fn activation_life(
     player: PlayerId,
     amount: &Amount,
 ) -> Result<ActivationLife, String> {
-    let rules = &txn.state.rules;
-    match amount {
-        Amount::Fixed { value } => Ok(ActivationLife::Pay(value.clone())),
-        Amount::Fraction {
-            of,
-            divisor: 2,
-            round_up,
-        } if matches!(&**of, Amount::LifeOf { player } if player.is_you()) => {
-            let life = &rules
-                .players
-                .get(usize::from(player.0))
-                .ok_or("missing life payer")?
-                .life;
-            let half = life.divided(2, *round_up);
-            Ok(ActivationLife::Pay(half.max(Quantity::zero())))
-        }
-        Amount::CommanderIdentityColors { player: whose } if whose.is_you() => Ok(
-            crate::query::commander_colors(rules.commanders.records.values(), player).map_or(
-                ActivationLife::Unpayable,
-                |colors| {
-                    let count = colors.iter().filter(|color| **color != Color::C).count();
-                    ActivationLife::Pay(Quantity::from(count as i64))
-                },
-            ),
-        ),
-        Amount::CommanderIdentityColors { .. } => {
-            Err("another player's commander identity colors as a life cost".into())
-        }
-        _ => Err("activation life amount not admitted".into()),
-    }
+    // CR 107.1b: never below 0. CR 903.4f: undefined without a commander.
+    Ok(match Binder::you(player).number(txn, amount)? {
+        Resolved::Present(life) => ActivationLife::Pay(life.max(Quantity::zero())),
+        Resolved::Absent(_) => ActivationLife::Unpayable,
+    })
 }
 
 impl RulesTxn {
@@ -91,7 +80,7 @@ impl RulesTxn {
     pub(super) fn locked_activation_terms(
         &self,
         entry: &StackInstance,
-    ) -> Result<ActivationCost, String> {
+    ) -> Result<Terms<Quantity>, String> {
         locked_activation_terms(self, entry)
     }
 
@@ -112,7 +101,7 @@ fn locked_activation_life(
     txn: &RulesTxn,
     entry: &StackInstance,
 ) -> Result<Option<Quantity>, String> {
-    let Some(amount) = txn.entry_activated(entry)?.cost.computed_life() else {
+    let Some(amount) = txn.entry_activated(entry)?.cost().terms.computed_life() else {
         return Ok(None);
     };
     match activation_life(txn, entry.controller, amount)? {
@@ -123,11 +112,11 @@ fn locked_activation_life(
 fn locked_activation_terms(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<ActivationCost, String> {
+) -> Result<Terms<Quantity>, String> {
     let life = entry.payment.lock.as_ref().and_then(|lock| lock.life());
     txn.stack_cost_terms(entry)
         .ok_or("missing activation terms")?
-        .resolved(life, entry.declaration.x.as_ref())
+        .locked(life, entry.declaration.x.as_ref())
 }
 fn stack_source_terms_check(
     txn: &RulesTxn,
@@ -153,14 +142,11 @@ pub(super) fn check_offered_terms(
     source: ObjectId,
     ability: &mtg_contracts::ActivatedAbility,
 ) -> Result<(), String> {
-    check_terms_beside_life(txn, player, source, &ability.cost)?;
-    for term in &ability.cost.0 {
-        let CostTerm::PayLife { amount } = term else {
-            continue;
-        };
+    check_terms_beside_life(txn, player, source, &ability.cost().terms)?;
+    if let Some(n) = ability.cost().terms.life() {
         let quote = txn.activation_quote(source, player, ability)?;
         let asks_mana = quote.is_none_or(|cost| cost != zero_mana_cost());
-        let payable = match amount.quote(txn, player)? {
+        let payable = match n.quote(txn, player)? {
             ActivationLife::Pay(life) => chosen_cost::life_in_reach(txn, player, &life, asks_mana)?,
             ActivationLife::Unpayable => false,
         };

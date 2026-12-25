@@ -5,7 +5,8 @@
 .deckActions { display: flex; gap: var(--s-3); }
 .deckActions, .shuffle { margin-left: auto; }
 .strip { display: flex; align-items: center; gap: var(--s-5); }
-.strip h2 { font-size: var(--text-lg); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip h2 { font-size: var(--text-lg); margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.players { display: flex; align-items: center; gap: var(--s-4); font-size: var(--text-sm); color: var(--muted); }
 .strip { margin-top: var(--s-4); }
 .views { align-self: stretch; }
 .options:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-6); padding-block: var(--s-4); }
@@ -20,7 +21,9 @@
 .bottom { gap: var(--s-6); margin-bottom: var(--s-5); }
 .dot { width: 8px; height: 8px; }
 
-.gallery, .list { display: grid; gap: var(--s-5); grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.gallery, .list { display: grid; gap: var(--s-5); grid-template-columns: repeat(var(--across, 4), minmax(0, 1fr)); }
+.gallery[data-players="2"] { --across: 2; }
+.gallery:is([data-players="3"], [data-players="5"], [data-players="6"]) { --across: 3; }
 .seat { display: flex; align-items: center; gap: var(--s-5); text-align: left; color: var(--text); border-radius: var(--r-lg); padding: var(--s-5); min-width: 0; }
 .place { position: relative; min-width: 0; }
 .seat { background: var(--surface); width: 100%; height: 100%; }
@@ -38,12 +41,13 @@
 .badge, .match, .credit { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--text-sm); white-space: nowrap; }
 .badge { font-weight: 600; }
 .details { flex: 1; min-width: 0; display: grid; gap: var(--s-1); }
-.details > *, .credit { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.details > *, .credit { overflow-wrap: anywhere; }
 .details > span, .match, .credit { font-size: var(--text-sm); color: var(--muted); }
 .gallery .seat {
   position: relative; isolation: isolate; overflow: hidden; min-height: clamp(16rem, 34cqw, 30rem);
   flex-direction: column; align-items: start; justify-content: end; gap: var(--s-3); padding: var(--s-5); padding-bottom: var(--s-6);
 }
+.gallery:is([data-players="5"], [data-players="6"]) .seat { min-height: clamp(14rem, 24cqw, 22rem); }
 .gallery .seat:focus-visible { outline: 3px solid var(--sel); outline-offset: 3px; }
 .art, .art::after { position: absolute; inset: 0; }
 .art { display: flex; z-index: -1; }
@@ -58,12 +62,12 @@
 .empty { display: grid; place-items: center; align-self: center; margin-bottom: auto; width: 3rem; height: 3rem; color: var(--muted); border-radius: var(--r-pill); background: var(--line); }
 .seat:hover .empty { color: var(--text); }
 .seat strong { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
-.seat strong > span { overflow: hidden; text-overflow: ellipsis; }
-.gallery strong > span { padding-inline-end: var(--s-1); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.gallery strong > span { padding-inline-end: var(--s-1); min-width: 0; text-wrap: balance; }
 .gallery strong { font: 600 clamp(var(--text-xl), 2.8cqw, var(--text-3xl)) var(--font-heading); }
+.gallery strong[data-long] { font-size: var(--text-xl); }
 .gallery .details > span { color: var(--text-soft); }
 .gallery strong svg { flex-shrink: 0; color: var(--text-soft); }
-.gallery .credit { display: block; max-width: 100%; font-size: var(--text-xs); color: var(--text-soft); padding: var(--s-1) 0; }
+.gallery .credit { display: block; max-width: 100%; white-space: normal; font-size: var(--text-xs); color: var(--text-soft); padding: var(--s-1) 0; }
 
 .list { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
 .list .place { display: flex; gap: var(--s-4); align-items: center; }
@@ -77,7 +81,8 @@
 .list .thumb { width: 6rem; height: 4rem; }
 
 @container (max-width: 45rem) {
-  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gallery.gallery { --across: 2; }
+  .strip { flex-wrap: wrap; }
   .gallery .seat { min-height: clamp(14rem, 52cqw, 18rem); }
   .options:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .long { display: none; }

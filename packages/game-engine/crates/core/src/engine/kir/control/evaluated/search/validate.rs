@@ -2,8 +2,7 @@
 use mtg_contracts::kir::{Amount, Destination, PlayerExpr, Resolved, SearchSpec};
 
 use super::{
-    EntryAnswers, SearchPhase, SearchProgress, Task, apnap_rank, measured_search_bounds,
-    order_found_cards,
+    EntryAnswers, SearchPhase, SearchProgress, Task, measured_search_bounds, order_found_cards,
 };
 use crate::engine::replacement::ReplacementChoice;
 use crate::engine::{Frame, ObjectId, PlayerId, RulesTxn};
@@ -198,7 +197,7 @@ fn valid_group(
         return Ok(false);
     };
     let (chooser, maximum, group) = (progress.chooser, progress.maximum, &progress.group);
-    let rank = |player: PlayerId| apnap_rank(txn, player);
+    let rank = |player: PlayerId| txn.apnap_rank(player);
     let entry = match &progress.phase {
         SearchPhase::Pick { .. } => None,
         SearchPhase::Entry { found, .. } => Some(found),

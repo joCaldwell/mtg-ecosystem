@@ -79,8 +79,8 @@ fn pending_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
     }
     let mut decision = txn.frame_decision()?;
     if let Some(decision) = &mut decision {
-        decision.cancel = txn.cancellable()?;
-        decision.back = txn.backable()?;
+        decision.cancel = txn.cancellable(decision.player)?;
+        decision.back = txn.back_to()?;
     }
     Ok(decision)
 }
@@ -111,15 +111,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         Frame::LinkedReturn { group } => return txn.linked_return_request(group),
         Frame::ReplacementOrder { order } => return txn.replacement_order_request(order),
         Frame::Priority => txn.priority_decision(txn.state.rules.priority)?,
-        Frame::TriggerTargets { .. } if !txn.top_has_target_domain()? => return Ok(None),
+        Frame::TriggerTargets { .. } if !txn.top_has_required_targets()? => return Ok(None),
         Frame::TriggerTargets { .. } if txn.unbound_modes(txn.top()?)? => {
             return txn.mode_decision();
         }
-        Frame::TriggerTargets { .. }
-        | Frame::Targets { .. }
-        | Frame::PlayerTargets { .. }
-        | Frame::EntityTargets { .. }
-        | Frame::StackTargets { .. } => txn.target_decision()?,
+        Frame::TriggerTargets { .. } | Frame::Targets { .. } => txn.target_decision()?,
         Frame::Divide { .. } | Frame::TriggerDivide { .. } => txn.division_decision()?,
         Frame::ChooseModes { .. } => return txn.mode_decision(),
         Frame::AdditionalCosts { .. } => {
@@ -136,7 +132,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                         .zip(&all)
                         .find_map(|(id, (own, _))| (own == key).then_some(id))
                         .unwrap_or_default(),
-                    label: decision_context::option_offer(option)
+                    label: decision_context::option_offer(txn, entry, key, option)
                         .unwrap_or_else(|| "Cast cost".into()),
                     mana: decision_context::plain_mana(option),
                     instead: option.alternative(),
@@ -157,8 +153,8 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let required = txn.required_option(entry)?;
             let needed = |key: &cast::OptionRef| required.is_some_and(|required| key.is(required));
             group(1, &|(key, _)| needed(key));
-            // CR 118.8: exactly one branch of a required choice.
-            group(1, &|(_, option)| option.branch());
+            // CR 118.8: exactly one cost of a required choice.
+            group(1, &|(key, _)| key.one_of());
             // CR 702.174a: one opponent.
             group(0, &|(key, _)| key.opponent().is_some() && !needed(key));
             // CR 118.9a: one alternative cost.
@@ -265,7 +261,6 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             },
         ),
         Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,
-        Frame::SpendMana { cast } if let Some(decision) = txn.delve_decision(cast)? => decision,
         Frame::Mana { cast } if txn.free_mana(cast)? => return Ok(None),
         Frame::Mana { cast } | Frame::SpendMana { cast } => {
             // CR 601.2g–h: the outer quote belongs to the unfinished top
@@ -327,14 +322,7 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
                 1,
             )
         }
-        Frame::ResolutionPayment { frame, payment } => {
-            txn.resolution_payment_request(frame.stack_id, payment)?
-        }
-        Frame::SpecialAction { payment } => txn.special_action_request(payment)?,
-        Frame::DeclarationPayment { payment } if txn.declaration_options_moot(payment) => {
-            return Ok(None);
-        }
-        Frame::DeclarationPayment { payment } => txn.declaration_payment_request(payment)?,
+        Frame::Paying { payment } => return payment::paying::request(txn, payment),
         Frame::ManaAbility { activation } => return txn.permanent_mana_request(activation),
         Frame::ManaTrigger { mana } => return txn.mana_child_request(mana),
         Frame::CommanderReturn {
@@ -393,6 +381,7 @@ fn check_response(
         .decision_for(player)?
         .ok_or("stale or unauthorized decision")?;
     decision.check(&answer)?;
+    txn.check_name(&decision.shape, &answer)?;
     Ok(ValidatedResponse {
         executor: txn.executor,
         revision: decision_id,

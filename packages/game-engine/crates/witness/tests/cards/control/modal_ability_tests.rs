@@ -115,14 +115,8 @@ fn modal_triggered_and_activated_abilities_selection_validation_and_removal() {
         keyword: None,
         name: None,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana: 0,
-        spend_only: None,
-        tap_generic: false,
-        hybrid_mana: vec![],
         restriction: None,
-        cost: ActivationCost(vec![CostTerm::Mana {
-            cost: ManaCost::new(1, vec![]),
-        }]),
+        price: mtg_contracts::Cost::mana(ManaCost::new(1, vec![])).into(),
         program: trig.program,
         modal: trig.modal,
         cost_changes: vec![],
@@ -204,9 +198,9 @@ fn modal_trigger_modes_target_different_players() {
         .iter()
         .map(|refs| {
             refs.iter()
-                .map(|r| {
-                    assert_eq!(r.list, StackTargetList::PlayerTargets);
-                    entry.player_targets[r.index as usize]
+                .map(|&at| match entry.targets[at as usize] {
+                    VisibleStackTarget::Player { player } => player,
+                    _ => panic!("a target that is not a player"),
                 })
                 .collect()
         })

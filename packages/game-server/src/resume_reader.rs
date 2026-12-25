@@ -209,11 +209,15 @@ impl ReadSource {
 struct BootstrapProfile {
     config: StartProfile,
 }
+#[derive(serde::Deserialize)]
+struct ConfigProfile {
+    profile: String,
+}
 /// A `MatchStart`, read only as far as its profile.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum StartProfile {
-    Decks { profile: String },
+    Decks { config: ConfigProfile },
     Board(serde::de::IgnoredAny),
 }
 
@@ -238,7 +242,7 @@ impl CommittedReader {
                     serde_json::from_str(bootstrap)
                         .map_err(|_| "reader bootstrap profile unavailable")?;
                 let profile = match parsed.config {
-                    StartProfile::Decks { profile } => profile,
+                    StartProfile::Decks { config } => config.profile,
                     StartProfile::Board(_) => mtg_core::BOARD_PROFILE.into(),
                 };
                 if version != 1 || profile.is_empty() {

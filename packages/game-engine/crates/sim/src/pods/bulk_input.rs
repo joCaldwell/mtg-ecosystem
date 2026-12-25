@@ -5,7 +5,9 @@ use mtg_contracts::{
     canonical,
 };
 use mtg_core::BuildIdentity;
-use mtg_core::{DeckInspection, DeckRole, DynamicDeckEntry, inspect_dynamic_deck};
+use mtg_core::{
+    DeckInspection, DeckRole, DynamicDeckEntry, PlayerCount, Seats, inspect_dynamic_deck,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, path::Path, sync::Arc};
 
@@ -28,11 +30,11 @@ pub fn load(build: BuildIdentity, directory: &Path, pin: &str) -> Result<BulkArt
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PodDecks {
-    decks: [Vec<DynamicDeckEntry>; 4],
+    decks: Seats<Vec<DynamicDeckEntry>>,
 }
 
-pub fn read_pod_decks(path: &Path) -> Result<[Vec<DynamicDeckEntry>; 4], String> {
-    let (pod, _): (PodDecks, _) = read_file(path, 4 * DECK_MAX as u64)?;
+pub fn read_pod_decks(path: &Path) -> Result<Seats<Vec<DynamicDeckEntry>>, String> {
+    let (pod, _): (PodDecks, _) = read_file(path, (PlayerCount::MAX * DECK_MAX) as u64)?;
     Ok(pod.decks)
 }
 

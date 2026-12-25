@@ -1,6 +1,6 @@
 use super::*;
-use activation_payment::{BoundPayment, PaymentBinding};
 use mtg_contracts::kir::PlayerAction;
+use payment::{BoundPayment, PaymentBinding};
 
 mod purpose;
 mod tap_keywords;
@@ -18,15 +18,7 @@ pub(super) fn payment_use(txn: &RulesTxn) -> Result<ManaUse, String> {
         Frame::ManaAbility { activation } => {
             txn.activation_mana_use(activation.player, activation.source)
         }
-        Frame::ResolutionPayment { payment, .. } => {
-            resolution_payment::resolution_use(txn, payment)
-        }
-        Frame::SpecialAction { payment } => {
-            face_down::special_action_use(txn, payment.player, payment.kind, payment.object)
-        }
-        Frame::DeclarationPayment { payment } => {
-            declaration_cost::declaration_use(txn, payment.player)
-        }
+        Frame::Paying { payment } => payment.mana_use(txn),
         _ => Err("missing mana payment frame".into()),
     }
 }
@@ -189,11 +181,6 @@ impl RulesTxn {
         validate_spending(self, player, cost, use_on, spending)
     }
 
-    #[inline]
-    fn delve_candidates(&self, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
-        delve_candidates(self, entry)
-    }
-
     // CR 601.2h, 702.51: this ability taps a creature as spell payment.
     // Improvise (CR 702.126) taps artifacts and pays generic mana only.
     // The permanent's own tap abilities and summoning sickness are irrelevant.
@@ -222,25 +209,6 @@ impl RulesTxn {
         cast: &Casting,
     ) -> Result<ManaCost, String> {
         mana_due(self, entry, cast)
-    }
-
-    // CR 601.2g-h and 702.66a-b: choose cards after the mana ability window
-    // and keep the locked total intact. Exile only when payment commits.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    #[inline]
-    /// CR 702.66a: how many cards delve could exile for `generic` mana.
-    pub(super) fn delve_cards(
-        &self,
-        entry: &StackInstance,
-        generic: &Quantity,
-    ) -> Result<Option<u32>, String> {
-        let cards = delve_candidates(self, entry)?.len() as u32;
-        let most = cards.min(generic.to_u32().unwrap_or(u32::MAX));
-        Ok((most > 0).then_some(most))
-    }
-
-    pub(super) fn delve_decision(&self, cast: &Casting) -> Result<Option<Decision<Rules>>, String> {
-        delve_decision(self, cast)
     }
 
     /// Quote whether the caster can finish producing mana with the current
@@ -353,7 +321,7 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
     } else {
         txn.locked_activation_terms(stack)?.0
     };
-    for amount in terms.iter().filter_map(CostTerm::life) {
+    for amount in terms.iter().filter_map(|term| term.life()?.fixed()) {
         life.add(amount);
     }
     Ok(life)
@@ -364,7 +332,7 @@ fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity
         || !txn
             .stack_definition(stack)?
             .required_terms()
-            .any(|term| matches!(term.life(), Some(CostQuantity::X)))
+            .any(|term| matches!(term.life(), Some(CostN::X)))
     {
         return Ok(None);
     }
@@ -505,27 +473,6 @@ fn validate_spending(
         .ok_or("mana to spend is not in the pool")?;
     mtg_view::validate_selected_mana_cost(&use_on.due(cost), spending.funds())
 }
-fn delve_candidates(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ObjectId>, String> {
-    if !entry.kind.is_spell()
-        || !txn.stack_definition(entry)?.delve
-        || entry.payment.total.generic == Quantity::zero()
-    {
-        return Ok(vec![]);
-    }
-    Ok(txn
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|object| {
-            object.zone
-                == Zone::Graveyard {
-                    owner: entry.controller,
-                }
-        })
-        .map(|object| object.id)
-        .collect())
-}
 fn tap_payment_candidates(
     txn: &RulesTxn,
     entry: &StackInstance,
@@ -536,14 +483,18 @@ fn tap_payment_candidates(
         return Ok(candidates);
     }
     // CR 118.3: the source an activation taps for {T} can't also tap for this.
-    if entry.kind.activated().is_some() && txn.entry_activated(entry)?.cost.taps_source() {
+    if entry.kind.activated().is_some() && txn.entry_activated(entry)?.cost().terms.taps_source() {
         candidates.retain(|(id, _)| Some(*id) != entry.source);
     }
-    // CR 601.2h: a creature tapped for another cost can't also tap for this.
-    let taps: Vec<ObjectId> = (chosen_cost::early_picks(txn, entry)?.into_iter())
-        .filter_map(|(action, id)| (action == ChosenCostAction::Tap).then_some(id))
-        .collect();
-    candidates.retain(|(id, _)| !taps.contains(id));
+    // CR 601.2h: a creature tapped for another cost can't also tap for this,
+    // nor can a card exiled for one be exiled for delve.
+    let picked = chosen_cost::early_picks(txn, entry)?;
+    candidates.retain(|(id, pays)| {
+        let exiled = pays
+            .iter()
+            .any(|pay| pay.via == mtg_view::TapPayKind::Delve);
+        !(picked.iter()).any(|(action, pick)| pick == id && (exiled || *action == Act::Tap))
+    });
     Ok(candidates)
 }
 /// CR 609.4b: what mana still has to pay, as its permission lets mana pay it.
@@ -572,7 +523,6 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
     }
     let cast = Casting {
         tap_payment: None,
-        delve: None,
         spending: None,
         picks: vec![],
         undo_mana: false,
@@ -595,21 +545,10 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
     }
     Ok(())
 }
-/// CR 701.67a, 702.51a, 702.66a, 702.126a: the symbols left after delve and
-/// taps.
+/// CR 701.67a, 702.51a, 702.66a, 702.126a: the symbols left after taps
+/// and delve.
 fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<ManaCost, String> {
     let mut cost = entry.payment.total.clone();
-    if let Some(selected) = &cast.delve {
-        let eligible = txn.delve_candidates(entry)?;
-        let count = Quantity::from(selected.len() as i64);
-        if count > cost.generic
-            || selected.iter().collect::<BTreeSet<_>>().len() != selected.len()
-            || selected.iter().any(|id| !eligible.contains(id))
-        {
-            return Err("invalid delve payment".into());
-        }
-        cost.generic.subtract(&count);
-    }
     if let Some(selected) = &cast.tap_payment {
         let eligible: BTreeMap<_, _> = txn.tap_payment_candidates(entry)?.into_iter().collect();
         let mut used = BTreeSet::new();
@@ -633,56 +572,6 @@ fn mana_owed(txn: &RulesTxn, entry: &StackInstance, cast: &Casting) -> Result<Ma
     }
     Ok(cost)
 }
-fn delve_decision(txn: &RulesTxn, cast: &Casting) -> Result<Option<Decision<Rules>>, String> {
-    if cast.delve.is_some() {
-        return Ok(None);
-    }
-    let entry = txn.top()?;
-    let candidates = txn.delve_candidates(entry)?;
-    if candidates.is_empty() {
-        return Ok(None);
-    }
-    let max =
-        (candidates.len() as u32).min(entry.payment.total.generic.to_u32().unwrap_or(u32::MAX));
-    // CR 609.4b, 702.66a: delve pays only generic mana the spell owes, while
-    // the mana still missing depends on how freely the pool may be spent.
-    let use_on = txn.announced_mana_use(entry)?;
-    let mana = payable_mana(txn, entry.controller, &use_on);
-    let (mut colored, pool) =
-        mana_spend::past_parts(use_on.due(&entry.payment.total), mana.funds());
-    let mut deficit = std::mem::take(&mut colored.generic);
-    let surplus = match RulesTxn::deduct_payment_cost(pool, &colored) {
-        Ok(pool) => pool.into_values().fold(Quantity::zero(), |mut sum, n| {
-            sum.add(&n);
-            sum
-        }),
-        Err(PaymentError::InsufficientMana) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    deficit.subtract(&surplus);
-    let deficit = deficit.max(Quantity::zero());
-    if deficit > Quantity::from(i64::from(max)) {
-        return Ok(None);
-    }
-    Ok(Some(
-        txn.pick(
-            entry.controller,
-            Reason::ChosenObjectCost {
-                action: CostChoiceAction::Exile {
-                    from: mtg_view::CostZone::Graveyard,
-                },
-            },
-            candidates
-                .into_iter()
-                .map(|object| Candidate::Object { object })
-                .collect(),
-            deficit
-                .to_u32()
-                .ok_or("delve deficit exceeds candidate bound")?,
-            max,
-        ),
-    ))
-}
 fn quote_finish_spell_mana(txn: &RulesTxn, viewer: PlayerId) -> Result<bool, String> {
     let Frame::Mana { cast } = &txn.state.rules.frame else {
         return Ok(false);
@@ -702,8 +591,7 @@ fn finish_mana_frame(txn: &RulesTxn, mut cast: Casting) -> Result<Frame, String>
             .mode_payment_objects(stack)?
             .is_none_or(|(cost, eligible)| eligible.len() >= cost.least_count())
             && txn.can_pay_life(stack.controller, &phyrexian_life(&stack.declaration.hybrid))?
-            && (txn.delve_decision(&cast)?.is_some()
-                || txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?)
+            && txn.can_pay_announced(stack, &txn.mana_due(stack, &cast)?)?
         {
             Frame::SpendMana { cast }
         } else {
@@ -750,12 +638,6 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
         .pending
         .take()
         .ok_or("missing spending input")?;
-    if matches!(input.answer, Answer::Pick { .. }) && txn.delve_decision(&cast)?.is_some() {
-        cast.delve = Some(input.objects()?);
-        txn.mana_due(txn.top()?, &cast)?;
-        txn.rules_mut().frame = Frame::SpendMana { cast };
-        return Ok(());
-    }
     let Answer::Pay { pay } = &input.answer else {
         return Err("expected mana spending".into());
     };
@@ -769,7 +651,6 @@ fn spend_mana_step(txn: &mut RulesTxn, mut cast: Casting) -> Result<(), String> 
 fn free_mana(txn: &RulesTxn, cast: &Casting) -> Result<bool, String> {
     Ok(cast.tap_payment.is_none()
         && txn.mana_due(txn.top()?, cast)? == zero_mana_cost()
-        && txn.delve_decision(cast)?.is_none()
         && matches!(
             finish_mana_frame(txn, cast.clone())?,
             Frame::SpendMana { .. }
@@ -880,19 +761,16 @@ fn stack_spell_payment(
     }];
     // CR 702.51a, 702.126a, 702.66a: these choices pay mana symbols.
     // Their exact subjects settle in the fixed mana position (601.2h).
+    let exiled = |pay: &mtg_view::TapPay| pay.via == mtg_view::TapPayKind::Delve;
+    let payers = || cast.tap_payment.iter().flatten();
     fixed.extend(
-        cast.delve
-            .iter()
-            .flatten()
-            .map(|&object| ProposedEvent::Move {
-                object,
-                destination: Zone::Exile,
-            }),
+        (payers().filter(|(_, pay)| exiled(pay))).map(|&(object, _)| ProposedEvent::Move {
+            object,
+            destination: Zone::Exile,
+        }),
     );
     fixed.extend(
-        cast.tap_payment
-            .iter()
-            .flatten()
+        (payers().filter(|(_, pay)| !exiled(pay)))
             .map(|&(object, _)| ProposedEvent::Tap { object }),
     );
     Ok(Some(BoundPayment::new(

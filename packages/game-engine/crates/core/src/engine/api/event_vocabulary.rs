@@ -43,6 +43,11 @@ pub enum LibraryOrdering {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "proposal", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProposedEvent {
+    /// The player who chose in secret reveals what `object` keeps.
+    RevealChoice {
+        object: ObjectId,
+        link: u32,
+    },
     /// CR 717.2a: a change in the level of the bar’s source.
     SetClassLevel {
         object: ObjectId,
@@ -65,6 +70,9 @@ pub enum ProposedEvent {
     ChangeFace {
         object: ObjectId,
         change: FaceChange,
+        /// CR 107.3a: the X announced for turning it face up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<Quantity>,
     },
     /// CR 732.1: it becomes day or night.
     SetDayNight {
@@ -199,7 +207,6 @@ pub enum ProposedEvent {
     CounterStackObject {
         target: StackId,
         countering: StackId,
-        domain: TargetDomain,
     },
     Sacrifice {
         object: ObjectId,

@@ -34,28 +34,27 @@ impl Instance<'_> {
     pub(super) fn number(&self) -> Result<Amount, Failure> {
         match self.keyword.bindings.as_deref() {
             None => Ok(Amount::fixed(i64::from(self.n()?))),
-            Some([bound]) if is_x(self.keyword) => {
-                crate::operands::lower_number(&bound.value, Context::Triggered, &VarIds::default())
-            }
+            Some([bound]) if is_x(self.keyword) => crate::operands::lower_number(
+                &mut crate::operands::Printed {
+                    context: Context::Triggered,
+                    vars: &VarIds::default(),
+                },
+                &bound.value,
+            ),
             Some(_) => Err(self.refuse("amount")),
         }
     }
 
     /// Its cost, as an activated ability pays it.
-    pub(super) fn cost(&self) -> Result<costs::Paid, Failure> {
+    pub(super) fn cost(&self) -> Result<Cost, Failure> {
         costs::keyword_paid(self.keyword, self.line)
     }
 
     /// CR 118.12a: its cost, as one payment while its ability resolves.
-    pub(super) fn payment(&self) -> Result<kir::ResolutionCost, Failure> {
+    pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        let payment =
-            control::sentence_payment(costs, None).map_err(|_| self.refuse("resolving:cost"))?;
-        match payment.life() {
-            Some(life) if life.as_fixed().is_none() => Err(self.refuse("resolving:cost")),
-            _ => Ok(payment),
-        }
+        control::printed_price(costs, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.
@@ -237,6 +236,7 @@ fn row(name: K) -> Option<Row> {
             holder: KeywordHolder::Creature,
             ..NAME
         },
+        K::ReadAhead => permanent(NONE, read_ahead),
         K::HexproofFrom => Row {
             parts: FROM,
             holder: KeywordHolder::Permanent,
@@ -271,7 +271,12 @@ fn row(name: K) -> Option<Row> {
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
         K::Equip => permanent(
-            &[&["cost"], &["cost", "filter"], &["cost", "restriction"]],
+            &[
+                &["cost"],
+                &["cost", "costModifications"],
+                &["cost", "filter"],
+                &["cost", "restriction"],
+            ],
             equip,
         ),
         K::LevelUp | K::Outlast => permanent(COST, counter_activation),
@@ -306,6 +311,7 @@ fn row(name: K) -> Option<Row> {
             devour,
         ),
         K::Riot | K::Unleash => permanent(NONE, counters_or),
+        K::Tribute => permanent(NUMBER, tribute),
         K::Evolve | K::Ravenous => permanent(NONE, entry_trigger),
         K::ForMirrodin | K::JobSelect | K::LivingWeapon => permanent(NONE, token_equipment),
         K::Hideaway => Row {
@@ -323,6 +329,7 @@ fn row(name: K) -> Option<Row> {
             ..any(&[&["amount", "cost"], &[]], suspended)
         },
         K::Aftermath
+        | K::Bargain
         | K::Changeling
         | K::Conspire
         | K::Convoke
@@ -333,8 +340,9 @@ fn row(name: K) -> Option<Row> {
         | K::JumpStart
         | K::Rebound
         | K::Retrace => casting(NONE),
-        K::Casualty => casting(NUMBER),
+        K::Casualty | K::Teamwork => casting(NUMBER),
         K::Gift => casting(&[&["gift"]]),
+        K::Kicker => casting(&[&["cost"], &["additionalCosts"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),
         K::Bestow
@@ -353,7 +361,6 @@ fn row(name: K) -> Option<Row> {
         | K::Foretell
         | K::Freerunning
         | K::Harmonize
-        | K::Kicker
         | K::Madness
         | K::Mayhem
         | K::Megamorph
@@ -418,15 +425,16 @@ fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
         return None;
     }
     for supertype in strings(&filter.supertypes) {
-        atoms.push(match supertype.as_str() {
-            "snow" => Atom::Snow,
-            "legendary" => Atom::Legendary,
-            _ => return None,
+        atoms.push(Atom::Supertype {
+            supertype: kir::Supertype::named(supertype)
+                .filter(|word| *word != kir::Supertype::Basic)?,
         });
     }
     match strings(&filter.non_supertypes) {
         [] => {}
-        [basic] if basic == "basic" => atoms.push(Atom::NotBasic),
+        [basic] if basic == "basic" => atoms.push(Atom::NotSupertype {
+            supertype: kir::Supertype::Basic,
+        }),
         _ => return None,
     }
     match strings(&filter.subtypes) {
@@ -457,8 +465,8 @@ fn hexproof_from(from: &[ast::ProtectionScope]) -> Result<(Vec<Pred>, String), S
         let words = format!("{}{comma} and {last}", names.join(", "));
         return Ok((qualities, words));
     }
-    let p = protection(from)?;
-    if p.dynamic.is_some() {
+    let p = protection(from, true)?;
+    if !p.dynamic.is_empty() {
         return Err("quality".into());
     }
     let colors = (p.keywords.iter()).filter_map(|k| k.fixed_protection_color());
@@ -549,7 +557,7 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     // bloodthirst, or the line itself, defines it as.
     if keyword.amount.is_some()
         && keyword.bindings.is_none()
-        && !(name == K::Bloodthirst && is_x(keyword))
+        && !(matches!(name, K::Bloodthirst | K::Reinforce) && is_x(keyword))
     {
         instance.n()?;
     }
@@ -605,8 +613,8 @@ fn protected(instance: &Instance<'_>) -> Result<Recipe, Failure> {
         return Err(refuse("field:missing_parameter"));
     }
     let from = instance.keyword.from.as_deref().unwrap_or_default();
-    let p = protection(from).map_err(|why| refuse(&why))?;
-    if p.dynamic.is_some() {
+    let p = protection(from, true).map_err(|why| refuse(&why))?;
+    if !p.dynamic.is_empty() {
         return Err(refuse("static-grant-only"));
     }
     Ok(Recipe {

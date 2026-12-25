@@ -9,7 +9,7 @@ mod chosen_sacrifice;
 mod made;
 mod options;
 pub(in crate::engine) use crate::query::mana_steps::{
-    life_gained, step_effects, steps_move_source, steps_place_counters,
+    life_gained, step_effects, step_effects_if, steps_move_source, steps_place_counters,
 };
 pub(super) use children::ManaChildren;
 use chosen_sacrifice::ChosenSacrifice;
@@ -20,9 +20,9 @@ mod query;
 pub(in crate::engine) use query::mana_root;
 mod resolve;
 use crate::query::mana_made::ManaQuestion;
-use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
 use mtg_contracts::ManaSplit;
 use mtg_contracts::kir::{Amount, Ref, SetExpr};
+use payment::{BoundPayment, refresh_order, validate_order_representative};
 pub(super) use resolve::tap_mana_amount;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,10 +111,10 @@ impl ManaActivation {
     /// CR 601.2f, 602.2b: the fixed mana cost plus each announced hybrid
     /// color, after the locked changes; none for an ability without mana.
     fn payment_cost(&self) -> Result<Option<ManaCost>, String> {
-        if self.ability.hybrid_mana.is_empty() && self.ability.costs.mana().is_none() {
+        if self.ability.cost().hybrid().is_empty() && self.ability.cost().base().is_none() {
             return Ok(None);
         }
-        let mut cost = self.ability.costs.fixed_mana();
+        let mut cost = self.ability.cost().base_mana();
         for payment in &self.hybrid {
             payment.add_to(&mut cost);
         }
@@ -123,8 +123,12 @@ impl ManaActivation {
 
     /// CR 601.2h: the chosen cost the player is asked about; one that takes
     /// all of something asks nothing.
-    fn asks(&self) -> Option<&ChosenObjectCost> {
-        self.ability.costs.chosen().filter(|cost| !cost.takes_all())
+    fn asks(&self) -> Option<&Things> {
+        self.ability
+            .cost()
+            .terms
+            .things()
+            .filter(|cost| !cost.takes_all())
     }
 
     /// CR 118.5: whether mana has to be paid at all.
@@ -137,7 +141,7 @@ impl ManaActivation {
     /// The announcement names one allowed alternative per printed symbol,
     /// and exists exactly after the hybrid stage.
     fn hybrid_bound(&self) -> bool {
-        let symbols = &self.ability.hybrid_mana;
+        let symbols = &self.ability.cost().hybrid();
         if self.stage == ManaStage::Hybrid || symbols.is_empty() {
             return self.hybrid.is_empty()
                 && (self.stage == ManaStage::Hybrid) != symbols.is_empty();
@@ -290,7 +294,7 @@ testkit_fields! {
         pub sacrificed: bool,
         /// Per-seat aliases already issued for the sacrificed incarnation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub sacrifice_handles: Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
+        pub sacrifice_handles: Option<Box<Seats<Option<publish::StoredObjectHandle>>>>,
         /// CR 701.21a, 734.1: the committed departure of a chosen permanent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub chosen_sacrifice: Option<Box<ChosenSacrifice>>,
@@ -470,46 +474,41 @@ impl ManaActivationReceipt {
 /// of the ability. Life, a card that left a hand or graveyard and a permanent
 /// exiled or returned stay as they are.
 fn cost_reverses(ability: &ManaAbility) -> bool {
-    use mtg_contracts::{CostTerm, ObjectCost};
-    let terms = &ability.costs.0;
-    let beside_chosen = |term: &CostTerm| {
-        matches!(
-            term,
-            CostTerm::Mana { .. }
-                | CostTerm::TapSource
-                | CostTerm::Object {
-                    cost: ObjectCost::Chosen(_)
-                }
-        )
-    };
+    let terms = &ability.cost().terms;
+    let beside_chosen = |term: &CostTerm| matches!(term, CostTerm::Tap | CostTerm::Things(_));
     terms.iter().all(|term| match term {
-        CostTerm::Mana { .. }
-        | CostTerm::TapSource
-        | CostTerm::RemovePlayerCounters { .. }
-        | CostTerm::RemoveSourceCounters { .. } => true,
-        CostTerm::Object {
-            cost: ObjectCost::Source { action },
-        } => *action == ChosenCostAction::Sacrifice,
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(cost),
-        } => {
+        CostTerm::Tap
+        | CostTerm::Player { .. }
+        | CostTerm::Counters {
+            put: false,
+            on: On::The(_),
+            ..
+        } => true,
+        CostTerm::The { act, .. } => *act == Act::Sacrifice,
+        CostTerm::Things(cost) => {
             terms.iter().all(beside_chosen)
-                && match cost.action {
-                    ChosenCostAction::Tap => cost.fixed_count().is_some(),
-                    ChosenCostAction::Sacrifice => cost.fixed_count() == Some(1),
+                && match cost.act {
+                    Act::Tap => cost.count().is_some(),
+                    Act::Sacrifice => cost.count() == Some(1),
                     _ => false,
                 }
         }
-        CostTerm::PayLife { .. }
-        | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::PlaceCounters { .. }
-        | CostTerm::Loyalty { .. } => false,
+        CostTerm::Life(_)
+        | CostTerm::Counters {
+            put: false,
+            on: On::One(_),
+            ..
+        }
+        | CostTerm::Counters { put: true, .. }
+        | CostTerm::Top { .. }
+        | CostTerm::Loyalty { .. }
+        | CostTerm::RevealChoice { .. } => false,
     })
 }
 
 /// The chosen cost whose objects a receipt records, to put them back.
-fn recorded_choice(ability: &ManaAbility) -> Option<&ChosenObjectCost> {
-    (ability.costs.chosen()).filter(|_| cost_reverses(ability))
+fn recorded_choice(ability: &ManaAbility) -> Option<&Things> {
+    (ability.cost().terms.things()).filter(|_| cost_reverses(ability))
 }
 
 /// The evidence a conditioned mana ability's receipt keeps.
@@ -568,7 +567,7 @@ fn validate_mana_receipt_ability(
 ) -> Result<(), String> {
     let printed = txn.mana_receipt_printed_ability(receipt);
     if receipt.energy_payment.as_ref().map(|p| &p.amount)
-        != printed.as_ref().and_then(|a| a.costs.energy())
+        != printed.as_ref().and_then(|a| a.cost().terms.energy())
         || receipt.energy_payment.as_ref().is_some_and(|paid| {
             receipt.player != receipt.source.controller
                 || receipt.source.tapped
@@ -612,18 +611,15 @@ fn validate_mana_receipt_ability(
                         .get(index as usize)
                         .is_some_and(|ability| {
                             ability.taps_source() == receipt.own_tap.is_some()
-                                && ability
-                                    .costs
-                                    .has_source_object_cost(ChosenCostAction::Sacrifice)
+                                && ability.cost().terms.source_act(Act::Sacrifice)
                                     == receipt.sacrificed
                                 && txn.mana_receipt_tap_matches(ability, receipt)
                                 && counter_removal_receipt_matches(ability, receipt)
                                 && if let Some(paid) = &receipt.chosen_sacrifice {
                                     paid.matches_ability(txn, ability, receipt)
                                 } else {
-                                    recorded_choice(ability).is_none_or(|cost| {
-                                        cost.action != ChosenCostAction::Sacrifice
-                                    })
+                                    recorded_choice(ability)
+                                        .is_none_or(|cost| cost.act != Act::Sacrifice)
                                 }
                                 && receipt.kept == receipt.keeps_payment(ability)
                         })
@@ -641,9 +637,7 @@ fn validate_mana_receipt_ability(
             });
             let paid = match granted {
                 Ok(ability_layers::GrantedRef::Mana(ability)) => {
-                    let sacrifice = ability
-                        .costs
-                        .has_source_object_cost(ChosenCostAction::Sacrifice);
+                    let sacrifice = ability.cost().terms.source_act(Act::Sacrifice);
                     Some((ability.taps_source(), sacrifice))
                 }
                 _ => None,
@@ -688,11 +682,11 @@ fn validate_mana_receipt_ability(
 /// removal came first; with a fixed mana cost the spent mana is one more
 /// cost event.
 fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivationReceipt) -> bool {
-    let (Some(cost), Some(paid)) = (
-        ability.costs.chosen_counter_removal(),
+    let (Some((kind, n)), Some(paid)) = (
+        ability.cost().terms.picked_removal(),
         &receipt.counter_removal,
     ) else {
-        return ability.costs.chosen_counter_removal().is_none()
+        return ability.cost().terms.picked_removal().is_none()
             && receipt.counter_removal.is_none();
     };
     let Some(output) = ability.production.paid_output() else {
@@ -714,10 +708,10 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         (false, None, None) => None,
         _ => return false,
     };
-    let pays_mana = ability.costs.mana().is_some();
+    let pays_mana = ability.cost().base().is_some();
     let spent = !receipt.spent.is_empty();
-    let mut balance = receipt.source.counter_balance(Some(&cost.kind));
-    if paid.count < *cost.amount.minimum()
+    let mut balance = receipt.source.counter_balance(Some(kind));
+    if paid.count < n.least()
         || paid.count > balance
         || receipt.source.controller != receipt.player
         || receipt.source.zone != Zone::Battlefield
@@ -762,5 +756,5 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
             })
         }
     };
-    valid && tap.is_none_or(|(_, facts)| facts.counter_balance(Some(&cost.kind)) == balance)
+    valid && tap.is_none_or(|(_, facts)| facts.counter_balance(Some(kind)) == balance)
 }

@@ -2,8 +2,7 @@
 use crate::Quantity;
 use crate::kir::{
     Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, DamageTo, Destination, EntryFace, Node,
-    Past, PlayerExpr, Ref, SetExpr, StepRole, TokenPart, TokenSpec, Verb, ZoneExpr,
-    move_result_zone,
+    PlayerExpr, Ref, SetExpr, TokenPart, TokenSpec, Verb, ZoneExpr, move_result_zone,
 };
 
 /// CR 609.3, 701.9, 701.21: these group actions settle a player
@@ -33,6 +32,18 @@ pub fn group_movement_player(verb: &Verb) -> Option<&PlayerExpr> {
     (amount.as_ref().and_then(Amount::as_fixed) == Some(&Quantity::from(1))
         && (*player == PlayerExpr::EachPlayer || player.is_opponents_of_you()))
     .then_some(player)
+}
+
+/// CR 101.4, 118.12a: each member decides about a price of their own, and one
+/// action answers for whoever paid or didn't. Members follow one another.
+pub fn asks_each_player(var: u32, body: &Node) -> bool {
+    let Node::Seq(steps) = body else {
+        return false;
+    };
+    matches!(steps.as_slice(), [pay, next]
+        if matches!(pay.bought(next), Some((pay, _, act))
+            if pay.who == PlayerExpr::Is { who: Ref::BoundVar { id: var } }
+                && distributes_player_actions(var, act)))
 }
 
 /// CR 608.2e–f: the straight-line player bodies the executor can perform
@@ -76,7 +87,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                 // the first draw; the members then draw in APNAP order.
                 Verb::Draw { player, amount } => {
                     member(player)
-                        && (settled_player_quantity(amount)
+                        && (amount.all_asks(&mut |ask| ask.settled_result())
                             || crate::kir::check::member_amount(var, amount))
                 }
                 Verb::Discard { player, amount, .. }
@@ -189,25 +200,6 @@ fn member_recipient(var: u32, to: &DamageTo) -> bool {
     }
 }
 
-fn settled_player_quantity(amount: &Amount) -> bool {
-    match amount {
-        Amount::Fixed { .. }
-        | Amount::Var {
-            of:
-                Ref::Past {
-                    of: Past::Kept { .. },
-                    role: StepRole::Amount,
-                    ..
-                },
-        } => true,
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => settled_player_quantity(minuend) && settled_player_quantity(subtrahend),
-        _ => false,
-    }
-}
-
 /// The member of `steps` that saves the entry `id`.
 pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
     steps.iter().find(|step| step.kept() == Some(id))
@@ -217,8 +209,8 @@ pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
 /// ([`performed_producer`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerformedRejection {
-    /// Not a direct or optional action: a payment's decision is
-    /// [`crate::kir::ReflexiveWhen::Paid`]'s event (CR 118.12, 603.12a).
+    /// Not a direct or optional action. A payment is its own event
+    /// (CR 118.12, 603.12a), with no verb.
     Producer,
     /// The verb's result amount has not been checked to count its action.
     Verb,
@@ -276,7 +268,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
                 body,
                 ..
             } => (
-                matches!(chooser, ChoiceBy::Decision { player } if player.is_you()),
+                matches!(chooser, ChoiceBy::Decision { player, .. } if player.is_you()),
                 body,
             ),
             _ => return Err(PerformedRejection::Producer),

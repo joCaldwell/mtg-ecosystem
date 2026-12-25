@@ -10,17 +10,17 @@ mod permissions;
 
 use super::*;
 use mtg_contracts::kir::{
-    PermissionCost, PermissionRider, PlayAction, PlayZone, Pred, SetExpr, StaticRule, TurnUseLimit,
+    PermissionRider, PlayAction, PlayPrice, PlayZone, Pred, SetExpr, StaticRule, TurnUseLimit,
 };
 
 pub(super) use announcement::{
     OUT_OF_TIME, allows_cast_origin, begin_cast_values, cast_offer_route, cast_with_flashback,
-    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_values,
-    respend_next_spell_rules,
+    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_definition,
+    proposal_values, proposed_names, respend_next_spell_rules,
 };
 pub(super) use permissions::{
     cast_permissions, casts_face_down, designates, grant_routes, land_permission,
-    permission_mana_payable, permission_oracle_id, route_life_payable,
+    land_permission_source, permission_mana_payable, permission_oracle_id, route_life_payable,
 };
 
 /// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored
@@ -51,9 +51,10 @@ pub(crate) enum PlayPermissionId {
         key: copiable_identity::ValuesKey,
         /// The ability's place on that face: it may have several.
         ability: u32,
-        // CR 601.2e-g: paying for the spell may sacrifice the grantor.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        selection: Option<EntrySelection>,
+        /// CR 607.2d: the grantor's answers its rule may read. CR 601.2e-g:
+        /// paying for the spell may sacrifice the grantor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kept: Vec<KeptChoice>,
     },
     /// CR 716.3d, 702.143a: the rule that exiled this card so; see
     /// [`ExilePermission`].
@@ -85,7 +86,7 @@ pub(super) struct CastOfferRoute<'a> {
     pub keyword: Option<CastKeyword>,
     /// CR 702.127a.
     pub aftermath: bool,
-    pub terms: std::borrow::Cow<'a, [CostTerm]>,
+    pub terms: std::borrow::Cow<'a, [LockedTerm]>,
 }
 
 /// A permission that opens a card's zone, with the object a player names when
@@ -105,7 +106,7 @@ pub(super) struct SpellAnnouncement {
     pub face_down: bool,
     pub play_permission: Option<PlayPermissionId>,
     /// CR 608.2g: what an instruction casting it asks instead of its cost.
-    pub price: PlayCost,
+    pub price: Option<PlayPrice>,
     /// CR 601.3b: only [`proposals::timed_option`] allows it now.
     pub late: bool,
     /// [`cast::CastFacts::as_printed`].
@@ -172,7 +173,7 @@ impl RulesTxn {
         owner: StackId,
         scope: &[ObjectId],
         spell: Option<&Pred>,
-        price: PlayCost,
+        price: Option<PlayPrice>,
     ) -> Result<Option<SpellAnnouncement>, String> {
         announcement::resolution_spell_announcement(self, player, arg1, owner, scope, spell, price)
     }
@@ -247,7 +248,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn permission_cost(&self, permission: &PlayPermissionId) -> Option<&PermissionCost> {
+    pub(super) fn permission_cost(&self, permission: &PlayPermissionId) -> Option<&PlayPrice> {
         permissions::permission_cost(self, permission)
     }
 
@@ -265,12 +266,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn route_terms<'d>(
-        &'d self,
-        definition: &'d Definition,
+    pub(super) fn route_terms(
+        &self,
+        definition: &Definition,
         from: Zone,
         permission: Option<&PlayPermissionId>,
-    ) -> std::borrow::Cow<'d, [CostTerm]> {
+    ) -> Vec<LockedTerm> {
         permissions::route_terms(self, definition, from, permission)
     }
 
@@ -290,7 +291,7 @@ impl RulesTxn {
         what: &SetExpr,
         player: PlayerId,
         kind: &ResolvedEffectKind,
-        printed_cost: Option<&PermissionCost>,
+        printed_cost: Option<&PlayPrice>,
         printed_spend: Option<mtg_contracts::kir::SpendAs>,
         live: bool,
     ) -> bool {

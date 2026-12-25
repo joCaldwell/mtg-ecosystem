@@ -11,7 +11,8 @@ import { pendingOf } from "../../../domain/grouping.ts";
 import { CardImage, InlineText, ManaCost, OracleText, RichText, useCardLookup, type CardInfo } from "../../../mtg/index.ts";
 import { Box, Button, Chip, Loading, Text } from "../../../ui/index.ts";
 import { proposer } from "../../../domain/changeReview.ts";
-import { OwnerPrinting } from "../printing/OwnerPrinting.tsx";
+import { PrintDetails } from "../printing/Choices.tsx";
+import { PrintingButton } from "../printing/OwnerPrinting.tsx";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi, type OpenCard } from "../DeckUi.tsx";
 import { CardActions } from "./CardActions.tsx";
@@ -93,11 +94,13 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
       {/* What the card is, then what this deck does with it. */}
       <div className={styles.layout}>
         <div className={styles.card}>
-          <div className={styles.picture}><CardImage name={open.name} card={info} /></div>
+          <div className={styles.picture}>
+            <CardImage name={open.name} card={info} />
+            {owned && !owned.maybe && state.deck.category !== "archived" &&
+              <PrintingButton key={owned.oracle_id} card={owned} />}
+          </div>
           <div className={styles.about}>
-            {/* The type line, then the estimate and where it comes from: the
-                date is one unit, so it never breaks. */}
-            {owned && !owned.maybe && <OwnerPrinting key={owned.oracle_id} card={owned} editable={state.deck.category !== "archived"} />}
+            {owned?.printings && !owned.maybe && <PrintDetails card={owned} />}
             {info && (type || info.cents != null) && <div className={styles.head}>
               {type && <Text as="p">{type}</Text>}
               {info.cents != null && <div className={styles.price}>

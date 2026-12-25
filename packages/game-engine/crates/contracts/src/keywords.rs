@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Capability, CardKind, Quantity,
-    kir::{Atom, Pred},
+    kir::{Atom, Pred, Supertype},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de, ser::SerializeStruct};
@@ -174,6 +174,8 @@ keywords! {
     Flanking "flanking" KeywordFacts { capability: Some(FlankingV1), ..made() };
     /// CR 702.147a: block legality reads the name.
     Decayed "decayed" KeywordFacts { capability: Some(DecayedV1), ..made() };
+    /// CR 702.155a: its Saga's chapters read the name the turn it enters.
+    ReadAhead "read ahead" printed(Permanent, SagaV1);
     /// CR 702.62b: "suspended" reads the name in exile.
     Suspend "suspend" KeywordFacts { capability: Some(SuspendV1), ..card() };
     /// CR 702.164a-c, 120.3g: combat damage reads the total number.
@@ -234,6 +236,7 @@ keywords! {
     Sunburst "sunburst" made();
     Training "training" made();
     Transmute "transmute" made();
+    Tribute "tribute" made();
     Typecycling "typecycling" made();
     UmbraArmor "umbra armor" made();
     Undying "undying" made();
@@ -254,6 +257,7 @@ keywords! {
     Affinity "affinity" card();
     Aftermath "aftermath" card();
     Awaken "awaken" card();
+    Bargain "bargain" card();
     Bestow "bestow" card();
     Blitz "blitz" card();
     Buyback "buyback" card();
@@ -307,6 +311,7 @@ keywords! {
     Squad "squad" card();
     Storm "storm" card();
     Surge "surge" card();
+    Teamwork "teamwork" card();
     Undaunted "undaunted" card();
     Warp "warp" card();
     WebSlinging "web-slinging" card();
@@ -414,9 +419,12 @@ impl Keyword {
                 let mut land = "land".to_owned();
                 for atom in &quality.0 {
                     match atom {
-                        Atom::Snow => before.push_str("snow "),
-                        Atom::Legendary => before.push_str("legendary "),
-                        Atom::NotBasic => before.push_str("nonbasic "),
+                        Atom::Supertype { supertype } => {
+                            before.push_str(&format!("{} ", supertype.word()));
+                        }
+                        Atom::NotSupertype {
+                            supertype: Supertype::Basic,
+                        } => before.push_str("nonbasic "),
                         Atom::Type {
                             kind: CardKind::Artifact,
                         } => before.push_str("artifact "),

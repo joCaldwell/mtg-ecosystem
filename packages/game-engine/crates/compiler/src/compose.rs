@@ -53,8 +53,8 @@ mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
 pub(crate) use turn_facts::{
-    departure, history_amount, mana_spent, moves_this_turn, player_history, reads_player_history,
-    spent_amount,
+    burial, dealt_or_received, history_amount, mana_spent, moves_this_turn, object_damage,
+    object_declared, player_history, reads_player_history, spent_amount,
 };
 pub(crate) mod vars;
 
@@ -100,15 +100,6 @@ impl Card<'_> {
     fn has_type(&self, kind: CardKind) -> bool {
         self.kind == kind || self.additional_types.contains(&kind)
     }
-}
-
-/// CR 301.5a, 303.4b: the attachment a printed status names, read through
-/// the archive's own spelling of the two attachment words.
-pub(crate) fn attachment_status(status: &str) -> Option<ast::ObjectRefVariant29Ref> {
-    use ast::ObjectRefVariant29Ref as K;
-    [K::Equipped, K::Enchanted]
-        .into_iter()
-        .find(|kind| kind.as_str() == status)
 }
 
 /// CR 301.5, 303.4: the subtype of a permanent attached as "equipped"
@@ -202,11 +193,12 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
     ))
 }
 
-fn core_sentence(
+/// A sentence of `steps` alone.
+pub(crate) fn core_sentence(
     steps: Vec<ast::Effect>,
     bindings: Option<Vec<ast::SentenceBindingsItem>>,
-) -> Result<ast::Sentence, Failure> {
-    Ok(ast::Sentence {
+) -> ast::Sentence {
+    ast::Sentence {
         condition: None,
         condition_kind: None,
         condition_position: None,
@@ -214,24 +206,26 @@ fn core_sentence(
         otherwise: None,
         bindings,
         after_conditional: None,
-    })
+    }
 }
 
 /// Sentence conditions have no block table row; the shared step lowerer
 /// would reject them later, but reject here with a stable reason. X
-/// bindings ("where X is ...") lower in the shared step lowerer, as do a vote's
-/// result sentences after it, which the vote lowerer proves (CR 701.38a).
+/// bindings ("where X is ...") lower in the shared step lowerer, as do the
+/// sentences that read a choice enclosing them (CR 701.38a, 101.4), and a
+/// test of the thing just chosen, which its choice lowers.
 fn plain_sentences(effects: &[ast::Sentence]) -> Result<(), Failure> {
-    let voted = |index: usize, s: &ast::Sentence| {
-        matches!(s.condition.as_deref(), Some(ast::Condition::VoteResult(_)))
+    let enclosed = |index: usize, s: &ast::Sentence| {
+        s.condition.as_deref().is_some_and(control::reads_choice)
             && s.otherwise.is_none()
             && effects[..index]
                 .iter()
-                .any(|earlier| matches!(earlier.steps.last(), Some(ast::Effect::Vote(_))))
+                .any(|earlier| earlier.steps.last().is_some_and(control::encloses))
     };
     if effects.iter().enumerate().any(|(index, s)| {
         (s.condition.is_some() || s.condition_kind.is_some() || s.otherwise.is_some())
-            && !voted(index, s)
+            && !enclosed(index, s)
+            && !(index > 0 && control::tests_chosen(&effects[index - 1], s))
     }) {
         return Err(unsupported(
             "compose.effects",
@@ -296,7 +290,7 @@ fn control_env<'a>(
         in_combat: true,
         cast_options: &[],
         given: None,
-        linked_type: true,
+        links: crate::operands::kept_links(),
         // Definition admission decides it, as for X.
         aura: true,
         context,
@@ -306,7 +300,7 @@ fn control_env<'a>(
         announced_x: true,
         // Definition admission decides it, as for X.
         divided: true,
-        single_cost_object: false,
+        single_cost_object: context != Context::Triggered,
         exiles_source: false,
         chosen_counter_removal: false,
         granted: false,
@@ -412,7 +406,7 @@ fn compose_text(
 ) -> Result<Definition, Failure> {
     // Rust accounts for every reference; a card it cannot account for is
     // rejected at the shape it declined.
-    let (mut resolution, typed_faces) = block_account::account(card)?;
+    let (mut resolution, typed_faces, _kept) = block_account::account(card)?;
     if resolution.face_count() != card.faces.len() || typed_faces.len() != card.faces.len() {
         return Err(invalid("resolution", "missing or duplicated resolved face"));
     }

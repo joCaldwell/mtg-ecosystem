@@ -33,12 +33,14 @@ pub mod testkit;
 // re-exports them (see testkit.rs).
 pub use engine::decision_context::refusal_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
+/// How often a description was asked a fact its reader lacks (CR 613).
+pub use engine::object_facts::unsupplied_facts;
 #[allow(unused_imports)]
 pub(crate) use engine::*;
 pub use engine::{
     AcceptedInput, AcceptedInputCounts, Action, ActivatedAbilityIdentity, Actual, ActualDamage,
-    ActualRef, Advance, AdvanceReport, Answer, AttachmentBefore, Ballot, BatchCause, Bucket,
-    Budget, Candidate, CandidateLabel, CaptureOutcome, CaptureWork, CapturedSearchContext,
+    ActualRef, Advance, AdvanceReport, Answer, AttachmentBefore, BackTo, Ballot, BatchCause,
+    Bucket, Budget, Candidate, CandidateLabel, CaptureOutcome, CaptureWork, CapturedSearchContext,
     CardGapCode, CardGapIssue, CardGaps, CardId, CardSetup, CastOccurrence, CastOccurrenceId,
     CoinFace, ColorIdentityPolicy, CommanderDamageBefore, CommanderDamageResult, CommanderHistory,
     CommanderLedger, CommanderPairing, CommanderPolicy, CommittedBatch, CommittedObservation,
@@ -59,8 +61,8 @@ pub use engine::{
     MatchAdmissionError, MatchConfig, MatchProfile, MatchRandom, MatchState, Mode, MoveKind,
     MoveOutcome, ObjectBefore, ObjectHandle, ObjectId, Observation, Observed, OccurrenceId,
     OccurrenceResult, OpenDecklist, OpenStream, OpeningPlayer, OpeningSetup, Origin,
-    OwnKnowledgeAction, PaidAction, PaidResolutionCost, PayAnswer, PayStep, PermittedHistory,
-    PermittedView, Phase, PhaseReturn, PhasingSchedule, PlayerBefore, PlayerId, PlayerLossReason,
+    OwnKnowledgeAction, PaidAction, PayAnswer, PayStep, PermittedHistory, PermittedView, Phase,
+    PhaseReturn, PhasingSchedule, PlayerBefore, PlayerCount, PlayerId, PlayerLossReason,
     PlayerSession, PlayerStatus, PlayerTargetEntity, PreEventFacts, Prepared, PreparedDamage,
     ProfileError, ProposedEvent, PublicSearchProfile, PublicViewCache, QueryRejection, QueryResult,
     QueryValue, RandomOutcome, RandomOutcomeSource, Reason, RememberedCard, ReplacementKey,
@@ -68,23 +70,22 @@ pub use engine::{
     RootHandleMap, RuleFault, Rules, SEARCH_INFORMATION, SEARCH_RECONSTRUCTION, SEARCH_SAMPLER,
     SampleBuildOutcome, SampleBuildWork, SampleRestoreOutcome, SampleRestoreWork, SampledGame,
     SampledWorldProjection, ScenarioConfig, ScenarioInitial, SearchCapture, SearchCaptureData,
-    SearchContext, SearchRejection, SeatHypothesis, SetupAction, SetupOutcome, SetupPhase, Shape,
-    Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo, Space, StackBefore, StackHandle,
-    StackId, StackTargetList, StackTargetRef, StepRef, TableKeywordAction, TargetEntity,
+    SearchContext, SearchRejection, SeatHypothesis, SeatList, Seating, Seats, SetupAction,
+    SetupOutcome, SetupPhase, Shape, Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo,
+    Space, StackBefore, StackHandle, StackId, StepRef, TableKeywordAction, TargetEntity,
     TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
     TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
     TriggerSourceRef, TurnAdvance, TurnBefore, TurnState, TurnStep, ValidatedPod,
     ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound,
     VisibleChoosing, VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
     VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
-    VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts,
-    VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer,
-    VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry,
-    VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken,
-    VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction,
-    ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
-    inspect_dynamic_deck, json_integers_js_safe, match_profile, playable_oracle_ids, policy_digest,
-    validate_pod,
+    VisibleEmblem, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts, VisiblePaidCounters,
+    VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer, VisibleScheduleChange,
+    VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry, VisibleStackOutcome,
+    VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
+    VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
+    distinct_payment_choices, granted_triggered, inspect_dynamic_deck, json_integers_js_safe,
+    match_profile, playable_oracle_ids, policy_digest, validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryOrdering,
@@ -92,18 +93,18 @@ pub use engine::{
     StackChange, TokenCreation, TurnChange,
 };
 pub use engine::{
-    BOARD_PROFILE, BoardAdmissionError, BoardCard, BoardCommander, BoardCopyOf, BoardDrop,
-    BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardPermanent,
-    BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode, BoardSeat, BoardStart,
-    BoardSubject, BoardToken, ChoiceAsk, DropKind, EntrySelection, NotNow, UnexplainedFact,
-    board_catalog, board_ready, export_board, inspect_board,
+    BOARD_PROFILE, BoardAdmissionError, BoardAsk, BoardCard, BoardCommander, BoardCopyOf,
+    BoardDrop, BoardExile, BoardExport, BoardFaceDown, BoardHandle, BoardHost, BoardPermanent,
+    BoardPermanentKind, BoardPlayer, BoardRefusal, BoardRefusalCode, BoardStart, BoardSubject,
+    BoardToken, DropKind, NotNow, UnexplainedFact, board_catalog, board_ready, export_board,
+    inspect_board,
 };
 pub use engine::{
     ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
     GrantedAbilityKind, GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
-    VisibleActivationBan, VisibleCharacteristics, VisibleCopyExceptions,
-    VisibleCreatureRestriction, VisibleCreatureRestrictionKind, VisibleEffectKind,
-    VisibleEntrySelection, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
+    VisibleActivationBan, VisibleAnswer, VisibleCharacteristics, VisibleChoice,
+    VisibleCopyExceptions, VisibleCreatureRestriction, VisibleCreatureRestrictionKind,
+    VisibleEffectKind, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
     VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
     card_type_name_label, counter_kind_label, event_object_role_display, event_player_role_display,
 };
@@ -115,8 +116,8 @@ pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, greedy, pick_feasible, pick_permits,
 };
 pub use mtg_view::{
-    CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUses, PaidMana, PaymentAnchor,
-    PaymentProgress, PlannedMana, ReservePick, ReserveUse, StagedPayment, Staging, TapPick,
-    UsableMana,
+    CostPart, FundedSource, MadeMana, ManaFrom, ManaRun, ManaUse, ManaUses, PaidMana,
+    PaymentAnchor, PaymentProgress, PickedMana, PlannedMana, ReservePick, StagedPayment, Staging,
+    TapPick, UsableMana, WaitingSource,
 };
 pub use mtg_view::{Declare, DeclareRow, declare};

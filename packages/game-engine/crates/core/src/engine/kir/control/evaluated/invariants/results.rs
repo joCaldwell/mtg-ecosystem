@@ -137,6 +137,21 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
     events: &mut BTreeSet<OccurrenceId>,
 ) -> Result<(), String> {
     let node = txn.node_at(address)?.0;
+    // CR 118.12: a payment's events, and its number if the price has one.
+    if let Node::Pay(pay) = node {
+        let known = |id: &OccurrenceId| batches.contains(&id.batch);
+        if !result
+            .events
+            .iter()
+            .all(|id| known(id) && events.insert(id.clone()))
+            || !result.players.is_empty()
+            || result.amount.is_some() != pay.has_number()
+            || result.objects.len() > result.events.len()
+        {
+            return Err("invalid payment result".into());
+        }
+        return Ok(());
+    }
     if node.projects_number() {
         return validate_number(txn, address, node, result);
     }
@@ -341,13 +356,13 @@ fn validate_captured_result(
                 && effect.origin.path == task.path
         });
     let matches = match capture.map(|effect| &effect.kind) {
-        Some(ResolvedEffectKind::Continuous { targets, .. }) => targets
+        Some(
+            ResolvedEffectKind::Continuous { targets, .. }
+            | ResolvedEffectKind::Copy { targets, .. },
+        ) => targets
             .iter()
             .copied()
             .eq(result.objects.iter().map(|o| o.prior)),
-        Some(ResolvedEffectKind::Copy { target, .. }) => {
-            matches!(result.objects.as_slice(), [one] if one.prior == *target)
-        }
         // A bound can already have ended during the same resolution.
         None => matches!(until, Until::AsLongAs { .. }),
         _ => false,
@@ -560,12 +575,9 @@ fn validate_result(
             .all(|pair| (&pair[0].batch, &pair[0].path) < (&pair[1].batch, &pair[1].path))
         || result.amount.as_ref().is_none_or(Quantity::is_negative)
         || result.players.iter().collect::<BTreeSet<_>>().len() != result.players.len()
-        || result
-            .players
-            .iter()
-            .any(|p| !rules.original_seating.contains(p))
+        || result.players.iter().any(|p| !txn.seating().has(*p))
         || result.objects.iter().any(|object| {
-            !rules.original_seating.contains(&object.controller_before)
+            !txn.seating().has(object.controller_before)
                 || object.destination.is_some() != moved
                 || match (moved, object.successor) {
                     (true, Some(next)) => {

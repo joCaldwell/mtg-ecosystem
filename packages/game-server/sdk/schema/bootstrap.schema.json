@@ -45,7 +45,7 @@
     "viewer": {
       "type": "integer",
       "format": "uint8",
-      "maximum": 3,
+      "maximum": 5,
       "minimum": 0
     }
   },

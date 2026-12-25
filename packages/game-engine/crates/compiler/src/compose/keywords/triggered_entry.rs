@@ -95,14 +95,7 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         None => Pred::creatures(),
         Some(filter) => crate::operands::lower_card_filter(filter)?,
     };
-    let cost = ChosenObjectCost {
-        action: ChosenCostAction::Sacrifice,
-        filter,
-        count: CostQuantity::AnyNumber,
-        random: false,
-        minimum_power: None,
-        another: false,
-    };
+    let cost = kir::Things::new(kir::Act::Sacrifice, filter, 1).number(CostN::Any);
     Ok(vec![Piece::Static(StaticAbility {
         functioning_zone: FunctioningZone::Battlefield,
         effect: kir::StaticEffect::GiveToEnter {
@@ -114,6 +107,53 @@ pub(super) fn devour(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             }),
         },
     })])
+}
+
+/// CR 702.104b: the word of an opponent who pays tribute.
+const PAID: &str = "Pay tribute";
+
+/// CR 702.104a: "choose an opponent. That player may ...": what is chosen from.
+pub(crate) fn tribute_choices() -> [kir::ChoiceDomain; 2] {
+    let opponents = PlayerExpr::opponents_of(PlayerExpr::static_controller());
+    [
+        kir::ChoiceDomain::player(opponents),
+        kir::ChoiceDomain::Words {
+            words: vec![PAID.into(), "Don't pay tribute".into()],
+        },
+    ]
+}
+
+/// CR 702.104b: whether tribute was paid.
+pub(crate) fn tribute_paid() -> Option<kir::Cond> {
+    crate::operands::kept_word(PAID)
+}
+
+/// CR 702.104a: "As this creature enters, choose an opponent. That player may
+/// put an additional N +1/+1 counters on it as it enters."
+pub(super) fn tribute(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let [opponent, answer] = tribute_choices();
+    let link = |domain: &kir::ChoiceDomain| {
+        crate::operands::kept_link(domain).ok_or_else(|| i.refuse("link"))
+    };
+    let (named, word) = (link(&opponent)?, link(&answer)?);
+    let chosen = kir::EntryChoice::yours(named, opponent);
+    let answered = kir::EntryChoice {
+        link: word,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::chosen(named)),
+        domain: answer,
+    };
+    let amount = Amount::fixed(i64::from(i.n()?));
+    let mut counters = enters_with(kir::CounterKind::PlusOnePlusOne, amount);
+    if let kir::StaticEffect::EntersWithCounters { condition, .. } = &mut counters.effect {
+        *condition = tribute_paid();
+    }
+    let choose = |choice| StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: kir::StaticEffect::ChooseOnEntry { choice },
+    };
+    Ok([choose(chosen), choose(answered), counters]
+        .map(Piece::Static)
+        .into())
 }
 
 /// CR 702.44a: a counter for each color of mana spent to cast this, +1/+1
@@ -128,6 +168,54 @@ pub(super) fn sunburst(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     };
     let amount = kir::HistoryQuery::colors_spent().amount();
     Ok(vec![Piece::Static(enters_with(kind, amount))])
+}
+
+/// CR 702.155b, 715.3b: "As this Saga enters, choose a number between one and
+/// this Saga's final chapter number" and "This Saga enters with the chosen
+/// number of lore counters on it". [`final_chapter`] says the greatest number.
+pub(super) fn read_ahead(_: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let link = crate::operands::next_link();
+    let choice = kir::EntryChoice::yours(
+        link,
+        kir::ChoiceDomain::value(kir::ValueDomain::Number {
+            minimum: 1,
+            maximum: None,
+        }),
+    );
+    let chosen = Amount::Var {
+        of: Ref::linked(link),
+    };
+    Ok(vec![
+        Piece::Static(StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: kir::StaticEffect::ChooseOnEntry { choice },
+        }),
+        Piece::Static(enters_with(kir::CounterKind::Lore, chosen)),
+    ])
+}
+
+/// CR 702.155b, 715.2d: a Saga with read ahead asks for no number past its
+/// final chapter's.
+pub(in crate::compose) fn final_chapter(definition: &mut Definition) {
+    if !definition.keywords.has(KeywordAbility::ReadAhead) {
+        return;
+    }
+    let last = (definition.triggered.iter())
+        .filter_map(|ability| ability.chapter)
+        .max();
+    for ability in &mut definition.static_abilities {
+        if let kir::StaticEffect::ChooseOnEntry { choice } = &mut ability.effect
+            && let kir::ChoiceDomain::Value {
+                kind:
+                    kir::ValueDomain::Number {
+                        minimum: 1,
+                        maximum: maximum @ None,
+                    },
+            } = &mut choice.domain
+        {
+            *maximum = last;
+        }
+    }
 }
 
 /// CR 702.63a: "Vanishing N" enters with N time counters and has the two
@@ -214,7 +302,7 @@ pub(super) fn partner_with(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.targets = vec![TargetSpec {
         selection_id: "partner-with-player".into(),
-        ..target(TargetDomain::AnyPlayer, None)
+        ..TargetSpec::enchant(kir::TargetKind::player(PlayerExpr::EachPlayer))
     }];
     program.instructions = vec![kernel(
         Node::Optional {
@@ -277,7 +365,7 @@ pub(in crate::compose) fn paid_tokens(
 fn source_stat_plus_one(stat: kir::Stat) -> kir::Amount {
     kir::Amount::Sum {
         terms: vec![
-            kir::Amount::SignedStatOf {
+            kir::Amount::StatOf {
                 object: kir::Ref::Source,
                 stat,
             },
@@ -324,6 +412,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
                         to: kir::Destination::bottom_at_random(),
                     }),
                 ])),
+                keep: None,
             }),
         },
         block,
@@ -378,10 +467,12 @@ fn evolve(block: u32) -> TriggeredAbility {
             kir::Stat::Power => Atom::Power {
                 cmp: kir::Cmp::AtLeast,
                 value: source_stat_plus_one(stat),
+                base: false,
             },
             _ => Atom::Toughness {
                 cmp: kir::Cmp::AtLeast,
                 value: source_stat_plus_one(stat),
+                base: false,
             },
         }])
     };
@@ -462,8 +553,12 @@ pub(super) fn entry_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "ravenous" => {
             beside = StaticAbility {
                 functioning_zone: FunctioningZone::Battlefield,
-                effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
+                effect: kir::StaticEffect::EntersWithCounters {
+                    affects: kir::Scope::Source,
                     kind: kir::CounterKind::PlusOnePlusOne,
+                    amount: kir::Amount::announced_x(),
+                    condition: None,
+                    otherwise: None,
                 },
             };
             program.instructions.push(kernel(

@@ -36,7 +36,7 @@ fn assert_detained(g: &Game, want: &[ObjectId]) {
     assert_eq!((combat, banned), (want.to_vec(), want.to_vec()));
 }
 
-fn published(g: &Game, seat: u8, name: &str) -> (Vec<Option<VisibleActivationBan>>, usize) {
+fn published(g: &Game, seat: u8, name: &str) -> (Vec<usize>, usize) {
     let o = g.observe_seat(seat);
     let objs: Vec<_> = o
         .view
@@ -60,7 +60,7 @@ fn published(g: &Game, seat: u8, name: &str) -> (Vec<Option<VisibleActivationBan
                 && objs.iter().any(|x| e.cards.contains(&x.handle))
         })
         .count();
-    (objs.iter().map(|x| x.activation_ban).collect(), effs)
+    (objs.iter().map(|x| x.activation_bans.len()).collect(), effs)
 }
 
 fn check_attackers(g: &mut Game, seat: u8, banned: ObjectId, free: ObjectId) {
@@ -87,11 +87,8 @@ fn detain_follows_control_changes_survives_departure_and_stops_planeswalkers() {
     exec(&mut g, "cast 0; pay 2..=3; choice; t 8; settle");
     assert_detained(&g, &[seeker]);
     for seat in [0, 1] {
-        assert_eq!(
-            published(&g, seat, "Seeker of Skybreak"),
-            (vec![Some(VisibleActivationBan::All)], 1)
-        );
-        assert_eq!(published(&g, seat, "Llanowar Elves"), (vec![None], 0));
+        assert_eq!(published(&g, seat, "Seeker of Skybreak"), (vec![1], 1));
+        assert_eq!(published(&g, seat, "Llanowar Elves"), (vec![0], 0));
     }
     exec(
         &mut g,
@@ -114,7 +111,7 @@ fn detain_follows_control_changes_survives_departure_and_stops_planeswalkers() {
     exec(&mut g, "to_turn 0; recover");
     assert_detained(&g, &[]);
     assert!(
-        published(&g, 1, "Seeker of Skybreak") == (vec![None], 0)
+        published(&g, 1, "Seeker of Skybreak") == (vec![0], 0)
             && g.validate_activation(PlayerId(1), seeker, p0_act).is_ok()
     );
 

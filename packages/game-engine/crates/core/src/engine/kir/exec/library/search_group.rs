@@ -31,7 +31,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn search_group_matches(
+    pub(in crate::engine) fn search_group_matches(
         &self,
         player: PlayerId,
         group: &SearchGroup,

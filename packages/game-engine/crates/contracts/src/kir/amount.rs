@@ -40,14 +40,6 @@ pub enum Amount {
         object: Ref,
         stat: Stat,
     },
-    /// CR 107.1b: a power or toughness of one object read with its sign,
-    /// where a rule keeps a negative value ("double its power", CR
-    /// 701.10b-c). Every other read of a stat as an amount is a
-    /// [`Self::StatOf`].
-    SignedStatOf {
-        object: Ref,
-        stat: Stat,
-    },
     /// CR 608.2h: the greatest value of `of` over the members of `over`,
     /// each bound in turn as `BoundVar { id: var }`; zero when `over` is
     /// empty. "The greatest power among creatures you control" reads a
@@ -80,6 +72,11 @@ pub enum Amount {
         var: u32,
         word: u32,
     },
+    /// CR 602.2, 608.2, 707.10: how often this very ability was activated or
+    /// has resolved this turn, the use that asks included.
+    AbilityUses {
+        made: UseMade,
+    },
     /// CR 608.2d: the share the resolution division bound as `var` gave
     /// the counter recipient being placed on (or moved to). Read only as
     /// a per-recipient counter amount inside that division's body.
@@ -94,6 +91,21 @@ pub enum Amount {
     /// The life total of one player.
     LifeOf {
         player: PlayerExpr,
+    },
+    /// CR 700.8a-c: how many creatures are in `player`'s party: at most one
+    /// each of Cleric, Rogue, Warrior and Wizard.
+    Party {
+        player: PlayerExpr,
+    },
+    /// CR 103.4: the life total one player began the game with.
+    StartingLife {
+        player: PlayerExpr,
+    },
+    /// CR 201.2a, 205.3m: the most objects of a set that all have one value
+    /// of a characteristic in common; one without a value has none in common.
+    MostAlike {
+        set: SetExpr,
+        sharing: SharedCharacteristic,
     },
     /// CR 903.4f, 702.124c: the number of colors in the color identity of
     /// `player`'s commanders, partners counted together. Undefined, and a
@@ -125,13 +137,18 @@ pub enum Amount {
     /// spell whose total cost is being determined, one for each instance of
     /// "target" given an object or player (one object chosen for two
     /// instances counts twice), less `beyond`, never below zero. Read only
-    /// as a [`StaticRule::SpellCost`] multiplier, once, as the total cost
+    /// as a [`StaticRule::CostChange`] multiplier, once, as the total cost
     /// locks; a quote before targets are announced reads zero.
     SpellTargets {
         beyond: u32,
     },
     /// CR 107.1, 208.2a: the sum of two or more numbers.
     Sum {
+        terms: Vec<Amount>,
+    },
+    /// CR 107.1: the greatest of two or more numbers ("A or B, whichever is
+    /// greater").
+    GreaterOf {
         terms: Vec<Amount>,
     },
     /// CR 107.1b: `minuend` minus `subtrahend`. The difference stays signed
@@ -190,6 +207,12 @@ pub enum DistinctCharacteristic {
     BasicLandType,
     Color,
     Power,
+    /// CR 201.2b: the most of them no two of which share a name.
+    Name,
+    ManaValue,
+    /// CR 122.1: the kinds of counters on them.
+    CounterKind,
+    CreatureType,
 }
 
 /// A number fixed by how often the costs `options` were paid.
@@ -223,6 +246,23 @@ impl Amount {
             })
     }
 
+    /// The numbers this one is worked out from; none for a leaf.
+    pub fn parts(&self) -> impl Iterator<Item = &Amount> {
+        let (list, one, other): (&[Amount], _, _) = match self {
+            Self::Sum { terms } | Self::GreaterOf { terms } => (terms, None, None),
+            Self::Times { of, .. }
+            | Self::Fraction { of, .. }
+            | Self::Greatest { of, .. }
+            | Self::Least { of, .. } => (&[], Some(&**of), None),
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => (&[], Some(&**minuend), Some(&**subtrahend)),
+            _ => (&[], None, None),
+        };
+        list.iter().chain(one).chain(other)
+    }
+
     pub fn fixed(value: impl Into<Quantity>) -> Self {
         Self::Fixed {
             value: value.into(),
@@ -241,13 +281,19 @@ impl Amount {
     }
     /// CR 608.2h: the greatest `stat` among the objects of `set`.
     pub fn greatest_stat_of(var: u32, set: SetExpr, stat: Stat) -> Self {
-        Self::Greatest {
-            var,
-            over: Domain::Objects { set },
-            of: Box::new(Self::StatOf {
-                object: Ref::BoundVar { id: var },
-                stat,
-            }),
+        Self::extremum_stat_of(Extremum::Greatest, var, set, stat)
+    }
+
+    /// CR 608.2h: the greatest or least `stat` among the objects of `set`.
+    pub fn extremum_stat_of(end: Extremum, var: u32, set: SetExpr, stat: Stat) -> Self {
+        let over = Domain::Objects { set };
+        let of = Box::new(Self::StatOf {
+            object: Ref::BoundVar { id: var },
+            stat,
+        });
+        match end {
+            Extremum::Greatest => Self::Greatest { var, over, of },
+            Extremum::Least => Self::Least { var, over, of },
         }
     }
 
@@ -291,53 +337,6 @@ impl Amount {
             of: Ref::AnnouncedX,
         }
     }
-    /// CR 601.2c, 603.3d: a number read as targets are announced, before
-    /// any target, step result, event value or vote exists: a fixed value,
-    /// counters, devotion, life or a stat of the source or its players, and
-    /// payments of a repeatable cost among `costs`: a trigger's source's, or
-    /// the spell's own, announced before its targets (CR 601.2b).
-    pub fn announcement_readable(&self, context: Context, own: &[CastOption]) -> bool {
-        let object = |r: &Ref| {
-            matches!(
-                r,
-                Ref::Source
-                    | Ref::AttachedTo
-                    | Ref::Grantor
-                    | Ref::Controller { .. }
-                    | Ref::ActivePlayer
-            )
-        };
-        let player = |p: &PlayerExpr| match p {
-            PlayerExpr::Is { who } => object(who),
-            PlayerExpr::ControllerOf { object: o } | PlayerExpr::OwnerOf { object: o } => object(o),
-            _ => false,
-        };
-        match self {
-            Self::Fixed { .. } => true,
-            Self::CostPayments { options } => {
-                context != Context::Activated && counts_repeatable(own, options)
-            }
-            Self::Mutations {} => context == Context::Triggered,
-            Self::CountersOn { object: o, .. }
-            | Self::StatOf { object: o, .. }
-            | Self::SignedStatOf { object: o, .. } => object(o),
-            Self::Devotion { player: p, .. }
-            | Self::LifeOf { player: p }
-            | Self::PlayerCounters { player: p, .. } => player(p),
-            Self::Times { of, .. } | Self::Fraction { of, .. } => {
-                of.announcement_readable(context, own)
-            }
-            Self::Sum { terms } => terms.iter().all(|t| t.announcement_readable(context, own)),
-            Self::Difference {
-                minuend,
-                subtrahend,
-            } => {
-                minuend.announcement_readable(context, own)
-                    && subtrahend.announcement_readable(context, own)
-            }
-            _ => false,
-        }
-    }
     /// CR 601.2b-c, 702.33c: a number fixed by how often one cost was paid
     /// ("one, plus one for each time this spell was kicked"). `None` for any
     /// other number.
@@ -376,23 +375,6 @@ impl Amount {
         }
     }
 
-    /// CR 608.2h: a number the game state supplies when the verb reads it.
-    pub fn is_resolution_count(&self) -> bool {
-        match self {
-            Self::Count { .. }
-            | Self::Greatest { .. }
-            | Self::Least { .. }
-            | Self::Devotion { .. }
-            | Self::CountersOn { .. }
-            | Self::BlockersOf { .. }
-            | Self::CostPayments { .. }
-            | Self::Mutations {}
-            | Self::History { .. }
-            | Self::CountPlayers { .. } => true,
-            Self::Times { of, .. } => of.is_resolution_count(),
-            _ => false,
-        }
-    }
     /// The count of a hand this number reads, which a draw changes.
     pub fn counts_hand(&self) -> bool {
         match self {
@@ -436,12 +418,6 @@ impl Amount {
             of: Box::new(of),
         }
     }
-    /// CR 107.1b, 701.10b-c: the one admitted read of a signed stat: a P/T
-    /// change's delta on `axis` that reads that stat of the member it
-    /// changes ("double its power").
-    pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
-        matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
-    }
     /// CR 701.10e: the per-kind amount inside AddExistingCounters.
     pub fn reads_held_kind(&self) -> bool {
         matches!(
@@ -452,11 +428,30 @@ impl Amount {
             }
         )
     }
+    /// CR 601.2d: the target group whose picks each read their announced share.
+    pub fn divided_share(&self) -> Option<u32> {
+        match self {
+            Self::Var {
+                of: Ref::DividedShare { slot },
+            } => Some(*slot),
+            _ => None,
+        }
+    }
     /// An amount read once for each placement recipient: the number of these
-    /// counters already on it (CR 701.10e) or its divided share (CR 608.2d).
+    /// counters already on it (CR 701.10e) or its divided share (CR 601.2d,
+    /// 608.2d).
     pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
         matches!(self, Self::Share { .. })
+            || self.divided_share().is_some()
             || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+    }
+    /// CR 107.1b: `value` as a change adds it. A count below 0 is 0, whether
+    /// the change adds it or takes it away.
+    pub fn as_change(&self, value: Quantity) -> Quantity {
+        match self {
+            Self::Times { factor, .. } if factor.is_negative() => value.min(Quantity::zero()),
+            _ => value.max(Quantity::zero()),
+        }
     }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {
@@ -465,4 +460,15 @@ impl Amount {
             _ => (false, self),
         }
     }
+}
+
+/// CR 602.2, 608.2: what counts as one use of an ability. A copy resolves
+/// but wasn't activated (CR 707.10).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum UseMade {
+    Activated,
+    Resolved,
 }

@@ -14,19 +14,17 @@ use mtg_contracts::kir::{
     self, AbsentReason, Destination, EntryFace, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
-use super::super::{Stage, Task, bound_values};
+use super::super::{Stage, Task};
 use super::{StepProgress, StepResult, departed_facts};
 use crate::engine::{
     ActualJournal, AttachmentHost, BatchCause, CommittedBatch, EventGroup, FaceDownExile,
-    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, Zone, face_down,
-    kir::EntryTerms,
+    InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, TargetUse, Zone,
+    face_down, kir::EntryTerms,
 };
 
 mod library;
 mod origins;
 mod validate;
-
-pub(super) use origins::linked_matching;
 
 use library::{
     library_depth, library_orderer, library_placements, next_library_order, order_library_entrants,
@@ -164,7 +162,6 @@ fn move_members(
         return Ok(Resolved::Present(vec![spell.source_id()?]));
     }
     let origin = txn.move_origin(task, what)?;
-    let frame = txn.kernel_root()?;
     let objects = match what {
         // CR 608.2c-d: the objects an enclosing choice named; one that
         // changed zones since is a new object and is not moved (CR 400.7).
@@ -179,39 +176,27 @@ fn move_members(
             Resolved::Present(id) => vec![id],
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
+        // CR 406.2, 800.4a: nothing is moved from the graveyard of a player
+        // who has left.
         SetExpr::Matching {
-            zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Hand { .. }),
-            filter,
-        } => match txn.evaluated_set(task, zone, filter)? {
+            zone: ZoneExpr::Graveyard { of },
+            ..
+        } if let Resolved::Present(owner) = txn.measured_player(task, of)?
+            && !txn.is_live(owner) =>
+        {
+            return Ok(Resolved::Absent(AbsentReason::DepartedPlayer));
+        }
+        SetExpr::Matching {
+            zone:
+                ZoneExpr::Battlefield
+                | ZoneExpr::Hand { .. }
+                | ZoneExpr::Graveyards
+                | ZoneExpr::Graveyard { .. },
+            ..
+        } => match txn.evaluated_set(task, what)? {
             Resolved::Present(ids) => ids,
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
-        SetExpr::Matching {
-            zone: zone @ ZoneExpr::Graveyards,
-            filter,
-        } => txn.kernel_set(frame, zone, &bound_values(task, filter)?)?.0,
-        // CR 406.2, 608.2h: one named player's graveyard, read as the
-        // step does (a target's owner or controller from its facts).
-        SetExpr::Matching {
-            zone: ZoneExpr::Graveyard { of: player },
-            filter,
-        } => {
-            let owner = match txn.measured_player(task, player)? {
-                Resolved::Present(player) => player,
-                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-            };
-            if !txn.is_live(owner) {
-                return Ok(Resolved::Absent(AbsentReason::DepartedPlayer));
-            }
-            txn.kernel_set(frame, &ZoneExpr::Graveyards, &bound_values(task, filter)?)?
-                .0
-                .into_iter()
-                .filter(|id| {
-                    txn.current(*id)
-                        .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
-                })
-                .collect()
-        }
         _ => return Err("move set has no audited evaluation".into()),
     };
     let live: Vec<_> = (objects.iter().copied())
@@ -247,9 +232,9 @@ fn begin_move(
         Resolved::Absent(_) => {
             let outcome = match what {
                 SetExpr::One {
-                    object: Ref::Target { slot },
-                } => match txn.bound_object_target(entry, *slot as usize) {
-                    Some(target) => InstructionOutcome::IllegalTarget { target: *target },
+                    object: Ref::Target { slot, member },
+                } => match entry.targets.object(TargetUse::of(slot, member)) {
+                    Some(target) => InstructionOutcome::IllegalTarget { target },
                     None => InstructionOutcome::Effect { actual: None },
                 },
                 _ => InstructionOutcome::Effect { actual: None },
@@ -453,7 +438,7 @@ fn commit_battlefield_moves(
     let counters = to
         .entry_counters()
         .iter()
-        .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
+        .map(|entry| match txn.number(task, &entry.amount)? {
             Resolved::Present(count) => Ok((entry.counter.clone(), count)),
             _ => Err("entry counter amount is unmeasured".to_string()),
         })
@@ -647,6 +632,26 @@ fn record_move_outcomes(
     rules_txn.complete_evaluated(task, Some(result), [outcome])
 }
 
+/// CR 401.4, 701.20e: who puts each card where it goes, where the instruction
+/// proves it: the player it names to order them, or the only one to look.
+fn movers(
+    txn: &RulesTxn,
+    task: &Task,
+    to: &Destination,
+    objects: &[ObjectId],
+) -> Result<Vec<(ObjectId, PlayerId)>, String> {
+    let mut movers = vec![];
+    for &object in objects {
+        let owner = txn.state.rules.cards[&object.card].owner;
+        let orderer = match to.orderer() {
+            Some(_) => library_orderer(txn, task, to, owner)?,
+            None => None,
+        };
+        movers.extend((orderer.or_else(|| task.sole_looker(object))).map(|seat| (object, seat)));
+    }
+    Ok(movers)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn commit_moves(
     rules_txn: &mut RulesTxn,
@@ -749,10 +754,21 @@ fn commit_moves(
             face_down: true, ..
         } => live
             .iter()
-            .map(|object| (*object, task.inspection_lookers(*object)))
+            .map(|object| {
+                (
+                    *object,
+                    task.inspection_lookers(rules_txn.seating(), *object),
+                )
+            })
             .collect(),
         _ => BTreeMap::new(),
     };
+    if rules_txn.table_events.is_some() {
+        let movers = movers(rules_txn, task, &to, objects)?;
+        if let Some(events) = &mut rules_txn.table_events {
+            events.movers = movers;
+        }
+    }
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
         if matches!(to, Destination::Battlefield { .. }) {
             commit_battlefield_moves(
@@ -779,6 +795,9 @@ fn commit_moves(
             )
         }
     })?;
+    if let Some(events) = &mut rules_txn.table_events {
+        events.movers.clear();
+    }
     // CR 401.4, 701.20e: the player who put them there knows where they are.
     // Their owner is told only that it happened.
     if to.orderer().is_some() {

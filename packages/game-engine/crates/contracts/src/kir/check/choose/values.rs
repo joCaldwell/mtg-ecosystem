@@ -1,6 +1,6 @@
 //! Decided value, instruction, player, and division choices.
 use crate::Quantity;
-use crate::kir::check::{KirError, RefKind, Walk, kind, unaudited};
+use crate::kir::check::{KirError, Read, RefKind, Walk, kind, unaudited};
 use crate::kir::{
     Amount, CounterSelection, Node, PlayerExpr, Ref, SetExpr, ValueDomain, Verb, ZoneExpr,
     optional_feasible,
@@ -15,40 +15,20 @@ impl Walk<'_, '_> {
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
-        // CR 608.2d: the controller names the value; another
-        // chooser waits for its consumer (CAP-10 slice 5).
-        if !chooser.is_you() {
-            return unaudited("value choice needs its controller");
-        }
-        if let ValueDomain::CardType { among } = value
-            && (among.is_empty()
-                || among
-                    .iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len()
-                    != among.len())
-        {
-            return kind("card type choice needs distinct types");
-        }
-        // CR 105.4: one to five distinct colors.
-        if let &ValueDomain::Colors { minimum, maximum } = value
-            && !(1 <= minimum && minimum <= maximum && maximum <= 5)
-        {
-            return kind("color choice needs one to five colors");
+        if !value.offers() {
+            return kind("a value choice offers distinct values");
         }
         if matches!(value, ValueDomain::CounterKind)
-            && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if *read==var)
+            && !matches!(body.unnamed(), Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{of},..}) if of.answer_var()==Some(var))
         {
             return unaudited("counter kind needs one transfer");
         }
-        let bound = match value {
-            ValueDomain::CounterKind => RefKind::CounterKind,
-            ValueDomain::Colors { .. } => RefKind::ChosenColors,
-            _ => RefKind::ChosenValue,
+        let Some(named) = value.kind() else {
+            return kind("no player names a coin or a die");
         };
-        self.bind(var, bound)?;
+        self.bind(var, RefKind::Value(named))?;
         // CR 608.2d: one decision performs its body once.
-        let outer = self.value_choice.replace((var, value.kind()));
+        let outer = self.value_choice.replace((var, named));
         let result = self.nested_with(body, true, false);
         self.value_choice = outer;
         self.bound.pop();
@@ -57,9 +37,9 @@ impl Walk<'_, '_> {
 
     pub(super) fn choose_instructions(
         &mut self,
-        node: &Node,
         chooser: &PlayerExpr,
         options: &[Node],
+        may_be_impossible: bool,
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
@@ -80,26 +60,10 @@ impl Walk<'_, '_> {
         if !matches!(body, Node::Seq(nodes) if nodes.is_empty()) {
             return kind("instruction choice has no body");
         }
-        // CR 700.3d: either pile may be empty. Both options move
-        // exactly the same set of cards, in complementary groups.
-        if let Some(pair) = node.pile_pair()
-            && self.partition == Some(pair)
-            && self.you_or_chosen_opponent(chooser)
-        {
-            return Ok(());
-        }
-        if !chooser.is_you() {
-            return unaudited("instruction choice needs its controller");
-        }
         // CR 608.2d: an option that is impossible now cannot be
-        // chosen, so each option is a verb whose possibility the
-        // resolving evaluator reads (`optional_feasible`).
-        if !options.iter().all(|option| {
-            matches!(option, Node::Do(verb) if verb.is_evaluated()
-                || matches!(verb, Verb::Continuous(_)
-                    | Verb::RemoveCounters { from: SetExpr::One { .. }, counter: Some(_), amount: Some(_) }))
-                && optional_feasible(option)
-        }) {
+        // chosen, so the resolving evaluator reads each option's
+        // possibility (`optional_feasible`).
+        if !may_be_impossible && !options.iter().all(optional_feasible) {
             return unaudited("instruction choice option without evaluated feasibility");
         }
         Ok(())
@@ -119,39 +83,41 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         self.control_player(chooser, true)?;
         self.control_player(players, false)?;
-        self.nonnegative_control_amount(minimum)?;
+        self.nonnegative_question_amount(minimum)?;
         // The maximum is the audited domain's count (below).
         self.amount(maximum)?;
         if !self.scan {
-            // CR 608.2d: the controller chooses; another chooser
-            // waits for its consumer.
-            if !chooser.is_you() {
-                return unaudited("player choice needs its controller");
-            }
-            // CR 800.4a: a player who leaves is no longer offered,
-            // so only "any number" stays satisfiable, or exactly one
-            // opponent, since one remains while the game continues (CR 104.2a).
-            let one_opponent = players.is_opponents_of_you()
-                && minimum.as_fixed() == Some(&Quantity::from(1))
-                && maximum.as_fixed() == Some(&Quantity::from(1));
-            if !one_opponent
+            // CR 609.3, 800.4a: one player, if any is left, or any number.
+            if node.chosen_player().is_none()
                 && (minimum.as_fixed() != Some(&Quantity::zero())
                     || !matches!(maximum, Amount::CountPlayers { players: counted } if counted == players))
             {
-                return unaudited("player choice needs any number");
+                return unaudited("player choice needs one player or any number");
             }
         }
-        self.bind(var, RefKind::Players)?;
-        let outer = self.chosen_opponent;
-        if let Some((member, _)) = node.chosen_opponent_action() {
-            self.chosen_opponent = Some((var, member));
-        }
+        self.bind(
+            var,
+            if node.chosen_player().is_some() {
+                RefKind::Player
+            } else {
+                RefKind::Players
+            },
+        )?;
+        // CR 608.2d: one choice performs its body once.
         let result = if !in_control && node.distributes_selection() {
             self.node(body, false)
         } else {
-            self.nested_with(body, true, !node.acts_once_for_chosen_opponent())
+            self.nested_with(body, true, false)
         };
-        self.chosen_opponent = outer;
+        let read = self.bound_reads.remove(&var);
+        if result.is_ok()
+            && !self.scan
+            && !read
+            && matches!(node, Node::Choose { keep: None, .. })
+            && node.chosen_player().is_some()
+        {
+            return unaudited("a chosen player nobody reads");
+        }
         self.bound.pop();
         result
     }
@@ -187,9 +153,6 @@ impl Walk<'_, '_> {
             return kind("a division places each chosen member's share");
         }
         if !self.scan {
-            if !chooser.is_you() {
-                return unaudited("division needs its controller");
-            }
             if !matches!(
                 among,
                 SetExpr::Matching {
@@ -202,7 +165,7 @@ impl Walk<'_, '_> {
             if total.as_fixed().is_some_and(Quantity::is_negative) {
                 return kind("negative division total");
             }
-            self.audit_verb_amount(total)?;
+            self.counts(Read::Step, total)?;
         }
         self.bind(var, RefKind::Pool)?;
         self.permanent_choices.push((var, among.clone(), false));

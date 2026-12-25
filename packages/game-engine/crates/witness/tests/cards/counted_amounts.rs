@@ -253,3 +253,55 @@ fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
         ),
     ]);
 }
+
+/// CR 107.1, 201.2b, 700.8a-c, 202.3, 105.2.
+#[test]
+fn parties_and_counts_of_different_values() {
+    run_cases(&[
+        (
+            // The changeling and the Adventurer have all four types, and each
+            // fills one role; the second Cleric fills none.
+            "A creature fills one party role, whichever makes the most",
+            &[
+                record!(witness_only "3a3cb6fe-24ef-4c09-8ff8-f303fc472a8b"), // Malakir Blood-Priest
+                record!(witness_only "ea3401a9-76db-4f38-b973-2b7754087b97"), // Veteran Adventurer
+                record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),              // Woodland Changeling
+            ],
+            "any; 0H Malakir Blood-Priest; 0B Malakir Blood-Priest; 0B Veteran Adventurer; 0B Woodland Changeling; 1B Woodland Changeling; 0B Swamp*2",
+            "play 0 pay=5,6 check",
+            "life 0=43; life 1=37",
+        ),
+        (
+            "Prophet of the Scarab draws for the greater of two counts",
+            &[
+                record!(witness_only "eefe2d53-4856-465d-a900-77836ef9ae07"),
+                DIREGRAF,
+                DEATH_BARON,
+            ],
+            "0H Prophet of the Scarab; 0G Diregraf Colossus; 0G Death Baron; 0G Grizzly Bears; 1B Death Baron; 0B Island*5; libs Island*6",
+            "play 0 pay=5..=9 check",
+            "hand 0=2",
+        ),
+        (
+            "All-Fates Scroll counts the names of its controller's lands",
+            &[record!(witness_only "cef5361a-a189-4e05-a8b8-fc764aed73b9")],
+            "0B All-Fates Scroll; 0B Forest*6; 0B Island; 1B Swamp; libs Island*6",
+            "act 0; pay 1..=7; settle",
+            "zone 0=G0; hand 0=2",
+        ),
+        (
+            "Snooping Newsie counts a land's mana value of 0, and each value once",
+            &[record!(witness_only "347a5faa-5656-4a36-af44-ab5a3ed267f4")],
+            "0B Snooping Newsie; 1B Snooping Newsie; 0G Forest; 0G Lightning Bolt; 0G Grizzly Bears; 0G Murder; 0G Colossal Dreadmaw; 1G Lightning Bolt*2; 1G Grizzly Bears; 1G Murder; 1G Colossal Dreadmaw",
+            "",
+            "pt 0=3/3; pt 1=2/2",
+        ),
+        (
+            "Halam Djinn is small while red is the most common color, ties included",
+            &[record!(witness_only "fb85d8d1-6938-48bf-9a6d-d4616b05b4f6")],
+            "0B Halam Djinn; 1B Grizzly Bears; 0H Llanowar Elves; 0B Forest",
+            "chk pt 0=4/3; play 2 pay=3 check",
+            "pt 0=6/5",
+        ),
+    ]);
+}

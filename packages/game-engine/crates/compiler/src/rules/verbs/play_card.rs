@@ -16,7 +16,7 @@ use super::*;
 /// pays: nothing, or the card's own costs.
 pub(super) fn offered(
     effect: &ast::EffectPlayCard,
-) -> Result<(&ast::CardPlayInstruction, kir::PlayCost), Failure> {
+) -> Result<(&ast::CardPlayInstruction, Option<kir::PlayPrice>), Failure> {
     let ast::EffectPlayCard {
         optional,
         decided_by,
@@ -93,9 +93,11 @@ pub(super) fn offered(
     };
     // CR 118.9: no alternative but "without paying its mana cost".
     let cost = match alternative_cost.as_deref() {
-        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => kir::PlayCost::Free,
+        Some(ast::CardPlayInstructionAlternativeCost::WithoutManaCost(_)) => {
+            Some(kir::PlayPrice::free())
+        }
         Some(other) => return Err(operand("play_card_cost", variant(other))),
-        None => kir::PlayCost::Printed,
+        None => None,
     };
     Ok((instruction, cost))
 }
@@ -201,7 +203,7 @@ pub(super) fn lower(
             let slot = owned_graveyard_target(cx, &printed, false, owner)?;
             (
                 SetExpr::One {
-                    object: Ref::Target { slot },
+                    object: Ref::Target { slot, member: None },
                 },
                 any(),
                 false,
@@ -315,8 +317,9 @@ fn own_zone(
 
 /// CR 601.1a, 601.3e: the quality of the spell a card would be cast as;
 /// lands are never offered because they have no spell.
-fn quality(cx: &StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
-    selection::picked_filter(cx, &as_card(filter))
+fn quality(cx: &mut StepCx<'_>, filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
+    let card = crate::references::copied(filter, as_card(filter));
+    selection::picked_filter(cx, &card)
 }
 
 /// `filter` asking a card, in every alternative, what it asks a spell.

@@ -53,6 +53,26 @@ pub(super) fn lower(
     abilities: &[ast::GainedAbility],
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
+    // CR 608.2d: "gains your choice of [keyword] or [keyword]".
+    if let Some((at, choice)) = (abilities.iter().enumerate()).find_map(|(at, grant)| match grant {
+        ast::GainedAbility::KeywordChoice(choice) => Some((at, choice)),
+        _ => None,
+    }) {
+        if !matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) {
+            return Err(operand("granted_ability", "keyword_choice:count"));
+        }
+        let announced = cx.program.targets.len();
+        let chooser = pilot_player(cx, &choice.who)?;
+        return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
+            let mut abilities = abilities.to_vec();
+            abilities[at] = ast::GainedAbility::Keyword(Box::new(ast::GainedAbilityKeyword {
+                keyword: Box::new(keyword.clone()),
+                protection_attachment_exception: None,
+                cost_definition: None,
+            }));
+            lower(cx, what, &abilities, duration)
+        });
+    }
     // CR 702.34a, 611.2c: the recipients gain the ability, not a live
     // permission over a changing set of cards.
     if let [ast::GainedAbility::Keyword(grant)] = abilities
@@ -91,7 +111,7 @@ pub(super) fn lower(
             what,
             action: kir::PlayAction::Cast,
             holder: kir::PlayHolder::You,
-            cost: Some(kir::PermissionCost::granted_flashback()),
+            cost: Some(kir::PlayPrice::granted_flashback()),
             spend: None,
             until: kir::Until::EndOfTurn,
         }));
@@ -172,61 +192,65 @@ pub(super) fn lower(
             .collect(),
         until,
     ));
-    let Some(bound) = fresh else {
+    let Some((bound, kind)) = fresh else {
         return Ok(instruction);
     };
-    // CR 608.2d, 105.4, 611.2c: one colour is chosen as the effect begins,
+    // CR 608.2d, 105.4, 611.2c: one quality is chosen as the effect begins,
     // for the whole group it fixes then.
     let Instruction::Kernel { node, source_block } = instruction;
     Ok(Instruction::Kernel {
         node: kir::Node::Choose {
             var: bound.id(),
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-            domain: kir::ChoiceDomain::Value {
-                kind: kir::ValueDomain::Colors {
-                    minimum: 1,
-                    maximum: 1,
-                },
-            },
+            domain: kir::ChoiceDomain::Value { kind },
             body: Box::new(node),
+            keep: None,
         },
         source_block,
     })
 }
 
-/// CR 702.16a: the colours one protection grant names. "The color of your
-/// choice" binds `fresh`, a colour chosen as the effect is applied; "the
-/// chosen color" reads an enclosing colour choice (CR 608.2d, 105.4).
+/// CR 702.16a: the qualities one protection grant names. "The color of your
+/// choice" binds `fresh`, chosen as the effect is applied (CR 608.2d).
 fn protection_changes<'v>(
     vars: &'v crate::compose::vars::VarIds,
     from: &[ast::ProtectionScope],
-    fresh: &mut Option<crate::compose::vars::BoundId<'v>>,
+    fresh: &mut Option<(crate::compose::vars::BoundId<'v>, kir::ValueDomain)>,
 ) -> Result<Vec<kir::Change>, Failure> {
     use ast::ProtectionScope as P;
-    let chosen_change = |var| {
-        vec![kir::Change::ColorProtection {
-            colors: kir::ColorsValue::Chosen { var },
-        }]
-    };
     match from {
-        [P::FreshChoice(choice)]
-            if choice.category == ast::ProtectionScopeFreshChoiceCategory::Color
-                && matches!(*choice.who, ast::PlayerRef::You(_)) =>
-        {
+        [P::FreshChoice(choice)] if matches!(*choice.who, ast::PlayerRef::You(_)) => {
+            use ast::ProtectionScopeFreshChoiceCategory as Category;
             let bound = vars.bind();
-            let var = bound.id();
-            *fresh = Some(bound);
-            Ok(chosen_change(var))
+            let of = Ref::answer(bound.id());
+            let (kind, change) = match choice.category {
+                Category::Color => (
+                    kir::ValueDomain::Colors {
+                        minimum: 1,
+                        maximum: 1,
+                        except: vec![],
+                    },
+                    kir::Change::ColorProtection {
+                        colors: kir::ColorsValue::Chosen { of },
+                    },
+                ),
+                Category::CardType => (
+                    kir::ValueDomain::CardType {
+                        among: kir::CardTypeName::ALL.to_vec(),
+                    },
+                    kir::Change::QualityProtection {
+                        qualities: vec![kir::Pred(vec![kir::Atom::Chosen {
+                            what: kir::ValueKind::CardType,
+                            of,
+                            negated: false,
+                        }])],
+                    },
+                ),
+            };
+            *fresh = Some((bound, kind));
+            Ok(vec![change])
         }
-        [P::ChosenValue(chosen)]
-            if chosen.value.category == ast::ChosenValueCategory::Color
-                && chosen.value.which == ast::ObjectFilterChosenColorWhich::Chosen =>
-        {
-            crate::operands::read_chosen_color()
-                .map(chosen_change)
-                .ok_or_else(|| operand("granted_protection", "chosen_value"))
-        }
-        _ => crate::compose::keywords::protection(from)
+        _ => crate::compose::keywords::protection(from, false)
             .map(|p| p.changes())
             .map_err(|reason| operand("granted_protection", reason)),
     }

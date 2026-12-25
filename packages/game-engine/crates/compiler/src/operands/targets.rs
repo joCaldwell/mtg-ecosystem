@@ -1,71 +1,68 @@
 use super::*;
+use mtg_contracts::kir::{TargetKind, ZoneExpr};
 use std::borrow::Cow;
 
+/// Announces the target `id` names as one of `things`, or finds it again.
 pub(crate) fn bind_target(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     id: &str,
-    domain: TargetDomain,
+    things: Vec<TargetKind>,
 ) -> Result<u32, Failure> {
-    if program.targets.iter().any(|target| {
-        target.selection_id != id
-            && (domain == TargetDomain::StackOrBattlefield
-                || target.domain == TargetDomain::StackOrBattlefield)
-    }) {
-        return Err(operand("target", "cross_zone:multiple_slots"));
-    }
-    // CR 115.3, 700.2c: only repeated reads of the same occurrence
-    // must agree. Executes checks the complete selected program's routes.
+    bind_target_group(program, slots, id, things, &TargetNumber::default())
+}
+
+fn bind_target_group(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    id: &str,
+    things: Vec<TargetKind>,
+    number: &TargetNumber,
+) -> Result<u32, Failure> {
     if id.is_empty() {
         return Err(unsupported("targets", "empty target selection"));
     }
+    // CR 115.3, 700.2c: only repeated reads of the same occurrence
+    // must agree. Executes checks the complete selected program's routes.
     if let Some(slot) = slots.get(id) {
-        if program.targets[*slot as usize].domain != domain {
-            return Err(unsupported(
-                "targets",
-                "conflicting target occurrence domain",
-            ));
+        let target = &program.targets[*slot as usize];
+        if target.things != things {
+            return Err(operand("target_filter", "conflicting"));
+        }
+        if target.number != *number && target.number.each.is_none() {
+            return Err(operand("target", "up_to:conflicting_occurrence"));
         }
         return Ok(*slot);
     }
     let slot = u32::try_from(program.targets.len())
         .map_err(|_| invalid("targets", "structural slot limit"))?;
-    program.targets.push(TargetSpec::new(slot, id, domain));
+    let mut target = TargetSpec::new(slot, id, things);
+    target.number = number.clone();
+    program.targets.push(target);
     slots.insert(id.into(), slot);
     Ok(slot)
 }
 
-/// CR 115.1d, 601.2c: one printed target occurrence. The controller
-/// announces one object, or zero if the text allows up to one.
+/// CR 601.2c: one printed target occurrence, however many it names
+/// ([`target_number`]) and whatever they satisfy together
+/// ([`target_together`]).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn target_occurrence(
     what: &ast::ObjectRef,
-) -> Result<(&ast::ObjectFilter, &str, bool), Failure> {
-    let (filter, selection, count, optional) = object_target_occurrence(what)?;
-    if count != 1 {
-        return Err(operand("target", if optional { "up_to" } else { "count" }));
-    }
-    Ok((filter, selection, optional))
-}
-
-pub(crate) fn object_target_occurrence(
-    what: &ast::ObjectRef,
-) -> Result<(&ast::ObjectFilter, &str, u32, bool), Failure> {
+) -> Result<(&ast::ObjectFilter, &str), Failure> {
     let ast::ObjectRef::Target(target) = what else {
         return Err(operand("target", format!("ref_{}", variant(what))));
     };
     let ast::ObjectRefTarget {
         filter,
-        count,
-        up_to,
-        group_constraints,
+        count: _,
+        up_to: _,
+        group_constraints: _,
         random,
         chosen_by,
         selection_id,
     } = &**target;
     for (field, present) in [
-        ("up_to", *up_to == Some(false)),
-        ("group_constraints", group_constraints.is_some()),
         ("random", random.is_some()),
         ("chosen_by", chosen_by.is_some()),
     ] {
@@ -73,62 +70,109 @@ pub(crate) fn object_target_occurrence(
             return Err(operand("target", field));
         }
     }
-    let count = match &**count {
-        ast::Amount::Fixed(n) => u32::try_from(n.value).ok().filter(|n| *n > 0),
-        _ => None,
-    }
-    .ok_or_else(|| operand("target", if up_to.is_some() { "up_to" } else { "count" }))?;
     let selection = selection_id
         .as_deref()
         .ok_or_else(|| operand("target", "selection_id"))?;
-    Ok((filter, selection, count, *up_to == Some(true)))
+    Ok((filter, selection))
 }
 
-/// CR 115.3, 601.2c: one up-to occurrence with one exact filter. Slot zero
-/// keeps the archive's selection identity for resolution graph verification.
-pub(crate) fn bind_optional_target_group(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    what: &ast::ObjectRef,
-    reads: &TargetReads<'_>,
-) -> Result<Option<u32>, Failure> {
-    let Ok((filter, selection, count, true)) = object_target_occurrence(what) else {
+/// CR 601.2c, 608.2b: what the targets of a printed occurrence must satisfy
+/// as a group.
+fn target_together(what: &ast::ObjectRef, announced: bool) -> Result<Option<Together>, Failure> {
+    use ast::GroupConstraintPairwiseDifferentProperty as Property;
+    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
+    let ast::ObjectRef::Target(target) = what else {
         return Ok(None);
     };
-    if count == 1 {
-        return Ok(None);
+    let refused = || operand("target", "group_constraints");
+    let zone = target_zone(&target.filter);
+    let one_graveyard = zone.is_some_and(|zone| {
+        zone.owner.as_deref()
+            == Some(&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::AnySingle)
+    });
+    let printed = match target.group_constraints.as_deref() {
+        None => None,
+        Some([ast::GroupConstraint::SameController(_)]) => Some(Together::Same {
+            by: Compared::Controller,
+            with: None,
+        }),
+        Some([ast::GroupConstraint::PairwiseDifferent(different)]) => Some(Together::Different {
+            by: match different.property {
+                Property::Controller => Compared::Controller,
+                Property::Power => Compared::Power,
+                Property::ManaValue => Compared::ManaValue,
+                Property::Name => Compared::Name,
+            },
+        }),
+        Some([ast::GroupConstraint::AttributeSum(sum)])
+            if sum.comparison.op == ast::ComparisonOp::Le =>
+        {
+            Some(Together::TotalAtMost {
+                stat: match sum.attribute {
+                    Attribute::Power => kir::Stat::Power,
+                    Attribute::Toughness => kir::Stat::Toughness,
+                    Attribute::ManaValue => kir::Stat::ManaValue,
+                },
+                amount: match &*sum.comparison.value {
+                    ast::Amount::Fixed(most) => Amount::fixed(most.value),
+                    ast::Amount::X(_) if announced => Amount::announced_x(),
+                    _ => return Err(refused()),
+                },
+            })
+        }
+        Some(_) => return Err(refused()),
+    };
+    match (printed, one_graveyard) {
+        (printed, false) => Ok(printed),
+        (None, true) => Ok(Some(Together::Same {
+            by: Compared::Owner,
+            with: None,
+        })),
+        (Some(_), true) => Err(refused()),
     }
-    if !(2..=7).contains(&count) || !program.targets.is_empty() {
-        return Err(operand("target", "up_to"));
-    }
-    let (domain, filter) = lower_target_filter(filter, reads)?;
-    optional_targets(program, slots, selection, count, domain, filter)?;
-    Ok(Some(count))
 }
 
-/// CR 115.3: counted optional targets, whether explicit or defined by an action.
-pub(crate) fn optional_targets(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    selection: &str,
-    count: u32,
-    domain: TargetDomain,
-    filter: PermanentFilter,
-) -> Result<(), Failure> {
-    if !(1..=7).contains(&count) || !program.targets.is_empty() {
-        return Err(operand("target", "up_to"));
+/// CR 107.3, 115.6, 601.2c: the number of targets a printed count announces.
+/// `x` is the X the sentence binds, read as the targets are announced.
+pub(crate) fn target_number(
+    count: &ast::Amount,
+    up_to: Option<bool>,
+    x: Option<Amount>,
+) -> Result<TargetNumber, Failure> {
+    let refused = || operand("target", if up_to.is_some() { "up_to" } else { "count" });
+    let fixed = |amount: &ast::Amount| match amount {
+        ast::Amount::Fixed(count) => u32::try_from(count.value).ok().filter(|count| *count > 0),
+        _ => None,
+    };
+    if up_to == Some(false) {
+        return Err(refused());
     }
-    for index in 0..count {
-        let identity = if index == 0 {
-            selection.to_owned()
-        } else {
-            format!("{selection}/{index}")
-        };
-        let slot = bind_target(program, slots, &identity, domain.clone())?;
-        program.targets[slot as usize].filter = Some(filter.clone());
-        program.targets[slot as usize].announcement.optional = true;
-    }
-    Ok(())
+    let up_to = up_to.is_some();
+    Ok(match count {
+        // CR 601.2c: "one or two target creatures" announces one or two.
+        ast::Amount::Chosen(chosen) if !up_to => {
+            let least = u32::try_from(chosen.minimum).map_err(|_| refused())?;
+            match chosen.maximum.as_deref() {
+                Some(most) => {
+                    let most = fixed(most)
+                        .filter(|most| least <= *most)
+                        .ok_or_else(refused)?;
+                    TargetNumber::between(least, most)
+                }
+                None if least <= 1 => TargetNumber::at_least(least),
+                None => return Err(refused()),
+            }
+        }
+        ast::Amount::X(_) => TargetNumber::computed(x.unwrap_or_else(Amount::announced_x), up_to),
+        count => {
+            let count = fixed(count).ok_or_else(refused)?;
+            if up_to {
+                TargetNumber::up_to(count)
+            } else {
+                TargetNumber::exactly(count)
+            }
+        }
+    })
 }
 
 /// A verb's requirement on an announced object or attached host. The
@@ -136,12 +180,9 @@ pub(crate) fn optional_targets(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TargetRequirement {
     Permanent,
-    /// A permanent, a spell, or "spell or permanent" (CR 109.2-b): a verb
-    /// that reaches the stack as well as the battlefield. The context names
-    /// `you` for a "spell you control" arm (CR 109.5).
-    SpellOrPermanent,
-    /// A rule needs a creature. The caller cites that rule.
-    Creature,
+    /// A permanent, a spell or a card in a graveyard (CR 109.2-b): a verb
+    /// that reaches them all, and one of them beside another.
+    Object,
     /// The compiler currently admits only a creature in this operand.
     AdmittedCreature,
     /// A creature or planeswalker, including "target player or planeswalker".
@@ -151,8 +192,7 @@ pub(crate) enum TargetRequirement {
 impl TargetRequirement {
     pub(crate) fn noncreature_rejection(self) -> Option<&'static str> {
         match self {
-            Self::Permanent | Self::SpellOrPermanent => None,
-            Self::Creature => Some("requires_creature"),
+            Self::Permanent | Self::Object => None,
             Self::AdmittedCreature => Some("recipient_type_not_admitted"),
             Self::DamageRecipient => Some("damage_recipient_type"),
         }
@@ -170,9 +210,13 @@ pub(crate) struct TargetReads<'a> {
     pub context: Context,
     /// CR 107.3: a printed X is the announced X; no sentence binds it.
     pub announced: bool,
+    /// How many targets the occurrence announces.
+    pub number: TargetNumber,
     /// The event object's stat each printed comparison names ("that spell's
     /// mana value"), by the comparison's position.
     pub measured: Vec<Option<Amount>>,
+    /// What "with lesser power" is less than.
+    pub than: Option<Ref>,
 }
 
 impl TargetReads<'_> {
@@ -182,7 +226,20 @@ impl TargetReads<'_> {
             owner: None,
             context,
             announced,
+            number: TargetNumber::default(),
             measured: vec![],
+            than: None,
+        }
+    }
+
+    /// The reads of one part of a description. A measured comparison is
+    /// found by its position in the whole.
+    pub(super) fn part(&self) -> Self {
+        Self {
+            controller: self.controller,
+            owner: self.owner,
+            than: self.than,
+            ..Self::new(self.context, self.announced)
         }
     }
 }
@@ -224,68 +281,38 @@ pub(crate) fn bind_printed_target(
     requirement: TargetRequirement,
     reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
-    let (printed, selection, optional) = target_occurrence(what)?;
-    if let TargetRequirement::SpellOrPermanent = requirement
-        && let Some((domain, filter)) = spell_or_permanent_target(printed, reads)?
-    {
-        if optional {
-            return Err(operand("target", "cross_zone:optional"));
-        }
-        let slot = bind_target(program, slots, selection, domain)?;
-        let target = &mut program.targets[slot as usize];
-        if target.filter.is_some() && target.filter != filter {
-            return Err(operand("target_filter", "conflicting"));
-        }
-        target.filter = filter;
-        return Ok(slot);
-    }
+    let (printed, selection) = target_occurrence(what)?;
+    let together = target_together(what, reads.announced)?;
+    let damage = requirement == TargetRequirement::DamageRecipient;
     // CR 120.1a, 120.3h: a battle is a damage recipient of its own kind.
     // Battle cards are not admitted, so a printed battle alternative is
     // rejected here rather than dropped from the recipient filter.
-    if requirement == TargetRequirement::DamageRecipient && names_battle(printed) {
+    if damage && names_battle(printed) {
         return Err(operand("damage_recipient", "battle"));
     }
-    // CR 115.1, 120.3: "target player or planeswalker" is an entity domain.
-    if requirement == TargetRequirement::DamageRecipient
-        && !optional
-        && printed.or_player == Some(true)
-        && present_fields(printed) == ["types", "or_player"]
-        && matches!(printed.types.as_deref(), Some([kind]) if kind == "planeswalker")
-    {
-        return bind_target(
-            program,
-            slots,
-            selection,
-            TargetDomain::PlayerOrPlaneswalker,
-        );
+    let (mut printed, distinct_from) = other_target_filter(what, slots, printed)?;
+    // CR 115.1, 120.3: "target player or planeswalker" may name either.
+    let mut player = None;
+    if damage && printed.or_player == Some(true) {
+        printed.to_mut().or_player = None;
+        player = Some(PlayerExpr::EachPlayer);
+    } else if damage && printed.or_opponent == Some(true) {
+        printed.to_mut().or_opponent = None;
+        player = Some(PlayerExpr::opponents(reads.context));
     }
-    // CR 120.3c,e: keep the full printed filter for a damage target that
-    // admits planeswalkers. The creature path also reads distinct occurrences.
-    let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
-        && let Ok((domain, filter)) = lower_target_filter(printed, reads)
-        && filter.types.contains(&CardKind::Planeswalker)
-        && filter
-            .types
-            .iter()
-            .all(|kind| matches!(kind, CardKind::Creature | CardKind::Planeswalker))
-    {
-        (domain, filter, None)
+    let mut things = if requirement == TargetRequirement::Object {
+        target_kinds(&printed, reads)?
     } else {
-        let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
-        let (domain, filter) = lower_target_filter(&printed, reads)?;
-        if !filter.requires_creature()
-            && let Some(detail) = requirement.noncreature_rejection()
-        {
-            return Err(operand("target", detail));
-        }
-        (domain, filter, distinct_from)
+        vec![TargetKind::permanent(lower_target_filter(&printed, reads)?)]
     };
-    let slot = bind_object_target(program, slots, selection, domain, optional)?;
-    let target = &mut program.targets[slot as usize];
-    if target.filter.as_ref().is_some_and(|old| *old != filter) {
-        return Err(operand("target_filter", "conflicting"));
+    if !(things.iter()).all(|kind| kind.is.only_creatures() || damage && kind.damageable())
+        && let Some(detail) = requirement.noncreature_rejection()
+    {
+        return Err(operand("target", detail));
     }
-    target.filter = Some(filter);
+    things.extend(player.map(TargetKind::player));
+    let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
+    program.targets[slot as usize].together = together;
     distinguish(program, slot, distinct_from);
     Ok(slot)
 }
@@ -301,90 +328,133 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
             .any(names_battle)
 }
 
-/// CR 109.2–b: a spell, read through the stack target's spell filter
-/// (CR 115.1, 608.2b), or a bare spell arm beside a permanent arm. A
-/// permanent predicate must belong to the permanent arm; a shared qualifier
-/// cannot silently narrow only that arm.
-fn spell_or_permanent_target(
+/// Where one part of a description looks for its things.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Battlefield,
+    Stack,
+    Graveyard,
+}
+
+impl Found {
+    fn by(printed: &ast::ObjectFilter) -> Self {
+        use ast::ObjectFilterCls::Spell;
+        match printed.zone.as_deref() {
+            Some(zone) if zone.zone == ast::Zone::Graveyard => Self::Graveyard,
+            None if printed.cls == Some(Spell) => Self::Stack,
+            _ => Self::Battlefield,
+        }
+    }
+}
+
+/// CR 109.2–b, 601.2c: one kind for each place a description names: "spell
+/// or permanent", "creature or creature card in a graveyard". What it says
+/// of all of them holds for each.
+fn target_kinds(
     printed: &ast::ObjectFilter,
     reads: &TargetReads<'_>,
-) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
-    use ast::ObjectFilterCls::Spell;
-
-    if printed.cls == Some(Spell) && printed.single_target.is_none() {
-        let atoms = lower_stack_spell_filter(printed, &PlayerExpr::you(reads.context))?.0;
-        return Ok(Some((
-            TargetDomain::Stack {
-                classes: vec![StackTargetClass::Spell],
-                predicate: (!atoms.is_empty()).then_some(Pred(atoms)),
-                target_count: None,
-            },
-            None,
-        )));
-    }
-    let Some(permanent) = cross_zone_arms(printed)? else {
-        return Ok(None);
+) -> Result<Vec<TargetKind>, Failure> {
+    let Some((arms, mut shared)) = found_apart(printed) else {
+        return Ok(vec![target_kind(printed, reads)?]);
     };
-    let (domain, filter) = lower_target_filter(
-        permanent,
-        &TargetReads {
-            controller: reads.controller,
-            ..TargetReads::new(reads.context, false)
-        },
-    )?;
-    if domain != TargetDomain::BattlefieldPermanent {
-        return Err(operand("target_filter", "cross_zone:permanent_controller"));
+    let excluded = excluded_object(printed)?.map(|object| Atom::IsNot { object });
+    shared.other = None;
+    let mut found: Vec<(Found, TargetKind, Vec<Pred>)> = vec![];
+    for arm in arms {
+        let kind = target_kind(arm, &reads.part())?;
+        let by = Found::by(arm);
+        match found.iter_mut().find(|(place, ..)| *place == by) {
+            Some((_, first, _)) if first.place != kind.place => {
+                return Err(operand("target_filter", "any_of:places"));
+            }
+            Some((.., alternatives)) => alternatives.push(kind.is),
+            None => {
+                let is = kind.is.clone();
+                found.push((by, kind, vec![is]));
+            }
+        }
     }
-    Ok(Some((TargetDomain::StackOrBattlefield, Some(filter))))
-}
-
-fn cross_zone_qualifier() -> Failure {
-    operand("target_filter", "cross_zone:shared_qualifier")
-}
-
-pub(super) fn cross_zone_arms(
-    printed: &ast::ObjectFilter,
-) -> Result<Option<&ast::ObjectFilter>, Failure> {
-    use ast::ObjectFilterCls::{Permanent, Spell};
-
-    let mixed = |branches: &[ast::ObjectFilter]| {
-        branches.iter().any(|f| f.cls == Some(Spell))
-            && branches.iter().any(|f| f.cls == Some(Permanent))
-    };
-    let Some(branches) = printed
-        .any_of
-        .as_deref()
-        .filter(|branches| mixed(branches))
-        .or_else(|| {
-            printed
-                .all_of
-                .iter()
-                .flatten()
-                .filter_map(|group| group.any_of.as_deref())
-                .find(|branches| mixed(branches))
+    // The stack first, then the battlefield.
+    found.sort_by_key(|(place, ..)| *place != Found::Stack);
+    let several = found.len() > 1;
+    (found.into_iter())
+        .map(|(by, mut kind, alternatives)| {
+            if alternatives.len() > 1 {
+                kind.is = Pred(vec![one_of(alternatives)]);
+            }
+            if several && !present_fields(&shared).is_empty() {
+                kind.is.0.extend(shared_terms(&shared, by, reads)?.0);
+            }
+            kind.is.0.extend(excluded.clone());
+            Ok(kind)
         })
-    else {
-        return Ok(None);
-    };
-    let outer = present_fields(printed);
-    if !(outer == ["any_of"]
-        || (outer == ["all_of"]
-            && matches!(printed.all_of.as_deref(), Some([group]) if present_fields(group) == ["any_of"])))
-    {
-        return Err(cross_zone_qualifier());
+        .collect()
+}
+
+/// The alternatives of a description that are not all in one place, and what
+/// it says of each of them.
+fn found_apart(printed: &ast::ObjectFilter) -> Option<(&[ast::ObjectFilter], ast::ObjectFilter)> {
+    fn apart(filter: &ast::ObjectFilter) -> Option<&[ast::ObjectFilter]> {
+        let arms = filter.any_of.as_deref()?;
+        let first = Found::by(arms.first()?);
+        arms.iter()
+            .any(|arm| Found::by(arm) != first)
+            .then_some(arms)
     }
-    let [first, second] = branches else {
-        return Err(cross_zone_qualifier());
-    };
-    let (spell, permanent) = if first.cls == Some(Spell) {
-        (first, second)
-    } else {
-        (second, first)
-    };
-    if present_fields(spell) != ["cls"] || permanent.cls != Some(Permanent) {
-        return Err(cross_zone_qualifier());
+    if let Some(arms) = apart(printed) {
+        let mut shared = printed.clone();
+        shared.any_of = None;
+        return Some((arms, shared));
     }
-    Ok(Some(permanent))
+    let groups = printed.all_of.as_deref()?;
+    let (at, arms) = (groups.iter().enumerate()).find_map(|(at, group)| {
+        let arms = apart(group)?;
+        (only_field(group) == Some("any_of")).then_some((at, arms))
+    })?;
+    let mut shared = printed.clone();
+    let rest = shared.all_of.get_or_insert_default();
+    rest.remove(at);
+    if rest.is_empty() {
+        shared.all_of = None;
+    }
+    Some((arms, shared))
+}
+
+/// What a description says of its things in every place, read of those in one.
+fn shared_terms(
+    shared: &ast::ObjectFilter,
+    by: Found,
+    reads: &TargetReads<'_>,
+) -> Result<Pred, Failure> {
+    match by {
+        Found::Battlefield => described(shared, reads),
+        Found::Stack => {
+            let mut shared = shared.clone();
+            shared.cls = Some(ast::ObjectFilterCls::Spell);
+            stack_kind(&shared, reads).map(|kind| kind.is)
+        }
+        Found::Graveyard => lower_linked_card_filter(shared),
+    }
+}
+
+/// CR 109.2–b: what a description of things in one place names.
+fn target_kind(
+    printed: &ast::ObjectFilter,
+    reads: &TargetReads<'_>,
+) -> Result<TargetKind, Failure> {
+    Ok(match Found::by(printed) {
+        Found::Battlefield => TargetKind::permanent(lower_target_filter(printed, reads)?),
+        Found::Stack => stack_kind(printed, reads)?,
+        Found::Graveyard => graveyard_kind(printed, printed.clone(), false, reads)?,
+    })
+}
+
+/// CR 112.1: one description of a spell.
+fn stack_kind(printed: &ast::ObjectFilter, reads: &TargetReads<'_>) -> Result<TargetKind, Failure> {
+    match <[_; 1]>::try_from(stack_kinds(printed, reads)?) {
+        Ok([kind]) => Ok(kind),
+        Err(_) => Err(operand("target_filter", "any_of:places")),
+    }
 }
 
 /// CR 115.3: "other target" can name a distinct occurrence already introduced
@@ -420,9 +490,9 @@ fn distinct_slot(
 fn distinguish(program: &mut SpellProgram, slot: u32, prior: Option<u32>) {
     let mut distinct = BTreeSet::from_iter(prior);
     if let Some(prior) = prior {
-        distinct.extend(&program.targets[prior as usize].announcement.distinct_from);
+        distinct.extend(&program.targets[prior as usize].distinct_from);
     }
-    program.targets[slot as usize].announcement.distinct_from = distinct.into_iter().collect();
+    program.targets[slot as usize].distinct_from = distinct.into_iter().collect();
 }
 
 /// CR 115.4: "any target" or "any other target" as one damage recipient.
@@ -447,28 +517,8 @@ pub(crate) fn bind_any_target(
         return Err(operand("target", "any_target:other"));
     }
     let selection = target.selection_id.as_deref().unwrap_or("");
-    let slot = bind_target(program, slots, selection, TargetDomain::AnyDamageTarget)?;
+    let slot = bind_target(program, slots, selection, TargetKind::any_target())?;
     distinguish(program, slot, prior);
-    Ok(slot)
-}
-
-fn bind_object_target(
-    program: &mut SpellProgram,
-    slots: &mut BTreeMap<String, u32>,
-    selection: &str,
-    domain: TargetDomain,
-    optional: bool,
-) -> Result<u32, Failure> {
-    let existing = slots.get(selection).copied();
-    if existing.is_none() && program.has_optional_targets() {
-        return Err(operand("target", "up_to:mixed_occurrences"));
-    }
-    let slot = bind_target(program, slots, selection, domain)?;
-    let target = &mut program.targets[slot as usize];
-    if existing.is_some() && target.announcement.optional != optional {
-        return Err(operand("target", "up_to:conflicting_occurrence"));
-    }
-    target.announcement.optional = optional;
     Ok(slot)
 }
 
@@ -546,6 +596,7 @@ pub(crate) fn zoned_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fail
     let mut printed = filter.clone();
     printed.zone = None;
     let permanent = printed.permanent.take();
+    let printed = crate::references::copied(filter, printed);
     let mut predicate = lower_card_filter(&printed)?;
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());
@@ -562,14 +613,43 @@ pub(crate) fn bind_graveyard_target(
     own_only: bool,
     reads: &TargetReads<'_>,
 ) -> Result<u32, Failure> {
+    let (filter, selection) = target_occurrence(what)?;
+    let (printed, distinct_from) = other_target_filter(what, slots, filter)?;
+    let things = vec![graveyard_kind(
+        filter,
+        printed.into_owned(),
+        own_only,
+        reads,
+    )?];
+    let slot = bind_target_group(program, slots, selection, things, &reads.number)?;
+    let target = &mut program.targets[slot as usize];
+    target.together = target_together(what, reads.announced)?;
+    if let Some(player) = reads.owner.and_then(PlayerExpr::target_slot) {
+        if target.together.is_some() {
+            return Err(operand("target", "group_constraints"));
+        }
+        target.together = Some(Together::Same {
+            by: Compared::Owner,
+            with: Some(player),
+        });
+    }
+    distinguish(program, slot, distinct_from);
+    Ok(slot)
+}
+
+/// CR 404.1, 601.2c: a card in a graveyard, as `filter` prints it. `printed`
+/// is its copy, without an "other" that names an earlier target.
+fn graveyard_kind(
+    filter: &ast::ObjectFilter,
+    mut printed: ast::ObjectFilter,
+    own_only: bool,
+    reads: &TargetReads<'_>,
+) -> Result<TargetKind, Failure> {
     use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-    let (filter, selection, optional) = target_occurrence(what)?;
     let invalid_filter = || operand("target", "own_graveyard_filter");
     let zone = target_zone(filter)
         .filter(|z| z.zone == ast::Zone::Graveyard && z.position.is_none() && z.depth.is_none())
         .ok_or_else(invalid_filter)?;
-    let (printed, distinct_from) = other_target_filter(what, slots, filter)?;
-    let mut printed = printed.into_owned();
     // Alternatives that each print "card" and the one zone share both.
     if printed.zone.take().is_none() {
         for alternative in printed.any_of.iter_mut().flatten() {
@@ -583,32 +663,31 @@ pub(crate) fn bind_graveyard_target(
     if printed.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(invalid_filter());
     }
-    // CR 115.1: nothing yet holds a group's later targets to the first one's
-    // graveyard, so only one target reads "an opponent's".
-    let several = matches!(what, ast::ObjectRef::Target(target)
-        if (target.selection_id.as_deref()).is_some_and(|id| id.contains('/')));
-    if several && zone.owner.as_deref() == Some(&Owner::AnOpponent) {
-        return Err(operand("target", "one_opponents_graveyard"));
-    }
-    let foreign = match zone.owner.as_deref() {
-        Some(Owner::Your) => None,
-        Some(Owner::Any) if !own_only => Some(TargetDomain::GraveyardCard {
-            opponents_only: false,
-        }),
-        Some(Owner::AnOpponent) if !own_only => Some(TargetDomain::GraveyardCard {
-            opponents_only: true,
-        }),
-        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) if !own_only => {
-            Some(TargetDomain::GraveyardCard {
-                opponents_only: false,
-            })
-        }
+    let from = match zone.owner.as_deref() {
+        Some(Owner::Your) => ZoneExpr::Graveyard {
+            of: PlayerExpr::you(reads.context),
+        },
+        Some(Owner::AnOpponent) if !own_only => ZoneExpr::Graveyard {
+            of: PlayerExpr::opponents(reads.context),
+        },
+        // CR 404.1: "cards from graveyards" names no owner.
+        None
+        | Some(
+            Owner::Any | Owner::AnySingle | Owner::ThatPlayer | Owner::Their | Owner::PlayerRef(_),
+        ) if !own_only => ZoneExpr::Graveyards,
         _ => return Err(invalid_filter()),
     };
+    // CR 400.7: "that was put there this turn" is about the card itself.
+    let buried = (printed.zone_change_history.take())
+        .map(|clause| zone_change_history(&clause, Some(zone), "target_filter"))
+        .transpose()?;
     // CR 601.2c, 603.3d: a named owner is the player the trigger bound or
-    // the one a per-player pick is made for. Other players stay refused.
+    // the one a per-player pick is made for. Another target is a condition
+    // on the whole group ([`Together::Same`]). Other players stay refused.
     let named = match zone.owner.as_deref() {
-        Some(Owner::ThatPlayer | Owner::PlayerRef(_)) => {
+        Some(Owner::ThatPlayer | Owner::Their | Owner::PlayerRef(_))
+            if !reads.owner.is_some_and(PlayerExpr::is_target) =>
+        {
             let player = reads.owner.ok_or_else(invalid_filter)?;
             let pick = matches!(
                 player,
@@ -653,7 +732,14 @@ pub(crate) fn bind_graveyard_target(
             printed.properties = None;
         }
     }
+    dynamic.extend(implied_comparison(&printed, reads.than.as_ref())?);
+    printed.implicit_comparison = None;
+    dynamic.extend(shared_with_one(filter, &mut printed)?);
     let mut predicate = lower_linked_card_filter(&printed)?;
+    // "Instant or sorcery card": one term for the types.
+    if let [Atom::AnyOf { alternatives }] = predicate.0.as_mut_slice() {
+        predicate = Pred(vec![one_of(std::mem::take(alternatives))]);
+    }
     predicate
         .0
         .extend(excluded.map(|object| Atom::IsNot { object }));
@@ -667,49 +753,7 @@ pub(crate) fn bind_graveyard_target(
     if permanent.is_some() {
         predicate.0.push(Atom::permanent_card());
     }
-    let owned = named.is_some();
     predicate.0.extend(named);
-    let domain = if let Some(domain) = foreign {
-        domain
-    } else if predicate.0.contains(&Atom::Type {
-        kind: CardKind::Creature,
-    }) {
-        TargetDomain::OwnGraveyardCreatureCard
-    } else {
-        TargetDomain::OwnGraveyardCard
-    };
-    // Preserve the existing wire shape for unqualified cards and type-only
-    // alternatives. Everything else keeps its exact conjunction.
-    let simple = if permanent.is_none()
-        && !owned
-        && present_fields(filter)
-            .iter()
-            .all(|field| matches!(*field, "cls" | "zone" | "types" | "all_of"))
-    {
-        match (filter.types.as_deref(), filter.all_of.as_deref()) {
-            (None, None) => Some(vec![]),
-            (Some([kind]), None) => Some(vec![card_kind(kind, "target_filter")?]),
-            (None, Some(group)) => type_alternatives(group, "target_filter").ok(),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    let criteria = match simple {
-        Some(kinds) if kinds.is_empty() || domain == TargetDomain::OwnGraveyardCreatureCard => None,
-        Some(kinds) => Some(PermanentFilter::any().with_types(kinds)),
-        None => Some(PermanentFilter {
-            predicate: Some(predicate),
-            ..PermanentFilter::any()
-        }),
-    };
-    let already_bound = slots.contains_key(selection);
-    let slot = bind_object_target(program, slots, selection, domain, optional)?;
-    let target = &mut program.targets[slot as usize];
-    if already_bound && target.filter != criteria {
-        return Err(operand("target_filter", "conflicting"));
-    }
-    target.filter = criteria;
-    distinguish(program, slot, distinct_from);
-    Ok(slot)
+    predicate.0.extend(buried);
+    Ok(TargetKind::card(from, predicate))
 }

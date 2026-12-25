@@ -96,11 +96,29 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
             named.is_some_and(|(name, _)| spells(name, std::slice::from_ref(&keyword.keyword)))
         );
     }
+    // "Equip [cost]. This ability costs [mana] less to activate ...": the
+    // account read the change's own sentence.
+    if let [keyword] = keywords.as_slice()
+        && keyword.keyword == "equip"
+        && keyword.cost_modifications.is_some()
+    {
+        let plain = ast::KeywordInstance {
+            cost_modifications: None,
+            ..keyword.clone()
+        };
+        let printed = phrase(&plain).map(|phrase| phrase.replacen("equip", "Equip", 1));
+        return Ok(text
+            .split_once(". This ability costs ")
+            .is_some_and(|(name, change)| {
+                Some(name) == printed.as_deref() && change.find('.') == Some(change.len() - 1)
+            }));
+    }
     let Some(phrases) = keywords.iter().map(phrase).collect::<Option<Vec<_>>>() else {
         return Ok(matches!(keywords.as_slice(), [keyword]
             if keywords::proves_complex_keyword(keyword, text, line)));
     };
-    let spelled = if keywords.iter().any(|k| k.cost.is_some()) {
+    let costed = |k: &ast::KeywordInstance| k.cost.is_some() || k.additional_costs.is_some();
+    let spelled = if keywords.iter().any(costed) {
         let line = phrases.join(", ");
         let mut chars = line.chars();
         chars
@@ -142,6 +160,12 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         let (materials, ..) = keywords::materials(keyword)?;
         let cost = mana_cost(keyword.cost.as_deref()?)?;
         return Some(format!("craft with {materials} {cost}"));
+    }
+    // CR 702.33b: "kicker [cost 1] and/or [cost 2]".
+    if keyword.keyword == "kicker" && keywords::parameters(keyword) == ["additionalCosts"] {
+        let costs = keyword.additional_costs.as_deref()?.iter();
+        let costs: Vec<_> = costs.map(|cost| mana_cost(cost)).collect::<Option<_>>()?;
+        return Some(format!("kicker {}", costs.join(" and/or ")));
     }
     let ast::KeywordInstance {
         keyword: name,
@@ -206,6 +230,9 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
         {
             return Some(format!("{name} {count}—{mana}"));
         }
+        (Some(ast::KeywordInstanceAmount::X), None, None, Some(mana)) if name == "reinforce" => {
+            return Some(format!("{name} X—{mana}"));
+        }
         // CR 702.14a: "[quality] landwalk" and "[land type]walk".
         (None, None, Some(_), None) if name == "landwalk" => keywords::quality_phrase(keyword)?,
         // CR 702.11d.
@@ -255,7 +282,7 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
             format!("affinity for {kind}s")
         }
         (None, Some(from), None, None) if name == "protection" => {
-            keywords::protection(from).ok()?.phrase()
+            keywords::protection(from, true).ok()?.phrase()
         }
         _ => return None,
     };

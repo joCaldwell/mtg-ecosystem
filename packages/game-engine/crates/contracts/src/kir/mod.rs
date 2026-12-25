@@ -34,7 +34,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     Capability, CardKind, CastOption, CastOptionKey, Color, Keyword, KeywordAbility, KeywordList,
-    PaidOptions, Quantity, TargetDomain, TargetSpec, TokenRecipe,
+    PaidOptions, Quantity, TargetRoute, TargetSpec, TokenRecipe,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -55,13 +55,21 @@ fn no_operands<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<(), 
 
 mod activation;
 mod amount;
+mod answers;
 mod check;
 mod condition;
+mod described;
 mod events;
 mod history;
 mod lasting;
 mod nodes;
+mod numbers;
+mod places;
 mod pred;
+mod price;
+mod readings;
+pub(crate) use described::{Compared, Knows, Members, Plain, described, everyone};
+pub(crate) use places::FoundOn;
 mod refs;
 mod signatures;
 mod statics;
@@ -69,16 +77,22 @@ mod supplies;
 pub(crate) mod tiers;
 mod verbs;
 
-pub use activation::*;
 pub use amount::*;
+pub use answers::*;
 pub use check::*;
-pub(crate) use condition::activation_reads;
-pub use condition::{CondSite, ResolutionScope, check_cond, check_trigger_gate};
+pub use condition::{Answer, Asker, Fact, check_trigger_gate};
+pub(crate) use condition::{asked, denied};
 pub use events::*;
 pub use history::*;
 pub use lasting::{CombatHold, Fixed, Lasting, Lasts, Open};
 pub use nodes::*;
+pub(crate) use numbers::numbered;
+pub use numbers::{Ask, Held, Math, OfPlayer, OfThing, OfThings, Row};
+pub use places::{Place, StackPlace, TargetKind};
 pub use pred::*;
+pub use price::*;
+pub(in crate::kir) use readings::Site;
+pub use readings::{Moment, Needs};
 pub use refs::*;
 pub use signatures::*;
 pub use statics::*;
@@ -89,8 +103,8 @@ pub use verbs::*;
 mod creature_types;
 mod subtype_plural;
 pub use creature_types::{
-    CreatureType, basic_land_types, is_basic_land_type, is_creature_subtype, is_land_subtype,
-    land_subtype_named, nonbasic_land_types, subtype_card_type,
+    CreatureType, LandType, basic_land_types, is_basic_land_type, is_creature_subtype,
+    is_land_subtype, land_subtype_named, nonbasic_land_types, subtype_card_type,
 };
 pub use subtype_plural::subtype_plural;
 
@@ -145,9 +159,14 @@ macro_rules! you {
 /// Pattern for the player announced as target `slot`.
 #[macro_export]
 macro_rules! target_player {
+    () => {
+        $crate::kir::PlayerExpr::Is {
+            who: $crate::kir::Ref::Target { .. },
+        }
+    };
     ($slot:pat) => {
         $crate::kir::PlayerExpr::Is {
-            who: $crate::kir::Ref::Target { slot: $slot },
+            who: $crate::kir::Ref::Target { slot: $slot, .. },
         }
     };
 }
@@ -165,9 +184,14 @@ macro_rules! event_player {
 /// Pattern for the single object announced as target `slot`.
 #[macro_export]
 macro_rules! target_object {
+    () => {
+        $crate::kir::SetExpr::One {
+            object: $crate::kir::Ref::Target { .. },
+        }
+    };
     ($slot:pat) => {
         $crate::kir::SetExpr::One {
-            object: $crate::kir::Ref::Target { slot: $slot },
+            object: $crate::kir::Ref::Target { slot: $slot, .. },
         }
     };
 }

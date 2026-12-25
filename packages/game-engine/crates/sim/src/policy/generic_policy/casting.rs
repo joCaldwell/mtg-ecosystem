@@ -7,7 +7,7 @@ use crate::policy::{
 };
 use mtg_contracts::{
     CardFace, CastOption, CastRole, CastZone, Definition, FaceLayout, SpellProgram, SpellTiming,
-    SpendOnly, StaticEffect, TargetDomain, kernel, kir,
+    SpendOnly, StaticEffect, TargetRoute, kernel, kir,
 };
 use mtg_core::{Declaration, OptionRef, PermittedView, Proposal, VisibleObject};
 
@@ -34,7 +34,9 @@ impl Strategy<'_> {
         Vec<mtg_contracts::HybridPayment>,
         std::collections::VecDeque<mana_policy::PlannedMana>,
     )> {
-        let symbols = base.map_or(&definition.characteristics.hybrid_mana, |o| &o.hybrid);
+        let symbols = base.map_or(&*definition.characteristics.hybrid_mana, |o| {
+            o.cost().hybrid()
+        });
         let quote = quote.filter(|_| !symbols.is_empty());
         let tap_kind = if definition.convoke {
             Some(CardKind::Creature)
@@ -138,7 +140,7 @@ impl Strategy<'_> {
         let upper = if d.announces_x() || !d.required_terms_announce_x() {
             mana_upper
         } else if let Some(cost) = spell_sacrifice(d, p).filter(|cost| cost.announces_x()) {
-            self.sacrifice_objects(v, &cost.filter).len()
+            self.sacrifice_objects(v, cost).len()
         } else {
             v.players
                 .iter()
@@ -151,9 +153,8 @@ impl Strategy<'_> {
         // target" (CR 115.4), and a "mana value X or less"
         // card needs X of at least its printed mana value (exactly it for
         // "mana value X").
-        let counted = matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X));
-        let wanted = p.targets.first().filter(|_| counted).map(|t| {
-            let opponents = if t.domain == TargetDomain::AnyDamageTarget {
+        let wanted = p.targets.first().filter(|t| t.number.is_x()).map(|t| {
+            let opponents = if t.route() == Some(TargetRoute::Entity) {
                 v.players.iter().filter(|r| r.player != v.viewer).count()
             } else {
                 0
@@ -232,7 +233,7 @@ impl Strategy<'_> {
                             .is_none_or(|player| n >= player.library_count as usize)
                     {
                         Quantity::zero()
-                    } else if counted || p.instructions.iter().any(announced_x) {
+                    } else if wanted.is_some() || p.instructions.iter().any(announced_x) {
                         x.clone()
                     } else {
                         Quantity::zero()
@@ -304,7 +305,7 @@ impl Strategy<'_> {
             .filter(|_| graveyard)
             .map(|(_, option)| option);
         let base = route.filter(|option| option.role == CastRole::Instead);
-        let route_mana = base.map(CastOption::mana_paid);
+        let route_mana = base.map(|option| option.cost().base_mana());
         // CR 601.2a-b: the ways the engine lets it be cast now.
         let ways = game.map(|game| {
             let action = Action::cast(o.handle.clone(), face);
@@ -323,7 +324,8 @@ impl Strategy<'_> {
             })
         };
         let x = if let Some(p) = &d.spell
-            && (base.map_or(d.announces_x(), |option| option.x > 0) || d.required_mana_x())
+            && (base.map_or(d.announces_x(), |option| option.cost().xs() > 0)
+                || d.required_mana_x())
         {
             let castable = game.is_none() || own.is_some();
             match castable
@@ -341,10 +343,11 @@ impl Strategy<'_> {
         // CR 118.8: the cost it pays of a required choice, mana before
         // anything it would give up.
         let mut branch = None;
-        if d.cast_options.iter().any(CastOption::branch) {
+        if d.cast_options.iter().any(CastOption::choice) {
             let (game, way) = quote?;
-            let mut payable = game.payable_branches(way).ok()?;
-            payable.sort_by_key(|key| d.cast_option(*key).is_none_or(|o| o.mana.is_none()));
+            let mut payable = game.payable_choices(way).ok()?;
+            payable
+                .sort_by_key(|key| (d.priced_option(*key)).is_none_or(|o| o.cost().mana.is_none()));
             let branched = payable.into_iter().find(|key| {
                 let declared = Declaration::announcing([OptionRef::Printed(*key)], x.as_ref(), &[]);
                 game.quote(way, &declared).is_ok_and(|cost| {
@@ -360,14 +363,17 @@ impl Strategy<'_> {
             Some(game) => own.and_then(|way| game.quote(way, &declared).ok()),
             // CR 601.2f: use an engine quote for a graveyard cast with
             // nonmana payments, which the engine checks along with the mana.
-            None if route.is_some_and(|option| !option.terms.is_empty()) => return None,
+            None if route.is_some_and(|option| !option.cost().terms.is_empty()) => return None,
             None if d.static_abilities.iter().any(|a| {
                 matches!(
                     &a.effect,
                     StaticEffect::Rule {
-                        rule: kir::StaticRule::SpellCost {
-                            multiplier: Some(kir::Amount::CountPlayers { .. }),
-                            ..
+                        rule: kir::StaticRule::CostChange {
+                            of: kir::Priced::Spells { .. },
+                            change: kir::CostChange {
+                                for_each: Some(kir::Amount::CountPlayers { .. }),
+                                ..
+                            },
                         },
                         ..
                     }
@@ -378,7 +384,8 @@ impl Strategy<'_> {
             }
             None => {
                 let mut cost = route_mana.unwrap_or_else(|| d.characteristics.mana_cost.clone());
-                let printed = base.map_or(d.characteristics.mana_cost_x, |option| option.x);
+                let printed =
+                    base.map_or(d.characteristics.mana_cost_x, |option| option.cost().xs());
                 let part = mtg_contracts::x_part(printed, x.as_ref());
                 SpendOnly::add_x(d.spend_only.as_ref(), &mut cost, part);
                 if o.zone == (Zone::Command { owner: v.viewer })
@@ -392,7 +399,9 @@ impl Strategy<'_> {
                 Some(cost)
             }
         };
-        let symbols = base.map_or(&d.characteristics.hybrid_mana, |option| &option.hybrid);
+        let symbols = base.map_or(&*d.characteristics.hybrid_mana, |option| {
+            option.cost().hybrid()
+        });
         let unchanged_cost = symbols.is_empty() && !has_required_cost(d);
         let mut selected_cost = own.zip(branch).and_then(|(way, key)| way.option_id(&key));
         let (mut cost, choices, mut plan) = match ordinary_cost.clone().and_then(|cost| {
@@ -427,7 +436,7 @@ impl Strategy<'_> {
                         OptionRef::Printed(key) => d.cast_option(*key)?,
                         _ => return None,
                     };
-                    (option.x == 0).then_some((way, option))
+                    (option.cost().xs() == 0).then_some((way, option))
                 })?;
                 let alt = game?.quote(way, &Declaration::default()).ok()?;
                 let (choices, plan) =
@@ -444,7 +453,7 @@ impl Strategy<'_> {
             && let Some((game, way)) = quote
             && let Some((key, _)) = d
                 .keyed_cast_options()
-                .find(|(_, option)| option.repeats() && option.chosen_object().is_none())
+                .find(|(_, option)| option.repeats() && option.things().is_none())
                 .map(|(key, option)| (OptionRef::Printed(key), option))
             && let Ok(with_additional) = game.quote(
                 way,
@@ -553,7 +562,7 @@ impl Strategy<'_> {
                 continue;
             };
             let (cost, symbols) = match (route, d.face_down.as_ref()) {
-                (FaceUpRoute::Morph, Some(f)) => (f.cost.clone(), &[][..]),
+                (FaceUpRoute::Morph, Some(f)) => (f.cost.base_mana().clone(), f.cost.hybrid()),
                 (FaceUpRoute::Morph, None) => continue,
                 (FaceUpRoute::ManaCost, _) => (
                     d.characteristics.mana_cost.clone(),

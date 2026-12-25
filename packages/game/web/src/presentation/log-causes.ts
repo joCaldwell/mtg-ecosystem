@@ -10,7 +10,7 @@ export type Under = `${'r' | 'c'}:${string}` | `${'d' | 'a'}:${number}`;
 
 /** Events that stand on their own: a marker says nothing of them, and they don't end it.
  * What `OWN` holds is its resolution's own, so it parts nothing that resolution did. */
-const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'schedule_changed', 'departed', 'revealed', 'looked_at', 'piles_separated', 'pile_chosen', 'kept_tapped']);
+const ALONE = new Set<VisibleTableEvent['kind']>(['pushed', 'resolving', 'optional_answered', 'schedule_changed', 'departed', 'revealed', 'looked_at', 'piles_separated', 'pile_chosen', 'choices_revealed', 'kept_tapped']);
 const OWN = new Set<VisibleTableEvent['kind'] | undefined>(['optional_answered', 'schedule_changed']);
 
 /** The object still resolving as an update ends; `latest`: nothing has followed its own last result. */

@@ -24,7 +24,7 @@ export function commanderDevelopmentPolicy(
   observation: Observation, viewer: number, manifest: PublicManifest,
 ): Answer | null {
   const view = observation.view;
-  if (view.viewer !== viewer || !Number.isSafeInteger(viewer) || viewer < 0 || viewer > 3) return fail();
+  if (view.viewer !== viewer || !Number.isSafeInteger(viewer) || viewer < 0 || viewer >= view.players.length) return fail();
   const request = observation.decision;
   if (request === null) return null;
   if (request.player !== viewer || manifest.profile !== 'commander-foundations-v1') return fail();
@@ -100,7 +100,8 @@ export function commanderDevelopmentPolicy(
         const card=c?.candidate==='object' && view.objects.find(o=>o.handle===c.object);
         if(!card || card.oracle_id!==commanderId || !card.attack_ready || card.tapped || quantity(card.characteristics?.power ?? '0')<=0n) return [];
         const players=slot.allowed.flatMap(i=>{const c=candidates[i];return c?.candidate==='player'?[{i,p:c.player}]:[];});
-        players.sort((a,b)=>(a.p-viewer+4)%4-(b.p-viewer+4)%4);
+        const seats=view.players.length;
+        players.sort((a,b)=>(a.p-viewer+seats)%seats-(b.p-viewer+seats)%seats);
         return players[0]?[players[0].i]:[];
       })};
     }

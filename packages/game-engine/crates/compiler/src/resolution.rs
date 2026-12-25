@@ -487,8 +487,7 @@ impl Resolution {
                             ast::StaticEffectCastRestrictionWhatThis { noun },
                         ));
                     }
-                    ast::SelfReference::UnanimousChoiceDamageSource(_)
-                    | ast::SelfReference::StaticEffectCommanderPregameChoiceWhat(_) => {
+                    ast::SelfReference::StaticEffectCommanderPregameChoiceWhat(_) => {
                         return Err(unsupported(path, "ref:self:no_this_form"));
                     }
                 }
@@ -631,6 +630,7 @@ impl Resolution {
             let object = match reference {
                 ResolvedRef::Target(t) => kir::Ref::Target {
                     slot: u32::try_from(t.slot).ok()?,
+                    member: None,
                 },
                 ResolvedRef::EventObject(e) if kind == BlockKind::Triggered => {
                     kir::Ref::EventObject {

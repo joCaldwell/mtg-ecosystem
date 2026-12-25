@@ -102,21 +102,15 @@ impl Walk<'_, '_> {
             // CR 701.8, 608.2b: destroy one announced permanent or creature.
             // CR 701.19c: forbidding regeneration is audited for a permanent.
             SetExpr::One {
-                object: Ref::Target { slot },
-            } => match self.domain(*slot)? {
-                // CR 109.5, 701.8: "you control" narrows only which
-                // permanent is announced; destroying it is the same event.
-                TargetDomain::ControlledBattlefieldPermanent => Ok(Tiers::EXECUTES),
-                TargetDomain::BattlefieldPermanent => Ok(
-                    if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
-                        Tiers::HOSTING
-                    } else {
-                        Tiers::EXECUTES
-                    },
-                ),
-                _ => unaudited("destroy target domain"),
-            },
-            _ if !regeneration_forbidden && self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
+                object: Ref::Target { slot, .. },
+            } if self.permanent_target(*slot)? => Ok(
+                if self.unqualified_creature_target(*slot)? && !regeneration_forbidden {
+                    Tiers::HOSTING
+                } else {
+                    Tiers::EXECUTES
+                },
+            ),
+            what if self.chosen_permanents(what) => Ok(Tiers::EXECUTES),
             // CR 400.7, 608.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
             SetExpr::Targets { slots } if !regeneration_forbidden => {
@@ -131,13 +125,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                let ordinary = self.battlefield_set_history(filter)?;
-                let ordinary = self.comparison_terms(&ordinary, false)?;
-                self.resolving_board_filter(
-                    &self.without_attachment_host(&ordinary),
-                    true,
-                    &self.bound,
-                )?;
+                self.reads(&ZoneExpr::Battlefield, filter)?;
                 Ok(if *filter == Pred::creatures() && !regeneration_forbidden {
                     Tiers::HOSTING
                 } else {
@@ -162,13 +150,13 @@ impl Walk<'_, '_> {
         count: Option<&Amount>,
         what: &SetExpr,
     ) -> Result<Tiers, KirError> {
-        self.audit_evaluated_player(player)?;
+        self.names(player)?;
         match count {
             Some(Amount::Fixed { value }) if *value >= Quantity::from(1) => {}
             Some(Amount::Fixed { .. }) => return unaudited("sacrifice count"),
             _ => {}
         }
-        if count.is_none() && self.earlier_permanents(what) {
+        if count.is_none() && (self.earlier_permanents(what) || self.chosen_permanents(what)) {
             return Ok(Tiers::EXECUTES);
         }
         let count = count.and_then(Amount::as_fixed);
@@ -191,52 +179,10 @@ impl Walk<'_, '_> {
         else {
             return unaudited("sacrifice permanent set");
         };
-        let mut measured = false;
-        for atom in &filter.0 {
-            // CR 608.2c-d: a resolution choice's value is read as the one
-            // type atom it names before the candidates are evaluated.
-            if matches!(atom, Atom::ChosenValue { .. }) {
-                continue;
-            }
-            // CR 608.2h: a computed stat comparison is measured once, as the
-            // sacrifice is performed, before each chooser's candidates are
-            // read.
-            if let Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. } = atom
-                && value.as_fixed().is_none()
-            {
-                Self::audit_set_filter(
-                    &ZoneExpr::Battlefield,
-                    &Pred(vec![atom.clone()]),
-                    true,
-                    &self.bound,
-                    Controllers::Plain,
-                )?;
-                measured = true;
-                continue;
-            }
-            // CR 608.2c: "the rest" excludes an enclosing kept set (core
-            // `pool_exclusions`).
-            if let Atom::IsNot {
-                object: Ref::BoundVar { id },
-            } = atom
-                && self
-                    .bound
-                    .iter()
-                    .any(|(var, kind)| var == id && *kind == RefKind::Pool)
-            {
-                continue;
-            }
-            // Top-level source exclusion is evaluated by exact object ID.
-            battlefield_target_atom(atom, true, None)?;
-        }
-        if !measured
+        self.reads(&ZoneExpr::Battlefield, filter)?;
+        if filter.computed_bounds().next().is_none()
             && count == Some(&Quantity::from(1))
-            && matches!(
-                self.player_target(player)?,
-                Some(TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer)
-            )
+            && (self.player_target(player)?).is_some_and(TargetSpec::is_player)
         {
             return Ok(Tiers::ALL);
         }

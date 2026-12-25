@@ -77,6 +77,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
         Instruction::Kernel {
             source_block: sb, ..
         },
+        ..,
     ] = guard.triggered[idx].program.instructions[..]
     else {
         panic!()
@@ -190,7 +191,7 @@ fn ward_spells_abilities_multiple_instances_and_storm_copies() {
 
 /// CR 702.21a, 118.3, 118.12a: Murder's controller pays with their own object.
 #[test]
-fn ward_object_payment() {
+fn ward_costs_an_object() {
     let dreadsire = record!("2afefaab-c614-4fca-afba-d8d206d9a8b9");
     let snatcher = record!("371762f6-e07b-4c0e-a4ee-6c35a3809eb6");
     mtg_witness::run_cases(&[

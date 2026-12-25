@@ -1,7 +1,6 @@
 //! Chosen mana tap costs, cohort taps, Relic of Legends written taps, and Baylen reuse.
 //! CR 302.6, 601.2g-h, 602.2b, 605.3a-b, 734.1.
 use super::*;
-use mtg_contracts::ChosenCostAction;
 use mtg_witness::{check, exec, record, setup};
 
 #[path = "chosen_mana_sacrifice_tests.rs"]
@@ -31,7 +30,7 @@ fn offer_taps(g: &mut Game, objs: &[ObjectId]) {
     assert_eq!(
         d.reason,
         Reason::ChosenObjectCost {
-            action: ChosenCostAction::Tap.into()
+            action: CostChoiceAction::Tap
         }
     );
     assert_restorable(g);

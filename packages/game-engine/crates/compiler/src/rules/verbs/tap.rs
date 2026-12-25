@@ -80,8 +80,8 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
         _ => return None,
     };
     let (at, [choose, read]) = effects.windows(2).enumerate().find(|(_, pair)| {
-        matches!(pair[0].steps.as_slice(), [ast::Effect::Variant105(e)] if e.optional.is_some()
-            && e.effect == ast::EffectVariant105Effect::Tap
+        matches!(pair[0].steps.as_slice(), [ast::Effect::Variant104(e)] if e.optional.is_some()
+            && e.effect == ast::EffectVariant104Effect::Tap
             && matches!(&*e.what, ast::ObjectRef::Filter(f) if matches!(*f.count, ast::Amount::X(_))))
     })? else {return None};
     (choose.bindings.is_none()
@@ -158,11 +158,6 @@ pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<S
     if let Some(what) = referent::target_group(cx, what)? {
         return Ok(what);
     }
-    if let Some(count) = cx.bind_optional_target_group(what)? {
-        return Ok(SetExpr::Targets {
-            slots: (0..count).collect(),
-        });
-    }
     match referent::pronoun(cx, what)? {
         Some(set) => Ok(set),
         None => printed_set(cx, what, TargetRequirement::Permanent),
@@ -172,7 +167,7 @@ pub(super) fn permanents(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<S
 /// CR 508.3a, 608.2h: tap status for the declaring opponent's live set.
 pub(super) fn attacking_opponent_untap(
     cx: &mut StepCx<'_>,
-    step: &ast::EffectVariant105,
+    step: &ast::EffectVariant104,
 ) -> Result<Instruction, Failure> {
     let role = kir::EventPlayerRole::AttackingOpponent;
     let reject = || operand("untap_player", "attacking_opponent_nonland_set");

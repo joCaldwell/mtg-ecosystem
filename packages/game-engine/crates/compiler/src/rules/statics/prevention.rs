@@ -39,7 +39,7 @@ pub(in crate::rules) fn source_filter(filter: &ast::ObjectFilter) -> Result<Pred
     }
     let filter = lower_declaration_filter(&filter)
         .map_err(|e| gap(&format!("damage:source:{}", e.reason)))?;
-    if !kir::damage_source_pred_valid(&filter) {
+    if !kir::damage_source_pred_valid(&filter.without_answers()) {
         return Err(gap("damage:source:filter"));
     }
     Ok(filter)

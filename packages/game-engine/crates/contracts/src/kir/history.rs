@@ -21,11 +21,22 @@ pub struct HistoryQuery {
 pub enum HistoryWindow {
     Turn,
     PreviousTurn,
+    /// CR 500.7, 800.4i: for each player who acted, the last turn of their own
+    /// that is over, however many turns others took since. Only attacks are
+    /// kept so long.
+    OwnLastTurn,
     Combat,
     EventPrefix,
     CastInProgress,
     CommittedCast,
     Game,
+}
+
+impl HistoryWindow {
+    /// This turn, a part of it, or the turn before.
+    fn is_recent(self) -> bool {
+        matches!(self, Self::Turn | Self::PreviousTurn | Self::Combat)
+    }
 }
 
 #[derive(
@@ -63,6 +74,20 @@ pub enum HistoryEvent {
         #[serde(default, skip_serializing_if = "super::is_false")]
         candidate: bool,
     },
+    /// CR 404.1, 700.11: a card, never a token, was put into the player's
+    /// graveyard: that of its owner. The bound candidate is that card there.
+    EnterGraveyard {
+        from: HistoryZone,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
+    },
+    /// CR 404.1: a card left the player's graveyard.
+    LeaveGraveyard {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
+    },
     CombatDeclaration {
         role: HistoryCombatRole,
         participant: Pred,
@@ -72,9 +97,27 @@ pub enum HistoryEvent {
         #[serde(default, skip_serializing_if = "super::is_false")]
         candidate: bool,
     },
+    /// CR 120.3a: damage dealt to the player.
     Damage {
         source: Pred,
-        combat: bool,
+        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
+        kind: DamageKindFilter,
+        /// The bound candidate is what dealt it.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
+    },
+    /// CR 120.3c-e, 608.2i: damage dealt to a permanent, as both were then.
+    /// The bound candidate is one of the two.
+    ObjectDamage {
+        candidate: HistoryDamageRole,
+        /// The other one.
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        other: Pred,
+        #[serde(default, skip_serializing_if = "DamageKindFilter::is_all")]
+        kind: DamageKindFilter,
+        /// CR 120.10: only damage beyond what was lethal.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        excess: bool,
     },
     Life {
         gain: bool,
@@ -89,6 +132,9 @@ pub enum HistoryEvent {
         card: Pred,
     },
     CreateToken {},
+    /// CR 305.2: the player played a land; only the active player can (CR
+    /// 305.3).
+    PlayLand {},
     /// CR 122.1, 122.6, 608.2i: the player put one or more counters on a
     /// permanent matching `holder` as it was just after the placement.
     /// Counters a player gets have no permanent holder and never match.
@@ -131,8 +177,8 @@ pub struct HistoryCast {
     pub paid_cost: Option<PaidOptions>,
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub exclude_invocation: bool,
-    /// CR 608.2h: whose [`HistoryWindow::CommittedCast`] is read: an
-    /// announced spell's. The reader's own, or its event's, when absent.
+    /// CR 400.7d, 608.2h: whose [`HistoryWindow::CommittedCast`] is read: an
+    /// announced spell's, or the entering event object's. The reader's own, or its event's, when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<super::Ref>,
 }
@@ -149,6 +195,10 @@ pub enum HistoryZone {
     Graveyard,
     /// CR 404.1: the graveyard of the player the reader passes.
     OwnGraveyard,
+    /// CR 109.5: the hand or graveyard of the one who asks, whoever controlled
+    /// what moved there.
+    YourHand,
+    YourGraveyard,
     Exile,
     Command,
     /// CR 401.1: any library, only as a zone cards left.
@@ -163,6 +213,11 @@ impl HistoryZone {
 
     pub fn is_graveyard(self) -> bool {
         matches!(self, Self::Graveyard | Self::OwnGraveyard)
+    }
+
+    /// Whether it is told by who asks, not by who acted.
+    fn is_askers(self) -> bool {
+        matches!(self, Self::YourHand | Self::YourGraveyard)
     }
 }
 
@@ -199,29 +254,28 @@ pub enum HistoryAggregate {
     /// CR 105.1, 601.2h: "mana of the same color": the most mana of one
     /// color paid on the matched casts.
     SameColor {},
-    /// CR 119.3, 120.4, 800.4i: the greatest total over the players the occurrences
-    /// are keyed to, departed players included. With no field each matched
-    /// occurrence weighs one; with a field it weighs that recorded value.
-    MaxPerPlayer {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        field: Option<HistoryField>,
-    },
 }
 
-/// The reader a query is checked for. [`HistoryQuery::check_at`] admits
-/// some forms for one reader only.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HistoryReader {
-    /// Effect amounts and predicate atoms.
-    Shared,
-    /// A predicate atom bound to one candidate.
-    Candidate,
-    /// An intervening or triggered condition (CR 603.4).
-    Trigger,
-    /// An activation restriction (CR 602.5).
-    Activation,
-    /// A spell's own condition as it is announced (CR 601.2b).
-    Announcement,
+/// What a place that asks about the past knows. Any place names you, your
+/// opponents and everyone.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Recall<'a> {
+    /// CR 603.2, 603.4: the event of the triggered ability that asks.
+    pub event: Option<&'a EventPattern>,
+    /// The source of the ability that asks, or the spell itself.
+    pub source: bool,
+    /// CR 400.7: the thing a description is asked of.
+    pub candidate: bool,
+    /// CR 601.2b: a spell that is being announced asks.
+    pub announced: bool,
+    /// CR 607.2i: the asker is the permanent a spell became, and keeps what
+    /// was paid for it.
+    pub paid: bool,
+    /// CR 400.7d, 614.12: it is entering, and its spell's cast is at hand.
+    pub entering: bool,
+    /// A bot's sampled world must answer it too.
+    pub sampled: bool,
+    pub members: Members,
 }
 
 #[derive(
@@ -234,6 +288,15 @@ pub enum HistoryCombatRole {
     Either,
 }
 
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryDamageRole {
+    Source,
+    Recipient,
+}
+
 #[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -242,6 +305,8 @@ pub enum HistoryCombatRole {
 pub enum HistoryField {
     Amount {},
     ManaValue {},
+    /// CR 208.1, 608.2i: an attacker's power as it was declared.
+    Power {},
     /// CR 601.2h: the paid mana that passes the test, colorless included.
     ManaSpent {
         #[serde(default, skip_serializing_if = "ManaTest::is_any")]
@@ -264,33 +329,16 @@ impl HistoryEvent {
     }
 }
 
-/// CR 400.7: the two routes a bound candidate's own move is read on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CandidateRoute {
-    /// From anywhere onto the battlefield; the candidate is the entrant.
-    Entry,
-    /// From the battlefield into a graveyard; the candidate is the card there.
-    Departure,
-}
-
 impl HistoryEvent {
-    /// The route of a candidate-bound move, if it is one the core reads.
-    pub fn candidate_route(&self) -> Option<CandidateRoute> {
-        match self {
-            Self::Move {
-                from: HistoryZone::Any,
-                to: HistoryZone::Battlefield,
+    /// CR 404.1: the candidate it names is a card in a graveyard.
+    pub(crate) fn binds_card(&self) -> bool {
+        matches!(
+            self,
+            Self::EnterGraveyard {
                 candidate: true,
                 ..
-            } => Some(CandidateRoute::Entry),
-            Self::Move {
-                from: HistoryZone::Battlefield,
-                to: HistoryZone::Graveyard,
-                candidate: true,
-                ..
-            } => Some(CandidateRoute::Departure),
-            _ => None,
-        }
+            }
+        )
     }
 
     /// CR 400.7: the occurrence names the bound candidate itself.
@@ -303,7 +351,13 @@ impl HistoryEvent {
             } | Self::CombatDeclaration {
                 candidate: true,
                 ..
-            }
+            } | Self::Damage {
+                candidate: true,
+                ..
+            } | Self::EnterGraveyard {
+                candidate: true,
+                ..
+            } | Self::ObjectDamage { .. }
         )
     }
 }
@@ -374,7 +428,8 @@ impl HistoryQuery {
                 window = HistoryWindow::Turn;
                 HistoryEvent::Damage {
                     source: Pred::source(),
-                    combat: true,
+                    kind: DamageKindFilter::Combat,
+                    candidate: false,
                 }
             }
             EventPattern::CountersPlaced {
@@ -417,11 +472,9 @@ impl HistoryQuery {
             EventPattern::Cast {
                 caster,
                 spell,
-                targets_source: false,
-                target,
                 from,
                 not_from: None,
-            } if target.is_empty()
+            } if !spell.reads_targets()
                 && (player == HistoryPlayer::EventPlayer
                     || player == HistoryPlayer::Any && *caster == PlayerExpr::EachPlayer) =>
             {
@@ -462,7 +515,12 @@ impl HistoryQuery {
             _ => return None,
         };
         let query = Self::count(window, event, player);
-        (query.check_at(HistoryReader::Trigger).ok()).map(|()| query)
+        let recall = Recall {
+            event: Some(pattern),
+            source: true,
+            ..Recall::default()
+        };
+        (query.check_form(&recall).ok()).map(|()| query)
     }
 
     /// CR 603.2: whether `condition` is a turn ordinal of `pattern`: its first
@@ -599,6 +657,24 @@ impl HistoryQuery {
                 if *filter == HistoryCast { of: filter.of, ..HistoryCast::default() })
     }
 
+    /// CR 400.7d: whether, by whom, whence and when the thing that entered was
+    /// cast.
+    pub fn entry_cast(&self) -> bool {
+        self.window == HistoryWindow::CommittedCast
+            && matches!(self.player, HistoryPlayer::Any | HistoryPlayer::Controller)
+            && self.aggregate == (HistoryAggregate::Count {})
+            && matches!(&self.event, HistoryEvent::Cast { filter }
+            if *filter == HistoryCast {
+                from: filter.from,
+                phase: filter.phase,
+                own_turn: filter.own_turn,
+                of: Some(super::Ref::EventObject {
+                    role: super::EventObjectRole::Entered,
+                }),
+                ..HistoryCast::default()
+            })
+    }
+
     pub fn paid_cost(paid: PaidOptions) -> Self {
         Self::casts(
             HistoryWindow::CommittedCast,
@@ -652,7 +728,8 @@ impl HistoryQuery {
                 HistoryWindow::Turn,
                 HistoryEvent::Damage {
                     source: Pred::default(),
-                    combat: false,
+                    kind: DamageKindFilter::All,
+                    candidate: false,
                 },
                 HistoryPlayer::Opponents,
             )
@@ -665,36 +742,6 @@ impl HistoryQuery {
             && self.player == HistoryPlayer::Opponents
             && matches!(self.event, HistoryEvent::Damage { .. })
             && self.check().is_ok()
-    }
-
-    /// CR 611.3a, 903.8: a history a static reads continuously: its
-    /// controller's commander casts from the command zone, or its
-    /// controller's occurrences this turn that the sampled world keeps.
-    pub fn static_read(&self) -> bool {
-        self.command_zone_casts() || self.player == HistoryPlayer::Controller && self.read_once()
-    }
-
-    /// CR 601.2f, 614.12: a history read a single time, as a cost is
-    /// determined or a permanent enters: the reader's own occurrences this
-    /// turn or every player's, which the sampled world keeps. A continuous
-    /// reader takes the narrower [`Self::static_read`].
-    pub fn read_once(&self) -> bool {
-        self.window == HistoryWindow::Turn
-            && matches!(self.player, HistoryPlayer::Controller | HistoryPlayer::Any)
-            && self.event.sampled()
-            && self.check().is_ok()
-    }
-
-    /// CR 603.6a: a number of permanents that entered. A condition may read
-    /// one; a continuous power or toughness amount (Kinbinding) is unsupported.
-    pub(super) fn counts_arrivals(&self) -> bool {
-        matches!(
-            self.event,
-            HistoryEvent::Move {
-                to: HistoryZone::Battlefield,
-                ..
-            }
-        )
     }
 
     /// CR 701.54c-d: a game total, retained independently of the turn log.
@@ -750,15 +797,66 @@ impl HistoryQuery {
             })
     }
 
-    /// Prove that every field is carried by the selected occurrence and is
-    /// readable in the selected window. Callers additionally prove their
-    /// context supplies any required anchors and reference bindings.
+    /// Whether a query with no event and no candidate has an answer wherever
+    /// its players are named.
     pub fn check(&self) -> Result<(), KirError> {
-        self.check_at(HistoryReader::Shared)
+        self.check_form(&Recall {
+            source: true,
+            sampled: true,
+            ..Recall::default()
+        })
     }
 
-    pub fn check_at(&self, reader: HistoryReader) -> Result<(), KirError> {
-        let binds_candidate = reader == HistoryReader::Candidate;
+    /// Whether a place that knows `who` can answer.
+    pub(crate) fn read_by(&self, who: &Recall<'_>) -> Result<(), KirError> {
+        use HistoryWindow as Window;
+        self.check_form(who)?;
+        let player = match self.player {
+            HistoryPlayer::Any | HistoryPlayer::Controller | HistoryPlayer::Opponents => true,
+            HistoryPlayer::BoundVar { id } => who.members.has(id),
+            HistoryPlayer::CandidateController => who.candidate,
+            // CR 603.2: the event itself says who it is counted for.
+            HistoryPlayer::EventPlayer => self.window == Window::EventPrefix,
+        };
+        let own = || {
+            self.paid_options()
+                .is_some_and(|paid| *self == Self::paid_cost(paid.clone()))
+        };
+        let window = match self.window {
+            Window::Turn
+            | Window::PreviousTurn
+            | Window::OwnLastTurn
+            | Window::Combat
+            | Window::Game => true,
+            // CR 603.2: the turn up to the event that asks.
+            Window::EventPrefix => (who.event)
+                .is_some_and(|event| Self::event_prefix(event, self.player).as_ref() == Some(self)),
+            // CR 400.7d, 601.2, 607.2i, 707.10: the cast that is the event,
+            // or that made the source; of one that has been there since, what
+            // it paid.
+            Window::CommittedCast => {
+                self.entry_cast() && who.event.is_some_and(EventPattern::enters)
+                    || self.named_cast().is_none()
+                        && (who.event.is_some_and(|event| {
+                            matches!(event, EventPattern::Cast { .. })
+                                || *event == EventPattern::self_enters()
+                                || own()
+                                    && (event.reads_own_payment()
+                                        || matches!(event, EventPattern::StepBegins { .. }))
+                        }) || who.paid && own()
+                            || who.entering && self.cast_number())
+            }
+            Window::CastInProgress => false,
+        };
+        match player && window {
+            true => Ok(()),
+            false => Err(KirError::Unaudited("history: nothing here knows it".into())),
+        }
+    }
+
+    /// Every field is carried by the selected occurrence, and what the query
+    /// names besides players is something the place knows.
+    fn check_form(&self, who: &Recall<'_>) -> Result<(), KirError> {
         use HistoryAggregate::*;
         use HistoryEvent::*;
         use HistoryWindow::*;
@@ -776,40 +874,43 @@ impl HistoryQuery {
         {
             return Err(error("cast window requires a cast occurrence"));
         }
-        if let CountersPlaced { .. } = self.event {
-            // CR 603.4: only a trigger condition reads a placement: whether
-            // one occurred this turn, or the first that did.
-            if reader != HistoryReader::Trigger {
-                return Err(error("counter placement is read only by a trigger"));
-            }
-            if !matches!(
+        if who.sampled && !self.event.sampled() {
+            return Err(error("a sampled world keeps no such occurrence"));
+        }
+        if self.window == OwnLastTurn
+            && !matches!(
+                self.event,
+                CombatDeclaration {
+                    role: HistoryCombatRole::Attacker,
+                    counterpart: None,
+                    ..
+                }
+            )
+        {
+            return Err(error("only attacks are kept until a player's next turn"));
+        }
+        if matches!(self.event, CountersPlaced { .. })
+            && !matches!(
                 (&self.aggregate, self.window),
                 (Exists {}, Turn) | (Count {}, EventPrefix)
-            ) {
-                return Err(error(
-                    "counter placement is read only as existence this turn",
-                ));
-            }
-        }
-        if matches!(self.event, BecomeTarget { .. })
-            && (reader != HistoryReader::Trigger || self.window != Turn)
+            )
         {
-            return Err(error("targets are counted only by a trigger this turn"));
+            return Err(error(
+                "counter placement is read only as existence this turn",
+            ));
         }
-        if let Sacrifice { .. } = self.event {
-            // CR 603.4, 602.5b: a trigger condition, an activation restriction
-            // and an announcement read whether a sacrifice occurred this turn.
-            if !matches!(
-                reader,
-                HistoryReader::Trigger | HistoryReader::Activation | HistoryReader::Announcement
-            ) {
-                return Err(error(
-                    "sacrifice is read only by a trigger or an activation",
-                ));
-            }
-            if self.aggregate != (Exists {}) || self.window != Turn {
-                return Err(error("sacrifice is read only as existence this turn"));
-            }
+        if self.event == (PlayLand {})
+            && !matches!((&self.aggregate, self.window), (Count {}, Turn))
+        {
+            return Err(error("land plays are counted this turn"));
+        }
+        if matches!(self.event, BecomeTarget { .. }) && (!who.source || self.window != Turn) {
+            return Err(error("targets are counted for a source this turn"));
+        }
+        if matches!(self.event, Sacrifice { .. })
+            && (self.aggregate != (Exists {}) || self.window != Turn)
+        {
+            return Err(error("sacrifice is read only as existence this turn"));
         }
         match (&self.aggregate, &self.event) {
             (Count {} | Exists {}, _)
@@ -820,19 +921,27 @@ impl HistoryQuery {
                     ..
                 },
             )
-            | (MaxPerPlayer { field: None }, _)
             | (Colors {} | SameColor {}, Cast { .. })
             | (
                 Sum {
                     field: HistoryField::Amount {},
                 },
-                Life { .. } | Damage { .. },
+                Life { .. } | Damage { .. } | ObjectDamage { .. },
             )
             | (
                 Sum {
                     field: HistoryField::ManaValue {} | HistoryField::ManaSpent { .. },
                 },
                 Cast { .. },
+            )
+            | (
+                Sum {
+                    field: HistoryField::Power {},
+                },
+                CombatDeclaration {
+                    role: HistoryCombatRole::Attacker,
+                    ..
+                },
             ) if self.window != CastInProgress
                 || matches!(self.aggregate, Count {} | Exists {}) => {}
             // A sample starts at precombat main (CR 505.1a). Earlier turns
@@ -852,20 +961,6 @@ impl HistoryQuery {
                     ));
                 }
             }
-            // CR 119.3, 120.4: a single player's settled points. Only
-            // damage also has a resolving condition reader.
-            (
-                MaxPerPlayer {
-                    field: Some(HistoryField::Amount {}),
-                },
-                Life { .. } | Damage { .. },
-            ) if reader == HistoryReader::Trigger
-                || (reader == HistoryReader::Shared && matches!(self.event, Damage { .. })) => {}
-            (MaxPerPlayer { field: Some(_) }, _) => {
-                return Err(error(
-                    "per-player amount unavailable for this event or reader",
-                ));
-            }
             _ => return Err(error("aggregate field is unavailable for occurrence")),
         }
         let appearance = match &self.event {
@@ -873,7 +968,8 @@ impl HistoryQuery {
                 if matches!(&filter.paid_cost, Some(PaidOptions::Own(keys)) if keys.is_empty())
                     || self.window == CastInProgress && filter.paid_cost.is_some()
                     || filter.exclude_invocation && !matches!(self.window, Turn | EventPrefix)
-                    || filter.of.is_some() && !self.cast_number()
+                    || filter.from.is_some_and(HistoryZone::is_askers)
+                    || filter.of.is_some() && !self.cast_number() && !self.entry_cast()
                 {
                     return Err(error("cast selector is unavailable in this window"));
                 }
@@ -890,12 +986,14 @@ impl HistoryQuery {
                 if (*from == HistoryZone::Battlefield) == (*to == HistoryZone::Battlefield) {
                     return Err(error("move must enter or leave the battlefield"));
                 }
+                if from.is_askers() {
+                    return Err(error("a move starts nowhere of the asker's"));
+                }
                 // CR 400.7: the bound candidate is the incarnation that
-                // entered this turn, or the graveyard card that is the next
-                // incarnation of a permanent that left this turn.
+                // entered this turn.
                 if *candidate
-                    && (!binds_candidate
-                        || self.event.candidate_route().is_none()
+                    && (!who.candidate
+                        || (*from, *to) != (HistoryZone::Any, HistoryZone::Battlefield)
                         || !object.0.is_empty()
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
@@ -905,6 +1003,24 @@ impl HistoryQuery {
                 }
                 Some(object)
             }
+            EnterGraveyard {
+                from,
+                card,
+                candidate,
+            } => {
+                if from.is_askers() || from.is_graveyard() {
+                    return Err(error("a card enters a graveyard from another zone"));
+                }
+                if *candidate
+                    && (!who.candidate || !card.is_empty() || self.player != HistoryPlayer::Any)
+                {
+                    return Err(error(
+                        "a card put into a graveyard must be a bound candidate",
+                    ));
+                }
+                Some(card)
+            }
+            LeaveGraveyard { card } => Some(card),
             CombatDeclaration {
                 role,
                 participant,
@@ -915,7 +1031,7 @@ impl HistoryQuery {
                 if let Some(counterpart) = counterpart {
                     // CR 509.1g–h: a block relation is read as existence for
                     // one bound participant in a retained declaration window.
-                    if !binds_candidate
+                    if !who.candidate
                         || !candidate
                         || defender.is_some()
                         || self.player != HistoryPlayer::Any
@@ -930,13 +1046,20 @@ impl HistoryQuery {
                     }
                 } else if *candidate
                     // CR 400.7, 508.1, 509.1: the bound candidate itself was
-                    // declared in its role this turn.
-                    && (!binds_candidate
+                    // declared in its role, in someone's own last turn or in
+                    // this one.
+                    && (!who.candidate
                         || defender.is_some()
                         || !participant.0.is_empty()
-                        || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})
-                        || self.window != Turn)
+                        || !match self.window {
+                            Turn | Combat => self.player == HistoryPlayer::Any,
+                            OwnLastTurn => matches!(
+                                self.player,
+                                HistoryPlayer::Controller | HistoryPlayer::CandidateController
+                            ),
+                            _ => false,
+                        })
                 {
                     return Err(error(
                         "candidate declaration requires a bound candidate this turn",
@@ -955,33 +1078,48 @@ impl HistoryQuery {
                 }
                 Some(participant)
             }
-            Damage { source, .. } => Some(source),
+            Damage {
+                source, candidate, ..
+            } => {
+                if *candidate && (!who.candidate || !source.is_empty() || !self.window.is_recent())
+                {
+                    return Err(error("a dealer of damage must be a bound candidate"));
+                }
+                Some(source)
+            }
+            ObjectDamage { other, .. } => {
+                if !who.candidate || !self.window.is_recent() || self.player != HistoryPlayer::Any {
+                    return Err(error("damage to a permanent requires a bound candidate"));
+                }
+                Some(other)
+            }
             CountersPlaced { holder, .. } => Some(holder),
             Sacrifice { object } => Some(object),
-            Discard { card, .. }
-                if reader == HistoryReader::Trigger && self.window == EventPrefix =>
-            {
-                Some(card)
-            }
+            Discard { card, .. } if self.window == EventPrefix => Some(card),
+            // CR 702.187b: what else was discarded may be hidden again.
             Discard { card, .. } if !card.is_empty() => {
-                if reader != HistoryReader::Activation || *card != Pred::source() {
+                if !who.source || *card != Pred::source() {
                     return Err(error("only a source's own discard names its card"));
                 }
                 None
+            }
+            Activate { from } if from.is_askers() => {
+                return Err(error("an ability comes from the actor's own zones"));
             }
             Activate { .. }
             | Life { .. }
             | Draw {}
             | Discard { .. }
             | CreateToken {}
+            | PlayLand {}
             | BecomeTarget { .. }
             | KeywordAction { .. } => None,
         };
         let moved = matches!(self.event, Move { .. });
-        let announced =
-            reader == HistoryReader::Announcement && matches!(self.event, Damage { .. });
+        let announced = who.announced && matches!(self.event, Damage { .. });
         let uncaptured = |pred| {
-            first_uncaptured(pred, true, moved).filter(|_| !(announced && announced_source(pred)))
+            first_uncaptured(pred, who.source || who.announced, moved)
+                .filter(|_| !(announced && announced_source(pred)))
         };
         if let Some(atom) = appearance.and_then(uncaptured) {
             return Err(error(&format!(
@@ -1018,8 +1156,8 @@ fn first_uncaptured(pred: &Pred, source: bool, moved: bool) -> Option<&Atom> {
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. } => None,

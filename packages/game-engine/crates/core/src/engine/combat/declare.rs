@@ -175,7 +175,7 @@ fn eligible<'r, 'a>(
 fn involves(
     txn: &RulesTxn,
     live: &LiveRules,
-    affected: ObjectId,
+    (affected, act): (ObjectId, CombatAct),
     other: &CombatOther<BoundPlayer, ObjectId>,
     counterpart: ObjectId,
 ) -> Result<bool, String> {
@@ -187,7 +187,18 @@ fn involves(
             txn.holder_matches(filter, holder, counterpart)? != *except
         }
         CombatOther::Creature { object } => *object == counterpart,
-        CombatOther::Defender { .. } => false,
+        // CR 509.1a: the defending player controls the blocker.
+        CombatOther::Defender { .. } => {
+            let mut players = vec![];
+            for object in [affected, counterpart] {
+                players.push(txn.current(object)?.controller);
+            }
+            attacked(
+                other,
+                players[usize::from(act == CombatAct::BeBlocked)],
+                false,
+            )
+        }
     })
 }
 
@@ -198,7 +209,7 @@ fn block_rules_permit(txn: &RulesTxn, blocker: &Ruled, attacker: &Ruled) -> Resu
     ] {
         for (live, _, other, says) in affected.said(act) {
             if *says == CombatSays::Cant
-                && involves(txn, live, affected.object, other, counterpart)?
+                && involves(txn, live, (affected.object, act), other, counterpart)?
             {
                 return Ok(false);
             }
@@ -297,6 +308,7 @@ pub(super) fn request(
         act,
         rows: vec![],
         pairs: vec![],
+        prices: vec![],
         ends: vec![],
         limits: vec![],
         default: None,
@@ -384,7 +396,7 @@ fn attacks(
             .iter()
             .map(|(_, defender, walker)| Some((*defender, *walker)))
             .collect();
-        let charged = txn.charged(object, &destinations)?;
+        let prices = txn.declaration_prices(object, &destinations)?;
         // CR 508.1d, 701.15b-d: what the creature must attack. Each distinct
         // goader imposes an attack requirement and a separate requirement to
         // attack a different player. A planeswalker satisfies only the former.
@@ -402,14 +414,20 @@ fn attacks(
         let wants = anyone.len() as u32;
         let mut allowed = vec![];
         let mut charge = 0;
-        for ((candidate, defender, walker), charged) in open.into_iter().zip(charged) {
+        for ((candidate, defender, walker), price) in open.into_iter().zip(prices) {
             let candidate = candidate_index(candidates, candidate.clone());
             allowed.push(candidate);
             let met = directed
                 .iter()
                 .filter(|other| attacked(other, *defender, *walker));
             let wants = met.count() as u32;
-            charge += u32::from(charged);
+            let charged = !price.is_free();
+            if charged {
+                charge += 1;
+                problem
+                    .prices
+                    .push(declaration_cost::charge(price, row, charge));
+            }
             if wants > 0 || charged {
                 problem.pairs.push(DeclarePair {
                     row,
@@ -485,7 +503,9 @@ fn blocks(
         let subject = candidate_index(candidates, Candidate::Object { object });
         let mut allowed = vec![];
         // CR 509.1c-d: a creature blocking several attackers pays once.
-        let charge = u32::from(txn.charged(object, &[None])? == [true]);
+        let price = txn.declaration_prices(object, &[None])?.pop();
+        let price = price.filter(|price| !price.is_free());
+        let charge = u32::from(price.is_some());
         for attacker in &attackers {
             if !txn.can_block(creature, attacker)? {
                 continue;
@@ -507,6 +527,11 @@ fn blocks(
                 });
             }
         }
+        problem.prices.extend(
+            price
+                .filter(|_| !allowed.is_empty())
+                .map(|price| declaration_cost::charge(price, row, charge)),
+        );
         // CR 509.1a: additional allowances stack, and unlimited capacity
         // overrides the default and every additive allowance.
         let extra = creature
@@ -587,7 +612,15 @@ fn pair_wants(txn: &RulesTxn, blocker: &Ruled, attacker: &Ruled) -> Result<u32, 
         wanted: CombatWanted::Every,
     };
     for (live, _, other, says) in attacker.said(CombatAct::BeBlocked) {
-        if *says == every && involves(txn, live, attacker.object, other, blocker.object)? {
+        if *says == every
+            && involves(
+                txn,
+                live,
+                (attacker.object, CombatAct::BeBlocked),
+                other,
+                blocker.object,
+            )?
+        {
             wants += 1;
         }
     }

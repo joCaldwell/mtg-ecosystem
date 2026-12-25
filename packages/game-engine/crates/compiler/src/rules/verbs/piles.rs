@@ -1,160 +1,159 @@
-//! CR 700.3a–d: a pile is a subset of the revealed cards, in place.
-//! Its complement includes every other card, even when either pile is empty.
+//! CR 700.3: separating objects into two piles. A pile is a subset of the
+//! separated set, in place; its complement holds every other object, and
+//! either may be empty (CR 700.3a-d). Who separates picks the first pile, who
+//! chooses picks one of the two, and the rest of the block reads that pile and
+//! the other one as a choice of objects and its rest.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::choose_object::decide;
 use super::*;
 use kir::{ChoiceBy, ChoiceDomain, Node};
 
-pub(super) struct Split {
-    pool: u32,
-    count: u32,
-    separator: Box<ast::PlayerRef>,
-    chooser: Option<Box<ast::PlayerRef>>,
-}
-
 fn reject(detail: &str) -> Failure {
     step("separate-piles", detail)
 }
 
-/// Consume the linked instructions in order across sentence boundaries.
-/// A partial run cannot emit a choice or escape its enclosing control.
-pub(super) fn lower(
+/// Lowers "separate [objects] into two piles" with everything after it, which
+/// `rest` lowers. Returns how many of the sentence's steps it took, none when
+/// `s` separates nothing.
+pub(super) fn lower<'a>(
     cx: &mut StepCx<'_>,
-    pending: &mut Option<Split>,
-    effect: &ast::Effect,
-) -> Result<(), Failure> {
-    match (pending.take(), effect) {
-        (None, ast::Effect::SeparatePiles(split)) => {
-            reads_only(effect, &["who", "what", "piles"])?;
-            if [&split.piles.0, &split.piles.1]
-                .iter()
-                .any(|pile| pile.facing == Some(ast::EffectTurnFaceFace::Down))
-            {
-                return Err(reject("face_down"));
-            }
-            match split.what.as_ref() {
-                ast::ObjectRef::Them(_) => {}
-                ast::ObjectRef::That(that)
-                    if that.plural.is_some()
-                        && that.filter.cls == Some(ast::ObjectFilterCls::Card)
-                        && crate::operands::lower_card_filter(&that.filter)?.is_empty() => {}
-                _ => return Err(reject("whole_reveal")),
-            }
-            let (pool, _) =
-                crate::references::inspection(&split.what).ok_or_else(|| reject("inspection"))?;
-            let count = cx
-                .program
-                .instructions
-                .iter()
-                .rev()
-                .find_map(|instruction| match instruction {
-                    Instruction::Kernel {
-                        source_block,
-                        node:
-                            Node::Inspect {
-                                var,
-                                visibility: kir::InspectVisibility::Public,
-                                source:
-                                    kir::InspectSource::LibraryTop {
-                                        player,
-                                        count,
-                                        until: None,
-                                    },
-                                ..
-                            },
-                    } if *source_block == cx.source_block && *var == pool && player.is_you() => {
-                        count.as_fixed().and_then(Quantity::to_u32)
-                    }
-                    _ => None,
-                })
-                .ok_or_else(|| reject("public_prefix"))?;
-            *pending = Some(Split {
-                pool,
-                count,
-                separator: split.who.clone(),
-                chooser: None,
-            });
-        }
-        (Some(mut split), ast::Effect::ChoosePile(choice)) if split.chooser.is_none() => {
-            reads_only(effect, &["who"])?;
-            split.chooser = Some(choice.who.clone());
-            *pending = Some(split);
-        }
-        (Some(split), ast::Effect::Simultaneous(group)) => {
-            reads_only(effect, &["steps"])?;
-            let [hand, grave] = group.steps.as_slice() else {
-                return Err(reject("paired_moves"));
-            };
-            let ast::ObjectRef::Variant(pile) = moved(hand, ast::Zone::Hand)? else {
-                return Err(reject("hand_pile"));
-            };
-            if !matches!(moved(grave, ast::Zone::Graveyard)?, ast::ObjectRef::Rest(rest)
-                if rest.of.is_none() && rest.exclude.is_none())
-            {
-                return Err(reject("other_pile"));
-            }
-            let chooser = match (pile.as_ref(), split.chooser.as_deref()) {
-                (ast::ObjectRefVariant::Choice(choice), None) => &*choice.who,
-                (ast::ObjectRefVariant::Chosen(_), Some(who)) => who,
-                _ => return Err(reject("chooser")),
-            };
-            let node = decide(cx, &split.separator, None, |separator| {
-                let chosen = cx.vars.bind();
-                let pile = |var, except| SetExpr::Revealed {
-                    var,
-                    filter: kir::Pred::default(),
-                    except,
-                };
-                let a = pile(chosen.id(), None);
-                let b = pile(split.pool, Some(chosen.id()));
-                // CR 608.2c,f: one event per group in written order.
-                let option = |hand, grave| {
-                    Node::Seq(vec![
-                        Node::Do(Verb::Move {
-                            what: hand,
-                            to: Destination::OwnerHand,
-                        }),
-                        Node::Do(Verb::Move {
-                            what: grave,
-                            to: Destination::OwnerGraveyard,
-                        }),
-                    ])
-                };
-                let body = decide(cx, chooser, None, |player| {
-                    Ok(Node::Choose {
-                        var: cx.vars.bind().id(),
-                        chooser: ChoiceBy::decision(player),
-                        domain: ChoiceDomain::Instructions {
-                            options: vec![option(a.clone(), b.clone()), option(b, a)],
-                        },
-                        body: Box::new(Node::Seq(vec![])),
-                    })
-                })?;
-                Ok(Node::Choose {
-                    var: chosen.id(),
-                    chooser: ChoiceBy::decision(separator),
-                    domain: ChoiceDomain::Objects {
-                        set: pile(split.pool, None),
-                        minimum: Amount::fixed(0),
-                        maximum: Amount::fixed(i64::from(split.count)),
-                    },
-                    body: Box::new(body),
-                })
-            })?;
-            cx.program.instructions.push(Instruction::Kernel {
-                node,
-                source_block: cx.source_block,
-            });
-        }
-        _ => return Err(reject("paired_moves")),
+    s: &ast::Effect,
+    sentence: &ast::Sentence,
+    at: usize,
+    sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
+    rest: impl FnOnce(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<usize, Failure> {
+    let ast::Effect::SeparatePiles(split) = s else {
+        return Ok(0);
+    };
+    reads_only(s, &["who", "what", "piles"])?;
+    if [&split.piles.0, &split.piles.1]
+        .iter()
+        .any(|pile| pile.facing == Some(ast::EffectTurnFaceFace::Down))
+    {
+        return Err(reject("face_down"));
     }
-    Ok(())
+    let set = separated(cx, &split.what)?;
+    // "[Player] chooses one of those piles" is an instruction of its own;
+    // "the pile of [player]'s choice" names the player where it is read.
+    let mut steps = &sentence.steps[at + 1..];
+    let mut chooser: Option<&ast::PlayerRef> = None;
+    if let [choice @ ast::Effect::ChoosePile(pile), later @ ..] = steps {
+        reads_only(choice, &["who"])?;
+        chooser = Some(&*pile.who);
+        steps = later;
+    } else if steps.is_empty()
+        && let Some(next) = sentences.peek()
+        && let [choice @ ast::Effect::ChoosePile(pile)] = next.steps.as_slice()
+        && next.condition.is_none()
+        && next.bindings.is_none()
+    {
+        reads_only(choice, &["who"])?;
+        chooser = Some(&*pile.who);
+        sentences.next();
+    }
+    let chooser = chooser
+        .or_else(|| steps.iter().find_map(pile_chooser))
+        .or_else(|| (sentences.clone().flat_map(|next| &next.steps)).find_map(pile_chooser));
+    let chooser = chooser.ok_or_else(|| reject("chooser"))?;
+    let node = named_by(cx, &split.who, |cx, separator| {
+        let first = cx.vars.bind();
+        let body = named_by(cx, chooser, |cx, player| {
+            let pile = cx.vars.bind();
+            let scope = crate::operands::open_choice(
+                pile.id(),
+                crate::operands::Named::Objects(crate::operands::ChosenObjects {
+                    rest: Some(set.clone()),
+                    pile: true,
+                    ..Default::default()
+                }),
+                false,
+            );
+            let body = choices::enclosed(cx, steps, sentences, rest)?;
+            if !scope.read() {
+                return Err(reject("missing_disposition"));
+            }
+            Ok(Node::Choose {
+                var: pile.id(),
+                chooser: ChoiceBy::decision(player),
+                domain: ChoiceDomain::Pile {
+                    set: set.clone(),
+                    first: first.id(),
+                },
+                body: Box::new(match <[Node; 1]>::try_from(body) {
+                    Ok([node]) => node,
+                    Err(nodes) => Node::Seq(nodes),
+                }),
+                keep: None,
+            })
+        })?;
+        Ok(Node::Choose {
+            var: first.id(),
+            chooser: ChoiceBy::decision(separator),
+            domain: ChoiceDomain::Objects {
+                minimum: Amount::fixed(0),
+                maximum: Amount::Count { set: set.clone() },
+                set: set.clone(),
+            },
+            body: Box::new(body),
+            keep: None,
+        })
+    })?;
+    let source_block = cx.source_block;
+    (cx.program.instructions).push(Instruction::Kernel { node, source_block });
+    Ok(sentence.steps.len() - at)
 }
 
-fn moved(effect: &ast::Effect, zone: ast::Zone) -> Result<&ast::ObjectRef, Failure> {
-    reads_only(effect, &["what", "to"])?;
-    match effect {
-        ast::Effect::MoveZone(m) if reveal::own_zone(&m.to, zone) => Ok(&m.what),
-        _ => Err(reject("destination")),
+/// Who "the pile of [player]'s choice" in `effect` names.
+fn pile_chooser(effect: &ast::Effect) -> Option<&ast::PlayerRef> {
+    let mut chooser = None;
+    effect.visit_operands(|_, node| {
+        if let ast::AbilityNode::Object(ast::ObjectRef::Variant(pile)) = node
+            && let ast::ObjectRefVariant::Choice(choice) = pile.as_ref()
+        {
+            chooser = chooser.or(Some(&*choice.who));
+        }
+    });
+    chooser
+}
+
+/// `body` for the one player `who` names, chosen first when it is an opponent.
+fn named_by(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    body: impl FnOnce(&mut StepCx<'_>, PlayerExpr) -> Result<Node, Failure>,
+) -> Result<Node, Failure> {
+    if matches!(who, ast::PlayerRef::AnOpponent(_)) {
+        return decide(cx, who, None, body);
     }
+    let player = pilot_player(cx, who)?;
+    body(cx, player)
+}
+
+/// The set to separate: the cards just revealed, or the permanents or
+/// graveyard cards the instruction names.
+fn separated(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    match what {
+        ast::ObjectRef::Them(_) => {}
+        ast::ObjectRef::That(that)
+            if that.plural.is_some()
+                && that.filter.cls == Some(ast::ObjectFilterCls::Card)
+                && crate::operands::lower_card_filter(&that.filter)?.is_empty() => {}
+        ast::ObjectRef::All(all) if all.filter.zone.is_some() => {
+            let owner = referent::zone_owner(cx, &all.filter)?;
+            return graveyard_filter(cx, &all.filter, owner)?.ok_or_else(|| reject("zone"));
+        }
+        ast::ObjectRef::All(_) => return pilot_board_set(cx, what, None),
+        _ => return Err(reject("whole_reveal")),
+    }
+    let (var, _) = crate::references::inspection(what).ok_or_else(|| reject("inspection"))?;
+    Ok(SetExpr::Revealed {
+        var,
+        filter: Pred::default(),
+        except: None,
+    })
 }

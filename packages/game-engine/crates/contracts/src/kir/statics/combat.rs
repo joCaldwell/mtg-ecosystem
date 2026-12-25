@@ -96,7 +96,9 @@ pub enum CombatAct {
 pub enum CombatOther<P = PlayerExpr, O = Ref> {
     Any,
     /// CR 508.1b: the player attacked is one of `player`, or the
-    /// planeswalker attacked is controlled by one of `walkers_of`.
+    /// planeswalker attacked is controlled by one of `walkers_of`. CR 508.5,
+    /// 509.1a: of a block, the defending player, who controls the blocker, is
+    /// one of `player`.
     Defender {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         player: Option<P>,
@@ -362,6 +364,24 @@ impl<P, O> CombatRule<P, O> {
 }
 
 impl CombatRule {
+    /// CR 508.5, 509.1b: the players a ban names by a condition on each. It
+    /// is a ban for each of them, read as creatures are declared.
+    pub fn tells_apart(&self) -> Option<&PlayerExpr> {
+        let mut named = self.players();
+        let who = named.next()?;
+        let Self::Declare {
+            says: CombatSays::Cant,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        (matches!(who, PlayerExpr::Where { .. })
+            && !who.is_each_other_than_you()
+            && named.all(|other| other == who))
+        .then_some(who)
+    }
+
     /// The combinations play reads, for printed rules and resolving effects
     /// alike. `player` and `object` say whether the reader binds a player or
     /// a permanent, `linked` whether it binds a filter's operands, and
@@ -384,7 +404,10 @@ impl CombatRule {
                 player: None,
                 walkers_of: None,
             } => false,
-            Defender { .. } => *act == Attack && self.players().all(player),
+            Defender { walkers_of, .. } => {
+                (*act == Attack || walkers_of.is_none() && *says == CombatSays::Cant)
+                    && self.players().all(player)
+            }
             Creatures { filter, .. } => {
                 *act != Attack && block_filter_valid(filter) && linked(filter)
             }
@@ -514,7 +537,7 @@ fn block_filter_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Power {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Recipient | Ref::Source,
                     stat: Stat::Power | Stat::Toughness,
                 },
@@ -522,7 +545,7 @@ fn block_filter_valid(filter: &Pred) -> bool {
         }
         | Atom::Toughness {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Recipient | Ref::Source,
                     stat: Stat::Power | Stat::Toughness,
                 },
@@ -551,9 +574,9 @@ pub(super) fn validate_combat_rule(
                 && on_battlefield
                 && condition.is_none()
                 && declaration_scope_valid(affects, definition, kind)
-                && affects.filter().is_none_or(|p| {
-                    !super::super::events::any_atom(&p, &|a| matches!(a, Atom::Designated { .. }))
-                })
+                && affects
+                    .filter()
+                    .is_none_or(|p| !p.has(&|a| matches!(a, Atom::Designated { .. })))
         }
         StaticRule::Combat { affects, rules } => {
             on_battlefield
@@ -561,10 +584,20 @@ pub(super) fn validate_combat_rule(
                 && !rules.is_empty()
                 && rules.iter().all(|rule| {
                     rule.valid(
-                        |player| *player.all_but().0 == PlayerExpr::static_controller(),
+                        |player| {
+                            *player.all_but().0 == PlayerExpr::static_controller()
+                                || rule.tells_apart() == Some(player)
+                                    && condition_supported(
+                                        &Cond::is_any(player.clone()),
+                                        Moment::Now,
+                                    )
+                        },
                         |_| false,
-                        |filter| choice_predicate_linked(filter, definition),
-                        |by| cost_amount(by) && !by.as_fixed().is_some_and(Quantity::is_negative),
+                        |filter| answers_linked(filter, definition),
+                        |by| {
+                            Counting::cost().supplies(by)
+                                && !by.as_fixed().is_some_and(Quantity::is_negative)
+                        },
                     ) && (!rule.together() || affects.whole_declaration())
                         && (!rule.optional() || *affects == Scope::Source)
                 })

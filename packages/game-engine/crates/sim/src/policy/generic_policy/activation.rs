@@ -9,7 +9,9 @@ use crate::policy::{
 use mtg_contracts::{
     Definition, FunctioningZone, Instruction as I, fixed, kernel, kir, source_object,
 };
-use mtg_core::{ActivatedAbilityIdentity, PermittedView, VisibleObject};
+use mtg_core::{
+    ActivatedAbilityIdentity, PermittedView, VisibleObject, VisibleStackEntry, VisibleStackTarget,
+};
 
 /// The most times a turn a seat uses one ability of one object, which
 /// another permanent can make free.
@@ -54,34 +56,34 @@ impl Strategy<'_> {
             return false;
         };
 
-        // CR 702.21a: an opponent's ward would counter our spell or ability.
+        // CR 118.12a, 702.21a: an opponent's ward or "counter target spell
+        // unless its controller pays" would counter our spell or ability.
         // Pay its generic mana when this view can fund it, and its life only
         // while at least twice that much life remains.
         if s.controller != v.viewer
-            && p.instructions.iter().any(|instruction| {
-                let I::Kernel { node, source_block } = instruction;
-                let kir::Node::UnlessPays { payment, node, .. } = node else {
-                    return false;
+            && bought(p, block).any(|(pay, paid, node)| {
+                let ours = match node {
+                    kir::Node::Do(kir::Verb::Counter { what }) => match what {
+                        kir::Ref::EventStackObject => true,
+                        kir::Ref::Target { slot, .. } => aims_at_ours(v, s, *slot),
+                        _ => false,
+                    },
+                    _ => false,
                 };
-                if block.is_some_and(|expected| expected != *source_block)
-                    || **node
-                        != kir::Node::Do(kir::Verb::Counter {
-                            what: kir::Ref::EventStackObject,
-                        })
-                {
+                if paid || !ours {
                     return false;
                 }
-                match payment {
-                    kir::ResolutionCost::Mana { cost } => cost.fixed_cost().is_some_and(|mana| {
-                        mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
-                    }),
-                    kir::ResolutionCost::PayLife {
-                        amount: kir::Amount::Fixed { value },
-                    } => v.players.iter().any(|r| {
-                        let mut doubled = value.clone();
-                        doubled.add(value);
-                        r.player == v.viewer && r.life >= doubled
-                    }),
+                if let Some(mana) = pay.price.fixed_mana() {
+                    return mana_policy::plan_for(self.catalog, v, mana, None).is_some();
+                }
+                match pay.price.sole_term() {
+                    Some(kir::CostTerm::Life(n)) if let Some(value) = n.fixed() => {
+                        v.players.iter().any(|r| {
+                            let mut doubled = value.clone();
+                            doubled.add(value);
+                            r.player == v.viewer && r.life >= doubled
+                        })
+                    }
                     _ => false,
                 }
             })
@@ -96,25 +98,11 @@ impl Strategy<'_> {
         // The mana window already plans and spends the exact colored cost.
         // Open it only when it funds our conditional benefit or avoids an
         // opponent's effect.
-        if p.instructions.iter().any(|instruction| {
-            let I::Kernel { node, source_block } = instruction;
-            if block.is_some_and(|expected| expected != *source_block) {
-                return false;
-            }
-            let cost = match node {
-                kir::Node::IfPays {
-                    payment: kir::ResolutionCost::Mana { cost },
-                    ..
-                } if s.controller == v.viewer => cost,
-                kir::Node::UnlessPays {
-                    payment: kir::ResolutionCost::Mana { cost },
-                    ..
-                } if s.controller != v.viewer => cost,
-                _ => return false,
-            };
-            !cost.colored.is_empty()
-                && cost.fixed_cost().is_some_and(|mana| {
-                    mana_policy::plan_for(self.catalog, v, &mana, None).is_some()
+        if bought(p, block).any(|(pay, paid, _)| {
+            paid == (s.controller == v.viewer)
+                && pay.price.fixed_mana().is_some_and(|mana| {
+                    !mana.colored.is_empty()
+                        && mana_policy::plan_for(self.catalog, v, mana, None).is_some()
                 })
         }) {
             return true;
@@ -131,7 +119,7 @@ impl Strategy<'_> {
             .iter()
             .enumerate()
             .filter(|(slot, _)| optional_slots.contains(&(*slot as u32)))
-            .filter_map(|(slot, t)| Some((slot, t.current.as_ref()?)))
+            .filter_map(|(slot, t)| Some((slot, t.current_object()?)))
             .any(|(slot, h)| {
                 v.objects.iter().any(|o| {
                     &o.handle == h
@@ -175,38 +163,38 @@ impl Strategy<'_> {
                 .is_some_and(|actions| !actions.contains(&offered))
             || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&action)
             // An X ability's readiness is judged at the X it announces.
-            || (a.x_mana == 0 && !self.program_ready(v, d, &a.program))
+            || (a.cost().xs() == 0 && !self.program_ready(v, d, &a.program))
         {
             return None;
         }
-        use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
-        let terms = &a.cost;
+        use mtg_contracts::Act::{Discard, Sacrifice};
+        let terms = &a.cost().terms;
         let tap = terms.taps_source();
-        let sac = terms.has_source_object_cost(Sacrifice);
-        if terms.tap_life_sacrifice()
+        let sac = terms.source_act(Sacrifice);
+        if a.cost().tap_life_sacrifice()
             || terms
                 .removed_counters()
-                .is_some_and(|cost| !o.can_remove_counters(cost))
-            || terms.life().is_some_and(|amount| {
+                .is_some_and(|(kind, n)| !o.can_remove_counters(kind, n))
+            || terms.life().is_some_and(|n| {
                 // CR 119.4: keep a margin above the payment; a commander
                 // color count is at most 5.
                 v.players
                     .iter()
                     .find(|r| r.player == v.viewer)
-                    .is_none_or(|r| match amount {
-                        kir::Amount::Fixed { value } => r.life <= *value,
-                        kir::Amount::Fraction { round_up, .. } => {
+                    .is_none_or(|r| match n.amount() {
+                        Some(kir::Amount::Fixed { value }) => r.life <= *value,
+                        Some(kir::Amount::Fraction { round_up, .. }) => {
                             r.life <= r.life.divided(2, *round_up)
                         }
                         // CR 105.1: at most five colors.
-                        kir::Amount::CommanderIdentityColors { .. } => {
+                        Some(kir::Amount::CommanderIdentityColors { .. }) => {
                             r.life <= mtg_contracts::Quantity::from(5)
                         }
                         // Not an admitted activation life cost.
                         _ => true,
                     })
             })
-            || (terms.has_source_object_cost(Discard)
+            || (terms.source_act(Discard)
                 && (self.library_count(v) < 2
                     || !a.program.instructions.iter().any(|i| {
                         matches!(
@@ -220,13 +208,13 @@ impl Strategy<'_> {
         {
             return None;
         }
-        if let Some(cost) = terms.chosen()
-            && (cost.action != Sacrifice
-                || cost.fixed_count() != Some(1)
+        if let Some(cost) = terms.things()
+            && (cost.act != Sacrifice
+                || cost.count() != Some(1)
                 || !self
-                    .sacrifice_objects(v, &cost.filter)
+                    .sacrifice_objects(v, cost)
                     .iter()
-                    .filter(|t| !cost.another || t.handle != o.handle)
+                    .filter(|t| !cost.excludes_source() || t.handle != o.handle)
                     .any(|t| self.sacrifice_worthwhile(v, &a.program, t)))
         {
             return None;
@@ -275,22 +263,26 @@ impl Strategy<'_> {
         // as the ability is activated. The total is the engine's own cost
         // construction over those announcements.
         let announce = |x: Option<&Quantity>| {
-            mana_policy::first_funded_announcement(v, &a.hybrid_mana, |choices, allow_sacrifice| {
-                mana_policy::plan_quotes(
-                    self.catalog,
-                    v,
-                    exclude,
-                    &[],
-                    &[mana_policy::FundingQuote {
-                        reserved_energy: terms.energy(),
-                        cost: &a.announced_cost(choices, x),
-                        reserved: &[],
-                    }],
-                    allow_sacrifice,
-                )
-            })
+            mana_policy::first_funded_announcement(
+                v,
+                a.cost().hybrid(),
+                |choices, allow_sacrifice| {
+                    mana_policy::plan_quotes(
+                        self.catalog,
+                        v,
+                        exclude,
+                        &[],
+                        &[mana_policy::FundingQuote {
+                            reserved_energy: terms.energy(),
+                            cost: &a.cost().announced_mana(choices, x),
+                            reserved: &[],
+                        }],
+                        allow_sacrifice,
+                    )
+                },
+            )
         };
-        let (hybrid, x, plan) = if a.x_mana > 0 {
+        let (hybrid, x, plan) = if a.cost().xs() > 0 {
             // Each X this view funds (an X of 0 does nothing) is paired with
             // its first fundable hybrid announcement; the best-scoring ready
             // X wins: a wipe's smallest best X, else the largest.
@@ -316,13 +308,10 @@ impl Strategy<'_> {
             let (hybrid, plan) = announce(None)?;
             (hybrid, None, plan)
         };
-        let cost = a.announced_cost(&hybrid, x.as_ref());
+        let cost = a.cost().announced_mana(&hybrid, x.as_ref());
         // Nothing runs out when an ability costs nothing: once a turn is enough.
         // A symbol paid with life (CR 107.4f) leaves no mana but isn't free.
-        if hybrid.is_empty()
-            && cost.is_zero()
-            && (terms.0.iter()).all(|term| matches!(term, mtg_contracts::CostTerm::Mana { .. }))
-        {
+        if hybrid.is_empty() && cost.is_zero() && terms.is_empty() {
             self.memory.payment.failed[usize::from(v.viewer.0)].push(action.clone());
         }
         self.memory.mana_plan = plan;
@@ -340,4 +329,34 @@ impl Strategy<'_> {
             },
         })
     }
+}
+
+/// Whether target `slot` of `entry` is a spell or ability the viewer controls.
+fn aims_at_ours(v: &PermittedView, entry: &VisibleStackEntry, slot: u32) -> bool {
+    let Some(VisibleStackTarget::Stack {
+        current: Some(target),
+        ..
+    }) = entry.targets.get(slot as usize)
+    else {
+        return false;
+    };
+    (v.stack.iter()).any(|row| row.handle.as_ref() == Some(target) && row.controller == v.viewer)
+}
+
+/// CR 118.12: the payments of `program`, in `block` when it is given, each
+/// with whether paying it buys or prevents the step after it, and that step.
+fn bought(
+    program: &mtg_contracts::SpellProgram,
+    block: Option<u32>,
+) -> impl Iterator<Item = (&kir::Pay, bool, &kir::Node)> {
+    (program.instructions.windows(2)).filter_map(move |steps| {
+        let [
+            I::Kernel { node, source_block },
+            I::Kernel { node: next, .. },
+        ] = steps
+        else {
+            return None;
+        };
+        (block.is_none_or(|block| block == *source_block)).then(|| node.bought(next))?
+    })
 }

@@ -1,15 +1,15 @@
 //! Copy-plan construction, copy target choice offers, validation, and stepping.
 use mtg_contracts::{
-    Definition, SpellProgram, TargetDomain, TargetSpec,
+    Definition, SpellProgram,
     kir::{Ref, RetargetMode, Verb},
 };
 
-use super::announcement::{capture_target, check_tuple_domains, freeze_target_tuple};
 use super::{AnnouncedTarget, Copied, Copies, CopyProgress, updates_for};
 use crate::engine::{
-    Answer, Candidate, Decision, Frame, InstructionOutcome, JointRule, ObjectId, PlayerId,
-    Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn, Shape, Slot, SlotRole, StackId,
-    StackInstance, StackKind, TargetEntity, TargetRoute, XBound, choices, modal, removal,
+    Answer, Binder, Candidate, Decision, Frame, InstructionOutcome, JointRule, ObjectId, Pick,
+    PlayerId, Quantity, Reason, ResolutionChoice, Resolving, Rules, RulesTxn, Shape, Slot,
+    SlotRole, StackId, StackKind, modal,
+    targets::{Targeting, must_differ},
 };
 
 impl RulesTxn {
@@ -58,26 +58,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn copy_slot_candidates(
-        &self,
-        copy: &Copies<'_>,
-        program: &SpellProgram,
-        slot: usize,
-    ) -> Result<Vec<Candidate<Rules>>, String> {
-        copy_slot_candidates(self, copy, program, slot)
-    }
-
-    #[inline]
-    pub(super) fn changed_target(
-        &mut self,
-        original: AnnouncedTarget,
-        candidate: Option<&Candidate<Rules>>,
-        mixed: bool,
-    ) -> Result<AnnouncedTarget, String> {
-        changed_target(self, original, candidate, mixed)
-    }
-
-    #[inline]
     pub(in crate::engine) fn copy_target_step(
         &mut self,
         frame: Resolving,
@@ -101,8 +81,8 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
     let Some(copier) = txn.spell_copier(frame, copier)? else {
         return Ok(None);
     };
-    let count = txn
-        .kernel_amount(frame, count)?
+    let count = Binder::resolving(txn, frame, None)?
+        .amount(txn, count)?
         .max(Quantity::zero())
         .to_u32()
         .ok_or("spell copy count limit")?;
@@ -115,9 +95,8 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             .announcement
             .clone()
             .ok_or("missing frozen spell announcement")?;
-        if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
-            announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
-            (announcement.declaration.target_players).clone_from(&live.declaration.target_players);
+        if let Some(live) = txn.live_stack_operand(&operand) {
+            announcement.targets.clone_from(&live.targets);
         } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
             announcement.targets.clone_from(&update.after);
         }
@@ -129,9 +108,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             },
             announcement,
         )
-    } else if let Some(live) =
-        txn.live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-    {
+    } else if let Some(live) = txn.live_stack_operand(&operand) {
         let copied = match live.kind {
             StackKind::Spell => {
                 let original = live.source_id()?;
@@ -152,23 +129,18 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
     } else {
         return Ok(None);
     };
-    let copy = Copies {
+    Ok(Some(Copies {
         copied,
         announcement,
         copier,
         count,
         may_retarget: *may_retarget,
-    };
-    check_tuple_domains(copy.program()?)?;
-    Ok(Some(copy))
+    }))
 }
 
 fn copy_operand_present(txn: &RulesTxn, frame: &Resolving, what: Ref) -> Result<bool, String> {
     let operand = txn.stack_operand(frame, what)?;
-    Ok(operand.event_cast.is_some()
-        || txn
-            .live_stack_operand(&operand, txn.entry(frame.stack_id)?.controller)
-            .is_some())
+    Ok(operand.event_cast.is_some() || txn.live_stack_operand(&operand).is_some())
 }
 
 fn spell_copier(
@@ -216,29 +188,29 @@ fn validate_copy_choice(
         };
     };
     let program = copy.program()?;
-    let n = copy.announcement.targets.len();
+    let original: Vec<_> = (copy.announcement.targets.iter())
+        .map(|pick| pick.target.clone())
+        .collect();
+    let n = original.len();
+    let limit = StackId(txn.state.rules.next_stack_id);
+    let valid = |chosen: &[AnnouncedTarget]| {
+        // The targets not asked for yet are still the original's.
+        let mut targets = original.clone();
+        targets[..chosen.len()].clone_from_slice(chosen);
+        txn.valid_picks(
+            program,
+            &copy.announcement.targets.retargeted(&targets),
+            copy.announcement.declaration.x.as_ref(),
+            None,
+            limit,
+        )
+    };
     if copy.copier != progress.copier
         || !copy.may_retarget
         || n == 0
         || progress.selected.len() >= n.saturating_mul(copy.count as usize)
         || (constrained(program) && !progress.selected.len().is_multiple_of(n))
-        || progress.selected.chunks(n).any(|targets| {
-            targets.iter().enumerate().any(|(slot, target)| {
-                targets[..slot].iter().enumerate().any(|(other, prior)| {
-                    distinct_slots(program, slot, other) && prior.candidate() == target.candidate()
-                })
-            })
-        })
-        || progress.selected.iter().enumerate().any(|(index, target)| {
-            !target_spec_at(program, index % n, n).is_some_and(|spec| {
-                txn.valid_tuple_target(
-                    target,
-                    spec,
-                    StackId(txn.state.rules.next_stack_id),
-                    program.uses_mixed_entity_targets(),
-                )
-            })
-        })
+        || !progress.selected.chunks(n).all(valid)
     {
         return Err("snapshot spell copy target choice invariant".into());
     }
@@ -294,14 +266,13 @@ pub(in crate::engine) fn original_targets(
         ResolutionChoice::Retarget { affected } => {
             let entry = txn.entry(*affected)?;
             let program = txn.program_for(entry)?;
-            let targets = freeze_target_tuple(entry, program)?;
-            let modes = txn.announced_modes(entry);
-            Ok(with_modes(program, &targets, 0..targets.len(), modes))
+            let targets: Vec<_> = entry.targets.placed().collect();
+            Ok(with_modes(program, &targets, txn.announced_modes(entry)))
         }
         ResolutionChoice::CopyTargets { progress } => {
             let copy = txn.copy_plan(frame)?.ok_or("missing copy plan")?;
             let program = copy.program()?;
-            let targets = &copy.announcement.targets;
+            let targets: Vec<_> = copy.announcement.targets.placed().collect();
             let asked = if !constrained(program) || targets.len() <= 1 {
                 let slot = progress
                     .selected
@@ -312,25 +283,25 @@ pub(in crate::engine) fn original_targets(
             } else {
                 0..targets.len()
             };
-            Ok(with_modes(program, targets, asked, copy.modes(txn)))
+            Ok(with_modes(program, &targets[asked], copy.modes(txn)))
         }
     }
 }
 
-/// The `asked` slots of `targets`, each with its mode's line. Modes that
-/// cannot be read leave out only the line.
+/// The `asked` picks, each with its mode's line. Modes that cannot be read
+/// leave out only the line.
 fn with_modes(
     program: &SpellProgram,
-    targets: &[AnnouncedTarget],
-    asked: std::ops::Range<usize>,
+    asked: &[(u32, &Pick)],
     modes: Result<Option<modal::AnnouncedModes>, String>,
 ) -> Vec<OriginalSlot> {
     let labels = modes.ok().flatten().map_or(vec![], |(_, labels)| labels);
     asked
-        .map(|slot| {
-            let mode = target_spec_at(program, slot, targets.len()).and_then(|spec| spec.mode);
+        .iter()
+        .map(|(slot, pick)| {
+            let mode = (program.targets.get(*slot as usize)).and_then(|spec| spec.mode);
             (
-                targets[slot].candidate(),
+                pick.target.candidate(),
                 mode.and_then(|mode| labels.get(usize::from(mode)).cloned()),
             )
         })
@@ -346,54 +317,70 @@ fn copy_target_request(
         return Ok(None);
     };
     let program = copy.program()?;
-    let n = copy.announcement.targets.len();
+    let original: Vec<_> = copy.announcement.targets.placed().collect();
+    let n = original.len();
     if n == 0 {
         return Err("missing copy target slots".into());
     }
-    if constrained(program) && n > 1 {
-        let options = (0..n)
-            .map(|index| txn.copy_slot_candidates(&copy, program, index))
-            .collect::<Result<Vec<_>, _>>()?;
+    let by = copy.targeting();
+    let together = program.targets.iter().any(|spec| spec.together.is_some());
+    if constrained(program) && (n > 1 || together) {
+        let options = alternatives(txn, &by, program, &original)?;
         return if options.iter().any(|choices| !choices.is_empty()) {
-            Ok(Some(tuple_offer(
-                txn,
-                copy.copier,
-                program,
-                &copy.announcement.targets,
-                options,
-                RetargetMode::ChooseNew,
-            )?))
+            let mode = RetargetMode::ChooseNew;
+            tuple_offer(txn, copy.copier, &by, program, &original, options, mode).map(Some)
         } else {
             Ok(None)
         };
     }
-    let slot = progress.selected.len() % n;
-    let candidates = txn.copy_slot_candidates(&copy, program, slot)?;
+    let asked = progress.selected.len() % n;
+    let options = alternatives(txn, &by, program, &original[asked..=asked])?;
+    let candidates = options.into_iter().flatten().collect::<Vec<_>>();
     Ok((!candidates.is_empty())
         .then(|| txn.pick(copy.copier, Reason::ResolveEntityChoice, candidates, 0, 1)))
 }
 
+/// The joint choice of new targets. A slot left empty keeps its target, legal
+/// or not (CR 707.10c): the way to keep one its chooser may not see, one that
+/// has left, or one of a group that no longer satisfies its own condition,
+/// which then reads only what is picked.
 pub(super) fn tuple_offer(
     txn: &RulesTxn,
     chooser: PlayerId,
+    by: &Targeting<'_>,
     program: &SpellProgram,
-    original: &[AnnouncedTarget],
+    original: &[(u32, &Pick)],
     options: Vec<Vec<Candidate<Rules>>>,
     mode: RetargetMode,
 ) -> Result<Decision<Rules>, String> {
     let mut candidates = Vec::new();
     let mut slots = Vec::new();
     let mut rules = Vec::new();
-    for (index, (old, mut choices)) in original.iter().zip(options.iter().cloned()).enumerate() {
-        let old = old.candidate();
+    let mut broken = std::collections::BTreeSet::new();
+    for spec in &program.targets {
+        let kept = (original.iter())
+            .filter(|(slot, pick)| *slot == spec.slot && stands(txn, &pick.target))
+            .map(|(_, pick)| pick.target.candidate())
+            .collect();
+        if spec.together.is_some() && !txn.holds_together(by, spec, kept)? {
+            broken.insert(spec.slot);
+        }
+    }
+    for (index, ((slot, old), mut choices)) in
+        (original.iter().zip(options.iter().cloned())).enumerate()
+    {
+        let together = (program.targets.get(*slot as usize)).is_some_and(|s| s.together.is_some());
+        let left = together && !stands(txn, &old.target);
+        let old = old.target.candidate();
         let keep = mode == RetargetMode::ChooseNew;
-        let optional = keep && txn.viewer_candidate(chooser, old.clone()).is_err();
-        if optional && options.iter().any(|choices| choices.contains(&old)) {
+        let unseen = keep && txn.viewer_candidate(chooser, old.clone()).is_err();
+        if unseen && options.iter().any(|choices| choices.contains(&old)) {
             return Err("a legal alternative has no permitted target handle".into());
         }
-        if keep && !optional {
+        if keep && !unseen && !left {
             choices.push(old);
         }
+        let optional = keep && (unseen || left || broken.contains(slot));
         let allowed = choices
             .into_iter()
             .map(|choice| {
@@ -415,13 +402,31 @@ pub(super) fn tuple_offer(
             max: 1,
             repeat: false,
         });
-        for other in 0..index {
-            if distinct_slots(program, index, other) {
+        for (other, (prior, _)) in original[..index].iter().enumerate() {
+            if must_differ(program, *slot, *prior) {
                 rules.push(JointRule::Distinct {
                     slots: vec![other as u32, index as u32],
                 });
             }
         }
+    }
+    for spec in program
+        .targets
+        .iter()
+        .filter(|spec| spec.together.is_some())
+    {
+        let own: Vec<usize> = (0..original.len())
+            .filter(|index| original[*index].0 == spec.slot)
+            .collect();
+        let members: Vec<u32> = (own.iter())
+            .flat_map(|index| slots[*index].allowed.iter().copied())
+            .collect();
+        let owner = spec.owned_by().and_then(|player| player.target_slot());
+        let own = (0..original.len())
+            .filter(|index| own.contains(index) || Some(original[*index].0) == owner)
+            .map(|index| index as u32)
+            .collect();
+        rules.extend(txn.together_rule(by, spec, own, &candidates, &members)?);
     }
     Ok(txn.decision(
         chooser,
@@ -431,137 +436,49 @@ pub(super) fn tuple_offer(
     ))
 }
 
-fn copy_slot_candidates(
+/// CR 115.7d, 707.10c: the legal targets each of these picks could change to.
+/// Keeping an original does not require that it is still legal.
+pub(super) fn alternatives(
     txn: &RulesTxn,
-    copy: &Copies<'_>,
+    by: &Targeting<'_>,
     program: &SpellProgram,
-    slot: usize,
-) -> Result<Vec<Candidate<Rules>>, String> {
-    let spec = target_spec_at(program, slot, copy.announcement.targets.len())
-        .ok_or("missing copy target spec")?;
-    target_alternatives(
-        txn,
-        spec,
-        copy.announcement.targets[slot].candidate(),
-        TargetingSpell::Copy(copy),
-        copy.announcement
-            .declaration
-            .target_players
-            .get(slot)
-            .copied(),
-    )
+    original: &[(u32, &Pick)],
+) -> Result<Vec<Vec<Candidate<Rules>>>, String> {
+    (original.iter())
+        .map(|(slot, pick)| {
+            let spec = (program.targets.get(*slot as usize)).ok_or("missing target group")?;
+            let kept = pick.target.candidate();
+            let mut legal = txn.legal_targets(by, spec, pick.player)?;
+            legal.retain(|candidate| *candidate != kept);
+            Ok(legal)
+        })
+        .collect()
 }
 
-pub(super) enum TargetingSpell<'a> {
-    Live(&'a StackInstance),
-    Copy(&'a Copies<'a>),
+/// Whether a target is still where it was announced.
+fn stands(txn: &RulesTxn, target: &AnnouncedTarget) -> bool {
+    target
+        .object()
+        .is_none_or(|object| txn.current(object).is_ok())
 }
 
-pub(super) fn target_alternatives(
-    txn: &RulesTxn,
-    spec: &TargetSpec,
-    original: Candidate<Rules>,
-    spell: TargetingSpell<'_>,
-    pick: Option<PlayerId>,
-) -> Result<Vec<Candidate<Rules>>, String> {
-    let (controller, exclude) = match &spell {
-        TargetingSpell::Live(entry) => (entry.controller, Some(entry.id)),
-        TargetingSpell::Copy(copy) => (copy.copier, None),
-    };
-    let mut candidates = Vec::new();
-    match spec.domain {
-        TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => {
-            candidates.extend(
-                txn.eligible_players(&spec.domain, controller)?
-                    .into_iter()
-                    .map(|player| Candidate::Player { player }),
-            );
-        }
-        TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-            candidates.extend(
-                txn.targetable_players(controller)?
-                    .into_iter()
-                    .map(|player| Candidate::Player { player }),
-            );
-            for row in txn.state.rules.objects.values() {
-                let object = row.id;
-                if txn.damage_target_legal(
-                    TargetEntity::Object { object },
-                    controller,
-                    spec.domain == TargetDomain::PlayerOrPlaneswalker,
-                    || match &spell {
-                        TargetingSpell::Live(entry) => txn.targeting_characteristics(entry),
-                        TargetingSpell::Copy(copy) => {
-                            Ok(std::borrow::Cow::Borrowed(copy.characteristics()))
-                        }
-                    },
-                )? {
-                    candidates.push(Candidate::Object { object });
-                }
-            }
-        }
-        _ => {
-            if matches!(
-                spec.domain,
-                TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
-            ) {
-                candidates.extend(
-                    txn.eligible_stack_targets_for(spec, controller, exclude)
-                        .into_iter()
-                        .map(|stack| Candidate::Stack { stack }),
-                );
-            }
-            if !matches!(spec.domain, TargetDomain::Stack { .. }) {
-                for row in txn.state.rules.objects.values() {
-                    let legal = match &spell {
-                        TargetingSpell::Live(entry) => {
-                            txn.object_target_legal_for(entry, row.id, spec, pick)?
-                        }
-                        TargetingSpell::Copy(copy) => {
-                            let ability = copy.ability();
-                            txn.object_target_legal_by(
-                                row.id,
-                                controller,
-                                copy.characteristics(),
-                                ability.and_then(|entry| entry.source),
-                                spec,
-                                XBound::Entry(copy.announcement.declaration.x.as_ref()),
-                                removal::TargetBinding {
-                                    entry: ability,
-                                    pick,
-                                },
-                            )?
-                        }
-                    };
-                    if legal {
-                        candidates.push(Candidate::Object { object: row.id });
-                    }
-                }
-            }
-        }
-    }
-    // CR 115.7d, 707.10c: retaining an original does not require present legality.
-    candidates.retain(|candidate| *candidate != original);
-    Ok(candidates)
-}
-
-fn changed_target(
+pub(super) fn changed_target(
     txn: &mut RulesTxn,
-    original: AnnouncedTarget,
+    original: &AnnouncedTarget,
     candidate: Option<&Candidate<Rules>>,
-    mixed: bool,
 ) -> Result<AnnouncedTarget, String> {
-    let Some(candidate) = candidate.filter(|candidate| **candidate != original.candidate()) else {
-        return Ok(original);
-    };
-    let route = match original {
-        AnnouncedTarget::Player { .. } => TargetRoute::Player,
-        AnnouncedTarget::Entity { .. } => TargetRoute::Entity,
-        _ if mixed => TargetRoute::StackOrBattlefield,
-        AnnouncedTarget::Object { .. } => TargetRoute::Object,
-        AnnouncedTarget::Stack { .. } => TargetRoute::Stack,
-    };
-    capture_target(txn, route, candidate)
+    match candidate.filter(|candidate| **candidate != original.candidate()) {
+        Some(candidate) => txn.capture_target(candidate),
+        None => Ok(original.clone()),
+    }
+}
+
+/// Whether some of the picks must differ from others, so that they are
+/// chosen together.
+fn constrained(program: &SpellProgram) -> bool {
+    (program.targets.iter()).any(|spec| {
+        spec.number.is_several() || !spec.distinct_from.is_empty() || spec.together.is_some()
+    })
 }
 
 fn copy_target_step(
@@ -572,21 +489,19 @@ fn copy_target_step(
     let Some(copy) = txn.copy_plan(&frame)? else {
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
     };
-    let n = copy.announcement.targets.len();
+    let mut originals: Vec<_> = (copy.announcement.targets.iter())
+        .map(|pick| pick.target.clone())
+        .collect();
+    let n = originals.len();
     if n == 0 {
         return Err("missing copy target slots".into());
     }
     let total = n
         .checked_mul(copy.count as usize)
         .ok_or("copy target resource limit")?;
-    let slot = progress.selected.len() % n;
-    let mixed = target_spec_at(copy.program()?, slot, n)
-        .is_some_and(|spec| spec.domain == TargetDomain::StackOrBattlefield);
-    let originals = if n > 1 && constrained(copy.program()?) {
-        copy.announcement.targets
-    } else {
-        vec![copy.announcement.targets[slot].clone()]
-    };
+    if n == 1 || !constrained(copy.program()?) {
+        originals = vec![originals.swap_remove(progress.selected.len() % n)];
+    }
     if txn.copy_target_request(&frame, &progress)?.is_some() {
         let pending = txn
             .rules_mut()
@@ -608,7 +523,7 @@ fn copy_target_step(
             };
             progress
                 .selected
-                .push(txn.changed_target(original, candidate, mixed)?);
+                .push(changed_target(txn, &original, candidate)?);
         }
     } else {
         progress.selected.extend(originals);
@@ -621,34 +536,4 @@ fn copy_target_step(
         return Ok(());
     }
     txn.place_spell_copies(frame, &progress.selected)
-}
-
-/// CR 707.10c: copies and retargeting keep precisely the chosen occurrences.
-pub(super) fn target_spec_at(
-    program: &SpellProgram,
-    slot: usize,
-    count: usize,
-) -> Option<&TargetSpec> {
-    choices::target_bindings(program, count)
-        .ok()?
-        .nth(slot)
-        .map(|(spec, _, _)| spec)
-}
-
-pub(super) fn distinct_slots(program: &SpellProgram, slot: usize, other: usize) -> bool {
-    program.target_group().is_some()
-        || program.variable_target_count().is_some()
-        || program.targets[slot.max(other)]
-            .announcement
-            .distinct_from
-            .contains(&(slot.min(other) as u32))
-}
-
-fn constrained(program: &SpellProgram) -> bool {
-    program.target_group().is_some()
-        || program.variable_target_count().is_some()
-        || program
-            .targets
-            .iter()
-            .any(|spec| !spec.announcement.distinct_from.is_empty())
 }

@@ -1,5 +1,5 @@
 import type { AdviceRequest, AutopilotAsk } from '../decisions/payment.ts';
-import type { AutopilotResult, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, RejectionReason, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
+import type { AutopilotResult, CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceResponse, RejectionReason, SeatResume, ResolvedPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type ConcedeIntent, type DecisionIntent } from './command.ts';
@@ -10,7 +10,11 @@ export type { DraftCheckResponse };
 export type CombatDraft = DraftCheckRequest['draft'];
 export type CheckDraft = (request: Omit<DraftCheckRequest, 'protocol_version'>, signal: AbortSignal) => Promise<DraftCheckResponse | null>;
 
+export type FindCardNames = (request: Omit<CardNamesRequest, 'protocol_version'>, signal: AbortSignal) => Promise<CardNamesResponse['found'] | null>;
+
 export interface ReadTransport {
+  /** The host's search of every card name a player may choose. */
+  cardNames?: FindCardNames;
   checkDraft?: CheckDraft;
   /** Remaining server-requested read cooldown, confined to this authorization. */
   retryAfter?(): number;
@@ -105,6 +109,11 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     const run = this.#run;
     if (!run || !this.#current(run) || !run.transport?.checkDraft) return null;
     return run.transport.checkDraft(request, AbortSignal.any([signal, run.cancel.signal]));
+  };
+  cardNames: FindCardNames = async (request, signal) => {
+    const run = this.#run;
+    if (!run || !this.#current(run) || !run.transport?.cardNames) return null;
+    return run.transport.cardNames(request, AbortSignal.any([signal, run.cancel.signal]));
   };
   /** Payment advice for a decision of this authorization; null without a
    * current session. The read ends with the session or the caller's signal. */

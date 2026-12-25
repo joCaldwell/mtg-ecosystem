@@ -66,7 +66,10 @@ impl Reader<'_> {
         if let (Self::Installed { bound, .. }, PlayerExpr::Is { who }) = (self, who) {
             return bound.player(who) == Some(player);
         }
-        txn.static_player(who, self.you(), player)
+        match self {
+            Self::Static(holder) => txn.static_player(who, txn.seats(holder), player),
+            Self::Installed { you, .. } => txn.static_player(who, you, player),
+        }
     }
 
     /// Whether the permanent `object`, as it is now, is in `scope`.
@@ -106,7 +109,7 @@ pub(in crate::engine) fn unnamed_rest(
     scope
         .controllers()
         .all(|who| bound.player(who) == Some(controller))
-        .then(|| rest.without_named_controllers())
+        .then(|| bound.told(&rest.without_named_controllers()))
 }
 
 /// One replacement effect that exists now: a functioning static ability's or
@@ -264,7 +267,7 @@ pub(in crate::engine) fn watches_permanent(
     if filter.0.is_empty() {
         return Ok(true);
     }
-    permanent_meets(txn, &filter, effects::Holder::of(holder), object)
+    permanent_meets(txn, &filter, effects::Holder::of(txn, holder), object)
 }
 
 /// CR 611.2c: whether an installed effect watches what happens to the
@@ -293,13 +296,7 @@ fn permanent_meets(
     object: ObjectId,
 ) -> Result<bool, String> {
     let before = txn.object_before(object)?;
-    txn.declaration_predicate(
-        filter,
-        holder,
-        &before.restored_object(),
-        &before.characteristics,
-        &before.keyword_names(),
-    )
+    txn.static_predicate(filter, holder, &effects::Facts::was(&before))
 }
 
 /// The replacement effects instructions installed, by age, with what each

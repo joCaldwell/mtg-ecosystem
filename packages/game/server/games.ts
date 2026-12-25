@@ -165,12 +165,34 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return final.admission;
   }
 
-  /** Starts a game from a board, `opponents` in seats 1-3. `deckId` is the deck
+  /** Resolve only physical cards in the admitted board, never a token or an arbitrary URL. */
+  function boardLooks(board: BoardStart, ids: Record<string, string>) {
+    const looks: Record<string, string> = Object.create(null);
+    const add = (handle: string, oracle: string) => {
+      if (!Object.hasOwn(ids, handle)) return;
+      const look = ports.cardLook(oracle, ids[handle]!);
+      if (look) looks[handle] = look;
+    };
+    for (const player of board.seats) {
+      for (const zone of ["command", "library", "hand", "graveyard", "exile"] as const)
+        for (const card of player[zone]) add(card.handle, card.oracle_id);
+    }
+    for (const permanent of board.battlefield) {
+      for (const { handle, kind } of [permanent, ...permanent.merged ?? []]) {
+        if ("card" in kind) add(handle, kind.card.oracle_id);
+        if ("copy" in kind && kind.copy.card) add(handle, kind.copy.card);
+      }
+    }
+    return Object.keys(looks).length ? looks : undefined;
+  }
+
+  /** Starts a game from a board, `opponents` in every seat but 0 and `seats` the
+   * playtest's seat for each. `deckId` is the deck
    * whose playtest the board came from. */
-  async function launchBoard(actor: Actor, board: BoardStart, opponents: Opponents, deckId: number, requestId: string, server?: string): Promise<GameLaunchResult<BoardAdmission>> {
+  async function launchBoard(actor: Actor, board: BoardStart, opponents: Opponents, seats: number[], deckId: number, requestId: string, server?: string, printings?: Record<string, string>): Promise<GameLaunchResult<BoardAdmission>> {
     if (closed) return { admission: unavailable("native_unavailable") };
     validLaunch(requestId, server);
-    const inputHash = hash([{ board, opponents, deck_id: deckId }, server ?? null]);
+    const inputHash = hash([{ board, opponents, seats, deck_id: deckId, printings }, server ?? null]);
     const previous = await sql(() => launched(actor, requestId, inputHash));
     // Resuming a board game never answers for a deck.
     if (previous) return resume(actor, previous.id) as Promise<GameLaunchResult<BoardAdmission>>;
@@ -185,7 +207,11 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const host = adapterFor({ server });
       if (!host || !browserQualified({ server }, host) || !sameIdentity(admission.identity, host.identity)) return null;
       requireNoOpenGame(actor);
-      const fresh: GameRecord = { ...newRecord(deck, null, admission.identity, server), opponents };
+      const fresh: GameRecord = { ...newRecord(deck, null, admission.identity, server), opponents, board_seats: seats };
+      if (printings) {
+        const looks = boardLooks(board, printings);
+        if (looks) fresh.board_looks = looks;
+      }
       insertLaunch(actor, requestId, inputHash, fresh);
       db.prepare("INSERT INTO game_boards(game_id,board_json) VALUES(?,?)").run(fresh.id, JSON.stringify(board));
       return fresh;
@@ -301,6 +327,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     const candidate: GameRecord = {
       ...newRecord(source.deck, source.bots, source.identity, source.server),
       ...(source.opponents ? { opponents: source.opponents } : {}),
+      ...(source.board_looks && { board_looks: source.board_looks }),
+      ...(source.board_seats && { board_seats: source.board_seats }),
       practice: locator,
     };
     const cleanupCandidate = () => {
@@ -588,7 +616,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (!sameIdentity(game.identity, native.identity)) throw fault ? new ServiceError("The game server has updated since this game stopped, so its board can't be kept.", 409) : away();
       const { before, started, answer } = await call(signal => native.board(structuredClone(game), signal)).catch(() => { throw away(); });
       await sql(() => read(actor, id));
-      return answer.state === "ready" ? { state: "ready", before, started, export: answer.export } : { state: "not_now", reason: answer.reason };
+      return answer.state === "ready" ? { state: "ready", before, started, export: answer.export, seats: game.board_seats! } : { state: "not_now", reason: answer.reason };
     },
     get: (actor: Actor, id: string) => sql(() => ownerRecord(readRow(actor, id))),
     list: (actor: Actor) => sql(() => {

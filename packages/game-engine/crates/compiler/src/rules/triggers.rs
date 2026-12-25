@@ -48,8 +48,6 @@ pub(crate) fn cast_trigger(
     Ok(EventPattern::Cast {
         caster,
         spell,
-        targets_source: false,
-        target: Pred::default(),
         from,
         not_from,
     })
@@ -103,8 +101,6 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
         second: Box::new(EventPattern::Cast {
             caster: player,
             spell: move_subject(&what, false).ok_or_else(|| field("what"))?,
-            targets_source: false,
-            target: Pred::default(),
             from,
             not_from,
         }),
@@ -149,7 +145,8 @@ fn event_caster(who: &ast::PlayerRef, context: Context) -> Result<PlayerExpr, Fa
         ast::PlayerRef::You(_) => Ok(PlayerExpr::you(context)),
         ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
         ast::PlayerRef::AnOpponent(_) => Ok(PlayerExpr::opponents(context)),
-        _ => Err(unsupported("trigger.who", "unsupported caster relation")),
+        other => crate::operands::chosen_player(other, true)
+            .ok_or_else(|| unsupported("trigger.who", "unsupported caster relation")),
     }
 }
 
@@ -189,8 +186,8 @@ pub(crate) fn triggered_effects(
             },
         ] = effects
         && bindings.as_ref().is_none_or(Vec::is_empty)
-        && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
-        && untapped.effect == ast::EffectVariant105Effect::Untap
+        && let [untap @ ast::Effect::Variant104(untapped)] = steps.as_slice()
+        && untapped.effect == ast::EffectVariant104Effect::Untap
         && untap.first_unread_field(&["what"]).is_none()
         && matches!(untapped.what.as_ref(), ast::ObjectRef::All(all)
             if present_fields(&all.filter) == ["types", "control"]

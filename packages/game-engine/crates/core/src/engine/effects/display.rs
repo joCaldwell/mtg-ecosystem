@@ -7,8 +7,8 @@ use mtg_contracts::kir::{
     CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, Destination,
     EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, LibraryPlace,
     NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
-    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, Supertype, TokenChange,
-    Verb, Waits, ZoneExpr,
+    ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb,
+    Waits, ZoneExpr,
 };
 use mtg_contracts::{ManaPurchase, ManaSpendEffect, mana_spend::CostMark};
 use mtg_view::{
@@ -322,8 +322,7 @@ pub(in crate::engine) fn noun_phrase(
                 Atom::Type { .. }
                     | Atom::Subtype { .. }
                     | Atom::NotSubtype { .. }
-                    | Atom::Basic
-                    | Atom::Legendary
+                    | Atom::Supertype { .. }
                     | Atom::AnyOf { .. }
             )
         {
@@ -358,18 +357,19 @@ pub(in crate::engine) fn noun_phrase(
             Atom::NotType { kind } => before.push(format!("non{}", kind_word(*kind))),
             Atom::Subtype { subtype } => subtypes.push(subtype.clone()),
             Atom::NotSubtype { subtype } => before.push(format!("non-{subtype}")),
-            Atom::Legendary => before.push("legendary".into()),
-            Atom::Basic => before.push("basic".into()),
+            Atom::Supertype { supertype } => before.push(supertype.word().into()),
+            Atom::NotSupertype { supertype } => before.push(format!("non{}", supertype.word())),
             Atom::Tapped => before.push("tapped".into()),
             Atom::Untapped => before.push("untapped".into()),
             Atom::FaceUp => before.push("face-up".into()),
             Atom::FaceDown => before.push("face-down".into()),
             Atom::Attacking { .. } => before.push("attacking".into()),
-            Atom::Blocking => before.push("blocking".into()),
+            Atom::Blocking { attacker: None } => before.push("blocking".into()),
+            Atom::Blocked { by: None } => before.push("blocked".into()),
+            Atom::Equipped => before.push("equipped".into()),
+            Atom::Enchanted => before.push("enchanted".into()),
+            Atom::BackFaceUp => before.push("transformed".into()),
             Atom::Modified => before.push("modified".into()),
-            Atom::NotLegendary => before.push("nonlegendary".into()),
-            Atom::NotBasic => before.push("nonbasic".into()),
-            Atom::Snow => before.push("snow".into()),
             Atom::Color { color } => before.push(color.word().into()),
             Atom::NotColor { color } => {
                 if *color == Color::C {
@@ -585,6 +585,11 @@ fn purchase_text(purchase: &ManaPurchase, viewer: PlayerId, owner: PlayerId) -> 
     }
 }
 
+/// What a rule on mana that `viewer` could add says.
+pub(in crate::engine) fn mana_rule_label(rule: &ManaUnitRule, viewer: PlayerId) -> String {
+    format_mana_rule(rule, viewer, viewer).label
+}
+
 /// What a rule on mana says, for a chip of the pool and for a spend control.
 fn format_mana_rule(rule: &ManaUnitRule, viewer: PlayerId, owner: PlayerId) -> VisibleManaRule {
     let list = |purchases: &[ManaPurchase]| {
@@ -667,10 +672,14 @@ fn fallback(kind: &str, source: &str) -> String {
 fn cast_zone(from: Option<HistoryZone>, caster: PlayerId, viewer: PlayerId) -> String {
     match from {
         None | Some(HistoryZone::Any) => String::new(),
-        Some(HistoryZone::OwnHand) => format!(" from {} hand", own(viewer, caster)),
+        Some(HistoryZone::OwnHand | HistoryZone::YourHand) => {
+            format!(" from {} hand", own(viewer, caster))
+        }
         Some(HistoryZone::Hand) => " from a hand".into(),
         Some(HistoryZone::Graveyard) => " from a graveyard".into(),
-        Some(HistoryZone::OwnGraveyard) => format!(" from {} graveyard", own(viewer, caster)),
+        Some(HistoryZone::OwnGraveyard | HistoryZone::YourGraveyard) => {
+            format!(" from {} graveyard", own(viewer, caster))
+        }
         Some(HistoryZone::Exile) => " from exile".into(),
         Some(HistoryZone::Battlefield) => " from the battlefield".into(),
         Some(HistoryZone::Command) => " from the command zone".into(),
@@ -908,7 +917,7 @@ fn prevention_followup(
 fn ref_name(r: &Ref, source: &str, recipient: Option<&str>) -> Option<String> {
     match r {
         Ref::Source => Some(source.to_owned()),
-        Ref::Target { slot: 0 } | Ref::Recipient => recipient.map(str::to_owned),
+        Ref::Target { slot: 0, .. } | Ref::Recipient => recipient.map(str::to_owned),
         _ => None,
     }
 }
@@ -933,6 +942,19 @@ pub(in crate::engine) fn format_condition(
             }
             None
         }
+        Cond::Compare {
+            left:
+                Amount::CountersOn {
+                    object,
+                    counter: Some(kind),
+                },
+            cmp: Cmp::AtLeast,
+            right: Amount::Fixed { value },
+        } if *value == Quantity::from(1) => {
+            let obj = ref_name(object, source, recipient)?;
+            let counter = format!("{} counter", counter_kind_label(kind));
+            Some(format!("{obj} has {} on it", article(&counter)))
+        }
         Cond::Satisfies { object, filter } => {
             let obj = ref_name(object, source, recipient)?;
             if filter.0.is_empty() {
@@ -946,19 +968,13 @@ pub(in crate::engine) fn format_condition(
                     Atom::FaceUp => states.push("face-up"),
                     Atom::FaceDown => states.push("face-down"),
                     Atom::Attacking { .. } => states.push("attacking"),
-                    Atom::Blocking => states.push("blocking"),
+                    Atom::Blocking { attacker: None } => states.push("blocking"),
                     Atom::ControlledBy { player } if filter.0.len() == 1 => {
                         let who = controller_of(player, controller)?;
                         return Some(format!("{} {obj}", controls(viewer, who)));
                     }
-                    Atom::Counters {
-                        counter: Some(kind),
-                        cmp: Cmp::AtLeast,
-                        value,
-                    } if filter.0.len() == 1 && *value == Quantity::from(1) => {
-                        let counter = format!("{} counter", counter_kind_label(kind));
-                        return Some(format!("{obj} has {} on it", article(&counter)));
-                    }
+                    Atom::Equipped => states.push("equipped"),
+                    Atom::Enchanted => states.push("enchanted"),
                     _ => return None,
                 }
             }
@@ -974,6 +990,7 @@ pub(in crate::engine) fn format_condition(
                 .collect();
             Some(parts?.join(" and "))
         }
+        Cond::ChoseWord { word, .. } => Some(format!("{word} was chosen")),
         Cond::DayNight { is } => Some(match is {
             mtg_contracts::kir::DayNight::Day => "it\u{2019}s day".into(),
             mtg_contracts::kir::DayNight::Night => "it\u{2019}s night".into(),
@@ -1215,15 +1232,13 @@ fn change_text(
 fn type_text(change: &Change, plural: bool) -> Option<String> {
     let verb = |singular: &'static str, many: &'static str| if plural { many } else { singular };
     match change {
-        Change::AddSupertype { supertype } => Some(format!(
-            "{} {}",
-            verb("is", "are"),
-            supertype_word(*supertype)
-        )),
+        Change::AddSupertype { supertype } => {
+            Some(format!("{} {}", verb("is", "are"), supertype.word()))
+        }
         Change::RemoveSupertype { supertype } => Some(format!(
             "{} {}",
             verb("isn\u{2019}t", "aren\u{2019}t"),
-            supertype_word(*supertype)
+            supertype.word()
         )),
         Change::RemoveCardTypes { kinds } => {
             let words: Vec<String> = kinds.iter().map(|&k| kind_word(k).into()).collect();
@@ -1237,14 +1252,6 @@ fn type_text(change: &Change, plural: bool) -> Option<String> {
             .then(|| format!("{} all creature types", verb("loses", "lose"))),
         Change::AllCreatureTypes => Some(format!("{} all creature types", verb("has", "have"))),
         _ => None,
-    }
-}
-
-fn supertype_word(supertype: Supertype) -> &'static str {
-    match supertype {
-        Supertype::Basic => "basic",
-        Supertype::Legendary => "legendary",
-        Supertype::Snow => "snow",
     }
 }
 
@@ -1549,8 +1556,7 @@ where
             _ => None,
         },
         ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::UntapSkip { target, .. }
-        | ResolvedEffectKind::Copy { target, .. } => Some(*target),
+        | ResolvedEffectKind::UntapSkip { target, .. } => Some(*target),
         ResolvedEffectKind::Combat {
             affects: CombatScope::Target { target },
             ..
@@ -1828,7 +1834,8 @@ where
             text = format!("Doesn\u{2019}t untap during {whose} {step}");
             (cards, affects) = one_target(*target)?;
         }
-        ResolvedEffectKind::Copy { target, values } => {
+        ResolvedEffectKind::Copy { targets, values } => {
+            let target = targets.first().ok_or("copy effect on nothing")?;
             mark = EffectMark::new(EffectMarkIcon::Shift, EffectMarkTone::Neutral);
             let copied_oid = txn.copied_name(viewer, *target, values)?;
             let copied = copied_oid
@@ -1842,7 +1849,14 @@ where
                 Some(name) => format!("Copy of {name}"),
                 None => fallback("Copy", &source_name),
             };
-            (cards, affects) = one_target(*target)?;
+            if targets.len() == 1 {
+                (cards, affects) = one_target(*target)?;
+            } else {
+                for (_, current, handle) in set_views(targets)? {
+                    cards.extend(current.map(|_| handle));
+                }
+                affects = Some(format!("{} permanents", cards.len()));
+            }
         }
         ResolvedEffectKind::Combat {
             affects: scope,
@@ -2162,8 +2176,8 @@ where
                                     mana.map(|mana| decision_context::mana_symbols(&mana))
                                         .unwrap_or_default(),
                                     match change {
-                                        SpellCostChange::Reduce { .. } => "less",
-                                        SpellCostChange::Increase { .. } => "more",
+                                        ManaChange::Reduce { .. } => "less",
+                                        ManaChange::Increase { .. } => "more",
                                     }
                                 )
                             }
@@ -2292,7 +2306,7 @@ where
             let perm_text = perm_text.map(|t| t + if flashback { " with flashback" } else { "" });
             let price = cost
                 .as_ref()
-                .filter(|cost| **cost != mtg_contracts::kir::PermissionCost::free())
+                .filter(|cost| **cost != mtg_contracts::kir::PlayPrice::free())
                 .and_then(|cost| cost.stated_mana())
                 .map_or_else(String::new, |mana| {
                     format!(" for {}", decision_context::mana_symbols(mana))

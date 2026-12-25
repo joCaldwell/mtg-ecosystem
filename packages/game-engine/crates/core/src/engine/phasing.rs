@@ -312,7 +312,7 @@ fn validate_phasing_state(txn: &RulesTxn) -> Result<(), String> {
             PhaseReturn::Direct {
                 controller_at_phase_out,
                 ..
-            } if controller_at_phase_out.0 >= 4 => {
+            } if !txn.seating().has(controller_at_phase_out) => {
                 return Err("invalid phasing return seat".into());
             }
             // CR 702.26g: an indirect member's host is a phased-out
@@ -394,6 +394,7 @@ fn phase_in_for_next_untap(
     }
     txn.reconcile_controllers()?;
     for &id in &ids {
+        last_known::forget_undone(txn.rules_mut(), id);
         tokens::settle_entry(txn, id, tokens::Entry::PhasedIn)?;
     }
     Ok(ids)

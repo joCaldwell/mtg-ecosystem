@@ -42,20 +42,12 @@ pub(crate) fn board_filter(
         return Err(operand("filter", "other"));
     }
     plain.other = None;
-    // The history clause is lowered first, so its own refusals name it.
-    let mut history = Vec::new();
-    if let Some(clause) = plain.combat_history.take() {
-        history.push(combat_history(&clause, "filter")?);
-    }
-    if let Some(clause) = plain.zone_change_history.take() {
-        history.push(zone_change_history(&clause, None, "filter")?);
-    }
     let site = FilterSite {
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))
     };
+    let plain = crate::references::copied(filter, plain);
     let mut pred = lower_filter_for(&plain, &site)?;
-    pred.0.extend(history);
     pred.0.extend(other.map(|object| Atom::IsNot { object }));
     Ok(pred)
 }
@@ -83,6 +75,66 @@ pub(crate) fn excluded_object(filter: &ast::ObjectFilter) -> Result<Option<kir::
         }
         _ => return Err(operand("filter", "other:referent")),
     }))
+}
+
+/// CR 301.5, 303.4, 509.1g-h: what a printed "attached to", "blocking" or
+/// "blocked by" says, the other object named by `name`.
+pub(crate) fn relations(
+    filter: &ast::ObjectFilter,
+    mut name: impl FnMut(&ast::ObjectRef) -> Result<kir::Ref, Failure>,
+) -> Result<Vec<Atom>, Failure> {
+    let mut atoms = vec![];
+    match filter.attached_to.as_deref() {
+        None => {}
+        // CR 303.4: a plural that names no other object is the enchanted player.
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host))
+            if matches!(**host, ast::ObjectRef::Them(_))
+                && crate::references::names_source(host) =>
+        {
+            return Err(operand("filter", "attached_to:player"));
+        }
+        Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {
+            atoms.push(Atom::AttachedTo { host: name(host)? });
+        }
+        Some(_) => return Err(operand("filter", "attached_to:player")),
+    }
+    if let Some(attacker) = filter.blocking.as_deref() {
+        atoms.push(Atom::Blocking {
+            attacker: Some(name(attacker)?),
+        });
+    }
+    if let Some(blocker) = filter.blocked_by.as_deref() {
+        atoms.push(Atom::Blocked {
+            by: Some(name(blocker)?),
+        });
+    }
+    Ok(atoms)
+}
+
+/// Takes them out of a copy of the printed filter.
+pub(crate) fn take_relations(filter: &mut ast::ObjectFilter) {
+    filter.attached_to = None;
+    filter.blocking = None;
+    filter.blocked_by = None;
+}
+
+/// CR 201.5, 303.4, 301.5, 608.2c: the object `node` names where no
+/// instruction binds one: the ability's source, what that is attached to or
+/// the object its trigger event names.
+pub(crate) fn standing_object(node: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
+    if crate::references::grantor(node) {
+        return Err(operand("filter", "relation:grantor"));
+    }
+    if crate::references::names_source(node) {
+        return Ok(kir::Ref::Source);
+    }
+    if crate::references::names_attached_host(node) {
+        return Ok(kir::Ref::AttachedTo);
+    }
+    crate::references::object(node)
+        .and_then(|resolved| resolved.event_object_role())
+        .map(|role| kir::Ref::EventObject { role })
+        .ok_or_else(|| operand("filter", "relation:referent"))
 }
 
 /// "artifact or enchantment": one `allOf` group of single-type alternatives.
@@ -115,6 +167,15 @@ pub(crate) fn type_alternatives(
 /// atom, in this fixed order; a term with no atom rejects the operand.
 pub(crate) fn lower_filter(filter: &ast::ObjectFilter, context: Context) -> Result<Pred, Failure> {
     lower_filter_for(filter, &FilterSite::new(PlayerExpr::you(context)))
+}
+
+/// CR 702: a keyword a thing is said to have.
+pub(crate) fn held_keyword(name: &str) -> Option<KeywordAbility> {
+    spelled(match name {
+        "first-strike" => "first strike",
+        "double-strike" => "double strike",
+        other => other,
+    })
 }
 
 /// CR 608.2h: a board filter one bound object is tested against, as it is
@@ -169,25 +230,12 @@ pub(crate) fn lower_filter_for(
     let (you, announced_bound, source_choice) = (&site.you, site.announced, site.source_choice);
     if let Some(field) = present_fields(filter)
         .into_iter()
-        .find(|field| !BOARD_FILTER_TERMS.contains(field))
+        .find(|field| !BOARD_FILTER_TERMS.contains(field) && !CHOSEN_TERMS.contains(field))
     {
         return Err(operand("filter", field));
     }
-    let mut atoms = vec![];
-    if let Some(chosen) = &filter.chosen_type {
-        atoms.push(chosen_type_atom(
-            chosen.kind.is_some(),
-            false,
-            source_choice,
-        )?);
-    }
-    if let Some(chosen) = &filter.not_chosen_type {
-        atoms.push(chosen_type_atom(
-            chosen.kind.is_some(),
-            true,
-            source_choice,
-        )?);
-    }
+    let mut atoms = relations(filter, standing_object)?;
+    atoms.extend(chosen_terms(filter, source_choice, "filter")?);
     // CR 110.1: "permanent" names the zone, which the set already fixes.
     match &filter.cls {
         None | Some(ast::ObjectFilterCls::Permanent) => {}
@@ -215,25 +263,17 @@ pub(crate) fn lower_filter_for(
             kind: card_kind(kind, "filter")?,
         });
     }
-    for (list, field, legendary, basic) in [
-        (
-            &filter.supertypes,
-            "supertypes",
-            Atom::Legendary,
-            Atom::Basic,
-        ),
-        (
-            &filter.non_supertypes,
-            "non_supertypes",
-            Atom::NotLegendary,
-            Atom::NotBasic,
-        ),
+    for (list, field, has) in [
+        (&filter.supertypes, "supertypes", true),
+        (&filter.non_supertypes, "non_supertypes", false),
     ] {
-        for supertype in listed(list, field)? {
-            atoms.push(match supertype.as_str() {
-                "legendary" => legendary.clone(),
-                "basic" => basic.clone(),
-                other => return Err(operand("filter", format!("{field}:{other}"))),
+        for name in listed(list, field)? {
+            let supertype = kir::Supertype::named(name)
+                .ok_or_else(|| operand("filter", format!("{field}:{name}")))?;
+            atoms.push(if has {
+                Atom::Supertype { supertype }
+            } else {
+                Atom::NotSupertype { supertype }
             });
         }
     }
@@ -254,6 +294,7 @@ pub(crate) fn lower_filter_for(
         });
     }
     atoms.extend(name_atoms(filter, "filter")?);
+    atoms.extend(history_terms(filter, "filter")?);
     for c in listed(&filter.colors, "colors")? {
         atoms.push(Atom::Color { color: color(c) });
     }
@@ -262,14 +303,14 @@ pub(crate) fn lower_filter_for(
     }
     lower_color_cardinality(filter, &mut atoms)?;
     if let Some(player) = filter.controlled_by.as_deref() {
-        if !matches!(player, ast::PlayerRef::EnchantedPlayer(_)) {
-            return Err(operand("filter", "controlled_by"));
-        }
-        atoms.push(Atom::ControlledBy {
-            player: PlayerExpr::Is {
+        let player = match player {
+            ast::PlayerRef::EnchantedPlayer(_) => PlayerExpr::Is {
                 who: kir::Ref::AttachedPlayer,
             },
-        });
+            other => chosen_player(other, source_choice)
+                .ok_or_else(|| operand("filter", "controlled_by"))?,
+        };
+        atoms.push(Atom::ControlledBy { player });
     }
     if let Some(control) = &filter.control {
         atoms.push(lower_control(control, you)?);
@@ -280,23 +321,10 @@ pub(crate) fn lower_filter_for(
         });
     }
     for status in listed(&filter.status, "status")? {
-        atoms.push(match status.as_str() {
-            "tapped" => Atom::Tapped,
-            "untapped" => Atom::Untapped,
-            "face-up" => Atom::FaceUp,
-            "face-down" => Atom::FaceDown,
-            "attacking" => Atom::Attacking { defender: None },
-            "unblocked" => Atom::Unblocked,
-            "modified" => Atom::Modified,
-            "equipped" => Atom::Equipped,
-            "goaded" => Atom::Designated {
-                designation: kir::ObjectDesignation::Goaded,
-            },
-            "monstrous" => Atom::Designated {
-                designation: kir::ObjectDesignation::Monstrous,
-            },
-            other => return Err(operand("filter", format!("status:{other}"))),
-        });
+        atoms.push(
+            crate::compose::condition::status_atom(status)
+                .ok_or_else(|| operand("filter", format!("status:{status}")))?,
+        );
     }
     if let Some(defenders) = &filter.attacking {
         atoms.push(Atom::Attacking {
@@ -313,12 +341,7 @@ pub(crate) fn lower_filter_for(
         (&filter.without_ability, "without_ability", false),
     ] {
         for ability in listed(list, field)? {
-            let name = match ability.as_str() {
-                "first-strike" => "first strike",
-                "double-strike" => "double strike",
-                other => other,
-            };
-            let keyword = spelled::<KeywordAbility>(name)
+            let keyword = held_keyword(ability)
                 .ok_or_else(|| operand("filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }
@@ -334,7 +357,7 @@ pub(crate) fn lower_filter_for(
             .flatten();
         atoms.push(match measured {
             Some(value) => measured_property(property, value)?,
-            None => filter_property(property, announced_bound)?,
+            None => filter_property(property, announced_bound, source_choice)?,
         });
     }
     // CR 108.3, 110.2: ownership is independent of current control.
@@ -453,7 +476,7 @@ pub(crate) fn attacked_player(
         ast::PlayerRef::You(_) => you.clone(),
         ast::PlayerRef::AnOpponent(_) => PlayerExpr::opponents_of(you.clone()),
         ast::PlayerRef::APlayer(_) => PlayerExpr::EachPlayer,
-        _ => return Err(reject("player")),
+        other => chosen_player(other, true).ok_or_else(|| reject("player"))?,
     };
     let test = kir::AttackDefenderTest {
         player: Some(kir::AttackPlayerTest::Player { who }),
@@ -581,16 +604,22 @@ fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
     Some(Atom::AnyOf { alternatives })
 }
 
-/// CR 107.3a, 608.2h: only a site with an announced X can read it
-/// as a comparison bound. Strict inequalities keep their signed offset.
+/// CR 107.3a, 608.2h: only a site with an announced X, or one whose account
+/// says so, can read it as a comparison bound. Strict inequalities keep their signed offset.
 pub(super) fn filter_property(
     property: &ast::PropertyConstraint,
     announced: bool,
+    lasting: bool,
 ) -> Result<Atom, Failure> {
-    if announced && matches!(&*property.comparison.value, ast::Amount::X(_)) {
-        measured_property(property, Amount::announced_x())
-    } else {
-        lower_fixed_property(property)
+    let value = &property.comparison.value;
+    match &**value {
+        ast::Amount::X(_) if announced || crate::references::announced_x(value) => {
+            measured_property(property, Amount::announced_x())
+        }
+        ast::Amount::ChosenNumber(_) if let Some(number) = chosen_number(lasting) => {
+            measured_property(property, number)
+        }
+        _ => lower_fixed_property(property),
     }
 }
 
@@ -633,13 +662,12 @@ fn property_atom(
     cmp: Cmp,
     value: Amount,
 ) -> Result<Atom, Failure> {
+    use ast::PropertyConstraintProperty::{BasePower, BaseToughness, ManaValue, Power, Toughness};
+    let base = matches!(property.property, BasePower | BaseToughness);
     Ok(match property.property {
-        ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
-        ast::PropertyConstraintProperty::Toughness => Atom::Toughness { cmp, value },
-        ast::PropertyConstraintProperty::ManaValue => Atom::ManaValue { cmp, value },
-        ref other => {
-            return Err(operand("filter", format!("properties:{}", variant(other))));
-        }
+        Power | BasePower => Atom::Power { cmp, value, base },
+        Toughness | BaseToughness => Atom::Toughness { cmp, value, base },
+        ManaValue => Atom::ManaValue { cmp, value },
     })
 }
 
@@ -725,7 +753,13 @@ pub(super) fn lower_control(
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 29] = [
+const BOARD_FILTER_TERMS: [&str; 33] = [
+    "combat_history",
+    "zone_change_history",
+    "damage_history",
+    "attached_to",
+    "blocking",
+    "blocked_by",
     "controlled_by",
     "ring_bearer",
     "cls",
@@ -753,8 +787,6 @@ const BOARD_FILTER_TERMS: [&str; 29] = [
     "own",
     "counter_constraints",
     "commander",
-    "chosen_type",
-    "not_chosen_type",
 ];
 
 /// The sole printed term of a filter, if it has exactly one.

@@ -112,11 +112,13 @@ pub(in super::super) fn peel_branch(
 }
 
 /// [`peel`] for a triggered ability's own sentences, whose X the block may
-/// cap (`capped_payment`).
+/// cap (`priced_x`).
 pub(in super::super) fn peel_triggered(
     block: &ast::AbilityTriggered,
 ) -> Result<Peeled<'_>, Failure> {
-    peel_capped(&block.effects, "", capped_payment(block), None)
+    let constraints = block.variable_constraints.as_deref();
+    let cap = constraints.and_then(|_| priced_x(&block.effects, constraints));
+    peel_capped(&block.effects, "", cap, None)
 }
 
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
@@ -131,7 +133,7 @@ pub(in super::super) fn peel_at<'e>(
 fn peel_capped<'e>(
     effects: &'e [ast::Sentence],
     root: &str,
-    cap: Option<(usize, &'e ast::Amount)>,
+    cap: Option<((usize, usize), PrintedX<&'e ast::Amount>)>,
     branch: Option<Branch>,
 ) -> Result<Peeled<'e>, Failure> {
     let (effects, repeat) = repeat_tail(effects, root)?;
@@ -154,11 +156,9 @@ fn peel_capped<'e>(
     let mut printed_steps = Vec::new();
     let mut wraps = Vec::new();
     let mut printed = effects.iter().enumerate().peekable();
-    // The printed optional payment an "if you do/don't" sentence reads.
-    let mut payment = None;
     // CR 701.38a: after a vote, every sentence reads its tally and lowers
     // inside it (`rules::verbs::vote`), keeping its own condition.
-    let mut voted = false;
+    let mut enclosed = false;
     // CR 608.2c: the wrap of the printed "if" that may govern the sentence
     // after it, and the first sentence it governs.
     let mut governor: Option<(usize, usize)> = None;
@@ -178,34 +178,24 @@ fn peel_capped<'e>(
         {
             return reject("conditional_entry_characteristics");
         }
-        if let Some((step, outcome, who)) =
-            paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
-        {
-            // CR 107.3: the "If you do" sentence reads the payment's X.
-            if let Some(mut x) = pays_x(sentence, printed.peek().map(|(_, next)| *next)) {
-                if let Some((_, maximum)) = cap.filter(|(at, _)| *at == index) {
-                    x = PaymentX::Chosen {
-                        maximum: Some(maximum),
-                    };
-                }
-                crate::references::payment_binds_x(
-                    format!("{root}/effects/{}", index + 1),
-                    format!("{root}/effects/{index}/steps/0"),
-                    x,
-                );
-            }
-            payment = Some(Kind::Pays {
-                path: format!("{root}/effects/{index}/steps/0"),
-                step,
-                outcome,
-                reader: format!("{root}/effects/{}/condition", index + 1),
-                who,
-                otherwise: (printed.peek())
-                    .and_then(|(_, next)| next.otherwise.as_deref())
-                    .map(|other| other.on),
-            });
-            governor = None;
-            continue;
+        let next = printed.peek().map(|(_, next)| *next);
+        // CR 107.3: the "If you do" sentence reads the payment's X.
+        let mut defined = false;
+        if let Some((step, x)) = pays_x(sentence, next) {
+            let x = match &cap {
+                Some((at, x)) if *at == (index, step) => x.clone(),
+                _ => x,
+            };
+            defined = matches!(x, PrintedX::Is(_));
+            crate::references::payment_binds_x(
+                format!("{root}/effects/{}", index + 1),
+                format!("{root}/effects/{index}/steps/{step}"),
+                x,
+            );
+        }
+        let object = next.and_then(|next| object_payment(sentence, next));
+        if object.is_some() {
+            crate::references::payment(format!("{root}/effects/{index}/steps/0"));
         }
         let core_index = sentences.len();
         let ast::Sentence {
@@ -236,7 +226,7 @@ fn peel_capped<'e>(
                     otherwise,
                     "steps",
                 ),
-                (Some(_), _) if payment.is_some() || voted => {
+                (Some(_), _) if enclosed => {
                     return reject("cost_program_shape");
                 }
                 (Some(true), _) => (&None, &None, &None, sentence_steps, &None, "steps"),
@@ -250,6 +240,23 @@ fn peel_capped<'e>(
             };
         let mut steps = Vec::with_capacity(sentence_steps.len());
         let peeled_wraps = wraps.len();
+        // CR 608.2c-d: a test of the thing the sentence before it chose lowers
+        // inside that choice (`rules::verbs::choices`), as printed.
+        if !enclosed
+            && governed.is_none()
+            && index > 0
+            && tests_chosen(&effects[index - 1], sentence)
+        {
+            let other = sentence.otherwise.as_deref();
+            let printed_of = other.map_or(&[][..], |other| &other.steps);
+            printed_steps.extend(
+                (sentence.steps.iter().chain(printed_of).enumerate())
+                    .map(|(j, step)| (core_index, j, step)),
+            );
+            printed_sentences.push(sentence);
+            sentences.push(sentence.clone());
+            continue;
+        }
         // CR 118.12: a later sentence reads whether this one's required
         // action was taken.
         if required_action(sentence).is_some()
@@ -269,6 +276,13 @@ fn peel_capped<'e>(
                 },
             });
         }
+        // The payment asks for itself.
+        steps.extend(object.map(|step| (step.clone(), step)));
+        let sentence_steps = if object.is_some() {
+            &[]
+        } else {
+            &sentence_steps[..]
+        };
         for (j, step) in sentence_steps.iter().enumerate() {
             peel_step(
                 step,
@@ -284,7 +298,7 @@ fn peel_capped<'e>(
             if other.on == ast::SentenceOtherwiseOn::ConditionTrue {
                 return reject("otherwise:condition-true");
             }
-            if voted
+            if enclosed
                 || condition.is_none()
                 || *condition_kind != Some(ast::SentenceConditionKind::If)
                 || steps.is_empty()
@@ -341,18 +355,15 @@ fn peel_capped<'e>(
             )?;
             wraps[may].end = steps.len();
         }
-        // CR 603.12: a reflexive trigger here is the body of the payment
-        // it follows. Otherwise "When you do" reads the action of the
+        // CR 603.12: "When you do" reads the action or payment of the
         // one-step sentence printed just before it, whose result says
         // whether it was performed; any other preceding action rejects.
         // "When you [verb] a card this way" reads the one action of that
         // verb printed before it.
-        let paid = matches!(payment, Some(Kind::Pays { .. }));
-        if !paid
-            && sentence
-                .steps
-                .iter()
-                .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
+        if sentence
+            .steps
+            .iter()
+            .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
         {
             let producer = match reflexive_reader(sentence) {
                 Some(Performed::Before) => index
@@ -373,13 +384,11 @@ fn peel_capped<'e>(
                 format!("{root}/effects/{before}/steps/{step}"),
             );
         }
-        if voted {
-            if wraps.len() != peeled_wraps || payment.is_some() {
+        if enclosed {
+            if wraps.len() != peeled_wraps {
                 return reject("vote:reader_control");
             }
-            if condition.is_some()
-                && !matches!(condition.as_deref(), Some(ast::Condition::VoteResult(_)))
-            {
+            if condition.as_deref().is_some_and(|c| !reads_choice(c)) {
                 return reject("vote:reader_condition");
             }
             let (steps, printed): (Vec<_>, Vec<_>) = steps.into_iter().unzip();
@@ -390,39 +399,26 @@ fn peel_capped<'e>(
                     .map(|(j, step)| (core_index, j, step)),
             );
             printed_sentences.push(sentence);
-            let mut core = core_sentence(steps, bindings.clone())?;
+            let mut core = core_sentence(steps, bindings.clone());
             core.condition = condition.clone();
             core.condition_kind = *condition_kind;
             sentences.push(core);
             continue;
         }
-        voted = condition.is_none() && matches!(sentence_steps.last(), Some(ast::Effect::Vote(_)));
+        enclosed = condition.is_none() && sentence_steps.last().is_some_and(encloses);
         if let Some((wrap, first)) = governed {
             wraps[wrap].last = core_index;
             wraps[wrap].end = steps.len();
             governor = Some((wrap, first));
         }
         // CR 608.2c: where the condition is printed does not change it.
-        if let Some(kind) = payment.take() {
-            governor = otherwise.is_none().then_some((wraps.len(), index));
-            wraps.push(Wrap {
-                sentence: core_index,
-                last: core_index,
-                start: 0,
-                end: steps.len(),
-                depth: 0,
-                kind,
-            });
-        } else if let Some(condition) = condition.as_deref() {
+        if let Some(condition) = condition.as_deref() {
             let condition_kind =
                 condition_kind.ok_or_else(|| unsupported("compose.control", "condition_kind"))?;
             let unless = condition_kind == ast::SentenceConditionKind::Unless;
             let path = format!("{root}/effects/{index}/condition");
             let kind = match condition {
                 ast::Condition::Pays(condition) => {
-                    if !unless {
-                        return reject("condition:pays");
-                    }
                     if condition
                         .multiplier
                         .as_deref()
@@ -435,7 +431,22 @@ fn peel_capped<'e>(
                     {
                         crate::references::payment_reads_x(format!("{root}/effects/{index}"));
                     }
-                    Kind::UnlessPays { path, condition }
+                    Kind::Asks {
+                        path,
+                        condition,
+                        unless,
+                        otherwise: otherwise.is_some(),
+                    }
+                }
+                ast::Condition::HasDamageDealt(condition) => {
+                    if otherwise.is_some() {
+                        return reject("damage_acceptance");
+                    }
+                    Kind::Accepts {
+                        path,
+                        condition,
+                        unless,
+                    }
                 }
                 _ => Kind::Condition {
                     path,
@@ -467,11 +478,19 @@ fn peel_capped<'e>(
                 .map(|(j, step)| (core_index, j, step)),
         );
         printed_sentences.push(sentence);
-        sentences.push(core_sentence(steps, bindings.clone())?);
+        let bindings = bindings.clone().filter(|_| !defined);
+        sentences.push(core_sentence(steps, bindings));
     }
     let mut sentences = crate::references::Copied::new(sentences);
     for (core, j, step) in printed_steps {
-        sentences.register(step, |sentences| &sentences[core].steps[j]);
+        sentences.register(step, |sentences| {
+            let sentence = &sentences[core];
+            let own = sentence.steps.len();
+            match &sentence.otherwise {
+                Some(other) if j >= own => &other.steps[j - own],
+                _ => &sentence.steps[j],
+            }
+        });
     }
     for (core, sentence) in printed_sentences.into_iter().enumerate() {
         sentences.register_where(
@@ -526,6 +545,70 @@ fn governs(
     } else {
         reject("afterConditional")
     }
+}
+
+pub(in super::super) fn reads_choice(condition: &ast::Condition) -> bool {
+    use ast::Condition as C;
+    match condition {
+        C::VoteResult(_) | C::ChoseOption(_) => true,
+        C::Conditions(group) => group.conditions.iter().all(reads_choice),
+        C::Not(not) => reads_choice(&not.of),
+        _ => false,
+    }
+}
+
+/// CR 701.38a, 101.4: a choice whose later sentences its lowering encloses,
+/// their conditions with them.
+pub(in super::super) fn encloses(step: &ast::Effect) -> bool {
+    match step {
+        ast::Effect::Vote(_) => true,
+        ast::Effect::ChooseOption(choice) => choice.secret.is_some(),
+        _ => false,
+    }
+}
+
+/// "Choose [one thing]. If you do, ..." or "If it's a [filter], ...
+/// Otherwise, ...", whose steps hold no choice or condition of their own.
+pub(in super::super) fn tests_chosen(chooses: &ast::Sentence, sentence: &ast::Sentence) -> bool {
+    let (chosen, may) = match chooses.steps.as_slice() {
+        [ast::Effect::ChooseObject(choice)] => (true, choice.optional.is_some()),
+        [ast::Effect::ChooseRandom(_)] => (true, false),
+        _ => (false, false),
+    };
+    let tests = match sentence.condition.as_deref() {
+        Some(ast::Condition::YouDo(_)) => may && sentence.otherwise.is_none(),
+        Some(ast::Condition::IsFilter(is)) => {
+            !may && is.time.is_none()
+                && matches!(
+                    is.what.as_ref(),
+                    ast::ObjectRef::It(_) | ast::ObjectRef::That(_)
+                )
+        }
+        _ => false,
+    };
+    let other = sentence.otherwise.as_deref();
+    chosen
+        && tests
+        && chooses.condition.is_none()
+        && sentence.condition_kind == Some(ast::SentenceConditionKind::If)
+        && sentence.condition_position.is_none()
+        && sentence.after_conditional.is_none()
+        && sentence.bindings.as_ref().is_none_or(Vec::is_empty)
+        && !sentence.steps.is_empty()
+        && other.is_none_or(|other| {
+            other.on == ast::SentenceOtherwiseOn::ConditionFalse && !other.steps.is_empty()
+        })
+        && (sentence.steps.iter())
+            .chain(other.map_or(&[][..], |other| &other.steps))
+            .all(|step| {
+                !step.modifiers().optional
+                    && !matches!(
+                        step,
+                        ast::Effect::OptionalGroup(_)
+                            | ast::Effect::SelfReplacement(_)
+                            | ast::Effect::CreateReflexiveTrigger(_)
+                    )
+            })
 }
 
 /// A sentence that is only "you may choose a <value>", with no condition.
@@ -592,40 +675,21 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
         .is_some_and(|pool| prefixes.contains(&pool))
 }
 
-/// CR 118.12, 608.2c: a sentence that is only "[player] may pay [cost]",
-/// followed by an "If [they] do" or "If [they] don't" sentence, is the
-/// payment that sentence performs on. An intervening action cannot supply
-/// this dependency, and the clause reads the choice to pay.
-///
-/// CR 609.3, 701.21a: "If [they] can't" after a required sacrifice
-/// reads the decision separately, outside the payment's success body.
-///
-/// CR 603.12, 118.12: "You may pay [cost]. When you do, ..." reads the same
-/// decision: starting to pay an optional cost is paying it in full (CR
-/// 118.3), and that payment is the event "due to" this ability. The
-/// reflexive trigger is then the payment's body.
-fn paid_sentence<'e>(
+/// CR 118.12, 608.2c: the one step of `sentence`, a sacrifice or an exile, as
+/// a cost: the sentence after it asks only whether it was done. "If [they]
+/// can't" after a required sacrifice (CR 609.3, 701.21a) and "When you do"
+/// (CR 603.12) ask that too.
+pub(crate) fn object_payment<'e>(
     sentence: &'e ast::Sentence,
-    next: Option<&'e ast::Sentence>,
-) -> Option<(PaymentStep<'e>, Outcome, Option<&'e ast::PlayerRef>)> {
-    let next = next?;
-    let reflexive = reflexive_reader(next) == Some(Performed::Before);
-    let (who, outcome) = if reflexive {
-        (None, Outcome::Performed)
-    } else {
-        if next.condition_kind != Some(ast::SentenceConditionKind::If)
-            || next.condition_position.is_some()
-        {
-            return None;
-        }
-        decision_read(next.condition.as_deref()?)?
-    };
+    next: &ast::Sentence,
+) -> Option<&'e ast::Effect> {
+    let (who, outcome, reflexive) = read_by(next)?;
     let ast::Sentence {
         condition: None,
         condition_kind: None,
         condition_position: None,
         otherwise: None,
-        bindings,
+        bindings: None,
         after_conditional: None,
         steps,
     } = sentence
@@ -635,36 +699,14 @@ fn paid_sentence<'e>(
     let [step] = steps.as_slice() else {
         return None;
     };
-    let step = match step {
-        // CR 107.3: a printed maximum or definition of X is read only with
-        // the "If you do" sentence that reads X.
-        ast::Effect::PayCost(pay)
-            if pay.optional.is_some()
-                && step
-                    .first_unread_field(&[
-                        "who",
-                        "optional",
-                        "decidedBy",
-                        "costs",
-                        "variableConstraints",
-                        "times",
-                    ])
-                    .is_none()
-                && (pay.times.is_none() || reflexive)
-                && ((bindings.is_none() && pay.variable_constraints.is_none())
-                    || (outcome == Outcome::Performed
-                        && !reflexive
-                        && payment_x(sentence, pay).is_ok())) =>
-        {
-            PaymentStep::Pay(pay)
-        }
-        _ if bindings.is_some() => return None,
-        ast::Effect::Sacrifice(sacrifice)
-            if !optional_named_sacrifice(sacrifice)
+    let paid = match step {
+        ast::Effect::Sacrifice(sacrifice) => {
+            let optional = sacrifice.optional.is_some();
+            !optional_named_sacrifice(sacrifice)
                 // CR 608.2c, 608.2h: a payment names no object, so "if you
                 // do" text that reads the sacrificed one lowers as the
                 // action and its recorded decision.
-                && !(sacrifice.optional.is_some()
+                && !(optional
                     && !reflexive
                     && outcome == Outcome::Performed
                     && crate::references::names_objects_of(next, step))
@@ -672,35 +714,46 @@ fn paid_sentence<'e>(
                     .chosen_by
                     .as_deref()
                     .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
+                && (sacrifice.decided_by.as_ref()).is_none_or(|by| *by == sacrifice.who)
                 && step
                     .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
-                    .is_none() =>
-        {
-            PaymentStep::Sacrifice(sacrifice)
+                    .is_none()
+                && match outcome {
+                    Outcome::Unable => !optional,
+                    Outcome::NotPerformed => optional,
+                    Outcome::Performed => optional || !reflexive,
+                }
         }
-        // The bare imperative has an implicit payer. The reference account
-        // must prove its object is the source when wrapping the payment.
-        ast::Effect::Exile(exile)
-            if outcome == Outcome::Performed
+        // The bare imperative has an implicit payer; its object lowers only
+        // when it is the source.
+        ast::Effect::Exile(exile) => {
+            outcome == Outcome::Performed
+                && !reflexive
                 && who.is_none()
                 && matches!(
                     exile.what.as_ref(),
                     ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) | ast::ObjectRef::It(_)
                 )
-                && step.first_unread_field(&["what"]).is_none() =>
-        {
-            PaymentStep::Exile
+                && step.first_unread_field(&["what"]).is_none()
         }
-        _ => return None,
+        _ => false,
     };
-    // CR 603.12: "when you do" after a mandatory sacrifice reads the
-    // event. Only a required payment supports the separate inability read.
-    match outcome {
-        Outcome::Unable if !step.required() => None,
-        Outcome::NotPerformed if step.required() => None,
-        _ if reflexive && step.required() => None,
-        _ => Some((step, outcome, who)),
+    paid.then_some(step)
+}
+
+/// What a sentence that is only about whether the one before it was done
+/// asks: of whom, which outcome, and whether as "When you do".
+fn read_by(next: &ast::Sentence) -> Option<(Option<&ast::PlayerRef>, Outcome, bool)> {
+    if reflexive_reader(next) == Some(Performed::Before) {
+        return Some((None, Outcome::Performed, true));
     }
+    if next.condition_kind != Some(ast::SentenceConditionKind::If)
+        || next.condition_position.is_some()
+    {
+        return None;
+    }
+    let (who, outcome) = decision_read(next.condition.as_deref()?)?;
+    Some((who, outcome, false))
 }
 
 /// CR 701.21a, 118.12: "[you] may sacrifice [it, that, this or its own
@@ -718,47 +771,34 @@ fn optional_named_sacrifice(sacrifice: &ast::EffectSacrifice) -> bool {
         )
 }
 
-/// A bare exile payment whose implicit controller has no printed player path.
-pub(in super::super) fn exile_payment(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    matches!(
-        paid_sentence(sentence, Some(next)),
-        Some((PaymentStep::Exile, _, None))
-    )
-}
-
 /// CR 603.12, 701.21a: `sentence` is "[you] may sacrifice [an object]"
 /// whose payment the reflexive `next` reads; that body's "that [object]"
 /// is the sacrificed permanent (CR 608.2h).
 pub(crate) fn reflexive_sacrifice(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
     reflexive_reader(next) == Some(Performed::Before)
         && matches!(
-            paid_sentence(sentence, Some(next)),
-            Some((PaymentStep::Sacrifice(_), Outcome::Performed, _))
+            object_payment(sentence, next),
+            Some(ast::Effect::Sacrifice(_))
         )
 }
 
-/// CR 107.3: `sentence` is an optional payment of an X that the "If you
-/// do" sentence `next` reads, and what the sentence prints to fix it.
+/// CR 107.3: the last step of `sentence` is an optional payment of an X that
+/// the "If you do" sentence `next` reads: its place, and what the sentence
+/// prints to fix that X.
 pub(super) fn pays_x<'e>(
     sentence: &'e ast::Sentence,
     next: Option<&'e ast::Sentence>,
-) -> Option<PaymentX<&'e ast::Amount>> {
-    match paid_sentence(sentence, next)? {
-        (PaymentStep::Pay(pay), Outcome::Performed, _) => {
-            payment_x(sentence, pay).ok()?.filter(|x| {
-                // CR 603.12: its own ability has no other X defined.
-                matches!(x, PaymentX::Chosen { .. } | PaymentX::Times { .. })
-                    || next.is_some_and(|next| reflexive_reader(next).is_none())
-            })
-        }
-        _ => None,
+) -> Option<(usize, PrintedX<&'e ast::Amount>)> {
+    let (_, outcome, reflexive) = read_by(next?)?;
+    let (ast::Effect::PayCost(pay), before) = sentence.steps.split_last()? else {
+        return None;
+    };
+    if outcome != Outcome::Performed || pay.optional.is_none() || sentence.condition.is_some() {
+        return None;
     }
-}
-
-/// CR 107.3c: `sentence` is a payment of an X its own "where X is ..."
-/// defines, which the "If you do" sentence `next` reads.
-pub(in super::super) fn pays_defined_x(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
-    matches!(pays_x(sentence, Some(next)), Some(PaymentX::Defined { .. }))
+    // CR 603.12: its own ability has no other X defined.
+    let x = printed_x(sentence, pay).ok()??;
+    (matches!(x, PrintedX::Chosen(_)) || !reflexive).then_some((before.len(), x))
 }
 
 /// A sentence that is only "When you do, ...": the event of its reflexive

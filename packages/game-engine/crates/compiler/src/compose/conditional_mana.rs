@@ -97,7 +97,7 @@ pub(super) fn lower(
         if !matches!(who.as_ref(), ast::PlayerRef::You(_)) {
             return Err(reject());
         }
-        let branch = core_sentence(vec![leaf.clone()], None)?;
+        let branch = core_sentence(vec![leaf.clone()], None);
         lower_mana_ability(
             costs,
             std::slice::from_ref(&branch),

@@ -54,7 +54,7 @@ fn created_condition<'a>(
     }
     crate::kir::events::check_created_event(pattern, taken)?;
     if let Some(condition) = intervening_if {
-        crate::kir::check_cond(crate::kir::CondSite::Trigger { pattern }, condition)?;
+        Asker::trigger(pattern).check(condition)?;
         if !source_free_condition(condition) {
             return unaudited("created trigger condition source");
         }
@@ -146,8 +146,8 @@ impl Walk<'_, '_> {
                 TakeFrom::Past { of } => {
                     self.past_reads.insert(of);
                 }
-                TakeFrom::Target { slot } => {
-                    self.reference(&Ref::Target { slot })?;
+                TakeFrom::Target { slot, member } => {
+                    self.reference(&Ref::Target { slot, member })?;
                 }
                 TakeFrom::SourceSuccessor => {
                     self.reference(&Ref::SourceSuccessor)?;
@@ -201,16 +201,16 @@ impl Walk<'_, '_> {
                 let home = self.event_entry(role)?;
                 Ok(TakenEntry::objects(id, true, home))
             }
-            TakeFrom::Target { slot } => {
-                self.reference(&Ref::Target { slot })?;
-                let domain = self.domain(slot)?;
+            TakeFrom::Target { slot, member } => {
+                self.reference(&Ref::Target { slot, member })?;
+                let target = self.target(slot)?;
                 // CR 603.7c, 608.2h: a permanent is taken as the incarnation
                 // the creator targeted, any other target as the facts its
                 // frame recorded.
-                Ok(if domain.is_battlefield_permanent() {
+                Ok(if target.permanent().is_some() {
                     TakenEntry::objects(id, true, Home::Stay)
                 } else {
-                    TakenEntry::facts(id, domain.records_controller())
+                    TakenEntry::facts(id, target.records_controller())
                 })
             }
             TakeFrom::SourceSuccessor => {
@@ -254,9 +254,7 @@ impl Walk<'_, '_> {
         in_control: bool,
     ) -> Result<(), KirError> {
         if self.scan {
-            if let ReflexiveWhen::Did { of } = when {
-                self.past_reads.insert(*of);
-            }
+            self.past_reads.insert(when.of);
             self.scan_takes(take)?;
             if self.event_subject.is_some() {
                 for program in node.created_programs() {
@@ -268,37 +266,50 @@ impl Walk<'_, '_> {
         if in_control {
             return unaudited("reflexive trigger control scope");
         }
-        let performed = match when {
-            // Admitted only as its payment's body (`IfPays`).
-            ReflexiveWhen::Paid => {
-                return unaudited("reflexive trigger outside its payment");
+        let ReflexiveWhen { of, filter } = when;
+        // CR 603.12, 118.12: starting to pay a price is the event.
+        if let Some(pay) = of.kept_id().and_then(|id| self.kept_payment(id)) {
+            if !filter.is_empty() {
+                return unaudited("reflexive trigger about one of several objects");
             }
-            // CR 603.12: "When you do" names an earlier action, the
-            // controller's own, whose result amount counts it
-            // (`performed_producer`).
-            ReflexiveWhen::Did { of } => {
-                let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
-                    return unaudited(signatures::PerformedRejection::Producer.detail());
-                };
-                let (moves, singleton_move, zone) = match producer.performed {
-                    Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
-                    Err(rejection) => return unaudited(rejection.detail()),
-                };
-                // The witness carries the one movement, which must
-                // arrive in its verb's own zone (CR 400.7, 608.2c).
-                if moves {
-                    let Some(zone) = zone.filter(|_| singleton_move) else {
-                        return unaudited("reflexive movement requires one moved object");
-                    };
-                    self.set(&SetExpr::Past {
-                        of: *of,
-                        reached: Some(zone),
-                        filter: Pred::default(),
-                    })?;
-                }
-                moves.then_some(*of)
-            }
+            let (event, x) = (self.paid_event(&pay)?, pay.chooses_x());
+            return self.reflexive_texts(node, None, event.as_ref(), x);
+        }
+        // CR 603.12: "When you do" names an earlier action, the
+        // controller's own, whose result amount counts it
+        // (`performed_producer`).
+        let Some(producer) = of.kept_id().and_then(|id| self.producer(id)) else {
+            return unaudited(signatures::PerformedRejection::Producer.detail());
         };
+        let (moves, singleton, zone) = match producer.performed {
+            Ok(moves) => (moves, producer.one(), producer.reaches().cloned()),
+            Err(rejection) => return unaudited(rejection.detail()),
+        };
+        // CR 603.12a: with several, it would trigger for each. A
+        // tap keeps what was tapped before, too.
+        if !filter.is_empty() {
+            if !singleton || !matches!(producer.verb(), Some(EvaluatedVerb::Discard)) {
+                return unaudited("reflexive trigger about one of several objects");
+            }
+            self.set(&SetExpr::Past {
+                of: *of,
+                reached: None,
+                filter: filter.clone(),
+            })?;
+        }
+        // The witness carries the one movement, which must
+        // arrive in its verb's own zone (CR 400.7, 608.2c).
+        if moves {
+            let Some(zone) = zone.filter(|_| singleton) else {
+                return unaudited("reflexive movement requires one moved object");
+            };
+            self.set(&SetExpr::Past {
+                of: *of,
+                reached: Some(zone),
+                filter: Pred::default(),
+            })?;
+        }
+        let performed = moves.then_some(*of);
         self.reflexive_texts(node, performed, None, false)
     }
 
@@ -324,6 +335,9 @@ impl Walk<'_, '_> {
         if let Some(modal) = modal {
             if modal.up_to_x && !x {
                 return unaudited("mode count without its payment");
+            }
+            if modal.unchosen.is_some() {
+                return unaudited("used modes of a reflexive trigger");
             }
             crate::kir::tiers::modal_shape(program, modal, Context::Triggered)
                 .map_err(KirError::Unaudited)?;
@@ -365,7 +379,7 @@ impl Walk<'_, '_> {
             in_combat: event.is_some_and(EventPattern::only_in_combat),
             cast_options: self.env.cast_options,
             given: None,
-            linked_type: false,
+            links: Links::default(),
             aura: false,
             granted: false,
             context: Context::Triggered,
@@ -407,9 +421,8 @@ impl<'e> Walk<'_, 'e> {
         'e: 'r,
     {
         let mut reads = super::event_reads(program)?;
-        let filters = (program.targets.iter())
-            .filter_map(|target| target.filter.as_ref()?.predicate.as_ref());
-        let atoms = filters.flat_map(|filter| &filter.0);
+        let kinds = program.targets.iter().flat_map(|target| &target.things);
+        let atoms = kinds.flat_map(|kind| &kind.is.0);
         reads.players.extend(atoms.filter_map(|atom| match atom {
             Atom::ControlledBy {
                 player:

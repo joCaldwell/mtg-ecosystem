@@ -3,8 +3,8 @@
 //! the client's plan or core's payment advice (auto-pay), and the passes and
 //! empty combat declarations its priority stops, yields and Always pass
 //! rules make. This is the only place that decides them; the client sends
-//! the settings and draws `PilotStatus`. Never a pass while the seat has
-//! mana in its pool unless the seat asks (`answer`). Volatile host memory: a
+//! the settings and draws `PilotStatus`. Never a pass that loses mana the
+//! seat could still use unless the seat asks (`answer`). Volatile host memory: a
 //! restarted worker forgets it and reports no status until the client sends
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
@@ -16,11 +16,10 @@ use crate::protocol::{
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
-    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, CostChoiceAction,
-    CostZone, Decision, DecisionToken, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle,
-    Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape,
-    Staging, TapPick, TurnStep, Viewer, VisibleEffectKind, VisibleEntityTarget, VisibleStackEntry,
-    VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
+    Flag, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
+    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
+    VisibleEffectKind, VisibleStackEntry, VisibleStackTarget, VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
@@ -159,10 +158,18 @@ impl Autopilot {
             return None;
         }
         if let Some(answer) = announce(self.stops.as_ref()?, decision) {
-            return Some((answer, Some(logged(observation, PilotWhy::Announce))));
+            let Some(ManaHint::CostOutcomes { short, .. }) = &decision.mana_hint else {
+                return None;
+            };
+            let only = short.len() + 1 == decision.candidates.len();
+            let why = PilotWhy::Announce { only };
+            return Some((answer, Some(logged(observation, why))));
+        }
+        if let Some(answer) = decline(self.stops.as_ref()?, decision) {
+            return Some((answer, Some(logged(observation, PilotWhy::Unpaid))));
         }
         let why = match self.judge(observation, decision)? {
-            Verdict::Pass { why, floating } if asked || !floating => why,
+            Verdict::Pass { why } if asked || !self.floating(observation, decision) => why,
             // A yield taken at a forced stop passes that decision.
             Verdict::Stop { .. } if asked => {
                 let taken = (self.stops.as_ref()?)
@@ -192,6 +199,17 @@ impl Autopilot {
             decision,
         )
     }
+    /// Whether passing loses mana the seat could still use: the step ends with
+    /// it, and something offered is more than `only_pass_offered`. The one rule.
+    fn floating(&self, observation: &Observation, decision: &Decision<Viewer>) -> bool {
+        let view = &observation.view;
+        let mutes = self.stops.as_ref().map_or(&[][..], |stops| &stops.mutes);
+        let mut players = view.players.iter();
+        matches!(decision.reason, Reason::Priority)
+            && (players.find(|player| player.player == view.viewer))
+                .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
+            && !only_pass_offered(decision, view, mutes)
+    }
     /// Drops the yields whose condition ended in this view, so none
     /// revives at a later decision, and resumes paused ones whose
     /// targeting items left.
@@ -210,6 +228,8 @@ impl Autopilot {
                 attack == other
             }
             (PilotWhy::Declare { .. }, _) | (_, PilotWhy::Declare { .. }) => false,
+            // A trigger passed, then not paid for, is no second refusal.
+            (PilotWhy::Unpaid, why) | (why, PilotWhy::Unpaid) if *why != PilotWhy::Unpaid => false,
             _ => a.object == b.object && (a.object.is_some() || a.step == b.step),
         };
         self.passed.retain(|p| p.turn == pass.turn);
@@ -235,6 +255,7 @@ impl Autopilot {
             Some(PilotVerdict {
                 token: decision.id.clone(),
                 verdict: self.judge(observation, decision)?,
+                floating: self.floating(observation, decision),
             })
         });
         let stops = self.stops.as_mut()?;
@@ -396,20 +417,6 @@ fn pay(
     let announcing = paying.announcing.take();
     if let Reason::ManaCostChoices = decision.reason {
         return hybrid_pick(decision, &HybridOutcome::of(announcing?));
-    }
-    // CR 702.66a: a plan covers the cost with mana, so delve exiles nothing.
-    if let Reason::ChosenObjectCost {
-        action: CostChoiceAction::Exile {
-            from: CostZone::Graveyard,
-        },
-    } = decision.reason
-        && let Shape::Pick { slots, .. } = &decision.shape
-        && let [slot] = slots.as_slice()
-        && slot.min == 0
-    {
-        return Some(Answer::Pick {
-            picks: vec![vec![]],
-        });
     }
     let (Reason::Mana { source } | Reason::SpendMana { source }) = &decision.reason else {
         return None;
@@ -585,16 +592,6 @@ pub fn plan(
     Some(Paying::new(anchor, plan, taps, mana, observation))
 }
 
-/// Mana the seat would lose as this step ends, as the view states it: the
-/// host passes priority over it only when asked. The one pool notion.
-fn floating(observation: &Observation) -> bool {
-    let view = &observation.view;
-    view.players
-        .iter()
-        .find(|player| player.player == view.viewer)
-        .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
-}
-
 /// The pass of a one-choice priority pick.
 #[doc(hidden)]
 pub fn offered_pass(decision: &Decision<Viewer>) -> Option<Answer> {
@@ -654,10 +651,7 @@ fn verdict(
         Reason::Priority => {
             offered_pass(decision)?;
             Some(match priority(stops, paused, view, &items, decision) {
-                Ok(why) => Verdict::Pass {
-                    why,
-                    floating: floating(observation),
-                },
+                Ok(why) => Verdict::Pass { why },
                 Err(why) => Verdict::Stop { why },
             })
         }
@@ -666,7 +660,6 @@ fn verdict(
                 why: declare(stops, decision)?,
                 attack: matches!(decision.reason, Reason::Attackers),
             },
-            floating: false,
         }),
         _ => None,
     }
@@ -903,15 +896,44 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
     (!oracle.is_empty()).then_some(key)
 }
 
-/// CR 601.2b: outside Full control, announce the one cost outcome core
-/// leaves payable; it pays no life and the next decision offers Back.
+/// CR 601.2b: outside Full control, announce the cost outcome core names; it
+/// pays no life and the next decision offers Back to it.
 fn announce(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
-    let Some(ManaHint::CostOutcomes { only: Some(i), .. }) = &decision.mana_hint else {
+    let Some(ManaHint::CostOutcomes {
+        announce: Some(i), ..
+    }) = &decision.mana_hint
+    else {
         return None;
     };
     (!stops.full && matches!(decision.reason, Reason::ManaCostChoices)).then(|| Answer::Pick {
         picks: vec![vec![*i]],
     })
+}
+
+/// CR 118.12: outside Full control, the refusal of an optional payment core
+/// marks as one the seat has no mana for, only where that is all it is asked.
+fn decline(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
+    let Shape::Pick { slots, .. } = &decision.shape else {
+        return None;
+    };
+    let ([slot], Reason::OptionalEffect, Some(ManaHint::Insufficient)) =
+        (slots.as_slice(), &decision.reason, &decision.mana_hint)
+    else {
+        return None;
+    };
+    let refusal = slot.allowed.iter().copied().find(|&index| {
+        matches!(
+            decision.candidates.get(index as usize),
+            Some(Candidate::Flag {
+                flag: Flag::Decline
+            })
+        )
+    })?;
+    let answer = Answer::Pick {
+        picks: vec![vec![refusal]],
+    };
+    let alone = !stops.full && !decision.cancel && decision.back.is_none();
+    (alone && decision.check(&answer).is_ok()).then_some(answer)
 }
 
 /// An empty attack or block declaration, only where declaring none is
@@ -1051,30 +1073,21 @@ fn targets(entry: &VisibleStackEntry, view: &PermittedView) -> (bool, Vec<String
             })
             == Some(viewer)
     };
-    let mut player = entry.player_targets.contains(&viewer);
+    let mut player = false;
     let mut objects: Vec<String> = vec![];
     let mut object = |handle: &str| {
         if controls(handle) && !objects.iter().any(|o| o == handle) {
             objects.push(handle.into());
         }
     };
-    for h in entry.targets.iter().filter_map(|t| t.current.as_ref()) {
-        object(&h.0);
-    }
-    for h in entry
-        .stack_targets
-        .iter()
-        .filter_map(|t| t.current.as_ref())
-    {
-        object(&h.0);
-    }
-    for t in &entry.entity_targets {
+    for t in &entry.targets {
         match t {
-            VisibleEntityTarget::Player { player: p } => player |= *p == viewer,
-            VisibleEntityTarget::Object { object: o } => {
-                if let Some(h) = o.current.as_ref() {
-                    object(&h.0);
-                }
+            VisibleStackTarget::Player { player: p } => player |= *p == viewer,
+            VisibleStackTarget::Object { object: t } => {
+                t.current.iter().for_each(|h| object(&h.0));
+            }
+            VisibleStackTarget::Stack { current, .. } => {
+                current.iter().for_each(|h| object(&h.0));
             }
         }
     }

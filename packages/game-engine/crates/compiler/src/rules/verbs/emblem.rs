@@ -72,6 +72,7 @@ pub(super) fn tempt(cx: &StepCx<'_>) -> Instruction {
             },
             designation: ObjectDesignation::RingBearer,
         })),
+        keep: None,
     };
     Instruction::Kernel {
         source_block: cx.source_block,

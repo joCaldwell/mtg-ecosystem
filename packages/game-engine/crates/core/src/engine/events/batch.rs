@@ -86,7 +86,7 @@ impl RulesTxn {
         &mut self,
         cause: BatchCause,
         children: Vec<EventGroup>,
-        payment: &[Option<activation_payment::BoundCostTerm>],
+        payment: &[Option<payment::BoundCostTerm>],
     ) -> Result<CommittedBatch, String> {
         commit_ordered_payment_batch(self, cause, children, payment)
     }
@@ -624,6 +624,7 @@ fn facts(
             | ProposedEvent::DesignateObject { object, .. }
             | ProposedEvent::ChangeFace { object, .. }
             | ProposedEvent::Tap { object }
+            | ProposedEvent::RevealChoice { object, .. }
             | ProposedEvent::Move { object, .. } => {
                 objects.insert(*object);
             }
@@ -872,7 +873,7 @@ fn commit_ordered_payment_batch(
     txn: &mut RulesTxn,
     cause: BatchCause,
     children: Vec<EventGroup>,
-    payment: &[Option<activation_payment::BoundCostTerm>],
+    payment: &[Option<payment::BoundCostTerm>],
 ) -> Result<CommittedBatch, String> {
     let group = EventGroup::Ordered { children };
     txn.commit_batch_inner(cause, group, &[], None, BoundBatch::Payment(payment))
@@ -1023,7 +1024,8 @@ fn commit_batch_inner(
         .filter_map(|term| term.player_debit());
     let authority = if let Some((payer,object,kind,amount)) = terms.next() {
         if terms.next().is_some() || debits.next().is_some() || debit != Some((payer,kind,amount))
-            || !matches!(cause, BatchCause::AbilityActivation {player,source,..} | BatchCause::ManaActivation {player,source,..} if player == payer && source == object) {
+            || !(matches!(cause, BatchCause::Instruction { .. })
+                || matches!(cause, BatchCause::AbilityActivation {player,source,..} | BatchCause::ManaActivation {player,source,..} if player == payer && Some(source) == object)) {
             return Err("unbound player counter payment".into());
         }
         BatchAuthority::BoundPayment(payment)
@@ -1036,12 +1038,11 @@ fn commit_batch_inner(
         txn.authorize_player_counter_removal(&cause, &group)?;
         BatchAuthority::RemovePlayerCounters
     } else if debit.is_some() {
-        if !matches!(bound, BoundBatch::None) || txn.accepted_counter_payment()? != (cause.clone(),group.clone()) {
-            return Err("unbound resolution counter payment".into());
-        }
-        BatchAuthority::ScalarPayment
+        return Err("unbound resolution counter payment".into());
     } else if let BoundBatch::Mana(paid) = bound {
         BatchAuthority::ActivateMana(paid)
+    } else if rooms::unlock_batch(&cause, &events) {
+        BatchAuthority::Unlock
     } else if !payment.is_empty() {
             BatchAuthority::BoundPayment(payment)
         } else if !entry_override.is_empty()
@@ -1053,8 +1054,6 @@ fn commit_batch_inner(
                 land,
                 resolving_spell,
             }
-        } else if rooms::unlock_batch(&cause, &events) {
-            BatchAuthority::Unlock
         } else if events.iter().any(|e|matches!(e,ProposedEvent::DesignateObject{..} | ProposedEvent::SetClassLevel{..})){
             if !txn.designation_batch()?.is_some_and(|(bound,expected)|bound==cause && expected==group){
                 return Err("unbound designation batch".into());

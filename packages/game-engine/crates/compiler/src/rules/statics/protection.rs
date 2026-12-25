@@ -48,7 +48,7 @@ pub(super) fn granted_protection(
                 _ => Err(gap("modifier:protection:colors-of")),
             }
         }
-        scopes => crate::compose::keywords::protection(scopes)
+        scopes => crate::compose::keywords::protection(scopes, true)
             .map(|p| Some(p.changes()))
             .map_err(|reason| gap(&format!("modifier:protection:{reason}"))),
     }

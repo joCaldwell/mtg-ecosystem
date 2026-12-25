@@ -331,7 +331,7 @@ pub(crate) fn declaration_cost(
         (None, each) => {
             let parsed = crate::ingest::activation_mana(&cost.symbols, "static")
                 .ok()
-                .filter(|parsed| parsed.x == 0 && parsed.hybrid.iter().all(|s| s.is_phyrexian()))
+                .filter(|parsed| parsed.xs == 0 && parsed.hybrid.iter().all(|s| s.is_phyrexian()))
                 .ok_or_else(|| named.gap("declaration-cost:symbols"))?;
             let each = each.map(|each| named.cost(each, own)).transpose()?;
             (parsed.base, parsed.hybrid, each)

@@ -72,36 +72,59 @@ pub struct VisibleCounter {
     pub count: Quantity,
 }
 
-/// A CR 614.1c choice attached to one public battlefield incarnation (display form).
+/// What one answer to a choice names.
 #[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(rename = "EntrySelection")]
-pub enum VisibleEntrySelection {
+#[schemars(rename = "ChoiceAnswer")]
+pub enum VisibleAnswer {
     Color {
         color: Color,
     },
     CreatureType {
         kind: String,
     },
+    CardType {
+        kind: String,
+    },
+    LandType {
+        kind: String,
+    },
+    Number {
+        number: Quantity,
+    },
+    Parity {
+        odd: bool,
+    },
     Player {
         player: PlayerId,
     },
-    /// CR 614.12c: the chosen anchor word.
-    Anchor {
+    CardName {
+        name: String,
+    },
+    /// CR 614.12c: a printed word.
+    Word {
         word: String,
     },
+    /// Another player chose it in secret, and it isn't revealed yet.
+    Hidden {},
 }
 
-impl VisibleEntrySelection {
-    pub fn color(&self) -> Option<Color> {
-        match self {
-            Self::Color { color } => Some(*color),
-            Self::CreatureType { .. } | Self::Player { .. } | Self::Anchor { .. } => None,
-        }
-    }
+/// CR 607.2d: an answer a permanent keeps, for its other abilities to read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "Choice")]
+pub struct VisibleChoice {
+    /// What it is an answer to, such as "Chosen color".
+    pub label: String,
+    /// Which of the card's choices it is.
+    pub link: u32,
+    /// Who chose; no one when chance did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<PlayerId>,
+    pub value: VisibleAnswer,
 }
 
 /// The printed parts of a double-faced, adventurer or split card. Available
@@ -169,8 +192,9 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub exile_permission: Option<VisibleExilePermission>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phased_out: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_selection: Option<VisibleEntrySelection>,
+    /// In the order chosen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<VisibleChoice>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entered_this_turn: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,13 +255,13 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub copy_exceptions: Option<VisibleCopyExceptions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<VisibleCreatureRestriction>,
-    /// CR 602.5, 605.1a: the activated abilities of this battlefield
-    /// permanent that a rule forbids activating now, for every player who
-    /// could activate them. Absent means the server proved that no such rule
-    /// applies, not that it was not computed. An object that is not
-    /// published (or is off the battlefield) carries no proof either way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activation_ban: Option<VisibleActivationBan>,
+    /// CR 602.5, 605.1a: each rule that forbids activating an ability this
+    /// battlefield permanent has now, for every player who could activate it.
+    /// Empty means the server proved that no rule does, not that it was not
+    /// computed. An object that is not published (or is off the battlefield)
+    /// carries no proof either way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activation_bans: Vec<VisibleActivationBan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<VisibleToken>,
     /// CR 111.3, 605.4a, 613.1f, 731.2a: present for a face-up battlefield
@@ -308,8 +332,12 @@ impl<H, E> VisibleObject<H, E> {
         self.keywords.iter().any(|k| k.name == keyword)
     }
 
-    pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
-        self.counter_count(&cost.kind) >= *cost.amount.minimum()
+    pub fn can_remove_counters(
+        &self,
+        kind: &mtg_contracts::kir::CounterKind,
+        n: &mtg_contracts::CostN,
+    ) -> bool {
+        self.counter_count(kind) >= n.least()
     }
 
     /// CR 122.1: +1/+1 and loyalty balances have dedicated public fields.
@@ -346,7 +374,7 @@ impl<H, E> VisibleObject<H, E> {
             exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
-            entry_selection: self.entry_selection,
+            choices: self.choices,
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
             limited_abilities: self.limited_abilities,
@@ -368,7 +396,7 @@ impl<H, E> VisibleObject<H, E> {
             gained_abilities: self.gained_abilities,
             copy_exceptions: self.copy_exceptions,
             restrictions: self.restrictions,
-            activation_ban: self.activation_ban,
+            activation_bans: self.activation_bans,
             token: self.token,
             mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters,
@@ -403,7 +431,7 @@ impl<H, E> VisibleObject<H, E> {
             exiled_until_it_leaves: self.exiled_until_it_leaves,
             exile_permission: self.exile_permission,
             phased_out: self.phased_out,
-            entry_selection: self.entry_selection.clone(),
+            choices: self.choices.clone(),
             entered_this_turn: self.entered_this_turn,
             mana_ability_used: self.mana_ability_used,
             limited_abilities: self.limited_abilities.clone(),
@@ -425,7 +453,7 @@ impl<H, E> VisibleObject<H, E> {
             gained_abilities: self.gained_abilities.clone(),
             copy_exceptions: self.copy_exceptions.clone(),
             restrictions: self.restrictions.clone(),
-            activation_ban: self.activation_ban,
+            activation_bans: self.activation_bans.clone(),
             token: self.token.clone(),
             mana_text: self.mana_text,
             plus_one_counters: self.plus_one_counters.clone(),

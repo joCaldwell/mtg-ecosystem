@@ -9,11 +9,8 @@ const PAST_UPKEEPS: u64 = 1;
 
 pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     let board = &loaded.board;
-    for seat in (0..4).map(PlayerId) {
-        match board.player(seat) {
-            Some(facts) => load_player(txn, loaded, seat, facts)?,
-            None => leave_unused(txn, seat),
-        }
+    for (seat, facts) in board.seats.by_seat() {
+        load_player(txn, loaded, seat, facts)?;
     }
     let rules = txn.rules_mut();
     rules.active = Some(board.active);
@@ -21,8 +18,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn_order = TurnOrder::from_seat(board.active);
     rules.priority = board.active;
     rules.turn.number = board.turn;
-    // The playtester numbers four turns a round from seat 0, unused seats included.
-    rules.turn.round = (board.turn - 1) / 4 + 1;
+    rules.turn.round = board.round;
     rules.turn.lands_played = board.lands_played;
     rules.monarch = board.monarch;
     rules.day_night = board.day_night;
@@ -79,14 +75,6 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     Ok(())
 }
 
-/// CR 800.4a, 800.4k: an unused seat left before the game began, so its
-/// departure is no event of this one.
-fn leave_unused(txn: &mut RulesTxn, seat: PlayerId) {
-    let player = &mut txn.rules_mut().players[usize::from(seat.0)];
-    player.status = PlayerStatus::Left;
-    player.last_known = Some(PlayerLastKnown::without_cards(player));
-}
-
 fn load_player(
     txn: &mut RulesTxn,
     loaded: &LoadedBoard,
@@ -141,6 +129,7 @@ fn load_player(
             after_turn,
         };
         let since = |this_turn: bool| Some(turn - u64::from(!this_turn));
+        let seating = txn.seating();
         let object = object_mut(txn, card)?;
         match facts.exiled {
             Some(BoardExile::OnAdventure { by }) => {
@@ -150,7 +139,7 @@ fn load_player(
                 });
             }
             Some(BoardExile::Foretold { this_turn }) => {
-                object.exiled_face_down = Some(FaceDownExile::seen_by(seat));
+                object.exiled_face_down = Some(FaceDownExile::seen_by(seating, seat));
                 object.exile_permission = Some(permission(
                     ExileDesignation::Foretold,
                     PlayAction::Cast,
@@ -272,7 +261,17 @@ fn load_permanent(
     };
     let time = txn.allocate_timestamp(None)?;
     let held = battlefield_object(txn, card)?.id;
-    let bestows = txn.copiable_definition(held)?.bestows();
+    let shown = txn.copiable_definition(held)?;
+    let bestows = shown.bestows();
+    let entered = match txn.current(held)?.copy {
+        Some(_) => shown,
+        None => {
+            let root = txn.physical_definition(card)?;
+            inspect::entered_face(root, shown, facts.back_face, facts.face_down.is_some())
+        }
+    };
+    let answers = kept::entry_given(entered, &facts.remembered)?;
+    let turn = loaded.board.turn;
     let object = object_mut(txn, card)?;
     // CR 613.7e: with no record of when it was attached, an attachment
     // keeps its own permanent's time.
@@ -289,7 +288,9 @@ fn load_permanent(
     object.attack_ready = facts.ready;
     object.control_upkeeps = Some(PAST_UPKEEPS - u64::from(facts.ready));
     object.tapped = facts.tapped;
-    object.entry_selection = facts.remembered.clone();
+    for (link, picked) in answers {
+        object.keep(link, false, turn, object.controller, picked);
+    }
     object.marked_damage = facts.damage.clone();
     let mut goaders = facts.goaded_by.clone();
     goaders.sort_unstable();

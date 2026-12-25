@@ -8,8 +8,8 @@ use crate::engine::{
     AbilityKey, Action, ActivatedAbilityIdentity, Candidate, CandidateLabel, CardFace,
     DamageEffectCandidate, DamageEffectKind, DecisionSource, DecisionSourceKind, EffectKey,
     EffectiveTriggerAbility, FaceDownKind, FaceUpRoute, Flag, Frame, GainedAbilityLocation,
-    HandExiled, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity, ReplacementKey,
-    ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
+    HandExiled, KeywordAbility, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity,
+    ReplacementKey, ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
     VisibleDamageEffectCandidate, ability_layers, face_down, last_known, replacement, rooms,
 };
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
@@ -145,7 +145,15 @@ fn activated_ability_label(
                     .filter(|quote| !mana_symbols(quote).is_empty());
             }
             let holder = || Some(object_candidate_text(txn, viewer, object, false));
-            wording::activation(ability, holder, source.as_ref())
+            // CR 702.177a: the keyword comes first and nothing is left out.
+            let once = matches!(
+                ability.keyword,
+                Some(KeywordAbility::Exhaust | KeywordAbility::PowerUp)
+            );
+            match source.as_ref().filter(|line| once && !line.text.is_empty()) {
+                Some(line) => line.text.trim_end_matches('.').into(),
+                None => wording::activation(ability, holder, source.as_ref()),
+            }
         }
     };
     (text, source, mana)
@@ -431,25 +439,59 @@ fn instruction_candidate_label(
             let cards = txn.instruction_option_objects(index)?;
             let handles = cards
                 .iter()
-                .map(|&id| {
-                    identified_candidate_object(txn, viewer, id)?;
-                    txn.handle_for(viewer, id).ok()
-                })
+                .map(|&id| txn.handle_for(viewer, id).ok())
                 .collect::<Option<Vec<_>>>()?;
             let names = cards
                 .iter()
-                .map(|id| Some(txn.card_definition(id.card).ok()?.name.as_str()))
+                .map(|&id| match identified_candidate_object(txn, viewer, id) {
+                    Some(object) => txn
+                        .card_definition(object.id.card)
+                        .ok()?
+                        .name
+                        .as_str()
+                        .into(),
+                    None => Some("a face-down card"),
+                })
                 .collect::<Option<Vec<_>>>()?;
             objects = Some(handles);
-            Some(if names.is_empty() {
-                "Hand: empty pile".into()
-            } else {
-                format!("Hand: {}", names.join(", "))
+            let names = match names.is_empty() {
+                true => "empty pile".into(),
+                false => names.join(", "),
+            };
+            Some(match txn.pile_goes_to_hand() {
+                true => format!("Hand: {names}"),
+                false => format!("Pile: {names}"),
             })
         })
         .or_else(|| txn.instruction_option_label(index))
         .unwrap_or_else(|| format!("Option {}", u32::from(index) + 1));
     (text, source, objects)
+}
+
+/// Whether the mana ability or source offered adds no mana now.
+fn adds_no_mana(
+    txn: &RulesTxn,
+    player: PlayerId,
+    candidate: &Candidate<Rules>,
+) -> Result<bool, String> {
+    match candidate {
+        Candidate::Action {
+            action: Action::ActivateMana { object },
+        } => {
+            let abilities = txn.mana_option_identities(player, *object)?;
+            for ability in &abilities {
+                if !txn.adds_no_mana(player, *object, ability)? {
+                    return Ok(false);
+                }
+            }
+            Ok(!abilities.is_empty())
+        }
+        Candidate::ManaAbility { ability } => match txn.state.rules.frame {
+            Frame::ManaSourceChoice { source, .. } => txn.adds_no_mana(player, source, ability),
+            _ => Ok(false),
+        },
+        _ => Ok(false),
+    }
 }
 
 fn mana_ability_candidate_label(
@@ -523,6 +565,7 @@ pub(super) fn candidate_label(
     let (mut x, mut less) = (0, None);
     let mut terms = Vec::new();
     let mut permission_oracle_id = None;
+    let mut price_open = false;
     let mut objects = None;
     let mut text = match candidate {
         Candidate::CostTerm { order } => wording::payment_order(txn, viewer, order)
@@ -573,7 +616,8 @@ pub(super) fn candidate_label(
             "Triggered ability".into()
         }
         Candidate::CreatureType { kind } => kind.clone(),
-        Candidate::BasicLandType { kind } => kind.subtype().into(),
+        Candidate::LandType { kind } => kind.name().into(),
+        Candidate::Parity { odd } => if *odd { "Odd" } else { "Even" }.into(),
         Candidate::CounterKind { counter } => counter_kind_label(counter, rules_candidate),
         Candidate::CardType { kind } => kind.clone(),
         Candidate::Instruction { index } => {
@@ -631,6 +675,7 @@ pub(super) fn candidate_label(
         if let Some(price) = offer.price {
             (x, mana, less) = (price.x, Some(price.mana), price.less);
         }
+        price_open = offer.price_open;
         terms = offer.terms;
         permission_oracle_id = offer.permission_oracle_id;
     }
@@ -645,9 +690,12 @@ pub(super) fn candidate_label(
         hit,
         mana,
         x,
+        price_open,
         less: less.or_else(|| wording::picked_less(txn, viewer, candidate)),
         terms,
         permission_oracle_id,
+        adds_nothing: rules_candidate
+            .is_some_and(|candidate| adds_no_mana(txn, viewer, candidate).unwrap_or_default()),
         ..CandidateLabel::default()
     }
 }

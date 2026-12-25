@@ -4,7 +4,6 @@
 
 mod abilities;
 mod activated_artifact_draw;
-mod activation_cost;
 mod archives;
 mod basic_landwalk;
 mod build_input;
@@ -13,6 +12,7 @@ pub mod bulk_catalog;
 mod canonical;
 mod capability;
 mod card_layout;
+pub mod card_names;
 mod cast_option;
 pub mod cast_subtype;
 mod catalog;
@@ -29,7 +29,6 @@ mod mana_production;
 pub mod mana_spend;
 mod mana_units;
 mod play_window;
-mod power_filtered_removal;
 pub mod predefined_tokens;
 mod quantity;
 mod remembered;
@@ -42,14 +41,10 @@ mod targets;
 mod typed_land_search;
 
 pub use abilities::{
-    ActivatedAbility, ActivationCostChange, ActivationRestriction, CounterCostAmount, Limit,
-    ManaAbility, RemoveCounterCost, TriggerCondition, TriggeredAbility, TurnWindow,
+    ActivatedAbility, ActivationRestriction, Limit, ManaAbility, TriggerCondition,
+    TriggeredAbility, TurnWindow,
 };
 pub use activated_artifact_draw::activated_artifact_draw_ability;
-pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostQuantity, CostTerm,
-    CounterPlacementSubject, LifeAmount, ObjectCost, SpellCostTerm, computed_life_cost,
-};
 pub use archives::*;
 pub use build_input::engine_build_input;
 pub use canonical::{canonical_into, canonical_write};
@@ -80,6 +75,10 @@ pub use color_hybrid_cost::{
     mana_announcements,
 };
 pub use controller_library::matches_fixed_amount;
+pub use kir::{
+    Act, Cost, CostCardZone, CostN, CostTerm, LockedCost, LockedTerm, ManaPrice, On, Price, Terms,
+    Things,
+};
 
 pub use definition::Definition;
 pub(crate) use instruction::is_grant_step;
@@ -100,18 +99,15 @@ pub use quantity::Quantity;
 pub use remembered::{RememberedFact, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
-    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeCost, SpellProgram, SpellResolution,
-    SpellTiming,
+    ConditionalModeCount, ModalCountCondition, ModalSpell, ModeChooser, ModeCost, SpellProgram,
+    SpellResolution, SpellTiming, Unchosen,
 };
 pub use spent_mana::{SpentGoal, SpentMeasure, SpentRead, SpentReader, spent_reads};
 pub use strict_io::{
     BUFFER as STRICT_IO_BUFFER, JsonByteProof, strict_read_seekable,
     strict_read_seekable_for_build, strict_read_seekable_verified,
 };
-pub use targets::{
-    CreaturePowerFilter, PermanentFilter, StackTargetClass, TargetAnnouncement, TargetDomain,
-    TargetSpec,
-};
+pub use targets::{Compared, TargetNumber, TargetRoute, TargetSpec, Together};
 pub use typed_land_search::BasicLandType;
 
 pub(crate) use kir::{Context, PlayerExpr, Verb};

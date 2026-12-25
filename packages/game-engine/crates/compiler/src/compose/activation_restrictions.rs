@@ -113,6 +113,12 @@ fn lower_term(
         // CR 602.5b: "no more than N times each turn".
         R::ActivationLimit(limit) if terms.limit.is_none() => {
             let ast::ActivationRestrictionActivationLimit { maximum, period } = limit.as_ref();
+            // CR 602.5b: "activate only once".
+            if *period == ast::ActivationRestrictionActivationLimitPeriod::Object {
+                require(*maximum == 1)?;
+                terms.limit = Some(Limit::Once {});
+                return Ok(());
+            }
             require(*period == ast::ActivationRestrictionActivationLimitPeriod::Turn)?;
             let times = u32::try_from(*maximum).map_err(|_| reject())?;
             require(times >= 2)?;
@@ -166,7 +172,7 @@ pub(super) fn condition(
         resolved: Some(player),
         event_pattern: None,
         set: &set,
-        amount: &|_, _| Err(reject()),
+        amount: None,
         reject: &|what| {
             if [
                 "life_change:",
@@ -183,17 +189,22 @@ pub(super) fn condition(
         },
         // CR 602.5: "only if this permanent is a creature", as it is now.
         object: Some(&|_, what, was| {
-            (was == condition::Read::Now && crate::references::names_source(what))
-                .then_some(kir::Ref::Source)
-                .ok_or_else(reject)
+            if was == condition::Read::Was {
+                Err(reject())
+            } else if crate::references::names_source(what) {
+                Ok(kir::Ref::Source)
+            } else if crate::references::names_attached_host(what) {
+                Ok(kir::Ref::AttachedTo)
+            } else {
+                Err(reject())
+            }
         }),
-        at: condition::ReadAt::Source,
+        asker: Some(kir::Asker::PERMANENT),
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
+        defending: None,
     };
-    let cond = condition::lower(&site, path, clause)?;
-    kir::check_cond(kir::CondSite::Activation { source: true }, &cond).map_err(|_| reject())?;
-    Ok(cond)
+    condition::lower(&site, path, clause)
 }
 
 fn require(ok: bool) -> Result<(), Failure> {

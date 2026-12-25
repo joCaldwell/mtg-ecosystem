@@ -530,7 +530,7 @@ pub struct StoredViewData {
     pub(in crate::engine) choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     pub turn: Shared<VisibleTurn>,
     pub(in crate::engine) priority: Option<PlayerId>,
-    pub(in crate::engine) passed: SmallPlayers,
+    pub(in crate::engine) passed: SeatList,
     pub body: Arc<StoredViewBody>,
     // Cached canonical metadata length (with empty shared collections).
     metadata_len: OnceLock<usize>,
@@ -544,7 +544,7 @@ impl Clone for StoredViewData {
             choosing: self.choosing.clone(),
             turn: self.turn.clone(),
             priority: self.priority,
-            passed: self.passed.clone(),
+            passed: self.passed,
             body: self.body.clone(),
             metadata_len: OnceLock::new(),
             standalone_charge: OnceLock::new(),
@@ -598,8 +598,8 @@ struct FlatStoredViewRef<'a> {
     live_turn_order: &'a Vec<PlayerId>,
     commanders: &'a [VisibleCommander],
     priority: Option<PlayerId>,
-    #[serde(skip_serializing_if = "SmallPlayers::is_empty")]
-    passed: &'a SmallPlayers,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    passed: &'a SeatList,
     players: &'a [StoredPlayer],
     objects: &'a [StoredObject],
     stack: &'a StoredStack,
@@ -638,7 +638,7 @@ struct FlatStoredViewOwned {
     commanders: Vec<VisibleCommander>,
     priority: Option<PlayerId>,
     #[serde(default)]
-    passed: Vec<PlayerId>,
+    passed: SeatList,
     players: Vec<StoredPlayer>,
     objects: Vec<StoredObject>,
     stack: StoredStack,
@@ -722,7 +722,7 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
                 choosing: flat.choosing,
                 turn: Shared::new(flat.turn),
                 priority: flat.priority,
-                passed: SmallPlayers::from(flat.passed),
+                passed: flat.passed,
                 body: Arc::new(StoredViewBody {
                     known_searched_hand: flat.known_searched_hand,
                     known_library_positions: flat.known_library_positions,
@@ -793,7 +793,7 @@ impl From<PermittedView> for StoredPermittedView {
                 choosing: choosing.as_ref().map(VisibleChoosing::convert),
                 turn: Shared::new(turn),
                 priority,
-                passed: SmallPlayers::from(passed),
+                passed: passed.into_iter().collect(),
                 body: Arc::new(StoredViewBody {
                     known_searched_hand,
                     known_library_positions,
@@ -905,7 +905,7 @@ fn sync_visible_object_in_place(
         exiled_until_it_leaves,
         exile_permission,
         phased_out,
-        entry_selection,
+        choices,
         entered_this_turn,
         mana_ability_used,
         limited_abilities,
@@ -923,7 +923,7 @@ fn sync_visible_object_in_place(
         gained_abilities,
         copy_exceptions,
         restrictions,
-        activation_ban,
+        activation_bans,
         token,
         mana_text,
         plus_one_counters,
@@ -979,8 +979,8 @@ fn sync_visible_object_in_place(
     if old.exiled_by != *exiled_by {
         target.exiled_by = exiled_by.as_ref().map(ObjectHandle::from);
     }
-    if old.entry_selection != *entry_selection {
-        target.entry_selection.clone_from(entry_selection);
+    if old.choices != *choices {
+        target.choices.clone_from(choices);
     }
     if old.attached_to != *attached_to {
         target.attached_to = attached_to.as_ref().map(ObjectHandle::from);
@@ -1024,8 +1024,8 @@ fn sync_visible_object_in_place(
     if old.restrictions != *restrictions {
         target.restrictions.clone_from(restrictions);
     }
-    if old.activation_ban != *activation_ban {
-        target.activation_ban.clone_from(activation_ban);
+    if old.activation_bans != *activation_bans {
+        target.activation_bans.clone_from(activation_bans);
     }
     if old.token != *token {
         target.token.clone_from(token);
@@ -1299,7 +1299,7 @@ impl StoredPermittedView {
                 choosing,
                 turn,
                 priority,
-                passed: SmallPlayers::from(passed),
+                passed: passed.into_iter().collect(),
                 body,
                 metadata_len: OnceLock::new(),
                 standalone_charge: OnceLock::new(),
@@ -1311,7 +1311,7 @@ impl StoredPermittedView {
     pub(in crate::engine) fn with_header(
         &self,
         priority: Option<PlayerId>,
-        passed: SmallPlayers,
+        passed: SeatList,
         turn: Shared<VisibleTurn>,
         choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
     ) -> Self {
@@ -3353,7 +3353,7 @@ fn write_canonical_field<W: Write, T: Serialize>(out: &mut W, value: &T) -> Resu
 /// clones on every decision in headless simulation.
 #[derive(Default)]
 pub struct PublicViewCache {
-    seats: [Option<CachedSeatObservation>; 4],
+    seats: [Option<CachedSeatObservation>; PlayerCount::MAX],
 }
 
 struct CachedSeatObservation {
@@ -3384,6 +3384,7 @@ impl PublicViewCache {
         let inserted = slot.insert(CachedSeatObservation {
             stored: stored.clone(),
             observation: Observation {
+                card_looks: Default::default(),
                 combat_forecast: vec![],
                 observation_version,
                 decision_context,
@@ -3402,6 +3403,8 @@ impl PublicViewCache {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommittedObservation {
     pub(in crate::engine) view: StoredPermittedView,
+    /// `Observation::card_looks`, which only the host sets and writes out.
+    pub card_looks: Arc<BTreeMap<ObjectHandle, String>>,
     pub combat_forecast: Vec<CombatForecast>,
     pub decision: Option<Decision<Viewer>>,
     pub decision_context: Option<DecisionContext>,
@@ -3412,6 +3415,7 @@ impl CommittedObservation {
     pub fn from_observation(observation: Observation) -> Self {
         Self {
             view: StoredPermittedView::from(observation.view),
+            card_looks: Arc::new(observation.card_looks),
             combat_forecast: observation.combat_forecast,
             decision: observation.decision,
             decision_context: observation.decision_context,
@@ -3439,8 +3443,10 @@ impl CommittedObservation {
         self.view.stack.len == 0
     }
 
+    /// What a policy or the autopilot reads: no looks, so none can depend on one.
     pub fn to_observation(&self) -> Observation {
         Observation {
+            card_looks: Default::default(),
             combat_forecast: self.combat_forecast.clone(),
             observation_version: self.observation_version,
             decision_context: self.decision_context.clone(),
@@ -3452,6 +3458,13 @@ impl CommittedObservation {
     /// Streams exact canonical lexical-key JSON for `Observation`.
     pub fn write_canonical<W: Write>(&self, writer: &mut W) -> Result<(), String> {
         writer.write_all(b"{").map_err(|e| e.to_string())?;
+        if !self.card_looks.is_empty() {
+            writer
+                .write_all(br#""card_looks":"#)
+                .map_err(|e| e.to_string())?;
+            write_canonical_field(writer, &*self.card_looks)?;
+            writer.write_all(b",").map_err(|e| e.to_string())?;
+        }
         if !self.combat_forecast.is_empty() {
             writer
                 .write_all(br#""combat_forecast":"#)
@@ -3488,6 +3501,11 @@ impl CommittedObservation {
     pub fn write_canonical_checked(&self, buf: &mut Vec<u8>) -> Result<bool, String> {
         let mut all_safe = true;
         buf.push(b'{');
+        if !self.card_looks.is_empty() {
+            buf.extend_from_slice(br#""card_looks":"#);
+            write_canonical_field(buf, &*self.card_looks)?;
+            buf.push(b',');
+        }
         if !self.combat_forecast.is_empty() {
             buf.extend_from_slice(br#""combat_forecast":"#);
             let start = buf.len();
@@ -3543,6 +3561,9 @@ impl CommittedObservation {
         };
 
         // 1. Top-level Observation `set` and `remove` (excluding `view`).
+        let looks_changed = previous.card_looks != self.card_looks;
+        let looks_removed = looks_changed && self.card_looks.is_empty();
+        let looks_set = looks_changed && !looks_removed;
         let forecast_changed = previous.combat_forecast != self.combat_forecast;
         let forecast_removed = forecast_changed && self.combat_forecast.is_empty();
         let forecast_set = forecast_changed && !forecast_removed;
@@ -3551,11 +3572,21 @@ impl CommittedObservation {
         let ctx_set =
             self.decision_context.is_some() && previous.decision_context != self.decision_context;
         let version_changed = previous.observation_version != self.observation_version;
-        if forecast_set || decision_changed || ctx_set || version_changed {
+        if looks_set || forecast_set || decision_changed || ctx_set || version_changed {
             sep(writer, &mut wrote_section)?;
             writer.write_all(br#""set":{"#).map_err(|e| e.to_string())?;
             let mut first = true;
+            if looks_set {
+                first = false;
+                writer
+                    .write_all(br#""card_looks":"#)
+                    .map_err(|e| e.to_string())?;
+                write_canonical_field(writer, &*self.card_looks)?;
+            }
             if forecast_set {
+                if !first {
+                    writer.write_all(b",").map_err(|e| e.to_string())?;
+                }
                 first = false;
                 writer
                     .write_all(br#""combat_forecast":"#)
@@ -3598,17 +3629,22 @@ impl CommittedObservation {
             }
             writer.write_all(b"}").map_err(|e| e.to_string())?;
         }
-        let removed = match (forecast_removed, ctx_removed) {
-            (true, true) => r#""remove":["combat_forecast","decision_context"]"#,
-            (true, false) => r#""remove":["combat_forecast"]"#,
-            (false, true) => r#""remove":["decision_context"]"#,
-            (false, false) => "",
-        };
+        let mut removed = vec![];
+        for (gone, key) in [
+            (looks_removed, "card_looks"),
+            (forecast_removed, "combat_forecast"),
+            (ctx_removed, "decision_context"),
+        ] {
+            if gone {
+                removed.push(key);
+            }
+        }
         if !removed.is_empty() {
             sep(writer, &mut wrote_section)?;
             writer
-                .write_all(removed.as_bytes())
+                .write_all(br#""remove":"#)
                 .map_err(|e| e.to_string())?;
+            write_canonical_field(writer, &removed)?;
         }
 
         // 2. Compare `objects` (keyed by unique handle).

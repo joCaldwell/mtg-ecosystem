@@ -67,7 +67,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn play_operands(&self, task: &Task) -> Result<(PlayAction, PlayCost, bool, bool), String> {
+    fn play_operands(
+        &self,
+        task: &Task,
+    ) -> Result<(PlayAction, Option<PlayPrice>, bool, bool), String> {
         play_operands(self, task)
     }
 
@@ -179,7 +182,7 @@ fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(),
 fn play_operands(
     txn: &RulesTxn,
     task: &Task,
-) -> Result<(PlayAction, PlayCost, bool, bool), String> {
+) -> Result<(PlayAction, Option<PlayPrice>, bool, bool), String> {
     match txn.node_at(task)?.0 {
         Node::Do(Verb::Play {
             action,
@@ -195,7 +198,7 @@ fn play_spell(txn: &RulesTxn, task: &Task) -> Result<Resolved<Pred>, String> {
     let Node::Do(Verb::Play { spell, .. }) = txn.node_at(task)?.0 else {
         return Err("missing admitted resolution play".into());
     };
-    txn.measured_filter(task, &bound_values(task, spell)?)
+    txn.measured_filter(task, spell)
 }
 /// CR 402.3, 701.20e: whether a card of a pool only the chooser sees, their
 /// own hand or cards only they looked at, is still there. An empty hand is public.

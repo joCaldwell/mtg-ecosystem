@@ -134,7 +134,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
-    return [seat.id, offer?.short ?? offer?.label ?? '', seat.forecast === null || seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : (visibleSeats?.includes(seat.id) ? 0 : candidateCount(seat.cards, adapter)) + pileCandidates(seat.piles, adapter)].join(':');
+    return [seat.id, offer?.short ?? offer?.label ?? '', offer?.price, seat.forecast === null || seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : (visibleSeats?.includes(seat.id) ? 0 : candidateCount(seat.cards, adapter)) + pileCandidates(seat.piles, adapter)].join(':');
   }).join());
   const sizing = {
     ...fit ? { '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px` } : {},

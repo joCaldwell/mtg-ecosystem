@@ -62,9 +62,7 @@ impl Frame {
             | Frame::AnnounceCounterRemoval { .. }
             | Frame::HybridCost { .. }
             | Frame::ChosenObjectCost { .. }
-            | Frame::ResolutionPayment { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. }
+            | Frame::Paying { .. }
             | Frame::ManaAbility { .. }
             | Frame::ManaTrigger { .. }
             | Frame::Setup
@@ -72,10 +70,7 @@ impl Frame {
             | Frame::TriggerOrder { .. }
             | Frame::TriggerTargets { .. }
             | Frame::TriggerDivide { .. }
-            | Frame::EntityTargets { .. }
             | Frame::Divide { .. }
-            | Frame::StackTargets { .. }
-            | Frame::PlayerTargets { .. }
             | Frame::SpendMana { .. }
             | Frame::ResolutionChoice { .. }
             | Frame::CommanderReturn { .. }
@@ -113,15 +108,11 @@ impl Frame {
                 .parent()
                 .and_then(|link| frames.get(link.0))
                 .is_some_and(|resumed| resumed.pays_cost(frames)),
-            // CR 118.12: an "unless pays" offer is answered by paying.
-            Frame::Kernel { task } => task.asks_payment(),
-            Frame::ResolutionPayment { .. }
+            Frame::Paying { .. }
             | Frame::Mana { .. }
             | Frame::SpendMana { .. }
             | Frame::Payment { .. }
-            | Frame::ChosenObjectCost { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. } => true,
+            | Frame::ChosenObjectCost { .. } => true,
             // CR 601.2b: announcing a cost is not paying it.
             Frame::AdditionalCosts { .. }
             | Frame::ChooseModes { .. }
@@ -129,6 +120,7 @@ impl Frame {
             | Frame::AnnounceCounterRemoval { .. }
             | Frame::HybridCost { .. }
             | Frame::BattlefieldEntry { .. }
+            | Frame::Kernel { .. }
             | Frame::LinkedReturn { .. }
             | Frame::ReplacementOrder { .. }
             | Frame::SettleBatch { .. }
@@ -139,10 +131,7 @@ impl Frame {
             | Frame::TriggerOrder { .. }
             | Frame::TriggerTargets { .. }
             | Frame::TriggerDivide { .. }
-            | Frame::EntityTargets { .. }
             | Frame::Divide { .. }
-            | Frame::StackTargets { .. }
-            | Frame::PlayerTargets { .. }
             | Frame::ResolutionChoice { .. }
             | Frame::CommanderReturn { .. }
             | Frame::Attackers

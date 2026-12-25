@@ -1,45 +1,165 @@
 //! Predicate, zone and set-filter auditing for KIR nodes.
 use super::*;
+use crate::kir::described::candidate_history;
 
-/// CR 107.3, 608.2h: a number `measured_filter` reads as a set is
-/// measured: fixed, X, a count ("where X is the number of ..."; `pred`
-/// audits its set), the source's counters, or a stat of the source, a
-/// target or the event's object, combined by sums and differences.
-pub(super) fn measured_value(value: &Amount) -> bool {
-    match value {
-        Amount::Fixed { .. } => true,
-        value if value.is_announced_x() => true,
-        Amount::Count { .. } => true,
-        Amount::CountersOn {
-            object: Ref::Source,
-            counter,
-        } => counter.as_ref().is_none_or(CounterKind::admitted),
-        Amount::StatOf { object, .. } => matches!(
-            object,
-            Ref::Source | Ref::Target { .. } | Ref::EventObject { .. }
-        ),
-        Amount::Sum { terms } => terms.iter().all(measured_value),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => measured_value(minuend) && measured_value(subtrahend),
-        _ => false,
+/// A set, or the cards of a hidden zone, read as a spell or ability resolves.
+/// The references in its description are in scope ([`Walk::pred`]); the engine
+/// reads each once, before any member, from the step being performed.
+pub(super) struct Reading<'w, 'a, 'e> {
+    walk: &'w Walk<'a, 'e>,
+    /// Where one named thing is; `None` for the members of `zone`.
+    thing: Option<FoundOn>,
+    /// The public zone; `None` for cards of a hand or library, or those an
+    /// earlier step left or showed.
+    zone: Option<&'w ZoneExpr>,
+}
+
+impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
+    /// One named thing that is, or last was, `here`.
+    pub(super) fn of(walk: &'w Walk<'a, 'e>, here: FoundOn) -> Self {
+        Self {
+            walk,
+            thing: Some(here),
+            zone: None,
+        }
+    }
+
+    /// CR 107.3, 608.2h: fixed, X, a count, the source's counters, a stat of
+    /// an object, or the greatest or least among permanents or graveyard cards, combined by sums
+    /// and differences.
+    fn measures(&self, value: &Amount) -> bool {
+        match value {
+            Amount::Fixed { .. } => true,
+            value if value.is_announced_x() => true,
+            Amount::Count {
+                set: SetExpr::Matching { zone, filter },
+            } => match zone {
+                ZoneExpr::Hand { .. } => filter.is_empty(),
+                ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } => {
+                    self.walk.reads(zone, filter).is_ok()
+                }
+                _ => false,
+            },
+            Amount::Count { .. } => true,
+            Amount::CountersOn {
+                object: Ref::Source,
+                counter,
+            } => counter.as_ref().is_none_or(CounterKind::admitted),
+            Amount::StatOf { object, .. } => self.measured(object),
+            Amount::Sum { terms } => terms.iter().all(|term| self.measures(term)),
+            Amount::Difference {
+                minuend,
+                subtrahend,
+            } => self.measures(minuend) && self.measures(subtrahend),
+            // CR 608.2h, 701.39a: measured once before this set is read.
+            value => value.extremum_stat().is_some_and(|(_, set, _)| {
+                matches!(set, SetExpr::Matching {
+                    zone: zone @ (ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }),
+                    filter,
+                } if self.walk.reads(zone, filter).is_ok())
+            }),
+        }
+    }
+
+    /// CR 608.2h: an object read as it is or as it last was.
+    fn measured(&self, object: &Ref) -> bool {
+        match object {
+            Ref::Source | Ref::AttachedTo | Ref::EventObject { .. } | Ref::BoundVar { .. } => true,
+            Ref::Target { slot, .. } => self.walk.target_has_facts(*slot),
+            Ref::Past {
+                role: StepRole::Objects,
+                ..
+            } => true,
+            _ => false,
+        }
     }
 }
 
-/// CR 400.7: a member's own move this turn on `route`. Entries are read in
-/// battlefield sets; departures only where a graveyard move hands each
-/// member to the reader as the candidate (`graveyard_card_filter`), since
-/// a graveyard count or permission reads History as Unknown.
-pub(super) fn candidate_move(atom: &Atom, route: CandidateRoute) -> bool {
-    matches!(atom, Atom::History { query, value, .. }
-        if !value.is_negative() && query.event.candidate_route() == Some(route))
-}
-
-pub(super) fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
-    match atom {
-        Atom::History { query, .. } => query.check_at(super::super::HistoryReader::Candidate),
-        _ => Ok(()),
+impl Knows for Reading<'_, '_, '_> {
+    fn here(&self) -> FoundOn {
+        let members = || self.zone.map_or(FoundOn::CARD, FoundOn::within);
+        self.thing.unwrap_or_else(members)
+    }
+    /// CR 101.4, 109.5, 608.2b,h: any player the step names.
+    fn player(&self, player: &PlayerExpr) -> bool {
+        match player {
+            PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
+            PlayerExpr::OpponentsOf { player } => player.names_one(),
+            player => everyone(player) || player.names_one(),
+        }
+    }
+    fn number(&self, value: &Amount) -> bool {
+        self.measures(value)
+    }
+    fn object(&self, object: &Ref, names: Compared) -> bool {
+        match (names, object) {
+            // CR 201.5: a set never names one object this way.
+            (Compared::Same, _) => false,
+            // CR 109.1: a spell's "other" names an antecedent, never itself.
+            (Compared::Other, Ref::Source) => self.walk.env.context != Context::Spell,
+            // CR 400.7, 608.2c: an announced target, the event's object, the
+            // host, or what a choice or an earlier step named.
+            (
+                _,
+                Ref::Source
+                | Ref::Target { .. }
+                | Ref::EventObject { .. }
+                | Ref::AttachedTo
+                | Ref::BoundVar { .. }
+                | Ref::Past {
+                    of: Past::Kept { .. },
+                    role: StepRole::Objects,
+                    ..
+                },
+            ) => true,
+            _ => false,
+        }
+    }
+    fn shares(&self, _: SharedCharacteristic, set: &SetExpr) -> bool {
+        match set {
+            SetExpr::One { object } => self.measured(object),
+            SetExpr::Matching {
+                zone:
+                    zone @ (ZoneExpr::Battlefield
+                    | ZoneExpr::Graveyards
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Exile),
+                filter,
+            } => self.walk.reads(zone, filter).is_ok(),
+            SetExpr::LinkedExile { filter } => self.walk.reads_cards(filter).is_ok(),
+            _ => false,
+        }
+    }
+    // [`Walk::pred`] proves the choice is linked or encloses it.
+    fn answer(&self, _: ValueKind, _: &Ref) -> bool {
+        true
+    }
+    fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        if query.event.binds_candidate() {
+            candidate_history(query)
+        } else if query.player == HistoryPlayer::CandidateController
+            && self.zone == Some(&ZoneExpr::Battlefield)
+        {
+            self.walk.history_query(query, true)
+        } else {
+            unaudited("history requires a candidate or its controller")
+        }
+    }
+    // Closed: a card's keywords in a hidden zone, or as an earlier step left
+    // it, and counters on a card outside exile, which can have none.
+    fn closed(&self, atom: &Atom, _part: bool) -> bool {
+        match atom {
+            Atom::Keyword { .. } | Atom::NotKeyword { .. } => {
+                self.zone.is_none() && self.thing.is_none()
+            }
+            Atom::Counters { .. } => {
+                !matches!(self.zone, Some(ZoneExpr::Battlefield | ZoneExpr::Exile))
+                    && self.thing != Some(FoundOn::PERMANENT)
+            }
+            // Last known information doesn't hold it.
+            Atom::Modified => self.thing.is_some(),
+            _ => false,
+        }
     }
 }
 
@@ -63,6 +183,8 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
         // CR 113.3: a permanent's abilities, read live and kept likewise.
         Atom::Keyword { .. } | Atom::NotKeyword { .. } if battlefield => true,
+        // CR 607.2d: read from the permanent whose ability it is.
+        atom if atom.reads_kept() => battlefield,
         // CR 702.78a: read as the colors the spell has once it is proposed.
         atom if atom.shares_source_color() => battlefield,
         // CR 506.4, 509.1h: a permanent's combat status, read live as the
@@ -72,9 +194,7 @@ pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
         // No cost reads a name; a chosen-cost reader would need the hidden
         // card's names, so the card audit's admission does not carry over.
         Atom::Named { .. } | Atom::NotNamed { .. } => false,
-        // The card audit already admits exactly the printed characteristic
-        // reads, including fixed comparisons, at a hidden-card site.
-        _ => Walk::library_card_atom(atom, false).is_ok(),
+        atom => described(&Plain::CARD, &Pred(vec![atom.clone()])).is_ok(),
     })
 }
 
@@ -85,25 +205,18 @@ pub fn excludes_source(filter: &Pred) -> bool {
     })
 }
 
-/// CR 205, 208, 202.3: a hidden card's printed characteristics, as the
-/// core evaluates them for a card in a library or hand.
-pub(in crate::kir) fn hidden_card_filter(filter: &Pred) -> bool {
-    Walk::library_card_filter(filter).is_ok()
-}
-
 /// Whether a filter reads its source object: names it, compares with its
 /// power or toughness, or reads the choice it made on entry. Emblems and
 /// resolved rules without a card source cannot evaluate these atoms, even
 /// inside alternatives.
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
+        atom if atom.reads_kept() => true,
         Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
         | Atom::Power {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Source,
                     ..
                 },
@@ -111,7 +224,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         }
         | Atom::Toughness {
             value:
-                Amount::SignedStatOf {
+                Amount::StatOf {
                     object: Ref::Source,
                     ..
                 },
@@ -120,62 +233,6 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
         Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
         _ => false,
     })
-}
-
-/// Which players a set filter's `ControlledBy` may name beyond you, your
-/// opponents and a bound player.
-#[derive(Clone, Copy)]
-pub(super) enum Controllers<'w, 'a, 'e> {
-    Plain,
-    /// A resolving board set (CR 608.2b,h).
-    Resolving(&'w Walk<'a, 'e>),
-    /// A set the evaluator reads (`evaluated_singleton`).
-    Evaluated,
-}
-
-/// The one rule for a set filter's `ControlledBy` (CR 109.5): you or your
-/// opponents; a player an enclosing choice for each player binds
-/// (CR 101.4); on a resolving board set, the event's player or an
-/// announced player target (CR 608.2b,h); on an evaluated set, any player
-/// expression that denotes one player when read.
-fn set_controller(
-    player: &PlayerExpr,
-    bound: &[(u32, RefKind)],
-    controllers: Controllers<'_, '_, '_>,
-) -> Result<(), KirError> {
-    let admitted = player.is_you()
-        || player.is_opponents_of_you()
-        || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } } if bound_player(bound, *id))
-        || match controllers {
-            Controllers::Plain => false,
-            Controllers::Resolving(walk) => {
-                walk.you_or_chosen_opponent(player)
-                    || walk.supplies_event_player(player)
-                    || matches!(
-                        walk.player_target(player),
-                        Ok(Some(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
-                    )
-            }
-            Controllers::Evaluated => Walk::evaluated_singleton(player),
-        };
-    if admitted {
-        Ok(())
-    } else {
-        unaudited("set controller")
-    }
-}
-
-/// A predicate without its top-level attachment hosts, which
-/// [`Walk::set`] checks name one object.
-pub(super) fn without_attachment_host(filter: &Pred) -> Pred {
-    Pred(
-        filter
-            .0
-            .iter()
-            .filter(|atom| !matches!(atom, Atom::AttachedTo { .. }))
-            .cloned()
-            .collect(),
-    )
 }
 
 impl Walk<'_, '_> {
@@ -188,11 +245,8 @@ impl Walk<'_, '_> {
                 }
                 Atom::Type { .. }
                 | Atom::NotType { .. }
-                | Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Basic
-                | Atom::NotBasic
-                | Atom::Snow
+                | Atom::Supertype { .. }
+                | Atom::NotSupertype { .. }
                 | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
@@ -205,13 +259,16 @@ impl Walk<'_, '_> {
                 | Atom::FaceDown
                 | Atom::Attacking { .. }
                 | Atom::Unblocked
-                | Atom::Blocking
+                | Atom::Blocking { attacker: None }
+                | Atom::Blocked { by: None }
                 | Atom::Token
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
                 | Atom::Counters { .. }
                 | Atom::Equipped
+                | Atom::Enchanted
+                | Atom::BackFaceUp
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
@@ -227,14 +284,12 @@ impl Walk<'_, '_> {
                 Atom::ControlledBy { player }
                 | Atom::OwnedBy { player }
                 | Atom::CommanderOf { player } => self.player(player)?,
-                // CR 105.2, 608.2h: a filter compares each candidate with
-                // its value; no candidate reader counts colours, so a colour
-                // count there is refused rather than read as zero.
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
-                    if counts_distinct(value) {
-                        return kind("distinct count inside a filter comparison");
+                    if let Some((of, what)) = atom.answer_read() {
+                        self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
+                        continue;
                     }
                     self.amount(value)?
                 }
@@ -246,30 +301,41 @@ impl Walk<'_, '_> {
                 // CR 201.5: identity with a reference is an event pattern's
                 // comparison; a resolving set never names one object this way.
                 Atom::Is { .. } => return unaudited("identity atom outside an event pattern"),
-                // CR 611.2b: a host is read only by an "as long as" bound.
-                Atom::AttachedTo { .. } => return unaudited("attachment host in resolving set"),
+                // CR 301.5, 303.4, 509.1g, 608.2c: "attached to it".
+                Atom::AttachedTo { host: other }
+                | Atom::Blocking {
+                    attacker: Some(other),
+                }
+                | Atom::Blocked { by: Some(other) } => {
+                    self.expect(other, &[RefKind::Object], "related object")?;
+                }
                 Atom::SharesValue {
                     set: SetExpr::One { object },
                     ..
                 } => {
-                    self.expect(object, &[RefKind::Object], "shared characteristic")?;
+                    self.expect(
+                        object,
+                        &[RefKind::Object, RefKind::Pool],
+                        "shared characteristic",
+                    )?;
                 }
-                Atom::SharesValue { .. } => return unaudited("characteristic comparison set"),
-                Atom::SourceChosenColor {} | Atom::SourceChosenCreatureType {} => {
-                    return unaudited("linked static choice in resolving set");
+                Atom::SharesValue { set, .. } => self.set(set)?,
+                // CR 115.9, 113.7a: asked of spells and abilities alone.
+                Atom::Targets { .. } | Atom::From { .. } => {
+                    return unaudited("a spell's or ability's term in a resolving set");
                 }
-                // CR 608.2c-d: a value chosen by an enclosing choice.
-                Atom::ChosenValue { var, .. } => {
-                    if !self
-                        .bound
-                        .iter()
-                        .rev()
-                        .find(|(id, _)| id == var)
-                        .is_some_and(|(_, kind)| *kind == RefKind::ChosenValue)
-                    {
-                        return scope("chosen value outside its choice");
-                    }
+                // CR 607.2d, 608.2c-d: a value the source keeps, or an
+                // enclosing choice named.
+                Atom::Chosen { what, of, .. } => {
+                    self.expect(of, &[RefKind::Value(*what)], "chosen value")?;
                 }
+                Atom::Parity {
+                    is: Parity::Chosen { of },
+                    ..
+                } => {
+                    self.expect(of, &[RefKind::Value(ValueKind::Parity)], "chosen value")?;
+                }
+                Atom::Parity { .. } => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.is_empty() {
                         return kind("empty predicate alternatives");
@@ -299,268 +365,30 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// CR 608.2c, 608.2h: a battlefield set reads each history atom per
-    /// member as the instruction is performed, given the member's
-    /// controller or, for a declaration, the member itself (CR 400.7).
-    /// Returns the rest of the filter for the verb's ordinary audit.
-    pub(super) fn battlefield_set_history(&self, filter: &Pred) -> Result<Pred, KirError> {
-        let mut ordinary = Pred::default();
-        for atom in &filter.0 {
-            let Atom::History { query, value, .. } = atom else {
-                ordinary.0.push(atom.clone());
-                continue;
-            };
-            if value.is_negative() {
-                return unaudited("history requires a nonnegative threshold");
-            }
-            if query.event.binds_candidate() {
-                query.check_at(super::super::HistoryReader::Candidate)?;
-            } else if query.player == HistoryPlayer::CandidateController {
-                self.history_query(query, true)?;
-            } else {
-                return unaudited("history requires a candidate or its controller");
-            }
-        }
-        Ok(ordinary)
-    }
-
-    /// CR 301.5a, 608.2h: only a count of current battlefield members can
-    /// test equipped. Check every other term under its usual reader.
-    pub(super) fn battlefield_count_terms(filter: &Pred) -> std::borrow::Cow<'_, Pred> {
-        let mut terms = std::borrow::Cow::Borrowed(filter);
-        if filter.0.contains(&Atom::Equipped) {
-            terms.to_mut().0.retain(|atom| *atom != Atom::Equipped);
-        }
-        terms
-    }
-
-    /// CR 608.2b,h: resolving board sets can read an announced player or
-    /// the event's player before applying the ordinary battlefield predicate.
-    pub(super) fn resolving_board_filter(
-        &self,
-        filter: &Pred,
-        measured: bool,
-        bound: &[(u32, RefKind)],
-    ) -> Result<(), KirError> {
-        let rest = self.without_source_exclusion(filter)?;
-        Self::audit_set_filter(
-            &ZoneExpr::Battlefield,
-            &rest,
-            measured,
-            bound,
-            Controllers::Resolving(self),
+    /// CR 608.2h: whether a resolving spell or ability can say of each object
+    /// in `zone` what `filter` asks.
+    pub(super) fn reads(&self, zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
+        let zone = Some(zone);
+        let thing = None;
+        described(
+            &Reading {
+                walk: self,
+                thing,
+                zone,
+            },
+            filter,
         )
     }
 
-    /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
-    pub(super) fn audited_filter(zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
-        Self::audit_set_filter(zone, filter, false, &[], Controllers::Plain)
-    }
-
-    /// [`Self::audited_filter`], also reading the variables enclosing
-    /// `ForEach` nodes bind.
-    pub(super) fn bound_filter(&self, zone: &ZoneExpr, filter: &Pred) -> Result<(), KirError> {
-        Self::audit_set_filter(zone, filter, false, &self.bound, Controllers::Plain)
-    }
-
-    /// CR 109.1, 201.5: a permanent's own ability may exclude its exact
-    /// source from a resolving board set ("all other creatures") as one
-    /// top-level conjunct. The kernel set evaluator removes that object
-    /// before reading the rest, which is audited as an ordinary set filter.
-    /// A spell's source is never on the battlefield and its "other" names
-    /// an antecedent, so a spell never carries the exclusion.
-    /// CR 301.5, 303.4, 608.2c: a battlefield set's "attached to it",
-    /// read against the one object the host names as the set is read
-    /// (core `evaluated_set`). Only destruction and movement admit it;
-    /// every other audit still rejects the atom.
-    pub(super) fn without_attachment_host(&self, filter: &Pred) -> Pred {
-        without_attachment_host(filter)
-    }
-
-    pub(super) fn without_source_exclusion(&self, filter: &Pred) -> Result<Pred, KirError> {
-        let other = Atom::IsNot {
-            object: Ref::Source,
-        };
-        let rest = Pred(filter.0.iter().filter(|a| **a != other).cloned().collect());
-        if rest.0.len() + 1 < filter.0.len()
-            || (rest.0.len() < filter.0.len() && self.env.context == Context::Spell)
-        {
-            return unaudited("set source exclusion");
-        }
-        Ok(rest)
-    }
-
-    /// `controllers` reaches only the filter's own top-level atoms: a nested
-    /// extremum set or `AnyOf` alternative is audited with
-    /// [`Controllers::Plain`], because the resolving frame and the evaluator
-    /// supply their players only to the set they read.
-    pub(super) fn audit_set_filter(
-        zone: &ZoneExpr,
-        filter: &Pred,
-        measured: bool,
-        bound: &[(u32, RefKind)],
-        controllers: Controllers<'_, '_, '_>,
-    ) -> Result<(), KirError> {
-        for atom in &filter.0 {
-            match atom {
-                Atom::ClassLevel { .. } => return kind("level outside source condition"),
-                atom if atom.unreadable_attack() => {
-                    return kind("unreadable attack defender test");
-                }
-                // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
-                // permanent status, combat participation, or controller.
-                Atom::Counters { .. } if *zone == ZoneExpr::Exile => {
-                    battlefield_target_atom(atom, true, None)?
-                }
-                Atom::Designated { .. }
-                | Atom::Tapped
-                | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
-                | Atom::Attacking { .. }
-                | Atom::Unblocked
-                | Atom::Blocking
-                | Atom::Counters { .. }
-                | Atom::Modified
-                | Atom::ControlledBy { .. }
-                    if *zone != ZoneExpr::Battlefield =>
-                {
-                    return unaudited("battlefield predicate outside the battlefield");
-                }
-                Atom::Type { .. }
-                | Atom::NotType { .. }
-                | Atom::AnyType { .. }
-                | Atom::Subtype { .. }
-                | Atom::NotSubtype { .. }
-                | Atom::Legendary
-                | Atom::NotLegendary
-                | Atom::Basic
-                | Atom::NotBasic
-                | Atom::Snow
-                | Atom::ManaCostX {}
-                // CR 201.2: names are copiable values, read in any zone.
-                | Atom::Named { .. }
-                | Atom::NotNamed { .. }
-                | Atom::Color { .. }
-                | Atom::NotColor { .. }
-                // CR 205.2a, 205.3: the chosen type is a characteristic,
-                // read in any zone; `pred` proves its choice encloses it.
-                | Atom::ChosenValue { .. }
-                | Atom::Designated { .. }
-                | Atom::Tapped
-                | Atom::Untapped | Atom::FaceUp | Atom::FaceDown
-                | Atom::Attacking { .. }
-                | Atom::Unblocked
-                // CR 111.6: tokenhood is identity. Graveyard card sets
-                // already exclude tokens regardless of this predicate.
-                | Atom::Token
-                | Atom::NotToken
-                | Atom::Keyword { .. }
-                | Atom::NotKeyword { .. } => {}
-                Atom::ControlledBy { player } => set_controller(player, bound, controllers)?,
-                Atom::OwnedBy { player } if player.is_you() => {}
-                // CR 608.2c: the player an enclosing per-player step binds.
-                Atom::OwnedBy {
-                    player:
-                        PlayerExpr::Is {
-                            who: Ref::BoundVar { id },
-                        },
-                } if bound_player(bound, *id) => {}
-                Atom::Counters { .. } | Atom::Modified => {
-                    battlefield_target_atom(atom, true, None)?
-                }
-                Atom::History { .. }
-                    if *zone == ZoneExpr::Battlefield
-                        && candidate_move(atom, CandidateRoute::Entry) =>
-                {
-                    candidate_move_check(atom)?;
-                }
-                // CR 608.2h: a battlefield set the step reads as it is
-                // performed measures X or an object the site names first.
-                Atom::Power { value, .. }
-                | Atom::Toughness { value, .. }
-                | Atom::ManaValue { value, .. } => {
-                    let measured = measured && *zone == ZoneExpr::Battlefield;
-                    // CR 608.2h, 701.39a: the greatest or least stat among a
-                    // battlefield set, measured once before this set is read;
-                    // its own set is an unmeasured battlefield read.
-                    if let Some((
-                        _,
-                        SetExpr::Matching {
-                            zone: inner @ ZoneExpr::Battlefield,
-                            filter: extreme,
-                        },
-                        _,
-                    )) = value.extremum_stat()
-                        && measured
-                    {
-                        Self::audit_set_filter(inner, extreme, false, bound, Controllers::Plain)?;
-                    } else if value.as_fixed().is_none() && !(measured && measured_value(value)) {
-                        return unaudited("computed set comparison");
-                    }
-                }
-                // CR 608.2c: "the rest" excludes what an enclosing object
-                // choice took (core `pool_exclusions`), read at top level.
-                Atom::IsNot {
-                    object: Ref::BoundVar { id },
-                } if *zone == ZoneExpr::Battlefield
-                    && bound
-                        .iter()
-                        .any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
-                // CR 608.2c: "all other" excludes the antecedent a spell
-                // names: an announced target, the trigger event's object or
-                // the permanent the source is attached to (core `kernel_set`)
-                // or an earlier step's recorded objects (core
-                // `pool_exclusions`).
-                Atom::IsNot {
-                    object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
-                } if *zone == ZoneExpr::Battlefield => {}
-                Atom::IsNot {
-                    object:
-                        Ref::Past {
-                            of: Past::Kept { .. },
-                            role: StepRole::Objects,
-                            ..
-                        },
-                } if *zone == ZoneExpr::Battlefield => {}
-                Atom::AnyOf { alternatives } => {
-                    if alternatives.iter().any(|alternative| {
-                        alternative.0.iter().any(|atom| {
-                            matches!(
-                                atom,
-                                Atom::IsNot {
-                                    object: Ref::BoundVar { .. }
-                                }
-                            )
-                        })
-                    }) {
-                        return unaudited("set filter atom");
-                    }
-                    alternatives.iter().try_for_each(|alternative| {
-                        Self::audit_set_filter(
-                            zone,
-                            alternative,
-                            measured,
-                            bound,
-                            Controllers::Plain,
-                        )
-                    })?;
-                }
-                // CR 903.3: the designation stays with the card.
-                Atom::CommanderOf { .. } if *zone == ZoneExpr::Battlefield => {}
-                Atom::Equipped
-                | Atom::Blocking
-                | Atom::CommanderOf { .. }
-                | Atom::SharesValue { .. }
-                | Atom::OwnedBy { .. }
-                | Atom::IsNot { .. }
-                | Atom::Is { .. }
-                | Atom::AttachedTo { .. }
-                | Atom::History { .. }
-                | Atom::SourceChosenColor {}
-                | Atom::SourceChosenCreatureType {} => {
-                    return unaudited("set filter atom");
-                }
-            }
-        }
-        Ok(())
+    /// The same of a card in a hand or library, or that a step left or showed.
+    pub(super) fn reads_cards(&self, filter: &Pred) -> Result<(), KirError> {
+        described(
+            &Reading {
+                walk: self,
+                thing: None,
+                zone: None,
+            },
+            filter,
+        )
     }
 }

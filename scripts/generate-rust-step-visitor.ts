@@ -55,7 +55,6 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["StaticEffectCastRestrictionWhat", "CastRestrictionObject"],
     ["StaticEffectCommanderPregameChoiceWhat", "PregameChoiceObject"],
     ["StaticEffectPaymentRestrictionWhat", "PaymentRestrictionObject"],
-    ["UnanimousChoiceDamageSource", "UnanimousChoiceSource"],
     ["AmountLifeLostOnEntryWhat", "EntryObject"],
     ["EffectGainAbilitiesWhatRecipient", "AbilityRecipient"],
     ["EffectGrantCastKeywordWhat", "CastKeywordRecipient"],
@@ -132,6 +131,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     const result = tags ? [clause(tags[0], tags[1])] : [];
     if (name === "Sentence") result.push('walk.fact(path, PrintedCarrier::Sentence);');
     if (name === "CostTapSelf") result.push('walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Tap));');
+    if (name === "CostUntapSelf") result.push('walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Untap));');
     if (name === "ManaProductionScaledSymbol") result.push(
       'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(&self.symbol)));'
     );
@@ -569,7 +569,6 @@ pub enum AbilityNode<'a> {
     CastRestrictionObject(&'a StaticEffectCastRestrictionWhat),
     PregameChoiceObject(&'a StaticEffectCommanderPregameChoiceWhat),
     PaymentRestrictionObject(&'a StaticEffectPaymentRestrictionWhat),
-    UnanimousChoiceSource(&'a UnanimousChoiceDamageSource),
     EntryObject(&'a AmountLifeLostOnEntryWhat),
     AbilityRecipient(&'a EffectGainAbilitiesWhatRecipient),
     CastKeywordRecipient(&'a EffectGrantCastKeywordWhat),
@@ -638,6 +637,7 @@ pub enum PrintedSymbol<'a> {
     Mana(&'a [String]),
     OneMana(&'a str),
     Tap,
+    Untap,
     Energy(&'a Amount),
 }
 
@@ -732,6 +732,13 @@ impl Sentence {
 
 impl ObjectFilter {
     /// Visit a filter's nested operands at filter-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
+impl TriggerCastWhatObjectFilter {
+    /// Visit a trigger's filter as [\`ObjectFilter::visit_operands\`] does.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
     }

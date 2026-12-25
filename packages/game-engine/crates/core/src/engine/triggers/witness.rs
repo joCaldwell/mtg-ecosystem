@@ -454,13 +454,15 @@ fn collect_pass(
                 .and_then(AttachmentHost::object),
             _ => None,
         };
-        // CR 607.2d: the observer's linked chosen type or color. With none, the
-        // unsubstituted term reads Unknown and matches nothing.
-        let chosen = object
-            .and_then(|object| object.entry_selection.as_ref())
-            .and_then(|selection| selection.event_choice());
+        // CR 607.2d: what the observer keeps, for the events that read it.
+        let kept = (object.filter(|object| !object.choices.is_empty())).map(|o| observers.kept(o));
         for held in abilities {
             let (ability, definition) = (held.ability, held.definition);
+            if let Some(chapter) = definition.chapter
+                && object.is_some_and(|object| chapter_skipped(observers, object, chapter))
+            {
+                continue;
+            }
             let printed = || held.key.ok_or("printed trigger without its values key");
             for pattern in definition.condition.event_alternatives() {
                 if used(staged)
@@ -470,9 +472,7 @@ fn collect_pass(
                 {
                     continue;
                 }
-                let linked = chosen
-                    .as_ref()
-                    .map(|value| pattern.with_source_choice(Some(value)));
+                let linked = kept.map(|kept| pattern.with_kept(&|link| kept.value(link).cloned()));
                 let players = PlayerView {
                     you,
                     enchanted_player: if pattern.names_enchanted_player() {
@@ -492,6 +492,7 @@ fn collect_pass(
                     } else {
                         None
                     },
+                    chosen: kept.map(|kept| kept.players()).unwrap_or_default(),
                 };
                 let (matches, matched_member) = pattern_holds(
                     &seen,
@@ -634,7 +635,7 @@ fn collect_pass(
                             Some(observers.freeze_spell_announcement(observers.top()?)?);
                     }
                     if let TriggerEventWitness::SpellCast { cast } = &mut matched_witness
-                        && matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty())
+                        && matches!(pattern, EventPattern::Cast { spell, .. } if spell.reads_targets())
                     {
                         let facts = observers
                             .present_targets(cast)
@@ -971,4 +972,13 @@ struct Observer<'a> {
     players: PlayerView,
     /// The pattern's ability binds the entering object (CR 603.6a).
     entered_role: bool,
+}
+
+/// CR 702.155a: the turn a Saga with read ahead enters, only the chapter with
+/// exactly its number of lore counters can trigger.
+fn chapter_skipped(txn: &RulesTxn, saga: &Object, chapter: u32) -> bool {
+    saga.battlefield_entry_turn == Some(txn.state.rules.turn.number)
+        && saga.counter_count(&kir::CounterKind::Lore) != Quantity::from(i64::from(chapter))
+        && (txn.copiable_keywords(saga.id))
+            .is_ok_and(|keywords| keywords.has(KeywordAbility::ReadAhead))
 }

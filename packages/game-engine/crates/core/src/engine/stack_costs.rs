@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Amount, Cond as KirCond, CondSite, check_cond};
+use mtg_contracts::kir::{Amount, Asker, Cond as KirCond, CostN};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -264,12 +264,10 @@ fn activation_condition_check(
     source: ObjectId,
     condition: &KirCond,
 ) -> Result<ConditionEvidence, String> {
-    check_cond(CondSite::Activation { source: true }, condition).map_err(|e| e.to_string())?;
-    let ctx = CondCtx::Activation {
-        player,
-        source: Some(source),
-        spell: None,
-    };
+    Asker::PERMANENT
+        .check(condition)
+        .map_err(|e| e.to_string())?;
+    let ctx = Binder::sourced(player, Some(source));
     let evidence = txn.condition_evidence(&ctx, condition)?;
     if !evidence.passed {
         return Err("activation condition is not met".into());
@@ -289,12 +287,8 @@ fn validate_activation_condition_check(
         (Some(condition), Some(check)) => (condition, check),
         _ => return Err(invalid()),
     };
-    check_cond(CondSite::Activation { source: true }, condition).map_err(|_| invalid())?;
-    let ctx = CondCtx::Activation {
-        player,
-        source: Some(source),
-        spell: None,
-    };
+    Asker::PERMANENT.check(condition).map_err(|_| invalid())?;
+    let ctx = Binder::sourced(player, Some(source));
     if !check.passed
         || txn
             .validate_condition_evidence(&ctx, condition, check)
@@ -474,6 +468,7 @@ fn record_ability_activated(
         .ok_or("missing activated source facts")?
         .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
+    modal::keep_activated_modes(txn)?;
     if let Some(index) = ability.printed_index()
         && let Some(limit) = txn.activation_limit(key, index)?
         && txn.current(source).is_ok()
@@ -490,6 +485,7 @@ fn record_ability_activated(
             return Err("activation limit already used".into());
         }
     }
+    txn.count_ability_use(stack_id, mtg_contracts::kir::UseMade::Activated)?;
     // CR 602.2b: count completed activations, even if a cost moved the
     // card out of the graveyard. The announcement pins the original zone.
     let record = txn.history_record(
@@ -547,37 +543,17 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
             .get(&source.card)
             .is_some_and(|c| c.owner == player)
 }
-/// CR 601.2c, 602.2b: casts and activations use the selected program's
-/// routes. A count announced as zero has nothing to ask: the empty choice is
-/// made here, and the frame is the one after it.
+/// CR 601.2c, 602.2b: a number of targets announced as zero has nothing to
+/// ask: the empty choice is made here, and the frame is the one after it.
 pub(super) fn target_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
-    let frame = target_route_frame(txn.program()?, cast.clone())?;
-    if !announces_zero_targets(txn)? {
+    let frame = Frame::Targets { cast: cast.clone() };
+    if !txn.announces_no_targets()? {
         return Ok(frame);
     }
+    targets::store_no_targets(txn, cast.stack_id)?;
     txn.rules_mut().frame = frame;
     txn.after_targets(cast)?;
     Ok(txn.state.rules.frame.clone())
-}
-/// CR 601.2c, 603.3d: the top entry's target count is variable and is zero as
-/// announced. A modal entry's modes are bound first.
-pub(super) fn announces_zero_targets(txn: &RulesTxn) -> Result<bool, String> {
-    let entry = txn.top()?;
-    let program = txn.program_for(entry)?;
-    Ok(program.variable_target_count().is_some()
-        && txn.announced_target_bounds(entry, program, u32::MAX)?.1 == 0)
-}
-fn target_route_frame(program: &SpellProgram, cast: Casting) -> Result<Frame, String> {
-    if program.uses_mixed_entity_targets() {
-        return Ok(Frame::EntityTargets { cast });
-    }
-    Ok(match program.targets.first().and_then(TargetSpec::route) {
-        Some(TargetRoute::Player) => Frame::PlayerTargets { cast },
-        Some(TargetRoute::Stack) => Frame::StackTargets { cast },
-        Some(TargetRoute::Object | TargetRoute::StackOrBattlefield) => Frame::Targets { cast },
-        Some(TargetRoute::Entity) => Frame::EntityTargets { cast },
-        None => return Err("missing independent announcement route".into()),
-    })
 }
 fn loyalty_after_cost(
     txn: &RulesTxn,
@@ -661,7 +637,7 @@ fn announce_ability(
         .activated_condition(defining, stacked)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
-    let cost = txn.object_activated(object, ability)?.cost.clone();
+    let cost = txn.object_activated(object, ability)?.cost().clone();
     let source_handles = txn.capture_trigger_source_handles(object)?;
     // CR 113.7a: a granted ability keeps its grantor's face and facts; a
     // borrowed one is printed on the card `defining` names (CR 607.2a).
@@ -680,13 +656,13 @@ fn announce_ability(
         .checked_add(1)
         .ok_or("stack ID resource limit")?;
     // CR 601.2f, 602.2b: the total locks once targets are chosen.
-    let total_cost = cost.fixed_mana();
+    let total_cost = cost.base_mana();
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
-    let announces = activated.announces_x()
-        || !activated.hybrid_mana.is_empty()
-        || activated.cost.chosen_counter_removal().is_some();
+    let announces = activated.cost().announces_x()
+        || !activated.cost().hybrid().is_empty()
+        || activated.cost().terms.picked_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
     let targeted = !activated.program.targets.is_empty() || activated.modal.is_some();
     let source_facts = txn.object_before(object)?;
@@ -721,7 +697,6 @@ fn announce_ability(
         picks: vec![],
         origin: AnnouncementOrigin::Activated,
         spending: None,
-        delve: None,
         tap_payment: None,
         stack_id: id,
         original_object: object,
@@ -751,7 +726,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     }
     let activated = txn.entry_activated(entry)?.clone();
     if !entry.declaration.hybrid.is_empty() {
-        validate_hybrid_choice(&activated.hybrid_mana, &entry.declaration.hybrid)?;
+        validate_hybrid_choice(activated.cost().hybrid(), &entry.declaration.hybrid)?;
     }
     if entry
         .declaration
@@ -762,7 +737,9 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         return Err("negative announced X".into());
     }
     let total = costs::locked_activation_total(
-        activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+        activated
+            .cost()
+            .announced_mana(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
         entry.payment.lock.as_ref(),
     )?;
     txn.rules_mut()
@@ -771,15 +748,31 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         .ok_or("missing announced activation")?
         .payment
         .total = total;
+    // "Remove all" leaves nothing to ask, nor does the X announced.
+    let entry = txn.top()?;
+    let count = match activated.cost().terms.picked_removal() {
+        Some((kind, CostN::All)) => {
+            Some(txn.counter_removal_balance(entry.controller, entry.source_id()?, kind)?)
+        }
+        Some((_, CostN::X)) => entry.declaration.x.clone(),
+        _ => None,
+    };
+    if let Some(count) = count {
+        let entry = txn.rules_mut().stack.last_mut();
+        entry
+            .ok_or("missing announced activation")?
+            .declaration
+            .counter_removal = Some(CounterRemoval { count, paid: None });
+    }
     let entry = txn.top()?;
     txn.rules_mut().frame = if activated.modal.is_some() && entry.declaration.modes.is_none() {
         Frame::ChooseModes { cast }
-    } else if activated.announces_x() && entry.declaration.x.is_none() {
+    } else if activated.cost().announces_x() && entry.declaration.x.is_none() {
         // CR 601.2b, 602.2b: X before the hybrid symbols' payments.
         Frame::AnnounceX { cast }
-    } else if !activated.hybrid_mana.is_empty() && entry.declaration.hybrid.is_empty() {
+    } else if !activated.cost().hybrid().is_empty() && entry.declaration.hybrid.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.cost.chosen_counter_removal().is_some()
+    } else if activated.cost().terms.picked_removal().is_some()
         && entry.declaration.counter_removal.is_none()
     {
         Frame::AnnounceCounterRemoval { cast }
@@ -803,10 +796,11 @@ fn counter_removal_decision(txn: &RulesTxn, cast: &Casting) -> Result<Decision<R
     }
     let cost = txn
         .entry_activated(entry)?
-        .cost
-        .chosen_counter_removal()
+        .cost()
+        .terms
+        .picked_removal()
         .ok_or("missing chosen counter removal cost")?;
-    activation_payment::counter_removal_offer(txn, entry.controller, entry.source_id()?, cost)
+    payment::counter_removal_offer(txn, entry.controller, entry.source_id()?, cost)
 }
 
 fn bind_counter_removal(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
@@ -861,7 +855,7 @@ fn validate_activated_entry(
     // CR 606.3: payment consumes the turn's activation for this incarnation.
     if entry.payment.paid.is_some()
         && !copy
-        && activated.cost.loyalty().is_some()
+        && activated.cost().terms.is_loyalty()
         && txn.current(entry.source_id()?).is_ok_and(|source| {
             source.zone == Zone::Battlefield
                 && source.loyalty_used_turn != Some(txn.state.rules.turn.number)
@@ -873,11 +867,12 @@ fn validate_activated_entry(
         zero_mana_cost()
     } else {
         costs::locked_activation_total(
-            activated.announced_cost(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
+            activated
+                .cost()
+                .announced_mana(&entry.declaration.hybrid, entry.declaration.x.as_ref()),
             entry.payment.lock.as_ref(),
         )?
     };
-    let program = txn.program_for(entry)?;
     // CR 602.5b: a paid activation recorded its use; an unpaid one may
     // still begin, and an ability with one use has no other.
     if let Some(limit) = activated.limit().filter(|_| !copy).map(Limit::uses)
@@ -917,8 +912,8 @@ fn validate_activated_entry(
     let announcing = match stage {
         Frame::HybridCost { cast } | Frame::AnnounceX { cast }
             if cast.stack_id == entry.id
-                && !activated.announces_x()
-                && activated.hybrid_mana.is_empty() =>
+                && !activated.cost().announces_x()
+                && activated.cost().hybrid().is_empty() =>
         {
             return Err("snapshot activation announcement invariant".into());
         }
@@ -927,10 +922,7 @@ fn validate_activated_entry(
         | Frame::AnnounceX { cast }
         | Frame::AnnounceCounterRemoval { cast }
         | Frame::Targets { cast }
-        | Frame::PlayerTargets { cast }
-        | Frame::EntityTargets { cast }
         | Frame::Divide { cast }
-        | Frame::StackTargets { cast }
         | Frame::Mana { cast }
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::SpendMana { cast }
@@ -942,37 +934,7 @@ fn validate_activated_entry(
             Frame::Fault { .. } | Frame::Finished { .. }
         ),
     };
-    let player_target_domain = !program.uses_mixed_entity_targets()
-        && program.targets.first().is_some_and(|t| {
-            matches!(
-                t.domain,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            )
-        });
-    if source_handles.len() != 4
-        || (!entry.targets.is_empty()
-            && program.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::BattlefieldPermanent
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::StackOrBattlefield
-                )
-            }))
-        || (!entry.player_targets.is_empty()
-            && (!player_target_domain
-                || !matches!(entry.player_targets.as_slice(), [p] if p.0 < 4)))
-        || (entry.payment.paid.is_some() && player_target_domain && entry.player_targets.len() != 1)
-        || (!entry.stack_targets.is_empty()
-            && program.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::Stack { .. } | TargetDomain::StackOrBattlefield
-                )
-            }))
+    if !txn.handles_fit(source_handles, 1)
         || entry.payment.total != expected
         || entry.source_facts.as_ref().map(|fact| fact.zone)
             != Some(match activated.functioning_zone {
@@ -993,11 +955,10 @@ fn validate_activated_entry(
     {
         return Err("snapshot activated invocation invariant".into());
     }
-    if activated
-        .cost
-        .has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD)
+    if activated.functioning_zone == FunctioningZone::Battlefield
+        && activated.cost().terms.source_act(Act::Exile)
     {
-        validate_source_exile(txn, entry, activator, &activated.cost)?;
+        validate_source_exile(txn, entry, activator, &activated.cost().terms)?;
     }
     if matches!(
         activated.functioning_zone,
@@ -1010,19 +971,10 @@ fn validate_activated_entry(
         // CR 602.2b, 601.2h: the source card is the cost, so an unpaid
         // entry keeps it in place and a paid entry has moved it away; a
         // revealed one (CR 701.20b, 702.49a) stays in hand.
-        let reveals = activated
-            .cost
-            .has_source_object_cost(ChosenCostAction::Reveal);
-        let shape = if activated
-            .cost
-            .has_source_object_cost(ChosenCostAction::EXILE_FROM_GRAVEYARD)
-        {
+        let reveals = activated.cost().terms.source_act(Act::Reveal);
+        let shape = if activated.cost().terms.source_act(Act::Exile) {
             activated.functioning_zone == FunctioningZone::Graveyard
-        } else if reveals
-            || activated
-                .cost
-                .has_source_object_cost(ChosenCostAction::Discard)
-        {
+        } else if reveals || activated.cost().terms.source_act(Act::Discard) {
             activated.functioning_zone == FunctioningZone::Hand
         } else {
             // CR 113.6m, 702.84a: a graveyard or hand move of its own card
@@ -1058,7 +1010,7 @@ fn validate_source_exile(
     txn: &RulesTxn,
     entry: &StackInstance,
     activator: PlayerId,
-    terms: &ActivationCost<Amount>,
+    terms: &Terms<Amount>,
 ) -> Result<(), String> {
     let source = entry.source_id()?;
     let fact = entry
@@ -1138,7 +1090,7 @@ fn validate_counter_removal_binding(
     unfinished: bool,
 ) -> Result<(), String> {
     let cost = if entry.kind.activated().is_some() {
-        txn.entry_activated(entry)?.cost.chosen_counter_removal()
+        txn.entry_activated(entry)?.cost().terms.picked_removal()
     } else {
         None
     };
@@ -1151,8 +1103,11 @@ fn validate_counter_removal_binding(
     match (cost, &entry.declaration.counter_removal) {
         (None, None) => Ok(()),
         (Some(_), None) if before_x || announcing || unfinished => Ok(()),
-        (Some(cost), Some(removal))
-            if !before_x && !announcing && removal.count >= *cost.amount.minimum() =>
+        (Some((kind, n)), Some(removal))
+            if !before_x
+                && !announcing
+                && removal.count >= n.least()
+                && (*n != CostN::X || entry.declaration.x.as_ref() == Some(&removal.count)) =>
         {
             match (&entry.payment.paid, &removal.paid) {
                 (None, None) => Ok(()),
@@ -1162,7 +1117,7 @@ fn validate_counter_removal_binding(
                         && fact.object == entry.source_id()?
                         && fact.controller == entry.copy_of.unwrap_or(entry.controller)
                         && fact.zone == Zone::Battlefield
-                        && fact.counter_balance(Some(&cost.kind)) >= removal.count =>
+                        && fact.counter_balance(Some(kind)) >= removal.count =>
                 {
                     txn.validate_fact_identity(fact)
                 }
@@ -1174,7 +1129,7 @@ fn validate_counter_removal_binding(
 }
 
 fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), String> {
-    let retargeted = spell_copy::validate_live_target_update(txn, entry)?;
+    spell_copy::validate_live_target_update(txn, entry)?;
     // CR 601.2a, 707.10: a cast spell, and nothing else, has its facts.
     if entry.cast.is_some() != (entry.kind.is_spell() && !txn.is_spell_copy(entry)) {
         return Err("cast facts belong to a cast spell".into());
@@ -1188,7 +1143,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // CR 106.6a, 614.12: an unevaluated rider amount of an admitted
         // shape, for at least one unit.
         if (cast.mana_entry_counters.iter())
-            .any(|row| row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount))
+            .any(|row| row.units <= Quantity::zero() || !ManaUnitRule::counters_given(&row.amount))
         {
             return Err("snapshot entry-counter rider invariant".into());
         }
@@ -1293,7 +1248,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
         StackKind::Spell => txn.stack_definition(entry)?.cost_announces_x(),
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.announces_x(),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.cost().announces_x(),
         _ => false,
     };
     let announcing_x =
@@ -1318,7 +1273,9 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         .is_some_and(|q| q.is_negative())
         || (entry.declaration.x.is_some() != x_bound && !(unfinished && x_spell))
         || (announcing_x && !x_spell)
-        || entry.death_controller.is_some_and(|p| p.0 >= 4)
+        || entry
+            .death_controller
+            .is_some_and(|p| !txn.seating().has(p))
         || entry.death_controller.is_some()
             != matches!(&entry.kind,StackKind::Triggered {ability: ability @ EffectiveTriggerAbility::Intrinsic { .. },..} if triggers::binds_death_controller(&*txn.effective_trigger(entry.source_key, *ability)?))
     {
@@ -1328,74 +1285,6 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let before_counters = before_x
         || matches!(&txn.state.rules.frame, Frame::HybridCost { cast } if cast.stack_id == entry.id);
     validate_counter_removal_binding(txn, entry, before_counters, unfinished)?;
-    let program = txn.program_for(entry)?;
-    let stack_domain = program
-        .targets
-        .iter()
-        .any(|target| target.route() == Some(TargetRoute::Stack));
-    let mixed = program
-        .targets
-        .first()
-        .is_some_and(|target| target.domain == TargetDomain::StackOrBattlefield);
-    if mixed
-        && (!entry.player_targets.is_empty()
-            || !entry.entity_targets.is_empty()
-            || entry.targets.len() + entry.stack_targets.len() > 1
-            || entry.payment.paid.is_some() && entry.targets.len() + entry.stack_targets.len() != 1)
-    {
-        return Err("snapshot mixed target binding invariant".into());
-    }
-    if !entry.stack_targets.is_empty() {
-        if !(stack_domain || mixed)
-            || !entry.targets.is_empty()
-            || !entry.player_targets.is_empty()
-            || entry.stack_targets.len() > program.targets.len()
-            || entry.announced_stack_targets.len() != 4
-            || entry
-                .announced_stack_targets
-                .iter()
-                .any(|entries| entries.len() != entry.stack_targets.len())
-            || !retargeted && entry.stack_targets.iter().any(|target| *target >= entry.id)
-        {
-            return Err("snapshot stack target binding invariant".into());
-        }
-    } else if !entry.announced_stack_targets.is_empty() {
-        return Err("snapshot stack target announcement invariant".into());
-    }
-    if mixed {
-        // A departed or moved target may be stale at restore. Compare both
-        // kinds of live binding with the same viewer handles as announcement.
-        if let [target] = entry.stack_targets.as_slice()
-            && let Some(selected) = txn.state.rules.stack.iter().find(|row| row.id == *target)
-            && (!selected.kind.is_spell()
-                || (0..4).any(|viewer| {
-                    txn.stack_handle_id(PlayerId(viewer), *target).ok()
-                        != entry.announced_stack_targets[viewer as usize].first()
-                }))
-        {
-            return Err("snapshot mixed spell target handle invariant".into());
-        }
-        if let [target] = entry.targets.as_slice()
-            && let Ok(selected) = txn.current(*target)
-            && (selected.zone != Zone::Battlefield
-                || (0..4).any(|viewer| {
-                    txn.object_handle_id(PlayerId(viewer), *target)
-                        .ok()
-                        .is_some_and(|handle| {
-                            entry
-                                .announced_targets
-                                .get(viewer as usize)
-                                .and_then(|targets| targets.first())
-                                != Some(handle)
-                        })
-                }))
-        {
-            return Err("snapshot mixed permanent target handle invariant".into());
-        }
-    }
-    if stack_domain && (!entry.targets.is_empty() || !entry.player_targets.is_empty()) {
-        return Err("snapshot wrong target binding domain".into());
-    }
     Ok(())
 }
 fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {

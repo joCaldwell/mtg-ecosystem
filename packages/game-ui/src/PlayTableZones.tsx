@@ -349,7 +349,7 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
   return <div ref={drop.ref} className={`${styles.stack} ${styles.pile}`} data-play-pile={pile.id} data-empty={empty || undefined}
     data-open={open || undefined} data-candidates={choices || undefined} {...drop.state}>
     <StackHead label={pile.label} count={pile.count} />
-    <button ref={button} type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit}
+    <button ref={button} type="button" className={styles.pileCard} data-play-id={top?.id} data-lit={lit} data-current={top?.current}
       aria-label={`${pile.label}, ${pile.count} ${pile.count === 1 ? 'card' : 'cards'}${top ? `, ${pile.revealed ? 'revealed' : ''} top card ${seenFaceDown(top) ? `${seenFaceDown(top)!.name}, face down` : top.face.name}`.replace(',  ', ', ') : ''}${choices ? `, ${choices} to choose` : ''}. ${open ? 'Close' : 'Open'}`}
       disabled={!play.adapter.openPile}
       data-drag={pile.dragId ? '' : undefined}

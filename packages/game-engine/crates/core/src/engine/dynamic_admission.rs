@@ -1,4 +1,4 @@
-//! Pure gap inspection and finite four-seat headless admission.
+//! Pure gap inspection and finite headless admission.
 //! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::match_admission::{deck_color_violations, physical_match_rosters};
 use super::*;
@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 pub const DYNAMIC_PROFILE: &str = "commander-dynamic-headless-v1";
 /// The hosted profile over the same bulk catalog and tier: a match's catalog
-/// is the projection of its four decks (`validate_pod`).
+/// is the projection of its decks (`validate_pod`).
 pub const HOSTED_DYNAMIC_PROFILE: &str = "commander-dynamic";
 // v4 admits every definition whose cells execute (the `Executes` tier):
 // no hand-listed capability set gates headless pods. A runtime fault is a
@@ -65,14 +65,14 @@ pub struct DynamicDeckEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DynamicMatchConfig {
-    pub decks: [Vec<DynamicDeckEntry>; 4],
+    pub decks: Seats<Vec<DynamicDeckEntry>>,
     pub starting_player: PlayerId,
     pub seed: [u8; 32],
 }
 impl DynamicMatchConfig {
     pub fn from_match_config(config: &MatchConfig) -> Self {
         Self {
-            decks: config.decks.each_ref().map(|deck| {
+            decks: config.decks.map_ref(|deck| {
                 deck.cards
                     .iter()
                     .map(|row| DynamicDeckEntry {
@@ -580,7 +580,7 @@ pub fn admit_dynamic_pod(
     artifact: &BulkArtifact,
     config: &DynamicMatchConfig,
 ) -> Result<DynamicPod, DynamicAdmissionError> {
-    if config.starting_player.0 >= 4 {
+    if !config.decks.seating().has(config.starting_player) {
         return Err(DynamicAdmissionError::InvalidStartingPlayer);
     }
     DynamicPodTemplate::admit(artifact, &config.decks)?.prepare(
@@ -590,6 +590,7 @@ pub fn admit_dynamic_pod(
     )
 }
 
+#[derive(Default)]
 pub struct NormalizedDeck {
     physical: Vec<String>,
     commanders: Vec<String>,
@@ -639,7 +640,7 @@ impl NormalizedDeck {
 /// set or physical multiplicities.
 pub struct DynamicPodTemplate<'a> {
     artifact: &'a BulkArtifact,
-    decks: [NormalizedDeck; 4],
+    decks: Seats<NormalizedDeck>,
     projection: ValidatedCatalog,
     bulk_manifest_sha256: String,
     policy_digest: String,
@@ -650,7 +651,7 @@ impl<'a> DynamicPodTemplate<'a> {
     #[doc(hidden)]
     pub fn new_for_test(
         artifact: &'a BulkArtifact,
-        decks: [NormalizedDeck; 4],
+        decks: Seats<NormalizedDeck>,
         projection: ValidatedCatalog,
         bulk_manifest_sha256: String,
         policy_digest: String,
@@ -666,14 +667,14 @@ impl<'a> DynamicPodTemplate<'a> {
 
     pub fn admit(
         artifact: &'a BulkArtifact,
-        decks: &[Vec<DynamicDeckEntry>; 4],
+        decks: &Seats<Vec<DynamicDeckEntry>>,
     ) -> Result<Self, DynamicAdmissionError> {
         let policy = policy().map_err(unavailable)?;
-        let inspections = std::array::from_fn::<_, 4, _>(|i| inspect(artifact, &decks[i], policy));
+        let inspections: Vec<_> = (decks.iter())
+            .map(|deck| inspect(artifact, deck, policy))
+            .collect();
         if inspections.iter().any(|r| !r.admissible()) {
-            return Err(DynamicAdmissionError::DeckGaps {
-                decks: Vec::from(inspections),
-            });
+            return Err(DynamicAdmissionError::DeckGaps { decks: inspections });
         }
         Self::project(artifact, decks, policy)
     }
@@ -682,11 +683,11 @@ impl<'a> DynamicPodTemplate<'a> {
     /// Row order never reaches the template.
     fn project(
         artifact: &'a BulkArtifact,
-        decks: &[Vec<DynamicDeckEntry>; 4],
+        decks: &Seats<Vec<DynamicDeckEntry>>,
         policy: &DynamicPolicy,
     ) -> Result<Self, DynamicAdmissionError> {
         let catalog = artifact.catalog().catalog();
-        let decks = decks.each_ref().map(|rows| NormalizedDeck::new(rows));
+        let decks = decks.map_ref(|rows| NormalizedDeck::new(rows));
         let selected =
             (decks.iter().flat_map(|deck| &deck.cards)).map(|row| row.oracle_id.as_str());
         let projection = project_catalog(catalog, selected.collect()).map_err(unavailable)?;
@@ -762,8 +763,11 @@ impl<'a> DynamicPodTemplate<'a> {
         Ok(next)
     }
 
-    pub fn rows(&self) -> [Vec<DynamicDeckEntry>; 4] {
-        self.decks.each_ref().map(NormalizedDeck::dynamic_rows)
+    pub fn seating(&self) -> Seating {
+        self.decks.seating()
+    }
+    pub fn rows(&self) -> Seats<Vec<DynamicDeckEntry>> {
+        self.decks.map_ref(NormalizedDeck::dynamic_rows)
     }
     pub fn catalog(&self) -> &ValidatedCatalog {
         &self.projection
@@ -777,16 +781,17 @@ impl<'a> DynamicPodTemplate<'a> {
         seed: [u8; 32],
         rotation: usize,
     ) -> Result<DynamicPod, DynamicAdmissionError> {
-        if starting_player.0 >= 4 {
+        if !self.decks.seating().has(starting_player) {
             return Err(DynamicAdmissionError::InvalidStartingPlayer);
         }
-        if rotation >= 4 {
+        if rotation >= self.decks.len() {
             return Err(DynamicAdmissionError::InvalidSeatRotation);
         }
-        let mut decks = self.decks.each_ref();
-        decks.rotate_right(rotation);
+        let mut slots = self.decks.seating().seats(|seat| usize::from(seat.0));
+        slots.rotate_right(rotation);
+
         let normalized = DynamicMatchConfig {
-            decks: decks.map(NormalizedDeck::dynamic_rows),
+            decks: slots.map(|slot| self.decks[slot].dynamic_rows()),
             starting_player,
             seed,
         };
@@ -800,7 +805,7 @@ impl<'a> DynamicPodTemplate<'a> {
         .map_err(unavailable)?;
         // Ordinary rosters retain their admission identity. A noncanonical
         // physical order also binds the permutation used by replay.
-        let admission_digest = if decks.iter().all(|deck| {
+        let admission_digest = if self.decks.iter().all(|deck| {
             deck.physical.starts_with(&deck.commanders)
                 && deck.physical[deck.commanders.len()..].is_sorted()
         }) {
@@ -809,7 +814,7 @@ impl<'a> DynamicPodTemplate<'a> {
             digest(&(
                 "physical-slots-v1",
                 admission_digest,
-                decks.map(|deck| &deck.physical),
+                slots.map(|slot| self.decks[slot].physical.as_slice()),
             ))
             .map_err(unavailable)?
         };
@@ -822,7 +827,10 @@ impl<'a> DynamicPodTemplate<'a> {
         let prepared = Prepared {
             config: physical_match_rosters(
                 DYNAMIC_PROFILE,
-                decks.map(|deck| (deck.commanders.as_slice(), deck.physical.as_slice())),
+                &slots.map(|slot| {
+                    let deck = &self.decks[slot];
+                    (deck.commanders.as_slice(), deck.physical.as_slice())
+                }),
             ),
             match_source: Some(PreparedMatch::Dynamic {
                 seed,
@@ -832,6 +840,7 @@ impl<'a> DynamicPodTemplate<'a> {
             catalog: self.projection.shared_catalog(),
             catalog_digest: identity.catalog_digest.clone(),
             profile_digest: identity.admission_digest.clone(),
+            names: None,
             #[cfg(feature = "testkit")]
             stack_limit: None,
         };

@@ -159,13 +159,24 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" => {
+        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" | "kept" => {
             let view = g.observe_seat(0).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "statics" {
                 let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
                 assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+            } else if key == "kept" {
+                let shown = row.choices.iter().map(|choice| {
+                    let shown = json!(choice.value);
+                    let named = shown
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .find(|(k, _)| *k != "chosen");
+                    named.unwrap().1.to_string().replace('"', "")
+                });
+                assert!(shown.eq(values(rhs)), "{raw}: {:?}", row.choices);
             } else if key == "limited" {
                 let rows = row.limited_abilities.iter();
                 let got: Vec<_> = rows
@@ -259,7 +270,17 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
         "detail" => assert_eq!(context().detail.as_deref(), Some(rhs), "{raw}"),
         "fate" => assert_eq!(json!(context().fate).as_str().unwrap_or("-"), rhs, "{raw}"),
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
+        "then" => assert_eq!(context().then.as_deref().unwrap_or("-"), rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        "vote" => {
+            let vote = context().vote.map_or("-".into(), |id| id.to_string());
+            assert_eq!(vote, rhs, "{raw}");
+        }
+        "mode_chooser" => {
+            let view = g.observe_seat(0).view;
+            let chooser = view.stack.last().and_then(|entry| entry.mode_chooser);
+            assert_eq!(chooser, Some(PlayerId(parse_u8(rhs))), "{raw}");
+        }
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
         "slot_modes" => {
             let slots = context().slots;
@@ -267,6 +288,12 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             assert_eq!(modes.collect::<Vec<_>>().join("|"), rhs, "{raw}");
         }
         "title" => assert_eq!(context().name, rhs, "{raw}"),
+        // Who is asked now.
+        "asks" => assert_eq!(
+            g.next_test_decision().player,
+            PlayerId(parse_u8(rhs)),
+            "{raw}"
+        ),
         "choosing" => {
             let got = g.observe_seat(parse_u8(arg)).view.choosing.map(|c| {
                 let mut text = format!("{},{},{}", c.chooser.0, c.member.0, c.picks.len());
@@ -472,7 +499,7 @@ fn check_reason(g: &Game, raw: &str, arg: &str, rhs: &str) {
         "ManaCostChoices" => matches!(d.reason, Reason::ManaCostChoices),
         "ChooseValue" => matches!(d.reason, Reason::ChooseValue { .. }),
         "SacrificeCost" => matches!(d.reason, Reason::SacrificeCost),
-        "ChosenObjectCost" => matches!(d.reason, Reason::ChosenObjectCost { .. }),
+        "Things" => matches!(d.reason, Reason::ChosenObjectCost { .. }),
         "CounterRemovalCost" => matches!(d.reason, Reason::CounterRemovalCost { .. }),
         "Replacement" => matches!(d.reason, Reason::Replacement { .. }),
         "EntryAttachment" => matches!(d.reason, Reason::EntryAttachment),
@@ -537,6 +564,7 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             assert_eq!(got, rhs, "{raw}");
         }
         "reason" => check_reason(g, raw, arg, rhs),
+        "cancel" => assert_eq!(g.next_test_decision().cancel, rhs == "y", "{raw}"),
         "offer_objs" => {
             let d = g.next_test_decision();
             let want: Vec<ObjectId> = resolve_card_list(g, rhs)
@@ -544,6 +572,70 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 .map(|c| g.obj(c))
                 .collect();
             assert_eq!(d.objects_offered(), want, "{raw}");
+        }
+        "target_prices" => {
+            let mut next = g.fork();
+            let player = next.req().player;
+            let seen = next.observe_seat(player.0);
+            let d = seen.decision.unwrap();
+            let short = match &d.mana_hint {
+                Some(ManaHint::ShortCasts { candidates, .. }) => &candidates[..],
+                _ => &[],
+            };
+            let labels = seen.decision_context.unwrap().candidates;
+            for want in rhs.split(' ') {
+                let (card, price) = want.split_once(':').expect("card:price");
+                let object = (next.handle_for(player, resolve_obj(g, card))).unwrap();
+                let at = (d.candidates.iter())
+                    .position(|c| {
+                        *c == Candidate::Object {
+                            object: object.clone(),
+                        }
+                    })
+                    .expect(want);
+                let price_of = parse_mana_cost(price.trim_end_matches('!'));
+                assert_eq!(labels[at].mana, Some(price_of), "{raw}: {want}");
+                let is_short = short.contains(&(at as u32));
+                assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
+            }
+        }
+        // Each rule that switches off its abilities, as another seat sees it.
+        "bans" => {
+            let id = resolve_obj(g, arg);
+            let viewer = g.seating().next(g.current(id).unwrap().controller);
+            let handle = g.handle_for(viewer, id).unwrap();
+            let seen = g.observe_seat(viewer.0).view.objects;
+            let row = seen.iter().find(|row| row.handle == handle).unwrap();
+            let bans = (row.activation_bans.iter())
+                .map(|ban| format!("{}/{:?}", ban.name.as_deref().unwrap_or("?"), ban.abilities));
+            let got = bans.collect::<Vec<_>>().join("|");
+            assert_eq!(got, if rhs == "-" { "" } else { rhs }, "{raw}");
+        }
+        "back" => {
+            let want = match rhs {
+                "-" => None,
+                "targets" => Some(BackTo::Targets),
+                "announcement" => Some(BackTo::Announcement),
+                _ => panic!("{raw}"),
+            };
+            assert_eq!(g.next_test_decision().back, want, "{raw}");
+        }
+        "stopped" => {
+            let seat = parse_u8(arg);
+            let rows = g.observe_seat(seat).decision_context.unwrap().stopped;
+            let cards = |list: &str| {
+                let mut handles: Vec<_> = (resolve_card_list(g, list).into_iter())
+                    .map(|c| g.handle_for(PlayerId(seat), g.obj(c)).unwrap())
+                    .collect();
+                handles.sort();
+                handles
+            };
+            let want: Vec<_> = (rhs.split('|').filter(|row| *row != "-"))
+                .map(|row| row.split_once('/').expect("cards/abilities"))
+                .map(|(casts, abilities)| (cards(casts), cards(abilities)))
+                .collect();
+            let got = rows.into_iter().map(|row| (row.cards, row.abilities));
+            assert_eq!(got.collect::<Vec<_>>(), want, "{raw}");
         }
         "offer_modes" | "offer_count" => {
             let d = g.next_test_decision();

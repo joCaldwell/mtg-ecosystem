@@ -16,8 +16,8 @@ mod targets;
 use super::*;
 use crate::announced::{ability_program, spell_program};
 use mtg_contracts::{
-    CardFace, ChosenObjectCost, Definition, FaceLayout, Instruction as I, KeywordAbility,
-    KeywordList, SpellProgram, SpellResolution, SpellTiming, TargetDomain, announced_x, kernel,
+    CardFace, Definition, FaceLayout, Instruction as I, KeywordAbility, KeywordList, SpellProgram,
+    SpellResolution, SpellTiming, TargetRoute, Things, announced_x, kernel,
     kir::{self, SetExpr},
     target_object, target_player,
 };
@@ -37,7 +37,7 @@ fn announced_x(instruction: &I) -> bool {
                 player: kir::PlayerExpr::Is { .. },
                 amount: announced_x!()
             }) | kernel!(Mill {
-                player: target_player!(_),
+                player: target_player!(),
                 amount: announced_x!()
             }) | kernel!(GainLife {
                 amount: mtg_contracts::announced_x!(),
@@ -69,7 +69,7 @@ fn reactive_spell(d: &Definition, p: &SpellProgram) -> bool {
 
 /// CR 601.2h: what the card's own spell sacrifices; an activated program's
 /// cost is its ability's.
-fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a ChosenObjectCost> {
+fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a Things> {
     d.printed_sacrifice()
         .filter(|_| d.spell.as_ref() == Some(p))
 }
@@ -77,7 +77,7 @@ fn spell_sacrifice<'a>(d: &'a Definition, p: &SpellProgram) -> Option<&'a Chosen
 fn has_required_cost(d: &Definition) -> bool {
     d.cast_options
         .iter()
-        .any(|option| option.required() || option.branch())
+        .any(|option| option.required() || option.choice())
 }
 
 fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {
@@ -89,8 +89,8 @@ fn tapped_destroy_program(d: &Definition, p: &SpellProgram) -> bool {
         && !has_required_cost(d)
         && !p.targets.is_empty()
         && p.targets.iter().all(|t| {
-            t.domain == TargetDomain::BattlefieldPermanent
-                && t.filter.as_ref().is_some_and(|f| f.tapped)
+            t.permanent()
+                .is_some_and(|is| is.0.contains(&kir::Atom::Tapped))
         })
         && !p.instructions.is_empty()
         && p.instructions.iter().all(|i| {
@@ -116,14 +116,7 @@ fn defensive_untap_spell(d: &Definition, p: &SpellProgram) -> bool {
             [i] if matches!(i.verb(), kernel!(Untap { what: target_object!(0) }))
         )
         && p.targets.len() == 1
-        && p.targets[0].domain == TargetDomain::BattlefieldPermanent
-        && p.targets[0].filter.as_ref().is_some_and(|f| {
-            f.types.is_empty()
-                && f.non_types.is_empty()
-                && f.non_colors.is_empty()
-                && !f.opponent
-                && !f.tapped
-        })
+        && p.targets[0].permanent().is_some_and(kir::Pred::is_empty)
 }
 
 // Match the complete strict public IR contract, without card/profile identity.
@@ -140,13 +133,11 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
         && matches!(p.targets.as_slice(), [t] if t.slot == 0
             && !t.selection_id.is_empty() && t.chooser == Chooser::Controller
             && t.stage == EvaluationStage::Announcement
-            && t.domain == TargetDomain::BattlefieldPermanent
-            && t.filter.as_ref().is_some_and(|f| f.types == [CardKind::Creature]
-                && f.non_types.is_empty() && f.non_colors.is_empty() && !f.opponent && !f.tapped))
+            && t.permanent() == Some(&kir::Pred::creatures()))
         && d.activated.iter().any(|a| {
             a.program == *p
                 && a.functioning_zone == FunctioningZone::Battlefield
-                && a.cost.0.as_slice() == [mtg_contracts::CostTerm::TapSource]
+                && a.cost().terms.as_slice() == [mtg_contracts::CostTerm::Tap]
         })
 }
 
@@ -162,7 +153,7 @@ fn contains_untap(p: &SpellProgram) -> bool {
         matches!(
             i.verb(),
             kernel!(Untap {
-                what: target_object!(_)
+                what: target_object!()
             })
         )
     })
@@ -182,9 +173,9 @@ impl Strategy<'_> {
     pub(super) fn reserve_reactive_tap(&self, o: &VisibleObject) -> bool {
         self.def(o.values_oracle_id()).is_ok_and(|d| {
             d.activated.iter().any(|a| {
-                a.cost.taps_source()
-                    && a.cost.chosen().is_none()
-                    && !a.cost.tap_life_sacrifice()
+                a.cost().terms.taps_source()
+                    && a.cost().terms.things().is_none()
+                    && !a.cost().tap_life_sacrifice()
                     && a.program.timing == SpellTiming::Instant
                     && reactive_program(&a.program)
             })
@@ -329,7 +320,7 @@ impl Strategy<'_> {
             matches!(
                 i.verb(),
                 kernel!(Untap {
-                    what: target_object!(_)
+                    what: target_object!()
                 })
             )
         }) && !defensive_untap_spell(d, p)
@@ -341,7 +332,7 @@ impl Strategy<'_> {
         if let Some(cost) = spell_sacrifice(d, p)
             && !cost.announces_x()
             && !self
-                .sacrifice_objects(v, &cost.filter)
+                .sacrifice_objects(v, cost)
                 .iter()
                 .any(|o| self.sacrifice_worthwhile(v, p, o))
         {
@@ -363,24 +354,22 @@ impl Strategy<'_> {
         {
             return false;
         }
-        p.targets.iter().all(|t| match t.domain {
-            TargetDomain::PlayerGraveyardCards { .. } => true, // The owning player is mandatory, cards are optional.
-            TargetDomain::Stack { .. } => self.stack_target(v, t, None).is_some(),
-            TargetDomain::StackOrBattlefield => {
+        p.targets.iter().all(|t| match t.route() {
+            Some(TargetRoute::Stack) => self.stack_target(v, t, None).is_some(),
+            Some(TargetRoute::StackOrBattlefield) => {
                 self.stack_target(v, t, None).is_some()
                     || self.object_target(v, d, p, t, None).is_some()
             }
-            TargetDomain::PlayerOrPlaneswalker => !v.live_turn_order.is_empty(),
-            TargetDomain::AnyPlayer
-            | TargetDomain::OpponentPlayer
-            | TargetDomain::AnyDamageTarget => v.live_turn_order.iter().any(|p| *p != v.viewer),
+            Some(TargetRoute::Player | TargetRoute::Entity) => {
+                v.live_turn_order.iter().any(|p| *p != v.viewer)
+            }
             _ => self.object_target(v, d, p, t, None).is_some(),
         })
     }
 
     pub(super) fn definition_ready(&self, v: &PermittedView, d: &Definition) -> bool {
         // The worth of a whole hand or board given up isn't weighed here.
-        !d.required_objects().any(ChosenObjectCost::takes_all)
+        !d.required_objects().any(kir::Things::takes_all)
             && d.spell.as_ref().is_none_or(|p| self.program_ready(v, d, p))
     }
 
@@ -437,8 +426,8 @@ impl Strategy<'_> {
                     .is_some_and(|d| {
                         d.activated
                             .get(*ability as usize)
-                            .and_then(|a| a.cost.chosen())
-                            .is_some_and(|cost| cost.minimum_power.is_some())
+                            .and_then(|a| a.cost().terms.things())
+                            .is_some_and(|cost| cost.together.is_some())
                     })
             })
             .cloned()
@@ -458,11 +447,11 @@ impl Strategy<'_> {
             for (ability, a) in d.activated.iter().enumerate() {
                 if a.program.timing == SpellTiming::Instant
                     && (self.reactive_ready(v, d, &a.program)
-                        || a.cost
-                            .has_source_object_cost(mtg_contracts::ChosenCostAction::Sacrifice)
-                        || a.cost.chosen().is_some_and(|cost| {
-                            cost.action == mtg_contracts::ChosenCostAction::Sacrifice
-                        }))
+                        || a.cost().terms.source_act(mtg_contracts::Act::Sacrifice)
+                        || a.cost()
+                            .terms
+                            .things()
+                            .is_some_and(|cost| cost.act == mtg_contracts::Act::Sacrifice))
                     && let Some(r) = self.activation(v, o, d, ability)
                 {
                     return Some(r);

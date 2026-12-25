@@ -8,7 +8,7 @@ use crate::engine::triggers::{
     order_reads,
 };
 use crate::engine::{
-    Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, TargetDomain, chosen_cost,
+    Frame, ResolutionTriggerKey, RulesTxn, StackInstance, StackKind, chosen_cost,
     copiable_identity, publish,
 };
 use crate::query::PlayerView;
@@ -82,7 +82,7 @@ fn check_trigger_entry(
             || entry.source_transforms != 0
             || entry.source_key.is_some()
             || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
-                && txn.bound_target_count(entry) != 0)
+                && entry.targets.count() != 0)
             || !entry.payment.total.is_zero()
             || (entry.payment.paid.as_ref() != Some(&entry.payment.total)
                 && (entry.payment.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
@@ -113,6 +113,9 @@ fn check_trigger_entry(
             PlayerView {
                 you: controller,
                 enchanted_player: *enchanted_player,
+                chosen: (entry.source_facts.as_ref())
+                    .map(|facts| facts.kept().players())
+                    .unwrap_or_default(),
             },
             entry.death_controller,
             (
@@ -126,18 +129,6 @@ fn check_trigger_entry(
         .ok_or("snapshot triggered invocation invariant")?;
     if trigger_id.0 >= txn.state.rules.next_trigger_id
         || entry.source_facts.is_none()
-        || (!entry.targets.is_empty()
-            && txn.program_for(entry)?.targets.first().is_none_or(|t| {
-                !matches!(
-                    t.domain,
-                    TargetDomain::BattlefieldPermanent
-                        | TargetDomain::StackOrBattlefield
-                        | TargetDomain::ControlledBattlefieldPermanent
-                        | TargetDomain::OwnGraveyardCreatureCard
-                        | TargetDomain::GraveyardCard { .. }
-                        | TargetDomain::OwnGraveyardCard
-                )
-            }))
         || !entry.payment.total.is_zero()
     {
         return Err("snapshot triggered invocation invariant".into());
@@ -326,6 +317,9 @@ fn validate_pending_trigger<'a>(
                 PlayerView {
                     you: trigger.controller,
                     enchanted_player: trigger.enchanted_player,
+                    chosen: (trigger.source_facts.as_ref())
+                        .map(|facts| facts.kept().players())
+                        .unwrap_or_default(),
                 },
                 trigger.death_controller,
                 (
@@ -376,7 +370,7 @@ fn validate_trigger_placement_frame(txn: &RulesTxn) -> Result<(), String> {
             if top.id != *stack_id
                 || !matches!(top.kind, StackKind::Triggered { .. })
                 || top.payment.paid.is_some()
-                || (txn.bound_target_count(top) != 0) != divide
+                || top.targets.unannounced() == divide
                 || Some(&top.controller) != placement.remaining.first()
             {
                 return Err("snapshot triggered target frame invariant".into());

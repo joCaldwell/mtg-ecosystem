@@ -157,7 +157,7 @@ fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
         Atom::Type { kind } => Atom::NotType { kind },
         Atom::Subtype { subtype } => Atom::NotSubtype { subtype },
         Atom::Color { color } => Atom::NotColor { color },
-        Atom::Legendary => Atom::NotLegendary,
+        Atom::Supertype { supertype } => Atom::NotSupertype { supertype },
         Atom::Keyword { keyword } => Atom::NotKeyword { keyword },
         _ => return None,
     })
@@ -272,7 +272,7 @@ pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
             Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
         }
         ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        _ => Err(gap("player")),
+        other => crate::operands::chosen_player(other, true).ok_or_else(|| gap("player")),
     }
 }
 

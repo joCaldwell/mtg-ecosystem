@@ -473,7 +473,7 @@ pub(super) fn pattern(
     let you = || PlayerExpr::you(Context::Triggered);
     let none = || Ok(None);
     match trigger {
-        T::Cast(cast) => actions::cast(card, trigger, cast),
+        T::Cast(cast) => actions::cast(trigger, cast),
         T::Recipient(t) if card_crews(t) => actions::crews(card, trigger, t),
         T::TapsForMana(tapped) => actions::taps_for_mana(card, trigger, tapped),
         T::AddsManaFromAbility(added) => actions::adds_mana(trigger, added),
@@ -682,7 +682,7 @@ fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
         // CR 102.2–3: each other player is an opponent in this game's
         // free-for-all seating.
         who if another_player(who) => Some(PlayerExpr::opponents(Context::Triggered)),
-        _ => None,
+        other => crate::operands::chosen_player(other, true),
     }
 }
 
@@ -765,10 +765,14 @@ pub(super) fn object_effect(
     ) else {
         return Ok(None);
     };
+    let (Ok(power), Ok(toughness)) = (signed_fixed(&pumped.power), signed_fixed(&pumped.toughness))
+    else {
+        return Ok(None);
+    };
     Ok(Some(Instruction::pump(
         kir::SetExpr::source(),
-        signed_fixed(&pumped.power)?,
-        signed_fixed(&pumped.toughness)?,
+        power,
+        toughness,
         source_block(block)?,
     )))
 }

@@ -12,6 +12,18 @@ fn dec(a: Advance) -> Decision<Rules> {
     }
 }
 
+/// A learned model's rows have a fixed number of players.
+#[test]
+fn a_pod_of_three_is_refused() {
+    let profile = match_profile("commander-foundations-v1").unwrap();
+    let path = std::env::temp_dir().join(format!("mtg-env-three-{}.json", std::process::id()));
+    std::fs::write(&path, serde_json::to_vec(&profile.decks[..3]).unwrap()).unwrap();
+    let pods = [path.to_str().unwrap().to_owned()];
+    let refused = Source::load(&profile.name, &pods, None).is_err();
+    std::fs::remove_file(&path).unwrap();
+    assert!(refused);
+}
+
 #[test]
 fn equal_permitted_history_in_distinct_sampled_worlds() {
     let (s, u) = (
@@ -114,7 +126,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
     let src = || Source::load("commander-foundations-v1", &[], None).unwrap();
     let s = src();
     let tbl = mtg_observe::catalog::CardTable::new(s.catalog()).unwrap();
-    let pin = "dff32563f419eb3739e37ac35f333e206e3cc5ea6a34750fc51431357d20fb0f";
+    let pin = "95de6abd250580f629c4df2d226b82cd4240cdd37d8affc726849e330100f028";
     assert_eq!(tbl.vocabulary_sha256, pin);
     assert_eq!(tbl.card_tokens.len(), s.catalog().definitions.len() + 1);
     let make = |t| Gym::new(src(), Config::default(), 23, 5, t).unwrap();
@@ -168,6 +180,7 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
                     }
                     _ => panic!("spend"),
                 },
+                Name { .. } => panic!("name"),
                 Cancel | Back => panic!("exit"),
             };
             let row = encode(&s.observer, &o, pfx.len(), &m, true).unwrap();

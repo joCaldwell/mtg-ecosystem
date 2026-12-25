@@ -1,11 +1,12 @@
 //! Static effect and resolved-effect readers over the current game state.
 //!
 //! - `predicates`: `Holder`, `StaticObject`, `static_predicate`, and declaration/scope matching.
-//! - `counts`: `static_members`, `static_count`, `static_amount`, `cost_amount`, devotion, and entry readers.
+//! - `counts`: `static_members`, devotion, and entry readers.
 //! - `changes`: battlefield static enumeration, rule gating, and per-layer continuous changes.
 //! - `rules`: untap step set, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 //! - `spells`: spell and activation static rules (cost changes, uncounterable, split-second, flash).
 use super::*;
+use crate::query::PlayerView;
 
 mod changes;
 mod counts;
@@ -15,6 +16,7 @@ mod spells;
 
 pub(in crate::engine) use changes::live_battlefield_rules;
 pub(crate) use predicates::Holder;
+pub(in crate::engine) use predicates::{Facts, ReadAt};
 pub(in crate::engine) use rules::UntapStepSet;
 
 impl RulesTxn {
@@ -49,10 +51,10 @@ impl RulesTxn {
     pub(in crate::engine) fn static_player(
         &self,
         expr: &PlayerExpr,
-        controller: PlayerId,
+        view: impl Into<PlayerView>,
         player: PlayerId,
     ) -> bool {
-        static_player(self, expr, controller, player)
+        static_player(self, expr, view.into(), player)
     }
 }
 
@@ -99,14 +101,11 @@ fn resolved_effect_changes(
         })
 }
 
-fn static_player(
-    txn: &RulesTxn,
-    expr: &PlayerExpr,
-    controller: PlayerId,
-    player: PlayerId,
-) -> bool {
+fn static_player(txn: &RulesTxn, expr: &PlayerExpr, view: PlayerView, player: PlayerId) -> bool {
+    let controller = view.you;
     match expr {
         PlayerExpr::EachPlayer => txn.is_live(player),
+        expr if let Some(chosen) = view.chosen(expr) => chosen == Some(player),
         // CR 102.2-102.3: with no teams, each other player is each opponent.
         expr if expr.is_opponents_of_you() || expr.is_each_other_than_you() => {
             player != controller && txn.is_live(player)

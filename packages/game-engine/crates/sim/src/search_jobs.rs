@@ -9,7 +9,7 @@ use super::{
     search_policy, search_sampler,
 };
 use mtg_contracts::{Catalog, Quantity};
-use mtg_core::{PlayerId, PlayerStatus, SearchCapture, WorldProposal};
+use mtg_core::{PlayerId, PlayerStatus, SearchCapture, Seating, Seats, WorldProposal};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::collections::VecDeque;
@@ -245,10 +245,10 @@ pub struct CandidateAggregate {
     pub minimum_met: bool,
     pub terminal_games: usize,
     pub horizon_trials: usize,
-    pub winner_counts: [u64; 4],
+    pub winner_counts: Seats<u64>,
     /// Exact utility numerator, divided by useful_distinct_worlds. This strategy
     /// vector is not a zero-sum claim or a rules-defined horizon winner.
-    pub utility_sums: Vec<Quantity>,
+    pub utility_sums: Seats<Quantity>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -314,7 +314,7 @@ pub fn memory() -> Result<(u64, u64), String> {
     };
     Ok((read("VmRSS:")?, read("VmHWM:")?))
 }
-fn validate_cpu_ids(ids: [usize; 4]) -> Result<(), String> {
+fn validate_cpu_ids(ids: [usize; WORKERS]) -> Result<(), String> {
     let allowed = core_affinity::get_core_ids().ok_or("cannot enumerate allowed CPUs")?;
     let mut physical = BTreeSet::new();
     for id in ids {
@@ -333,7 +333,11 @@ fn validate_cpu_ids(ids: [usize; 4]) -> Result<(), String> {
     }
     Ok(())
 }
-fn aggregates(candidates: &[Candidate], trials: &[TrialResult]) -> Vec<CandidateAggregate> {
+fn aggregates(
+    seating: Seating,
+    candidates: &[Candidate],
+    trials: &[TrialResult],
+) -> Vec<CandidateAggregate> {
     candidates
         .iter()
         .enumerate()
@@ -355,8 +359,8 @@ fn aggregates(candidates: &[Candidate], trials: &[TrialResult]) -> Vec<Candidate
                 minimum_met: useful >= MINIMUM_WORLDS,
                 terminal_games: 0,
                 horizon_trials: 0,
-                winner_counts: [0; 4],
-                utility_sums: vec![Quantity::zero(); 4],
+                winner_counts: seating.seats(|_| 0),
+                utility_sums: seating.seats(|_| Quantity::zero()),
             };
             for trial in selected {
                 let values = match &trial.result {
@@ -390,11 +394,9 @@ fn aggregates(candidates: &[Candidate], trials: &[TrialResult]) -> Vec<Candidate
 
 fn select_candidate(aggregates: &[CandidateAggregate], viewer: usize) -> Option<usize> {
     if aggregates.is_empty()
-        || aggregates.iter().any(|a| {
-            !a.minimum_met
-                || a.useful_distinct_worlds != MINIMUM_WORLDS
-                || a.utility_sums.len() != 4
-        })
+        || aggregates
+            .iter()
+            .any(|a| !a.minimum_met || a.useful_distinct_worlds != MINIMUM_WORLDS)
     {
         return None;
     }
@@ -486,7 +488,8 @@ pub fn run_cancellable(
         .flat_map(|world| world.trials)
         .collect::<Vec<_>>();
     trials.sort_by_key(|trial| (trial.world_index, trial.candidate_index));
-    let aggregate = aggregates(&candidates.candidates, &trials);
+    let seating = capture.data().context.observation.view.seating();
+    let aggregate = aggregates(seating, &candidates.candidates, &trials);
     // Fixed common first-eight selection avoids completion-order bias from
     // optional wall-limited extras. All extras remain reported diagnostics.
     let minimum_trials = trials
@@ -494,7 +497,7 @@ pub fn run_cancellable(
         .filter(|t| t.world_index < MINIMUM_WORLDS as u64)
         .cloned()
         .collect::<Vec<_>>();
-    let selection_aggregates = aggregates(&candidates.candidates, &minimum_trials);
+    let selection_aggregates = aggregates(seating, &candidates.candidates, &minimum_trials);
     let minimum = selection_aggregates.iter().all(|a| a.minimum_met);
     let desired = produced == DESIRED_WORLDS
         && trials.len() == produced * candidates.candidates.len()
@@ -616,6 +619,7 @@ fn run_worker_pool(
     shortfall: &mut Option<String>,
 ) -> (Mutex<Vec<usize>>, Vec<WorldResult>, Vec<String>) {
     let pinned = Mutex::new(Vec::new());
+    let seating = capture.data().context.observation.view.seating();
     let mut worlds = vec![];
     let mut worker_faults = vec![];
     let monitor_done = AtomicBool::new(false);
@@ -706,7 +710,7 @@ fn run_worker_pool(
             .flat_map(|world| world.trials.iter().cloned())
             .collect::<Vec<_>>();
         let minimum = received == MINIMUM_WORLDS
-            && aggregates(candidates, &initial_trials)
+            && aggregates(seating, candidates, &initial_trials)
                 .iter()
                 .all(|a| a.minimum_met);
         if minimum && control.check().is_ok() {

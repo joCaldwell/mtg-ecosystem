@@ -110,7 +110,7 @@ fn each_opponent_picks_one_target_that_player_controls() {
     exec(&mut g, "play 0 pay=1,2,3 prio; to_choice; t 4|5|-; pass 2");
     mtg_witness::reject_forged(
         &g,
-        |s| s["stack"][0]["declaration"]["target_players"][0] = u8::MAX.into(),
+        |s| s["stack"][0]["targets"][0][0]["player"] = u8::MAX.into(),
         "target",
     );
     let stolen = g.obj(4);
@@ -291,7 +291,7 @@ fn each_opponents_graveyard_has_its_own_pick() {
     );
     mtg_witness::reject_forged(
         &g,
-        |s| s["stack"][0]["declaration"]["target_players"][0] = u8::MAX.into(),
+        |s| s["stack"][0]["targets"][0][0]["player"] = u8::MAX.into(),
         "target",
     );
     exec(
@@ -313,13 +313,14 @@ fn each_opponents_graveyard_has_its_own_pick() {
 
 /// CR 101.4, 402.3, 608.2d: each player picks from their own permanents or hand in turn
 /// order. A hand choice is asked even with nothing to pick, and other seats learn only
-/// that it was made; the picked cards then move together.
+/// that it was made; the picked cards then move together. A player may leave, or the game
+/// be saved, between two answers.
 #[test]
 fn each_player_picks_their_own_cards() {
     run(
         &[record!("6ff1e793-1569-4887-b6bb-d9855c5e8a26")],
         "0H Curfew; 0B Island; 0B Grizzly Bears*2; 2B Grizzly Bears; 2B Storm Crow; 2B Forest; 3B Grizzly Bears",
-        "play 0 pay=1 prio; to_choice; chk choosing 1=0,0,0; chk offer_objs=2,3; pickc 3; to_choice; chk choosing 1=2,2,1; chk offer_objs=4,5; pickc 5; settle; recover",
+        "play 0 pay=1 prio; to_choice; chk choosing 1=0,0,0; chk offer_objs=2,3; pickc 3; to_choice; leaves; restore; chk choosing 1=2,2,1; chk offer_objs=4,5; pickc 5; settle; recover",
         "zone 2=B; zone 3=H0; zone 4=B; zone 5=H2; zone 6=B; zone 7=H3",
     );
     run(

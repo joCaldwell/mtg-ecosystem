@@ -1,8 +1,8 @@
 //! Invariants for lasting installed rules, play permissions, combat rules, and effect durations.
 use super::continuous::acted_on_by_step;
-use super::variable_occurrence;
+use super::names_several;
 use crate::engine::{
-    BoundPlayer, CondCtx, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect,
+    Binder, BoundPlayer, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect,
     ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, StackId, history_query,
 };
 use mtg_contracts::kir::{
@@ -38,14 +38,14 @@ pub(super) fn validate_player_rule(
         ) => change == saved,
         _ => false,
     };
-    let mut seats = txn.state.rules.original_seating.iter();
+    let mut seats = txn.seating().all();
     once && *until == e.duration.until
         && until.admits(&Lasts::Rule(rule))
         && same
         && !players.is_empty()
         && players
             .iter()
-            .all(|player| seats.any(|seat| seat == player))
+            .all(|player| seats.any(|seat| seat == *player))
         && e.target_handles.is_empty()
 }
 
@@ -95,19 +95,19 @@ pub(super) fn validate_spell_rule(
             }
             (SpellRuleGift::AsThoughFlash, SpellGift::AsThoughFlash) => true,
             (
-                SpellRuleGift::Cost { change, multiplier },
+                SpellRuleGift::Cost(change),
                 SpellGift::Cost {
                     change: saved,
                     times,
                 },
             ) => {
-                change == saved
-                    && multiplier.is_some() == times.is_some()
+                change.by == *saved
+                    && change.for_each.is_some() == times.is_some()
                     && times.as_ref().is_none_or(|n| !n.is_negative())
             }
             _ => false,
         }
-        && txn.state.rules.original_seating.contains(&caster)
+        && txn.seating().has(caster)
         && e.target_handles.is_empty()
         && spent_by
             // CR 800.4a: an unfinished cast leaves no record
@@ -145,7 +145,7 @@ pub(super) fn validate_combat_effect(
                 },
                 S::Target { target },
             ) => {
-                e.target_handles.len() == 4
+                txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
                     && acted_on_by_step(txn, e, program, *id, &[*target])
                     && !restricted_twice(txn, e)
@@ -161,7 +161,7 @@ pub(super) fn validate_combat_effect(
                 },
                 S::Target { target },
             ) => {
-                e.target_handles.len() == 4
+                txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
                     && !restricted_twice(txn, e)
             }
@@ -176,15 +176,18 @@ pub(super) fn validate_combat_effect(
                         },
                 },
                 S::Target { target },
-            ) => e.target_handles.len() == 4 && txn.state.rules.cards.contains_key(&target.card),
+            ) => {
+                txn.handles_fit(&e.target_handles, 1)
+                    && txn.state.rules.cards.contains_key(&target.card)
+            }
             (
                 S::Target {
                     target: SetExpr::Targets { slots },
                 },
                 S::Target { target },
             ) => {
-                (slots.len() >= 2 || variable_occurrence(txn, e, slots))
-                    && e.target_handles.len() == 4
+                (slots.len() >= 2 || names_several(txn, e, slots))
+                    && txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
             }
             // CR 611.2c: the ability's own source.
@@ -198,7 +201,7 @@ pub(super) fn validate_combat_effect(
                 S::Target { target },
             ) => {
                 *target == e.origin.source
-                    && e.target_handles.len() == 4
+                    && txn.handles_fit(&e.target_handles, 1)
                     && txn.state.rules.cards.contains_key(&target.card)
             }
             (
@@ -209,11 +212,10 @@ pub(super) fn validate_combat_effect(
                     except: other,
                 },
             ) => {
-                filter == saved
+                filter.answered_as(saved)
                     && e.target_handles.is_empty()
                     && of.is_some() == player.is_some()
-                    && player
-                        .is_none_or(|player| txn.state.rules.original_seating.contains(&player))
+                    && player.is_none_or(|player| txn.seating().has(player))
                     && other.is_none_or(|other| {
                         except.is_some() && txn.state.rules.cards.contains_key(&other.card)
                     })
@@ -251,7 +253,7 @@ pub(super) fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
     let rules = &txn.state.rules;
     let holds = |effect: &ResolvedEffect| match &effect.duration.until {
         Until::AsLongAs { cond } => txn
-            .evaluate_condition(&CondCtx::duration(effect), cond)
+            .evaluate_condition(&Binder::lasting(effect), cond)
             .map(Some),
         _ => Ok(None),
     };
@@ -348,7 +350,7 @@ fn combat_rules_bound(
                             _,
                         ) => Ok(effect.origin.controller),
                         (_, BoundPlayer::Is(player) | BoundPlayer::AllBut(player))
-                            if rules.original_seating.contains(player) =>
+                            if txn.seating().has(*player) =>
                         {
                             Ok(*player)
                         }

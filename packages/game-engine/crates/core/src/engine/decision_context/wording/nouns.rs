@@ -2,9 +2,10 @@
 //! filter has no words and the caller keeps its plain noun.
 
 use super::{colour, kind_name, title};
-use crate::engine::{CardKind, CreaturePowerFilter, StackTargetClass, TargetDomain, TargetSpec};
+use crate::engine::{CardKind, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, AttackPlayerTest, Cmp, PlayerExpr, Pred, Ref, subtype_plural,
+    Amount, Atom, AttackPlayerTest, Cmp, EventPlayerRole, Place, PlayerExpr, Pred, Ref, TargetKind,
+    ValueKind, ZoneExpr, subtype_plural,
 };
 use mtg_view::keyword_name;
 
@@ -154,7 +155,7 @@ pub(super) fn cost_noun(filter: &Pred, base: &'static str, item: &str, whose: &s
     })
 }
 
-/// CR 115.1: a target's full description, domain and filter, from the
+/// CR 115.1: a target's full description, each kind it may be, from the
 /// announcing controller's side (`Chooser` has only `Controller`).
 pub(super) fn target_noun(spec: &TargetSpec) -> Option<Noun> {
     target_words(spec, Detail::Full)
@@ -179,98 +180,77 @@ enum Detail {
 }
 
 fn target_words(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
-    use TargetDomain::*;
-    let bare = detail == Detail::Type;
     // A player slot keeps its noun; only object words would mislead.
-    if !bare
-        && !spec.announcement.distinct_from.is_empty()
-        && !matches!(spec.domain, OpponentPlayer | AnyPlayer)
-    {
+    if detail != Detail::Type && !spec.distinct_from.is_empty() && !spec.is_player() {
         return None;
     }
-    let mut parts = match &spec.domain {
-        BattlefieldPermanent => Parts::new("permanent"),
-        ControlledBattlefieldPermanent => {
-            let mut parts = Parts::new("permanent");
-            parts.whose.push("you control".into());
-            parts
-        }
-        OwnGraveyardCard => Parts::new("card").tail("in your graveyard"),
-        OwnGraveyardCreatureCard => {
-            let mut parts = Parts::new("card").tail("in your graveyard");
-            parts.kinds.push(kind_name(&CardKind::Creature));
-            parts
-        }
-        GraveyardCard { opponents_only } => Parts::new("card").tail(if *opponents_only {
-            "in an opponent's graveyard"
-        } else {
-            "in a graveyard"
+    kinds_noun(spec, detail)
+}
+
+/// The words for every kind a group may name, whatever other groups name.
+pub(super) fn described(spec: &TargetSpec) -> Option<Noun> {
+    kinds_noun(spec, Detail::Full)
+}
+
+/// CR 115.4: "any target" has no noun of its own.
+fn kinds_noun(spec: &TargetSpec, detail: Detail) -> Option<Noun> {
+    if spec.things == TargetKind::any_target() {
+        return None;
+    }
+    // "Player or planeswalker", "spell or permanent".
+    let order = |kind: &&TargetKind| match kind.place {
+        Place::Players { .. } => 0,
+        Place::Stack { .. } => 1,
+        Place::Battlefield | Place::Cards { .. } => 2,
+    };
+    let mut kinds: Vec<&TargetKind> = spec.things.iter().collect();
+    kinds.sort_by_key(order);
+    let nouns =
+        (kinds.into_iter().map(|kind| kind_noun(kind, detail))).collect::<Option<Vec<_>>>()?;
+    nouns.into_iter().reduce(|all, next| Noun {
+        one: format!("{} or {}", all.one, next.one),
+        many: format!("{} or {}", all.many, next.many),
+        another: all.another || next.another,
+    })
+}
+
+fn kind_noun(kind: &TargetKind, detail: Detail) -> Option<Noun> {
+    let bare = detail == Detail::Type;
+    let mut parts = match &kind.place {
+        Place::Battlefield => Parts::new("permanent"),
+        Place::Cards { zone } => Parts::new("card").tail(match zone {
+            ZoneExpr::Graveyard { of } if of.is_you() => "in your graveyard",
+            ZoneExpr::Graveyard { of } if of.is_opponents_of_you() => "in an opponent's graveyard",
+            ZoneExpr::Graveyards => "in a graveyard",
+            _ => return None,
         }),
-        OpponentPlayer => Parts::new("opponent"),
-        AnyPlayer => Parts::new("player"),
-        PlayerOrPlaneswalker => Parts::new("player or planeswalker"),
-        StackOrBattlefield => Parts::new("spell or permanent"),
-        Stack {
-            classes,
-            predicate,
-            target_count,
-        } if !classes.is_empty() && (bare || (predicate.is_none() && target_count.is_none())) => {
-            Parts::new(if classes.iter().all(|c| *c == StackTargetClass::Spell) {
-                "spell"
-            } else if classes.contains(&StackTargetClass::Spell) {
-                "spell or ability"
-            } else {
-                "ability"
+        Place::Players { who } if who.is_opponents_of_you() => Parts::new("opponent"),
+        Place::Players { .. } => Parts::new("player"),
+        Place::Stack { holds } => {
+            if !bare && (!kind.is.is_empty() || holds.chosen.is_some()) {
+                return None;
+            }
+            Parts::new(match (holds.spells, holds.abilities()) {
+                (true, false) => "spell",
+                (true, true) => "spell or ability",
+                _ => "ability",
             })
         }
-        Stack { .. } | AnyDamageTarget | PlayerGraveyardCards { .. } => return None,
     };
     if bare {
         parts.whose.clear();
         parts.tail.clear();
-        if let Some(filter) = &spec.filter
-            && parts.kinds.is_empty()
+        let mut types = (kind.is.0.iter())
+            .filter(|atom| matches!(atom, Atom::Type { .. } | Atom::AnyType { .. }));
+        if let (Some(one), None) = (types.next(), types.next())
+            && matches!(kind.place, Place::Battlefield | Place::Cards { .. })
         {
-            match filter.types.as_slice() {
-                [kind] => parts.kinds.push(kind_name(kind)),
-                [] => {}
-                kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
-            }
+            parts.atom(one)?;
         }
         return parts.finish();
     }
-    if let Some(filter) = &spec.filter {
-        if parts.base.contains(' ') || !matches!(parts.base, "permanent" | "card") {
-            return None;
-        }
-        match filter.types.as_slice() {
-            [] => {}
-            [kind] => parts.kind(kind),
-            kinds => parts.union(kinds.iter().map(|k| kind_name(k).to_owned()).collect())?,
-        }
-        for kind in &filter.non_types {
-            parts.before.push(format!("non{}", kind_name(kind)));
-        }
-        for color in &filter.non_colors {
-            parts
-                .before
-                .push(format!("non{}", colour(color).to_lowercase()));
-        }
-        if filter.tapped {
-            parts.before.push("tapped".into());
-        }
-        if filter.opponent {
-            parts.whose.push("an opponent controls".into());
-        }
-        if let Some(power) = &filter.power {
-            parts.with.push(match power {
-                CreaturePowerFilter::AtLeast { value } => format!("with power {value} or greater"),
-                CreaturePowerFilter::AtMost { value } => format!("with power {value} or less"),
-            });
-        }
-        for atom in filter.predicate.iter().flat_map(|p| &p.0) {
-            parts.atom(atom)?;
-        }
+    for atom in &kind.is.0 {
+        parts.atom(atom)?;
     }
     if detail == Detail::Before {
         parts.whose.clear();
@@ -298,6 +278,13 @@ fn whose(player: &PlayerExpr, verb: &str) -> Option<String> {
     match player {
         player if you(player) => Some(format!("you {verb}")),
         PlayerExpr::OpponentsOf { player } if you(player) => Some(format!("an opponent {verb}s")),
+        // CR 508.4, 702.39a.
+        PlayerExpr::Is {
+            who:
+                Ref::EventPlayer {
+                    role: EventPlayerRole::DefendingPlayer,
+                },
+        } => Some(format!("defending player {verb}s")),
         _ => None,
     }
 }
@@ -354,7 +341,7 @@ impl Parts {
         self
     }
 
-    /// A type the target's domain already names is said once.
+    /// A type already named is said once.
     fn kind(&mut self, kind: &CardKind) {
         let kind = kind_name(kind);
         if !self.kinds.contains(&kind) {
@@ -416,11 +403,8 @@ impl Parts {
             }
             Atom::NotSubtype { subtype } => before(format!("non-{subtype}")),
             Atom::NotType { kind } => before(format!("non{}", kind_name(kind))),
-            Atom::Legendary => before("legendary".into()),
-            Atom::NotLegendary => before("nonlegendary".into()),
-            Atom::Basic => before("basic".into()),
-            Atom::NotBasic => before("nonbasic".into()),
-            Atom::Snow => before("snow".into()),
+            Atom::Supertype { supertype } => before(supertype.word().into()),
+            Atom::NotSupertype { supertype } => before(format!("non{}", supertype.word())),
             Atom::Color { color } => before(colour(color).to_lowercase()),
             Atom::NotColor { color } => before(format!("non{}", colour(color).to_lowercase())),
             Atom::NotToken => before("nontoken".into()),
@@ -428,7 +412,10 @@ impl Parts {
             Atom::FaceDown => before("face-down".into()),
             Atom::Tapped => before("tapped".into()),
             Atom::Untapped => before("untapped".into()),
-            Atom::Blocking => before("blocking".into()),
+            Atom::Blocking { attacker: None } => before("blocking".into()),
+            Atom::Blocked { by: None } => before("blocked".into()),
+            Atom::Enchanted => before("enchanted".into()),
+            Atom::BackFaceUp => before("transformed".into()),
             Atom::Unblocked => before("unblocked".into()),
             Atom::Modified => before("modified".into()),
             Atom::Equipped => before("equipped".into()),
@@ -463,11 +450,11 @@ impl Parts {
                     .push(format!("without {}", keyword_name(*keyword)));
                 return Some(());
             }
-            Atom::Power { cmp, value } => {
+            Atom::Power { cmp, value, .. } => {
                 self.with.push(compared("power", *cmp, value)?);
                 return Some(());
             }
-            Atom::Toughness { cmp, value } => {
+            Atom::Toughness { cmp, value, .. } => {
                 self.with.push(compared("toughness", *cmp, value)?);
                 return Some(());
             }
@@ -475,12 +462,31 @@ impl Parts {
                 self.with.push(compared("mana value", *cmp, value)?);
                 return Some(());
             }
-            Atom::SourceChosenCreatureType {} => {
-                self.with.push("of the chosen type".into());
+            Atom::Parity { stat, is } => {
+                let is = match is {
+                    mtg_contracts::kir::Parity::Odd => "odd",
+                    mtg_contracts::kir::Parity::Even => "even",
+                    mtg_contracts::kir::Parity::Chosen { .. } => "chosen",
+                };
+                let stat = match stat {
+                    mtg_contracts::kir::Stat::Power => "power",
+                    mtg_contracts::kir::Stat::Toughness => "toughness",
+                    mtg_contracts::kir::Stat::ManaValue => "mana value",
+                };
+                self.with.push(format!("with {is} {stat}"));
                 return Some(());
             }
-            Atom::SourceChosenColor {} => {
-                self.with.push("of the chosen color".into());
+            Atom::Chosen { what, negated, .. } => {
+                if let ValueKind::CardName = what {
+                    self.with.push("with the chosen name".into());
+                    return Some(());
+                }
+                let that = if *negated { "that isn't " } else { "" };
+                let quality = match what {
+                    ValueKind::Colors => "color",
+                    _ => "type",
+                };
+                self.with.push(format!("{that}of the chosen {quality}"));
                 return Some(());
             }
             Atom::ControlledBy { player } => {
@@ -500,7 +506,6 @@ impl Parts {
             | Atom::ManaCostX {}
             | Atom::Named { .. }
             | Atom::NotNamed { .. }
-            | Atom::ChosenValue { .. }
             | Atom::CommanderOf { .. }
             | Atom::SharesValue { .. }
             | Atom::ClassLevel { .. }
@@ -508,7 +513,11 @@ impl Parts {
             | Atom::Counters { .. }
             | Atom::Is { .. }
             | Atom::IsNot { .. }
-            | Atom::AttachedTo { .. } => None,
+            | Atom::AttachedTo { .. }
+            | Atom::Blocking { attacker: Some(_) }
+            | Atom::Blocked { by: Some(_) }
+            | Atom::Targets { .. }
+            | Atom::From { .. } => None,
         };
         self.before.push(word?);
         Some(())

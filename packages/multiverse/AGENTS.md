@@ -8,7 +8,7 @@ No user-facing copy says the app is built with AI; that disclosure lives in the 
 
 ## Native admission configuration
 
-Opt-in native admission requires all five variables: `MULTIVERSE_NATIVE_EXECUTABLE`, `MULTIVERSE_NATIVE_CATALOG_SHA256`, `MULTIVERSE_NATIVE_PROFILE`, `MULTIVERSE_NATIVE_ENGINE_BUILD_ID` and `MULTIVERSE_NATIVE_SERVER_BUILD_ID`. The lifecycle bridge also requires `MULTIVERSE_NATIVE_LIFECYCLE_DIRECTORY` and `MULTIVERSE_NATIVE_HUMAN_ORIGIN`. Partial configuration refuses startup; absent configuration reports unavailable.
+Opt-in native admission requires all five variables: `MULTIVERSE_NATIVE_EXECUTABLE`, `MULTIVERSE_NATIVE_CATALOG_SHA256`, `MULTIVERSE_NATIVE_PROFILE`, `MULTIVERSE_NATIVE_ENGINE_BUILD_ID` and `MULTIVERSE_NATIVE_SERVER_BUILD_ID`. Lifecycle bridge also requires `MULTIVERSE_NATIVE_LIFECYCLE_DIRECTORY` and `MULTIVERSE_NATIVE_HUMAN_ORIGIN`. Partial config refuses startup; absent config reports unavailable.
 
 ## Verification
 

@@ -67,6 +67,7 @@ pub(super) fn collect_movements_and_unlocks(
 }
 
 pub(super) fn collect_zone_actions_and_land_plays(
+    txn: &RulesTxn,
     members: &[Actual],
     witnesses: &mut Vec<TriggerEventWitness>,
 ) -> Result<(), String> {
@@ -91,6 +92,11 @@ pub(super) fn collect_zone_actions_and_land_plays(
                         .clone(),
                     controller_at_match: *player,
                     cycled: *cycled,
+                    // CR 602.2b: the ability being paid for is on top.
+                    x: match cycled {
+                        true => txn.top()?.declaration.x.clone(),
+                        false => None,
+                    },
                     cause: match &member.cause {
                         BatchCause::Instruction { player, .. } => Some(*player),
                         _ => None,

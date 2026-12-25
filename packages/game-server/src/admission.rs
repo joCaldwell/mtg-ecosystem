@@ -19,11 +19,11 @@ pub struct AdmissionRequest {
     pub server_build_id: String,
     pub catalog_sha256: String,
     /// The pod's decks, seat 0 (the human's) first.
-    pub decks: [SeatDeck; 4],
+    pub decks: mtg_core::Seats<SeatDeck>,
 }
 /// `fill`: a bot's precon, whose unplayable cards become basic lands
 /// (`bulk::fill`); the dynamic profile only.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatDeck {
     pub commanders: Vec<String>,
@@ -260,7 +260,7 @@ pub fn check_board(
         Ok(loaded) => loaded,
         Err(rejection) => return *rejection,
     };
-    let Ok(refusals) = inspect_board(&artifact, &board) else {
+    let Ok(refusals) = inspect_board(&artifact, &board, Some(crate::bulk::card_names)) else {
         return rejected("unavailable", "board inspection failed");
     };
     // A reply past the caller's own bound would cost it this process.

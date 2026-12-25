@@ -12,7 +12,10 @@ pub(super) fn trigger_player_mentions(
     let named = |who: &PlayerRef| {
         matches!(
             who,
-            PlayerRef::APlayer(_) | PlayerRef::AnOpponent(_) | PlayerRef::EnchantedPlayer(_)
+            PlayerRef::APlayer(_)
+                | PlayerRef::AnOpponent(_)
+                | PlayerRef::EnchantedPlayer(_)
+                | PlayerRef::ChosenPlayer(_)
         )
     };
     if let Trigger::EventGated(gated) = trigger {
@@ -113,7 +116,7 @@ pub(super) fn trigger_player_mentions(
                 &*phase.whose,
                 TriggerVariant37Whose::TurnOwner(TurnOwner::EachPlayer | TurnOwner::EachOpponent)
             ) || matches!(&*phase.whose, TriggerVariant37Whose::PlayerRef(who)
-                if matches!(**who, PlayerRef::EnchantedPlayer(_)) || events::host_of(who).is_some()) =>
+                if matches!(**who, PlayerRef::EnchantedPlayer(_) | PlayerRef::ChosenPlayer(_)) || events::host_of(who).is_some()) =>
         {
             Some(("whose", Role::ActivePlayer))
         }

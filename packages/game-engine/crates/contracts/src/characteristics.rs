@@ -449,6 +449,15 @@ impl Characteristics {
             .count()
     }
 
+    /// CR 208.3: whether something with these characteristics has `stat`.
+    pub fn has_stat(&self, stat: crate::kir::Stat) -> bool {
+        match stat {
+            crate::kir::Stat::Power => self.power.is_some(),
+            crate::kir::Stat::Toughness => self.toughness.is_some(),
+            crate::kir::Stat::ManaValue => true,
+        }
+    }
+
     pub fn devotion_color_mask(colors: impl IntoIterator<Item = Color>) -> u8 {
         colors
             .into_iter()

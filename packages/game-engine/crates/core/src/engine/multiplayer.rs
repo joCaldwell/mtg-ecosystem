@@ -6,11 +6,12 @@ pub struct PlayerLastKnown {
     pub life: Quantity,
     #[serde(default, skip_serializing_if = "ManaUnits::is_empty")]
     pub mana: ManaUnits,
-    pub(super) hand_count: u32,
-    pub(super) graveyard: Vec<ObjectBefore>,
+    pub(in crate::engine) hand_count: u32,
+    pub(in crate::engine) library_count: u32,
+    pub(in crate::engine) graveyard: Vec<ObjectBefore>,
     /// Public mana symbols grouped by the colors each symbol contributes to.
     pub(super) devotion: Vec<(u8, u32)>,
-    /// CR 104.3: why the player lost; none for a seat no one played.
+    /// CR 104.3: why the player lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lost: Option<PlayerLossReason>,
     /// CR 104.3e: the card whose effect it was, where one names it.
@@ -24,6 +25,7 @@ impl PlayerLastKnown {
             life: row.life.clone(),
             mana: row.mana.clone(),
             hand_count: 0,
+            library_count: 0,
             graveyard: vec![],
             devotion: vec![],
             lost: None,
@@ -129,7 +131,7 @@ impl CommanderLedger {
         combat: bool,
         actual: &Quantity,
     ) -> Result<(), String> {
-        if actual.is_negative() || recipient.0 >= 4 {
+        if actual.is_negative() {
             return Err("invalid actual damage fact".into());
         }
         if *actual == Quantity::zero() {
@@ -240,13 +242,7 @@ fn commander_ledger(txn: &RulesTxn) -> &CommanderLedger {
     &txn.state.rules.commanders
 }
 fn live_players(txn: &RulesTxn) -> Vec<PlayerId> {
-    txn.state
-        .rules
-        .original_seating
-        .iter()
-        .copied()
-        .filter(|p| txn.is_live(*p))
-        .collect()
+    (txn.seating().all()).filter(|p| txn.is_live(*p)).collect()
 }
 fn active_player(txn: &RulesTxn) -> Option<PlayerId> {
     txn.state.rules.active
@@ -270,8 +266,8 @@ fn is_live(txn: &RulesTxn, player: PlayerId) -> bool {
         && !txn.state.rules.losing_players.contains(&player)
 }
 fn next_live(txn: &RulesTxn, after: PlayerId) -> Option<PlayerId> {
-    (1..=4)
-        .map(|n| PlayerId((after.0 + n) % 4))
+    (txn.seating().after(after))
+        .chain([after])
         .find(|p| txn.is_live(*p))
 }
 fn all_live_passed(txn: &RulesTxn) -> bool {
@@ -295,29 +291,26 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
     }
     let stack = txn.top()?.clone();
     let condition_check = txn.check_resolution_condition(&stack)?;
-    let mut legal_targets = txn.announced_target_legality(&stack)?;
-    // CR 608.2b: instructions index printed slots. Keep announcement and
-    // payment dense, inserting a hole only in the resolving frame.
-    let program = txn.program_for(&stack)?;
-    if program.uses_mixed_entity_targets()
-        && let Some(skipped) = program.omitted_target(legal_targets.len())?
-    {
-        legal_targets.insert(skipped, false);
-    }
-    txn.rules_mut().frame = Frame::Resolve {
-        frame: Resolving {
-            procedure: None,
-            entrant_draw: None,
-            fight: None,
-            target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
-            condition_check,
-            stack_id: stack.id,
-            cursor: 0,
-            legal_targets,
-            outcomes: vec![],
-            kept: kir::KeptSteps::default(),
-        },
+    let legal_targets = txn.target_legality(&stack)?;
+    let frame = Resolving {
+        procedure: None,
+        entrant_draw: None,
+        fight: None,
+        target_facts: txn.capture_target_facts(&stack, &legal_targets)?,
+        condition_check,
+        stack_id: stack.id,
+        cursor: 0,
+        legal_targets,
+        outcomes: vec![],
+        kept: kir::KeptSteps::default(),
     };
+    // CR 603.4, 608.2b: removed from the stack without resolving.
+    let resolves = !frame.all_targets_illegal()
+        && (frame.condition_check.as_ref()).is_none_or(|check| check.passed);
+    txn.rules_mut().frame = Frame::Resolve { frame };
+    if resolves {
+        txn.count_ability_use(stack.id, mtg_contracts::kir::UseMade::Resolved)?;
+    }
     Ok(())
 }
 
@@ -365,6 +358,16 @@ impl RulesTxn {
     #[inline]
     pub(super) fn player_hand_count(&self, player: PlayerId) -> usize {
         player_hand_count(self, player)
+    }
+
+    /// CR 401.3: how many cards a player's library has, or had as they left.
+    pub(super) fn player_library_count(&self, player: PlayerId) -> usize {
+        let last = &self.state.rules.players[player.0 as usize].last_known;
+        let library = self.state.rules.libraries.get(&player);
+        last.as_ref().map_or_else(
+            || library.map_or(0, Vec::len),
+            |last| last.library_count as usize,
+        )
     }
 
     /// CR 800.4i: capture information immediately before the player leaves.
@@ -439,7 +442,11 @@ fn player_hand_count(txn: &RulesTxn, player: PlayerId) -> usize {
                     .rules
                     .objects
                     .values()
-                    .filter(|o| o.zone == (Zone::Hand { owner: player }))
+                    // CR 108.2: a token is no card.
+                    .filter(|o| {
+                        o.zone == (Zone::Hand { owner: player })
+                            && !txn.state.rules.tokens.contains_key(&o.id.card)
+                    })
                     .count()
             },
             |last| last.hand_count as usize,
@@ -481,6 +488,8 @@ fn capture_player_departure(
         mana: row.mana.clone(),
         hand_count: u32::try_from(txn.player_hand_count(player))
             .map_err(|_| "hand count exceeds object limit")?,
+        library_count: u32::try_from(txn.player_library_count(player))
+            .map_err(|_| "library count exceeds object limit")?,
         graveyard,
         devotion: devotion.into_iter().collect(),
         lost: Some(lost),
@@ -737,11 +746,7 @@ fn part_payment_question(txn: &mut RulesTxn) -> Result<Option<replacement::Pendi
     let below = txn.saved_frame(order.resume)?;
     let pays = matches!(
         below,
-        Frame::ManaAbility { .. }
-            | Frame::ManaSourceChoice { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. }
-            | Frame::ResolutionPayment { .. }
+        Frame::ManaAbility { .. } | Frame::ManaSourceChoice { .. } | Frame::Paying { .. }
     ) || below.announcement().is_some();
     if !pays {
         return Ok(None);
@@ -807,7 +812,7 @@ fn revalidate_departed_work(
                     .filter(|p| txn.is_live(*p))
                     .collect()
             } else {
-                SmallPlayers::new()
+                SeatList::new()
             };
         }
     }
@@ -822,17 +827,13 @@ fn revalidate_departed_work(
                 | Frame::HybridCost { .. }
                 | Frame::AnnounceX { .. }
                 | Frame::AnnounceCounterRemoval { .. }
-                | Frame::EntityTargets { .. }
                 | Frame::Divide { .. }
                 | Frame::Targets { .. }
-                | Frame::StackTargets { .. }
-                | Frame::PlayerTargets { .. }
         );
         let targets_bad = match txn.state.rules.stack.last() {
-            Some(s) if proposing && txn.bound_target_count(s) != 0 => txn
-                .announced_target_legality(s)?
-                .iter()
-                .any(|legal| !*legal),
+            Some(top) if proposing => {
+                (txn.target_legality(top)?.iter().flatten()).any(|legal| !legal)
+            }
             _ => false,
         };
         let pending_bad = proposing
@@ -842,15 +843,14 @@ fn revalidate_departed_work(
                 .pending
                 .as_ref()
                 .is_some_and(|p| txn.validate_pending(p).is_err());
-        let no_domain = proposing && !txn.top_has_target_domain()?;
+        let no_domain = proposing && !txn.top_has_required_targets()?;
         let source_bad = cast.origin == AnnouncementOrigin::Activated
-            && (matches!(txn.state.rules.frame, Frame::EntityTargets { .. })
-                || match txn.top()?.source {
-                    Some(source) => txn
-                        .stack_source_terms_check(txn.top()?, txn.top()?.controller, source)?
-                        .is_err(),
-                    None => false,
-                })
+            && match txn.top()?.source {
+                Some(source) => txn
+                    .stack_source_terms_check(txn.top()?, txn.top()?.controller, source)?
+                    .is_err(),
+                None => false,
+            }
             && txn.current(txn.top()?.source_id()?).is_err();
         // CR 601.2e/601.6: proposal legality is checked before the
         // mana/payment stages (601.2f-h). A prohibition that appears
@@ -870,17 +870,13 @@ fn revalidate_departed_work(
     payments::revise_taps_after_departure(txn)?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
-    txn.revalidate_special_action_departure()?;
-    txn.revalidate_declaration_payment_departure()?;
     // A departure can invalidate a pending mode, priority cast or mana
     // activation before its rule step. Keep the input journal, discard
     // only the stale proposal, and leave valid pending actions intact.
     if matches!(
         txn.state.rules.frame,
         Frame::Priority
-            | Frame::ResolutionPayment { .. }
-            | Frame::SpecialAction { .. }
-            | Frame::DeclarationPayment { .. }
+            | Frame::Paying { .. }
             | Frame::Mana { .. }
             | Frame::ChosenObjectCost { .. }
             | Frame::Payment { order: Some(_), .. }

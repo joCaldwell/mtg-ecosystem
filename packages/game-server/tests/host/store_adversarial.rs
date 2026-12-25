@@ -45,7 +45,14 @@ fn bootstrap() -> Value {
     json!({"build":"pinned-fixture","private_seed":[1,2,3],"schema":1})
 }
 fn open(d: &Directory) -> MatchStore {
-    MatchStore::open(&d.0, &bootstrap(), 0, &hash(0)).unwrap()
+    MatchStore::open(
+        &d.0,
+        mtg_core::Seating::of(4).unwrap(),
+        &bootstrap(),
+        0,
+        &hash(0),
+    )
+    .unwrap()
 }
 fn request(id: u64, seat: u8) -> CommandEnvelope {
     CommandEnvelope {
@@ -78,7 +85,7 @@ fn transition(expected: Head, id: u64, command: Option<CommandCommit>) -> Transi
         expected,
         command,
         execution_updates: vec![],
-        publications: std::array::from_fn(|_| vec![]),
+        publications: mtg_core::Seating::of(4).unwrap().seats(|_| vec![]),
     }
 }
 fn commit(store: &mut MatchStore, t: Transition) -> Head {
@@ -279,7 +286,16 @@ fn store_requires_a_preexisting_parent_and_never_initializes_a_nonprivate_direct
     use std::os::unix::fs::DirBuilderExt;
     let missing = Directory::new();
     let nested = missing.0.join("unsynced-ancestor").join("match");
-    assert!(MatchStore::open(&nested, &bootstrap(), 0, &hash(0)).is_err());
+    assert!(
+        MatchStore::open(
+            &nested,
+            mtg_core::Seating::of(4).unwrap(),
+            &bootstrap(),
+            0,
+            &hash(0)
+        )
+        .is_err()
+    );
     assert!(
         !missing.0.exists(),
         "store silently created unsynced ancestors"
@@ -289,7 +305,16 @@ fn store_requires_a_preexisting_parent_and_never_initializes_a_nonprivate_direct
         .mode(0o755)
         .create(&public.0)
         .unwrap();
-    assert!(MatchStore::open(&public.0, &bootstrap(), 0, &hash(0)).is_err());
+    assert!(
+        MatchStore::open(
+            &public.0,
+            mtg_core::Seating::of(4).unwrap(),
+            &bootstrap(),
+            0,
+            &hash(0)
+        )
+        .is_err()
+    );
     assert!(!public.0.join("match.sqlite3").exists());
     assert!(!public.0.join("owner.lock").exists());
 }

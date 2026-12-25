@@ -93,7 +93,7 @@ fn validate_simple_tap_mana(
     let o = txn.current(source)?;
     // CR 302.6: a creature's {T} ability needs control since its controller's turn began.
     // CR 602.2: only the controller activates; the published
-    // `activation_ban` relies on it.
+    // `activation_bans` rely on it.
     if !txn.is_live(player)
         || !o.present_on_battlefield()
         || o.controller != player
@@ -125,16 +125,7 @@ fn validate_intrinsic_choice(
 fn mana_resume_player(txn: &RulesTxn, resume: &Frame, player: PlayerId) -> bool {
     match resume {
         Frame::Priority => txn.state.rules.priority == player,
-        Frame::ResolutionPayment { payment, .. } => {
-            payment.stage == ResolutionPaymentStage::Mana && payment.payer == player
-        }
-        Frame::SpecialAction { payment } => {
-            payment.stage == face_down::SpecialStage::Mana && payment.player == player
-        }
-        Frame::DeclarationPayment { payment } => {
-            payment.stage == declaration_cost::DeclarationPaymentStage::Mana
-                && payment.player == player
-        }
+        Frame::Paying { payment } => payment.producing(player),
         Frame::Mana { .. } => txn.top().is_ok_and(|s| s.controller == player),
         Frame::ManaAbility { activation } => {
             activation.player == player && activation.stage == mana_permanents::ManaStage::Payment

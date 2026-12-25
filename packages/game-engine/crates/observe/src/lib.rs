@@ -19,6 +19,10 @@ pub const MAX_ENTITIES: usize = 256;
 pub const PLAYER_WIDTH: usize = 23;
 
 /// A frame can only be exposed if every entity and every candidate has a row.
+/// How many players a row has room for. A learned model reads their columns by
+/// place, so a game of another size is refused rather than padded.
+pub const ROW_PLAYERS: usize = 4;
+
 pub fn fits_layout(view: &PermittedView, decision: &Decision<Viewer>) -> bool {
     view.objects.len()
         + view.stack.len()
@@ -27,7 +31,7 @@ pub fn fits_layout(view: &PermittedView, decision: &Decision<Viewer>) -> bool {
         + view.revealed_library_cards.len()
         <= MAX_ENTITIES
         && (decision.candidates.len() <= action::STOP || action::paged_creature_types(decision))
-        && view.players.len() <= 4
+        && view.players.len() == ROW_PLAYERS
 }
 
 pub fn int(q: &Quantity) -> i32 {
@@ -90,7 +94,7 @@ pub fn number_bound(c: &catalog::ObservationCatalog, o: &Observation) -> Option<
 #[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     pub globals: [i32; 48],
-    pub players: [[i32; PLAYER_WIDTH]; 4],
+    pub players: [[i32; PLAYER_WIDTH]; ROW_PLAYERS],
     pub ent_int: [[i32; 10]; MAX_ENTITIES],
     pub ent_num: [[i32; 24]; MAX_ENTITIES],
     pub ent_mask: [u8; MAX_ENTITIES],
@@ -99,7 +103,7 @@ pub struct Row {
     pub num_mask: [u8; 64],
     pub head: u8,
     pub seat: u8,
-    pub reward: [i32; 4],
+    pub reward: [i32; ROW_PLAYERS],
     pub done: u8,
     pub info: [i32; 8],
 }
@@ -107,7 +111,7 @@ impl Default for Row {
     fn default() -> Self {
         Self {
             globals: [0; 48],
-            players: [[0; PLAYER_WIDTH]; 4],
+            players: [[0; PLAYER_WIDTH]; ROW_PLAYERS],
             ent_int: [[-1; 10]; MAX_ENTITIES],
             ent_num: [[0; 24]; MAX_ENTITIES],
             ent_mask: [0; MAX_ENTITIES],
@@ -116,7 +120,7 @@ impl Default for Row {
             num_mask: [0; 64],
             head: 0,
             seat: 0,
-            reward: [0; 4],
+            reward: [0; ROW_PLAYERS],
             done: 0,
             info: [0; 8],
         }
@@ -182,7 +186,7 @@ pub fn encode(
 ) -> Result<Row, String> {
     let v = &o.view;
     let d = o.decision.as_ref().ok_or("expected viewer decision")?;
-    let relative = |p: PlayerId| i32::from((p.0 + 4 - v.viewer.0) % 4);
+    let relative = |p: PlayerId| v.seating().distance(v.viewer, p) as i32;
     if !fits_layout(v, d) {
         return Err("permitted view exceeds tensor capacity".into());
     }
@@ -209,6 +213,7 @@ pub fn encode(
             Shape::Number { .. } => 3,
             Shape::Pay { .. } => 4,
             Shape::Declare(_) => 5,
+            Shape::Name { .. } => 6,
         },
         i32::from(d.reason.code()),
         micro as i32,
@@ -377,19 +382,13 @@ pub fn encode(
             source.map_or(-1, |o| relative(o.owner)),
             relative(s.controller),
         ]);
-        let targets = s
-            .targets
-            .iter()
-            .map(|t| t.current.as_ref().map_or(-1, object))
-            .chain(s.entity_targets.iter().map(|t| match t {
-                VisibleEntityTarget::Object { object: t } => t.current.as_ref().map_or(-1, object),
-                _ => -1,
-            }))
-            .chain(
-                s.stack_targets
-                    .iter()
-                    .map(|t| t.current.as_ref().map_or(-1, |h| stack_index(h.0.as_str()))),
-            );
+        let targets = s.targets.iter().map(|t| match t {
+            VisibleStackTarget::Player { .. } => -1,
+            VisibleStackTarget::Object { object: t } => t.current.as_ref().map_or(-1, object),
+            VisibleStackTarget::Stack { current, .. } => {
+                (current.as_ref()).map_or(-1, |h| stack_index(h.0.as_str()))
+            }
+        });
         for (field, value) in row[8..].iter_mut().zip(targets) {
             *field = value
         }
@@ -486,7 +485,16 @@ pub fn encode(
                     .map_or(-1, |k| i32::from(k.index())),
                 0,
             ),
-            Candidate::BasicLandType { kind } => (17, -1, -1, *kind as i32, 4),
+            Candidate::LandType { kind } => (
+                17,
+                -1,
+                -1,
+                mtg_contracts::kir::LandType::all()
+                    .position(|t| t == *kind)
+                    .map_or(-1, |t| t as i32),
+                4,
+            ),
+            Candidate::Parity { odd } => (17, -1, -1, i32::from(*odd), 5),
             Candidate::CardType { kind } => (
                 17,
                 -1,

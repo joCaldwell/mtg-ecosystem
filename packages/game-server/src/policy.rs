@@ -190,6 +190,9 @@ impl SeatPolicy for Scripted {
                 Ok(Answer::Number { value: max.clone() })
             }
             (_, Shape::Number { min, .. }) => Ok(Answer::Number { value: min.clone() }),
+            (_, Shape::Name { fallback, .. }) => Ok(Answer::Name {
+                name: fallback.clone(),
+            }),
             (_, Shape::Order { items, min, .. }) => Ok(Answer::Order {
                 order: items.iter().take(*min as usize).copied().collect(),
             }),
@@ -388,6 +391,9 @@ fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
     let answer = match shape {
         Shape::Pick { slots, rules } => greedy(slots, rules, |_, _| (vec![], 0)),
         Shape::Declare(problem) => problem.default_answer(),
+        Shape::Name { fallback, .. } => Answer::Name {
+            name: fallback.clone(),
+        },
         _ => return Err("unexpected decision shape".into()),
     };
     shape.check(&answer)?;
@@ -410,6 +416,9 @@ pub fn alternatives(decision: &Decision<Viewer>) -> Vec<Answer> {
             out
         }
         Shape::Declare(problem) => vec![problem.default_answer()],
+        Shape::Name { fallback, .. } => vec![Answer::Name {
+            name: fallback.clone(),
+        }],
         Shape::Number { min, max } => [Some(min.clone()), max.clone()]
             .into_iter()
             .flatten()
@@ -907,20 +916,28 @@ impl SeatMode {
 }
 
 /// Which seats the worker plays, and how. Host configuration, not match state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Automation {
-    pub seats: [SeatMode; 4],
+    pub seats: mtg_core::Seats<SeatMode>,
     /// Minimum wall time between automated decisions, for readability.
     pub pace: Duration,
 }
 impl Automation {
+    /// A person at every seat.
+    pub fn persons(seating: mtg_core::Seating) -> Self {
+        Self {
+            seats: seating.seats(|_| SeatMode::Person),
+            pace: Duration::ZERO,
+        }
+    }
     /// The seats the worker answers for.
-    pub fn automated(&self) -> [bool; 4] {
+    pub fn automated(&self) -> mtg_core::Seats<bool> {
         self.seats.map(|mode| mode != SeatMode::Person)
     }
     /// `--worker` argument form: each seat's mode, then `@` pace in ms.
     pub fn arg(&self) -> String {
-        let seats = self.seats.map(SeatMode::name).join(",");
+        let seats: Vec<_> = self.seats.iter().map(|mode| mode.name()).collect();
+        let seats = seats.join(",");
         format!("{seats}@{}", self.pace.as_millis())
     }
     pub fn parse(text: &str) -> Result<Self, String> {
@@ -931,7 +948,7 @@ impl Automation {
             .collect();
         let automation = Self {
             seats: seats
-                .and_then(|seats| seats.try_into().ok())
+                .and_then(|seats| mtg_core::Seats::from_vec(seats).ok())
                 .ok_or("invalid seat modes")?,
             pace: Duration::from_millis(pace.parse().map_err(|_| "invalid automation pace")?),
         };
@@ -1085,7 +1102,7 @@ enum SeatRunner {
 /// [`fallback`] used when the policy errs, overruns or offers an off-shape answer.
 pub struct Seats {
     pub automation: Automation,
-    policies: [Option<SeatRunner>; 4],
+    policies: mtg_core::Seats<Option<SeatRunner>>,
 }
 impl Seats {
     pub const BUDGET: Duration = Duration::from_millis(200);

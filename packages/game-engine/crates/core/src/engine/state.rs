@@ -18,7 +18,7 @@ pub(super) mod validate;
 pub use error::RuleError;
 pub use model::*;
 pub use objects::ObjectTable;
-pub use shared::{Shared, SmallPlayers, ViewerSlots};
+pub use shared::Shared;
 pub use txn::{Game, PreEvent};
 
 // Declare each field once. The flat decoder keeps deny_unknown_fields without
@@ -233,16 +233,19 @@ impl RulesState {
             .get_or_init(|| {
                 let mut latest = std::collections::BTreeMap::new();
                 for effect in &self.tables.effects {
-                    if let crate::engine::ResolvedEffectKind::Copy { target, values } = &effect.kind
+                    if let crate::engine::ResolvedEffectKind::Copy { targets, values } =
+                        &effect.kind
                     {
-                        latest
-                            .entry(*target)
-                            .and_modify(|(at, kept)| {
-                                if effect.timestamp >= *at {
-                                    (*at, *kept) = (effect.timestamp, values);
-                                }
-                            })
-                            .or_insert((effect.timestamp, values));
+                        for target in targets {
+                            latest
+                                .entry(*target)
+                                .and_modify(|(at, kept)| {
+                                    if effect.timestamp >= *at {
+                                        (*at, *kept) = (effect.timestamp, values);
+                                    }
+                                })
+                                .or_insert((effect.timestamp, values));
+                        }
                     }
                 }
                 Arc::new(
@@ -460,7 +463,7 @@ state_layout! {
         #[serde(default, skip_serializing_if = "TimestampAllocator::is_initial")]
         timestamps: TimestampAllocator,
         priority: PlayerId,
-        passes: SmallPlayers,
+        passes: SeatList,
         next_stack_id: u32,
         stack: Shared<Vec<StackInstance>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -480,6 +483,8 @@ state_layout! {
         trigger_uses: Shared<BTreeSet<triggers::TriggerUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         action_uses: Shared<BTreeSet<triggers::ActionUse>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ability_uses: Shared<Vec<ability_uses::AbilityUses>>,
         #[serde(default, skip_serializing_if = "shared_map::is_empty", with = "shared_map")]
         tokens: Arc<BTreeMap<CardId, tokens::TokenIdentity>>,
         /// CR 114: the emblems in the command zone, in creation order.
@@ -527,7 +532,7 @@ state_layout! {
         next_trigger_id: u64,
         libraries: Shared<BTreeMap<PlayerId, Vec<CardId>>>,
         /// CR 404.1: exact current incarnations, bottom to top for each owner.
-        graveyards: Shared<[Vec<ObjectId>; 4]>,
+        graveyards: Shared<Seats<Vec<ObjectId>>>,
         combat: Vec<Attacker>,
         combat_declared: bool,
         /// CR 508.8: a creature was put onto the battlefield attacking this
@@ -569,8 +574,7 @@ state_layout! {
         previous_turn_owner: Option<PlayerId>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         citys_blessing: BTreeSet<PlayerId>,
-        original_seating: Shared<Vec<PlayerId>>,
-        cast_uses: [Vec<cast_uses::CastUse>; 4],
+        cast_uses: Seats<Vec<cast_uses::CastUse>>,
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,
@@ -593,7 +597,7 @@ state_layout! {
         interrupted: Vec<replacement::body::BodyLevel>,
     }
     knowledge {
-        visibility: ViewerSlots,
+        visibility: Seats<Shared<publish::visibility::Knowledge>>,
     }
     audit {
         external_inputs: Shared<History<ExternalInput>>,

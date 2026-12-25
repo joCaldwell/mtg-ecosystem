@@ -2,16 +2,14 @@
 //! It derives the capabilities and execution tiers of each checked node.
 use super::*;
 use crate::{
-    BeginningStep, ChosenCostAction, ChosenObjectCost, FunctioningZone, Instruction, ObjectCost,
-    PermanentFilter, SpellProgram, SpellResolution, SpellTiming, TriggerCondition,
-    TriggeredAbility,
+    BeginningStep, FunctioningZone, Instruction, SpellProgram, SpellResolution, SpellTiming,
+    TriggerCondition, TriggeredAbility,
 };
 
 mod amount;
 mod choose;
 mod condition;
 mod control;
-mod control_amount;
 mod counter;
 mod counters;
 mod damage;
@@ -26,6 +24,7 @@ mod mana;
 mod modify;
 mod move_zone;
 mod movement;
+mod numbers;
 mod payment;
 mod play;
 mod player;
@@ -39,32 +38,31 @@ mod tokens;
 mod triggers;
 mod union;
 
-use amount::{counts_distinct, counts_hidden_characteristics, public_event_object};
+use amount::public_event_object;
 pub(crate) use counters::counter_capabilities;
-use filter::{Controllers, candidate_move, candidate_move_check, without_attachment_host};
+pub(in crate::kir) use filter::names_object;
 pub use filter::{cost_characteristic_predicate, excludes_source};
-pub(in crate::kir) use filter::{hidden_card_filter, names_object};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
 pub(crate) use mana::{
     check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
 };
 pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
+use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, member_amount, needs_target, node_capabilities, past_reads,
-    reads_past, references_moved_object, target_slots, uses_links, visit_verbs,
+    amount_reads_past, bound_reads, counts_its_uses, member_amount, node_capabilities, past_reads,
+    reads_past, references_moved_object, requires_target, target_slots, target_uses, uses_links,
+    visit_verbs,
 };
 pub(crate) use queries::{
-    reads_linked_cards, reads_source, requires_target, source_free_condition, target_free_condition,
+    announced, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
 };
 pub use reads::{
     CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
 };
-use scope::{AbsentRead, bound_player, event_supplies};
-
-use target::{BoundReads, battlefield_target_atom, target_bound};
-pub(super) use target::{TargetSite, audit_target_predicate};
+use scope::{AbsentRead, event_supplies};
+pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
 use union::union_shape;
@@ -110,10 +108,9 @@ pub struct Env<'a> {
     /// ([`crate::kir::EventPattern::only_in_combat`],
     /// [`crate::PlayWindow::only_in_combat`]).
     pub in_combat: bool,
-    /// CR 607.2d: the source's "as this enters, choose a creature type"
-    /// answer is linked to this program, so a hidden-card or target filter
-    /// may read it.
-    pub linked_type: bool,
+    /// CR 607.2d: what the choosing abilities of this program's card answer
+    /// with.
+    pub links: Links,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
     /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
     /// cost exiled its permanent (CR 400.7j).
@@ -130,20 +127,21 @@ pub enum RefKind {
     StackObject,
     StackOrBattlefield,
     Number,
-    /// CR 608.2d: a value (not an object) a resolution choice named.
-    ChosenValue,
-    CounterKind,
-    /// CR 105.4, 608.2d: the colors a resolution choice named, read only
-    /// through [`ColorsValue::Chosen`].
-    ChosenColors,
+    /// CR 607.2d, 608.2d: a value of this kind an earlier choice named.
+    Value(ValueKind),
+    /// CR 614.12c: a printed word an earlier choice named.
+    Word,
     /// CR 701.20a, 701.20e: the cards an inspection shows.
     Inspected,
     Pool,
     /// CR 608.2d: the players a player choice chose together; it denotes
     /// a group, never one player.
     Players,
-    /// CR 701.38a-b: a vote's ballots, read only through `Amount::Votes`.
-    Votes,
+    /// CR 701.38a-b: the ballots of a vote between `words` words, read only
+    /// through `Amount::Votes`.
+    Votes {
+        words: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +186,8 @@ pub struct DerivedRequirements {
     pub capabilities: BTreeSet<Capability>,
     /// Target occurrences the node reads (CR 601.2c).
     pub target_slots: BTreeSet<u32>,
+    /// Each pick or whole group a scan found named.
+    pub(crate) target_uses: BTreeSet<TargetUse>,
     pub event_player: bool,
     pub announced_x: bool,
     /// The reviews earned by the executor and operands of the checked node.
@@ -199,6 +199,7 @@ impl Default for DerivedRequirements {
         Self {
             capabilities: BTreeSet::new(),
             target_slots: BTreeSet::new(),
+            target_uses: BTreeSet::new(),
             event_player: false,
             announced_x: false,
             tiers: Tiers::ALL,
@@ -263,8 +264,8 @@ struct Walk<'a, 'e> {
     env: &'a Env<'e>,
     /// Collect references only: no scope, kind or audit judgement.
     scan: bool,
-    /// While proving a whole action, reject partial reads of this slot.
-    required_target: Option<u32>,
+    /// While proving a whole action, reject partial reads of this pick.
+    required_target: Option<TargetUse>,
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
@@ -321,17 +322,15 @@ struct Walk<'a, 'e> {
     /// controller looked at, and choices among them. The controller may go on
     /// looking at one exiled face down.
     looked: Vec<u32>,
-    /// CR 700.3: public prefix and the partition in scope (pool, subset).
-    public_prefix: Option<(u32, u32)>,
-    partition: Option<(u32, u32)>,
-    /// CR 608.2d: set and member bound by a choice of one opponent.
-    chosen_opponent: Option<(u32, u32)>,
     /// CR 701.40a, 701.40e: the member variables of an unshown library
     /// prefix being manifested one at a time, with the manifesting player.
     manifested: Vec<(u32, PlayerExpr)>,
     /// CR 701.62a: the actor of the enclosing manifest dread, who alone
     /// looks at and chooses among its cards.
     dread: Option<u32>,
+    /// CR 608.2n: the instruction is the program's last and moves the
+    /// resolving spell itself.
+    departs: bool,
     player_filter: bool,
     /// Members bound by enclosing `PlayerExpr::Where` filters, the only
     /// binders a [`HistoryPlayer::BoundVar`] reads.
@@ -363,7 +362,9 @@ struct Walk<'a, 'e> {
     /// being checked. That body is performed once (CR 608.2d,
     /// `Node::performed_once_at`); a durable result there is admitted only
     /// when it saves the chosen colors ([`ColorsValue::Chosen`]).
-    value_choice: Option<(u32, Option<ValueKind>)>,
+    value_choice: Option<(u32, ValueKind)>,
+    /// The enclosing choices that got one value from each player.
+    each_values: Vec<u32>,
     /// CR 608.2d: the variable of the innermost resolution division whose
     /// body places (or moves) each chosen member's share.
     division: Option<u32>,
@@ -439,10 +440,6 @@ fn kind<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Type(detail.into()))
 }
 
-/// CR 701.38b: an admitted vote is between exactly two named words, so
-/// "gets more votes" is one comparison of two tallies.
-pub const VOTE_WORDS: u32 = 2;
-
 fn unaudited<T>(detail: impl Into<String>) -> Result<T, KirError> {
     Err(KirError::Unaudited(detail.into()))
 }
@@ -478,11 +475,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             attachment_choices: vec![],
             inspected_zones: vec![],
             looked: vec![],
-            public_prefix: None,
-            partition: None,
-            chosen_opponent: None,
             manifested: vec![],
             dread: None,
+            departs: false,
             player_filter: false,
             filter_members: Vec::new(),
             names: Names::default(),
@@ -492,6 +487,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             repeated: false,
             random_value: false,
             value_choice: None,
+            each_values: vec![],
             division: None,
             past_reads: BTreeSet::new(),
             out: DerivedRequirements::default(),
@@ -518,6 +514,7 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
+        self.departs = last && node.spell_departure().is_some();
         if self.gathers(node) {
             self.gathering(node)?;
         } else if node.kept().is_some() || self.joins(node) {
@@ -598,27 +595,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 body,
             } => self.inspect(*var, viewer, source, *visibility, body),
             Node::Choose { .. } => self.choose(node, in_control),
-            Node::UnlessPays {
-                payer,
-                payment,
-                times: None,
-                node,
-            } if !self.scan && self.counter_payment(payer, payment, node)? => {
-                self.player(payer)?;
-                self.node(node, false)
-            }
-            Node::UnlessPays {
-                payer,
-                payment,
-                node: body,
-                ..
-            }
-            | Node::IfPays {
-                payer,
-                payment,
-                node: body,
-                ..
-            } => self.payment(node, payer, payment, body, in_control),
+            Node::Pay(pay) => self.pay(pay),
             Node::Delayed {
                 ability,
                 waits,

@@ -99,3 +99,58 @@ fn provenance_sidecar_detaches_source_text_and_rejects_tampering() {
     tampered.attach(&mut attached).unwrap();
     assert!(attached.validate().is_err());
 }
+
+/// CR 201.4a-f: each printed face is its own name, with that face's own
+/// characteristics; a refusal says why.
+#[test]
+fn a_card_name_is_found_by_part_and_refused_by_its_own_face() {
+    use mtg_contracts::{card_names::*, kir::CardTypeName};
+    let card = |name: &str, line: &str| serde_json::json!({"name": name, "type_line": line});
+    let one = |name, line| {
+        let mut card = card(name, line);
+        card["oracle_id"] = name.into();
+        card
+    };
+    let both = serde_json::json!({"oracle_id": "both", "card_faces": [
+        card("Sejiri Shelter", "Instant"), card("Sejiri Glacier", "Land")]});
+    let names = CardNames::new(
+        [
+            one("Command Tower", "Land"),
+            one("Lim-Dûl's Vault", "Instant"),
+            one("Tower Above", "Sorcery"),
+            one("Vault Tower", "Token Creature — Wall"),
+            one("Forest", "Basic Land — Forest"),
+            both,
+        ]
+        .iter()
+        .flat_map(CardNameRow::from_source)
+        .collect(),
+    );
+    let nonland = CardNameFilter {
+        without: vec![CardTypeName::Land],
+        ..Default::default()
+    };
+    let find = |text: &str, filter: &CardNameFilter| {
+        let found = names.search(text, filter, 9);
+        let mut said: Vec<_> = found.names.into_iter().map(|name| name.name).collect();
+        said.extend(found.misfit);
+        said.join(", ")
+    };
+    let any = CardNameFilter::default();
+    let nonbasic = CardNameFilter {
+        card_type: Some(CardTypeName::Land),
+        not_basic_land: true,
+        ..Default::default()
+    };
+    for (text, filter, want) in [
+        ("tower", &any, "Tower Above, Command Tower"),
+        ("lim dul", &any, "Lim-Dûl's Vault"),
+        ("sejiri", &nonland, "Sejiri Shelter"),
+        ("command", &nonland, "Command Tower is a land"),
+        ("forest", &nonbasic, "Forest is a basic land"),
+        ("tower a", &nonbasic, "Tower Above isn’t a land"),
+        ("'", &any, ""),
+    ] {
+        assert_eq!(find(text, filter), want, "{text}");
+    }
+}

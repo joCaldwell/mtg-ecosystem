@@ -5,6 +5,9 @@ pub mod costs;
 mod counter;
 pub mod search;
 mod stack_operand;
+pub mod targets;
+pub(crate) use mtg_contracts::kir::TargetUse;
+pub use targets::{AnnouncedTarget, Pick, Picks};
 // Missing/malformed generated outputs remain runtime admission failures rather
 // than making the catalog diagnostic CLI impossible to compile.
 macro_rules! definition_digest {
@@ -53,14 +56,16 @@ pub mod wipes;
 pub use removal::TargetFacts;
 pub mod attachments;
 pub mod counter_placement;
-pub mod resolution_payment;
 mod sagas;
 mod timestamps;
 use timestamps::TimestampAllocator;
 
-pub use resolution_payment::{ResolutionPayment, ResolutionPaymentStage};
-pub mod staples;
+pub mod described;
 pub use counter_placement::*;
+pub(crate) use payment::PayFor;
+#[cfg(feature = "testkit")]
+pub(crate) use payment::paying::validate as validate_paying;
+pub use payment::{PayStage, Paying};
 mod counter_transfer;
 pub use counter_transfer::*;
 pub mod copiable_identity;
@@ -134,10 +139,9 @@ mod condition;
 mod permission_riders;
 mod play_window;
 mod spell_gifts;
-use condition::{CondCtx, TriggerRead, TriggerStage};
-pub use condition::{ConditionEvidence, Observed};
-pub mod graveyard_targets;
 pub use choices::*;
+pub use condition::{ConditionEvidence, Observed};
+use condition::{TriggerRead, TriggerStage};
 pub(crate) mod ability_layers;
 pub use ability_layers::granted_triggered;
 mod damage_rules;
@@ -150,9 +154,9 @@ pub use crate::build_id;
 pub const TEST_OPT_LEVEL: &str = env!("MTG_CORE_OPT_LEVEL");
 #[cfg(feature = "testkit")]
 pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
+use described::{Binder, XBound};
 pub use effects::*;
-use graveyard_targets::XBound;
-use mtg_contracts::kir::{PlayCost, TargetRoute};
+use mtg_contracts::kir::PlayPrice;
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -169,21 +173,25 @@ mod resolution_triggers;
 use resolution_triggers::ResolutionTriggerKey;
 pub mod triggers;
 pub use triggers::{
-    CastOccurrence, CastOccurrenceId, PaidResolutionCost, TriggerEventWitness, TriggerId,
-    TriggerOccurrenceId,
+    CastOccurrence, CastOccurrenceId, TriggerEventWitness, TriggerId, TriggerOccurrenceId,
 };
 pub use triggers::{PendingTrigger, TriggerPlacement};
 pub mod history;
 pub mod history_query;
+mod kept;
 mod last_known;
+mod naming;
+pub(crate) use kept::Kept;
+use kept::KeptChoice;
 mod payment_receipt;
 pub use history::History;
 pub mod recovery;
 pub use recovery::SnapshotVerifier;
+mod ability_uses;
 pub mod actions;
 mod activation_life;
-mod activation_payment;
 pub mod division;
+mod payment;
 
 pub mod frame;
 pub use frame::*;

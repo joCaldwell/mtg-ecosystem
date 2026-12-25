@@ -56,6 +56,7 @@ fn problem(act: Declaration, rows: Vec<DeclareRow>, ends: Vec<DeclareEnd>) -> De
         act,
         rows,
         pairs: vec![],
+        prices: vec![],
         ends,
         limits: vec![],
         default: None,

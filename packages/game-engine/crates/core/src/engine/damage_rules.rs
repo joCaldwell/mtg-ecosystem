@@ -65,19 +65,6 @@ impl RulesTxn {
         static_damage_keys(self)
     }
 
-    /// CR 609.7a: a damage source's damage-time facts against a filter
-    /// whose "you" is `you`.
-    #[inline]
-    pub(super) fn damage_fact_matches(
-        &self,
-        filter: &Pred,
-        you: PlayerId,
-        holder: Option<ObjectId>,
-        fact: &ObjectBefore,
-    ) -> bool {
-        damage_fact_matches(self, filter, you, holder, fact)
-    }
-
     /// CR 609.7a: each public object that `you` may choose as a source of
     /// damage that is `filter`, with the departed incarnations of its card it
     /// stands for: those the stack or a waiting effect still refers to.
@@ -206,21 +193,7 @@ fn damage_sources(
     // What the stack, a waiting effect or a delayed trigger refers to.
     let mut named: BTreeMap<ObjectId, Option<&ObjectBefore>> = BTreeMap::new();
     for entry in &rules.stack {
-        let targets = entry
-            .entity_targets
-            .iter()
-            .filter_map(|target| match target {
-                TargetEntity::Object { object } => Some(*object),
-                TargetEntity::Player { .. } => None,
-            });
-        named.extend(
-            entry
-                .targets
-                .iter()
-                .copied()
-                .chain(targets)
-                .map(|id| (id, None)),
-        );
+        named.extend(entry.targets.objects().map(|id| (id, None)));
         if let Some(source) = entry.source {
             named.insert(source, entry.source_facts.as_ref());
         }
@@ -264,6 +237,11 @@ impl Reader<'_> {
         match self {
             Self::Static(holder) => match scope {
                 Scope::Source => same_incarnation(object, holder.id),
+                Scope::Matching { filter, .. } if filter.reads_kept_answer() => {
+                    let kept = txn.kept(holder);
+                    let filter = filter.with_kept(&|link| kept.value(link).cloned());
+                    fits(&filter, Some(holder.id))
+                }
                 Scope::Matching { filter, .. } => fits(filter, Some(holder.id)),
             },
             Self::Installed { bound, .. } => {
@@ -455,7 +433,7 @@ pub(super) fn bound_destination(to: &Ref, bound: &Bindings) -> Option<DamageReci
         Bound::One {
             entity: TargetEntity::Player { player },
         } => Some(DamageRecipient::Player { player: *player }),
-        Bound::Objects { .. } => None,
+        Bound::Objects { .. } | Bound::Value { .. } => None,
     }
 }
 
@@ -517,6 +495,18 @@ fn installed_damage_application(
         }
         left
     });
+    // CR 615.8: "the next time" is used up by one source's damage.
+    if replacement.uses == ReplacementUses::Next {
+        let key = EffectKey::Resolved { id: effect.id };
+        let other = |a: &DamageApplication| {
+            a.effect == key
+                && (tx.entries.iter())
+                    .any(|e| e.id == a.damage && e.source.object != d.source.object)
+        };
+        if tx.applications.iter().any(other) {
+            return Ok(None);
+        }
+    }
     let reader = Reader::Installed {
         you: effect.origin.controller,
         bound,

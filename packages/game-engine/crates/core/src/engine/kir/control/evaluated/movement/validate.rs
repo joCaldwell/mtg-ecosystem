@@ -11,7 +11,7 @@ use super::origins::{
     entry_terms, linked_members, move_controller, owner_return, reads_filter, taken_past,
 };
 use crate::engine::{
-    AttachmentHost, Candidate, Decision, ObjectId, PlayerId, Rules, RulesTxn, faces,
+    AttachmentHost, Candidate, Decision, ObjectId, PlayerId, Rules, RulesTxn, TargetUse, faces,
     kir::EntryQuestion,
 };
 
@@ -240,17 +240,17 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             object: Ref::Source,
         } => Some(*object) == entry.source,
         SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, member },
         } => {
             txn.kernel_root()
-                .is_ok_and(|f| f.legal_targets.get(*slot as usize) == Some(&true))
-                && txn.bound_object_target(entry, *slot as usize) == Some(object)
+                .is_ok_and(|f| f.legal(TargetUse::of(slot, member)))
+                && entry.targets.object(TargetUse::of(slot, member)) == Some(*object)
         }
         SetExpr::One {
             object: Ref::BoundVar { id },
-        } => {
-            matches!(task.bindings.get(id), Some(Binding::Objects(members)) if members.as_slice() == [*object])
-        }
+        } => task
+            .objects(*id)
+            .is_some_and(|members| members[..] == [*object]),
         SetExpr::Past { .. } => result.as_ref().is_some_and(|result| {
             result.objects.iter().any(|member| {
                 member.destination.is_none() && member.prior == *object
@@ -289,8 +289,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             Some(mover) => entry_question(txn, task, *mover, objects, hosts, paid, revealed)?,
             None => return Err("missing entry controller".into()),
         };
-        let mut seats = txn.state.rules.original_seating.iter();
-        let departed = seats.any(|&seat| !txn.is_live(seat));
+        let departed = txn.seating().all().any(|seat| !txn.is_live(seat));
         let stale = |owner| Some(owner) != *controller && !departed;
         if !orders.is_empty() || asked.is_some_and(|(owner, _)| stale(owner)) {
             return Err("invalid owner return progress".into());

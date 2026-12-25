@@ -31,12 +31,12 @@ pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instr
     let (amount, up_to) = match (amount.as_ref(), for_each) {
         (ast::Amount::Chosen(chosen), None) => match (chosen.minimum, chosen.maximum.as_deref()) {
             (0, Some(maximum @ ast::Amount::Fixed(_))) if optional.is_some() => {
-                (pilot_amount_relative(cx, maximum, Some(&player))?, true)
+                (cx.number_of(maximum, Some(&player))?, true)
             }
             _ => return Err(operand("amount", "chosen")),
         },
         (_, Some(filter)) => (pilot_each_filter(cx, filter, amount, Some(&player))?, false),
-        (_, None) => (pilot_amount_relative(cx, amount, Some(&player))?, false),
+        (_, None) => (cx.number_of(amount, Some(&player))?, false),
     };
     let chooser = match decided_by.as_deref().unwrap_or(who) {
         ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),

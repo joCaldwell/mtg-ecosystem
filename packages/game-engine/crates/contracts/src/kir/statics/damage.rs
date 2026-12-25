@@ -2,7 +2,9 @@ use super::*;
 
 /// CR 120.2, 510.2: the damage a damage rule, prevention effect or trigger
 /// watches.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum DamageKindFilter {
     #[default]
@@ -136,13 +138,10 @@ pub struct EventRecipients {
 
 impl EventRecipients {
     /// CR 115.4, 120.1: the recipient announced for `slot`, whichever of a
-    /// player and a permanent its `domain` lets it be.
-    pub fn target(slot: u32, domain: &crate::TargetDomain) -> Self {
-        let who = Ref::Target { slot };
-        let player = matches!(
-            domain,
-            crate::TargetDomain::AnyDamageTarget | crate::TargetDomain::PlayerOrPlaneswalker
-        );
+    /// player and a permanent its group lets it be.
+    pub fn target(slot: u32, spec: &crate::TargetSpec) -> Self {
+        let who = Ref::Target { slot, member: None };
+        let player = spec.route() == Some(crate::TargetRoute::Entity);
         Self {
             players: player.then_some(PlayerExpr::Is { who }),
             permanents: Some(Scope::one(who)),
@@ -151,7 +150,7 @@ impl EventRecipients {
 
     /// The slot of the one announced recipient ([`Self::target`]).
     pub fn announced(&self) -> Option<u32> {
-        let who @ Ref::Target { slot } = *self.permanents.as_ref()?.named()?.0 else {
+        let who @ Ref::Target { slot, .. } = *self.permanents.as_ref()?.named()?.0 else {
             return None;
         };
         let same = self.permanents == Some(Scope::one(who))
@@ -174,24 +173,15 @@ pub enum PreventionAmount {
 }
 
 /// CR 609.7a, 120.1: a damage source's damage-time facts carry its
-/// characteristics, keywords, counters, controller, owner, tapped and combat
-/// status, but no name, and no source of a damage rule chose on entry.
-/// Filters read nothing else.
+/// characteristics, names, keywords, counters, controller, owner, tapped and
+/// combat status. Filters read nothing else.
 pub fn damage_source_pred_valid(filter: &Pred) -> bool {
     declaration_pred_valid(filter)
-        && !super::super::events::any_atom(filter, &|atom| {
-            matches!(
-                atom,
-                Atom::Named { .. }
-                    | Atom::NotNamed { .. }
-                    | Atom::SourceChosenColor {}
-                    | Atom::SourceChosenCreatureType {}
-            )
-        })
 }
 
 fn damage_scope_valid(scope: &Scope, d: &crate::Definition) -> bool {
-    host_bound(scope, d) && scope.filter().is_none_or(|p| damage_source_pred_valid(&p))
+    host_bound(scope, d)
+        && (scope.filter()).is_none_or(|p| damage_source_pred_valid(&p) && answers_linked(&p, d))
 }
 
 pub(super) fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {

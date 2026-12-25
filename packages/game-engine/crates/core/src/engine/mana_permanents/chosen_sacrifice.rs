@@ -147,22 +147,23 @@ impl ChosenSacrifice {
         ability: &ManaAbility,
         receipt: &ManaActivationReceipt,
     ) -> bool {
-        let Some(cost) =
-            recorded_choice(ability).filter(|cost| cost.action == ChosenCostAction::Sacrifice)
-        else {
+        let Some(cost) = recorded_choice(ability).filter(|cost| cost.act == Act::Sacrifice) else {
             return false;
         };
         let facts = triggers::Frozen {
-            names: None,
+            mana_value: None,
+            game: txn,
             facts: self.before(receipt),
             token: txn.is_token_card(self.before(receipt).components()),
             commander: None,
             live: true,
         };
-        cost.fixed_count() == Some(1)
-            && (!cost.another || self.object != receipt.source.object)
+        cost.count() == Some(1)
+            && (!cost.excludes_source() || self.object != receipt.source.object)
             && crate::query::is_controlled_permanent(&facts, receipt.player)
-            && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter).is_yes()
+            && (cost.filters()).any(|filter| {
+                crate::query::matches_battlefield_pred(&facts, receipt.player, filter).is_yes()
+            })
     }
 
     pub(super) fn check(

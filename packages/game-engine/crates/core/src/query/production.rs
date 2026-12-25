@@ -1,17 +1,17 @@
 //! CR 601.2g–h, 605.3 and 611.3a. Shared predicates over printed effects
 //! for payment plans and the funding proof. No access to hidden game state.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Atom, Change, ChangeOp, Cmp, Cond, EventChange, EventPattern,
-    GrantedAbility, HistoryEvent, Lasting, Measure, Open, PlayerAction, PlayerExpr,
-    PlayerRestriction, Pred, Ref, ReplacedEvent, Scope, SetExpr, SpellAbilityGrant,
-    SpellCostChange, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
+    ActivationProhibition, Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, EventChange,
+    EventPattern, GrantedAbility, HistoryEvent, Lasting, ManaChange, OfThings, Open, PlayerAction,
+    PlayerExpr, PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr,
+    SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
 };
 use mtg_contracts::{
-    ActivationCost, CardKind, CostTerm, CounterPlacementSubject, Definition, FunctioningZone,
-    KeywordAbility, ManaAbility, ManaColors, ManaProduction, ObjectCost, StaticEffect,
-    TriggeredAbility, spent_mana_read,
+    CardKind, Definition, FunctioningZone, KeywordAbility, ManaAbility, ManaColors, ManaProduction,
+    StaticEffect, Terms, TriggeredAbility, spent_mana_read,
 };
 use mtg_view::ManaText;
 
@@ -59,7 +59,7 @@ pub(crate) fn static_interference(
     let may_change = |condition: &Option<Cond>| {
         !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
     };
-    let steady_amount = |amount: &Amount| amount_stable(amount, board.counters_move, &may_leave);
+    let steady_amount = |amount: &Amount| unmoved(amount, board.counters_move, &may_leave);
     let own = holder != Holder::Stays;
     Some(match effect {
         StaticEffect::Continuous(Lasting {
@@ -83,8 +83,9 @@ pub(crate) fn static_interference(
             // bonus on a group whose membership survives taps is already
             // reflected in the offer. A static that grants a mana-tap trigger
             // interferes; a caller judges each permanent's own trigger apart.
+            // What a holder always does to itself is in its offer too.
             let reaches_source = match affects {
-                Scope::Source => own,
+                Scope::Source => own && may_change(condition),
                 Scope::Matching { filter, .. } => {
                     charge(filter.0.len())?;
                     may_change(condition) || !tap_stable(filter, board.counters_move)
@@ -92,10 +93,8 @@ pub(crate) fn static_interference(
             };
             // A size on the holder alone moves only with its condition or amount.
             let moves_power = reads_pt
-                && match affects {
-                    Scope::Source => own && (may_change(condition) || !changes.iter().all(steady)),
-                    Scope::Matching { .. } => reaches_source || !changes.iter().all(steady),
-                };
+                && (reaches_source
+                    || (own || *affects != Scope::Source) && !changes.iter().all(steady));
             for change in changes {
                 let interferes = match change {
                     Change::GrantAbility { ability } => match ability {
@@ -133,10 +132,13 @@ pub(crate) fn static_interference(
                     | Change::Controller { .. }
                     | Change::Copy { .. } => reaches_source,
                     Change::PowerToughness { .. }
+                    | Change::MultiplyPowerToughness { .. }
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. } | Change::QualityProtection { .. } => false,
+                    Change::ColorProtection { .. }
+                    | Change::QualityProtection { .. }
+                    | Change::PlayerProtection { .. } => false,
                     Change::AddKeywords { .. }
                     | Change::RemoveKeywords { .. }
                     | Change::ForbidKeywords { .. } => {
@@ -177,14 +179,14 @@ pub(crate) fn static_interference(
                 | ReplacedEvent::CreateTokens { .. } => false,
             },
             // CR 602.5: each source's ban is published on it
-            // (`VisibleObject::activation_ban`); the plan relies on that
+            // (`VisibleObject::activation_bans`); the plan relies on that
             // proof only while the ban's reach can't change as sources tap.
             // A ban whose condition may change could switch on mid-sequence,
             // so it interferes.
             // Only statics are enumerated here: a resolved ban
             // (`ResolvedEffectKind::ActivationProhibition`, CR 701.35a) is
             // fixed to one incarnation and doesn't change as sources tap, so
-            // the published `activation_ban` already covers it.
+            // the published `activation_bans` already cover it.
             StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
                 may_change(condition)
                     || match affects {
@@ -223,12 +225,15 @@ pub(crate) fn static_interference(
             // ability is locked at now, so this rule matters only when it
             // can start, stop or vary during the payment. One that names a
             // keyword never covers a mana ability.
-            StaticRule::ActivationCost {
-                affects,
-                abilities,
+            StaticRule::CostChange {
+                of:
+                    Priced::Abilities {
+                        affects,
+                        abilities,
+                        keyword,
+                        ..
+                    },
                 change,
-                keyword,
-                ..
             } => {
                 let changes_recipients = match affects {
                     Scope::Source => false,
@@ -239,14 +244,16 @@ pub(crate) fn static_interference(
                 };
                 keyword.is_none()
                     && abilities.covers(true)
+                    // A count of permanents or cards moves with them.
                     && (may_change(condition)
+                        || change.for_each.is_some()
                         || changes_recipients
                         || match holder {
                             Holder::Stays => false,
                             Holder::Source { leaves } => leaves,
                             // Losing a reduction only raises prices, which an
                             // upper bound may ignore.
-                            Holder::Bound => matches!(change, SpellCostChange::Increase { .. }),
+                            Holder::Bound => matches!(change.by, ManaChange::Increase { .. }),
                         })
             }
             StaticRule::CostContribution { .. }
@@ -255,7 +262,7 @@ pub(crate) fn static_interference(
             | StaticRule::CantTurnOver { .. }
             | StaticRule::CantBeCountered { .. }
             | StaticRule::RestrictStackActions
-            | StaticRule::SpellCost { .. }
+            | StaticRule::CostChange { .. }
             | StaticRule::MaximumHandSize { .. }
             | StaticRule::UnspentMana { .. }
             | StaticRule::SpendMana { .. }
@@ -283,8 +290,7 @@ pub(crate) fn static_interference(
         | StaticEffect::PayLifeOrEnterTapped { .. }
         | StaticEffect::RevealOrEnterTapped { .. }
         | StaticEffect::GiveToEnter { .. }
-        | StaticEffect::EntersWithCounters { .. }
-        | StaticEffect::EntersWithAnnouncedXCounters { .. } => false,
+        | StaticEffect::EntersWithCounters { .. } => false,
         StaticEffect::DefinePowerToughness { power, toughness } => {
             own && reads_pt && !power.iter().chain(toughness).all(steady_amount)
         }
@@ -369,7 +375,7 @@ fn own_cond_stable(cond: &Cond, counters_move: bool) -> bool {
             left,
             right: Amount::Fixed { .. },
             ..
-        } => amount_stable(left, counters_move, &|_: &Pred| true),
+        } => unmoved(left, counters_move, &|_: &Pred| true),
         cond => cond_stable(cond, counters_move, &|_: &Pred| true),
     }
 }
@@ -423,13 +429,15 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                     keywords.contains(&KeywordAbility::Haste)
                 }
                 Change::PowerToughness { .. }
+                | Change::MultiplyPowerToughness { .. }
                 | Change::SwitchPowerToughness
                 | Change::SetPowerToughness { .. }
                 | Change::GrantAbility { .. }
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
                 | Change::ColorProtection { .. }
-                | Change::QualityProtection { .. } => false,
+                | Change::QualityProtection { .. }
+                | Change::PlayerProtection { .. } => false,
             })
         }
         StaticEffect::Rule { rule, .. } => match rule {
@@ -471,7 +479,7 @@ pub(crate) fn taps_keep(filter: &Pred) -> Option<bool> {
             }
             Atom::ManaValue { value, .. } if value.as_fixed().is_some() => {}
             // CR 506.4, 509.1h: a tap ends neither an attack nor a block.
-            Atom::Attacking { .. } | Atom::Blocking | Atom::Unblocked | Atom::Equipped => {}
+            Atom::Attacking { .. } | Atom::Blocking { .. } | Atom::Unblocked | Atom::Equipped => {}
             // The colors of the spell being cast.
             atom if atom.shares_source_color() => {}
             Atom::AnyOf { alternatives } => {
@@ -493,12 +501,14 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
     let raises = |change: &Change| match change {
         Change::AddKeywords { keywords } => keywords.has(KeywordAbility::Haste),
         Change::PowerToughness { .. }
+        | Change::MultiplyPowerToughness { .. }
         | Change::SwitchPowerToughness
         | Change::SetPowerToughness { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::ColorProtection { .. }
-        | Change::QualityProtection { .. } => false,
+        | Change::QualityProtection { .. }
+        | Change::PlayerProtection { .. } => false,
         _ => true,
     };
     definition.static_abilities.iter().any(|ability| {
@@ -525,11 +535,9 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::NotSubtype { .. }
         | Atom::Token
         | Atom::NotToken
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Snow
-        | Atom::Legendary
-        | Atom::NotLegendary
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
+        | Atom::BackFaceUp
         | Atom::FaceUp
         | Atom::FaceDown
         | Atom::ManaCostX {}
@@ -563,25 +571,28 @@ fn atom_stable(atom: &Atom, counters_move: bool) -> bool {
         | Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Modified
-        | Atom::Equipped => false,
+        | Atom::Equipped
+        | Atom::Enchanted => false,
         // A sacrifice changes history and the sets these read; the rest
         // are unaudited here.
         Atom::History { .. }
         | Atom::ManaValue { .. }
+        | Atom::Parity { .. }
         | Atom::SharesValue { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
+        | Atom::Chosen { .. }
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
         | Atom::Attacking { .. }
-        | Atom::Blocking
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Unblocked
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::IsNot { .. }
-        | Atom::AttachedTo { .. } => false,
+        | Atom::AttachedTo { .. }
+        | Atom::Targets { .. }
+        | Atom::From { .. } => false,
     }
 }
 
@@ -619,24 +630,20 @@ fn cond_stable(cond: &Cond, counters_move: bool, may_leave: &impl Fn(&Pred) -> b
         Cond::Compare { .. }
         | Cond::Exists { .. }
         | Cond::Satisfies { .. }
-        | Cond::AnyPlayer { .. }
         | Cond::Designated { .. }
-        | Cond::Measured { .. }
         | Cond::Past { .. }
         | Cond::DeclaredAttackers { .. } => false,
         // CR 605.1a: no mana ability changes the phase, or makes it day or night.
-        Cond::CurrentPhase { .. } | Cond::DayNight { .. } => true,
+        Cond::CurrentPhase { .. } | Cond::DayNight { .. } | Cond::ChoseWord { .. } => true,
     }
 }
 
-/// CR 601.2g-h, 611.3a: whether a payment surely leaves what `amount` counts as
-/// it is, as [`cond_stable`] judges it.
-fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
-    let stable = |amount: &Amount| amount_stable(amount, counters_move, may_leave);
-    match amount {
-        Amount::Fixed { .. } => true,
+/// CR 601.2g-h, 611.3a: whether a payment surely leaves everything `amount`
+/// reads as it is, as [`cond_stable`] judges it.
+fn unmoved(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred) -> bool) -> bool {
+    amount.all_asks(&mut |ask| match ask {
         // Costs and riders of mana abilities move permanents, life and damage.
-        Amount::History { query } => matches!(
+        Ask::Past { query } => matches!(
             query.event,
             HistoryEvent::Cast { .. }
                 | HistoryEvent::CombatDeclaration { .. }
@@ -644,8 +651,9 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
                 | HistoryEvent::Discard { .. }
                 | HistoryEvent::CreateToken {}
         ),
-        Amount::Count {
+        Ask::Things {
             set: SetExpr::Matching { zone, filter },
+            fact: OfThings::Number,
         } => {
             tap_stable(filter, counters_move)
                 && match zone {
@@ -657,10 +665,8 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
                     _ => false,
                 }
         }
-        Amount::Times { of, .. } => stable(of),
-        Amount::Sum { terms } => terms.iter().all(stable),
-        _ => false,
-    }
+        Ask::Things { .. } | Ask::Thing { .. } | Ask::Player { .. } | Ask::Held(_) => false,
+    })
 }
 
 /// CR 122.1, 602.2b: the cost of this activation puts or removes no
@@ -668,17 +674,17 @@ fn amount_stable(amount: &Amount, counters_move: bool, may_leave: &impl Fn(&Pred
 /// such mana activations; the mana ceiling and Auto's last pass take others
 /// with `counters_move` set, which keeps the `Atom::Counters` arm of
 /// [`tap_stable`] sound.
-pub(crate) fn moves_no_counter(costs: &ActivationCost) -> bool {
+pub(crate) fn moves_no_counter(costs: &Terms) -> bool {
     costs.0.iter().all(|term| match term {
-        CostTerm::RemoveSourceCounters { .. }
-        | CostTerm::PlaceCounters { .. }
-        | CostTerm::RemoveChosenCounters { .. }
-        | CostTerm::Loyalty { .. } => false,
-        CostTerm::Mana { .. }
-        | CostTerm::TapSource
-        | CostTerm::Object { .. }
-        | CostTerm::PayLife { .. }
-        | CostTerm::RemovePlayerCounters { .. } => true,
+        CostTerm::Counters { .. } | CostTerm::Loyalty { .. } | CostTerm::RevealChoice { .. } => {
+            false
+        }
+        CostTerm::Tap
+        | CostTerm::Top { .. }
+        | CostTerm::The { .. }
+        | CostTerm::Things(_)
+        | CostTerm::Life(_)
+        | CostTerm::Player { .. } => true,
     })
 }
 
@@ -815,43 +821,27 @@ pub(crate) fn mana_reads_pt(ability: &ManaAbility) -> bool {
 /// Whether power or toughness may say if the ability can be activated.
 pub(crate) fn offer_reads_pt(ability: &ManaAbility) -> bool {
     ability.condition.as_ref().is_some_and(cond_reads_pt)
-        || ability.costs.0.iter().any(|term| match term {
-            CostTerm::Object {
-                cost: ObjectCost::Chosen(cost),
-            } => pred_reads_pt(&cost.filter),
-            CostTerm::PlaceCounters {
-                subject: CounterPlacementSubject::Chosen { filter },
-                ..
-            }
-            | CostTerm::RemoveChosenCounters { filter, .. } => pred_reads_pt(filter),
-            _ => false,
+        || ability.cost().terms.iter().any(|term| match term {
+            CostTerm::Things(cost) => cost.filters().any(|filter| filter.needs().stats),
+            term => term
+                .counters_on_one()
+                .is_some_and(|filter| filter.needs().stats),
         })
 }
 
 pub(crate) fn production_reads_pt(production: &ManaProduction) -> bool {
     production.conditions().any(cond_reads_pt)
         || production.outputs().any(|output| {
-            amount_reads_pt(&output.amount)
+            output.amount.needs().stats
                 || matches!(&output.colors, ManaColors::Among { set } | ManaColors::CouldProduce { lands: set, .. }
                     if set_reads_pt(set))
         })
 }
 
-fn amount_reads_pt(amount: &Amount) -> bool {
-    match amount {
-        Amount::Fixed { .. } | Amount::CountersOn { .. } | Amount::Var { .. } => false,
-        Amount::Count { set } => set_reads_pt(set),
-        Amount::Times { of, .. } => amount_reads_pt(of),
-        Amount::Sum { terms } => terms.iter().any(amount_reads_pt),
-        Amount::Devotion { .. } | Amount::History { .. } | Amount::LifeOf { .. } => false,
-        _ => true,
-    }
-}
-
 /// Unknown sets read them.
 pub(crate) fn set_reads_pt(set: &SetExpr) -> bool {
     match set {
-        SetExpr::Matching { filter, .. } => pred_reads_pt(filter),
+        SetExpr::Matching { filter, .. } => filter.needs().stats,
         _ => true,
     }
 }
@@ -860,26 +850,20 @@ pub(crate) fn set_reads_pt(set: &SetExpr) -> bool {
 /// toughness.
 fn cond_reads_pt(cond: &Cond) -> bool {
     match cond {
-        Cond::Compare { left, right, .. } => amount_reads_pt(left) || amount_reads_pt(right),
+        Cond::Compare { left, right, .. } => left.needs().stats || right.needs().stats,
         Cond::Exists { set } => set_reads_pt(set),
-        Cond::Satisfies { filter, .. } => pred_reads_pt(filter),
-        Cond::Measured { measure, .. } => match measure {
-            Measure::SharedName { filter } => pred_reads_pt(filter),
-            Measure::LifeAboveStarting {}
-            | Measure::LandsPlayed {}
-            | Measure::SourceEnteredThisTurn {} => false,
-        },
+        // CR 608.2i: history is read as recorded, whatever its power is now.
+        Cond::Satisfies { filter, .. } => (filter.0.iter())
+            .any(|atom| !matches!(atom, Atom::History { .. }) && atom.needs().stats),
         Cond::Not { condition } => cond_reads_pt(condition),
         Cond::All { conditions } => conditions.iter().any(cond_reads_pt),
-        Cond::AnyPlayer {
-            players, condition, ..
-        } => players_read_pt(players) || cond_reads_pt(condition),
         Cond::Among { player, players } => players_read_pt(player) || players_read_pt(players),
         Cond::Designated { players, .. } => players_read_pt(players),
         Cond::Past { .. }
         | Cond::DeclaredAttackers { .. }
         | Cond::CurrentPhase { .. }
-        | Cond::DayNight { .. } => false,
+        | Cond::DayNight { .. }
+        | Cond::ChoseWord { .. } => false,
     }
 }
 
@@ -896,19 +880,6 @@ fn players_read_pt(players: &PlayerExpr) -> bool {
         | PlayerExpr::OwnerOf { .. }
         | PlayerExpr::EachPlayer => false,
     }
-}
-
-pub(crate) fn pred_reads_pt(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::AnyOf { alternatives } => alternatives.iter().any(pred_reads_pt),
-        Atom::Power { .. }
-        | Atom::Toughness { .. }
-        | Atom::ManaValue { .. }
-        | Atom::SharesValue { .. }
-        | Atom::History { .. }
-        | Atom::Attacking { .. } => true,
-        _ => false,
-    })
 }
 
 /// CR 603.3, 605.1b, 605.4a: a mana tap can trigger immediate production.

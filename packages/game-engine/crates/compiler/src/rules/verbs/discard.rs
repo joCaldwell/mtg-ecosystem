@@ -68,8 +68,31 @@ pub(super) fn lower(
                     Some(filter) => {
                         Some(pilot_each_filter(cx, filter, &cards.count, Some(&player))?)
                     }
-                    None => Some(pilot_amount(cx, &cards.count)?),
+                    None => Some(cx.number(&cards.count)?),
                 }
+            }
+            // CR 701.9b: "reveals their hand and discards all nonland cards",
+            // among the cards shown.
+            ast::ObjectRef::All(cards)
+                if cards.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && cards.filter.zone.is_none()
+                    && !random
+                    && for_each.is_none() =>
+            {
+                let var = crate::references::shown_hand(&player)
+                    .ok_or_else(|| step("discard", "whole_hand_filter"))?;
+                let what = Some(SetExpr::Revealed {
+                    var,
+                    filter: crate::operands::lower_card_filter(&cards.filter)?,
+                    except: None,
+                });
+                return Ok(cx.act(Verb::Discard {
+                    player,
+                    amount: None,
+                    up_to: false,
+                    random: false,
+                    what,
+                }));
             }
             ast::ObjectRef::All(cards) => {
                 let filter = &cards.filter;

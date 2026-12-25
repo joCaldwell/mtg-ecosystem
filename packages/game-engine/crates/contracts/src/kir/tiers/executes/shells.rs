@@ -586,14 +586,6 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
     // the first state-based toughness check.
     let mut entry_toughness = n.clone();
     for ability in &d.static_abilities {
-        if matches!(
-            ability.effect,
-            kir::StaticEffect::EntersWithAnnouncedXCounters {
-                kind: kir::CounterKind::PlusOnePlusOne,
-            } if d.announces_x()
-        ) {
-            return true;
-        }
         if let kir::StaticEffect::EntersWithCounters {
             kind: kir::CounterKind::PlusOnePlusOne,
             affects: kir::Scope::Source,
@@ -601,6 +593,7 @@ fn creature_toughness_ok(d: &Definition, n: &Quantity) -> bool {
             condition: None,
             otherwise: None,
         } = &ability.effect
+            && (*amount != kir::Amount::announced_x() || d.announces_x())
         {
             let Some(count) = amount.as_fixed() else {
                 return true;
@@ -622,8 +615,6 @@ pub(super) fn check_card_kind_shell(d: &Definition) -> Result<(), String> {
         p.functioning_zone == FunctioningZone::Stack
             && p.timing == cast_timing
             && p.resolution == SpellResolution::Permanent
-            && !p.has_optional_targets()
-            && p.variable_target_count().is_none()
             && (if c.is_aura() {
                 enchant_target(&p.targets)
             } else {

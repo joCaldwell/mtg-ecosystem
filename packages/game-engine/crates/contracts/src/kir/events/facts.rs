@@ -648,11 +648,21 @@ impl EventPattern {
         use EventPlayerRole as Role;
         self.supplies_player(role)
             && match role {
-                Role::ActivePlayer | Role::AttackingPlayer | Role::DefendingPlayer => true,
                 Role::ControllerOfEventObject => {
                     (self.alternatives()).all(|event| matches!(event, Self::Enters { .. }))
                 }
-                _ => false,
+                // A planeswalker's damage names no player.
+                Role::DamagedPlayer => (self.alternatives()).all(|event| {
+                    matches!(
+                        event,
+                        Self::DealsDamage {
+                            recipient: Some(_),
+                            permanent_recipient: None,
+                            ..
+                        }
+                    )
+                }),
+                _ => true,
             }
     }
 

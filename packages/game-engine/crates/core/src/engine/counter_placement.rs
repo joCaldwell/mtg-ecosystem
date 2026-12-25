@@ -3,7 +3,7 @@
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;
-use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters, PlayerExpr};
+use mtg_contracts::kir::{CounterKind, PlayerCounterKind, PlayerCounters};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,18 +228,6 @@ impl RulesTxn {
         counter: Option<PlayerCounterKind>,
     ) -> Quantity {
         player_counter_sum(self, players, counter)
-    }
-
-    /// CR 122.1: a static ability's count of the counters `controller` or
-    /// their opponents have.
-    #[inline]
-    pub(super) fn static_player_counters(
-        &self,
-        players: &PlayerExpr,
-        controller: PlayerId,
-        counter: Option<PlayerCounterKind>,
-    ) -> Quantity {
-        static_player_counters(self, players, controller, counter)
     }
 
     #[inline]
@@ -806,9 +794,7 @@ fn player_counter_total(
     player: PlayerId,
     counter: Option<PlayerCounterKind>,
 ) -> Quantity {
-    if !txn.is_live(player) {
-        return Quantity::zero();
-    }
+    // CR 800.4i: one who left keeps the last known number.
     let row = &txn.state.rules.players[player.0 as usize];
     match counter {
         Some(counter) => row.counter_count(counter),
@@ -830,16 +816,7 @@ fn player_counter_sum(
     }
     sum
 }
-fn static_player_counters(
-    txn: &RulesTxn,
-    players: &PlayerExpr,
-    controller: PlayerId,
-    counter: Option<PlayerCounterKind>,
-) -> Quantity {
-    let mut read = txn.live_players();
-    read.retain(|&player| txn.static_player(players, controller, player));
-    txn.player_counter_sum(&read, counter)
-}
+
 fn authorize_player_counter_removal(
     txn: &RulesTxn,
     cause: &BatchCause,

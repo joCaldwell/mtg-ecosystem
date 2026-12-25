@@ -4,6 +4,8 @@ import { usePlay } from './play-context.ts';
 import { useDismiss } from './play-dismiss.ts';
 import { useDrop } from './play-drag.tsx';
 import type { PlayCard, PlayZone } from './play-model.ts';
+import { candidateCount } from './play-groups.ts';
+import { PlayIcon } from './PlayIcon.tsx';
 import { PlayEffectArt } from './PlayEffects.tsx';
 import { FOLD_AT, foldRows, seatStyle, stackLabel, stackLine, stackName, useRetry, type PlayStackOrder } from './PlayStack.tsx';
 import { TableBarButton, TableBarIcon } from './TableBar.tsx';
@@ -53,6 +55,7 @@ export function PlayStackButton({ zone, order, open, list, button, action, onPee
   const [peeked, setPeeked] = useState(false);
   const cards = [...order?.cards ?? [], ...[...zone.cards].reverse()];
   const top = zone.cards.at(-1) ?? order?.cards[0], count = cards.length;
+  const choices = candidateCount(zone.cards, play.adapter);
   const wants = Boolean(order?.cards.length) || zone.cards.some((card) => { const offer = play.adapter.candidate?.(card.id); return offer && !offer.quiet; });
   if (peeked && (open || !count || play.dragging)) setPeeked(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -66,7 +69,7 @@ export function PlayStackButton({ zone, order, open, list, button, action, onPee
   });
   const id = useId();
   return <div ref={drop.ref} className={styles.slot} {...drop.state} data-play-stack-button="" data-open={open || undefined} data-wants={wants || undefined}>
-    <TableBarButton ref={(element) => { button.current = element; }} className={styles.button} label={`${stackLabel(count)}${top ? `: ${topName(top)} on top` : ''}${wants ? ', choice waiting' : ''}`}
+    <TableBarButton ref={(element) => { button.current = element; }} className={styles.button} label={`${stackLabel(count)}${top ? `: ${topName(top)} on top` : ''}${choices ? `, ${choices} to choose` : wants ? ', choice waiting' : ''}`}
       title={count ? '' : 'Stack'} badge={count || undefined} aria-expanded={open} aria-controls={open ? list : undefined} aria-describedby={peeked ? id : undefined}
       icon={<span className={styles.face} data-stack-top={top?.id}><Tile key={top?.face.art ?? top?.face.image} card={top} /></span>}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch' && !play.dragging) { if (peeked) stop(); else wait(PEEK_MS, peek); } }}
@@ -74,6 +77,7 @@ export function PlayStackButton({ zone, order, open, list, button, action, onPee
       // Focus handed back by the drawer or the preview must not open it again.
       onFocus={(e) => { if (e.currentTarget.matches(':focus-visible') && !e.relatedTarget?.closest('[data-play-stack], [data-play-peek]')) peek(); }}
       onClick={(e) => { stop(); onToggle(e.detail === 0); }} />
+    {choices > 0 && <span className={styles.choices} aria-hidden="true"><PlayIcon name="target" />{choices}</span>}
     {peeked && button.current && <StackPreview root={panel} id={id} button={button.current} onPeek={onPeek} cards={cards} order={order?.cards.length ?? 0} action={action}
       onClose={() => { stop(); setPeeked(false); }} onEnter={stop} onLeave={leave} />}
   </div>;

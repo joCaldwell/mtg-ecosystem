@@ -1,14 +1,14 @@
 //! Resolving continuous effects: characteristic, type, control, copy and keyword changes.
 use std::collections::BTreeSet;
 
-use crate::kir::check::{KirError, Tiers, Walk, kind, scope, unaudited};
+use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
-    GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, Stat, SubtypeFamily, SubtypesValue, Until,
+    GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
-use crate::{Capability, TargetDomain};
+use crate::{Capability, TargetRoute, kir::StackPlace};
 
 use super::grant_capabilities;
 
@@ -18,12 +18,8 @@ impl Walk<'_, '_> {
     pub(super) fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
-                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
-                    if !delta.is_recipient_signed_stat(axis) {
-                        self.amount(delta)?;
-                    }
-                }
-                Ok(())
+                self.amount(power)?;
+                self.amount(toughness)
             }
             Change::SetPowerToughness { power, toughness } => {
                 for amount in [power, toughness].into_iter().flatten() {
@@ -33,35 +29,37 @@ impl Walk<'_, '_> {
             }
             // CR 105.4, 608.2d: colors an enclosing decided choice named.
             Change::ColorProtection {
-                colors: ColorsValue::Chosen { var },
+                colors: ColorsValue::Chosen { of },
             }
             | Change::Colors {
-                colors: ColorsValue::Chosen { var },
+                colors: ColorsValue::Chosen { of },
                 ..
-            } => {
-                self.bound_reads.insert(*var);
-                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
-                    return scope("chosen colors outside their choice");
-                }
-                Ok(())
+            } => self
+                .expect(of, &[RefKind::Value(ValueKind::Colors)], "chosen colors")
+                .map(drop),
+            // CR 608.2d, 702.16a: the quality an enclosing decided choice named.
+            Change::QualityProtection { qualities } => {
+                let mut read = vec![];
+                qualities.iter().for_each(|q| q.answers_read(&mut read));
+                (read.iter()).try_for_each(|(of, what)| {
+                    self.expect(of, &[RefKind::Value(*what)], "chosen quality")
+                        .map(drop)
+                })
             }
             // CR 205.3d, 608.2d: a type of the family it joins, named by
             // the decided choice around the effect.
             Change::Subtypes {
                 family,
-                subtypes: SubtypesValue::Chosen { var },
+                subtypes: SubtypesValue::Chosen { of },
                 ..
             } => {
-                self.bound_reads.insert(*var);
                 let kind = match family {
                     SubtypeFamily::Creature => ValueKind::CreatureType,
-                    SubtypeFamily::Land => ValueKind::BasicLandType,
+                    SubtypeFamily::Land => ValueKind::LandType,
                     SubtypeFamily::Artifact => return scope("chosen artifact type"),
                 };
-                if self.value_choice != Some((*var, Some(kind))) {
-                    return scope("chosen subtype outside its choice");
-                }
-                Ok(())
+                self.expect(of, &[RefKind::Value(kind)], "chosen subtype")
+                    .map(drop)
             }
             // CR 108.3, 611.2c: each member's owner; audited with the verb.
             Change::Controller {
@@ -121,7 +119,11 @@ impl Walk<'_, '_> {
         if !until.admits(&Lasts::Changes { what, changes }) {
             return unaudited(match changes {
                 [Change::Controller { .. }] => "gain control duration",
-                [Change::PowerToughness { .. } | Change::SwitchPowerToughness] => "pump duration",
+                [
+                    Change::PowerToughness { .. }
+                    | Change::MultiplyPowerToughness { .. }
+                    | Change::SwitchPowerToughness,
+                ] => "pump duration",
                 _ if changes.iter().all(Change::grants) => "keyword grant duration",
                 _ => "characteristic setter values or duration",
             });
@@ -186,6 +188,7 @@ impl Walk<'_, '_> {
                         _ => tiers.meet(Tiers::EXECUTES),
                     }
                 }
+                Change::MultiplyPowerToughness { .. } => self.counted_pump_recipient(what)?,
                 Change::SwitchPowerToughness => {
                     self.audit_switch(what)?;
                     Tiers::EXECUTES
@@ -212,7 +215,7 @@ impl Walk<'_, '_> {
         };
         let (creature, vehicle) = match what {
             SetExpr::One {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
             SetExpr::Matching { filter, .. } => (false, vehicles(filter)),
             _ => (bound, false),
@@ -261,8 +264,8 @@ impl Walk<'_, '_> {
         until: &Until,
     ) -> Result<(), KirError> {
         if *controller != PlayerExpr::you(self.env.context)
-            && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot } }
-                if matches!(self.domain(*slot)?, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))
+            && !matches!(controller, PlayerExpr::Is { who: Ref::Target { slot, .. } }
+                if self.target(*slot)?.is_player())
             // CR 608.2c: the player an enclosing per-player step binds.
             && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
                 if self.bound_player(*id))
@@ -273,9 +276,9 @@ impl Walk<'_, '_> {
                 && *until == Until::Indefinite)
             // CR 608.2h: one player the event or an object names, as it is
             // or as it last existed.
-            && !(Self::evaluated_singleton(controller)
+            && !(controller.names_one()
                 && !matches!(controller, PlayerExpr::Is { who: Ref::Target { .. } | Ref::BoundVar { .. } })
-                && self.audit_evaluated_player(controller).is_ok())
+                && self.names(controller).is_ok())
         {
             return unaudited("gain control recipient");
         }
@@ -298,7 +301,7 @@ impl Walk<'_, '_> {
         // A copy effect's shape is checked with its verb (CR 707.2, 613.2a).
         if let Change::SetPowerToughness { power, toughness } = change {
             for value in power.iter().chain(toughness) {
-                self.audit_base_stat(value)?;
+                self.counts(Read::Base, value)?;
             }
         }
         if self.spell_target(what)? {
@@ -332,18 +335,15 @@ impl Walk<'_, '_> {
     /// An announced spell, or a spell or permanent (CR 109.2-b).
     fn spell_target(&self, what: &SetExpr) -> Result<bool, KirError> {
         let SetExpr::One {
-            object: Ref::Target { slot },
+            object: Ref::Target { slot, .. },
         } = what
         else {
             return Ok(false);
         };
-        Ok(match self.domain(*slot)? {
-            TargetDomain::Stack {
-                classes,
-                target_count: None,
-                ..
-            } => classes.as_slice() == [crate::StackTargetClass::Spell],
-            domain => *domain == TargetDomain::StackOrBattlefield,
+        let target = self.target(*slot)?;
+        Ok(match target.stack() {
+            Some(holds) => holds == StackPlace::SPELLS,
+            None => target.route() == Some(TargetRoute::StackOrBattlefield),
         })
     }
 
@@ -369,14 +369,8 @@ impl Walk<'_, '_> {
                 object: Ref::Source,
             } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
             SetExpr::One {
-                object: Ref::Target { slot },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(Tiers::EXECUTES)
-            }
+                object: Ref::Target { slot, .. },
+            } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
             // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
                 object: Ref::AttachedTo,
@@ -399,7 +393,7 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => {
-                self.resolving_board_filter(filter, false, &[])?;
+                self.reads(&ZoneExpr::Battlefield, filter)?;
                 Ok(Tiers::EXECUTES)
             }
             // CR 611.2c, 608.2c: "they" is the set an earlier step of this
@@ -436,23 +430,24 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             SetExpr::One {
-                object: Ref::Target { slot },
-            } if matches!(
-                self.domain(*slot)?,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            ) =>
-            {
-                Ok(())
-            }
+                object: Ref::Target { slot, .. },
+            } if self.permanent_target(*slot)? => Ok(()),
             // CR 608.2b: each announced permanent still legal as the effect
             // begins.
             SetExpr::Targets { slots } => self.battlefield_target_set(slots),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(filter, false, &self.bound),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             // CR 608.2c, 611.2c: what an earlier step acted on or put there.
             what if self.earlier_permanents(what) => Ok(()),
+            what if self.chosen_permanents(what) => Ok(()),
+            // One permanent an enclosing choice or loop took.
+            SetExpr::One {
+                object: Ref::BoundVar { id },
+            } if (self.permanent_choices.iter()).any(|(var, _, single)| var == id && *single) => {
+                Ok(())
+            }
             _ => unaudited("continuous effect objects"),
         }
     }

@@ -147,18 +147,20 @@ fn inspected_cards(
             // that was put in the library is not a card (111.6).
             // CR 701.20a: "until" reveals through the `count`th matching
             // card, or the whole library when fewer match.
-            let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
             // CR 608.2h, 107.1b: counted once, as the inspection begins; a
             // number that is absent, zero or less shows nothing.
-            let count = match txn.evaluated_amount(task, count)? {
+            let count = match txn.number(task, count)? {
                 Resolved::Present(count) if count.is_positive() => {
                     count.to_u32().map_or(usize::MAX, |count| count as usize)
                 }
                 _ => 0,
             };
-            let until_filter = until
+            // CR 608.2h: what it is compared with is read before the first card
+            // is revealed.
+            let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+            let sought = until
                 .as_ref()
-                .map(|until| until_filter(txn, &until.filter))
+                .map(|until| binder.bind(txn, &until.filter))
                 .transpose()?;
             let (mut cards, mut found) = (vec![], vec![]);
             for player in players {
@@ -174,16 +176,14 @@ fn inspected_cards(
                         .object_id(card)
                         .ok_or("missing inspected library card")?;
                     cards.push(object);
-                    let Some((printed, shared)) = &until_filter else {
+                    let Some(sought) = &sought else {
                         enough += 1;
                         continue;
                     };
-                    if !txn.damage_fact_matches(printed, you, None, &txn.object_before(object)?) {
+                    let Resolved::Present(sought) = sought else {
                         continue;
-                    }
-                    if let Some(shared) = shared
-                        && !shared.shared_by(&txn.object_facts(txn.current(object)?))
-                    {
+                    };
+                    if !sought.held_by(txn, &txn.object_before(object)?)? {
                         continue;
                     }
                     found.push(object);
@@ -225,44 +225,6 @@ fn inspected_cards(
             Ok(Some((viewer, cards, vec![], None)))
         }
     }
-}
-
-/// The printed tests of a reveal "until", and the characteristic it shares
-/// with the trigger's object, measured once before the first card is
-/// revealed, as that object last existed (CR 205.3m, 608.2h).
-fn until_filter<'a>(
-    txn: &'a RulesTxn,
-    filter: &Pred,
-) -> Result<(Pred, Option<triggers::SharedValues<'a>>), String> {
-    let mut printed = filter.clone();
-    let shared = printed
-        .0
-        .iter()
-        .position(|atom| matches!(atom, Atom::SharesValue { .. }))
-        .map(|at| printed.0.remove(at));
-    let shared = match shared {
-        None => None,
-        Some(Atom::SharesValue {
-            characteristic,
-            set: SetExpr::One {
-                object: Ref::EventObject { role },
-            },
-        }) => {
-            let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-            let facts = entry
-                .kind
-                .event_binding()?
-                .measured_object(txn, role)?
-                .ok_or("missing comparison subject")?;
-            Some(triggers::SharedValues::measured(
-                txn,
-                &facts,
-                characteristic,
-            )?)
-        }
-        Some(_) => return Err("unsupported comparison reference".into()),
-    };
-    Ok((printed, shared))
 }
 
 fn remember_inspection(

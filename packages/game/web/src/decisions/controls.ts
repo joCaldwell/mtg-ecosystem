@@ -79,6 +79,8 @@ export type LocalControl = Base &
         /** What the number is for: the decision's source, where the viewer is permitted it. */
         readonly subject?: Option;
       }
+    /** The name picked is `LocalDraft.selected`'s one entry. */
+    | { readonly kind: 'name' }
     | {
         readonly kind: 'counts';
         readonly slots: readonly {
@@ -185,7 +187,7 @@ function toldApart(label: CandidateLabel | undefined, all: readonly CandidateLab
     .map((read) => `${read.label}: ${nameOf(seatHandle(read.player)) ?? `Seat ${read.player + 1}`}`).join(', ');
 }
 type Candidate = Decision['candidates'][number];
-const LAND_MANA = { plains: 'W', island: 'U', swamp: 'B', mountain: 'R', forest: 'G' } as const;
+const LAND_MANA: Partial<Record<string, 'W' | 'U' | 'B' | 'R' | 'G'>> = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
 function unreachable(value: never): never {
   throw new Error(`Unhandled wire variant ${JSON.stringify(value)}`);
 }
@@ -220,6 +222,7 @@ export function candidateOption(
   const terms = label?.terms?.length ? ` · ${label.terms.join(', ')}` : '';
   // CR 601.2b: what picking this object takes off the price.
   const less = label?.less != null && !label.x ? ` · {${label.less}} less` : '';
+  const open = `${label?.price_open ? ' · price may change' : ''}${label?.adds_nothing ? ' · adds no mana now' : ''}`;
   const oracle = label?.departed_oracle_id ?? label?.departed_creator_oracle_id ?? (label?.hit ? null : source?.oracle_id);
   // A borrowed ability names the card it is printed on (CR 607.2a); a cast permission, the card that gives it.
   const lenderOf = (i: number) => {
@@ -243,10 +246,11 @@ export function candidateOption(
   const line = [saw, label?.hit?.label ?? source?.text].filter(Boolean).join(': ');
   const detail = [promised ? label?.text : null, toldApart(label, context?.candidates ?? [], nameOf), ...amounts, line].filter(Boolean).join(' · ');
   const named = name + ordinal + (lender ? ` (${lender})` : '');
+  const color = c?.candidate === 'color' ? c.color : c?.candidate === 'land_type' ? LAND_MANA[c.kind] : undefined;
   return {
-    id: String(index), label: named + mana + terms + less, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
+    id: String(index), label: named + mana + terms + less + open, detail, ...(c?.candidate === 'cast_option' ? { bare: named + terms } : {}),
     ...(object ? { object } : {}), ...(oracle ? { oracle } : {}),
-    ...(c?.candidate === 'color' ? { color: c.color } : c?.candidate === 'basic_land_type' ? { color: LAND_MANA[c.kind] } : {}),
+    ...(color ? { color } : {}),
   };
 }
 export function decisionSurface(
@@ -319,6 +323,8 @@ export function decisionSurface(
         : null;
       return supported({ ...base, kind: 'quantity', maxDigits: 65536, ...(subject ? { subject } : {}) });
     }
+    case 'name':
+      return supported({ ...base, kind: 'name' });
     case 'distribute':
       return supported({
         ...base,
@@ -389,7 +395,7 @@ export function reconcileDraft(draft: LocalDraft, control: LocalControl): LocalD
   const selected =
     control.kind === 'quantity'
       ? []
-      : draft.selected.filter((id) => control.options.some((option) => option.id === id));
+      : draft.selected.filter((id) => control.kind === 'name' || control.options.some((option) => option.id === id));
   return { selected: [...new Set(selected)], quantity: draft.quantity };
 }
 function fieldError(control: LocalControl, draft: LocalDraft): string | null {
@@ -455,6 +461,7 @@ function fieldError(control: LocalControl, draft: LocalDraft): string | null {
     }
     return null;
   }
+  if (control.kind === 'name') return draft.selected.length === 1 ? null : 'Name a card.';
   if (new Set(control.options.map((option) => option.id)).size !== control.options.length)
     return 'Candidate identity is ambiguous.';
   if (
@@ -474,6 +481,7 @@ export function toggleDraft(control: LocalControl, draft: LocalDraft, id: string
   if (
     control.kind === 'counts' ||
     control.kind === 'quantity' ||
+    control.kind === 'name' ||
     control.kind === 'mapping' ||
     control.kind === 'quantities' ||
     !control.options.some((option) => option.id === id)
@@ -530,6 +538,8 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
       };
     case 'number':
       return { answer: 'number', value: draft.quantity };
+    case 'name':
+      return draft.selected.length === 1 ? { answer: 'name', name: draft.selected[0]! } : null;
     case 'order':
       return { answer: 'order', order: draft.selected.map(Number) };
     case 'distribute':
@@ -566,6 +576,13 @@ export function pickedWeight(weights: readonly string[], picks: readonly (readon
     sum += BigInt(weight);
   }
   return sum;
+}
+
+/** Whether the picks in a rule's slots all share one key, or all differ. */
+export function keysHold(rule: Extract<PickShape['rules'][number], { rule: 'keys' }>, picks: readonly (readonly number[])[]): boolean {
+  const keys = rule.slots.flatMap((slot) => picks[slot] ?? []).map((id) => rule.keys[id]);
+  const kinds = new Set(keys).size;
+  return rule.same ? kinds <= 1 : kinds === keys.length;
 }
 
 export type PickShape = Extract<Decision['shape'], { shape: 'pick' }>;
@@ -605,6 +622,8 @@ export function pickError(shape: PickShape, picks: readonly (readonly number[])[
       // A slot listed n times counts n times once it holds a pick.
       const n = rule.slots.filter((i) => (picks[i]?.length ?? 0) > 0).length;
       if (n < rule.min || n > rule.max) return 'Selection is outside the supplied count.';
+    } else if (rule.rule === 'keys') {
+      if (!keysHold(rule, picks)) return rule.same ? 'Choose candidates that match each other.' : 'Choose candidates that differ from each other.';
     } else {
       unreachable(rule);
     }

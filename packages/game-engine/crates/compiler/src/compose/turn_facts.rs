@@ -10,21 +10,27 @@ mod moves;
 
 use super::*;
 use kir::{
-    Cmp, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
-    HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
+    Cmp, HistoryAggregate, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPlayer,
+    HistoryQuery, HistoryWindow, HistoryZone,
 };
 
+pub(crate) use casts::{asks_tribute, mana_spent, own_paid, paid_cost_read, spent_amount};
 pub(super) use casts::{
-    entry_paid, kicked_cost, reference, spell_cast, spend_only, trigger_cast, trigger_reads_cast,
+    entry_paid, kicked_cost, names_this_spell, reference, spell_mana, spend_only, trigger_cast,
+    trigger_reads_cast, was_cast,
 };
-pub(crate) use casts::{mana_spent, own_paid, paid_cost_read, spent_amount};
-pub(crate) use history::{history_amount, player_history, reads_player_history};
-pub(crate) use moves::{departure, moves_this_turn};
+pub(crate) use history::{
+    dealt_or_received, history_amount, object_damage, object_declared, player_history,
+    reads_player_history,
+};
+pub(crate) use moves::{burial, moves_this_turn};
 
 pub(super) struct Check {
     pub query: HistoryQuery,
     pub cmp: Cmp,
     pub value: Quantity,
+    /// CR 102.2-102.3: said of some one player among those of the query.
+    pub one: bool,
 }
 
 impl Check {
@@ -34,7 +40,22 @@ impl Check {
             query,
             cmp,
             value: value.into(),
+            one: false,
         })
+    }
+
+    /// Said of some one of its players. That something happened at all is
+    /// the same said of them together.
+    fn of_one(self) -> Self {
+        let any = (self.cmp, &self.value) == (Cmp::AtLeast, &1.into());
+        let several = matches!(
+            self.query.player,
+            HistoryPlayer::Opponents | HistoryPlayer::Any
+        );
+        Self {
+            one: several && !any,
+            ..self
+        }
     }
 
     fn occurred(query: HistoryQuery) -> Self {
@@ -42,6 +63,7 @@ impl Check {
             query,
             cmp: Cmp::AtLeast,
             value: 1.into(),
+            one: false,
         }
     }
 }
@@ -87,18 +109,6 @@ fn actor(who: &ast::PlayerRef) -> Option<HistoryPlayer> {
     }
 }
 
-// CR 119.3, 120.4: a single player's total can be tested by the
-// maximum only for a positive lower bound. Every retained row is positive.
-fn per_player_amount(cmp: Cmp, value: i64) -> Option<HistoryAggregate> {
-    match (cmp, value) {
-        (Cmp::AtLeast, 1) => Some(HistoryAggregate::Exists {}),
-        (Cmp::AtLeast, 2..) => Some(HistoryAggregate::MaxPerPlayer {
-            field: Some(HistoryField::Amount {}),
-        }),
-        _ => None,
-    }
-}
-
 // CR 119.2–4, 120.3: life history measures settled changes, in points.
 // For an existential positive test a single retained positive row suffices.
 fn life(
@@ -112,24 +122,18 @@ fn life(
         comparison,
     } = clause;
     let player = actor(who).ok_or_else(|| reject("life_change:who"))?;
-    let (cmp, value) =
-        fixed_comparison(comparison).ok_or_else(|| reject("life_change:comparison"))?;
     let query = HistoryQuery::life(
         turn_window(*during),
         player,
         *change == ast::PlayerFilterLifeChangeChange::Gained,
     );
-    let aggregate = match player {
-        HistoryPlayer::Controller => query.aggregate,
-        _ => {
-            per_player_amount(cmp, value).ok_or_else(|| reject("life_change:per_player_amount"))?
-        }
-    };
-    Ok(Check {
-        query: HistoryQuery { aggregate, ..query },
-        cmp,
-        value: value.into(),
-    })
+    let mut check = Check::compared(query, comparison)
+        .ok_or_else(|| reject("life_change:comparison"))?
+        .of_one();
+    if player != HistoryPlayer::Controller && !check.one {
+        check.query.aggregate = HistoryAggregate::Exists {};
+    }
+    Ok(check)
 }
 
 // CR 121.1, 701.7, 701.9: the ledger counts individual draws, discards
@@ -150,6 +154,11 @@ fn action(
     let event = match action.as_ref() {
         Action::PutCounters(put) => {
             return counters_placed(put, player, comparison, *during, reject);
+        }
+        Action::Activate(ability) if activates_from_graveyard(&ability.what) => {
+            HistoryEvent::Activate {
+                from: HistoryZone::Graveyard,
+            }
         }
         Action::Variant0(action) if action.action == Sacrifice => {
             return sacrificed(&action.what, player, comparison, *during, reject);
@@ -274,16 +283,8 @@ fn count_occurrences(
     per_player: bool,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
-    let mut check = Check::compared(query, comparison).ok_or_else(|| reject("comparison"))?;
-    if per_player && (check.cmp, &check.value) != (Cmp::AtLeast, &1.into()) {
-        // The maximum only answers a positive lower bound for some player.
-        // Equality and upper bounds would need to see individual totals.
-        if check.cmp != Cmp::AtLeast || check.value < 1.into() {
-            return Err(reject("per_player_count"));
-        }
-        check.query.aggregate = HistoryAggregate::MaxPerPlayer { field: None };
-    }
-    Ok(check)
+    let check = Check::compared(query, comparison).ok_or_else(|| reject("comparison"))?;
+    Ok(if per_player { check.of_one() } else { check })
 }
 
 pub(super) fn lower(
@@ -305,35 +306,57 @@ fn other(condition: &ast::Condition) -> Option<Check> {
         Attacked(clause) => {
             let ast::ConditionAttacked {
                 who,
-                during: ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn,
+                during,
                 with,
                 count,
-                group_constraints: None,
-            } = clause.as_ref()
-            else {
-                return None;
-            };
+                group_constraints,
+            } = clause.as_ref();
             // CR 508.1a, 508.4: only creatures declared as attackers attacked.
-            if !matches!(who.as_ref(), ast::PlayerRef::You(_))
-                || with.as_deref().is_some_and(|f| {
-                    present_fields(f) != ["types"]
-                        || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature")
-                })
-            {
+            if !matches!(who.as_ref(), ast::PlayerRef::You(_)) {
                 return None;
             }
+            // CR 608.2i: an attacker is told of as it was when declared.
+            let participant = match with.as_deref() {
+                Some(f)
+                    if present_fields(f) != ["types"]
+                        || !matches!(f.types.as_deref(), Some([kind]) if kind == "creature") =>
+                {
+                    crate::operands::lower_event_filter(f).ok()?
+                }
+                _ => Pred::default(),
+            };
             let query = HistoryQuery {
-                window: HistoryWindow::Turn,
+                window: history::declared_window(*during),
                 player: HistoryPlayer::Controller,
                 event: HistoryEvent::CombatDeclaration {
                     role: HistoryCombatRole::Attacker,
-                    participant: Pred::default(),
+                    participant,
                     defender: None,
                     counterpart: None,
                     candidate: false,
                 },
                 aggregate: HistoryAggregate::Exists {},
             };
+            // "Creatures with total power 6 or greater".
+            if let Some(constraints) = group_constraints {
+                let [ast::GroupConstraint::AttributeSum(sum)] = constraints.as_slice() else {
+                    return None;
+                };
+                let whole = sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power
+                    && count.is_none();
+                return whole
+                    .then(|| {
+                        let field = HistoryField::Power {};
+                        Check::compared(
+                            HistoryQuery {
+                                aggregate: HistoryAggregate::Sum { field },
+                                ..query
+                            },
+                            &sum.comparison,
+                        )
+                    })
+                    .flatten();
+            }
             match count.as_deref() {
                 None => Some(Check::occurred(query)),
                 Some(comparison) if with.is_some() => Check::compared(
@@ -387,113 +410,30 @@ fn other(condition: &ast::Condition) -> Option<Check> {
                 return None;
             }
             Some(Check {
-                query: check.query,
                 cmp: Cmp::Exactly,
                 value: 0.into(),
+                ..check
             })
         }
         _ => None,
     }
 }
 
-/// CR 601.2i, 602.2b, 608.2c, 608.2i: a resolving condition reads
-/// committed occurrences this turn.
-/// The block account proves whose life or actions the printed player names.
-pub(super) fn resolving(
-    condition: &ast::Condition,
-    controller: impl Fn() -> Result<bool, Failure>,
-) -> Result<Option<Check>, Failure> {
-    use ast::{Condition as C, ObjectFilterCls as Class, PlayerRef};
-    let reject = || unsupported("compose.control", "graveyard_history_shape");
-    let (event, comparison) = match condition {
-        C::LifeChange(clause)
-            if matches!(clause.who.as_ref(), PlayerRef::You(_))
-                && clause.during == ast::ConditionLifeChangeDuring::ThisTurn
-                && clause.change == ast::PlayerFilterLifeChangeChange::Gained =>
-        {
-            if let Ok(check) = life(clause, &|_| reject()) {
-                return Ok(controller()?.then_some(check));
-            }
-            return Ok(None);
-        }
-        C::CastCount(clause)
-            if matches!(
-                clause.who.as_ref(),
-                ast::AmountPlayerActionCountWho::PlayerRef(player)
-                    if matches!(player.as_ref(), PlayerRef::You(_))
-            ) && clause.during == ast::ConditionCastCountDuring::ThisTurn
-                && controller()? =>
-        {
-            if clause.what.cls != Some(Class::Spell)
-                || present_fields(&clause.what) != ["cls"]
-                || !any_graveyard(clause.from.as_deref())
-            {
-                return Err(reject());
-            }
-            let filter = HistoryCast {
-                from: Some(HistoryZone::Graveyard),
-                ..HistoryCast::default()
-            };
-            (HistoryEvent::Cast { filter }, &clause.comparison)
-        }
-        C::PlayerActionHistory(clause)
-            if matches!(clause.who.as_ref(), PlayerRef::You(_))
-                && clause.during == ast::ConditionLifeChangeDuring::ThisTurn
-                && controller()? =>
-        {
-            let ast::PlayerHistoryAction::Activate(action) = clause.action.as_ref() else {
-                return Err(reject());
-            };
-            let Some(ast::ObjectRef::Filter(source)) = action.what.ability_source.as_deref() else {
-                return Err(reject());
-            };
-            if action.what.cls != Some(Class::Ability)
-                || present_fields(&action.what) != ["cls", "ability_source"]
-                || source.filter.cls != Some(Class::Card)
-                || present_fields(&source.filter) != ["cls", "zone"]
-                || !any_graveyard(source.filter.zone.as_deref())
-                || !matches!(source.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1)
-                || source.up_to.is_some()
-                || source.group_constraints.is_some()
-                || source.random.is_some()
-            {
-                return Err(reject());
-            }
-            (
-                HistoryEvent::Activate {
-                    from: HistoryZone::Graveyard,
-                },
-                &clause.comparison,
-            )
-        }
-        // CR 608.2h, 700.4: "if a creature died this turn", read as the
-        // step is performed.
-        C::ZoneChangeHistory(clause)
-            if clause.controller_at_move.is_none()
-                && clause.during == ast::PlayerFilterZoneChangeHistoryDuring::ThisTurn =>
-        {
-            return moves::zone_change(clause, None, &|detail| {
-                unsupported("compose.control", detail)
-            });
-        }
-        C::Attacked(_) if controller()? => return Ok(other(condition)),
-        C::DamageHistory(_) => return Ok(other(condition)),
-        C::CastCount(clause)
-            if matches!(
-                clause.who.as_ref(),
-                ast::AmountPlayerActionCountWho::AllPlayersCombined
-            ) =>
-        {
-            return Ok(other(condition));
-        }
-        _ => return Ok(None),
+/// CR 602.2b: "an ability of a card in a graveyard".
+fn activates_from_graveyard(what: &ast::ObjectFilter) -> bool {
+    use ast::ObjectFilterCls as Class;
+    let Some(ast::ObjectRef::Filter(source)) = what.ability_source.as_deref() else {
+        return false;
     };
-    let (cmp, value) = super::control::compare_fixed(comparison)?;
-    Ok(Some(Check {
-        query: HistoryQuery::count(HistoryWindow::Turn, event, HistoryPlayer::Controller),
-        cmp,
-        value,
-    }))
+    what.cls == Some(Class::Ability)
+        && present_fields(what) == ["cls", "ability_source"]
+        && source.filter.cls == Some(Class::Card)
+        && present_fields(&source.filter) == ["cls", "zone"]
+        && any_graveyard(source.filter.zone.as_deref())
+        && matches!(source.count.as_ref(), ast::Amount::Fixed(one) if one.value == 1)
+        && source.up_to.is_none()
+        && source.group_constraints.is_none()
+        && source.random.is_none()
 }
 
 fn any_graveyard(zone: Option<&ast::ZoneRef>) -> bool {

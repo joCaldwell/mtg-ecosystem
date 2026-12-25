@@ -178,8 +178,8 @@ impl RulesTxn {
     }
 }
 
-/// CR 107.3a, 701.23a: use the same announced X for the offer,
-/// the answer and recovery. Only the main filter can have a bound.
+/// CR 107.3a, 608.2h, 701.23a: what the search is for, read the same way for
+/// the offer, the answer and recovery.
 fn measured_search_bounds(
     txn: &RulesTxn,
     task: &Task,
@@ -187,20 +187,8 @@ fn measured_search_bounds(
     search: &SearchSpec,
     maximum: u32,
 ) -> Result<SearchBounds, String> {
-    if search.filter.computed_bounds().next().is_none() {
-        return txn.search_bounds(chooser, search, maximum);
-    }
-    let Resolved::Present(filter) = txn.measured_filter(task, &search.filter)? else {
-        return Err("missing announced X in search filter".into());
-    };
-    txn.search_bounds(
-        chooser,
-        &SearchSpec {
-            filter,
-            ..search.clone()
-        },
-        maximum,
-    )
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    txn.search_bounds(&binder.for_player(chooser), chooser, search, maximum)
 }
 
 fn begin_search(
@@ -239,7 +227,7 @@ fn begin_search(
 /// kept for every searcher. An absent operand counts nothing, so the
 /// search finds nothing.
 fn search_maximum(txn: &RulesTxn, task: &Task, search: &SearchSpec) -> Result<u32, String> {
-    Ok(match txn.evaluated_amount(task, &search.maximum)? {
+    Ok(match txn.number(task, &search.maximum)? {
         Resolved::Present(count) => RulesTxn::search_count(&count),
         Resolved::Absent(_) => 0,
     })
@@ -283,18 +271,12 @@ fn later_searchers(
     let Resolved::Present(denoted) = txn.denoted_players(task, player)? else {
         return Ok(vec![]);
     };
-    let from = after.map_or(0, |after| apnap_rank(txn, after) + 1);
+    let from = after.map_or(0, |after| usize::from(txn.apnap_rank(after)) + 1);
     Ok(txn
         .apnap_seats()
         .skip(from)
         .filter(|seat| denoted.contains(seat) && txn.is_live(*seat))
         .collect())
-}
-
-fn apnap_rank(txn: &RulesTxn, player: PlayerId) -> usize {
-    txn.apnap_seats()
-        .position(|seat| seat == player)
-        .unwrap_or(usize::MAX)
 }
 
 /// CR 101.4: the next live searcher picks. After the last, entry questions

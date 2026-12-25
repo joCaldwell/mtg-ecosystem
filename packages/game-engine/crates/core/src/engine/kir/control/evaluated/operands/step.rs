@@ -48,7 +48,7 @@ fn damage_performable(
 ) -> Result<bool, String> {
     let mut positive = vec![];
     for hit in hits {
-        let Resolved::Present(n) = txn.evaluated_amount(task, &hit.amount)? else {
+        let Resolved::Present(n) = txn.number(task, &hit.amount)? else {
             return Ok(false);
         };
         if n > Quantity::zero() {
@@ -77,14 +77,14 @@ fn counters_performable(
     for part in parts {
         if part.amount.reads_per_recipient(&part.counter) {
             for id in txn.counter_recipients(task, &part.on)? {
-                if perform::recipient_amount(txn, task, part, id)? > Quantity::zero() {
+                if perform::own_amount(txn, task, part, id)? > Quantity::zero() {
                     positive.push(part);
                     break;
                 }
             }
             continue;
         }
-        let Resolved::Present(n) = txn.evaluated_amount(task, &part.amount)? else {
+        let Resolved::Present(n) = txn.number(task, &part.amount)? else {
             return Ok(false);
         };
         if n > Quantity::zero() {
@@ -128,7 +128,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
         return counters_performable(txn, task, parts);
     }
     let amount = match operands.amount() {
-        Some(amount) => match txn.evaluated_amount(task, amount)? {
+        Some(amount) => match txn.number(task, amount)? {
             // CR 119.5: a life total can become zero or less.
             Resolved::Present(n)
                 if n > Quantity::zero() || signature.verb == EvaluatedVerb::SetLife =>
@@ -299,7 +299,7 @@ fn evaluate_player_action_life(
 ) -> Result<(), String> {
     let mut changes = Vec::new();
     for (_, member) in members {
-        let read = txn.evaluated_amount(&member, amount)?;
+        let read = txn.number(&member, amount)?;
         let Some(each) = RulesTxn::present_operand(quantity, read)? else {
             continue;
         };
@@ -461,7 +461,7 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         );
     }
     let amount = match operands.amount() {
-        Some(amount) => txn.evaluated_amount(&task, amount)?,
+        Some(amount) => txn.number(&task, amount)?,
         // A whole-zone action has no quantity operand.
         None => Resolved::Present(Quantity::zero()),
     };
@@ -512,7 +512,7 @@ pub(in crate::engine::kir::control::evaluated) fn member_draw_count(
         .iter()
         .find(|slot| slot.quantity.is_some())
         .ok_or("invalid evaluated signature")?;
-    let read = txn.evaluated_amount(member, amount)?;
+    let read = txn.number(member, amount)?;
     match RulesTxn::present_operand(quantity, read)? {
         Some(count) => quantity_rule(quantity, count),
         None => Ok(Quantity::zero()),

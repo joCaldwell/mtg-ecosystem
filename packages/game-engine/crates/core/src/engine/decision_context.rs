@@ -3,7 +3,9 @@
 //!
 //! Child modules:
 //! - `candidates`: candidate label dispatch and per-candidate-kind formatters.
+//! - `reminders`: what a triggered keyword does, for a line that only names it.
 //! - `sources`: `DecisionSource`, instruction lines, and frame/effect provenance.
+//! - `stopped`: which held cards a rule forbids to cast, and which rule.
 //! - `triggers`: trigger source labels, trigger ordering labels, and trigger candidates.
 //! - `wording`: decision prompts, buttons, slots, and per-domain wording.
 
@@ -12,12 +14,14 @@ use crate::engine::{
     DecisionSourceKind, Definition, DepartedObject, EffectKey, EffectiveTriggerAbility, Frame,
     ManaCost, Object, ObjectBefore, ObjectHandle, ObjectId, PendingTrigger, PlayerId, Quantity,
     Reason, Rules, RulesTxn, StackInstance, Viewer, Zone, ability_layers, copiable_identity,
-    face_down, rooms, tokens,
+    costs::OpenCut, face_down, rooms, tokens,
 };
 use mtg_contracts::ClauseAt;
 
 mod candidates;
+mod reminders;
 mod sources;
+mod stopped;
 mod triggers;
 mod wording;
 
@@ -26,7 +30,9 @@ pub use wording::PickRoute;
 pub(super) use wording::declared_options;
 pub use wording::refusal_reason;
 pub(crate) use wording::verb_words;
-pub(in crate::engine) use wording::{answer_words, option_offer, option_words, plain_mana};
+pub(in crate::engine) use wording::{
+    answer_words, cost_words, option_offer, option_words, plain_mana,
+};
 
 impl RulesTxn {
     /// A replacement effect's source object, when this viewer can see it.
@@ -58,6 +64,16 @@ impl RulesTxn {
         trigger: &PendingTrigger,
     ) -> CandidateLabel {
         triggers::trigger_order_source_label(self, viewer, trigger)
+    }
+
+    /// CR 602.5: the rules that forbid activating abilities `object` has.
+    #[inline]
+    pub(in crate::engine) fn visible_activation_bans(
+        &self,
+        object: ObjectId,
+        statics: Option<&[crate::CardId]>,
+    ) -> Result<Vec<mtg_view::VisibleActivationBan>, String> {
+        stopped::activation_bans(self, object, statics)
     }
 
     #[inline]
@@ -196,8 +212,25 @@ fn permitted_decision_context(
             txn.candidate_label(viewer, c, rc)
         })
         .collect();
+    let prices = (rules.as_ref()).and_then(|rules| txn.target_prices(rules).ok());
+    for (label, (total, open)) in context
+        .candidates
+        .iter_mut()
+        .zip(prices.unwrap_or_default())
+    {
+        label.price_open = open > OpenCut::Rise;
+        label.mana = (!label.price_open).then_some(total);
+    }
+    let asking = txn.active_kernel_task().and_then(|task| task.asking());
+    context.vote = asking.and_then(|asking| asking.vote);
     wording::describe(txn, decision, rules.as_ref(), &mut context);
     context.among = play_pool(txn, viewer);
+    if matches!(decision.reason, Reason::Priority) {
+        context.stopped = stopped::rows(txn, viewer, decision).unwrap_or_default();
+    }
+    context.waiting = triggers::waiting(txn)
+        .and_then(|n| n.try_into().ok())
+        .unwrap_or(0);
     context.progress = match &txn.state.rules.frame {
         Frame::Kernel { task } => task.repeat_progress(txn),
         _ => None,

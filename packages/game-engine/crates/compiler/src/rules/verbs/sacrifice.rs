@@ -39,6 +39,18 @@ pub(super) fn lower(
     {
         return Ok(instruction);
     }
+    if let Some((what, _)) = crate::operands::chosen_cards_of(what) {
+        return Ok(wrap(
+            cx,
+            Verb::Sacrifice {
+                player,
+                count: None,
+                up_to: false,
+                what,
+            },
+            optional.is_some(),
+        ));
+    }
     if let ast::ObjectRef::All(set) = what.as_ref() {
         if optional.is_some()
             || set.filter.zone.is_some()
@@ -104,12 +116,12 @@ pub(super) fn lower(
             member_sacrifice(cx, sacrifice, selection, &greatest, var)
         });
     }
-    let count = (!any)
-        .then(|| pilot_amount(cx, &selection.count))
-        .transpose()?;
+    let count = (!any).then(|| cx.number(&selection.count)).transpose()?;
     let mut source_filter = (*selection.filter).clone();
+    let compared = compared(cx, &selection.filter, &mut source_filter)?;
     let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     let mut filter = lower_sacrifice_filter(&source_filter, cx.context)?;
+    filter.0.extend(compared);
     filter.0.extend(other);
     Ok(wrap(
         cx,
@@ -245,7 +257,9 @@ fn lower_sacrifice_filter(filter: &ast::ObjectFilter, context: Context) -> Resul
                 Some([status]) if status == "attacking" => {
                     Ok(Pred(vec![Atom::Attacking { defender: None }]))
                 }
-                Some([status]) if status == "blocking" => Ok(Pred(vec![Atom::Blocking])),
+                Some([status]) if status == "blocking" => {
+                    Ok(Pred(vec![Atom::Blocking { attacker: None }]))
+                }
                 _ => Err(operand("sacrifice_filter", "combat_status")),
             })
             .collect::<Result<_, _>>()?;
@@ -305,12 +319,12 @@ fn member_sacrifice(
     if player != member {
         return Err(operand("sacrifice_filter", "member"));
     }
-    let count = pilot_amount(cx, &selection.count)?;
+    let count = cx.number(&selection.count)?;
     let mut source_filter = greatest.rest.clone();
     let other = referent::other_atom(cx, &selection.filter, &mut source_filter)?;
     own_population(&source_filter, greatest, who)?;
     let property = greatest.property;
-    let value = pilot_amount(cx, &property.comparison.value)?;
+    let value = cx.number(&property.comparison.value)?;
     let member_controls = |filter: &Pred| {
         filter.0.contains(&Atom::ControlledBy {
             player: member.clone(),

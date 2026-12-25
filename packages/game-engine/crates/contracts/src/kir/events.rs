@@ -28,7 +28,6 @@ mod check_damage;
 mod check_zones;
 mod facts;
 
-pub(super) use check::any_atom;
 pub(super) use check::check_created_event;
 pub use check::{check_event, check_trigger_cause};
 
@@ -48,9 +47,11 @@ pub enum ProducedType {
     Is {
         color: Color,
     },
-    /// CR 607.2d: the color the source chose as it entered, read in by
-    /// [`EventPattern::with_source_choice`].
-    SourceChosen {},
+    /// CR 607.2d: the color the source keeps as the answer `of`, read in by
+    /// [`EventPattern::with_kept`].
+    Chosen {
+        of: Ref,
+    },
 }
 
 impl ProducedType {
@@ -59,7 +60,7 @@ impl ProducedType {
     pub fn among(self, mut produced: impl Iterator<Item = Color>) -> bool {
         match self {
             Self::Is { color } => produced.any(|mana| mana == color),
-            Self::SourceChosen {} => false,
+            Self::Chosen { .. } => false,
         }
     }
 }
@@ -119,11 +120,17 @@ impl AttackDefenderTest {
     /// CR 506.2, 508.1b: an object filter can compare a destination
     /// with "you", your opponents or any player using the combat record.
     pub fn filter_readable(&self) -> bool {
-        let readable = |who: &PlayerExpr| {
-            *who == PlayerExpr::EachPlayer || who.is_you() || who.is_opponents_of_you()
-        };
+        let readable =
+            |who: &PlayerExpr| super::described::everyone(who) || who.answer_link().is_some();
         matches!(&self.player, Some(AttackPlayerTest::Player { who }) if readable(who))
             && self.planeswalker_controller.as_ref().is_none_or(readable)
+    }
+
+    /// CR 607.2d: whether it compares a destination with a chosen player.
+    pub(in crate::kir) fn reads_chosen(&self) -> bool {
+        let chosen = |who: &PlayerExpr| who.answer_link().is_some();
+        matches!(&self.player, Some(AttackPlayerTest::Player { who }) if chosen(who))
+            || self.planeswalker_controller.as_ref().is_some_and(chosen)
     }
 
     /// CR 506.4, 613.1b: a planeswalker destination depends on another
@@ -170,6 +177,8 @@ pub enum KeywordAction {
     ManifestDread,
     /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
     Exert,
+    /// CR 701.4a: a permanent chosen as a cost. A revealed card is a reveal.
+    Behold,
     /// CR 701.22a, d.
     Scry,
     /// CR 701.24a, e: a player's own library, of any size.
@@ -180,6 +189,8 @@ pub enum KeywordAction {
     Proliferate,
     /// CR 700.13: a spell or ability targeted something of an opponent's.
     CommitCrime,
+    /// CR 701.30d.
+    WinClash,
 }
 
 impl KeywordAction {
@@ -190,7 +201,10 @@ impl KeywordAction {
 
     /// Done to one permanent, which its event names.
     pub fn has_participant(self) -> bool {
-        matches!(self, Self::Explore | Self::Connive | Self::Exert)
+        matches!(
+            self,
+            Self::Explore | Self::Connive | Self::Exert | Self::Behold
+        )
     }
 
     /// Its record needs no evidence of the instruction that did it.
@@ -338,19 +352,10 @@ pub enum EventPattern {
     /// CR 509.1h, 509.3g: no blockers were declared for this attacker.
     AttacksUnblocked { attacker: Pred },
     /// CR 601.2i: a player casts a spell. The spell is matched on its frozen
-    /// characteristics on the stack.
+    /// characteristics on the stack and on its targets as it becomes cast.
     Cast {
         caster: PlayerExpr,
         spell: Pred,
-        /// CR 115.1, 601.2c: "a spell that targets this [permanent]": the
-        /// source is among the permanents the spell targets as it becomes
-        /// cast.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        targets_source: bool,
-        /// CR 115.1, 601.2c: "a spell that targets a [filtered permanent]":
-        /// some permanent the spell targets as it becomes cast matches.
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        target: Pred,
         /// CR 601.2a: the zone the spell was cast from matches, "your"
         /// zones read against the ability's controller. (D) At most one of
         /// `from` and `not_from` is set.
@@ -597,30 +602,33 @@ pub enum EventPattern {
 }
 
 impl EventPattern {
-    /// CR 607.2d: the pattern with its source's linked choice read in: a
-    /// chosen type ([`Pred::with_source_choice`]) or a chosen color
-    /// ([`ProducedType::SourceChosen`]).
-    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Self {
+    /// CR 607.2d: the pattern with the answers its source keeps read in:
+    /// qualities of its objects ([`Pred::with_kept`]) and a color of mana
+    /// ([`ProducedType::Chosen`]).
+    pub fn with_kept(&self, kept: &impl Fn(u32) -> Option<PickedValue>) -> Self {
         let mut linked = self.clone();
-        linked.each_pred(&mut |p| *p = p.with_source_choice(chosen));
-        if let Some(ChosenValue::Colors { colors }) = chosen
-            && let [color] = colors.as_slice()
-        {
-            linked.bind_produced(*color);
-        }
+        linked.each_pred(&mut |p| *p = p.with_kept(kept));
+        linked.bind_produced(kept);
         linked
     }
 
-    fn bind_produced(&mut self, color: Color) {
+    fn bind_produced(&mut self, kept: &impl Fn(u32) -> Option<PickedValue>) {
         match self {
             Self::BecomesTapped {
-                produced: Some(produced @ ProducedType::SourceChosen {}),
+                produced: Some(produced),
                 ..
-            } => *produced = ProducedType::Is { color },
-            Self::Grouped { pattern, .. } => pattern.bind_produced(color),
+            } => {
+                if let ProducedType::Chosen { of } = produced
+                    && let Some(color) =
+                        (of.answer_link().and_then(kept)).and_then(|value| value.color())
+                {
+                    *produced = ProducedType::Is { color };
+                }
+            }
+            Self::Grouped { pattern, .. } => pattern.bind_produced(kept),
             Self::AnyOf { first, second } => {
-                first.bind_produced(color);
-                second.bind_produced(color);
+                first.bind_produced(kept);
+                second.bind_produced(kept);
             }
             _ => {}
         }
@@ -628,19 +636,21 @@ impl EventPattern {
 
     /// CR 607.2d: whether every alternative is a tap for mana of the color
     /// the source chose, so that color is the triggering mana's.
-    pub fn produces_source_chosen(&self) -> bool {
-        self.alternatives().all(Self::names_source_chosen)
+    pub fn produces_chosen(&self) -> Option<Ref> {
+        let mut named = self.alternatives().map(Self::names_chosen_mana);
+        let first = named.next()??;
+        named.all(|other| other == Some(first)).then_some(first)
     }
 
-    /// Whether this one event names the color the source chose.
-    pub(crate) fn names_source_chosen(&self) -> bool {
-        matches!(
-            self,
+    /// The answer whose color this one event's mana has.
+    pub(crate) fn names_chosen_mana(&self) -> Option<Ref> {
+        match self {
             Self::BecomesTapped {
-                produced: Some(ProducedType::SourceChosen {}),
+                produced: Some(ProducedType::Chosen { of }),
                 ..
-            }
-        )
+            } => Some(*of),
+            _ => None,
+        }
     }
 
     fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
@@ -697,10 +707,7 @@ impl EventPattern {
                     f(required);
                 }
             }
-            Self::Cast { spell, target, .. } => {
-                f(spell);
-                f(target);
-            }
+            Self::Cast { spell, .. } => f(spell),
             Self::BlockingPair {
                 attacker, blocker, ..
             } => {
@@ -760,10 +767,14 @@ impl EventPattern {
     }
 
     fn names_player(&self, who: &PlayerExpr) -> bool {
+        self.players_any(&|player| player == who)
+    }
+
+    /// Whether `named` holds for a player this event names.
+    pub(in crate::kir) fn players_any(&self, named: &impl Fn(&PlayerExpr) -> bool) -> bool {
         use EventPattern::*;
-        let named = |p: &PlayerExpr| p == who;
         let filter = |p: &Pred| {
-            any_atom(p, &|a| {
+            p.has(&|a| {
                 matches!(a, Atom::ControlledBy { player }
                     | Atom::OwnedBy { player }
                     | Atom::CommanderOf { player } if named(player))
@@ -774,8 +785,8 @@ impl EventPattern {
                 || d.planeswalker_controller.as_ref().is_some_and(named)
         };
         match self {
-            AnyOf { first, second } => first.names_player(who) || second.names_player(who),
-            Grouped { pattern, .. } => pattern.names_player(who),
+            AnyOf { first, second } => first.players_any(named) || second.players_any(named),
+            Grouped { pattern, .. } => pattern.players_any(named),
             CountersPlaced { object, placer, .. } => {
                 filter(object) || placer.as_ref().is_some_and(named)
             }
@@ -804,12 +815,7 @@ impl EventPattern {
                     || including.as_ref().is_some_and(filter)
                     || defender.as_ref().is_some_and(destination)
             }
-            Cast {
-                caster,
-                spell,
-                target,
-                ..
-            } => named(caster) || filter(spell) || filter(target),
+            Cast { caster, spell, .. } => named(caster) || filter(spell),
             Copy {
                 copier: player,
                 spell: object,
@@ -933,8 +939,8 @@ impl EventPattern {
     /// CR 601.2i: "when you cast this spell", from the stack.
     pub fn casts_source(&self) -> bool {
         self.alternatives().all(|event| {
-            matches!(event, Self::Cast { caster, spell, targets_source: false, target, .. }
-                if caster.is_you() && *spell == Pred::source() && target.is_empty())
+            matches!(event, Self::Cast { caster, spell, .. }
+                if caster.is_you() && *spell == Pred::source())
         })
     }
 
@@ -1064,6 +1070,10 @@ impl EventPattern {
             active: PlayerExpr::you(Context::Triggered),
         }
     }
+    pub fn enters(&self) -> bool {
+        matches!(self, Self::Enters { .. })
+    }
+
     /// "When this permanent enters" (CR 603.6a, 201.5).
     pub fn self_enters() -> Self {
         Self::Enters {

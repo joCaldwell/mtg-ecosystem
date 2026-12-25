@@ -5,7 +5,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::pay_reads::{COLORS, Offered, Offers, SpentWish, Strict, serves, stricter, strictest};
 use crate::pay_split::{
-    For, Lot, OwnCosts, Reach, Split, free_pool, fund, give_part, pay_own, split, take_part,
+    For, Lot, OwnCosts, Reach, SourceUse, Split, free_pool, fund, give_part, pay_own, split,
+    take_part,
 };
 use crate::{Action, Candidate, Decision, ManaOption, ManaPool, PayAnswer, PayStep, Shape, Viewer};
 use crate::{
@@ -34,34 +35,56 @@ pub struct PlannedMana {
     /// symbols; empty leaves the announcement to the seat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid: Vec<HybridPayment>,
-    /// The part of the cost the seat picked its mana for: one unit for a
-    /// color, as many as fit for generic. Mana left over pays anything.
+    /// What the seat picked its mana for: one unit for a color, as many as fit
+    /// for generic or a source's own cost. Mana left over pays any part, and
+    /// by hand another source's own cost only as a [`ReservePick`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pays: Option<CostPart>,
+    pub pays: Option<ManaUse>,
 }
 
 /// Mana already floating that the seat picked for one part of the payment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReservePick {
-    /// Index into the decision's `ManaPool`.
-    pub group: u32,
-    pub pays: ReserveUse,
+    pub mana: PickedMana,
+    pub pays: ManaUse,
     pub amount: Quantity,
 }
 
-/// What picked reserve mana pays.
+/// Mana that is picked by itself, not with the activation that makes it.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "from", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PickedMana {
+    /// Mana already floating, by its index in the decision's `ManaPool`.
+    Pool { group: u32 },
+    /// Mana that a staged source makes beyond what its own pick takes.
+    Spare { source: ObjectHandle, color: Color },
+}
+
+/// What picked mana pays.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "use", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ReserveUse {
+pub enum ManaUse {
     Part {
         part: CostPart,
     },
-    /// The own mana cost of a staged source.
+    /// The own mana cost of a staged source, of its first use not yet paid.
     Source {
         source: ObjectHandle,
     },
+}
+
+impl ManaUse {
+    fn is_generic(&self) -> bool {
+        matches!(
+            self,
+            Self::Part {
+                part: CostPart::Generic
+            }
+        )
+    }
 }
 
 /// Where the mana that pays comes from.
@@ -96,6 +119,17 @@ pub struct FundedSource {
     pub paid: Vec<PaidMana>,
 }
 
+/// A planned source whose own mana cost isn't paid yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WaitingSource {
+    pub source: ObjectHandle,
+    /// What is still owed once `paid` pays.
+    pub cost: ManaCost,
+    /// The mana picked for it, which is in no `left`.
+    pub paid: Vec<PaidMana>,
+}
+
 /// What a plan pays, exactly as auto-pay spends it, told in the symbols the
 /// seat owes: `any_mana.owed` when mana of any kind pays (CR 609.4b), else
 /// the decision's cost.
@@ -112,13 +146,13 @@ pub struct PaymentProgress {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Vec<PaidMana>>,
     pub remaining: ManaCost,
-    /// The mana cost of the newest planned source its earlier mana can't fund yet.
+    /// The newest planned source that can't be paid for yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub funding: Option<ManaCost>,
+    pub funding: Option<WaitingSource>,
     /// Each planned source whose own mana cost is paid.
     pub funded: Vec<FundedSource>,
-    /// The mana still floating once the plan has paid, except reserve mana
-    /// picked for a source that still waits: such a source isn't in `funded`.
+    /// The mana still floating once the plan has paid, except what is picked
+    /// for a source that still waits: such a source isn't in `funded`.
     pub left: Vec<PaidMana>,
     /// Planned sources never activated, because the rest pays without them.
     pub idle: Vec<ObjectHandle>,
@@ -138,8 +172,10 @@ pub enum UsableMana {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hybrid: Vec<HybridPayment>,
     },
-    /// Named as in [`ReservePick`].
+    /// Named as in [`PickedMana`].
     Pool { group: u32 },
+    /// Named as in [`PickedMana`].
+    Spare { source: ObjectHandle, color: Color },
 }
 
 /// What the seat can still pick some mana for.
@@ -166,8 +202,8 @@ pub struct StagedPayment {
     /// Core's suggested activations after the staged ones: the advised plan
     /// minus staged sources, pruned to what the cost still needs.
     pub fill: Vec<PlannedMana>,
-    /// When the seat pays by hand: the reserve mana that `projected` uses
-    /// beyond the seat's own picks.
+    /// When the seat pays by hand: the reserve mana, and the spare mana for a
+    /// source's own cost, that `projected` uses beyond the seat's own picks.
     pub fill_reserve: Vec<ReservePick>,
     /// Full replacement reservations for this fill, including existing taps.
     /// Empty leaves reservations unchanged.
@@ -180,7 +216,8 @@ pub struct StagedPayment {
     /// commits. None for a tie, a side effect, mana chosen on activation,
     /// or restricted mana this purchase can't spend.
     pub recommended: Vec<PlannedMana>,
-    /// Each activation of an unstaged source, and each kind of reserve mana.
+    /// Each activation of an unstaged source, and each kind of reserve and
+    /// spare mana.
     pub uses: Vec<ManaUses>,
     /// Who reads the mana spent and gets less from this payment, proposed
     /// part included, than the offered mana may give.
@@ -192,8 +229,8 @@ pub struct StagedPayment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SureMana {
     pub symbols: Vec<Color>,
-    /// CR 605.4a: the mana it makes besides, one for each trigger that asks
-    /// the seat for its color.
+    /// CR 605.4a: the mana it makes besides, whose color a trigger asks the
+    /// seat for: one entry for each mana.
     pub asked: Vec<AskedMana>,
 }
 
@@ -394,7 +431,7 @@ impl Production<'_> {
     /// Whether it may give up a permanent other than its source, and with it
     /// a multiplier or tap trigger.
     fn gives_up_another(&self) -> bool {
-        (self.option.effects).contains(&ManaEffect::Sacrifice { source: false })
+        self.option.effects.iter().any(ManaEffect::takes_another)
     }
 
     /// What this payment asks of a mana's source that its source is.
@@ -415,12 +452,12 @@ impl Production<'_> {
     }
 
     /// What the step costs beyond the tap, the dearest first: a counter, a
-    /// sacrifice, other harm, nothing. The planner compares plans the same way.
+    /// permanent or card given up, other harm, nothing. The planner compares plans the same way.
     fn harm(&self) -> usize {
         let any = |test: fn(&ManaEffect) -> bool| self.option.effects.iter().any(test);
         if any(|effect| matches!(effect, ManaEffect::RemoveCounters)) {
             0
-        } else if any(|effect| matches!(effect, ManaEffect::Sacrifice { .. })) {
+        } else if any(|effect| effect.takes_source() || effect.takes_another()) {
             1
         } else {
             2 + usize::from(!self.harmful())
@@ -433,7 +470,7 @@ impl Production<'_> {
 struct Picks {
     /// The reserve, with picked mana set aside.
     reserve: Vec<Lot>,
-    /// By planned step: the units its pick takes, as (color, use, count).
+    /// By planned step: the units picks take, as (color, use, count).
     steps: Vec<Vec<(Color, For, Quantity)>>,
     /// The payment's cost that no tap pays.
     whole: ManaCost,
@@ -443,6 +480,20 @@ struct Picks {
 }
 
 impl Picks {
+    /// Leaves out of `units` what picks of step `at` take already.
+    fn leave_out(&self, at: usize, units: &mut Vec<Color>) {
+        for (color, _, amount) in &self.steps[at] {
+            let mut due = amount.clone();
+            units.retain(|unit| {
+                let taken = unit == color && due.is_positive();
+                if taken {
+                    due.subtract(&1.into());
+                }
+                !taken
+            });
+        }
+    }
+
     /// The mana to keep at the end of a plan that pays `cost`: its colored
     /// symbols that no pick pays, nor restricted `made` or reserve mana,
     /// which pays no source's own cost.
@@ -493,7 +544,7 @@ impl Picks {
 
 /// A planned source whose own cost isn't paid yet.
 struct Waiting {
-    source: ObjectHandle,
+    source: SourceUse,
     cost: ManaCost,
     lots: Vec<Lot>,
 }
@@ -510,9 +561,9 @@ impl Waiting {
     }
 
     /// Goes back over the source's activation.
-    fn undo(&self, kept: &mut Kept, reserve: &[Lot]) {
+    fn undo(&self, kept: &mut Kept, picked: &[Lot]) {
         self.undo_made(kept);
-        kept.owe(&unpicked(self, reserve));
+        kept.owe(&unpicked(self, picked));
     }
 }
 
@@ -536,6 +587,8 @@ struct Run {
     split: Split,
     taps: Vec<TapPick>,
     funded: Vec<FundedSource>,
+    /// The reserve and spare mana that own costs took unpicked, as picks.
+    drawn: Vec<ReservePick>,
     waiting: Vec<Waiting>,
     idle: Vec<ObjectHandle>,
     owns: OwnCosts,
@@ -733,12 +786,14 @@ impl<'a> Staging<'a> {
             || self.reserve.is_some_and(|picks| !picks.is_empty())
     }
 
-    /// The reserve, and by source the mana its pick takes once made.
-    pub(crate) fn picked_lots(&self) -> (Vec<Lot>, Vec<(ObjectHandle, Vec<Lot>)>) {
+    /// The reserve, and by source the mana that picks take once it is made,
+    /// and what they leave spare.
+    pub(crate) fn picked_lots(&self) -> (Vec<Lot>, Vec<(SourceUse, Vec<Lot>)>) {
         let steps = (0..self.staged.len()).filter_map(|at| {
             let (_, lots) = self.step_lots(self.staged, at, &self.picks, &Named::new())?;
-            let picked: Vec<_> = lots.into_iter().filter(|lot| lot.pick.is_some()).collect();
-            (!picked.is_empty()).then(|| (self.staged[at].source.clone(), picked))
+            let held = |lot: &Lot| lot.pick.is_some() || lot.spare && !lot.amount.is_zero();
+            let picked: Vec<_> = lots.into_iter().filter(held).collect();
+            (!picked.is_empty()).then(|| (source_use(self.staged, at), picked))
         });
         (self.picks.reserve.clone(), steps.collect())
     }
@@ -794,51 +849,86 @@ impl<'a> Staging<'a> {
             take_part(&mut picks.cost, slot(part), &1.into());
         }
         picks.whole = picks.cost.clone();
-        let mut own_costs = BTreeMap::new();
+        let mut own_costs = OwnDue::default();
+        let sources = reserve.iter().map(|pick| Some(&pick.pays));
+        if (sources.chain(plan.iter().map(|step| step.pays.as_ref())))
+            .any(|pays| matches!(pays, Some(ManaUse::Source { .. })))
+        {
+            for (at, step) in plan.iter().enumerate() {
+                if let Some(cost) = self.production(step)?.cost {
+                    own_costs.0.push((at, source_use(plan, at), cost));
+                }
+            }
+        }
         for generic in [false, true] {
             for pick in reserve {
-                let mana = self.pool.0.get(pick.group as usize)?;
+                let PickedMana::Pool { group } = &pick.mana else {
+                    continue;
+                };
+                let mana = self.pool.0.get(*group as usize)?;
                 if !pick.amount.is_positive() {
                     return None;
                 }
-                let (pick_for, fits) = match &pick.pays {
-                    ReserveUse::Part { part } if (*part == CostPart::Generic) == generic => {
+                let taken = match &pick.pays {
+                    ManaUse::Part { part } if (*part == CostPart::Generic) == generic => {
                         let fund = mana.fund();
-                        picks.place(self, *part, (fund.color, fund.from), &pick.amount)
+                        vec![picks.place(self, *part, (fund.color, fund.from), &pick.amount)]
                     }
-                    ReserveUse::Source { source } if !generic && mana.rule.is_none() => {
-                        if !own_costs.contains_key(source) {
-                            let step = plan.iter().find(|step| step.source == *source)?;
-                            own_costs.insert(source, self.production(step)?.cost?);
-                        }
-                        let mut over = pick.amount.clone();
-                        pay_own(own_costs.get_mut(source)?, mana.color, &mut over);
-                        let mut fits = pick.amount.clone();
-                        fits.subtract(&over);
-                        (For::Own(source.clone()), fits)
+                    ManaUse::Source { .. } if mana.rule.is_some() => return None,
+                    ManaUse::Source { source } if !generic => {
+                        own_costs.pay(source, None, mana.color, &pick.amount)
                     }
-                    ReserveUse::Source { .. } if mana.rule.is_some() => return None,
                     _ => continue,
                 };
-                if fits != pick.amount
-                    || !Lot::set_aside(&mut picks.reserve, &mana.key, &pick_for, &fits)
-                {
+                let mut fits = Quantity::zero();
+                for (pick_for, amount) in taken {
+                    fits.add(&amount);
+                    if !amount.is_zero()
+                        && !Lot::set_aside(&mut picks.reserve, &mana.key, &pick_for, &amount)
+                    {
+                        return None;
+                    }
+                }
+                if fits != pick.amount {
                     return None;
                 }
             }
+            // Before the steps: one picked since takes only what these leave.
+            for pick in reserve.iter().filter(|p| p.pays.is_generic() == generic) {
+                if let PickedMana::Spare { source, color } = &pick.mana {
+                    self.fit_spare(plan, &mut picks, &mut own_costs, (source, *color), pick)?;
+                }
+            }
             for (at, step) in plan.iter().enumerate() {
-                let Some(part) = step.pays.filter(|p| (*p == CostPart::Generic) == generic) else {
+                let Some(pays) = (step.pays.as_ref()).filter(|p| p.is_generic() == generic) else {
                     continue;
                 };
                 let production = self.production(step)?;
-                if production.option.restricted && !production.option.eligible {
-                    return None;
-                }
-                // The kind of what is added to restricted mana isn't known.
-                let mut units = if production.option.restricted {
-                    production.mana.to_vec()
-                } else {
-                    self.units(plan, at, &production).0.to_vec()
+                let mut units = self.pickable(plan, at, &production)?;
+                picks.leave_out(at, &mut units);
+                let part = match pays {
+                    ManaUse::Part { part } => *part,
+                    ManaUse::Source { source } => {
+                        if production.option.restricted {
+                            return None;
+                        }
+                        // Its own symbols first, then what the payment's
+                        // symbols don't need.
+                        units.sort_by_key(|unit| {
+                            let own = own_costs.asks(source, at, *unit);
+                            (!own, picks.cost.colored.contains(unit))
+                        });
+                        let before = picks.steps[at].len();
+                        for color in units {
+                            let taken = own_costs.pay(source, Some(at), color, &1.into());
+                            let taken = taken.into_iter().map(|(own, amount)| (color, own, amount));
+                            picks.steps[at].extend(taken);
+                        }
+                        if picks.steps[at].len() == before {
+                            return None;
+                        }
+                        continue;
+                    }
                 };
                 match part {
                     CostPart::Color(_) => {
@@ -855,6 +945,7 @@ impl<'a> Staging<'a> {
                     CostPart::Generic | CostPart::Only(_) => {
                         if self.slot(part) != CostPart::Generic {
                             units = production.mana.to_vec();
+                            picks.leave_out(at, &mut units);
                         }
                         units.sort_by_key(|unit| picks.cost.colored.contains(unit));
                     }
@@ -870,10 +961,78 @@ impl<'a> Staging<'a> {
                 if taken.is_empty() {
                     return None;
                 }
-                picks.steps[at] = taken;
+                picks.steps[at].extend(taken);
             }
         }
         Some(picks)
+    }
+
+    /// Fits a pick of the mana that `source` makes beyond its own pick, which
+    /// keeps a unit that can pay for it.
+    fn fit_spare(
+        &self,
+        plan: &[PlannedMana],
+        picks: &mut Picks,
+        own_costs: &mut OwnDue,
+        (source, color): (&ObjectHandle, Color),
+        pick: &ReservePick,
+    ) -> Option<()> {
+        let mut due = pick.amount.clone();
+        if !due.is_positive() {
+            return None;
+        }
+        for (at, step) in plan.iter().enumerate() {
+            if step.source != *source {
+                continue;
+            }
+            let production = self.production(step)?;
+            let mut units = self.pickable(plan, at, &production)?;
+            picks.leave_out(at, &mut units);
+            let mut spare = units.iter().filter(|unit| **unit == color).count();
+            // Its own pick, if it has one, is fitted already only if it is for
+            // a symbol and this one for generic mana.
+            let own = step.pays.as_ref();
+            if let Some(pays) = own.filter(|own| own.is_generic() || !pick.pays.is_generic()) {
+                let only = matches!(pays, ManaUse::Part { part }
+                    if self.slot(*part) == CostPart::Color(color));
+                spare -= usize::from(spare > 0 && (only || spare == units.len()));
+            }
+            let amount = Quantity::from(i64::try_from(spare).ok()?).min(due.clone());
+            if !amount.is_positive() {
+                continue;
+            }
+            let taken = match &pick.pays {
+                ManaUse::Part { part } => {
+                    vec![picks.place(self, *part, (color, production.from()), &amount)]
+                }
+                ManaUse::Source { .. } if production.option.restricted => return None,
+                ManaUse::Source { source } => own_costs.pay(source, Some(at), color, &amount),
+            };
+            for (pick_for, fits) in taken.into_iter().filter(|(_, fits)| !fits.is_zero()) {
+                due.subtract(&fits);
+                picks.steps[at].push((color, pick_for, fits));
+            }
+        }
+        due.is_zero().then_some(())
+    }
+
+    /// The mana of `plan[at]` that a pick may take; none when this payment
+    /// can't spend it.
+    fn pickable(
+        &self,
+        plan: &[PlannedMana],
+        at: usize,
+        production: &Production<'a>,
+    ) -> Option<Vec<Color>> {
+        if !production.spendable() {
+            return None;
+        }
+        // The kind of what is added to restricted mana isn't known.
+        Some(if production.option.restricted {
+            production.mana.to_vec()
+        } else {
+            self.units(plan, at, production).0.to_vec()
+        })
     }
 
     /// The mana `plan[at]` surely makes, and what the seat is asked the color
@@ -933,6 +1092,7 @@ impl<'a> Staging<'a> {
                 asked: false,
                 amount: 1.into(),
                 pick: None,
+                spare: false,
             });
         }
         for (color, pick, amount) in picks.steps.get(at).into_iter().flatten() {
@@ -963,6 +1123,11 @@ impl<'a> Staging<'a> {
                 None => lots.push(picked),
             }
         }
+        if self.by_hand() && picks.steps.get(at).is_some_and(|taken| !taken.is_empty()) {
+            for lot in lots.iter_mut().filter(|lot| lot.pick.is_none()) {
+                lot.spare = true;
+            }
+        }
         // No pick takes mana before its color is known.
         lots.extend(asked.iter().enumerate().map(|(which, asked)| {
             let named = named.get(&(at, which));
@@ -979,6 +1144,7 @@ impl<'a> Staging<'a> {
                 asked: named.is_none(),
                 amount: 1.into(),
                 pick: None,
+                spare: false,
             }
         }));
         Some((production, lots))
@@ -1221,18 +1387,21 @@ impl<'a> Staging<'a> {
             .map(|at| {
                 let (production, lots) = self.step_lots(plan, at, picks, named)?;
                 Some(Waiting {
-                    source: plan[at].source.clone(),
+                    source: source_use(plan, at),
                     cost: production.cost.unwrap_or_default(),
                     lots,
                 })
             })
             .collect();
+        let made = steps.iter().flatten().flat_map(|step: &Waiting| &step.lots);
+        let mut picked_lots = [&picks.reserve[..], &made.cloned().collect::<Vec<_>>()].concat();
+        picked_lots.retain(|lot| lot.pick.is_some());
         // What the plan needs after each step, from its end.
         let mut later = vec![picks.kept(&due, &steps, reach); plan.len() + 1];
         for (at, step) in steps.iter().enumerate().rev() {
             later[at] = later[at + 1].clone();
             if let Some(step) = step {
-                step.undo(&mut later[at], &picks.reserve);
+                step.undo(&mut later[at], &picked_lots);
             }
         }
         let mut owns = OwnCosts {
@@ -1242,6 +1411,7 @@ impl<'a> Staging<'a> {
         let mut took = false;
         let mut lots = picks.reserve.clone();
         let mut funded = vec![];
+        let mut drawn = vec![];
         let mut idle = vec![];
         let mut waiting: Vec<Waiting> = vec![];
         let picked = |at: usize| picks.steps.get(at).is_some_and(|taken| !taken.is_empty());
@@ -1264,7 +1434,7 @@ impl<'a> Staging<'a> {
                     // The sources below it are paid next, the newest first.
                     let mut kept = later[at + 1].clone();
                     for step in below {
-                        step.undo(&mut kept, &picks.reserve);
+                        step.undo(&mut kept, &picked_lots);
                     }
                     top.undo_made(&mut kept);
                     let paid = fund(&top.source, &top.cost, &lots, reach, &kept);
@@ -1279,10 +1449,16 @@ impl<'a> Staging<'a> {
                     let mut paid = vec![];
                     for (at, amount) in used {
                         lots[at].amount.subtract(&amount);
+                        if lots[at].pick.is_none()
+                            && let Some(mana) = lots[at].picked_as()
+                        {
+                            let source = top.source.0.clone();
+                            add_pick(&mut drawn, mana, ManaUse::Source { source }, &amount);
+                        }
                         add_row(&mut paid, &lots[at], amount);
                     }
                     funded.push(FundedSource {
-                        source: top.source.clone(),
+                        source: top.source.0.clone(),
                         paid,
                     });
                 }
@@ -1295,6 +1471,7 @@ impl<'a> Staging<'a> {
             split,
             taps: vec![],
             funded,
+            drawn,
             waiting,
             idle,
             owns,
@@ -1387,7 +1564,19 @@ impl<'a> Staging<'a> {
             let lot = &run.lots[*at];
             lot.reserve && lot.pick.is_none()
         });
-        let funding = run.waiting.last().map(|top| unpicked(top, &run.lots));
+        let funding = run.waiting.last().map(|top| {
+            let mut paid = vec![];
+            for lot in &run.lots {
+                if matches!(&lot.pick, Some(For::Own(own)) if *own == top.source) {
+                    add_row(&mut paid, lot, lot.amount.clone());
+                }
+            }
+            WaitingSource {
+                source: top.source.0.clone(),
+                cost: unpicked(top, &run.lots),
+                paid,
+            }
+        });
         let mut floating = vec![];
         for (lot, left) in run.lots.iter().zip(left) {
             // What is still picked for an own cost is for a waiting source.
@@ -1414,42 +1603,16 @@ impl<'a> Staging<'a> {
         (progress, told.parts)
     }
 
-    /// The unpicked reserve that `run` spends, as picks.
-    fn reserve_used(&self, run: &Run, parts: Vec<(usize, CostPart, Quantity)>) -> Vec<ReservePick> {
-        let mut picks: Vec<ReservePick> = vec![];
-        let mut add = |group, pays: ReserveUse, amount: Quantity| {
-            let same = |p: &&mut ReservePick| (p.group, &p.pays) == (group, &pays);
-            match picks.iter_mut().find(same) {
-                Some(pick) => pick.amount.add(&amount),
-                None => picks.push(ReservePick {
-                    group,
-                    pays,
-                    amount,
-                }),
-            }
-        };
+    /// The unpicked reserve that `run` spends, and the spare mana its sources'
+    /// own costs take, as picks.
+    fn drawn(run: &Run, parts: Vec<(usize, CostPart, Quantity)>) -> Vec<ReservePick> {
+        let mut picks = vec![];
         for (at, part, amount) in parts {
-            let group = run.lots[at].group.unwrap_or_default();
-            add(group, ReserveUse::Part { part }, amount);
-        }
-        for funded in &run.funded {
-            let own = self.reserve.unwrap_or_default().iter().filter(
-                |pick| matches!(&pick.pays, ReserveUse::Source { source } if *source == funded.source),
-            );
-            for row in &funded.paid {
-                let ManaFrom::Pool { group } = &row.from else {
-                    continue;
-                };
-                let mut amount = row.amount.clone();
-                for pick in own.clone().filter(|pick| pick.group == *group) {
-                    amount.subtract(&pick.amount);
-                }
-                if amount.is_positive() {
-                    let source = funded.source.clone();
-                    add(*group, ReserveUse::Source { source }, amount);
-                }
+            if let Some(mana) = run.lots[at].picked_as() {
+                add_pick(&mut picks, mana, ManaUse::Part { part }, &amount);
             }
         }
+        picks.extend(run.drawn.iter().cloned());
         picks
     }
 
@@ -1781,7 +1944,7 @@ impl<'a> Staging<'a> {
             } else if after.covered() {
                 // The seat pays by hand, so what is proposed is judged as
                 // more picks.
-                let more = self.reserve_used(&after, parts);
+                let more = Self::drawn(&after, parts);
                 let all = [self.reserve.unwrap_or_default(), &more].concat();
                 let by_hand = (self.fit(&plan, &[], &extra, &all))
                     .and_then(|picks| self.run(&plan, &extra, &picks, &[Reach::Made], None))
@@ -1808,13 +1971,14 @@ impl<'a> Staging<'a> {
         } else {
             vec![]
         };
+        let funding = paid.funding.as_ref().map(|waiting| &waiting.cost);
         Some(StagedPayment {
             fill: plan.split_off(staged.len()),
             fill_reserve,
             taps,
             projected,
-            recommended: self.recommended(paid.funding.as_ref(), &run.split.left),
-            uses: self.uses(paid.funding.as_ref()),
+            recommended: self.recommended(funding, &run.split.left),
+            uses: self.uses(funding, &run.lots),
             left_out,
             paid,
         })
@@ -1989,12 +2153,8 @@ impl<'a> Staging<'a> {
     fn spends(&self, step: &PlannedMana, ability: &ManaOption) -> bool {
         self.production(step).is_none_or(|made| {
             made.option.taps && ability.taps
-                || (made.option.effects.iter()).any(|effect| {
-                    matches!(
-                        effect,
-                        ManaEffect::Sacrifice { source: true } | ManaEffect::Other
-                    )
-                })
+                || (made.option.effects.iter())
+                    .any(|effect| effect.takes_source() || *effect == ManaEffect::Other)
         })
     }
 
@@ -2051,9 +2211,9 @@ impl<'a> Staging<'a> {
         Some(*tied.iter().find(spare).unwrap_or(first))
     }
 
-    /// What each activation still open, and each kind of reserve
-    /// mana, can still be picked for.
-    fn uses(&self, funding: Option<&ManaCost>) -> Vec<ManaUses> {
+    /// What each activation still open, and each kind of reserve and spare
+    /// mana among `lots`, can still be picked for.
+    fn uses(&self, funding: Option<&ManaCost>, lots: &[Lot]) -> Vec<ManaUses> {
         let mut parts = vec![];
         for part in (self.picks.owed.colored.iter())
             .map(|color| CostPart::Color(*color))
@@ -2100,17 +2260,23 @@ impl<'a> Staging<'a> {
                 });
             }
         }
-        for lot in &self.picks.reserve {
+        let spare = lots.iter().filter(|lot| lot.spare);
+        for lot in self.picks.reserve.iter().chain(spare) {
             if lot.pick.is_some() || lot.amount.is_zero() {
                 continue;
             }
+            let Some(mana) = lot.picked_as() else {
+                continue;
+            };
+            let mana = match mana {
+                PickedMana::Pool { group } => UsableMana::Pool { group },
+                PickedMana::Spare { source, color } => UsableMana::Spare { source, color },
+            };
             let pays: Vec<_> = (parts.iter().copied())
-                .filter(|part| self.slot(*part).admits(lot.color, lot.from))
+                .filter(|part| lot.spendable && self.slot(*part).admits(lot.color, lot.from))
                 .collect();
             uses.push(ManaUses {
-                mana: UsableMana::Pool {
-                    group: lot.group.unwrap_or_default(),
-                },
+                mana,
                 funds: !lot.ruled && funds(&lot.color),
                 click: pays.clone(),
                 pays,
@@ -2224,7 +2390,68 @@ fn add_row(rows: &mut Vec<PaidMana>, lot: &Lot, amount: Quantity) {
     merge(rows, lot.known_color(), lot.origin(), amount);
 }
 
-/// The own cost of `waiting` less the reserve picked for it.
+fn add_pick(picks: &mut Vec<ReservePick>, mana: PickedMana, pays: ManaUse, amount: &Quantity) {
+    let same = |pick: &&mut ReservePick| (&pick.mana, &pick.pays) == (&mana, &pays);
+    match picks.iter_mut().find(same) {
+        Some(pick) => pick.amount.add(amount),
+        None => picks.push(ReservePick {
+            mana,
+            pays,
+            amount: amount.clone(),
+        }),
+    }
+}
+
+/// The source of `plan[at]`, and how often the plan used it before.
+fn source_use(plan: &[PlannedMana], at: usize) -> SourceUse {
+    let source = &plan[at].source;
+    let before = plan[..at].iter().filter(|step| step.source == *source);
+    (source.clone(), before.count())
+}
+
+/// What picks leave of the own cost of each planned step that has one.
+#[derive(Default)]
+struct OwnDue(Vec<(usize, SourceUse, ManaCost)>);
+
+impl OwnDue {
+    fn of(
+        &mut self,
+        source: &ObjectHandle,
+        by: Option<usize>,
+    ) -> impl Iterator<Item = &mut (usize, SourceUse, ManaCost)> {
+        // A use can't pay for itself.
+        (self.0.iter_mut()).filter(move |(at, own, _)| own.0 == *source && Some(*at) != by)
+    }
+
+    fn asks(&mut self, source: &ObjectHandle, by: usize, color: Color) -> bool {
+        self.of(source, Some(by))
+            .any(|(_, _, cost)| cost.colored.contains(&color))
+    }
+
+    /// Pays up to `amount` of the mana that step `by` makes into the uses of
+    /// `source`, the first first.
+    fn pay(
+        &mut self,
+        source: &ObjectHandle,
+        by: Option<usize>,
+        color: Color,
+        amount: &Quantity,
+    ) -> Vec<(For, Quantity)> {
+        let mut due = amount.clone();
+        let mut taken = vec![];
+        for (_, own, cost) in self.of(source, by) {
+            let mut paid = due.clone();
+            pay_own(cost, color, &mut due);
+            paid.subtract(&due);
+            if !paid.is_zero() {
+                taken.push((For::Own(own.clone()), paid));
+            }
+        }
+        taken
+    }
+}
+
+/// The own cost of `waiting` less the mana picked for it.
 fn unpicked(waiting: &Waiting, lots: &[Lot]) -> ManaCost {
     let mut cost = waiting.cost.clone();
     for lot in lots {

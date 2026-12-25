@@ -12,7 +12,7 @@ mod feasible;
 mod slots;
 
 pub use actions::{
-    PerformedRejection, distributes_object_actions, distributes_player_actions,
+    PerformedRejection, asks_each_player, distributes_object_actions, distributes_player_actions,
     group_movement_player, kept_step, performed_movement, performed_producer,
 };
 pub use evaluated::Evaluated;
@@ -113,7 +113,7 @@ impl OperandClass {
             Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
-            Ref::BoundVar { .. } => Self::Bound,
+            Ref::BoundVar { .. } | Ref::Answer { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::Past { of, .. } => match of {

@@ -2,9 +2,10 @@
 
 use super::super::{KirError, RefKind, Walk};
 use crate::kir::{
-    Atom, Context, EventObjectRole, EventPattern, Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Context, EventObjectRole, EventPattern, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
+    StackPlace, ZoneExpr,
 };
-use crate::{FunctioningZone, PermanentFilter, TargetDomain};
+use crate::{FunctioningZone, TargetRoute};
 
 /// How a move names its cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,8 @@ pub(super) enum At {
     /// CR 109.2b: one spell or one permanent.
     StackOrBattlefield,
     Battlefield,
+    /// CR 109.2: permanents and cards in graveyards, named together.
+    BattlefieldOrGraveyard,
     Graveyard,
     Hand,
     /// A library, or a hand an inspection shows.
@@ -66,7 +69,6 @@ pub(super) enum Whose {
     AnyTarget,
     /// One other named player.
     Player,
-    Opponents,
     Everyone,
     /// The one object's owner, or nobody the checker can name.
     Unsaid,
@@ -86,8 +88,6 @@ pub(super) struct Origin<'a> {
     pub(super) whole: bool,
     /// Only creatures or creature cards.
     pub(super) creature: bool,
-    /// The program's only target, and a required one.
-    pub(super) sole: bool,
     /// Only you have seen the cards (CR 406.3).
     pub(super) looked: bool,
     /// CR 110.2a: the one player who chose the cards.
@@ -110,7 +110,6 @@ impl<'a> Origin<'a> {
             one: false,
             whole: false,
             creature: false,
-            sole: false,
             looked: false,
             taker: None,
             owner: None,
@@ -140,16 +139,25 @@ impl Walk<'_, '_> {
                 let parts = (slots.iter().map(|slot| self.announced(*slot)))
                     .collect::<Result<Vec<_>, _>>()?;
                 let all = |test: &dyn Fn(&Announced) -> bool| parts.iter().all(test);
-                let at = [At::Graveyard, At::Battlefield]
+                let within = |part: &Announced, at| match at {
+                    At::BattlefieldOrGraveyard => {
+                        matches!(part.at, At::Graveyard | At::Battlefield) || part.at == at
+                    }
+                    at => part.at == at,
+                };
+                let at = [At::Graveyard, At::Battlefield, At::BattlefieldOrGraveyard]
                     .into_iter()
-                    .find(|at| all(&|part| part.at == *at));
+                    .find(|at| all(&|part| within(part, *at)));
                 Origin {
+                    owner: (parts.first())
+                        .and_then(|first| first.owner.clone())
+                        .filter(|owner| all(&|part| part.owner.as_ref() == Some(owner))),
                     whose: if all(&|part| part.whose == Whose::You) {
                         Whose::You
                     } else {
                         Whose::Unsaid
                     },
-                    creature: all(&|part| part.creatures),
+                    creature: all(&|part| part.creature),
                     refusal: at.is_none().then(|| {
                         KirError::Unaudited("simultaneous battlefield target domain".into())
                     }),
@@ -258,17 +266,11 @@ impl Walk<'_, '_> {
                     object,
                 )
             }
-            Ref::Target { slot } => {
+            Ref::Target { slot, .. } => {
                 let part = self.announced(*slot)?;
-                let targets = self.env.targets;
-                let target = &targets[*slot as usize];
                 Origin {
                     creature: part.creature,
-                    sole: targets.len() == 1 && !target.announcement.optional,
-                    refusal: (part.at == At::StackOrBattlefield
-                        && (!target.announcement.distinct_from.is_empty()
-                            || target.filter.is_none()))
-                    .then(|| KirError::Unaudited(CROSS_ZONE.into())),
+                    owner: part.owner,
                     ..Origin::one(Named::Target, part.at, object).of(part.whose)
                 }
             }
@@ -290,22 +292,16 @@ impl Walk<'_, '_> {
         };
         Ok(match zone {
             ZoneExpr::Battlefield => Origin {
-                refusal: self
-                    .resolving_board_filter(
-                        &self.without_attachment_host(filter),
-                        true,
-                        &self.bound,
-                    )
-                    .err(),
+                refusal: self.reads(zone, filter).err(),
                 ..origin(At::Battlefield).of(Whose::Everyone)
             },
             ZoneExpr::Graveyard { of } => Origin {
-                refusal: Self::graveyard_card_filter(filter).err(),
+                refusal: self.reads(zone, filter).err(),
                 ..origin(At::Graveyard).of(if of.is_you() {
                     Whose::You
                 } else if *of == PlayerExpr::EachPlayer {
                     Whose::Everyone
-                } else if self.targets_any_player(of) {
+                } else if self.any_player_target(of)? {
                     Whose::AnyTarget
                 } else if self.player_target(of)?.is_some()
                     || self.supplies_event_player(of)
@@ -316,31 +312,17 @@ impl Walk<'_, '_> {
                     Whose::Unsaid
                 })
             },
-            // CR 406.2: every graveyard card, or every one an opponent owns.
-            ZoneExpr::Graveyards => {
-                let rest: Vec<_> = (filter.0.iter())
-                    .filter(|atom| {
-                        !matches!(atom, Atom::OwnedBy { player } if player.is_opponents_of_you())
-                    })
-                    .cloned()
-                    .collect();
-                let whose = if rest.len() < filter.0.len() {
-                    Whose::Opponents
-                } else {
-                    Whose::Everyone
-                };
-                Origin {
-                    refusal: Self::graveyard_card_filter(&Pred(rest)).err(),
-                    ..origin(At::Graveyard).of(whose)
-                }
-            }
+            ZoneExpr::Graveyards => Origin {
+                refusal: self.reads(zone, filter).err(),
+                ..origin(At::Graveyard).of(Whose::Everyone)
+            },
             ZoneExpr::Hand { of } => Origin {
-                refusal: self.audit_evaluated_player(of).err(),
+                refusal: self.names(of).err(),
                 ..origin(At::Hand).of(if of.is_you() {
                     Whose::You
                 } else if *of == PlayerExpr::EachPlayer {
                     Whose::Everyone
-                } else if Self::evaluated_singleton(of) {
+                } else if of.names_one() {
                     Whose::Player
                 } else {
                     Whose::Unsaid
@@ -359,33 +341,34 @@ impl Walk<'_, '_> {
 
     /// The one place a move reads what a target can be.
     fn announced(&self, slot: u32) -> Result<Announced, KirError> {
-        let target = &self.env.targets.get(slot as usize);
-        let filtered = (target.and_then(|target| target.filter.as_ref()))
-            .is_some_and(PermanentFilter::requires_creature);
-        let domain = self.domain(slot)?;
-        let (at, whose) = match domain {
-            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard => {
-                (At::Graveyard, Whose::You)
-            }
-            TargetDomain::GraveyardCard { .. } => (At::Graveyard, Whose::Unsaid),
-            TargetDomain::BattlefieldPermanent => (At::Battlefield, Whose::Everyone),
-            TargetDomain::ControlledBattlefieldPermanent => (At::Battlefield, Whose::You),
-            TargetDomain::StackOrBattlefield => (At::StackOrBattlefield, Whose::Everyone),
-            domain if *domain == TargetDomain::stack_spells() => (At::Stack, Whose::Everyone),
-            TargetDomain::Stack { .. } => (At::StackObject, Whose::Everyone),
-            _ => (At::Unproven, Whose::Unsaid),
+        let target = self.target(slot)?;
+        let holds = |sorts: StackPlace| {
+            (target.things.iter()).all(|kind| match &kind.place {
+                Place::Stack { holds } => *holds == sorts,
+                _ => true,
+            })
         };
-        let creatures = *domain == TargetDomain::OwnGraveyardCreatureCard;
+        let at = match target.route() {
+            Some(TargetRoute::Object) if target.permanent().is_some() => At::Battlefield,
+            Some(TargetRoute::Object) if target.graveyard().is_some() => At::Graveyard,
+            Some(TargetRoute::Object) => At::BattlefieldOrGraveyard,
+            Some(TargetRoute::Stack) if !holds(StackPlace::SPELLS) => At::StackObject,
+            Some(TargetRoute::Stack) => At::Stack,
+            Some(TargetRoute::StackOrBattlefield) if holds(StackPlace::SPELLS) => {
+                At::StackOrBattlefield
+            }
+            _ => At::Unproven,
+        };
         Ok(Announced {
             at,
-            whose,
-            creature: creatures || filtered,
-            creatures,
+            whose: if target.is_own_graveyard() {
+                Whose::You
+            } else {
+                Whose::Unsaid
+            },
+            creature: target.things.iter().all(|kind| kind.is.only_creatures()),
+            owner: target.owned_by(),
         })
-    }
-
-    fn targets_any_player(&self, of: &PlayerExpr) -> bool {
-        matches!(self.player_target(of), Ok(Some(TargetDomain::AnyPlayer)))
     }
 
     /// CR 108.3, 608.2h: the owner of a target off the stack, or the
@@ -393,10 +376,10 @@ impl Walk<'_, '_> {
     fn target_relation_player(&self, of: &PlayerExpr) -> Result<bool, KirError> {
         Ok(match of {
             PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => self.target_records_controller(*slot),
             PlayerExpr::OwnerOf {
-                object: Ref::Target { slot },
+                object: Ref::Target { slot, .. },
             } => !matches!(
                 self.announced(*slot)?.at,
                 At::Stack | At::StackObject | At::StackOrBattlefield
@@ -413,13 +396,12 @@ impl Walk<'_, '_> {
     }
 }
 
-pub(super) const CROSS_ZONE: &str = "cross-zone move requires one required owner-hand target";
+pub(super) const CROSS_ZONE: &str = "cross-zone move requires an owner-hand target";
 
 /// What an announced slot can hold.
 struct Announced {
     at: At,
     whose: Whose,
     creature: bool,
-    /// The domain itself admits creature cards alone.
-    creatures: bool,
+    owner: Option<PlayerExpr>,
 }

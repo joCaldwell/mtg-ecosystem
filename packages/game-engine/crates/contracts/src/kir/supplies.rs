@@ -154,7 +154,6 @@ pub fn step_producer_verb(node: &Node) -> Option<Producer<'_>> {
             }
             Node::Optional { node, .. }
             | Node::Attempt { node, .. }
-            | Node::IfPays { node, .. }
             | Node::If {
                 then: node,
                 otherwise: None,

@@ -136,17 +136,22 @@ pub(super) fn merging(
     let program = txn.program_for(entry)?;
     if program.resolution != SpellResolution::Merge
         || frame.cursor as usize != program.instructions.len()
-        || frame.legal_targets != [true]
+        || frame.legal_targets != [[true]]
     {
         return Err("no merging spell is resolving".into());
     }
-    let [host] = entry.targets[..] else {
-        return Err("a merging spell has one target".into());
-    };
+    let host = merge_host(entry).ok_or("a merging spell has one target")?;
     let spell = entry.source_id()?;
     Ok((txn.current(spell).is_ok()
         && (txn.current(host)).is_ok_and(Object::present_on_battlefield))
     .then_some((spell, host)))
+}
+
+/// CR 702.140a: the creature a mutating spell targets.
+fn merge_host(entry: &StackInstance) -> Option<ObjectId> {
+    let mut picks = entry.targets.iter();
+    let host = picks.next()?.target.object();
+    host.filter(|_| picks.next().is_none())
 }
 
 /// CR 702.140c: its controller chooses where the spell merges.
@@ -270,7 +275,7 @@ pub(super) fn apply(
     if !host.present_on_battlefield()
         || txn.current(spell)?.zone != Zone::Stack
         || entry.source != Some(spell)
-        || entry.targets != [object]
+        || merge_host(entry) != Some(object)
         || txn.program_for(entry)?.resolution != SpellResolution::Merge
     {
         return Err("a merge needs its resolving spell and target".into());

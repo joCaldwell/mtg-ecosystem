@@ -136,7 +136,7 @@ fn validate_sequence_players(
             || count.is_some_and(|count| count < total || &row.attempted > count)
             || (count.is_none() && row.attempted != Quantity::zero())
             || !unique.insert(row.player)
-            || !txn.state.rules.original_seating.contains(&row.player)
+            || !txn.seating().has(row.player)
             || (index < at && txn.is_live(row.player) && count != Some(&row.attempted))
             || progress.is_some_and(|p| !p.valid())
             || (children && (index != at || row.attempted == Quantity::zero()))

@@ -11,13 +11,9 @@
 //! | [`ExecutionTier::Search`] | its hidden-information behavior is reviewed for the sampler | search |
 //! | [`ExecutionTier::Hosting`] | every decision it raises has source labels and a client control | hosting |
 use super::*;
-use crate::{
-    AcceptedArchive, Capability, ChosenCostAction, Definition, FunctioningZone, Instruction,
-    SpellProgram,
-};
+use crate::{AcceptedArchive, Capability, Definition, FunctioningZone, Instruction, SpellProgram};
 
 mod executes;
-pub use executes::Route as TargetRoute;
 pub(crate) use executes::labels_fit;
 #[doc(hidden)]
 pub fn check_executes_program(
@@ -374,15 +370,14 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
 /// names a cost object.
 pub(crate) fn spell_cost_object(d: &Definition) -> bool {
     d.printed_cost_object()
-        .is_some_and(crate::ChosenObjectCost::single_object)
+        .is_some_and(crate::kir::Things::single)
 }
 
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it
 /// sacrifices, discards, exiles, reveals, taps or returns one chosen object.
 pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
-    a.cost
-        .chosen()
-        .is_some_and(crate::ChosenObjectCost::single_object)
+    let mut chosen = a.cost().terms.all_things();
+    chosen.next().is_some_and(crate::kir::Things::single) && chosen.next().is_none()
 }
 
 /// Review of a definition’s checked execution paths, independent of its
@@ -435,13 +430,13 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    chosen_counter_removal: bool,
                    granted: bool,
                    in_combat: bool,
-                   linked_type: bool|
+                   links: Links|
      -> Result<(), KirError> {
         let env = Env {
             cast_options: &d.cast_options,
             given: granted.then(|| d.option_given_with(p)).flatten(),
             in_combat,
-            linked_type,
+            links,
             aura: d.characteristics.subtypes.iter().any(|s| s == "Aura"),
             context,
             source_zone,
@@ -475,7 +470,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             false,
             false,
             false,
-            false,
+            Links::default(),
         )?;
     }
     for a in &d.activated {
@@ -485,13 +480,13 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.announces_x(),
+                a.cost().announces_x(),
                 activation_cost_object(a),
-                a.cost.exiles_source(),
-                a.cost.chosen_counter_removal().is_some(),
+                a.cost().terms.source_act(crate::kir::Act::Exile),
+                a.cost().terms.picked_removal().is_some(),
                 false,
                 a.only_in_combat(),
-                super::statics::entry_choice(d, false),
+                Links::of(d).revealed_by(a.cost()),
             )?;
         }
     }
@@ -508,7 +503,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 a.condition.only_in_combat(),
-                super::statics::entry_choice(d, false),
+                Links::of(d),
             )?;
         }
     }
@@ -525,7 +520,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 false,
-                super::statics::entry_choice(d, false),
+                Links::of(d),
             )?;
         }
     }
@@ -539,13 +534,13 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.announces_x(),
+                a.cost().announces_x(),
                 activation_cost_object(a),
-                a.cost.exiles_source(),
+                a.cost().terms.source_act(crate::kir::Act::Exile),
                 false,
                 true,
                 a.only_in_combat(),
-                false,
+                Links::default(),
             )?;
         }
     }
@@ -565,7 +560,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.condition.only_in_combat(),
-                false,
+                Links::default(),
             )?;
         }
     }
@@ -587,7 +582,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 false,
-                false,
+                Links::default(),
             )?;
         }
     }
@@ -610,9 +605,7 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
         .chain((d.mana_abilities.iter()).flat_map(|a| a.production.conditions()));
     let counted = (d.mana_abilities.iter()).flat_map(|a| a.production.outputs());
     if conditions.into_iter().any(reads_unsampled_history)
-        || counted.into_iter().any(
-            |output| matches!(&output.amount, Amount::History { query } if !query.event.sampled()),
-        )
+        || (counted.into_iter()).any(|output| counts_unsampled_history(&output.amount))
     {
         tiers = tiers.meet(Tiers {
             search: false,
@@ -641,11 +634,57 @@ fn ability_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
 /// Whether `condition` reads a history event the search projection drops,
 /// at any depth.
 fn reads_unsampled_history(condition: &Cond) -> bool {
-    condition.any_cond(&mut |condition| {
-        matches!(condition, Cond::Compare { left, right, .. } if [left, right]
+    condition.any_cond(&mut |condition| match condition {
+        Cond::Compare { left, right, .. } => {
+            counts_unsampled_history(left) || counts_unsampled_history(right)
+        }
+        Cond::Exists {
+            set: SetExpr::Matching { filter, .. },
+        }
+        | Cond::Satisfies { filter, .. } => filters_by_unsampled_history(filter),
+        Cond::Among { player, players } => [player, players]
             .into_iter()
-            .any(|amount| matches!(amount, Amount::History { query } if !query.event.sampled())))
+            .any(names_by_unsampled_history),
+        Cond::Designated { players, .. } => names_by_unsampled_history(players),
+        _ => false,
     })
+}
+
+fn counts_unsampled_history(amount: &Amount) -> bool {
+    amount.any_ask(|ask| match ask {
+        Ask::Past { query } => !query.event.sampled(),
+        Ask::Things {
+            set: SetExpr::Matching { filter, .. },
+            ..
+        } => filters_by_unsampled_history(filter),
+        Ask::Player { who, .. } => names_by_unsampled_history(who),
+        _ => false,
+    })
+}
+
+fn filters_by_unsampled_history(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::History { query, .. } => !query.event.sampled(),
+        Atom::Power { value, .. }
+        | Atom::Toughness { value, .. }
+        | Atom::ManaValue { value, .. } => counts_unsampled_history(value),
+        Atom::ControlledBy { player } | Atom::OwnedBy { player } => {
+            names_by_unsampled_history(player)
+        }
+        Atom::AnyOf { alternatives } => alternatives.iter().any(filters_by_unsampled_history),
+        _ => false,
+    })
+}
+
+fn names_by_unsampled_history(who: &PlayerExpr) -> bool {
+    match who {
+        PlayerExpr::Where {
+            players, condition, ..
+        } => names_by_unsampled_history(players) || reads_unsampled_history(condition),
+        PlayerExpr::OpponentsOf { player } => names_by_unsampled_history(player),
+        PlayerExpr::Union { members } => members.iter().any(names_by_unsampled_history),
+        _ => false,
+    }
 }
 
 /// Qualification of the casting, payment and activation executors. The
@@ -673,32 +712,32 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && d.mana_abilities.len() <= 1
         && d.mana_abilities.iter().all(|a| {
             a.condition.is_none()
-                && a.costs.removed_counters().is_none()
-                && a.costs.chosen().is_none()
+                && a.cost().terms.removed_counters().is_none()
+                && a.cost().terms.things().is_none()
         })
         && d.activated.iter().all(reviewed_stack_activation)
 }
 
 fn reviewed_stack_activation(a: &crate::ActivatedAbility) -> bool {
-    !a.announces_x()
-        && a.hybrid_mana.is_empty()
+    !a.cost().announces_x()
+        && a.cost().hybrid().is_empty()
         && a.restriction.is_none()
         && !a.counts_as(crate::KeywordAbility::Cycling)
-        && !a.cost.exiles_source()
-        && a.cost.energy().is_none()
-        && a.cost.removed_counters().is_none()
-        && (a.cost.life().is_none() || a.cost.tap_life_sacrifice())
-        && a.cost.chosen().is_none_or(|cost| {
-            cost.action == ChosenCostAction::Sacrifice
-                && cost.fixed_count() == Some(1)
-                && cost.filter.0.iter().any(|atom| {
+        && !a.cost().terms.source_act(crate::kir::Act::Exile)
+        && a.cost().terms.energy().is_none()
+        && a.cost().terms.removed_counters().is_none()
+        && (a.cost().terms.life().is_none() || a.cost().tap_life_sacrifice())
+        && a.cost().terms.things().is_none_or(|cost| {
+            cost.act == crate::kir::Act::Sacrifice
+                && cost.count() == Some(1)
+                && cost.filters().flat_map(|filter| &filter.0).any(|atom| {
                     matches!(
                         atom,
                         Atom::Type { .. } | Atom::AnyType { .. } | Atom::Subtype { .. }
                     )
                 })
-                && !a.cost.taps_source()
-                && !cost.another
+                && !a.cost().terms.taps_source()
+                && !cost.excludes_source()
         })
 }
 

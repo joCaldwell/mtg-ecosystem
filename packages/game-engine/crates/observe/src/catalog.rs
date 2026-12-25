@@ -15,7 +15,7 @@ pub struct ObservationCatalog {
 
 impl ObservationCatalog {
     pub fn new(definitions: std::sync::Arc<Catalog>) -> Self {
-        use mtg_contracts::kir::{SpellCostChange, StaticEffect, StaticRule};
+        use mtg_contracts::kir::{CostChange, ManaChange, Priced, StaticEffect, StaticRule};
         let spell_cost_reducers = definitions
             .definitions
             .iter()
@@ -24,9 +24,12 @@ impl ObservationCatalog {
                     matches!(
                         &ability.effect,
                         StaticEffect::Rule {
-                            rule: StaticRule::SpellCost {
-                                change: SpellCostChange::Reduce { .. },
-                                ..
+                            rule: StaticRule::CostChange {
+                                of: Priced::Spells { .. },
+                                change: CostChange {
+                                    by: ManaChange::Reduce { .. },
+                                    ..
+                                },
                             },
                             ..
                         }

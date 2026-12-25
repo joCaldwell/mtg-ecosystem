@@ -190,7 +190,7 @@ test('distribute and payment preserve exact quantities, bounds and finish polici
 });
 
 test('colours, basic land types and seats read by name', () => {
-  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }, { candidate: 'basic_land_type', kind: 'island' }],
+  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }, { candidate: 'land_type', kind: 'Island' }],
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2], min: 1, max: 1, repeat: false }], rules: [] } };
   const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { ...words, candidates: [{ text: 'Green' }, { text: 'Player 2' }, { text: 'Island' }] });
   assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');

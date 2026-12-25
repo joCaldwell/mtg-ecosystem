@@ -120,7 +120,7 @@ fn apply_occurrence_leaf(
         ProposedEvent::CompleteAction { completion }
             if matches!(**completion, CompletedAction::Paid { .. }) =>
         {
-            _txn.apply_paid_action(completion)?
+            _txn.apply_paid_action(completion, authority)?
         }
         ProposedEvent::CompleteAction { completion } => {
             let Frame::Kernel { task } = &_txn.state.rules.frame else {
@@ -199,7 +199,7 @@ fn apply_occurrence_leaf(
                             o.present_on_battlefield() && prior.is_live(o.controller)
                         })
                         && prior.attachment_legal(*object, *t)?
-                        && !prior.protected_from(*t, prior.color_layer(*object)?.as_ref())?
+                        && !prior.protected_from_object(*t, *object)?
                 }
                 None => true,
             };
@@ -259,9 +259,7 @@ fn apply_occurrence_leaf(
             amount,
         } => {
             let allowed = match authority {
-                BatchAuthority::BoundPayment(_) | BatchAuthority::ScalarPayment => {
-                    _txn.can_pay_counters(*player, *counter, amount)
-                }
+                BatchAuthority::BoundPayment(_) => _txn.can_pay_counters(*player, *counter, amount),
                 BatchAuthority::RemovePlayerCounters => {
                     amount.is_positive()
                         && *amount <= _txn.player_counter_total(*player, Some(*counter))
@@ -930,7 +928,7 @@ fn apply_occurrence_leaf(
         } => merge::apply(_txn, *object, *spell, *over, movement)?,
         // CR 701.27a, 708.8, 712.15: the same permanent changes face.
         // CR 613.7f-g,m: both operations refresh its keyword timestamp.
-        ProposedEvent::ChangeFace { object, change } => {
+        ProposedEvent::ChangeFace { object, change, .. } => {
             let prior = _txn.current(*object)?;
             if !prior.present_on_battlefield() {
                 return Err("face change requires a present permanent".into());
@@ -1025,6 +1023,10 @@ fn apply_occurrence_leaf(
         // CR 702.26b: every selected member is a present permanent; the
         // instruction dropped any that were not.
         ProposedEvent::PhaseOut { objects } => _txn.apply_phase_out(objects)?,
+        ProposedEvent::RevealChoice { object, link } => {
+            _txn.reveal_choice(*object, *link)?;
+            EventFacts::default()
+        }
         ProposedEvent::Tap { object } => {
             let o = _txn.current(*object)?;
             if !o.present_on_battlefield() || o.tapped {

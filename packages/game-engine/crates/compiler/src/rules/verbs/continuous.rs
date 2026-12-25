@@ -80,8 +80,7 @@ pub(super) fn late_until(
 }
 
 /// CR 611.2b: a printed "for as long as" bound, lowered by the one
-/// condition lowering ([`crate::compose::condition::lower`]). The checker
-/// admits it at [`kir::CondSite::Duration`]. "This permanent remains on the
+/// condition lowering ([`crate::compose::condition::lower`]). "This permanent remains on the
 /// battlefield" is its source incarnation there (CR 400.7). A spell's
 /// source is never on the battlefield, so its bound can't read it. A
 /// mention of what the effect captures ([`names_recipient`]) is read as
@@ -124,12 +123,13 @@ pub(super) fn as_long_as(
         resolved: None,
         event_pattern: None,
         set: &|_, _| Err(reject()),
-        amount: &|_, _| Err(reject()),
+        amount: None,
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
-        at: crate::compose::condition::ReadAt::Duration,
+        asker: None,
         leaf: None,
         vars: &crate::compose::vars::VarIds::default(),
+        defending: None,
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
 }
@@ -165,16 +165,16 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     // A plain creature mention of an already announced occurrence uses
     // that slot's filter, including any printed qualifiers on its declaration.
-    if let Ok((filter, selection, _)) = target_occurrence(what)
+    if let Ok((filter, selection)) = target_occurrence(what)
         && present_fields(filter) == ["types"]
         && matches!(filter.types.as_deref(), Some([kind]) if kind == "creature")
         && let Some(&slot) = cx.slots.get(selection)
     {
-        return Ok(SetExpr::target(slot));
+        return Ok(super::targets::announced_set(cx, slot));
     }
     // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
     // admits which changes may.
-    printed_set(cx, what, TargetRequirement::SpellOrPermanent)
+    printed_set(cx, what, TargetRequirement::Object)
 }
 
 pub(super) fn control(
@@ -197,7 +197,7 @@ pub(super) fn control(
         let what = objects(cx, what);
         let (what, until) = late_until(cx, duration, early, what, &unread)?;
         return Ok(Instruction::Kernel {
-            node: choose_object::decide(cx, who, None, |player| {
+            node: choose_object::decide(cx, who, None, |_, player| {
                 Ok(kir::Node::Do(effect(
                     what,
                     vec![Change::Controller { player }],
@@ -257,7 +257,7 @@ fn gain_controller(
                 cx.program,
                 cx.slots,
                 id,
-                TargetDomain::OpponentPlayer,
+                vec![kir::TargetKind::player(PlayerExpr::opponents(cx.context))],
             )?),
             _ => return Err(step("gain-control", "qualified_player")),
         },
@@ -390,7 +390,7 @@ pub(super) fn lower_become(
     };
     let mut changes = if types.is_some() || subtypes.is_some() {
         let gap = |reason: &str| step("become", reason);
-        type_changes::lower(&type_changes::becomes(spec), &gap, &mut |_| None)?
+        type_changes::lower(&type_changes::becomes(spec), &gap, false, &mut |_| None)?
     } else {
         vec![]
     };
@@ -451,14 +451,19 @@ pub(super) fn modify(
         match modifier {
             M::Types(m) if types.is_none() => {
                 let gap = |reason: &str| step("modify-characteristics", reason);
-                types = Some(type_changes::lower(&m.change, &gap, &mut |domain| {
-                    chosen.is_none().then(|| {
-                        let bound = vars.bind();
-                        let var = bound.id();
-                        chosen = Some((bound, domain));
-                        var
-                    })
-                })?);
+                types = Some(type_changes::lower(
+                    &m.change,
+                    &gap,
+                    false,
+                    &mut |domain| {
+                        chosen.is_none().then(|| {
+                            let bound = vars.bind();
+                            let var = bound.id();
+                            chosen = Some((bound, domain));
+                            var
+                        })
+                    },
+                )?);
             }
             M::Colors(m) if colors.is_none() => {
                 let ast::ResolvingCharacteristicModifierColors {
@@ -489,9 +494,12 @@ pub(super) fn modify(
                             kir::ValueDomain::Colors {
                                 minimum: 1,
                                 maximum,
+                                except: vec![],
                             },
                         ));
-                        kir::ColorsValue::Chosen { var }
+                        kir::ColorsValue::Chosen {
+                            of: Ref::answer(var),
+                        }
                     }
                     _ => return Err(step("modify-characteristics", "color_choice")),
                 };
@@ -566,6 +574,7 @@ pub(super) fn modify(
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Value { kind },
             body: Box::new(node),
+            keep: None,
         },
         source_block,
     })
@@ -712,7 +721,7 @@ fn base_stats(
 ) -> Result<Change, Failure> {
     let mut stat = |amount: &ast::Amount| match amount {
         ast::Amount::Fixed(_) => fixed_stat(amount).map(Amount::fixed),
-        read => pilot_amount(cx, read),
+        read => cx.number(read),
     };
     let shared = power == toughness;
     let power = power.map(&mut stat).transpose()?;
@@ -784,6 +793,21 @@ pub(super) fn lose_abilities(
                 })
                 .collect::<Result<_, _>>()?,
         },
+        // CR 608.2d: "loses your choice of [keyword] or [keyword]".
+        ast::AbilityRemoval::Choice(choice) if matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) =>
+        {
+            let announced = cx.program.targets.len();
+            let chooser = pilot_player(cx, &choice.who)?;
+            return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
+                let keywords = vec![bare_keyword_ability(keyword)?];
+                setter(
+                    cx,
+                    what,
+                    vec![Change::RemoveKeywords { keywords }],
+                    duration,
+                )
+            });
+        }
         _ => return Err(step("lose-abilities", &variant(removal))),
     };
     setter(cx, what, vec![change], duration)

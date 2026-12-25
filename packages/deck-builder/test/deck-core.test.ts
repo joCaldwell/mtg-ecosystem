@@ -12,6 +12,7 @@ import { ingestCards, toRow } from "../src/ingest.ts";
 import { applyImport, exportDeck, previewImport } from "../src/deck/interop.ts";
 import { commanderPair } from "../src/deck/roles.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory, shortlistCard } from "../src/deck/service.ts";
+import { applicationPorts } from "../src/application.ts";
 import { OWNER } from "./actors.ts";
 import { knownTokens, tokenPrintings } from "../src/deck/tokens.ts";
 import { ServiceError } from "../src/errors.ts";
@@ -239,6 +240,10 @@ test("an import proposes a lone near name and a lone possible commander, and app
   const cut = applyImport(db, OWNER, split, "7 Forest").log_id!;
   assert.deepEqual(picked().cards[0].printings?.map(p => p.quantity), [4, 3]);
   undo(db, OWNER, cut);
+  const captured = applicationPorts(db).captureOwnedDeck(OWNER, split, picked().deck.revision);
+  assert.ok(!("state" in captured));
+  assert.deepEqual(captured.deck_looks?.["id-forest"]?.map(look => look?.slice(-3)),
+    ["1@1","1@1","1@1","1@1","2@1","2@1","2@1","3@1","3@1","3@1"]);
   const saved = newSession(dealtDeck(db, OWNER, split), "practice", 0, null);
   const objects = readSession(JSON.stringify(saved), split, true).frame.objects;
   assert.deepEqual(Object.values(objects).map(o => o.printing?.image_normal.at(-7)).sort(),

@@ -46,7 +46,7 @@ pub(in super::super) fn bind_counted(
         _ => return reject("counted_producer"),
     };
     let kir::Amount::Count { set } = amount else {
-        return reject("counted_amount");
+        return reject("counted_number");
     };
     let set = std::mem::replace(
         set,
@@ -126,8 +126,7 @@ pub(in super::super) fn admitted(
                 node.unnamed(),
                 Node::Optional { .. }
                     | Node::Attempt { .. }
-                    | Node::UnlessPays { .. }
-                    | Node::IfPays { .. }
+                    | Node::Pay(_)
                     | Node::If { .. }
                     | Node::Seq(_)
                     | Node::Repeat { .. }
@@ -174,7 +173,12 @@ pub(in super::super) fn apply(
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
 ) -> Result<(), Failure> {
     let _names = site.vars.names.scope();
-    wrap(peeled, (site, targets), instructions, base, count)?;
+    let opened = instructions[base..].iter();
+    let _values: Vec<_> = opened
+        .filter_map(|Instruction::Kernel { node, .. }| crate::operands::open_value(node))
+        .collect();
+    let site = &Site { targets, ..*site };
+    wrap(peeled, site, instructions, base, count)?;
     crate::compose::inspection::fold(instructions, base)?;
     repeat(peeled, site, instructions, base)
 }
@@ -224,8 +228,7 @@ fn repeat(
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
             let siblings = Siblings::new(&members, site.vars);
-            let read = (moved, !moved, *unless);
-            let condition = site.condition(path, printed, Some(&siblings), None, read)?;
+            let condition = site.condition(path, printed, Some(&siblings), (moved, moved))?;
             let named = siblings.named();
             give(&mut members, named);
             if *unless {
@@ -304,13 +307,10 @@ fn push_wrap(
     child: &Tree<'_>,
     mut body: Vec<Node>,
     nodes: &mut Vec<Node>,
-    (site, targets, moves): (&Site<'_>, &[TargetSpec], Moves),
+    (site, moves): (&Site<'_>, Moves),
 ) -> Result<(), Failure> {
     let later = match child.kind {
         Some(Kind::Condition {
-            otherwise: None, ..
-        })
-        | Some(Kind::Pays {
             otherwise: None, ..
         })
         | Some(Kind::Optional { .. }) => created_after(&mut body),
@@ -331,10 +331,24 @@ fn push_wrap(
         body,
         &siblings,
         (moved_before, moves.source <= child.start || moves.repeated),
-        targets,
     )?;
     let named = siblings.named();
     give(nodes, named);
+    // CR 118.12: a payment and what reads it are steps of their own.
+    let mut steps = match (child.kind, node) {
+        (Some(Kind::Asks { .. }), Node::Seq(steps)) => steps,
+        (_, node) => vec![node],
+    };
+    let last = steps.pop();
+    nodes.extend(steps);
+    nodes_after(nodes, last.expect("a wrap"), name, !later.is_empty());
+    nodes.extend(later);
+    Ok(())
+}
+
+/// Adds the wrapped `node`, called `name`, to its siblings. `split` when what
+/// follows it must stand beside each of its steps.
+fn nodes_after(nodes: &mut Vec<Node>, node: Node, name: Option<u32>, split: bool) {
     // CR 608.2c: keep the readers siblings of the action that decided them,
     // whose results they read. Each reads the same decision, in printed order.
     if let Node::If {
@@ -343,7 +357,7 @@ fn push_wrap(
         otherwise: None,
     } = &node
         && let Node::Seq(readers) = &**then
-        && (!later.is_empty() || kir::past_reads(then).is_none_or(|reads| !reads.is_empty()))
+        && (split || kir::past_reads(then).is_none_or(|reads| !reads.is_empty()))
     {
         nodes.extend(readers.iter().map(|reader| {
             let guarded = Node::If {
@@ -374,8 +388,6 @@ fn push_wrap(
             None => node,
         });
     }
-    nodes.extend(later);
-    Ok(())
 }
 
 /// CR 603.7a, 603.12: whether `node` only creates a trigger, or changes
@@ -386,10 +398,7 @@ fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
         Node::Delayed { take, .. } => {
             !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
         }
-        Node::Reflexive {
-            when: kir::ReflexiveWhen::Did { of },
-            ..
-        } => steps.contains(of),
+        Node::Reflexive { when, .. } => steps.contains(&when.of),
         Node::Do(Verb::Continuous(kir::Lasting {
             hold: kir::Fixed { what, .. },
             ..
@@ -428,7 +437,7 @@ fn created_after(body: &mut Vec<Node>) -> Vec<Node> {
 fn render(
     tree: &Tree<'_>,
     block: &[Instruction],
-    site: (&Site<'_>, &[TargetSpec], Moves),
+    site: (&Site<'_>, Moves),
 ) -> Result<Vec<Node>, Failure> {
     let mut nodes = vec![];
     let mut at = tree.start;
@@ -448,7 +457,7 @@ fn render(
 
 fn wrap(
     peeled: &Peeled,
-    (site, targets): (&Site<'_>, &[TargetSpec]),
+    site: &Site<'_>,
     instructions: &mut Vec<Instruction>,
     base: usize,
     count: impl Fn(&[ast::Sentence]) -> Result<Vec<Instruction>, Failure>,
@@ -566,7 +575,7 @@ fn wrap(
     };
     let names = &site.vars.names;
     names.reserve(names::nodes(instructions).chain(names::nodes(&block)));
-    let nodes = render(&root, &block, (site, targets, moves))?;
+    let nodes = render(&root, &block, (site, moves))?;
     for node in nodes {
         instructions.push(Instruction::Kernel { node, source_block });
     }

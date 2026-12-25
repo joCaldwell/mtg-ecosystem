@@ -1,9 +1,6 @@
 //! Event bindings (captured objects, players, and amounts) and reflexive payment witnesses.
 use super::{TriggerEventWitness, frozen_role};
-use crate::engine::{
-    EventFacts, ManaChange, ManaCost, ObjectBefore, ObjectId, OccurrenceResult, PlayerId,
-    ProposedEvent, Quantity, RulesTxn, Zone, publish,
-};
+use crate::engine::{ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{self, EventAmountRole, EventObjectRole, EventPattern};
 use serde::{Deserialize, Serialize};
@@ -280,10 +277,6 @@ impl EventBinding {
         Some(row.last_known.as_ref().unwrap_or(&row.facts))
     }
 
-    pub(in crate::engine) fn binds(&self, role: EventObjectRole) -> bool {
-        self.objects.contains_key(&role)
-    }
-
     /// CR 603.10a: the pre-event observer's battlefield appearance, kept
     /// by the pending or stacked trigger even after the successor moves.
     /// CR 701.54a: likewise the permanent an action chose, as chosen.
@@ -483,7 +476,7 @@ impl EventBinding {
             || self
                 .players
                 .values()
-                .any(|player| !game.state.rules.original_seating.contains(player))
+                .any(|player| !game.seating().has(*player))
         {
             return Err("invalid triggered event binding".into());
         }
@@ -512,16 +505,8 @@ impl EventBinding {
                     .cards
                     .get(&facts.object.card)
                     .is_none_or(|card| card.owner != facts.owner)
-                || !game
-                    .state
-                    .rules
-                    .original_seating
-                    .contains(&facts.controller)
-                || !game
-                    .state
-                    .rules
-                    .original_seating
-                    .contains(&facts.default_controller)
+                || !game.seating().has(facts.controller)
+                || !game.seating().has(facts.default_controller)
             {
                 return Err("invalid triggered event object facts".into());
             }
@@ -535,7 +520,7 @@ impl EventBinding {
                 game.validate_fact_identity(last)?;
             }
             if !row.handles.is_empty()
-                && (row.handles.len() != 4
+                && (!game.handles_fit(&row.handles, 1)
                     || facts.zone != Zone::Battlefield
                     || row
                         .handles
@@ -553,122 +538,5 @@ impl EventBinding {
             }
         }
         Ok(())
-    }
-}
-
-/// The payment a resolving `IfPays` made, read from its committed occurrence
-/// (CR 118.12): the mana paid, the life paid, or the object acted on.
-#[mtg_de::via_value]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "paid", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PaidResolutionCost {
-    Mana {
-        cost: ManaCost,
-    },
-    Life {
-        amount: Quantity,
-    },
-    Object {
-        action: mtg_contracts::ChosenCostAction,
-        object: ObjectId,
-    },
-    /// CR 107.14: energy.
-    Counters {
-        counter: kir::PlayerCounterKind,
-        amount: Quantity,
-    },
-}
-
-impl PaidResolutionCost {
-    /// The payment `payer` made by `occurrence`, if it is one.
-    pub(in crate::engine) fn of(payer: PlayerId, occurrence: &OccurrenceResult) -> Option<Self> {
-        use mtg_contracts::ChosenCostAction::{Discard, Sacrifice};
-        Some(match (&occurrence.proposed, &occurrence.actual) {
-            (
-                ProposedEvent::PayManaSelected { player, .. },
-                EventFacts {
-                    player: Some(paid),
-                    mana:
-                        Some(ManaChange {
-                            cost: Some(cost), ..
-                        }),
-                    ..
-                },
-            ) if *player == payer && *paid == payer => Self::Mana { cost: cost.clone() },
-            (ProposedEvent::LoseLife { player, amount }, _) if *player == payer => Self::Life {
-                amount: amount.clone(),
-            },
-            (
-                ProposedEvent::RemovePlayerCounters {
-                    player,
-                    counter,
-                    amount,
-                },
-                _,
-            ) if *player == payer => Self::Counters {
-                counter: *counter,
-                amount: amount.clone(),
-            },
-            (ProposedEvent::Sacrifice { object, player }, _) if *player == payer => Self::Object {
-                action: Sacrifice,
-                object: *object,
-            },
-            (ProposedEvent::DiscardCard { object, player }, _) if *player == payer => {
-                Self::Object {
-                    action: Discard,
-                    object: *object,
-                }
-            }
-            _ => return None,
-        })
-    }
-
-    /// Whether this pays `cost` in full (CR 118.3): the fixed mana or life
-    /// a reflexive payment's checker admits, or an object by its action. `x`
-    /// is what the payer chose for X.
-    /// An object's filter and controller are not re-read here: restore
-    /// replays the accepted inputs, which refuses a witness naming any
-    /// other object.
-    pub(in crate::engine) fn pays(&self, cost: &kir::ResolutionCost, x: Option<&Quantity>) -> bool {
-        use mtg_contracts::{CostTerm, ObjectCost};
-        match (self, cost) {
-            // A price that names no X was paid that many times.
-            (Self::Mana { cost: paid }, CostTerm::Mana { cost })
-                if let (Some(x), Some(once)) = (x, cost.fixed_cost()) =>
-            {
-                once.times(x).as_ref() == Ok(paid)
-            }
-            (Self::Mana { cost: paid }, CostTerm::Mana { cost }) if let Some(x) = x => {
-                let mut generic = x.clone();
-                if let kir::Amount::Sum { terms } = &cost.generic
-                    && let Some(fixed) = terms.first().and_then(kir::Amount::as_fixed)
-                {
-                    generic.add(fixed);
-                }
-                cost.hybrid_mana.is_empty()
-                    && paid.colored == cost.colored
-                    && paid.generic == generic
-            }
-            (Self::Mana { cost: paid }, CostTerm::Mana { cost }) => {
-                cost.fixed_cost().as_ref() == Some(paid)
-            }
-            (Self::Life { amount: paid }, CostTerm::PayLife { amount }) => {
-                amount.as_fixed() == Some(paid)
-            }
-            (
-                Self::Counters {
-                    counter: paid,
-                    amount: lost,
-                },
-                CostTerm::RemovePlayerCounters { counter, amount },
-            ) => paid == counter && lost == amount,
-            (
-                Self::Object { action: paid, .. },
-                CostTerm::Object {
-                    cost: ObjectCost::Chosen(cost),
-                },
-            ) => *paid == cost.action,
-            _ => false,
-        }
     }
 }

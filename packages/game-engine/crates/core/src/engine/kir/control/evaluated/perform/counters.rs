@@ -1,14 +1,14 @@
 //! Evaluated counter placement, existing-counter proliferation, player counter awards, and validation.
 
 use mtg_contracts::kir::{
-    self, Amount, CounterPart, Evaluated, PlayerExpr, Resolved, SetExpr, StepRole, Verb,
+    self, Amount, CounterPart, Evaluated, PlayerExpr, Ref, Resolved, SetExpr, StepRole, Verb,
     VerbSignature,
 };
 
-use super::super::super::{Stage, Task, bound_share};
+use super::super::super::{Stage, Task};
 use super::super::{ResultObject, StepProgress, StepResult};
 use crate::engine::{
-    Actual, CounterHolder, CounterPlacementMember, EventGroup, Frame, FrameLink,
+    Actual, Binder, CounterHolder, CounterPlacementMember, EventGroup, Frame, FrameLink,
     InstructionOutcome, ObjectId, PlayerId, ProposedEvent, Quantity, RulesTxn, counter_placement,
 };
 
@@ -111,12 +111,12 @@ pub(super) fn perform_counters(
         let objects = txn.counter_recipients(&task, &part.on)?;
         if part.amount.reads_per_recipient(&part.counter) {
             for &object in &objects {
-                amounts.push(recipient_amount(txn, &task, part, object)?);
+                amounts.push(own_amount(txn, &task, part, object)?);
             }
             recipients.push(objects);
             continue;
         }
-        let read = txn.evaluated_amount(&task, &part.amount)?;
+        let read = txn.number(&task, &part.amount)?;
         let Some(amount) = RulesTxn::present_operand(quantity, read)? else {
             return txn.complete_evaluated(&task, None, [empty]);
         };
@@ -146,18 +146,22 @@ fn counter_recipients(txn: &RulesTxn, task: &Task, on: &SetExpr) -> Result<Vec<O
     Ok(out)
 }
 
-/// CR 122.1, 608.2d: a per-recipient amount: the recipient's own balance
-/// of the kind, or the share its division gave it.
-pub(in crate::engine::kir::control::evaluated) fn recipient_amount(
+/// CR 122.1, 608.2d, 701.10e: what `object` alone gets: as many of the kind as
+/// it has, or the share its division gave it.
+pub(in crate::engine::kir::control::evaluated) fn own_amount(
     txn: &RulesTxn,
     task: &Task,
     part: &CounterPart,
     object: ObjectId,
 ) -> Result<Quantity, String> {
-    match part.amount {
-        Amount::Share { var } => bound_share(task, var, object),
-        _ => Ok(txn.current(object)?.counter_count(&part.counter)),
+    let recipients = [object];
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?.acting_on(&recipients);
+    if matches!(part.amount, Amount::CountersOn { .. }) {
+        let counter = Some(part.counter.clone());
+        let object = Ref::Recipient;
+        return binder.amount(txn, &Amount::CountersOn { object, counter });
     }
+    binder.amount(txn, &part.amount)
 }
 
 /// CR 122.6, 608.2c: the folded members of a placement whose parts read
@@ -205,7 +209,7 @@ impl Task {
         let Resolved::Present(players) = txn.evaluated_players(&self, player)? else {
             return txn.return_kernel(self.resume);
         };
-        let Resolved::Present(n) = txn.evaluated_amount(&self, amount)? else {
+        let Resolved::Present(n) = txn.number(&self, amount)? else {
             return txn.return_kernel(self.resume);
         };
         if players.is_empty() || n <= Quantity::zero() {
@@ -236,7 +240,7 @@ impl Task {
         let Resolved::Present(player) = txn.measured_player(self, player)? else {
             return Ok(None);
         };
-        let Resolved::Present(amount) = txn.evaluated_amount(self, amount)? else {
+        let Resolved::Present(amount) = txn.number(self, amount)? else {
             return Ok(None);
         };
         let amount = amount.min(txn.player_counter_total(player, Some(counter)));

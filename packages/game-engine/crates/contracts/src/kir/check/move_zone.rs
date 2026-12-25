@@ -32,7 +32,8 @@ impl VerbDesc for MoveZone {
                     }
                     | Destination::Exile {
                         face_down: false, ..
-                    },
+                    }
+                    | Destination::OwnerHand,
             } if !walk.scan && walk.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -106,15 +107,16 @@ impl VerbDesc for MoveZone {
 
     fn nested_entry(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         if matches!(verb, Verb::Move {
-            what: SetExpr::One { object: Ref::Target { slot } },
+            what: SetExpr::One { object: Ref::Target { slot, .. } },
             to: Destination::OwnerHand,
-        } if walk.domain(*slot)? == &TargetDomain::StackOrBattlefield)
+        } if walk.target(*slot)?.route() == Some(TargetRoute::StackOrBattlefield))
         {
             return unaudited("cross-zone target in nested control");
         }
         // CR 608.2n: the resolving spell leaves the stack only as its final
-        // top-level instruction.
+        // instruction, whole or under one "if".
         if walk.env.context == Context::Spell
+            && !walk.departs
             && matches!(
                 verb,
                 Verb::Move {
@@ -268,7 +270,7 @@ impl Walk<'_, '_> {
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyards,
                     filter,
-                } => Self::graveyard_card_filter(filter)?,
+                } => self.reads(&ZoneExpr::Graveyards, filter)?,
                 SetExpr::Past {
                     reached: Some(ZoneExpr::Exile),
                     ..

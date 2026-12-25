@@ -16,7 +16,7 @@
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
     Action, Answer, Candidate, CandidateLabel, CardKind, ChoiceGroup, Color, Decision,
-    DecisionContext, Frame, OrderDirection, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
+    DecisionContext, Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
     SlotLabel, SlotRole, Viewer, Zone,
 };
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
@@ -49,6 +49,7 @@ pub(crate) fn verb_words(verb: &mtg_contracts::kir::Verb) -> Option<String> {
 }
 pub(in crate::engine) use menu::option_words;
 pub(in crate::engine) use offers::answer_words;
+pub(in crate::engine) use payment::cost_words;
 pub(in crate::engine::decision_context) use payment::payment_order;
 pub(in crate::engine::decision_context) use replacement::{
     anchor_source, anchor_word, arranged_card, moved,
@@ -87,20 +88,10 @@ fn pick_route_impl<'txn, S: crate::engine::Space>(
 fn pending_node(txn: &RulesTxn) -> Option<&Node> {
     match &txn.state.rules.frame {
         Frame::Kernel { task } => txn.node_at(task).ok().map(|(n, _)| n),
+        Frame::Paying { payment } => payment.node(txn).ok(),
         Frame::ResolutionChoice { frame, .. } => txn.resolving_node(frame).ok().map(|(n, _)| n),
         _ => None,
     }
-}
-
-/// The payment a player is being asked for as an ability resolves.
-fn resolution_payment(txn: &RulesTxn) -> Option<&Node> {
-    let Frame::ResolutionPayment { payment, .. } = &txn.state.rules.frame else {
-        return None;
-    };
-    let Ok(Frame::Kernel { task }) = txn.saved_frame(payment.resume) else {
-        return None;
-    };
-    Some(txn.node_at(task).ok()?.0)
 }
 
 fn counted(verb: &str, n: u32, noun: &str) -> String {
@@ -300,6 +291,7 @@ fn needs_commit(shape: &Shape, pairing: bool, library: bool) -> bool {
         Shape::Declare(problem) => !problem.rows.is_empty(),
         Shape::Pay { .. } => false,
         Shape::Number { .. }
+        | Shape::Name { .. }
         | Shape::Order { .. }
         | Shape::Distribute { .. }
         | Shape::CombatDistribute { .. } => true,
@@ -325,13 +317,13 @@ fn cancel_label(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> String {
     match (root, root.and_then(Frame::announcement)) {
         (_, Some(cast)) if cast.origin.is_spell() => "Cancel cast",
         (_, Some(_)) => "Cancel ability",
-        (Some(Frame::SpecialAction { .. }), _) => "Cancel action",
-        (Some(Frame::ResolutionPayment { .. }), _) => "Don't pay",
-        // CR 508.1, 509.1: the active player attacks; others block.
-        (Some(Frame::DeclarationPayment { .. }), _) if txn.state.rules.active == Some(viewer) => {
-            "Cancel attack"
-        }
-        (Some(Frame::DeclarationPayment { .. }), _) => "Cancel block",
+        (Some(Frame::Paying { payment }), _) => match payment.for_ {
+            PayFor::Step { .. } => "Don't pay",
+            PayFor::Action(_) => "Cancel action",
+            // CR 508.1, 509.1: the active player attacks; others block.
+            PayFor::Declaration(_) if txn.state.rules.active == Some(viewer) => "Cancel attack",
+            PayFor::Declaration(_) => "Cancel block",
+        },
         _ => "Cancel mana",
     }
     .into()
@@ -533,7 +525,7 @@ pub(super) fn describe(
         ChooseValue {
             kind: ChooseValueKind::Instruction
         }
-    ) && node.is_some_and(|n| n.pile_pair().is_some());
+    ) && node.is_some_and(|n| n.pile_first().is_some());
 
     let part = dispatch_reason(
         txn,

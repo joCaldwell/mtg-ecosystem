@@ -1,4 +1,4 @@
-//! Headless throughput for admitted four-seat pods. Worker clocks measure elapsed
+//! Headless throughput for admitted pods. Worker clocks measure elapsed
 //! time in each phase and are summed across workers. Proof runs are outside the
 //! measured window and go through the ordinary snapshot verifier.
 use crate::events::{EventSink, drain};
@@ -10,7 +10,7 @@ use crate::policy::{Policy, Strategy};
 use mtg_contracts::Catalog;
 use mtg_core::{
     Advance, Budget, BuildIdentity, Game, MatchConfig, PlayerId, Prepared, PublicViewCache,
-    QueryValue, SnapshotVerifier, TraceMode,
+    QueryValue, Seating, Seats, SnapshotVerifier, TraceMode,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -31,17 +31,20 @@ pub const USAGE: &str = "usage: mtg-sim bench-pods PROFILE [OPTIONS]\n\
        mtg-sim bench-pods --bulk-artifact DIR --manifest-sha SHA --pod-decks JSON [OPTIONS]\n\
 OPTIONS: [--threads 1..32] [--games N] \
 [--seed-start N] [--rotate-seats] [--decision-limit N] [--analytics-out NEW_DIR]\n\
---games is the total number of pods (default 32). Rotation requires a multiple of four.\n\
-Each rotated group reuses one seed and starting seat while cycling the four deck slots.\n\
+--games is the total number of pods (default 32). Rotation requires a multiple of the pod's players.\n\
+Each rotated group reuses one seed and starting seat while cycling the deck slots.\n\
 The first and last seed groups are independently rerun and replayed.\n\
-Pod JSON is an object with four decks of {oracle_id, quantity, role} rows.\n\
+Pod JSON is an object with two to six decks of {oracle_id, quantity, role} rows.\n\
 --analytics-out writes aggregate analytics.json and summary.md from live committed events.";
 
+#[derive(Clone)]
 pub struct Options {
     threads: usize,
     games: usize,
     seed_start: u32,
     rotate: bool,
+    /// Pods that share a seed: 1, or one for each seat of the source's pods.
+    rotations: usize,
     decision_limit: usize,
     analytics_out: Option<PathBuf>,
 }
@@ -65,6 +68,7 @@ impl Options {
             games: 32,
             seed_start: 0,
             rotate: false,
+            rotations: 1,
             decision_limit: DECISION_LIMIT,
             analytics_out: None,
         };
@@ -92,39 +96,49 @@ impl Options {
         if !(1..=32).contains(&options.threads)
             || !(1..=DECISION_LIMIT).contains(&options.decision_limit)
             || options.games == 0
-            || !options.games.is_multiple_of(options.rotations())
         {
             return Err(USAGE.into());
         }
-        let last = u32::try_from(options.games / options.rotations() - 1)
+        Ok(options)
+    }
+
+    /// These options for pods of `seating`, whose players say how many pods
+    /// one seed's group has.
+    fn seated(&self, seating: Seating) -> Result<Self, String> {
+        let mut options = self.clone();
+        if options.rotate {
+            options.rotations = seating.len();
+        }
+        if !options.games.is_multiple_of(options.rotations) {
+            return Err(USAGE.into());
+        }
+        let last = u32::try_from(options.games / options.rotations - 1)
             .map_err(|_| "seed range exceeds u32")?;
-        options
-            .seed_start
+        (options.seed_start)
             .checked_add(last)
             .ok_or("seed range exceeds u32")?;
         Ok(options)
     }
 
-    fn rotations(&self) -> usize {
-        if self.rotate { 4 } else { 1 }
-    }
-
-    fn case(&self, index: usize) -> Case {
+    fn case(&self, seating: Seating, index: usize) -> Case {
         Case {
+            seating,
             index,
             paired_focal: None,
-            seed_index: self.seed_start + (index / self.rotations()) as u32,
-            rotation: index % self.rotations(),
+            seed_index: self.seed_start + (index / self.rotations) as u32,
+            rotation: index % self.rotations,
         }
     }
 
     fn sample(&self, index: usize) -> bool {
-        index < self.rotations() || index >= self.games - self.rotations()
+        index < self.rotations || index >= self.games - self.rotations
     }
 }
 
 #[derive(Clone, Copy, Serialize, PartialEq, Eq)]
 struct Case {
+    #[serde(skip)]
+    seating: Seating,
     #[serde(skip)]
     paired_focal: Option<usize>,
     index: usize,
@@ -144,15 +158,18 @@ impl Case {
     }
 
     fn config(self, profile: &str) -> Result<MatchConfig, String> {
-        let mut config =
-            MatchConfig::for_profile(profile, self.seed(), PlayerId((self.seed_index % 4) as u8))
-                .map_err(|error| error.to_string())?;
+        let mut config = MatchConfig::for_profile(profile, self.seed(), self.starter())
+            .map_err(|error| error.to_string())?;
         config.decks.rotate_right(self.rotation);
         Ok(config)
     }
 
-    fn deck_slot(self, seat: usize) -> usize {
-        (seat + 4 - self.rotation) % 4
+    fn starter(self) -> PlayerId {
+        self.seating.nth(self.seed_index as usize)
+    }
+
+    fn deck_slot(self, seat: PlayerId) -> usize {
+        self.seating.distance(self.seating.nth(self.rotation), seat)
     }
 }
 
@@ -162,6 +179,12 @@ pub enum PodSource<'a> {
     Dynamic(&'a DynamicPodTemplate<'a>),
 }
 impl<'a> PodSource<'a> {
+    pub(crate) fn seating(self) -> Seating {
+        match self {
+            Self::Embedded(profile) => profile.decks.seating(),
+            Self::Dynamic(template) => template.seating(),
+        }
+    }
     fn prepare(
         self,
         case: Case,
@@ -176,7 +199,7 @@ impl<'a> PodSource<'a> {
                 Ok((prepared, starting, None))
             }
             Self::Dynamic(template) => {
-                let starting = PlayerId((case.seed_index % 4) as u8);
+                let starting = case.starter();
                 let seed = case.seed();
                 let pod = timed(admission_ns, || {
                     template.prepare(starting, seed, case.rotation)
@@ -209,11 +232,8 @@ impl<'a> PodSource<'a> {
     pub(crate) fn analytics_profile(self, build: BuildIdentity) -> AnalyticsProfile<'a> {
         let (_, name, catalog_sha256) = self.report_profile();
         let decks = match self {
-            Self::Embedded(profile) => profile.decks.each_ref().map(AnalyticsDeck::embedded),
-            Self::Dynamic(template) => template
-                .rows()
-                .each_ref()
-                .map(|rows| AnalyticsDeck::dynamic(rows)),
+            Self::Embedded(profile) => profile.decks.map_ref(AnalyticsDeck::embedded),
+            Self::Dynamic(template) => template.rows().map_ref(|rows| AnalyticsDeck::dynamic(rows)),
         };
         AnalyticsProfile {
             build,
@@ -298,7 +318,7 @@ struct ResultRow {
     outcome: Outcome,
     detail: Option<String>,
     winner: Option<PlayerId>,
-    placements: [Option<usize>; 4],
+    placements: Seats<Option<usize>>,
     turns: u64,
     decisions: usize,
     rule_steps: u64,
@@ -308,7 +328,7 @@ impl ResultRow {
     fn pod_outcome(&self) -> PodOutcome {
         PodOutcome {
             index: self.case.index,
-            slots: std::array::from_fn(|seat| self.case.deck_slot(seat)),
+            slots: self.case.seating.seats(|seat| self.case.deck_slot(seat)),
             starter: self.starting_seat as usize,
             terminal: self.outcome.terminal(),
             decision_capped: self.outcome == Outcome::DecisionLimit,
@@ -325,7 +345,7 @@ struct Pod {
     row: ResultRow,
     clocks: Clocks,
     proof: Option<(Prepared, Game)>,
-    analytics: Option<Box<[analytics::SeatFacts; 4]>>,
+    analytics: Option<Box<Seats<analytics::SeatFacts>>>,
 }
 
 fn play(
@@ -348,9 +368,9 @@ fn play(
     let mut sink = analytics.then(|| {
         analytics::AnalyticsSink::new(source.catalog(), game.config(), game.turn().number)
     });
-    let mut strategy = Strategy::new(source.catalog(), Policy::Develop, [0; 4]);
+    let mut strategy = Strategy::new(source.catalog(), Policy::Develop);
     let mut view_cache = PublicViewCache::default();
-    let mut placements = Placements::default();
+    let mut placements = Placements::new(case.seating);
     let mut winner = None;
     let mut detail = None;
     let mut opening = None;
@@ -391,7 +411,7 @@ fn play(
             && let Some(slot) = case.paired_focal
             && matches!(request.reason, mtg_core::Reason::OpeningHand { .. })
         {
-            let owner = PlayerId(((slot + case.rotation) % 4) as u8);
+            let owner = case.seating.nth(slot + case.rotation);
             opening = Some(
                 game.config()
                     .cards
@@ -533,6 +553,7 @@ pub(crate) fn paired_game(
     limit: usize,
 ) -> Result<PairedGame, String> {
     let case = Case {
+        seating: source.seating(),
         index: rotation,
         seed_index: block,
         rotation,
@@ -543,9 +564,10 @@ pub(crate) fn paired_game(
     Ok(PairedGame {
         outcome: pod.row.outcome,
         detail: pod.row.detail,
-        winner: pod.row.winner.map(|w| case.deck_slot(w.0 as usize)),
-        placement: pod.analytics.ok_or("missing paired loss waves")?[(focal + rotation) % 4]
-            .placement,
+        winner: pod.row.winner.map(|w| case.deck_slot(w)),
+        placement: pod.analytics.ok_or("missing paired loss waves")?
+            [case.seating.nth(focal + rotation)]
+        .placement,
         turns: pod.row.turns,
         journal: game.journal().iter().cloned().collect(),
         opening: pod.opening,
@@ -554,17 +576,16 @@ pub(crate) fn paired_game(
 
 pub(crate) struct Placements {
     living: u8,
-    pub(crate) ranks: [Option<usize>; 4],
-}
-impl Default for Placements {
-    fn default() -> Self {
-        Self {
-            living: 0b1111,
-            ranks: [None; 4],
-        }
-    }
+    pub(crate) ranks: Seats<Option<usize>>,
 }
 impl Placements {
+    pub(crate) fn new(seating: Seating) -> Self {
+        Self {
+            living: seating.all().fold(0, |mask, player| mask | (1 << player.0)),
+            ranks: seating.seats(|_| None),
+        }
+    }
+
     pub(crate) fn observe(&mut self, live: &[PlayerId]) {
         let mask = live.iter().fold(0u8, |mask, player| mask | (1 << player.0));
         if mask != self.living {
@@ -601,7 +622,7 @@ struct Proof {
     case: Case,
     state_sha256: Option<String>,
     journal_sha256: Option<String>,
-    views_sha256: Option<[String; 4]>,
+    views_sha256: Option<Seats<String>>,
     error: Option<String>,
 }
 
@@ -615,7 +636,7 @@ fn prove_replay(
     original: &Game,
     rerun_fault: Option<&mtg_core::RuleFault>,
     row: &ResultRow,
-    analytics: Option<&[analytics::SeatFacts; 4]>,
+    analytics: Option<&Seats<analytics::SeatFacts>>,
     catalog: &Catalog,
 ) -> Result<(), String> {
     let journal = original.replay_journal();
@@ -715,6 +736,8 @@ pub fn run(
     source: PodSource<'_>,
     options: &Options,
 ) -> Result<(serde_json::Value, bool), String> {
+    let seating = source.seating();
+    let options = &options.seated(seating)?;
     let analytics = options.analytics_out.is_some();
     // Analytics need the headless-qualified tier: reject before any pod runs.
     if analytics {
@@ -737,7 +760,7 @@ pub fn run(
                         if index >= options.games {
                             break;
                         }
-                        let case = options.case(index);
+                        let case = options.case(seating, index);
                         pods.push(
                             play(
                                 source,
@@ -818,11 +841,11 @@ pub fn run(
     let mut unfinished = 0;
     let mut capped = 0;
     let mut outcomes = BTreeMap::new();
-    let mut wins_by_seat = [0; 4];
-    let mut wins_by_turn_order = [0; 4];
-    let mut wins_by_deck = [0; 4];
-    let mut ranks_by_seat = [[0; 5]; 4];
-    let mut ranks_by_deck = [[0; 5]; 4];
+    let mut wins_by_seat = seating.seats(|_| 0);
+    let mut wins_by_turn_order = wins_by_seat;
+    let mut wins_by_deck = wins_by_seat;
+    let mut ranks_by_seat = seating.seats(|_| vec![0; seating.len() + 1]);
+    let mut ranks_by_deck = ranks_by_seat.clone();
     for pod in &pods {
         let row = &pod.row;
         clocks.add(&pod.clocks);
@@ -831,12 +854,11 @@ pub fn run(
         unfinished += usize::from(!row.outcome.terminal());
         capped += usize::from(row.outcome.capped());
         if let Some(winner) = row.winner {
-            let seat = winner.0 as usize;
-            wins_by_seat[seat] += 1;
-            wins_by_turn_order[(seat + 4 - row.starting_seat as usize) % 4] += 1;
-            wins_by_deck[row.case.deck_slot(seat)] += 1;
+            wins_by_seat[winner] += 1;
+            wins_by_turn_order[seating.distance(PlayerId(row.starting_seat), winner)] += 1;
+            wins_by_deck[row.case.deck_slot(winner)] += 1;
         }
-        for (seat, rank) in row.placements.iter().enumerate() {
+        for (seat, rank) in row.placements.by_seat() {
             ranks_by_seat[seat][rank.unwrap_or(0)] += 1;
             ranks_by_deck[row.case.deck_slot(seat)][rank.unwrap_or(0)] += 1;
         }
@@ -867,11 +889,11 @@ pub fn run(
         "wins_by_seat": wins_by_seat,
         "wins_by_deck_slot": wins_by_deck,
         "wins_by_turn_order": wins_by_turn_order,
-        "win_rate_by_turn_order": wins_by_turn_order.map(|wins| wins as f64 / games),
-        "win_rate_by_seat": wins_by_seat.map(|wins| wins as f64 / games),
+        "win_rate_by_turn_order": wins_by_turn_order.map_ref(|wins| *wins as f64 / games),
+        "win_rate_by_seat": wins_by_seat.map_ref(|wins| *wins as f64 / games),
         "placements_by_seat": ranks_by_seat,
         "placements_by_deck_slot": ranks_by_deck,
-        "placement_method": "columns 0=unplaced, 1..4=rank; seats eliminated in the same advance call share a rank",
+        "placement_method": "column 0=unplaced, then one for each rank; seats eliminated in the same advance call share a rank",
         "worker_elapsed_ns": clocks,
         "timing_scope": source.timing_scope(),
         "proofs_verified": verified,
@@ -905,19 +927,21 @@ mod tests {
     fn sampled_capacity_truncation_proves_its_typed_fault_through_analytics() {
         use crate::play::capacity_witness::{FAULT, drive, krenko_artifact, krenko_pod};
         let (art, decks) = krenko_artifact();
-        let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
+        let tpl = DynamicPodTemplate::admit(&art, &decks.into()).unwrap();
         let (cat, prep) = (tpl.catalog().catalog(), krenko_pod(&tpl).prepared);
         let open = Game::new(prep.clone());
         let mut sink = analytics::AnalyticsSink::new(cat, open.config(), open.turn().number);
         let d = drive(cat, prep.clone(), (), TraceMode::Stream, Some(&mut sink));
         let row = ResultRow {
-            case: Options::parse(&[]).unwrap().case(0),
+            case: Options::parse(&[])
+                .unwrap()
+                .case(Seating::of(4).unwrap(), 0),
             starting_seat: 0,
             admission_sha256: None,
             outcome: Outcome::ResourceTruncation,
             detail: Some(FAULT.into()),
             winner: None,
-            placements: [None; 4],
+            placements: [None; 4].into(),
             turns: d.game.turn().number,
             decisions: d.evidence.decisions,
             rule_steps: d.game.rule_boundary(),
@@ -958,14 +982,17 @@ mod tests {
                 "--threads",
                 t,
             ];
-            Options::parse(&args.map(String::from)).unwrap()
+            (Options::parse(&args.map(String::from)).unwrap())
+                .seated(prof.decks.seating())
+                .unwrap()
         };
         let so = opts("1");
-        let seed0 = so.case(0).config(&prof.name).unwrap().seed;
-        for i in 0..4 {
-            let (case, cfg) = (so.case(i), so.case(i).config(&prof.name).unwrap());
+        let case = |index| so.case(prof.decks.seating(), index);
+        let seed0 = case(0).config(&prof.name).unwrap().seed;
+        for i in 0..prof.decks.len() {
+            let (case, cfg) = (case(i), case(i).config(&prof.name).unwrap());
             assert!(cfg.seed == seed0 && cfg.starting_player == PlayerId(0));
-            assert!((0..4).all(|s| cfg.decks[s] == prof.decks[case.deck_slot(s)]));
+            assert!((cfg.decks.by_seat()).all(|(s, deck)| *deck == prof.decks[case.deck_slot(s)]));
         }
         let dir = test_output("capped");
         let mut io = opts("4");
@@ -992,7 +1019,7 @@ mod tests {
         let src = PodSource::Embedded(mtg_core::match_profile("commander-foundations-v1").unwrap());
         let args = ["--games", "1", "--threads", "1", "--seed-start", "14"].map(String::from);
         let mut opts = Options::parse(&args).unwrap();
-        let case = opts.case(0);
+        let case = opts.case(src.seating(), 0);
         let plain = play(src, case, opts.decision_limit, true, false).unwrap();
         let (_, game) = plain.proof.unwrap();
         let proof = Proof {

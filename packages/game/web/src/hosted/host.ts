@@ -40,7 +40,7 @@ export interface GameBrowserHost {
   saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
-    /** `seats`: the human's deck first, then the three bots'. */
+    /** `seats`: the human's deck first, then each bot's. */
     gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
     launchGame(seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
@@ -80,7 +80,7 @@ export interface GameBrowserHost {
   keepBoard: {
     notNow(gameId: string, fault: boolean): Promise<string | null>;
     kept(gameId: string, deckId: number): Promise<{ readonly turn: string; readonly phase: string } | null>;
-    Dialog: ComponentType<{ gameId: string; deckId: number; fault: boolean; round(): number | null; end(): Promise<void>; onDone(): void; onClose(): void }>;
+    Dialog: ComponentType<{ gameId: string; deckId: number; fault: boolean; end(): Promise<void>; onDone(): void; onClose(): void }>;
   };
   useSavedGames(): SavedGamesQuery;
   ui: {

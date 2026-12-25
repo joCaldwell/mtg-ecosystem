@@ -29,7 +29,7 @@ fn counter_cost_replacements_and_reversal() {
             "requiting hex still counts cost as paid when vizier reduces counter placement to 0",
             &[HEX, VIZIER],
             "any; profile=r4-cost-witness; unstarted; 0H Requiting Hex; 0B Swamp; 0B Vizier of Remedies; 1B Grizzly Bears; libs Forest*2",
-            "cast 0; add_cost 0; t 3; pay 1; req; chk reason=0:ChosenObjectCost; recover; pickc 2; settle",
+            "cast 0; add_cost 0; t 3; pay 1; req; chk reason=0:Things; recover; pickc 2; settle",
             "life 0=42; zone 3=G1; ctr 2:-1=0",
         ),
         (
@@ -43,7 +43,7 @@ fn counter_cost_replacements_and_reversal() {
             "losing last counter-cost recipient reverses cast and untaps mana",
             &[STRIKE],
             "any; profile=r4-cost-witness; unstarted; 0H Pyrrhic Strike; 0B Plains; 0B Forest*2; 1B Colossal Dreadmaw; 1B Sol Ring; 2>0B Llanowar Elves; libs Forest*2",
-            "cast 0; add_cost 0; t 5 | 4; pay 1..=3; req; chk reason=0:ChosenObjectCost; chk offer_objs=6; concede 2; req; recover",
+            "cast 0; add_cost 0; t 5 | 4; pay 1..=3; req; chk reason=0:Things; chk offer_objs=6; concede 2; req; recover",
             "reason=0:Priority; zone 0=H0; stack=0; mana 0=-; tap 1=n; tap 2=n; tap 3=n",
         ),
     ]);

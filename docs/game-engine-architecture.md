@@ -2,78 +2,58 @@
 
 Kind: Architecture.
 
-Rules baseline: frozen [2026-11-06 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt), SHA-256 `524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829`. Card names identify witnesses, never mechanics; profiles select data.
+Use the [2026-11-06 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt) pinned in [inputs.lock.json](../inputs.lock.json).
 
 ## Pipeline
 
-`cut → intake → resolver → compose → kir::check → catalog → admission → evaluator`
-
-- **Pronouns and qualifiers:** Pronouns never cross a zone change (CR 400.7, 608.2c). Qualifiers must match their carriers or reject.
+TS grammar → Rust resolver/checker → KIR → evaluator. Rust alone decides semantics. No legacy or parallel lowerers, bridges, competing authorities or card-name dispatch. Profiles select data. Store keyword tails as data with one rules entry per keyword. Reject the identity with a location for anything unaccounted or any qualifier mismatched to its carrier.
 
 ## Kernel IR
 
-`Instruction::Kernel` is the sole resolving instruction; `kir::check` is the sole admission checker.
+Resolve only `Instruction::Kernel` admitted by `kir::check`. Never name new KIR, `Reason` or interpreter-stage variants after mechanics. Reserve `BuiltinId` for indivisible primitives with CR citations.
 
 ### Verb signatures
 
-- **Verb families:** `Verb::family` names the `kir::check` module that describes a verb (`VerbDesc`: operands, audit, nesting, capabilities, step facts). A new or extended verb edits its family module, not the walk in `check/mod.rs`.
-- **Absent ≠ zero:** an unexecuted producer yields absent, not `0`.
-- **Last-known information:** LKI is read-only (CR 400.7, 608.2h).
-- **Hidden zones and targets:** hand and library contents are never filtered-counted (CR 400.2). Illegal targets at resolution supply nothing (CR 608.2b).
+Extend the verb family’s `VerbDesc`, leaving the checker walk alone. Unexecuted producers yield absence, never zero. Zone changes mint distinct incarnations. Never carry a pronoun across zones without proving the successor. Last-known information is read-only. Illegal targets supply nothing at resolution (CR 400.7, 608.2b–c, 608.2h). Never count filtered hand or library contents (CR 400.2).
 
 ### Resolving frame
 
-- Advance one step per rule unit.
-- Reject forged answers.
-- Hidden-zone choices offer `Decline`, except a mandatory choice whose eligibility reads no hidden characteristic (manifest dread): it requires as many as are possible.
+Take one step per rule unit. Reject forged answers. Offer `Decline` for hidden-zone choices except mandatory choices independent of hidden characteristics. Those require as many picks as possible.
 
 ## Derived capability tiers
 
-Support derives strictly along four tiers: `Executes`, `HeadlessQualified`, `Search`, `Hosting`.
+Support requires deterministic, witnessed `Executes`. Preserve independent [reviews](../packages/game-engine/crates/contracts/src/kir/tiers.rs) for `HeadlessQualified`, `Search` and `Hosting`. Pod legality is separate (CR 903.3–903.5). A pod has two to six players: [`Seating`](../packages/game-engine/crates/view/src/visible/seating.rs) alone says who is a seat and who comes next, and `Seats` holds one value for each. The learning environment takes four only.
 
 ## Runtime invariants
 
-- **Core purity:** `mtg-core` has no compiler, I/O, clocks, OS randomness or `unsafe`. Every zone change mints a distinct incarnation (CR 400.7).
-- **Transactions and RNG:** Copy-on-write `RulesTxn`; ChaCha20 streams; seeds are never public; tracing is behaviour-neutral.
-- **Event pipeline:** `publish_actuals` (E1) is the sole state writer. Replacements (E2) apply once per functioning instance (CR 614.5), order by affected controller (CR 616.1), re-evaluate (CR 616.1f) and commit atomically.
-- **Triggers and reads:** Triggers stack in APNAP order after SBAs (CR 603.3, 704.3); departed players are skipped (CR 800.4i). Public reads are pure. Policies never decide legality.
+- Keep `mtg-core` free of compiler dependencies, I/O, clocks, OS randomness and `unsafe`. Use copy-on-write transactions and ChaCha20 streams. Never expose seeds. Public reads stay pure. Tracing cannot change behaviour. Policies never decide legality. Leaks or replay failures block at every yield.
+- Apply each functioning replacement instance once. Let the affected player or controller order competing replacements. Re-evaluate after each. Commit atomically (CR 614.5, 616.1). Publish committed occurrences only through `publish_actuals`.
+- After state-based actions, stack triggers in APNAP order, skipping departed players (CR 603.3, 704.3, 800.4i).
 
 ## Capacity faults
 
-Capacity faults never invent a rules outcome; the failing step rolls back cleanly.
+Roll back the failing step. Never invent a rules outcome.
 
 ## Catalogs and build identity
 
-- **IR shapes:** Change in place; added fields require reviewing capability derivation. Never hand-edit generated catalog outputs or `Definition.source_labels`.
-- **Identity fences:** Exact engine build identity (`mtg-build-id`, installed via `mtg_core::install_build_identity`) and catalog identity fence recovery, search, simulation and private artifacts. The host owns `SERVER_BUILD_ID`.
-- **Pod admission:** Four-seat admission enforces CR 903.3–903.5 independently of execution support.
-
-Catalog and cut commands:
+Review capability derivation for new IR fields. Never hand-edit generated catalogs or `Definition.source_labels`. Require exact engine build and catalog identities for recovery, search, simulation and private artifacts. The host owns `SERVER_BUILD_ID`.
 
 ```sh
-npm run engine:dev -- build -p mtg-sim
+npm run engine:dev -- build -p mtg-sim --bin mtg-sim
 SIM=target/engine/debug/mtg-sim
-$SIM catalog build packages/game-engine/tests/fixtures/catalogs/composition.json [--write]
-$SIM catalog extract ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance.json 'Exact Card Name' oracle-id
-$SIM catalog verify ARCHIVE.jsonl packages/game-engine/tests/fixtures/provenance.json
+F=packages/game-engine/tests/fixtures
+$SIM catalog build "$F/catalogs/composition.json" [--write]
+$SIM catalog extract ARCHIVE.jsonl "$F/provenance.json" NAME_OR_ORACLE_ID
+$SIM catalog verify ARCHIVE.jsonl "$F/provenance.json"
 ```
 
-Register a cut:
+Commit parser changes before building a cut.
 
 ```sh
-sh scripts/engine-env.sh npm run engine:dev -- build -p mtg-sim --bin mtg-sim
-PREVIOUS_ARCHIVE=$(python3 -B scripts/inputs.py path "$CURRENT_ARCHIVE_NAME")
+PREVIOUS_ARCHIVE=$(python3 -B scripts/inputs.py current-archive)
 python3 -B scripts/archive-cut.py build "$CUT"
-python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim target/engine/debug/mtg-sim
+python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim "$SIM"
 python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
 ```
 
-Each fixture set (`tests/fixtures/` and `tests/fixtures/witness-only/`) registers its cut in `accepted-archives.json` and rules in `provenance.json`. After verifying the archive, `extract` writes only `cards/<oracle_id>.json`; the build embeds every card file as a reviewed row. `register` re-extracts and verifies every set in one install or refuses.
-
-A new Scryfall snapshot: lock the Oracle Cards, Default Cards and `build-paper-evidence.ts --locked` outputs by hand, `inputs.py import` each, commit, then `archive-cut.py build "$CUT" --oracle NAME --paper-evidence NAME`. D0 then matches rows by Oracle identity; the receipt lists each changed row's kind (`added`, `printed`, `exclusion`, `parse`, `source`) and `removedRows`.
-
-Printed verifier (with `MTG_PRINTED_VERIFIER_ROWS` pointing at the pinned archive):
-
-```sh
-sh scripts/engine-env.sh npm run engine:dev -- test -p mtg-compiler --lib frozen_printed_verifier -- --ignored --nocapture
-```
+For a new Scryfall snapshot run `sh scripts/engine-env.sh node scripts/build-paper-evidence.ts DEFAULT_CARDS BULK_MANIFEST OUTPUT`. Manually lock Oracle Cards, Default Cards and evidence. Import each with `python3 scripts/inputs.py import FILE`, commit and add `--oracle NAME --paper-evidence NAME` to the cut build.

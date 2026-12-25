@@ -146,11 +146,12 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
+        const bots = (game.bots ?? game.opponents ?? []).length;
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
-          <span className={styles.seats} aria-label="You and three automated seats">
+          <span className={styles.seats} aria-label={`You and ${bots} automated ${bots === 1 ? "seat" : "seats"}`}>
             <span className={`${styles.seat} ${styles.you}`} aria-hidden="true">Y</span>
-            {[1, 2, 3].map(seat => <span key={seat} className={styles.seat} aria-hidden="true">B</span>)}
+            {Array.from({ length: bots }, (_, seat) => <span key={seat} className={styles.seat} aria-hidden="true">B</span>)}
           </span>
           <span className={styles.gameText}>
             <span className={styles.deck}>{"precon" in game.deck ? game.deck.name : deck?.name ?? "Deck"}</span>

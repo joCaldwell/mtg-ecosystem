@@ -1,8 +1,7 @@
 //! Random outcomes (coin flips, die rolls, random picks) and voting choices.
-use std::collections::BTreeSet;
 
 use crate::Quantity;
-use crate::kir::check::{CardPool, KirError, RefKind, VOTE_WORDS, Walk, kind, unaudited};
+use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
 use crate::kir::{Amount, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr};
 
 impl Walk<'_, '_> {
@@ -39,8 +38,8 @@ impl Walk<'_, '_> {
                 maximum,
             } => {
                 self.set(set)?;
-                self.nonnegative_control_amount(minimum)?;
-                self.nonnegative_control_amount(maximum)?;
+                self.nonnegative_question_amount(minimum)?;
+                self.nonnegative_question_amount(maximum)?;
                 if !self.scan {
                     self.audit_random_pick(set, minimum, maximum)?;
                 }
@@ -49,7 +48,7 @@ impl Walk<'_, '_> {
             _ => return unaudited("random choice domain"),
         };
         if !player.is_you() {
-            return unaudited("random outcome needs its controller");
+            return unaudited("random outcome is not for you");
         }
         let cards = match domain {
             ChoiceDomain::Objects {
@@ -95,24 +94,28 @@ impl Walk<'_, '_> {
     pub(super) fn choose_vote(
         &mut self,
         var: u32,
+        member: u32,
+        players: &PlayerExpr,
         starting: &PlayerExpr,
         words: &[String],
         body: &Node,
     ) -> Result<(), KirError> {
         self.control_player(starting, true)?;
+        self.control_player(players, false)?;
+        self.bind(member, RefKind::Player)?;
+        self.bound.pop();
         if !self.scan {
+            if *players != PlayerExpr::EachPlayer {
+                return unaudited("every player votes");
+            }
             if !starting.is_you() {
                 return unaudited("a vote starts with its controller");
             }
-            let distinct: BTreeSet<_> = words.iter().collect();
-            if words.len() != VOTE_WORDS as usize
-                || distinct.len() != words.len()
-                || words.iter().any(String::is_empty)
-            {
-                return kind("a vote is between two distinct named words");
+            if !crate::kir::distinct_words(words) {
+                return kind("a vote is between distinct named words");
             }
         }
-        self.bind(var, RefKind::Votes)?;
+        self.bind(var, RefKind::Votes { words: words.len() })?;
         let outer = std::mem::replace(&mut self.random_value, true);
         let result = self.nested_with(body, true, false);
         self.random_value = outer;
@@ -132,22 +135,27 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         match set {
             SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
+                zone: zone @ ZoneExpr::Battlefield,
                 filter,
-            } => self.bound_filter(
-                &ZoneExpr::Battlefield,
-                &self.without_source_exclusion(filter)?,
-            )?,
+            } => self.reads(zone, filter)?,
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => self.bound_filter(zone, filter)?,
+            } if of.names_one() => {
+                self.names(of)?;
+                self.reads(zone, filter)?;
+            }
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Graveyards,
+                filter,
+            } => self.reads(zone, filter)?,
+            SetExpr::LinkedExile { .. } | SetExpr::Past { .. } if self.earlier_cards(set) => {}
             // A description would tell that the hand holds such a card.
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
                 filter,
-            } if filter.is_empty() && Self::evaluated_singleton(of) => {
-                self.audit_evaluated_player(of)?;
+            } if filter.is_empty() && of.names_one() => {
+                self.names(of)?;
             }
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { .. } | ZoneExpr::Library { .. } | ZoneExpr::Exile,

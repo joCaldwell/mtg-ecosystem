@@ -13,7 +13,10 @@ use copiable_identity::ValuesKey;
 pub use export::{board_ready, export_board};
 pub(super) use load::load;
 use mtg_contracts::bulk_catalog::{BulkArtifact, ValidatedCatalog};
+use mtg_contracts::card_names::CardNames;
 use mtg_contracts::kir::{CopyException, CounterKind, Destination, EntryFace, StaticEffect, Verb};
+use mtg_view::VisibleAnswer;
+use naming::{NameTable, Nameable};
 pub use types::*;
 
 pub const BOARD_PROFILE: &str = "commander-board";
@@ -22,7 +25,7 @@ pub const BOARD_PROFILE: &str = "commander-board";
 /// then what its copying cards are copies of, in the order of their ids.
 pub struct LoadedBoard {
     board: BoardStart,
-    cards: BTreeMap<BoardHandle, CardId>,
+    pub(in crate::engine) cards: BTreeMap<BoardHandle, CardId>,
     /// CR 731.2c: by the handle of a permanent with others under it, the
     /// card or token that was there first, which its one object keeps.
     firsts: BTreeMap<BoardHandle, CardId>,
@@ -131,12 +134,21 @@ impl std::fmt::Display for BoardAdmissionError {
 impl std::error::Error for BoardAdmissionError {}
 
 /// Every reason `board` can't start a game, by the cards `artifact` holds.
-/// Empty: [`Prepared::admit_board`] takes it.
+/// Empty: [`Prepared::admit_board`] takes it with the same `names`.
 pub fn inspect_board(
     artifact: &BulkArtifact,
     board: &BoardStart,
+    names: Option<NameTable>,
 ) -> Result<Vec<BoardRefusal>, String> {
-    let refusals = inspect::single_facts(board, &|id| compiled_definition(artifact, id));
+    let every = every_name(board, names)?;
+    let own = (every.is_none() && names_a_card(board))
+        .then(|| board_catalog(artifact.catalog().catalog(), board))
+        .transpose()?;
+    let names = Nameable {
+        every,
+        own: own.as_ref().unwrap_or(artifact.catalog().catalog()),
+    };
+    let refusals = inspect::single_facts(board, &|id| compiled_definition(artifact, id), &names);
     if !refusals.is_empty() {
         return Ok(refusals);
     }
@@ -148,6 +160,21 @@ pub fn inspect_board(
         board.clone(),
         [0; 32],
     )?)
+}
+
+/// The table, if `board` names a card.
+fn every_name(
+    board: &BoardStart,
+    names: Option<NameTable>,
+) -> Result<Option<&'static CardNames>, String> {
+    (names.filter(|_| names_a_card(board)))
+        .map(|names| names())
+        .transpose()
+}
+
+fn names_a_card(board: &BoardStart) -> bool {
+    let mut answers = board.battlefield.iter().flat_map(|p| &p.remembered);
+    answers.any(|answer| matches!(answer, VisibleAnswer::CardName { .. }))
 }
 
 /// The part of `catalog` that `board` plays with: its cards, and those they
@@ -188,11 +215,13 @@ impl Prepared {
     }
 
     /// A Commander game that starts from `board`. `catalog` is exactly
-    /// [`board_catalog`]; `seed` runs its shuffles and random effects.
+    /// [`board_catalog`]; `seed` runs its shuffles and random effects, and
+    /// `names` are every card's, as in [`Prepared::with_card_names`].
     pub fn admit_board(
         catalog: Catalog,
         board: BoardStart,
         seed: [u8; 32],
+        names: Option<NameTable>,
     ) -> Result<Self, BoardAdmissionError> {
         let invalid = |detail| BoardAdmissionError::InvalidCatalog { detail };
         let internal = |detail| BoardAdmissionError::Internal { detail };
@@ -201,13 +230,19 @@ impl Prepared {
             false => Err(BoardAdmissionError::Refused { refusals }),
         };
         catalog.validate().map_err(invalid)?;
-        admit(inspect::single_facts(&board, &held_by(&catalog)))?;
+        let nameable = Nameable {
+            every: every_name(&board, names).map_err(internal)?,
+            own: &catalog,
+        };
+        admit(inspect::single_facts(&board, &held_by(&catalog), &nameable))?;
         let wanted = tokens::catalog_ids(&board, &held_by(&catalog));
         if (catalog.definitions.iter()).any(|d| !wanted.contains(d.oracle_id.as_str())) {
             return Err(invalid("a definition is not one of the board's".into()));
         }
         let catalog_digest = digest(&catalog).map_err(invalid)?;
-        let prepared = prepare(Arc::new(catalog), catalog_digest, board, seed).map_err(internal)?;
+        let mut prepared =
+            prepare(Arc::new(catalog), catalog_digest, board, seed).map_err(internal)?;
+        prepared.names = names;
         admit(inspect::opening(&prepared).map_err(internal)?)?;
         Ok(prepared)
     }
@@ -215,16 +250,11 @@ impl Prepared {
 
 impl BoardStart {
     fn player(&self, seat: PlayerId) -> Option<&BoardPlayer> {
-        match self.seats.get(usize::from(seat.0))? {
-            BoardSeat::Playing(player) => Some(player),
-            BoardSeat::Unused => None,
-        }
+        self.seats.get(usize::from(seat.0))
     }
 
     fn players(&self) -> impl Iterator<Item = (PlayerId, &BoardPlayer)> {
-        (0..4)
-            .map(PlayerId)
-            .filter_map(|seat| Some((seat, self.player(seat)?)))
+        self.seats.by_seat()
     }
 
     /// Every card, with its owner: the battlefield, then each seat's lists.
@@ -449,6 +479,7 @@ fn prepare(
         catalog,
         catalog_digest,
         profile_digest,
+        names: None,
         #[cfg(feature = "testkit")]
         stack_limit: None,
     })
@@ -457,7 +488,7 @@ fn prepare(
 /// The ids a pod's decks would get: by owner, commanders first, then by
 /// Oracle ID, so that an id says nothing of where its card is.
 fn card_ids(board: &BoardStart) -> BTreeMap<BoardHandle, CardId> {
-    let mut owned: [Vec<_>; 4] = Default::default();
+    let mut owned = board.seats.map_ref(|_| vec![]);
     for (owner, handle, oracle_id) in board.owned_cards() {
         let commander = board
             .player(owner)
@@ -499,7 +530,7 @@ fn physical_config(
     let mut initial = ScenarioInitial {
         turn_step: board.step,
         seed: Some(seed),
-        ..ScenarioInitial::default()
+        ..ScenarioInitial::new(board.seats.seating())
     };
     let mut commanders = vec![];
     for (owner, player) in board.players() {
@@ -517,12 +548,11 @@ fn physical_config(
         let library = player.library.iter().map(|c| ids[&c.handle]).collect();
         initial.libraries.insert(owner, library);
     }
-    ScenarioConfig {
-        mode: Mode::CommanderMatch,
-        players: 4,
-        profile: BOARD_PROFILE.into(),
+    ScenarioConfig::of(
+        Mode::CommanderMatch,
+        BOARD_PROFILE.into(),
+        initial,
         commanders,
         cards,
-        initial,
-    }
+    )
 }

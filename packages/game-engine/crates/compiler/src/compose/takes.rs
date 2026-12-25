@@ -20,7 +20,7 @@ pub(crate) enum Source {
     Step(usize),
     Event(kir::EventObjectRole),
     /// The creator's target slot.
-    Target(u32),
+    Target(kir::TargetUse),
     /// The card the creator's own Aura became.
     Successor,
 }
@@ -50,8 +50,8 @@ impl Creator {
         let targets = (cx.slots.iter())
             .filter(|(_, slot)| **slot as usize >= cx.floor.targets)
             .filter_map(|(selection, &slot)| {
-                let domain = &cx.program.targets.get(slot as usize)?.domain;
-                Some((selection.clone(), (slot, domain.is_battlefield_permanent())))
+                let permanent = cx.program.targets.get(slot as usize)?.permanent();
+                Some((selection.clone(), (slot, permanent.is_some())))
             });
         Self {
             steps: references::lowered_steps(),

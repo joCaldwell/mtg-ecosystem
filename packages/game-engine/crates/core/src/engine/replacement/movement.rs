@@ -317,7 +317,11 @@ pub(in crate::engine) fn entry_rules(
                     lookahead.insert((preview, characteristics, controller))
                 }
             };
-            if !preview.static_matches(affects, source, draft, characteristics, *controller)?
+            // CR 614.12: as the permanent would be on the battlefield.
+            let entering =
+                effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Type)
+                    .under(*controller);
+            if !preview.static_matches(affects, source, &entering)?
                 || preview.printed_abilities_lost(source.id)?
             {
                 continue;
@@ -737,13 +741,8 @@ impl<'a> Mover<'a> {
                 }
             },
         };
-        self.txn.declaration_predicate(
-            filter,
-            holder,
-            &before.restored_object(),
-            &before.characteristics,
-            &before.keyword_names(),
-        )
+        self.txn
+            .static_predicate(filter, holder, &effects::Facts::was(before))
     }
 
     /// CR 614.1a: the objects a move effect watches and where from, if its
@@ -831,7 +830,7 @@ impl<'a> Mover<'a> {
         match (from, holder) {
             (Some(ZoneExpr::Battlefield), None) => Ok(true),
             (Some(ZoneExpr::Battlefield), Some(holder)) => {
-                self.last_existed(filter, effects::Holder::of(holder))
+                self.last_existed(filter, effects::Holder::of(self.txn, holder))
             }
             _ => self.fits(filter),
         }
@@ -1045,7 +1044,7 @@ impl crate::query::TryObjectFacts for MoveSubjectFacts<'_> {
     type Error = String;
     type Facts = Self;
 
-    fn base(&self) -> &Self {
+    fn facts(&self) -> &Self {
         self
     }
     fn try_structural(&self) -> Result<Option<std::borrow::Cow<'_, Characteristics>>, String> {

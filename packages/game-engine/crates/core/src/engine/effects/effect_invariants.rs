@@ -75,13 +75,13 @@ impl RulesTxn {
 fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), String> {
     if !txn.state.rules.timestamps.contains(e.timestamp)
         || e.id.0 >= txn.state.rules.next_effect_id
-        || e.origin.controller.0 >= 4
+        || !txn.seating().has(e.origin.controller)
         || if e.lasts().outlasts_its_turn() {
             e.duration.turn == 0 || e.duration.turn > txn.state.rules.turn.number
         } else {
             e.duration.turn != txn.state.rules.turn.number
         }
-        || e.origin.source_handles.len() != 4
+        || !txn.handles_fit(&e.origin.source_handles, 1)
         || !txn.state.rules.cards.contains_key(&e.origin.source.card)
     {
         return Err("effect state identity invariant".into());
@@ -239,7 +239,7 @@ fn validate_effect_node_match(
                     false,
                 )
                 && objects.len() <= txn.event_group_limit()
-                && (cost.is_none() || e.target_handles.len() == objects.len() * 4)
+                && (cost.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }
         (
             Node::Do(Verb::AdditionalLandPlays { amount, .. }),
@@ -305,7 +305,7 @@ fn validate_effect_node_match(
             once && *until == e.duration.until
                 && until.admits(&Lasts::Rule(rule))
                 && abilities == saved
-                && e.target_handles.len() == 4
+                && txn.handles_fit(&e.target_handles, 1)
                 && txn.state.rules.cards.contains_key(&target.card)
         }
         (
@@ -313,9 +313,9 @@ fn validate_effect_node_match(
                 hold: Fixed { what, until },
                 changes,
             })),
-            ResolvedEffectKind::Copy { target, values },
+            ResolvedEffectKind::Copy { targets, values },
         ) => continuous::validate_copy_effect(
-            txn, e, program, once, what, until, changes, *target, values,
+            txn, e, program, once, what, until, changes, targets, values,
         ),
         (
             Node::Do(Verb::InstallRule {
@@ -345,7 +345,7 @@ fn validate_effect_node_match(
                 && until.admits(&Lasts::Rule(rule))
                 && next == saved
                 && *of == yours.then_some(e.origin.controller)
-                && e.target_handles.len() == 4
+                && txn.handles_fit(&e.target_handles, 1)
                 && txn
                     .current(*target)
                     .is_ok_and(|o| o.zone == Zone::Battlefield)
@@ -433,7 +433,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
 }
 
 fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[ObjectId]) -> bool {
-    effect.target_handles.len() == targets.len() * 4
+    txn.handles_fit(&effect.target_handles, targets.len())
         && targets.len() <= txn.event_group_limit()
         && targets.iter().collect::<BTreeSet<_>>().len() == targets.len()
         && targets
@@ -441,19 +441,20 @@ fn valid_set_effect_targets(txn: &RulesTxn, effect: &ResolvedEffect, targets: &[
             .all(|object| txn.state.rules.cards.contains_key(&object.card))
 }
 
-/// CR 601.2c: `Targets{[0]}` read at the effect's own kernel instruction of
-/// a program with a variable target count, whose sole slot holds every
-/// announced member.
-fn variable_occurrence(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -> bool {
-    slots == [0]
-        && txn.origin_programs(&effect.origin).is_ok_and(|programs| {
-            programs.iter().any(|program| {
-                program.variable_target_count().is_some()
-                    && matches!(
-                        program.instructions.get(effect.origin.cursor as usize),
-                        Some(Instruction::Kernel { source_block, .. })
-                            if *source_block == effect.origin.source_block
-                    )
-            })
+/// CR 601.2c: whether one of `slots`, read at the effect's own kernel
+/// instruction, may hold several targets.
+fn names_several(txn: &RulesTxn, effect: &ResolvedEffect, slots: &[u32]) -> bool {
+    txn.origin_programs(&effect.origin).is_ok_and(|programs| {
+        programs.iter().any(|program| {
+            (slots
+                .iter()
+                .filter_map(|slot| program.targets.get(*slot as usize)))
+            .any(|spec| spec.number.is_several())
+                && matches!(
+                    program.instructions.get(effect.origin.cursor as usize),
+                    Some(Instruction::Kernel { source_block, .. })
+                        if *source_block == effect.origin.source_block
+                )
         })
+    })
 }

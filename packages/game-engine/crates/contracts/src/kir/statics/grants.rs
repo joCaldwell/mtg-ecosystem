@@ -17,24 +17,22 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
         && a.cost_changes.is_empty()
-        && !a.announces_x()
-        && a.hybrid_mana.is_empty()
+        && !a.cost().announces_x()
+        && a.cost().hybrid().is_empty()
         && a.modal.is_none()
-        && a.cost.chosen().is_none_or(|c| {
+        && a.cost().terms.things().is_none_or(|c| {
             matches!(
-                c.action,
-                crate::ChosenCostAction::Tap
-                    | crate::ChosenCostAction::Sacrifice
-                    | crate::ChosenCostAction::Discard
+                c.act,
+                crate::kir::Act::Tap | crate::kir::Act::Sacrifice | crate::kir::Act::Discard
             )
         })
-        && a.cost.removed_counters().is_none()
+        && a.cost().terms.removed_counters().is_none()
         && !a
-            .cost
-            .0
+            .cost()
+            .terms
             .iter()
-            .any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
-        && !a.cost.exiles_source()
+            .any(|term| matches!(term, crate::kir::CostTerm::Player { .. }))
+        && !a.cost().terms.source_act(crate::kir::Act::Exile)
 }
 
 /// CR 607.2a, 613.1f: a static that gives the abilities of the cards exiled
@@ -70,38 +68,38 @@ pub fn borrowed_activated_supported(a: &crate::ActivatedAbility) -> bool {
         .restriction
         .iter()
         .filter_map(|r| r.condition.as_ref())
-        .chain(a.cost_changes.iter().filter_map(|c| c.condition.as_ref()));
+        .chain(a.cost_changes.iter().filter_map(|c| c.when.as_ref()));
     a.functioning_zone == crate::FunctioningZone::Battlefield
         && !a
-            .cost
-            .0
+            .cost()
+            .terms
             .iter()
-            .any(|term| matches!(term, crate::CostTerm::Loyalty { .. }))
+            .any(|term| matches!(term, crate::kir::CostTerm::Loyalty { .. }))
         && !conditions.into_iter().any(reads_linked)
         && !a.programs().any(|program| {
-            program.targets.iter().any(|target| {
-                (target.filter.iter())
-                    .filter_map(|filter| filter.predicate.as_ref())
-                    .any(Pred::reads_source_type)
-            }) || program
-                .instructions
+            program
+                .targets
                 .iter()
-                .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
+                .any(|target| (target.things.iter()).any(|kind| kind.is.reads_kept_answer()))
+                || program
+                    .instructions
+                    .iter()
+                    .any(|crate::Instruction::Kernel { node, .. }| super::super::uses_links(node))
         })
 }
 
 /// [`borrowed_activated_supported`] for a mana ability (CR 605.1a). A spend
 /// effect's trigger is indexed by a printed face, so it stays with its card.
 pub fn borrowed_mana_supported(a: &crate::ManaAbility) -> bool {
-    !a.production.reads_source_chosen()
-        && !a.production.reads_source_type()
+    !a.production.reads_chosen_color()
+        && !a.production.counts_chosen()
         && !(a.production.conditions())
             .chain(&a.condition)
             .any(reads_linked)
         && !a.steps().any(super::super::uses_links)
         && a.spend_restriction
             .as_ref()
-            .is_none_or(|r| !r.reads_creature_type_choice() && r.on_spend.is_none())
+            .is_none_or(|r| !r.reads_choice() && r.on_spend.is_none())
 }
 
 /// CR 607.2a: a condition that asks about the cards linked to its source.
@@ -124,13 +122,15 @@ pub(in crate::kir) fn reads_linked(condition: &Cond) -> bool {
 /// CR 607.2a: a static's change that reads the cards linked to its source.
 pub(in crate::kir) fn change_reads_linked(change: &Change) -> bool {
     let total = |amount: &Amount| {
-        matches!(
-            super::amounts::pt_operand(amount),
-            Amount::Total {
-                set: SetExpr::LinkedExile { .. },
-                ..
-            }
-        )
+        amount.any_ask(|ask| {
+            matches!(
+                ask,
+                Ask::Things {
+                    set: SetExpr::LinkedExile { .. },
+                    fact: OfThings::Total(_)
+                }
+            )
+        })
     };
     match change {
         Change::AbilitiesOf { .. } => true,
@@ -162,13 +162,7 @@ pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
                 || event
                     .object()
                     .is_some_and(super::super::check::names_object)
-                || matches!(
-                    event,
-                    EventPattern::Cast {
-                        targets_source: true,
-                        ..
-                    }
-                )
+                || matches!(event, EventPattern::Cast { spell, .. } if spell.aims_at_source())
                 || event.puts_source_card()
                 || event.taps_for_mana()
                 || matches!(
@@ -203,11 +197,13 @@ pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
                 let to = Holders::resolved(Holder::FromEmblem);
                 // CR 613.6: no card carries a layer-4 set to later layers,
                 // so a type change is the effect's only layer.
-                let typed = changes.iter().any(|c| c.layer() == Layer::Type);
+                let first_layer = changes.iter().map(Change::layer).min();
+                let typed = first_layer == Some(Layer::Type);
                 !super::super::check::names_object(filter)
-                    && (!typed
-                        || (layer4_scope(filter)
-                            && changes.iter().all(|c| c.layer() == Layer::Type)))
+                    && (!typed || changes.iter().all(|c| c.layer() == Layer::Type))
+                    && first_layer.is_some_and(|first| {
+                        Site::permanents(Moment::of_effect(first)).answers(filter)
+                    })
                     && changes.iter().all(|c| c.admitted(changes, &to))
             }
             StaticEffect::Rule {
@@ -285,18 +281,19 @@ pub(in crate::kir) fn held_trigger_supported(
         && (zone != crate::FunctioningZone::Command
             || (a.condition.intervening_if().is_none() && !a.condition.once_each_turn()))
         && (a.condition.intervening_if()).is_none_or(|condition| {
-            super::super::check_cond(super::super::CondSite::Trigger { pattern: event }, condition)
-                .is_ok()
+            Asker::trigger(event).check(condition).is_ok()
+                // CR 607.5a: nor chose a word.
+                && !condition.any_cond(&mut |c| matches!(c, Cond::ChoseWord { .. }))
         })
         && !a.condition.action_once_each_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
-        && super::super::events::check_event(event, false, false).is_ok()
+        && super::super::events::check_event(event, false, Links::default()).is_ok()
         && !event
             .alternatives()
             .any(|event| matches!(event, super::super::EventPattern::ManaSpent { .. }))
-        // CR 607.2d: the holder made no linked color choice.
-        && !a.reads_source_chosen_color()
+        // CR 607.5a: the holder made no such choice.
+        && a.chosen_mana().next().is_none()
 }
 
 /// CR 603.7, 603.12: whether a program creates a delayed or reflexive
@@ -368,33 +365,33 @@ pub fn granted_mana_supported(
     let stable = affects.filter().is_none_or(|filter| !untap_status(&filter));
     stable && condition.is_none() && {
         super::super::immediate_mana_payment_supported(a)
-                && (a.costs.taps_source()
-                    || a.costs.has_source_object_cost(crate::ChosenCostAction::Sacrifice))
-                && a.costs.chosen().is_none()
-                && a.costs.mana().is_none()
+                && (a.cost().terms.taps_source()
+                    || a.cost().terms.source_act(crate::kir::Act::Sacrifice))
+                && a.cost().terms.things().is_none()
+                && a.cost().base().is_none()
                 // CR 107.4e: hybrid symbols are mana costs too.
-                && a.hybrid_mana.is_empty()
-                && a.costs.removed_counters().is_none()
+                && a.cost().hybrid().is_empty()
+                && a.cost().terms.removed_counters().is_none()
                 && !a
-                    .costs
-                    .0
+                    .cost()
+                    .terms
                     .iter()
-                    .any(|term| matches!(term, crate::CostTerm::RemovePlayerCounters { .. }))
-                && a.costs
-                    .life()
-                    .is_none_or(|life| *life >= Quantity::from(1))
+                    .any(|term| matches!(term, crate::kir::CostTerm::Player { .. }))
+                && a.cost()
+                    .terms.life()
+                    .is_none_or(|life| life.fixed().is_some_and(Quantity::is_positive))
                 && a.limit.is_none()
                 && a.window.is_none()
                 && a.timing.is_none()
                 && a.condition.is_none()
                 && a.then.is_none()
-                // CR 106.6: the holder carries no creature-type choice, and
+                // CR 106.6: the holder made no such choice, and
                 // a spend effect's trigger is indexed by a printed face.
                 && a.spend_restriction.as_ref().is_none_or(|r| {
-                    r.valid_production() && !r.reads_creature_type_choice() && r.on_spend.is_none()
+                    r.valid_production() && !r.reads_choice() && r.on_spend.is_none()
                 })
-                && !a.production.reads_source_chosen()
-                && !a.production.reads_source_type()
+                && !a.production.reads_chosen_color()
+                && !a.production.counts_chosen()
                 && super::super::mana_production_supported(&a.production)
     }
 }
@@ -416,7 +413,7 @@ pub(super) fn graveyard_grant(affects: &Scope, condition: Option<&Cond>) -> bool
         }
     }
     matches!(affects, Scope::Matching { zone: ZoneExpr::Battlefield, member: None, filter }
-        if predicate_in_layer(filter, Layer::Ability)
+        if Site::permanents(Moment::Below(Layer::Ability)).answers(filter)
             && filter.0.contains(&Atom::ControlledBy { player: PlayerExpr::static_controller() }))
         && condition.is_none_or(guard)
 }

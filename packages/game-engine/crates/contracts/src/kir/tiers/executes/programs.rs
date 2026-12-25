@@ -1,8 +1,6 @@
 use super::costs::{cost_conditions, spell_costs, ungated};
-use super::targets::{
-    domain, reject_unannounced_search_x, validate_division, validate_target_bindings,
-};
-use super::{ACTIVATED, SPELL, TRIGGERED, cell, name};
+use super::targets::{reject_unannounced_search_x, validate_division, validate_program_targets};
+use super::{cell, name};
 use crate::*;
 
 /// One ordinary instruction program of any context.
@@ -26,7 +24,7 @@ pub(in crate::kir::tiers) fn program(
         false,
         false,
         in_combat,
-        false,
+        kir::Links::default(),
         false,
     )
 }
@@ -74,7 +72,7 @@ pub(super) fn validate_program(
     exiles_source: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
-    linked_type: bool,
+    links: kir::Links,
     aura: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
@@ -104,22 +102,25 @@ pub(super) fn validate_program(
     {
         return cell("program", "undeclared_cost_condition");
     }
-    let bit = match context {
-        Context::Spell => SPELL,
-        Context::Activated => ACTIVATED,
-        Context::Triggered => TRIGGERED,
-    };
-    if let Some(t) = p.targets.iter().find(|t| {
-        domain(&t.domain).is_none_or(|(_, contexts)| contexts & bit == 0)
-            || t.chooser != Chooser::Controller
-            || t.stage != EvaluationStage::Announcement
-    }) {
-        return cell("target", format!("{}:{}", name(&t.domain), name(&context)));
+    if let Some(t) = p
+        .targets
+        .iter()
+        .find(|t| t.chooser != Chooser::Controller || t.stage != EvaluationStage::Announcement)
+    {
+        return cell(
+            "target",
+            format!("{}:announcement:{}", t.slot, name(&context)),
+        );
     }
     // CR 107.3a, 107.3m: a trigger reading an earlier cast's X has
     // no announcement of its own for these comparisons.
     if !announced_x || context == Context::Triggered {
-        if p.targets.iter().any(TargetSpec::has_announced_x_bound) {
+        let bound = |target: &TargetSpec| {
+            target.has_announced_x_bound()
+                || matches!(&target.together, Some(Together::TotalAtMost { amount, .. })
+                    if amount.is_announced_x() && !announced_x)
+        };
+        if p.targets.iter().any(bound) {
             return cell("target", "comparison_requires_announced_x");
         }
         reject_unannounced_search_x(p)?;
@@ -129,37 +130,40 @@ pub(super) fn validate_program(
     // trigger is put on the stack; those trigger-time reads (core
     // `api/decision/build.rs`, `divided_counters.rs`) have no admitted
     // consumer yet.
-    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
+    if p.targets.iter().any(|t| t.number.is_x()) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
     // CR 601.2c, 603.3d: a computed count is read once, as the targets are
     // announced; it may read nothing that exists only later.
-    if let Some(kir::VariableTargetCount::Computed { count }) = p.variable_target_count() {
+    for target in &p.targets {
+        let Some(count) = target.number.computed_count() else {
+            continue;
+        };
         let own = if modal && context == Context::Spell {
             &[]
         } else {
             own
         };
-        if !count.announcement_readable(context, own) {
+        if !count.known_at_announcement(context, own) {
             return cell("target", "computed_count_reads_resolution");
         }
         // An exact count is checked against the payments the spell keeps, so
         // it reads nothing else, and it is never zero (CR 115.6).
-        if p.minimum_target_count() > 0
+        if !target.number.is_optional()
             && !(context == Context::Spell && count.per_payment().is_some_and(|n| n.base > 0))
         {
             return cell("target", "exact_computed_count");
         }
     }
     if let Some(division) = &p.division {
-        validate_division(p, division)?;
+        validate_division(p, division, context, own)?;
     }
-    validate_target_bindings(p, Some(context), modal, event, linked_type)?;
+    validate_program_targets(p, Some(context), modal, event, links)?;
     let env = kir::Env {
         cast_options: own,
         given: None,
         in_combat,
-        linked_type,
+        links,
         aura,
         granted: false,
         context,
@@ -177,12 +181,9 @@ pub(super) fn validate_program(
     if p.instructions
         .iter()
         .enumerate()
-        .any(|(index, instruction)| {
+        .any(|(index, Instruction::Kernel { node, .. })| {
             context == Context::Spell
-                && instruction
-                    .verb()
-                    .and_then(kir::Verb::spell_departure)
-                    .is_some()
+                && node.spell_departure().is_some()
                 && (index + 1 != p.instructions.len()
                     || p.resolution != SpellResolution::Instructions)
         })
@@ -200,6 +201,12 @@ pub(super) fn validate_program(
                 .target_slots,
         );
     }
+    // CR 601.2c: a player only another target's description names is announced.
+    used.extend(
+        (p.targets.iter())
+            .filter_map(|target| target.owned_by())
+            .filter_map(|player| player.target_slot()),
+    );
     if used.len() != p.targets.len() {
         return Err("unused target occurrence".into());
     }
@@ -221,11 +228,9 @@ pub(super) fn check_spell_programs(
                 Context::Spell,
             )?;
             modal_costs(d, modal)?;
+            modal_links(d, modal)?;
             for &mask in modal.selections.keys() {
-                if modal
-                    .selected_cost_terms(mask, false)?
-                    .iter()
-                    .any(|term| term.chosen_object().is_some())
+                if (modal.selected_cost(mask, false)?.terms.things()).is_some()
                     && chosen_graveyard_cost
                 {
                     return cell("modal", "combined_object_cost");
@@ -249,7 +254,7 @@ pub(super) fn check_spell_programs(
                     false,
                     false,
                     false,
-                    false,
+                    kir::Links::default(),
                     false,
                 )?;
             }
@@ -262,7 +267,7 @@ pub(super) fn check_spell_programs(
 /// announce, of a card with these cast options.
 fn names_extras(own: &[CastOption], paid: &PaidOptions) -> bool {
     matches!(paid, PaidOptions::Own(keys) if !keys.is_empty()
-    && keys.iter().all(|key| key.of(own).is_some_and(|option| !option.required())))
+    && keys.iter().all(|key| key.of(own).is_some_and(|option| !option.required() && !option.choice())))
 }
 
 /// CR 601.2b, 700.2a: a modal spell takes additional costs only as one
@@ -292,21 +297,26 @@ fn modal_costs(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
     let valid = matches!(extras.as_slice(), [(key, option)]
     if keys.as_slice() == [*key]
         && option.optional()
-        && if option.keyword == Some(CastKeyword::Kicker) {
-            // This engine offers the kicker before the modes, so paying
-            // it must keep every choice that made the spell castable.
-            range.min <= modal.min && range.max >= modal.max
-        } else {
-            (modal.min, modal.max) == (1, 1)
-                && (range.min, range.max) == (2, 2)
-                && modal.labels.len() == 2
-                && matches!(option.terms.as_slice(), [term]
-                    if term.chosen_counter_placement().is_some())
-        });
+        && range.max >= modal.max);
     if !valid || !spell_costs(d) {
         return cell("modal", "conditional-count-cost");
     }
     Ok(())
+}
+
+/// CR 607.2d: the modes a permanent keeps are under a link of their own.
+pub(super) fn modal_links(d: &Definition, modal: &ModalSpell) -> Result<(), String> {
+    let Some(unchosen) = &modal.unchosen else {
+        return Ok(());
+    };
+    let modes = (d.activated.iter().filter_map(|a| a.modal.as_ref()))
+        .chain(d.triggered.iter().filter_map(|a| a.modal.as_ref()))
+        .filter_map(|modal| Some(modal.unchosen.as_ref()?.link));
+    let links = modes.chain(d.kept_choices().map(|(link, ..)| link));
+    match links.filter(|link| *link == unchosen.link).count() {
+        1 => Ok(()),
+        _ => cell("modal", "unchosen_link"),
+    }
 }
 
 /// CR 608.2b: whether an instruction of a selection with several targets
@@ -324,19 +334,15 @@ fn survives_lost_target(node: &kir::Node, ability: bool) -> bool {
         slots.is_empty()
             || node.verb().is_some()
                 && (slots.len() == 1
-                    || joint && slots.iter().all(|&slot| kir::requires_target(node, slot)))
+                    || joint
+                        && kir::target_uses(node)
+                            .into_iter()
+                            .all(|target| kir::requires_target(node, target)))
     };
     match node.unnamed() {
         kir::Node::Seq(steps) => steps.iter().all(action),
-        // CR 118.12a: a payment can be skipped only for a single required
-        // target.
-        kir::Node::UnlessPays { node: acted, .. } => {
-            let slots = kir::target_slots(node);
-            slots.is_empty()
-                || acted.verb().is_some()
-                    && slots.len() == 1
-                    && slots.iter().all(|&slot| kir::needs_target(node, slot))
-        }
+        // CR 118.12a: with its target gone, no one is asked.
+        kir::Node::Pay(_) => kir::target_slots(node).len() <= 1,
         node => action(node),
     }
 }
@@ -366,7 +372,8 @@ pub(in crate::kir) fn modal_shape(
         }
         match &range.condition {
             ModalCountCondition::Board(condition) => {
-                kir::check_cond(kir::CondSite::SpellAnnouncement, condition)
+                kir::Asker::ANNOUNCED
+                    .check(condition)
                     .map_err(|error| format!("cell:modal:conditional-count-condition:{error}"))?;
             }
             // CR 607.2i: only a spell declares the option (`modal_costs`).
@@ -388,21 +395,37 @@ pub(in crate::kir) fn modal_shape(
         || base.functioning_zone != FunctioningZone::Stack
         || base.resolution != SpellResolution::Instructions
         || !base.targets.is_empty()
-        || base.variable_target_count().is_some()
         || !base.instructions.is_empty()
     {
         return cell("modal", "announcement_shape");
     }
-    if let Some(cost) = &modal.mode_cost {
-        let terms = match cost {
-            crate::ModeCost::All { terms } if (modal.max as usize) < count => terms,
-            crate::ModeCost::EachBeyondFirst { terms } if modal.max as usize == count => terms,
+    // Modes used up or chosen by another: one plain count.
+    let plain = !modal.repeat
+        && !modal.up_to_x
+        && modal.conditional_count.is_none()
+        && modal.mode_cost.is_none();
+    if (modal.unchosen.is_some() && !(ability && plain && (modal.min, modal.max) == (1, 1)))
+        || (modal.chooser != ModeChooser::You && !plain)
+    {
+        return cell("modal", "announcement_shape");
+    }
+    if let Some(crate::ModeCost::PerMode { costs }) = &modal.mode_cost {
+        if ability || modal.repeat || modal.min != 1 || costs.len() != count {
+            return cell("modal", "mode_cost_shape");
+        }
+        for cost in costs {
+            crate::ModeCost::validate(&kir::Cost::mana(cost.clone()))?;
+        }
+    } else if let Some(cost) = &modal.mode_cost {
+        let cost = match cost {
+            crate::ModeCost::All { cost } if (modal.max as usize) < count => cost,
+            crate::ModeCost::EachBeyondFirst { cost } if modal.max as usize == count => cost,
             _ => return cell("modal", "mode_cost_shape"),
         };
         if ability || modal.repeat || modal.min != 1 {
             return cell("modal", "mode_cost_shape");
         }
-        crate::ModeCost::validate_terms(terms)?;
+        crate::ModeCost::validate(cost)?;
     }
     for (&mask, variant) in &modal.selections {
         if mask == 0 {
@@ -417,25 +440,17 @@ pub(in crate::kir) fn modal_shape(
                 .instructions
                 .iter()
                 .any(|i| i.source_block() != modal.source_block)
+            || (variant.targets.len() > 1 && context == Context::Activated)
             || (variant.targets.len() > 1
-                && match context {
-                    // CR 115.3: one counted group is one occurrence.
-                    Context::Spell => {
-                        variant.target_group().is_none() && !variant.independent_routes(true)
-                    }
-                    Context::Triggered => false,
-                    Context::Activated => true,
-                })
-            || (variant.targets.len() > 1
-                && variant.target_group().is_none()
                 && variant.instructions.iter().any(|instruction| {
                     let Instruction::Kernel { node, .. } = instruction;
-                    // CR 608.2b: one action over every target as a set
-                    // still acts on the legal ones.
-                    let whole = !ability && variant.whole_target_set(node);
-                    !whole && !survives_lost_target(node, ability)
+                    // CR 608.2b: an action still acts on the targets that
+                    // are left.
+                    let survives = kir::target_uses(node)
+                        .into_iter()
+                        .all(|target| variant.survives_without(node, target));
+                    !survives && !survives_lost_target(node, ability)
                 }))
-            || (ability && variant.has_optional_targets())
         {
             return cell("modal", "selection_shape");
         }

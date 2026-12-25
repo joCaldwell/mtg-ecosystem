@@ -197,7 +197,7 @@ pub(super) fn bind_evaluated_choosers(
         };
         let (optional, chooser) = match step {
             ast::Effect::Draw(draw) => (draw.optional, &mut draw.decided_by),
-            ast::Effect::Variant99(life) => (life.optional, &mut life.decided_by),
+            ast::Effect::Variant98(life) => (life.optional, &mut life.decided_by),
             ast::Effect::Mill(mill) => (mill.optional, &mut mill.decided_by),
             _ => continue,
         };
@@ -306,11 +306,22 @@ fn printed(text: &str, statics: bool) -> Counts {
         .iter()
         .filter(|words| words.starts_with(&["the", "next", "time"]) && words.contains(&"would"))
         .count();
+    // CR 608.2d: "any player may have [it] deal N damage to them" is part of
+    // the condition "if no one does" (an "unless") or "if a player does".
+    let offered = (clauses.iter())
+        .filter(|words| {
+            words
+                .windows(4)
+                .any(|w| matches!(w, ["any", _, "may", "have"]))
+                && words.ends_with(&["damage", "to", "them"])
+        })
+        .count();
+    let refused = offered.min(phrases(&["if", "no", "one", "does"]));
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
-        may: words("may")
+        may: words("may") - offered
             + phrases(&["mana", "of", "any", "type", "can", "be", "spent"])
             + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
@@ -322,18 +333,26 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["able", "to", "block"])
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
-        .saturating_sub(would)
+        .saturating_sub(would + refused)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
-        would: would + next_would,
-        unless: words("unless"),
-        limit: phrases(&["up", "to"]) + chosen_opponents,
-        unbounded_targets: phrases(&["any", "number", "of", "target"]),
+        would: would
+            + next_would
+            // CR 616.1: "double all damage that [sources] would deal".
+            + usize::from(text.starts_with("double all damage that ") && text.contains(" would ")),
+        unless: words("unless") + refused,
+        // CR 107.1: "a number between 0 and 10" prints its minimum.
+        limit: phrases(&["up", "to"])
+            + chosen_opponents
+            + text.matches("number between 0 and ").count(),
+        unbounded_targets: phrases(&["any", "number", "of", "target"])
+            + phrases(&["any", "number", "of", "targets"]),
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
         unbounded_choices: phrases(&["any", "number", "of"])
             + phrases(&["any", "amount", "of", "mana"])
             - phrases(&["any", "number", "of", "target"])
+            - phrases(&["any", "number", "of", "targets"])
             - phrases(&["block", "any", "number", "of"])
             - chosen_opponents,
         duration: if statics {
@@ -459,6 +478,15 @@ impl Carriers {
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.
         ability.visit_operands(|path, node| {
+            // CR 608.2c: "Otherwise" after two choices' sentences prints no
+            // condition, so its sentence states one with no kind.
+            if let ast::AbilityNode::Sentence(sentence) = node
+                && sentence.condition_kind.is_none()
+                && (sentence.condition.as_deref()).is_some_and(super::control::reads_choice)
+            {
+                let condition = format!("{path}/condition");
+                clauses.retain(|(at, _)| *at != condition);
+            }
             // A paid cost's "choose both instead" or "choose any number
             // instead" has a condition and no permission. The modal lowerer
             // certifies its exact header.
@@ -507,6 +535,21 @@ impl Carriers {
                     "abilities"
                 };
                 clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
+            }
+            // CR 508.1a: "if [it] attacked during [a player's] last turn" says
+            // when by a second "during", which a static counts with its "if".
+            if matches!(ability, ast::Ability::Static(_))
+                && let ast::AbilityNode::Condition(condition) = node
+                && match condition {
+                    ast::Condition::AttackedPlayer(_) => true,
+                    ast::Condition::CombatActionHistory(said) => matches!(
+                        said.during.as_ref(),
+                        ast::ConditionCombatActionHistoryDuring::LastTurnOf(_)
+                    ),
+                    _ => false,
+                }
+            {
+                clauses.push((format!("{path}/during"), PrintedClause::Condition));
             }
             // CR 601.3: "only during [a turn or its steps]" prints one
             // "during"; "before" and "after" print none.
@@ -668,6 +711,22 @@ impl Carriers {
                     });
                 }
             }
+            // CR 608.2d: "If two or more are tied, you choose one of them."
+            if let ast::AbilityNode::Effect(effect) = node
+                && crate::rules::tied_operand(effect).is_some()
+            {
+                clauses.push((path.to_string(), PrintedClause::Condition));
+            }
+            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CostModification(x)) = node
+                && let ast::CostModificationScope::Activate(scope) = &*x.scope
+                && let Some(ast::ObjectRef::Each(each)) = scope.abilities.as_deref()
+                && each.filter.mana_ability == Some(false)
+            {
+                clauses.push((
+                    format!("{path}/scope/abilities/filter/manaAbility"),
+                    PrintedClause::Unless,
+                ));
+            }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::Prohibit(x)) = node
                 && let ast::GameProhibition::Activate(x) = &*x.prohibition
                 && let ast::ObjectRef::Each(each) = &*x.abilities
@@ -684,6 +743,7 @@ impl Carriers {
         }
         let mut unbounded = BTreeSet::new();
         let mut unbounded_choices = BTreeSet::new();
+        let mut announced = BTreeSet::new();
         for (path, node) in paths.nodes() {
             match node {
                 // CR 608.2d: likewise "any number of spells" chosen while
@@ -732,6 +792,24 @@ impl Carriers {
                             if chosen.minimum == 0 && chosen.maximum.is_none())) =>
                 {
                     unbounded_choices.insert(format!("{path}/count"));
+                }
+                // CR 115.3: "any number of target creatures each get +1/+1
+                // and gain flying" prints one use of "target"; the parser
+                // repeats it on each of the changes.
+                ast::AbilityNode::Object(ast::ObjectRef::Target(target))
+                    if target
+                        .selection_id
+                        .as_ref()
+                        .is_some_and(|id| !announced.insert(id)) =>
+                {
+                    clauses.retain(|(at, _)| !contains_path(path, at));
+                }
+                ast::AbilityNode::Object(ast::ObjectRef::AnyTarget(target)) => {
+                    if matches!(target.count.as_deref(), Some(ast::Amount::Chosen(count))
+                        if count.minimum == 0 && count.maximum.is_none())
+                    {
+                        unbounded.insert(format!("{path}/count"));
+                    }
                 }
                 ast::AbilityNode::Object(ast::ObjectRef::Target(target)) => {
                     // CR 601.2c: no maximum distinguishes "any number of
@@ -920,7 +998,7 @@ fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(),
             .iter()
             .any(|n| c.ends_with(n))
     };
-    let positive = |c: &str| c.ends_with(" do") || c.ends_with(" does");
+    let positive = |c: &str| [" do", " does", "you pay"].iter().any(|n| c.ends_with(n));
     let unable = |c: &str| c.ends_with(" can't") || c.ends_with(" cannot");
     match (clause, outcome) {
         (Some(c), O::Performed) if positive(c) => Ok(()),

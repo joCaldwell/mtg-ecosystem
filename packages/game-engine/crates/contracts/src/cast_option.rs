@@ -1,10 +1,8 @@
 //! CR 118.8-9, 601.2b: the ways to cast a card besides its printed mana
 //! cost, and the costs its cast may or must add, as one list.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use crate::{
-    CardFace, ChosenCostAction, ChosenObjectCost, ColorHybridSymbol, CostQuantity, CostTerm,
-    ManaCost, SpellCostTerm, SpellProgram, kir,
-};
+use crate::kir::{Act, Cost, CostTerm, LockedCost, Price, Terms, Things};
+use crate::{CardFace, Quantity, SpellProgram, kir};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +48,10 @@ pub enum CastKeyword {
     Impending,
     Awaken,
     Cleave,
+    Bargain,
+    Teamwork,
+    CollectEvidence,
+    Behold,
 }
 
 impl CastKeyword {
@@ -89,6 +91,10 @@ impl CastKeyword {
             Self::Impending => ("impending", "Impending"),
             Self::Awaken => ("awaken", "Awaken"),
             Self::Cleave => ("cleave", "Cleave"),
+            Self::Bargain => ("bargain", "Bargain"),
+            Self::Teamwork => ("teamwork", "Teamwork"),
+            Self::CollectEvidence => ("collect_evidence", "Collect evidence"),
+            Self::Behold => ("behold", "Behold"),
         }
     }
 
@@ -113,10 +119,12 @@ impl CastKeyword {
 #[serde(rename_all = "snake_case")]
 pub enum CastOptionKey {
     /// The index in the face's finished `cast_options` list. The list holds
-    /// the optional extras, the required extras, the branches of a required
-    /// choice, the alternatives to announce and the options that open a zone,
+    /// the optional extras, the required extras, the required choices, the alternatives to announce and the options that open a zone,
     /// in that order and each group in printed order, so an index is not a printed line number.
     Printed(u8),
+    /// CR 118.8, 601.2b: one of the costs of the option at `option`, which
+    /// chooses between them ([`CastOption::choice`]).
+    OneOf { option: u8, cost: u8 },
     /// The option the same gift gave the spell; only the trigger given with
     /// it names it ([`kir::SpellOptionGift`]).
     Given,
@@ -126,9 +134,13 @@ impl CastOptionKey {
     /// The option this names among a face's `own`.
     pub fn of(self, own: &[CastOption]) -> Option<&CastOption> {
         match self {
-            Self::Printed(index) => own.get(usize::from(index)),
+            Self::Printed(index) | Self::OneOf { option: index, .. } => own.get(usize::from(index)),
             Self::Given => None,
         }
+    }
+
+    pub fn one_of(self) -> bool {
+        matches!(self, Self::OneOf { .. })
     }
 }
 
@@ -158,9 +170,6 @@ pub enum CastRole {
         #[serde(default, skip_serializing_if = "crate::is_false")]
         repeat: bool,
     },
-    /// CR 118.8, 601.2b: one of the costs a required "[cost] or [cost]"
-    /// chooses from. Every cast of the face pays exactly one of its branches.
-    Branch,
 }
 
 /// A zone a card can be cast from.
@@ -235,6 +244,8 @@ pub enum CastTiming {
 pub enum PaidReduction {
     /// This much for each of them.
     Each(u32),
+    /// This much, however many pay ("if it's bargained").
+    Once(u32),
     /// CR 702.119a: the mana value of the one chosen.
     ManaValue,
     /// CR 702.180a: the power of the one chosen.
@@ -261,27 +272,13 @@ pub struct CastOption {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usable_from: Vec<CastZone>,
     /// CR 601.2b: offered only if this holds as the cast begins, read once
-    /// at [`kir::CondSite::SpellAnnouncement`].
+    /// by [`kir::Asker::ANNOUNCED`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<kir::Cond>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timing: Option<CastTiming>,
-    /// CR 118.5: absent for an option that pays no mana, present for {0}.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mana: Option<ManaCost>,
-    /// CR 107.3a: the `{X}` symbols beside `mana`.
-    #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
-    pub x: u8,
-    /// CR 107.4e-f: the hybrid and Phyrexian symbols beside `mana`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hybrid: Vec<ColorHybridSymbol>,
-    /// CR 701.67a-b: untapped artifacts and creatures may tap for the
-    /// generic mana of this option, and for no other generic mana.
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub tap_generic: bool,
-    /// CR 601.2h: what it pays beside `mana`; never a mana term.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terms: Vec<SpellCostTerm>,
+    /// CR 601.2h: what it pays.
+    pub price: Price,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub less: Option<PaidReduction>,
     /// CR 702.174a: paying it is choosing an opponent of the caster, whom
@@ -297,6 +294,14 @@ pub struct CastOption {
     pub completion: Option<PermanentCompletion>,
 }
 
+impl CastRole {
+    /// CR 118.8: an additional cost the caster may announce once.
+    pub const EXTRA: Self = Self::Extra {
+        required: false,
+        repeat: false,
+    };
+}
+
 impl CastOption {
     /// An option with this role and nothing else yet.
     pub fn new(keyword: Option<CastKeyword>, role: CastRole) -> Self {
@@ -309,11 +314,7 @@ impl CastOption {
             usable_from: vec![],
             when: None,
             timing: None,
-            mana: None,
-            x: 0,
-            hybrid: vec![],
-            tap_generic: false,
-            terms: vec![],
+            price: Cost::default().into(),
             less: None,
             opponent: false,
             becomes: None,
@@ -333,19 +334,33 @@ impl CastOption {
         )
     }
 
-    /// [`CastRole::Branch`].
-    pub fn branch(&self) -> bool {
-        self.role == CastRole::Branch
+    fn always(&self) -> bool {
+        matches!(self.role, CastRole::Extra { required: true, .. }) && self.opens.is_empty()
+    }
+
+    /// CR 118.8, 601.2b: "[cost] or [cost]", of which every cast of the face
+    /// pays exactly one.
+    pub fn choice(&self) -> bool {
+        self.always() && self.price.0.len() > 1
+    }
+
+    /// Its costs one by one, each as an option of its own.
+    pub fn each_cost(&self) -> impl Iterator<Item = CastOption> + '_ {
+        self.price.0.iter().map(|cost| Self {
+            role: CastRole::EXTRA,
+            price: cost.clone().into(),
+            ..self.clone()
+        })
     }
 
     /// CR 118.8, 601.2f: it adds to the total cost when it is announced.
     pub fn announced_extra(&self) -> bool {
-        self.optional() || self.branch()
+        self.optional() || self.choice()
     }
 
-    /// CR 601.2f-h: an additional cost of every cast of the card.
+    /// CR 601.2f-h: the one additional cost of every cast of the card.
     pub fn required(&self) -> bool {
-        matches!(self.role, CastRole::Extra { required: true, .. }) && self.opens.is_empty()
+        self.always() && !self.choice()
     }
 
     /// CR 118.9, 601.2b: an alternative cost the caster may announce where
@@ -386,64 +401,47 @@ impl CastOption {
         matches!(self.becomes, Some(CastForm::Aura(_)))
     }
 
-    /// The mana this option pays: {0} when it names none, to which a cost
-    /// increase still adds (CR 118.7, 118.9d).
-    pub fn mana_paid(&self) -> ManaCost {
-        self.mana
-            .clone()
-            .unwrap_or_else(|| ManaCost::new(0, vec![]))
-    }
-
-    /// The mana cost, when the option pays nothing else.
-    pub fn mana_only(&self) -> Option<&ManaCost> {
-        self.mana.as_ref().filter(|_| self.terms.is_empty())
+    pub fn cost(&self) -> &Cost {
+        self.price.first()
     }
 
     /// CR 601.2b: the cohort one payment of this cost chooses.
-    pub fn chosen_object(&self) -> Option<&ChosenObjectCost> {
-        self.terms.iter().find_map(CostTerm::chosen_object)
+    pub fn things(&self) -> Option<&Things> {
+        self.cost().terms.things()
     }
 
     /// CR 601.2b: its objects are picked while the spell is announced, since
     /// how many or which they are sets the price.
     pub fn picks_early(&self) -> bool {
-        (self.chosen_object()).is_some_and(|cost| cost.picked_count() || self.less.is_some())
+        let priced = self.less.is_some() && self.taken_once().is_none();
+        !self.choice() && (self.things()).is_some_and(|cost| cost.picked_count() || priced)
     }
 
-    /// CR 601.2b: its mana has a symbol the caster chooses a value for.
-    pub fn announces_mana(&self) -> bool {
-        self.x > 0 || !self.hybrid.is_empty()
+    /// CR 601.2f: what announcing it takes off, whatever pays for it.
+    pub fn taken_once(&self) -> Option<u32> {
+        match self.less {
+            Some(PaidReduction::Once(amount)) => Some(amount),
+            _ => None,
+        }
     }
 
     /// The nonmana terms of an option that announces no X. An "any number"
     /// stays open until its objects are picked.
-    pub fn fixed_terms(&self) -> Vec<CostTerm> {
-        self.terms
-            .iter()
-            .filter_map(|term| term.locked(None).ok().flatten())
-            .collect()
+    pub fn fixed_terms(&self) -> Terms<Quantity> {
+        self.cost().terms.fixed()
     }
 
-    /// Every fixed term, the mana first.
-    pub fn cost_terms(&self) -> Vec<CostTerm> {
-        self.mana
-            .iter()
-            .map(|cost| CostTerm::Mana { cost: cost.clone() })
-            .chain(self.fixed_terms())
-            .collect()
+    /// Its fixed mana and terms.
+    pub fn fixed_cost(&self) -> LockedCost {
+        LockedCost {
+            mana: self.cost().base().cloned(),
+            terms: self.fixed_terms(),
+        }
     }
 
     /// CR 702.133a: this route discards one card of any kind.
     pub(crate) fn discards_any_card(&self) -> bool {
-        matches!(self.terms.as_slice(), [term] if term.chosen_object().is_some_and(|cost| {
-            cost.action == ChosenCostAction::Discard && cost.filter.is_empty()
-        }))
-    }
-}
-
-impl SpellCostTerm {
-    /// The same fixed term as a spell's own cost states it.
-    pub fn from_fixed(term: &CostTerm) -> Self {
-        term.map_life(|amount| CostQuantity::Fixed(amount.clone()))
+        matches!(self.cost().terms.as_slice(), [CostTerm::Things(cost)]
+            if cost.act == Act::Discard && cost.any_kind())
     }
 }

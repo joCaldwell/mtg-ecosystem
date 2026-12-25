@@ -3,8 +3,8 @@ use super::{Referents, branch_frozen, branch_identity};
 use crate::engine::history_query;
 use crate::engine::triggers::{
     ActivationOccurrence, CastOccurrence, CopyOccurrence, CreatureTypeSet, TriggerEventWitness,
-    cast_spell_holds, copy_spell_holds, counter_pattern_holds, holds, mana_producer_holds,
-    produced_type_holds, spent_on, step_pattern_holds, tap_payment_holds, type_comparison_sets,
+    cast_spell_holds, copy_spell_holds, counter_pattern_holds, holds, produced_type_holds,
+    spent_on, step_pattern_holds, tap_payment_holds, type_comparison_sets,
 };
 use crate::engine::{
     CardKind, CounterChange, CounterHolder, EventId, ManaProductionFacts, ObjectBefore, ObjectId,
@@ -13,6 +13,7 @@ use crate::engine::{
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{self, EventPattern};
+use mtg_view::Candidate;
 
 /// CR 602.2: a completed activation by its player, from the zone its
 /// history row records.
@@ -36,7 +37,7 @@ fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, Strin
     txn.validate_fact_identity(&copy.spell)?;
     let rules = &txn.state.rules;
     Ok(copy.stack_id.0 < rules.next_stack_id
-        && copy.copier.0 < 4
+        && txn.seating().has(copy.copier)
         && copy.spell.controller == copy.copier
         && copy.spell.zone == Zone::Stack
         && rules
@@ -66,9 +67,9 @@ pub(super) fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<
                 && row.from == cast.cast_from
         })
         && cast.stack_id.0 < txn.state.rules.next_stack_id
-        && cast.caster.0 < 4
+        && txn.seating().has(cast.caster)
         && cast.spell.controller == cast.caster
-        && cast.spell.default_controller.0 < 4
+        && txn.seating().has(cast.spell.default_controller)
         && cast.spell.zone == Zone::Stack
         // CR 707.12: a copy of a card is cast as a card is.
         && txn
@@ -96,7 +97,10 @@ pub(super) fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<
         && cast
             .targets
             .iter()
-            .all(|t| txn.state.rules.cards.contains_key(&t.card)))
+            .all(|target| match target {
+                Candidate::Object { object } => txn.state.rules.cards.contains_key(&object.card),
+                _ => true,
+            }))
 }
 
 pub(super) fn validate_counter_changed(
@@ -113,14 +117,14 @@ pub(super) fn validate_counter_changed(
     Ok(matches!(holder.zone, Zone::Battlefield | Zone::Exile)
         && ordinal.is_some() == pattern.matches_each_counter_placed()
         && matches!(change.holder, CounterHolder::Object { object, controller }
-            if object == holder.object && controller.0 < 4
+            if object == holder.object && txn.seating().has(controller)
                 && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.admitted()))
                 && (change.current > change.previous || controller == holder.controller))
         && !change.previous.is_negative()
         && !change.current.is_negative()
         && (change.current > change.previous) != change.placed_by.is_empty()
         && change.placed_by.is_sorted_by(|left, right| left < right)
-        && change.placed_by.iter().all(|player| player.0 < 4)
+        && change.placed_by.iter().all(|player| txn.seating().has(*player))
         // A counter stack's timestamp is an object timestamp,
         // issued by the timestamp clock, not a batch ID.
         && change
@@ -166,7 +170,7 @@ pub(super) fn validate_card_drawn(
 ) -> bool {
     let controller = players.you;
     controller_at_match == controller
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && matches!(pattern, EventPattern::Draws { player: expected, .. }
             if player_in(expected, Some(player), players))
 }
@@ -198,7 +202,7 @@ pub(super) fn validate_coin_flip(
 ) -> bool {
     let controller = players.you;
     controller_at_match == controller
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && matches!(pattern, EventPattern::CoinFlip { player: expected, won: printed }
             if *printed == won && player_in(expected, Some(player), players))
         && death_controller.is_none()
@@ -222,7 +226,7 @@ pub(super) fn validate_keyword_action(
     }
     Ok(controller_at_match == controller
         && looked.is_some() == (action == kir::KeywordAction::Scry)
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && matches!(pattern, EventPattern::KeywordAction { subject, action: printed }
         if *printed == action && match (subject, participant) {
             (kir::ActionSubject::Player(expected), None) => player_in(expected, Some(player), players),
@@ -284,15 +288,16 @@ pub(super) fn validate_spell_cast(
     // The recorded facts are the announced targets still on the
     // battlefield as the spell became cast, in order (CR 115.9b),
     // and only for an observer that read them.
-    let reads_targets = matches!(pattern, EventPattern::Cast { target, .. } if !target.is_empty());
+    let reads_targets =
+        matches!(pattern, EventPattern::Cast { spell, .. } if spell.reads_targets());
     let mut announced = cast.targets.iter();
     Ok(txn.valid_cast_facts(cast)?
         && txn.validate_frozen_announcement(cast, spell_copy::freezes_announcement(definition))?
         && (reads_targets || cast.target_facts.is_empty())
-        && cast
-            .target_facts
-            .iter()
-            .all(|f| f.zone == Zone::Battlefield && announced.any(|t| *t == f.object))
+        && cast.target_facts.iter().all(|f| {
+            f.zone == Zone::Battlefield
+                && announced.any(|t| *t == Candidate::Object { object: f.object })
+        })
         && cast.comparison_types.iter().all(CreatureTypeSet::valid)
         && match pattern {
             // CR 106.6, 603.7e: the unit's own caster controls the
@@ -309,14 +314,15 @@ pub(super) fn validate_spell_cast(
             }
             _ => {
                 cast.comparison_types.is_empty()
-                    && matches!(pattern, EventPattern::Cast { targets_source, target, .. }
-                        if (!*targets_source || source.this.is_some_and(|id| cast.targets.contains(&id)))
-                            && (target.is_empty() || cast.target_facts.iter().any(|f| {
-                                f.zone == Zone::Battlefield
-                                    && holds(target, Some(&branch_frozen(txn, f)), players, f.object,
-                                        &branch_identity(source, f.object))
-                            }))
-                            && cast_spell_holds(txn, pattern, cast, players, true, &branch_identity(source, cast.spell.object)))
+                    && matches!(pattern, EventPattern::Cast { .. })
+                    && cast_spell_holds(
+                        txn,
+                        pattern,
+                        cast,
+                        players,
+                        true,
+                        &branch_identity(source, cast.spell.object),
+                    )
             }
         }
         && death_controller.is_none())
@@ -333,7 +339,7 @@ pub(super) fn validate_spell_copied(
     Ok(valid_copy_facts(txn, copy)?
         && matches!(pattern, EventPattern::Copy { copier, spell }
             if player_in(copier, Some(copy.copier), players)
-                && copy_spell_holds(spell, copy, players, true, &branch_identity(source, copy.spell.object)))
+                && copy_spell_holds(txn, spell, copy, players, true, &branch_identity(source, copy.spell.object)))
         && death_controller.is_none())
 }
 
@@ -349,7 +355,7 @@ pub(super) fn validate_step_began(
 ) -> bool {
     turn.number > 0
         && turn.number <= txn.state.rules.turn.number
-        && owner.0 < 4
+        && txn.seating().has(owner)
         && active.is_none_or(|p| p == owner)
         && step_pattern_holds(pattern, witness, players)
         && death_controller.is_none()
@@ -394,7 +400,7 @@ pub(super) fn validate_mana_produced(
                 } if (*any_ability || production.tapped())
                     && player_in(who, Some(evidence.activator), players)
                     && produced_type_holds(*produced, production)
-                    && mana_producer_holds(txn, source.this, pred, branch_frozen(txn, facts), players,
+                    && holds(pred, Some(&branch_frozen(txn, facts)), players, facts.object,
                         &branch_identity(source, facts.object)))
         })
         && !production.units.is_empty())
@@ -415,11 +421,7 @@ pub(super) fn validate_tapped(
     Ok(object.zone == Zone::Battlefield
         && object.tapped != untapped
         && source.controlled(object, controller)
-        && txn
-            .state
-            .rules
-            .original_seating
-            .contains(&object.controller)
+        && txn.seating().has(object.controller)
         && matches!(pattern, EventPattern::BecomesTapped {
             object: pred, activator: None, untapped: expected, payment: required, produced: None, any_ability: false,
         } if *expected == untapped && tap_payment_holds(required.as_ref(), payment, |filter, facts| {
@@ -447,11 +449,7 @@ pub(super) fn validate_became_status(
             || source.this == Some(object.object)
             || status.watched_by_others())
         && (status != kir::ObjectStatus::FaceUp || object.face_down.is_none())
-        && txn
-            .state
-            .rules
-            .original_seating
-            .contains(&object.controller)
+        && txn.seating().has(object.controller)
         && matches!(pattern, EventPattern::BecomesStatus { object: pred, status: expected }
             if *expected == status
                 && holds(pred, Some(&branch_frozen(txn, object)), players, object.object,

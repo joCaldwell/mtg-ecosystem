@@ -2,7 +2,7 @@
 use crate::KeywordAbility;
 use crate::kir::{CounterKind, KirError, ObjectDesignation, Pred};
 
-use super::check::{ObjectReads, check_event_object, event_players, links_chosen_type};
+use super::check::{ObjectReads, check_event_object, event_players};
 use super::{
     ActionSubject, EventGroupBy, EventPattern, KeywordAction, ObjectStatus, TargetingKind,
 };
@@ -14,10 +14,10 @@ pub(super) fn check_shape(
 ) -> Result<(), KirError> {
     match pattern {
         // CR 607.2d: the becomes-target matcher reads no linked answer, so
-        // a chosen type there would match nothing.
-        EventPattern::BecomesTarget { object, .. } if links_chosen_type(object) => {
+        // a chosen value there would match nothing.
+        EventPattern::BecomesTarget { object, .. } if object.reads_kept_answer() => {
             return Err(KirError::Unaudited(
-                "linked chosen type in a becomes-target pattern".into(),
+                "linked choice in a becomes-target pattern".into(),
             ));
         }
         EventPattern::BecomesTarget {

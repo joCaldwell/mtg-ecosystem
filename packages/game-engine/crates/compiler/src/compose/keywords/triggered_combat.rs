@@ -43,6 +43,7 @@ fn myriad(block: u32) -> TriggeredAbility {
                 vec![],
             )),
         }),
+        keep: None,
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions = vec![
@@ -73,27 +74,27 @@ fn myriad(block: u32) -> TriggeredAbility {
 fn mentor(block: u32) -> TriggeredAbility {
     use kir::{Atom, Node, Pred, SetExpr, Verb};
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.targets.push(
-        TargetSpec::new(0, "mentor-creature", TargetDomain::BattlefieldPermanent).with_filter(
-            PermanentFilter {
-                predicate: Some(Pred(vec![
-                    Atom::Attacking { defender: None },
-                    Atom::Power {
-                        cmp: kir::Cmp::AtMost,
-                        value: kir::Amount::Difference {
-                            minuend: Box::new(kir::Amount::StatOf {
-                                object: kir::Ref::Source,
-                                stat: kir::Stat::Power,
-                            }),
-                            subtrahend: Box::new(kir::Amount::fixed(1)),
-                        },
-                    },
-                ])),
-                ..PermanentFilter::any()
-            }
-            .with_types([CardKind::Creature]),
-        ),
-    );
+    program.targets.push(TargetSpec::new(
+        0,
+        "mentor-creature",
+        vec![kir::TargetKind::permanent(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::Attacking { defender: None },
+            Atom::Power {
+                cmp: kir::Cmp::AtMost,
+                value: kir::Amount::Difference {
+                    minuend: Box::new(kir::Amount::StatOf {
+                        object: kir::Ref::Source,
+                        stat: kir::Stat::Power,
+                    }),
+                    subtrahend: Box::new(kir::Amount::fixed(1)),
+                },
+                base: false,
+            },
+        ]))],
+    ));
     program.instructions.push(kernel(
         Node::Do(Verb::put_counters(
             SetExpr::target(0),
@@ -117,17 +118,18 @@ fn mentor(block: u32) -> TriggeredAbility {
 fn provoke(block: u32) -> TriggeredAbility {
     use kir::{Atom, CombatAct, CombatOther, CombatRule, CombatScope, Node, Pred, Ref, SetExpr};
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.targets.push(
-        TargetSpec::new(0, "provoked-creature", TargetDomain::BattlefieldPermanent).with_filter(
-            PermanentFilter {
-                predicate: Some(Pred(vec![Atom::ControlledBy {
-                    player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
-                }])),
-                ..PermanentFilter::any()
-            }
-            .with_types([CardKind::Creature]),
-        ),
-    );
+    program.targets.push(TargetSpec::new(
+        0,
+        "provoked-creature",
+        vec![kir::TargetKind::permanent(Pred(vec![
+            Atom::Type {
+                kind: CardKind::Creature,
+            },
+            Atom::ControlledBy {
+                player: PlayerExpr::event(kir::EventPlayerRole::DefendingPlayer),
+            },
+        ]))],
+    ));
     let block_this = Verb::SetCombatRules {
         affects: CombatScope::Target {
             target: SetExpr::target(0),

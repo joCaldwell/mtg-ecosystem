@@ -10,7 +10,7 @@ export const trackedSchema = {
   bootstrap: path.join(sdk, 'schema/bootstrap.schema.json'),
 };
 export const protocolRootNames = [
-  'autopilot', 'autopilot_request', 'client_config', 'command',
+  'autopilot', 'autopilot_request', 'card_names', 'card_names_request', 'client_config', 'command',
   'draft_check', 'draft_check_request', 'execution', 'manifest',
   'payment_advice', 'payment_advice_request', 'presentation_descriptor',
   'resume', 'stream', 'submission',
@@ -33,6 +33,7 @@ const operations = {
   get_resume: { method: 'GET', response_schema: 'resume' },
   check_draft: { method: 'POST', response_schema: 'draft_check' },
   get_payment_advice: { method: 'POST', response_schema: 'payment_advice' },
+  find_card_names: { method: 'POST', response_schema: 'card_names' },
   set_autopilot: { method: 'POST', response_schema: 'autopilot' },
   submit_command: { method: 'POST', response_schema: 'submission' },
   get_manifest: { method: 'GET', response_schema: 'manifest' },

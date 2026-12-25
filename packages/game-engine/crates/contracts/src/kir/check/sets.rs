@@ -80,12 +80,9 @@ impl Walk<'_, '_> {
                 if self.scan
                     || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
-                for atom in &filter.0 {
-                    match atom {
-                        Atom::OwnedBy { player } if player.is_you() => self.player(player)?,
-                        atom if self.scan => self.pred(&Pred(vec![atom.clone()]))?,
-                        atom => Self::library_card_atom(atom, false)?,
-                    }
+                self.pred(filter)?;
+                if !self.scan {
+                    self.reads_cards(filter)?;
                 }
                 self.reads_links = true;
                 self.linked_cards = true;
@@ -110,27 +107,17 @@ impl Walk<'_, '_> {
                 .map(drop),
             SetExpr::Matching { zone, filter } => {
                 self.zone(zone)?;
-                for atom in &filter.0 {
-                    if let Atom::AttachedTo { host } = atom {
-                        if *zone != ZoneExpr::Battlefield {
-                            return unaudited("attachment host outside the battlefield");
-                        }
-                        self.expect(host, &[RefKind::Object], "attachment host")?;
-                    }
-                }
-                self.pred(&without_attachment_host(filter))
+                self.pred(filter)
             }
             SetExpr::Pool { pool } => self.expect(pool, &[RefKind::Pool], "pool").map(drop),
-            // CR 115.3: distinct announced slots. The program may bind one
-            // slot to a variable number of members.
+            // CR 115.3: every pick of distinct announced groups.
             SetExpr::Targets { slots } => {
                 if slots.is_empty() || slots.windows(2).any(|w| w[0] >= w[1]) {
                     return unaudited("target set slots");
                 }
-                slots.iter().try_for_each(|slot| {
-                    self.expect(&Ref::Target { slot: *slot }, &[RefKind::Object], "object")
-                        .map(drop)
-                })
+                slots
+                    .iter()
+                    .try_for_each(|slot| self.target_group(*slot, &[RefKind::Object], "object"))
             }
             // CR 608.2c, 700.1: one canonical set per printed "A and B". Only
             // the set verbs' audits admit a union.
@@ -166,7 +153,7 @@ impl Walk<'_, '_> {
                     return unaudited("live result destination");
                 }
                 if cards {
-                    return Self::library_card_filter(filter);
+                    return self.reads_cards(filter);
                 }
                 Ok(())
             }
@@ -187,25 +174,11 @@ impl Walk<'_, '_> {
                         "excluded pool",
                     )?;
                 }
-                // CR 607.2d: the linked answer reads as one subtype atom (or
-                // none) before the core reads the hidden card.
-                self.reads_links |= filter.reads_source_type();
-                // CR 107.3a, 107.3c: a comparison reads the announced X.
-                for bound in filter.computed_bounds() {
-                    self.amount(bound)?;
-                }
+                self.pred(filter)?;
                 if self.scan {
                     return Ok(());
                 }
-                let printed = if self.env.linked_type {
-                    &filter.with_source_choice(None)
-                } else {
-                    filter
-                };
-                printed
-                    .0
-                    .iter()
-                    .try_for_each(|atom| Self::library_card_atom(atom, true))
+                self.reads_cards(filter)
             }
         }
     }
@@ -316,16 +289,19 @@ impl Walk<'_, '_> {
         let mut printed = vec![];
         for atom in &filter.0 {
             match atom {
-                Atom::ControlledBy { player }
-                    if controlled && Self::evaluated_singleton(player) =>
-                {
+                Atom::ControlledBy { player } if controlled && player.names_one() => {
                     self.player(player)?;
                 }
                 Atom::Token | Atom::NotToken if permanents || to_hand => {}
-                atom => printed.push(atom.clone()),
+                atom => {
+                    if let Atom::Chosen { what, of, .. } = atom {
+                        self.expect(of, &[RefKind::Value(*what)], "chosen value")?;
+                    }
+                    printed.push(atom.clone());
+                }
             }
         }
-        Self::library_card_filter(&Pred(printed))
+        self.reads_cards(&Pred(printed))
     }
 
     pub(super) fn event_members(&self, role: EventObjectRole) -> Result<(), KirError> {
@@ -361,11 +337,11 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(filter, true, &self.bound),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
-            } => Self::audited_filter(zone, filter),
+            } => self.reads(zone, filter),
             SetExpr::One {
                 object: Ref::Source | Ref::BoundVar { .. },
             }
@@ -375,12 +351,10 @@ impl Walk<'_, '_> {
             set if self.takes(set) => Ok(()),
             SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
             SetExpr::One {
-                object: Ref::Target { slot },
-            } if !matches!(
-                self.domain(*slot)?,
-                TargetDomain::AnyDamageTarget
-                    | TargetDomain::Stack { .. }
-                    | TargetDomain::StackOrBattlefield
+                object: Ref::Target { slot, .. },
+            } if matches!(
+                self.target(*slot)?.route(),
+                Some(TargetRoute::Object | TargetRoute::Player)
             ) =>
             {
                 Ok(())
@@ -389,7 +363,7 @@ impl Walk<'_, '_> {
             // which a choice may take from as the instruction resolves.
             SetExpr::Targets { slots }
                 if slots.iter().all(|slot| {
-                    matches!(self.domain(*slot), Ok(TargetDomain::GraveyardCard { .. }))
+                    (self.target(*slot)).is_ok_and(|target| target.graveyard().is_some())
                 }) =>
             {
                 Ok(())
@@ -406,20 +380,15 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => self.resolving_board_filter(
-                self.comparison_terms(&Self::battlefield_count_terms(filter), true)?
-                    .as_ref(),
-                false,
-                &self.bound,
-            ),
+            } => self.reads(&ZoneExpr::Battlefield, filter),
             SetExpr::Matching {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
-            } => Self::audited_filter(zone, filter),
+            } => self.reads(zone, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 filter,
-            } if of.is_you() => Self::audited_filter(&ZoneExpr::Graveyards, filter),
+            } if of.is_you() => self.reads(&ZoneExpr::Graveyards, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
                 filter,

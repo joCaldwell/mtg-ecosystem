@@ -4,12 +4,11 @@ use super::{
     ReplacementChoice, installed_replacements, movement, tokens,
 };
 use crate::engine::{
-    AttachmentHost, Candidate, ChoiceAsk, Decision, EffectKey, EntrySelection, Flag, Frame,
-    FrameLink, ObjectId, PendingInput, PlayerId, Reason, ReplacementKey, ReplacementOption,
-    RuleError, Rules, RulesTxn, Shape, Slot, SlotRole, StaticEffect, TargetEntity, destruction,
-    kir,
+    AttachmentHost, Candidate, Decision, EffectKey, Flag, Frame, FrameLink, ObjectId, PendingInput,
+    PlayerId, Reason, ReplacementKey, ReplacementOption, RuleError, Rules, RulesTxn, Shape, Slot,
+    SlotRole, StaticEffect, TargetEntity, destruction, kept, kir,
 };
-use mtg_contracts::kir::{EntryChoiceSpec, Scope};
+use mtg_contracts::kir::{EntryChoice, Scope};
 use std::collections::BTreeSet;
 
 /// The live effects the saved order `request` may offer.
@@ -56,6 +55,17 @@ pub(super) fn live_giver_keys(
     Ok(keys)
 }
 
+/// Whether the request leaves its chooser an answer: a row it offers, or a
+/// number to name.
+pub(super) fn answerable(txn: &RulesTxn, request: &OrderRequest) -> Result<bool, String> {
+    if let ReplacementChoice::Entry { asked } = &request.choice
+        && kept::unlisted(&asked.domain)
+    {
+        return Ok(true);
+    }
+    Ok(!txn.replacement_candidates(request)?.is_empty())
+}
+
 pub(super) fn replacement_answer(
     txn: &RulesTxn,
     request: OrderRequest,
@@ -69,7 +79,7 @@ pub(super) fn replacement_answer(
     {
         return Ok(answer.chosen.clone());
     }
-    if !txn.is_live(request.chooser) || txn.replacement_candidates(&request)?.is_empty() {
+    if !txn.is_live(request.chooser) || !answerable(txn, &request)? {
         return Err("unanswerable replacement order".into());
     }
     Err(RuleError::ReplacementOrder(Box::new(request)))
@@ -86,23 +96,23 @@ pub(super) fn defer_replacement<T>(
         result => result.map_err(String::from),
     }
 }
-pub(super) fn entry_value(
+pub(super) fn chosen_on_entry(
     txn: &RulesTxn,
     holder: ObjectId,
     chooser: PlayerId,
     shown: Option<ObjectId>,
-    spec: EntryChoiceSpec,
-) -> Result<EntrySelection, RuleError> {
+    choice: EntryChoice,
+) -> Result<kir::Picked, RuleError> {
     let request = OrderRequest {
         chooser,
         holder: TargetEntity::Object { object: holder },
         shown,
-        choice: ReplacementChoice::Entry { spec },
+        choice: ReplacementChoice::Entry { asked: choice },
     };
-    let ReplacementAnswer::Entry { selection } = txn.replacement_answer(request)? else {
+    let ReplacementAnswer::Entry { picked } = txn.replacement_answer(request)? else {
         return Err("expected a replacement entry answer".into());
     };
-    Ok(selection)
+    Ok(picked)
 }
 pub(super) fn entry_copy(
     txn: &RulesTxn,
@@ -190,29 +200,8 @@ pub(super) fn replacement_candidates(
                 choice: candidate.option(),
             })
             .collect(),
-        ReplacementChoice::Entry {
-            spec: EntryChoiceSpec::Player { opponent },
-        } => txn
-            .apnap_seats()
-            .filter(|&p| txn.is_live(p) && (!opponent || request.chooser != p))
-            .map(|player| Candidate::Player { player })
-            .collect(),
-        ReplacementChoice::Entry { spec } => {
-            match ChoiceAsk::of(spec).ok_or("an entry choice has no listed answers")? {
-                ChoiceAsk::Color { options } => options
-                    .into_iter()
-                    .map(|color| Candidate::Color { color })
-                    .collect(),
-                ChoiceAsk::CreatureType { options } => options
-                    .into_iter()
-                    .map(|kind| Candidate::CreatureType { kind })
-                    .collect(),
-                // CR 614.12c: one candidate per printed anchor word, in print order.
-                ChoiceAsk::Word { options } => (0..options.len())
-                    .map(|index| u8::try_from(index).map(|index| Candidate::Instruction { index }))
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| "too many anchor words")?,
-            }
+        ReplacementChoice::Entry { asked: choice } => {
+            kept::entry_candidates(txn, request.chooser, &choice.domain)?
         }
         ReplacementChoice::EntryCopy { candidates, .. } => candidates
             .iter()
@@ -279,6 +268,12 @@ pub(super) fn replacement_order_request(
         )));
     }
     let mut candidates = txn.replacement_candidates(request)?;
+    let counted = match &request.choice {
+        ReplacementChoice::Entry { asked } => {
+            kept::unlisted_shape(txn, request.chooser, &asked.domain)?
+        }
+        _ => None,
+    };
     let affected = match request.holder {
         TargetEntity::Player { .. } => Some(request.holder),
         TargetEntity::Object { .. } => request.shown.map(|object| TargetEntity::Object { object }),
@@ -287,6 +282,15 @@ pub(super) fn replacement_order_request(
         let count = candidates.len() as u32;
         let reason = Reason::Replacement { affected };
         return Ok(Some(txn.order(request.chooser, reason, candidates, count)));
+    }
+    if let Some((candidates, shape)) = counted {
+        let reason = Reason::Replacement { affected };
+        return Ok(Some(txn.decision(
+            request.chooser,
+            reason,
+            candidates,
+            shape,
+        )));
     }
     let allowed = (0..candidates.len() as u32).collect();
     // CR 707.5: "you may" lets the chooser pick no original.
@@ -384,6 +388,16 @@ pub(super) fn order_answer(
             chosen: ReplacementAnswer::EntryQuestion { given },
         });
     }
+    if let ReplacementChoice::Entry { asked } = &request.choice {
+        let picked = kept::entry_picked(&asked.domain, input)?;
+        if !kept::entry_admits(&asked.domain, request.chooser, &picked) {
+            return Err("invalid entry choice".into());
+        }
+        return Ok(OrderAnswer {
+            request: request.clone(),
+            chosen: ReplacementAnswer::Entry { picked },
+        });
+    }
     let chosen = match (&request.choice, input.one()?) {
         (
             ReplacementChoice::Order { offered, .. },
@@ -417,39 +431,6 @@ pub(super) fn order_answer(
                 key: accept.then_some(movement::COMMANDER),
             }
         }
-        (ReplacementChoice::Entry { spec }, Candidate::Color { color })
-            if spec.admits_color(*color) =>
-        {
-            ReplacementAnswer::Entry {
-                selection: EntrySelection::Color { color: *color },
-            }
-        }
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::CreatureType,
-            },
-            Candidate::CreatureType { kind },
-        ) => ReplacementAnswer::Entry {
-            selection: EntrySelection::CreatureType { kind: *kind },
-        },
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Player { opponent },
-            },
-            Candidate::Player { player },
-        ) if !opponent || *player != request.chooser => ReplacementAnswer::Entry {
-            selection: EntrySelection::Player { player: *player },
-        },
-        (
-            ReplacementChoice::Entry {
-                spec: EntryChoiceSpec::Anchor { options },
-            },
-            Candidate::Instruction { index },
-        ) if usize::from(*index) < options.len() => ReplacementAnswer::Entry {
-            selection: EntrySelection::Anchor {
-                word: options[usize::from(*index)].word.clone(),
-            },
-        },
         (
             ReplacementChoice::Destroy { offered },
             Candidate::Replacement {

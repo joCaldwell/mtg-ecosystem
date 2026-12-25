@@ -298,13 +298,9 @@ fn bind_mana_production(
     source: ObjectId,
     mut ability: ManaAbility,
 ) -> Result<ManaAbility, String> {
-    if ability.production.reads_source_chosen() {
-        let chosen = txn
-            .current(source)?
-            .entry_selection
-            .as_ref()
-            .and_then(EntrySelection::color);
-        ability.production = ability.production.bind_color(chosen);
+    if ability.production.reads_chosen_color() {
+        let kept = txn.kept(txn.current(source)?);
+        ability.production = (ability.production).bind_color(|link| kept.value(link).cloned());
     }
     Ok(ability)
 }
@@ -332,9 +328,9 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
                 || a.stage == ManaStage::Steps
                 || txn.current(a.source).is_err() =>
         {
-            let chosen = (paid.source.entry_selection.as_ref()).and_then(EntrySelection::color);
+            let kept = paid.source.kept();
             (txn.mana_receipt_printed_ability(paid)).map(|ability| ManaAbility {
-                production: ability.production.bind_color(chosen),
+                production: (ability.production).bind_color(|link| kept.value(link).cloned()),
                 ..ability
             })
         }
@@ -422,14 +418,14 @@ fn mana_receipt_tap_matches(
     ability: &ManaAbility,
     receipt: &ManaActivationReceipt,
 ) -> bool {
-    let chosen = recorded_choice(ability).filter(|cost| cost.action == ChosenCostAction::Tap);
+    let chosen = recorded_choice(ability).filter(|cost| cost.act == Act::Tap);
     let Some(cost) = chosen else {
         return receipt.written_taps.is_empty();
     };
-    u32::try_from(receipt.written_taps.len()).ok() == cost.fixed_count()
+    u32::try_from(receipt.written_taps.len()).ok() == cost.count()
         && receipt.written_taps.iter().all(|tap| {
             let before = if tap.object == receipt.source.object {
-                if ability.taps_source() || cost.another || tap.before.is_some() {
+                if ability.taps_source() || cost.excludes_source() || tap.before.is_some() {
                     return false;
                 }
                 &receipt.source
@@ -440,15 +436,17 @@ fn mana_receipt_tap_matches(
                 before
             };
             let facts = super::triggers::Frozen {
-                names: None,
+                mana_value: None,
+                game: txn,
                 facts: before,
                 token: txn.is_token_card(before.components()),
                 commander: None,
                 live: true,
             };
             crate::query::is_controlled_permanent(&facts, receipt.player)
-                && crate::query::matches_battlefield_pred(&facts, receipt.player, &cost.filter)
-                    .is_yes()
+                && (cost.filters()).any(|filter| {
+                    crate::query::matches_battlefield_pred(&facts, receipt.player, filter).is_yes()
+                })
         })
 }
 
@@ -610,6 +608,15 @@ fn validate_mana_condition_receipt(
         if receipt.kept {
             return !receipt.cost_events.contains(id);
         }
+        // CR 404.1: what a cost put into a graveyard is in its owner's.
+        let buried = matches!(
+            record.fact,
+            history_query::HistoryFact::EnteredGraveyard { .. }
+                | history_query::HistoryFact::LeftGraveyard { .. }
+        );
+        if buried {
+            return !receipt.cost_events.contains(id);
+        }
         record.player != receipt.player
             || !receipt.cost_events.contains(id)
             || !match &record.fact {
@@ -740,7 +747,7 @@ fn validate_mana_receipt_conditions(
         if receipt.cost_events.is_empty()
             && !txn
                 .mana_receipt_printed_ability(receipt)
-                .is_some_and(|ability| ability.costs.mana_only().is_some())
+                .is_some_and(|ability| ability.cost().mana_only().is_some())
         {
             return Err("mana receipt without a paid cost event".into());
         }
@@ -800,7 +807,7 @@ fn level_mana_charge(frames: &[Frame], installed: &Frame) -> Result<usize, Strin
             }
             // Payment owns the resolution and its nested mana receipts.
             // kernel_charge already accounts for every saved Kernel task.
-            Frame::ResolutionPayment { .. } => {
+            Frame::Paying { payment } if payment.for_.resume().is_some() => {
                 return Ok(frames
                     .iter()
                     .filter(|parent| {
@@ -813,7 +820,7 @@ fn level_mana_charge(frames: &[Frame], installed: &Frame) -> Result<usize, Strin
                         },
                     ));
             }
-            Frame::Mana { .. } | Frame::DeclarationPayment { .. } | Frame::SpecialAction { .. } => {
+            Frame::Mana { .. } | Frame::Paying { .. } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
                 break;
             }
@@ -918,9 +925,8 @@ fn reserves_mana_source(
         && let Ok(top) = txn.top()
         && top.source_id()? == source
         && txn.stack_cost_terms(top).is_some_and(|terms| {
-            terms.has_source_object_cost(ChosenCostAction::Sacrifice)
-                || (terms.taps_source()
-                    && !terms.has_source_object_cost(ChosenCostAction::EXILE_FROM_BATTLEFIELD))
+            terms.source_act(Act::Sacrifice)
+                || (terms.taps_source() && !terms.source_act(Act::Exile))
         })
     {
         return Ok(true);
@@ -939,7 +945,7 @@ fn validate_permanent_mana_activation(
     if txn.mana_ability_selection(source)? {
         return txn.mixed_mana_choices(player, source).map(|_| ());
     }
-    txn.validate_permanent_mana_costs(player, source, txn.only_mana_slot(source)?)
+    txn.validate_new_mana_costs(player, source, txn.only_mana_slot(source)?)
 }
 
 fn only_mana_slot(txn: &RulesTxn, source: ObjectId) -> Result<ManaSlot, String> {

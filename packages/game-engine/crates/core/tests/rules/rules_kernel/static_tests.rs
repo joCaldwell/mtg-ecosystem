@@ -100,21 +100,21 @@ fn static_layers_reapply_in_order_and_later_timestamps_win() {
 #[test]
 fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
     let cr = |change| {
-        let rule = StaticRule::SpellCost {
-            affects: creatures(),
-            caster: sc(),
-            change,
-            multiplier: None,
-            targets: None,
-            cast_from: None,
-            cast_if: None,
+        let rule = StaticRule::CostChange {
+            of: Priced::Spells {
+                affects: creatures(),
+                caster: sc(),
+                cast_from: None,
+                cast_if: None,
+            },
+            change: CostChange::of(change, None),
         };
         StaticEffect::rule(rule)
     };
-    let inc = SpellCostChange::Increase {
+    let inc = mtg_contracts::kir::ManaChange::Increase {
         mana: mcost(2, &[G]),
     };
-    let dec = SpellCostChange::Reduce {
+    let dec = mtg_contracts::kir::ManaChange::Reduce {
         mana: mcost(10, &[W]),
         floor: false,
         colored_only: false,

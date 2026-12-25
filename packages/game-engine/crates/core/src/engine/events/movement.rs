@@ -404,7 +404,7 @@ fn settle_arrival(
     {
         match action.exiled {
             HandExiled::Foretold { .. } => {
-                face_down = Some(FaceDownExile::seen_by(player));
+                face_down = Some(FaceDownExile::seen_by(txn.seating(), player));
                 entering.exile_permission = Some(ExilePermission {
                     player,
                     designation: ExileDesignation::Foretold,

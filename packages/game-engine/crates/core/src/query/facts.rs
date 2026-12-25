@@ -4,13 +4,18 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 
 use super::{Attacked, Tri};
-use crate::{PlayerId, Zone};
-use mtg_contracts::kir::{Amount, Cmp, CounterKind, CreatureType, ObjectDesignation, Ref};
-use mtg_contracts::{Characteristics, Color, KeywordAbility, Quantity};
+use crate::{ObjectId, PlayerId, Zone};
+use mtg_contracts::kir::{
+    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
+    SharedCharacteristic,
+};
+use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
 
 /// The facts one object exposes to the predicates below. `None` and
 /// [`Tri::Unknown`] mean the reader does not know the fact.
 pub trait ObjectFacts {
+    /// Told each time a fact below is asked that this reader never has.
+    fn unsupplied(&self) {}
     fn zone(&self) -> Zone {
         Zone::Battlefield
     }
@@ -20,6 +25,7 @@ pub trait ObjectFacts {
     /// CR 903.3: the player whose deck designated this card as its commander.
     /// `None` means unknown; `Some(None)` means not a commander.
     fn commander_owner(&self) -> Option<Option<PlayerId>> {
+        self.unsupplied();
         None
     }
     fn controller(&self) -> PlayerId {
@@ -29,40 +35,51 @@ pub trait ObjectFacts {
         false
     }
     fn level_matches(&self, _cmp: Cmp, _level: u8) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn designated(&self, _designation: ObjectDesignation) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn face_down(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn tapped(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn is_token(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// Card types of the object's copiable values (CR 707.2).
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     /// Current card types, before color and power effects apply.
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     /// Current card types and colors.
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     /// Fully derived characteristics, including power and toughness.
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
         None
     }
     fn has_keyword(&self, _keyword: KeywordAbility) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     fn controller_is_live(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 102.2–102.3, 800.4a: whether `player` is still in the game.
@@ -76,33 +93,78 @@ pub trait ObjectFacts {
     /// CR 506.4: whom the object attacks; `Some(None)` when it is not
     /// attacking, `None` when the reader does not know.
     fn attacked(&self) -> Option<Option<Attacked>> {
+        self.unsupplied();
         None
     }
     /// CR 506.4: a blocker stays a blocking creature after its attacker leaves.
     fn blocking(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 509.1h: an unblocked attacking creature. Only the rules core's
     /// live reader knows it.
     fn unblocked(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 122.1: known battlefield counter balances. None means hidden facts.
     fn counters(&self, _kind: Option<&CounterKind>) -> Option<Quantity> {
+        self.unsupplied();
         None
     }
-    /// CR 301.5a: only the live battlefield reader knows the attachments.
-    fn equipped(&self) -> Tri {
+    /// CR 509.1h: a blocked attacking creature.
+    fn blocked(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
+    }
+    /// CR 301.5a, 303.4b: whether something of this subtype is attached.
+    /// Only the live battlefield reader knows the attachments.
+    fn bears(&self, _attachment: &str) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 701.27h: a double-faced permanent with its back face up.
+    fn transformed(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 208.4b: its characteristics with base power and toughness.
+    fn base(&self) -> Option<Cow<'_, Characteristics>> {
+        self.unsupplied();
+        None
     }
     /// CR 700.9: whether the permanent is modified. Only the rules core's
     /// live reader knows its attachments; views and last-known facts don't.
     fn modified(&self) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
+    /// CR 201.2a, 607.2a: whether it shares a value with what `set` names,
+    /// which can be the cards exiled with `source`.
+    fn shares(
+        &self,
+        _what: SharedCharacteristic,
+        _set: &SetExpr,
+        _source: Option<ObjectId>,
+    ) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 400.7, 608.2i: what the record says of this very object, asked by
+    /// an ability of `source` that `you` control.
+    fn did(
+        &self,
+        _query: &HistoryQuery,
+        _you: PlayerId,
+        _source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        self.unsupplied();
+        None
+    }
     fn names(&self) -> Option<Vec<&str>> {
+        self.unsupplied();
         None
     }
     /// CR 202.3e: the mana value from the copiable values; None when
@@ -111,22 +173,20 @@ pub trait ObjectFacts {
     fn mana_value(&self) -> Option<Quantity> {
         self.copiable().map(|c| c.printed_mana_value())
     }
-    /// CR 607.2d: the source's linked color choice (`None` = unknown,
-    /// `Some(None)` = source chose no color).
-    fn source_chosen_color(&self) -> Option<Option<Color>> {
-        None
-    }
-    /// CR 607.2d: the source's linked creature-type choice (`None` = unknown,
-    /// `Some(None)` = source chose no creature type).
-    fn source_chosen_creature_type(&self) -> Option<Option<CreatureType>> {
+    /// CR 607.2d, 608.2c-d: the value the answer `of` names (`None` =
+    /// unknown, `Some(None)` = nothing was chosen).
+    fn answer(&self, _of: &Ref) -> Option<Option<PickedValue>> {
+        self.unsupplied();
         None
     }
     /// CR 201.5, 301.5, 303.4, 400.7: whether this object is `reference`.
     fn matches_identity(&self, _reference: &Ref) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
-    /// CR 301.5, 303.4b: whether this object is attached to `host`.
-    fn attached_to_ref(&self, _host: &Ref) -> Tri {
+    /// Whether this object stands so to `other`.
+    fn related(&self, _how: Relation, _other: &Ref) -> Tri {
+        self.unsupplied();
         Tri::Unknown
     }
 }
@@ -138,24 +198,33 @@ pub(crate) trait TryObjectFacts {
     type Error;
     type Facts: ObjectFacts + ?Sized;
 
-    fn base(&self) -> &Self::Facts;
+    fn facts(&self) -> &Self::Facts;
     fn try_structural(&self) -> Result<Option<Cow<'_, Characteristics>>, Self::Error> {
-        Ok(self.base().structural())
+        Ok(self.facts().structural())
     }
     fn try_names(&self) -> Result<Option<Vec<&str>>, Self::Error> {
-        Ok(self.base().names())
+        Ok(self.facts().names())
     }
     fn try_designated(&self, designation: ObjectDesignation) -> Result<Tri, Self::Error> {
-        Ok(self.base().designated(designation))
+        Ok(self.facts().designated(designation))
     }
     fn try_modified(&self) -> Result<Tri, Self::Error> {
-        Ok(self.base().modified())
+        Ok(self.facts().modified())
     }
-    fn try_equipped(&self) -> Result<Tri, Self::Error> {
-        Ok(self.base().equipped())
+    fn try_bears(&self, attachment: &str) -> Result<Tri, Self::Error> {
+        Ok(self.facts().bears(attachment))
+    }
+    fn try_base(&self) -> Result<Option<Cow<'_, Characteristics>>, Self::Error> {
+        Ok(self.facts().base())
     }
     fn try_mana_value(&self) -> Result<Option<Quantity>, Self::Error> {
-        Ok(self.base().mana_value())
+        Ok(self.facts().mana_value())
+    }
+    /// CR 608.2h: what the turn's history says of this very object. By default
+    /// whoever asks answers it first.
+    fn try_history(&self, _query: &HistoryQuery) -> Result<Option<Quantity>, Self::Error> {
+        self.facts().unsupplied();
+        Ok(None)
     }
     fn try_stat_bound(&self, value: &Amount) -> Result<Option<Quantity>, Self::Error> {
         Ok(value.as_fixed().cloned())
@@ -168,7 +237,7 @@ impl<T: ObjectFacts + ?Sized> TryObjectFacts for InfallibleFacts<'_, T> {
     type Error = Infallible;
     type Facts = T;
 
-    fn base(&self) -> &T {
+    fn facts(&self) -> &T {
         self.0
     }
 }

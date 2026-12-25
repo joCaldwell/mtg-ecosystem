@@ -228,7 +228,10 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine) fn frozen_event_fact<'a>(&self, facts: &'a ObjectBefore) -> Frozen<'a> {
+    pub(in crate::engine) fn frozen_event_fact<'a>(
+        &'a self,
+        facts: &'a ObjectBefore,
+    ) -> Frozen<'a> {
         frozen_event_fact(self, facts)
     }
 }
@@ -461,6 +464,7 @@ fn grouped_primitive(
                 movement: movement.clone(),
                 controller_at_match: players.you,
                 cycled: *cycled,
+                x: None,
                 cause: None,
                 card,
                 member: member.id.clone(),
@@ -519,9 +523,10 @@ fn settled_damage_source(
         Err(_) => Ok(resolving_source.cloned().map(Box::new)),
     }
 }
-fn frozen_event_fact<'a>(txn: &RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
+fn frozen_event_fact<'a>(txn: &'a RulesTxn, facts: &'a ObjectBefore) -> Frozen<'a> {
     Frozen {
-        names: None,
+        mana_value: None,
+        game: txn,
         facts,
         token: txn.is_token_card(facts.components()),
         live: txn.is_live(facts.controller),

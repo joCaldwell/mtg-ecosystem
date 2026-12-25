@@ -91,9 +91,7 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
         && (fact.zone != Zone::Battlefield
             || !fact.characteristics.has_type(CardKind::Creature)
             || match destination {
-                DamageRecipient::Player { player } => {
-                    !txn.state.rules.original_seating.contains(&player)
-                }
+                DamageRecipient::Player { player } => !txn.seating().has(player),
                 DamageRecipient::Permanent { object } => {
                     !txn.state.rules.cards.contains_key(&object.card)
                 }
@@ -239,6 +237,8 @@ fn frozen_damage_source_matches(
         transforms: frozen.transforms,
         face_down: frozen.face_down,
         characteristics: frozen.characteristics.clone(),
+        base: frozen.base.clone(),
+        bearing: frozen.bearing.clone(),
         keywords: frozen.keywords.clone(),
         plus_one_counters: frozen.plus_one_counters.clone(),
         counters: frozen.counters.clone(),
@@ -261,8 +261,8 @@ fn validate_source_appearance(
     fact: &ObjectBefore,
 ) -> Result<(), String> {
     txn.validate_fact_identity(fact)?;
-    if fact.controller.0 >= 4
-        || fact.default_controller.0 >= 4
+    if !txn.seating().has(fact.controller)
+        || !txn.seating().has(fact.default_controller)
         || fact.marked_damage.is_negative()
         || txn
             .state
@@ -280,6 +280,8 @@ fn validate_source_appearance(
             control_upkeeps: fact.control_upkeeps,
             attack_ready: fact.attack_ready,
             characteristics: fact.characteristics.clone(),
+            base: fact.base.clone(),
+            bearing: fact.bearing.clone(),
             keywords: fact.keywords.clone(),
             plus_one_counters: fact.plus_one_counters.clone(),
             counters: fact.counters.clone(),
@@ -332,8 +334,8 @@ fn kept_protector(
         && protector.object == source
         && protector.zone == Zone::Battlefield
         && RulesTxn::damageable_permanent_type(&protector.characteristics)
-        && protector.controller.0 < 4
-        && protector.default_controller.0 < 4
+        && txn.seating().has(protector.controller)
+        && txn.seating().has(protector.default_controller)
         && !protector.marked_damage.is_negative()
         && txn
             .state
@@ -362,6 +364,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 !matches!(a.effect, EffectKey::IntrinsicProtectionFromEverything { .. }
                     | EffectKey::IntrinsicProtectionFromColor { .. }
                     | EffectKey::IntrinsicProtectionFromQuality { .. }
+                    | EffectKey::IntrinsicProtectionFromPlayer { .. }
                     | EffectKey::ShieldCounter { .. }
                     | EffectKey::StaticAbility { .. })
             ).count() > existing_limit)
@@ -386,10 +389,10 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             .ok_or("missing damage physical source")?;
         if d.id != DamageId(i as u32)
             || d.source.owner != physical.owner
-            || d.controller.0 >= 4
-            || d.source.controller.0 >= 4
-            || d.source.default_controller.0 >= 4
-            || d.source_handles.len() != 4
+            || !txn.seating().has(d.controller)
+            || !txn.seating().has(d.source.controller)
+            || !txn.seating().has(d.source.default_controller)
+            || !txn.handles_fit(&d.source_handles, 1)
             || d.original_amount <= Quantity::zero()
             || d.amount.is_negative()
         {
@@ -418,12 +421,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         .iter()
         .map(|d| (d.id, (d.original_amount.clone(), d.original_recipient)))
         .collect::<BTreeMap<_, _>>();
-    let everyone_live = txn
-        .state
-        .rules
-        .original_seating
-        .iter()
-        .all(|player| txn.is_live(*player));
+    let everyone_live = txn.seating().all().all(|player| txn.is_live(player));
     let mut used: BTreeMap<DamageId, Vec<EffectKey>> = BTreeMap::new();
     let mut shields: BTreeMap<EffectId, Quantity> = BTreeMap::new();
     for a in &tx.applications {
@@ -526,6 +524,21 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         .contains(color)
                 {
                     return Err("invalid fixed-color prevention prefix".into());
+                }
+                (Quantity::zero(), a.before.clone())
+            }
+            EffectKey::IntrinsicProtectionFromPlayer { source, player } => {
+                let qualification = a
+                    .qualification
+                    .as_deref()
+                    .ok_or("missing protection facts")?;
+                let protector = &qualification.effect_source;
+                txn.validate_fact_identity(protector)?;
+                txn.validate_source_appearance(&d, &qualification.damage_source)?;
+                if !kept_protector(txn, &d, *source, protector)
+                    || qualification.damage_source.controller != *player
+                {
+                    return Err("invalid player protection prefix".into());
                 }
                 (Quantity::zero(), a.before.clone())
             }

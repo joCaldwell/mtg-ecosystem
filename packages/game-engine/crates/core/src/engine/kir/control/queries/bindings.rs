@@ -2,27 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{
-    Amount, Atom, Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr,
-};
+use mtg_contracts::kir::{Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr};
 
-use super::super::{Binding, Task, bound_number, bound_player, bound_values, pool_exclusions};
-use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, condition::CondCtx};
+use super::super::{Binding, Task};
+use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone};
 
 impl RulesTxn {
-    /// CR 108.3, 608.2c: a board set whose ownership names the player an
-    /// enclosing `ForEach` binds ("all creatures they own"). The rest of the
-    /// filter is read as performed, then only that player's cards remain.
-    #[inline]
-    pub(in crate::engine) fn bound_set(
-        &self,
-        task: &Task,
-        zone: &ZoneExpr,
-        filter: &Pred,
-    ) -> Result<Vec<ObjectId>, String> {
-        bound_set(self, task, zone, filter)
-    }
-
     #[inline]
     pub(in crate::engine) fn control_objects(
         &self,
@@ -33,7 +18,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control) fn revealed_objects(
+    pub(in crate::engine) fn revealed_objects(
         &self,
         task: &Task,
         var: u32,
@@ -53,7 +38,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(in crate::engine::kir::control) fn control_players(
+    pub(in crate::engine) fn control_players(
         &self,
         task: &Task,
         expression: &PlayerExpr,
@@ -120,26 +105,6 @@ impl RulesTxn {
         chooser(self, task, expression)
     }
 
-    /// CR 107.1b: an amount an effect uses; a negative result is 0.
-    #[inline]
-    pub(in crate::engine) fn control_amount(
-        &self,
-        task: &Task,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        control_amount(self, task, amount)
-    }
-
-    /// CR 107.1b: an amount a comparison uses keeps its sign.
-    #[inline]
-    pub(in crate::engine) fn signed_control_amount(
-        &self,
-        task: &Task,
-        amount: &Amount,
-    ) -> Result<Quantity, String> {
-        signed_control_amount(self, task, amount)
-    }
-
     /// CR 608.2c-608.2h: a condition the resolving ability reads.
     #[inline]
     pub(in crate::engine::kir::control) fn condition(
@@ -147,6 +112,17 @@ impl RulesTxn {
         task: &Task,
         cond: &Cond,
     ) -> Result<bool, String> {
+        Ok(condition(self, task, cond)? == Some(true))
+    }
+
+    /// CR 608.2b: as [`Self::condition`], or nothing when what it asks about
+    /// is missing.
+    #[inline]
+    pub(in crate::engine::kir::control) fn answered(
+        &self,
+        task: &Task,
+        cond: &Cond,
+    ) -> Result<Option<bool>, String> {
         condition(self, task, cond)
     }
 
@@ -168,75 +144,6 @@ fn inspected_offer(txn: &RulesTxn, eligible: &[ObjectId]) -> Vec<ObjectId> {
         .copied()
         .filter(|object| txn.current(*object).is_ok())
         .collect()
-}
-
-fn bound_set(
-    txn: &RulesTxn,
-    task: &Task,
-    zone: &ZoneExpr,
-    filter: &Pred,
-) -> Result<Vec<ObjectId>, String> {
-    // CR 402.3, 608.2d: a card of one player's hand, or in the command zone,
-    // is read by its own facts.
-    if let ZoneExpr::Hand { .. } | ZoneExpr::Command { .. } = zone {
-        return Ok(match txn.evaluated_set(task, zone, filter)? {
-            Resolved::Present(cards) => cards,
-            Resolved::Absent(_) => vec![],
-        });
-    }
-    let mut owners = vec![];
-    // CR 608.2b: a comparison an illegal target would supply matches nothing.
-    let Resolved::Present(mut rest) = txn.measured_filter(task, &bound_values(task, filter)?)?
-    else {
-        return Ok(vec![]);
-    };
-    let excluded = pool_exclusions(txn, task, &mut rest)?;
-    rest.0.retain(|atom| match atom {
-        Atom::OwnedBy {
-            player: PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            },
-        } => {
-            owners.push(*id);
-            false
-        }
-        _ => true,
-    });
-    // CR 404.1: the owner's subset of the same public graveyards.
-    // The shared kernel query evaluates each candidate's move history.
-    let frame = txn.kernel_root()?;
-    let mut objects = if let ZoneExpr::Graveyard { of } = zone {
-        let Resolved::Present(owner) = txn.measured_player(task, of)? else {
-            return Ok(vec![]);
-        };
-        let mut cards = txn.kernel_set(frame, &ZoneExpr::Graveyards, &rest)?.0;
-        cards.retain(|id| {
-            txn.current(*id)
-                .is_ok_and(|o| o.zone == Zone::Graveyard { owner })
-        });
-        cards
-    } else {
-        // CR 101.4: a member bound by a choice for each player names the
-        // controller its slot reads.
-        match crate::engine::kir::resolved_kernel_set(txn, frame, Some(task), zone, &rest)? {
-            Resolved::Present(objects) => objects,
-            Resolved::Absent(_) => Vec::new(),
-        }
-    };
-    objects.retain(|object| !excluded.contains(object));
-    for id in owners {
-        let Some(Binding::Players(owners)) = task.bindings.get(&id) else {
-            return Err("missing kernel owner binding".into());
-        };
-        objects.retain(|object| {
-            txn.state
-                .rules
-                .cards
-                .get(&object.card)
-                .is_some_and(|card| owners.contains(&card.owner))
-        });
-    }
-    Ok(objects)
 }
 
 fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, String> {
@@ -265,9 +172,9 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     let frame = txn.kernel_root()?;
     let entry = txn.entry(frame.stack_id)?;
     Ok(match set {
-        SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
         SetExpr::DamageSources { filter } => {
-            let sources = txn.damage_sources(filter, entry.controller)?;
+            let filter = txn.told_in_frame(frame, Some(task), filter)?;
+            let sources = txn.damage_sources(&filter, entry.controller)?;
             sources.into_keys().collect()
         }
         // The checker proves that each part names a distinct public zone.
@@ -287,18 +194,10 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             object: Ref::Source,
         } => vec![entry.source_id()?],
         SetExpr::One {
-            object: Ref::Target { slot },
-        } => {
-            let slot = *slot as usize;
-            if frame.legal_targets.get(slot) == Some(&true) {
-                txn.bound_object_target(entry, slot)
-                    .copied()
-                    .into_iter()
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        }
+            object: Ref::Target { slot, member },
+        } => (frame.legal_object(entry, TargetUse::of(slot, member)))
+            .into_iter()
+            .collect(),
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {
@@ -308,10 +207,11 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             pool: Ref::BoundVar { id },
         } => {
             let objects = match task.bindings.get(id) {
-                Some(Binding::Objects(objects)) => objects.clone(),
                 // CR 608.2d: a division's chosen members.
                 Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
-                _ => return Err("missing kernel object binding".into()),
+                _ => (task.objects(*id))
+                    .ok_or("missing kernel object binding")?
+                    .into_owned(),
             };
             if let Some(zone) = txn.counted_zone(task, *id)? {
                 return Ok(objects
@@ -330,12 +230,13 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         // CR 608.2c: what an earlier step of the same resolution acted on,
         // the cards this object's linked abilities exiled (CR 607.2a), or
         // one object the event or an earlier choice names.
-        SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::One { .. } => {
-            match txn.evaluated_objects(task, set)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            }
-        }
+        SetExpr::Matching { .. }
+        | SetExpr::Past { .. }
+        | SetExpr::LinkedExile { .. }
+        | SetExpr::One { .. } => match txn.evaluated_objects(task, set)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
         _ => return Err("unsupported kernel object expression".into()),
     })
 }
@@ -352,22 +253,10 @@ fn revealed_objects(
         _ => Err("missing inspected binding"),
     };
     let excluded = except.map(objects).transpose()?.unwrap_or_default();
-    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-    let you = entry.controller;
-    // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
-    // source's linked choice, as last known once the source has left.
-    let bound = bound_values(task, filter)?;
-    let filter = if !bound.reads_source_type() {
-        bound
-    } else {
-        let chosen = txn
-            .source_facts(entry)?
-            .entry_selection
-            .and_then(|s| s.chosen_type());
-        bound.with_source_choice(chosen.as_ref())
-    };
-    // CR 107.3a: "mana value X or less" reads the announced X.
-    let Resolved::Present(filter) = txn.measured_filter(task, &filter)? else {
+    // CR 107.3a, 113.7a, 607.2d, 608.2c-d: an enclosing choice's value, the
+    // source's linked choice as last known, and an announced X.
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(vec![]);
     };
     let mut selected = vec![];
@@ -381,8 +270,7 @@ fn revealed_objects(
         {
             continue;
         }
-        if filter.is_empty() || txn.damage_fact_matches(&filter, you, None, &txn.object_before(id)?)
-        {
+        if filter.is_empty() || is.held_by(txn, &txn.object_before(id)?)? {
             selected.push(id);
         }
     }
@@ -600,89 +488,9 @@ fn chooser(
     }
 }
 
-fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
-    Ok(signed_control_amount(txn, task, amount)?.max(Quantity::zero()))
-}
-
-fn signed_control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quantity, String> {
-    let evaluated = match amount {
-        Amount::Count {
-            set:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                },
-        } => filter.0.iter().any(|atom| {
-            matches!(
-                atom,
-                Atom::ControlledBy {
-                    player: PlayerExpr::Is {
-                        who: Ref::BoundVar { .. }
-                    }
-                }
-            )
-        }),
-        Amount::Count {
-            set:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Hand { .. },
-                    ..
-                },
-        }
-        | Amount::LifeOf { .. }
-        | Amount::Sum { .. }
-        | Amount::Difference { .. }
-        | Amount::PlayerCounters { .. }
-        | Amount::Var {
-            of:
-                Ref::EventAmount
-                | Ref::Past {
-                    role: mtg_contracts::kir::StepRole::Amount,
-                    ..
-                },
-        }
-        | Amount::Votes { .. } => true,
-        // CR 701.38a: a multiple of a vote's tally reads its binding.
-        Amount::Times { of, .. } => matches!(**of, Amount::Votes { .. }),
-        _ => false,
-    };
-    if evaluated {
-        return match txn.evaluated_amount(task, amount)? {
-            Resolved::Present(amount) => Ok(amount),
-            Resolved::Absent(_) => Err("condition amount read an absent operand".into()),
-        };
-    }
-    match amount {
-        // CR 705.2, 706.2: a coin flip or die roll an enclosing choice
-        // bound.
-        Amount::Var {
-            of: Ref::BoundVar { id },
-        } => bound_number(task, *id),
-        Amount::Count { set } => Ok(match txn.counted_objects(task, set)? {
-            Resolved::Present(objects) => Quantity::from(objects.len() as i64),
-            Resolved::Absent(_) => Quantity::zero(),
-        }),
-        // CR 608.2h: a player filter's member reads its own history.
-        Amount::History { query } => {
-            use mtg_contracts::kir::HistoryPlayer as P;
-            let bound = match query.player {
-                P::BoundVar { id } => Some(bound_player(task, id)?),
-                P::Any | P::Controller | P::Opponents | P::EventPlayer | P::CandidateController => {
-                    None
-                }
-            };
-            crate::engine::kir::frame_history(txn, txn.kernel_root()?, query, bound)
-        }
-        // CR 608.2c: the players the control expression denotes now, as the
-        // choice over them reads them.
-        Amount::CountPlayers { players } => Ok(Quantity::from(
-            (txn.control_players(task, players)?.len() + txn.departed_members(task, players)?)
-                as i64,
-        )),
-        _ => txn.kernel_amount(txn.kernel_root()?, amount),
-    }
-}
-
-fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<bool, String> {
-    txn.evaluate_condition(&CondCtx::Resolution { task }, cond)
+fn condition(txn: &RulesTxn, task: &Task, cond: &Cond) -> Result<Option<bool>, String> {
+    txn.condition_answer(
+        &Binder::resolving(txn, txn.kernel_root()?, Some(task))?,
+        cond,
+    )
 }

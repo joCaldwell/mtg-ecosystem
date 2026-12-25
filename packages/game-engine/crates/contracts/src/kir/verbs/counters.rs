@@ -117,7 +117,7 @@ pub fn plain_counter_name(name: &str) -> bool {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CounterSelection {
     Named(CounterKind),
-    Chosen { var: u32 },
+    Chosen { of: Ref },
 }
 
 /// CR 701.15b, 701.37b, 702.170c: public facts of one incarnation, never abilities.

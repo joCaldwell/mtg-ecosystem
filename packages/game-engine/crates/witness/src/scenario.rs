@@ -6,7 +6,7 @@
 //!
 //! Board specs (`;` separated):
 //!   `<owner>[><ctrl>]<B|H|G|E|C|L>[!] <Card Name>[*<N>]`
-//!   `step=<Step>`, `life <seat>=<N>`, `seed=<byte>`, `libs <Name>*<N>`,
+//!   `players=<2..6>` (4 if absent), `step=<Step>`, `life <seat>=<N>`, `seed=<byte>`, `libs <Name>*<N>`,
 //!   `empty`, `any`, `unstarted`, `trace=<Off|Compact|Stream|Detailed>`, `profile=<name>`
 //!
 //! Script commands (`;` separated):
@@ -14,7 +14,7 @@
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
 //!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
-//!             `finish_undo`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
+//!             `finish_undo`, `cancel`, `back`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
 //!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
@@ -25,7 +25,7 @@
 //!             `leaves` (try each player leaving now: play goes on and can be saved), `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`,
+//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`, `kept <c>=<answer,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
 //!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
@@ -36,7 +36,10 @@
 //!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
 //!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
-//!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
+//!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `cancel=<y|n>`, `back=<targets|announcement|->`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
+//!   `target_prices=<c>:<G>[+<C,C>][!] …` (each target's whole price, `!` where it can't be paid),
+//!   `stopped <s>=<cards|->/<abilities|->[|…]` (a row for each rule that forbids casts and abilities) or `-`,
+//!   `bans <c>=<source>/<All|NonMana>[|…]` (the rules that switch off its abilities, as another seat sees them) or `-`,
 //!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
 //!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
 
@@ -65,7 +68,8 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     let mut lives: Vec<(u8, i64)> = Vec::new();
     let mut libs: Option<(&str, usize)> = None;
     let mut placements: Vec<(u8, u8, Zone, bool, &str, usize)> = Vec::new();
-    let mut lib_seats = [false; 4];
+    let mut lib_seats = std::collections::BTreeSet::new();
+    let mut players = 4;
 
     for raw in parts(board) {
         if raw == "any" {
@@ -74,6 +78,8 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
             unstarted = true;
         } else if raw == "empty" {
             empty = true;
+        } else if let Some(s) = raw.strip_prefix("players=") {
+            players = usize::from(parse_u8(s));
         } else if let Some(s) = raw.strip_prefix("step=") {
             step = parse_step(s);
         } else if let Some(s) = raw.strip_prefix("seed=") {
@@ -102,7 +108,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
             let (owner, ctrl, zone, is_cmd) = parse_placement_head(head);
             let (name, count) = split_count(rest.trim());
             if matches!(zone, Zone::Library { .. }) {
-                lib_seats[usize::from(owner)] = true;
+                lib_seats.insert(owner);
             }
             placements.push((owner, ctrl, zone, is_cmd, name, count));
         }
@@ -113,6 +119,7 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
     } else {
         Board::from_catalog(crate::prepared_catalog(cards, !any_tier), profile)
     }
+    .players(players)
     .step(step)
     .seed(seed);
     for (seat, amount) in lives {
@@ -132,12 +139,10 @@ pub fn setup(cards: &[&str], board: &str) -> Game {
         b = b.libraries(name, count);
     } else if empty {
         b = b.empty_libraries();
-    } else if lib_seats.iter().any(|&s| s) {
-        for (seat, &has) in lib_seats.iter().enumerate() {
-            if !has {
-                for _ in 0..4 {
-                    b = b.library_card("Island", seat as u8);
-                }
+    } else if !lib_seats.is_empty() {
+        for seat in (0..players as u8).filter(|seat| !lib_seats.contains(seat)) {
+            for _ in 0..4 {
+                b = b.library_card("Island", seat);
             }
         }
     } else if !has_libs {
@@ -170,10 +175,13 @@ pub fn check(g: &Game, expected: &str) {
 /// Run a full witness scenario: `setup`, `exec`, `check`, and `checked_recoverable`.
 #[track_caller]
 pub fn run(cards: &[&str], board: &str, script: &str, expected: &str) -> Game {
+    let unsupplied = mtg_core::unsupplied_facts;
+    let before = unsupplied();
     let mut g = setup(cards, board);
     exec(&mut g, script);
     check(&g, expected);
     g.checked_recoverable();
+    assert_eq!(unsupplied(), before, "a card asked a fact its reader lacks");
     g
 }
 

@@ -94,24 +94,22 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
             *object == named
         }
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
+        Atom::Targets { things, .. } => things.iter().any(|kind| pred_names(&kind.is, named)),
+        Atom::From { source } => pred_names(source, named),
         Atom::Type { .. }
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
         | Atom::NotSubtype { .. }
-        | Atom::Legendary
-        | Atom::NotLegendary
-        | Atom::Basic
-        | Atom::NotBasic
-        | Atom::Snow
+        | Atom::Supertype { .. }
+        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
         | Atom::Color { .. }
         | Atom::NotColor { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
-        | Atom::ChosenValue { .. }
+        | Atom::Chosen { .. }
+        | Atom::Parity { .. }
         | Atom::History { .. }
         | Atom::ClassLevel { .. }
         | Atom::Designated { .. }
@@ -121,13 +119,16 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::FaceDown
         | Atom::Attacking { .. }
         | Atom::Unblocked
-        | Atom::Blocking
+        | Atom::Blocking { .. }
+        | Atom::Blocked { .. }
         | Atom::Token
         | Atom::NotToken
         | Atom::Keyword { .. }
         | Atom::NotKeyword { .. }
         | Atom::Counters { .. }
         | Atom::Equipped
+        | Atom::Enchanted
+        | Atom::BackFaceUp
         | Atom::Modified => false,
     })
 }
@@ -136,25 +137,29 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
     match amount {
         Amount::Var { of }
         | Amount::StatOf { object: of, .. }
-        | Amount::SignedStatOf { object: of, .. }
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
-        Amount::Count { set } | Amount::Distinct { set, .. } | Amount::Total { set, .. } => {
-            set_names(set, named)
-        }
+        Amount::Count { set }
+        | Amount::Distinct { set, .. }
+        | Amount::MostAlike { set, .. }
+        | Amount::Total { set, .. } => set_names(set, named),
         // CR 608.2h: the set read and the value read of each member.
         Amount::Greatest { over, of, .. } | Amount::Least { over, of, .. } => {
             matches!(over, Domain::Objects { set } if set_names(set, named))
                 || amount_names(of, named)
         }
         Amount::Times { of, .. } | Amount::Fraction { of, .. } => amount_names(of, named),
-        Amount::Sum { terms } => terms.iter().any(|term| amount_names(term, named)),
+        Amount::Sum { terms } | Amount::GreaterOf { terms } => {
+            terms.iter().any(|term| amount_names(term, named))
+        }
         Amount::Difference {
             minuend,
             subtrahend,
         } => amount_names(minuend, named) || amount_names(subtrahend, named),
         Amount::Devotion { player, .. }
         | Amount::LifeOf { player }
+        | Amount::Party { player }
+        | Amount::StartingLife { player }
         | Amount::CommanderIdentityColors { player }
         | Amount::PlayerCounters { player, .. } => player_names(player, named),
         Amount::UpkeepsInControl { object, player } => {
@@ -167,6 +172,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::History { .. }
         | Amount::CountPlayers { .. }
         | Amount::Votes { .. }
+        | Amount::AbilityUses { .. }
         | Amount::Share { .. } => false,
     }
 }
