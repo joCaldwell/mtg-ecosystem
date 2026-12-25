@@ -103,7 +103,7 @@ import { parseInvertedBattlefieldMove } from "./inverted-moves.ts";
 import { parseElidedCounterRemoval } from "./counter-alternatives.ts";
 import { foldEntrySentence } from "./entry-sentences.ts";
 import { carriesFreshChoice, parseCoordinatedSubjects, parseCopyPairFollowup } from "./subject-lists.ts";
-import { withConditionDifference } from "./condition-differences.ts";
+import { defineChosenDifference, withConditionDifference } from "./condition-differences.ts";
 import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLibrary, parseHalfOwnLife, parseThirdOwnLife, parseWithSentenceRounding, resolveDeferredRounding, resolveRoundingHere, roundingFollowsSentence, withDeferredRounding } from "./half-amounts.ts";
 import { splitsSharedScope } from "./shared-scope.ts";
@@ -760,6 +760,7 @@ function parseSentence(c: Cursor, ctx: EffectContext): Sentence | null {
     const steps = withConditionDifference(sentence.condition, () => parseSteps(c, ctx, leadingDuration ?? undefined), true)
       ?? (leadingDuration || leadingVote || leadingScale ? null : parseStartingWith(c, () => withConditionDifference(sentence.condition, () => parseSteps(c, ctx), true)));
     if (!steps) return null;
+    if (steps.length === 1 && !sentence.condition) defineChosenDifference(steps[0]);
     if (leadingScale) {
       if (leadingHistory && (steps.length !== 1 || steps[0].effect !== "create-token")) return c.fail("one token creation scaled by the leading count");
       if (!steps.every(step => canScaleQuantity(step) && !step.forEach && !step.forEachVote && !step.optional)) return c.fail("a quantity scaled by the leading unit");

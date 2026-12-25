@@ -619,6 +619,31 @@ pub(super) fn own_zone_card(
     })
 }
 
+/// CR 608.2d: "a card from your hand or graveyard": the same single card of
+/// each zone, one of which its player picks from.
+fn one_of_zones(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
+    let ast::ObjectRef::Filter(printed) = what else {
+        return None;
+    };
+    let zones = printed.filter.any_of.as_deref()?;
+    let single = matches!(&*printed.count, ast::Amount::Fixed(n) if n.value == 1);
+    let zoned = |filter: &ast::ObjectFilter| {
+        filter.zone.is_some() && crate::operands::present_fields(filter) == ["zone"]
+    };
+    if !single || zones.len() < 2 || printed.filter.zone.is_some() || !zones.iter().all(zoned) {
+        return None;
+    }
+    let place = |zone: &ast::ObjectFilter| {
+        let mut one = printed.clone();
+        let mut filter = (*printed.filter).clone();
+        filter.any_of = None;
+        filter.zone = zone.zone.clone();
+        one.filter = Box::new(filter);
+        ast::ObjectRef::Filter(one)
+    };
+    Some(zones.iter().map(place).collect())
+}
+
 /// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
@@ -626,6 +651,19 @@ pub(super) fn chosen(
     what: &ast::ObjectRef,
     to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
+    if let Some(places) = one_of_zones(what) {
+        let mut options = vec![];
+        for place in &places {
+            let Some(Instruction::Kernel { node, .. }) = chosen(cx, place, to.clone())? else {
+                return Ok(None);
+            };
+            options.push(node);
+        }
+        return Ok(Some(Instruction::Kernel {
+            node: choices::either(cx, PlayerExpr::you(cx.context), options),
+            source_block: cx.source_block,
+        }));
+    }
     let Some(cards) = chosen_cards(what, &Owner::Your)? else {
         return Ok(None);
     };

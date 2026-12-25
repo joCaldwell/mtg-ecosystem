@@ -274,11 +274,14 @@ fn revealed_objects(
     let mut selected = vec![];
     for &id in objects(var)? {
         // CR 400.7: a current incarnation is still where it was inspected,
-        // a library position or a hand.
+        // a library position, a hand or a graveyard.
         if excluded.contains(&id)
-            || !txn
-                .current(id)
-                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. } | Zone::Hand { .. }))
+            || !txn.current(id).is_ok_and(|obj| {
+                matches!(
+                    obj.zone,
+                    Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+                )
+            })
         {
             continue;
         }

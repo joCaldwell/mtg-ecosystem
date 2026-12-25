@@ -323,7 +323,7 @@ pub(in crate::engine::kir::control) fn offered_pick(
     maximum: usize,
 ) -> Result<(Vec<ObjectId>, usize, usize), String> {
     let Node::Choose {
-        domain: ChoiceDomain::Objects { set, .. },
+        domain: domain @ ChoiceDomain::Objects { set, .. },
         ..
     } = node
     else {
@@ -342,7 +342,8 @@ pub(in crate::engine::kir::control) fn offered_pick(
             false => vec![],
         };
         let one = usize::from(!fit.is_empty());
-        return Ok((fit, 0, one));
+        let owed = usize::from(finding::owes(txn, task, domain, picked, &fit)?);
+        return Ok((fit, owed, one));
     }
     let size = objects.len();
     Ok((objects, minimum.min(size), maximum.min(size)))

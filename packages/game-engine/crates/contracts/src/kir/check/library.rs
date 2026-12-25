@@ -124,6 +124,19 @@ impl Walk<'_, '_> {
             PlayerExpr::OpponentsOf { player } if player.is_you() => Ok(false),
             // CR 608.2c: the members of such a group that meet a condition.
             PlayerExpr::Where { players, .. } if players.is_group() => self.library_player(players),
+            // CR 701.23a: whoever searched their library in an earlier step.
+            PlayerExpr::Is {
+                who:
+                    Ref::Past {
+                        of: Past::Step { id },
+                        role: StepRole::Player,
+                        ..
+                    },
+            } if self.producer(*id).is_some_and(StepProducer::searched) => Ok(false),
+            // CR 608.2h: the controller of the object a loop is at.
+            PlayerExpr::ControllerOf {
+                object: Ref::BoundVar { .. },
+            } if self.names(player).is_ok() => Ok(true),
             _ => unaudited("library player"),
         }
     }
@@ -136,6 +149,9 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot, .. },
             } => self.target_records_controller(*slot),
             // CR 603.7c, 608.2h: the controller a departed target had.
+            PlayerExpr::ControllerOf {
+                object: Ref::BoundVar { .. },
+            } => self.names(chooser).is_ok(),
             PlayerExpr::ControllerOf { object } => self.took_controller(object),
             _ => false,
         }

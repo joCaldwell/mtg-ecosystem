@@ -356,17 +356,21 @@ pub(super) fn step_inspect_node(
         };
         let block = txn.node_at(&task)?.1;
         for player in searchers {
-            // CR 701.23a-b: the player searches, whatever they find.
-            let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-            let searched = ProposedEvent::PlayerActed {
-                player,
-                action: KeywordAction::Search,
-            };
-            txn.commit(searched, cause)?;
             let owners = match shown_to {
                 Shown::Own => vec![player],
                 _ => txn.live_in_turn_order(&task, of)?,
             };
+            // CR 701.23a-b: the player searches their library, whatever they
+            // find.
+            if owners == [player] && zones.contains(&mtg_contracts::kir::SearchZone::Library) {
+                let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+                let searched = ProposedEvent::PlayerActed {
+                    player,
+                    action: KeywordAction::Search,
+                };
+                txn.commit(searched, cause)?;
+                txn.record_search(&task, player)?;
+            }
             publish::table_events::push_search(txn, player, &owners, zones);
         }
         // CR 402.3: a hand is seen whole; nobody may know a library's order.

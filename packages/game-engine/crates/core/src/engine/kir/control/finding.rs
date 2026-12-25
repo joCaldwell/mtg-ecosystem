@@ -2,7 +2,7 @@
 //! may fail to find in a hidden zone, never in a public one (CR 701.23b); a
 //! search for cards of any kind finds as many as it can (CR 701.23d). Cards
 //! that must fit together are found one at a time, each question offering
-//! only what still fits, so a stop is always lawful.
+//! only what still fits, and a stop is lawful once no public card does.
 use super::execution::capped;
 use super::*;
 use crate::query::ObjectFacts;
@@ -58,13 +58,35 @@ pub(super) fn pick_bounds(
     let maximum = number(maximum)?;
     // Whose zone a card is found in is not a quality of the card.
     let quality = |atom: &Atom| !matches!(atom, Atom::OwnedBy { .. });
-    let stated = together.is_some() || filter.0.iter().any(quality);
-    let public = |card: &&ObjectId| matches!(txn.zone(**card), Some(Zone::Graveyard { .. }));
+    let stated = filter.0.iter().any(quality);
     let owed = match stated {
-        true => candidates.iter().filter(public).count(),
+        // One question for each of them; see `owes`.
+        _ if together.is_some() => 0,
+        true => candidates.iter().filter(|card| public(txn, **card)).count(),
         false => candidates.len(),
     };
     Ok((number(minimum)?.min(owed).min(maximum), maximum))
+}
+
+fn public(txn: &RulesTxn, card: ObjectId) -> bool {
+    matches!(txn.zone(card), Some(Zone::Graveyard { .. }))
+}
+
+/// CR 701.23b: whether a search with cards `found` must go on: one of those
+/// that still fit is where everyone sees it, and not all are found.
+pub(super) fn owes(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+    found: &[ObjectId],
+    fit: &[ObjectId],
+) -> Result<bool, String> {
+    let ChoiceDomain::Objects { minimum, .. } = domain else {
+        return Err("missing object choice".into());
+    };
+    Ok(fit.iter().any(|&card| public(txn, card))
+        && matches!(txn.number(task, minimum)?, Resolved::Present(least)
+            if least > Quantity::from_u64(found.len() as u64)))
 }
 
 /// The cards that fit with those already `found`.

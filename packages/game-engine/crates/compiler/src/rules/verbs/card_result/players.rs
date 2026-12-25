@@ -9,6 +9,8 @@ pub(crate) enum PlayerResultRead {
     Unable,
     /// CR 608.2c, 608.2d: the members of a group "may" who said yes.
     Performed,
+    /// CR 701.23a: the players who searched their library.
+    Searched,
 }
 
 pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<PlayerResultRead> {
@@ -19,7 +21,13 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
     let preceding = (crate::operands::player_filter_fields(filter) == ["precedingAction"])
         .then_some(filter.preceding_action)
         .flatten();
-    if preceding == Some(ast::PlayerFilterPrecedingAction::Unable) {
+    if crate::operands::player_filter_fields(filter) == ["searched"] {
+        filter.searched.as_ref().filter(|searched| {
+            matches!(&*searched.zone, ast::ZoneRef { zone: ast::Zone::Library, position: None, depth: None, owner: Some(owner) }
+                if matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their))
+        })?;
+        Some(PlayerResultRead::Searched)
+    } else if preceding == Some(ast::PlayerFilterPrecedingAction::Unable) {
         Some(PlayerResultRead::Unable)
     } else if preceding == Some(ast::PlayerFilterPrecedingAction::Performed) {
         Some(PlayerResultRead::Performed)
@@ -96,7 +104,15 @@ pub(in super::super) fn reported_players(
         _ => return Err(unproved()),
     };
     let instructions = &cx.program.instructions;
-    let from = references::instruction_of(producer).ok_or_else(unproved)?;
+    let searches = |instruction: &mtg_contracts::Instruction| {
+        let mtg_contracts::Instruction::Kernel { node, .. } = instruction;
+        node.searches_library()
+    };
+    let from = match read {
+        PlayerResultRead::Searched => instructions.iter().rposition(searches),
+        _ => references::instruction_of(producer),
+    }
+    .ok_or_else(unproved)?;
     let Some(instruction) = instructions.get(from) else {
         return Err(unproved());
     };
@@ -107,6 +123,7 @@ pub(in super::super) fn reported_players(
         // block's control wraps after it lowers (`compose::control`); the
         // kernel checker proves the wrapped step projects its players.
         (PlayerResultRead::Performed, Some(_)) => true,
+        (PlayerResultRead::Searched, _) => true,
         _ => false,
     };
     if from < cx.floor.instructions || instruction.source_block() != cx.source_block || !compatible
@@ -118,7 +135,7 @@ pub(in super::super) fn reported_players(
         who: Ref::kept(id, kir::StepRole::Player),
     };
     Ok(match read {
-        PlayerResultRead::Drew | PlayerResultRead::Performed => actual,
+        PlayerResultRead::Drew | PlayerResultRead::Performed | PlayerResultRead::Searched => actual,
         PlayerResultRead::Unable => {
             let member = cx.vars.bind();
             let var = member.id();

@@ -526,7 +526,16 @@ fn dispatch_zones_and_cards(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Inst
         // A search run is lowered from its first step by the sentence loop.
         E::Search(_) => Err(step(name, "run")),
         E::Shuffle(e) => {
-            reads_only(s, &["who", "library", "optional"])?;
+            // CR 701.23h: one shuffle ends every search before it.
+            reads_only(
+                s,
+                &[
+                    "who",
+                    "library",
+                    "optional",
+                    "coalesceEarlierLibrarySearches",
+                ],
+            )?;
             library::shuffle(cx, &e.who, &e.library, e.optional.is_some())
         }
         E::CopyStackObject(e) => {

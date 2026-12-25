@@ -253,7 +253,10 @@ fn inspected_cards(
                 .into_iter()
                 .filter(|object| {
                     txn.current(*object).is_ok_and(|current| {
-                        matches!(current.zone, Zone::Library { .. } | Zone::Hand { .. })
+                        matches!(
+                            current.zone,
+                            Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+                        )
                     })
                 })
                 .collect();
@@ -278,6 +281,10 @@ fn remember_inspection(
     let mut found = zones.clone();
     for &object in cards {
         let zone = txn.current(object)?.zone;
+        // CR 400.2: everyone sees a card found in a graveyard already.
+        if matches!(zone, Zone::Graveyard { .. }) {
+            continue;
+        }
         let (Zone::Hand { owner } | Zone::Library { owner }) = zone else {
             return Err("inspected card outside a hidden zone".into());
         };

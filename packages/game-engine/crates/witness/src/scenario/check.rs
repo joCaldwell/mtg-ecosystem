@@ -298,17 +298,20 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
-        // `seen V,O=N`: seat V identifies N cards in seat O's hand.
+        // `seen V,O=N`: seat V identifies N cards in seat O's hand, or in exile for `E`.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
-            let hand = Zone::Hand {
-                owner: PlayerId(parse_u8(owner)),
+            let zone = match owner {
+                "E" => Zone::Exile,
+                seat => Zone::Hand {
+                    owner: PlayerId(parse_u8(seat)),
+                },
             };
             let view = g.observe_seat(parse_u8(viewer)).view;
             let seen = view
                 .objects
                 .iter()
-                .filter(|o| o.zone == hand && o.names.is_some());
+                .filter(|o| o.zone == zone && !o.oracle_id.is_empty());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
         // `known V=N/O:P,…`: seat V knows N searched cards in hands (CR 701.23a)

@@ -125,7 +125,7 @@ pub(in crate::engine::kir::control) fn hidden_pick(
                 zone: zone.clone(),
                 filter: Pred::default(),
             };
-            txn.control_objects(task, &hand)?.len()
+            txn.control_objects(task, &hand)?
         }
         from if task.searched(from).is_some() => {
             let shown = from.shown_cards().ok_or("missing searched cards")?;
@@ -140,12 +140,14 @@ pub(in crate::engine::kir::control) fn hidden_pick(
                 filter: &own,
                 ..shown
             };
-            txn.revealed_objects(task, pool)?.len()
+            txn.revealed_objects(task, pool)?
         }
         _ => return Ok(None),
     };
+    // CR 400.2: a graveyard has nothing to hide.
+    let hides = |card: &ObjectId| !matches!(txn.zone(*card), Some(Zone::Graveyard { .. }));
     Ok(Some(
-        held > 0 && (minimum < candidates || candidates < held),
+        minimum < candidates || candidates < held.len() && held.iter().any(hides),
     ))
 }
 

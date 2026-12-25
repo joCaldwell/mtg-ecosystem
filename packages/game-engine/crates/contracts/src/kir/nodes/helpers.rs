@@ -918,6 +918,14 @@ impl Node {
         matches!(self.unnamed(), Self::Inspect { source, .. } if search(source))
     }
 
+    /// CR 701.23a: whether anyone searches their own library here.
+    pub fn searches_library(&self) -> bool {
+        self.any_along(super::Edges::ALL, &mut |node| {
+            matches!(node, Self::Inspect { viewer, source: super::InspectSource::Search { of, zones }, .. }
+                if viewer == of && zones.contains(&super::SearchZone::Library))
+        })
+    }
+
     /// What the objects a choice takes must have in common.
     pub fn found_together(&self) -> Option<&crate::targets::Together> {
         match self {

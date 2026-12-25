@@ -282,8 +282,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
             .all(|(i, next)| names_value(next) == (i == 0) && (i > 0 || next.bindings.is_none())),
     };
     // "Choose a card of that color from it. That player discards that card."
+    // A search is several steps too.
     let picks = |sentence: &&ast::Sentence| {
-        (sentence.steps.iter()).any(|step| matches!(step, ast::Effect::ChooseObject(_)))
+        (sentence.steps.iter())
+            .any(|step| matches!(step, ast::Effect::ChooseObject(_) | ast::Effect::Search(_)))
     };
     let nearest = nearest && !sentences.peek().is_some_and(picks);
     // Only conditions read a name: `compose::inspection` folds the steps
@@ -553,19 +555,24 @@ pub(super) fn choose_one<'c, T>(
     }
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            // The choice binds nothing (its body is empty), so no later
-            // node can read this id and its guard is released at once.
-            var: cx.vars.bind().id(),
-            chooser: kir::ChoiceBy::decision(chooser),
-            domain: kir::ChoiceDomain::Instructions {
-                options,
-                may_be_impossible: false,
-            },
-            body: Box::new(kir::Node::Seq(vec![])),
-            keep: None,
-        },
+        node: either(cx, chooser, options),
     })
+}
+
+/// CR 608.2d: `chooser` performs one of `options`.
+pub(super) fn either(cx: &StepCx<'_>, chooser: PlayerExpr, options: Vec<kir::Node>) -> kir::Node {
+    kir::Node::Choose {
+        // The choice binds nothing (its body is empty), so no later
+        // node can read this id and its guard is released at once.
+        var: cx.vars.bind().id(),
+        chooser: kir::ChoiceBy::decision(chooser),
+        domain: kir::ChoiceDomain::Instructions {
+            options,
+            may_be_impossible: false,
+        },
+        body: Box::new(kir::Node::Seq(vec![])),
+        keep: None,
+    }
 }
 
 /// CR 701.55a, 701.55d: a player faces a villainous choice, or each member of

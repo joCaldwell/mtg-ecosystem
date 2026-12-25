@@ -512,6 +512,24 @@ impl Site<'_> {
                     },
                 }
             }
+            // CR 608.2c, 701.23a: "if you search your library this way".
+            C::SearchedZone(read)
+                if let Some(siblings) = siblings
+                    && matches!(*read.who, ast::PlayerRef::You(_))
+                    && read.zone.zone == ast::Zone::Library
+                    && let Some(step) =
+                        siblings.nodes.iter().rposition(|node| node.searches_library()) =>
+            {
+                let kir::Past::Step { id } = siblings.past(step) else {
+                    return Ok(None);
+                };
+                Cond::Among {
+                    player: PlayerExpr::you(self.context),
+                    players: PlayerExpr::Is {
+                        who: Ref::kept(id, kir::StepRole::Player),
+                    },
+                }
+            }
             C::PutActionHistory(put) if let Some(siblings) = siblings => {
                 self.put_this_way(path, put, siblings)?
             }

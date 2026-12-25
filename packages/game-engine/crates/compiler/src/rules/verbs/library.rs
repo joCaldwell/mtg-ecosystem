@@ -61,7 +61,7 @@ pub(super) fn look(
 pub(super) fn search(
     cx: &mut StepCx<'_>,
     first: &ast::Effect,
-    steps: &[ast::Effect],
+    steps: &[&ast::Effect],
     joined_x: bool,
 ) -> Result<(Vec<Instruction>, usize), Failure> {
     let ast::Effect::Search(searched) = first else {
@@ -72,6 +72,10 @@ pub(super) fn search(
     let player = searcher(cx, who)?;
     let group = player.is_group();
     let (of, zones) = searched_zones(cx, &searched.zones, &player)?;
+    let some_zones = searched.zones.selection == ast::SearchZonesSelection::OneOrMore;
+    if some_zones && (group || of != player) {
+        return Err(search_error("zones"));
+    }
     let announced = cx.x.is_none();
     let Found {
         filter,
@@ -101,7 +105,7 @@ pub(super) fn search(
     let names_found = |what: &ast::ObjectRef| pronoun(what, joined_x.then_some(&searched.r#for));
     let mut at = 0;
     let mut reveal = false;
-    if let Some(revealing @ ast::Effect::Reveal(revealed)) = steps.get(at) {
+    if let Some(revealing @ ast::Effect::Reveal(revealed)) = steps.get(at).copied() {
         // CR 101.4a: a search by several players keeps every pick face down.
         if revealing.first_unread_field(&["who", "what"]).is_some()
             || revealed.who.as_ref() != who
@@ -135,14 +139,14 @@ pub(super) fn search(
     };
     let source_block = cx.source_block;
     let act = |node| Instruction::Kernel { node, source_block };
-    // CR 701.24b: the found card stays outside the shuffle.
+    // CR 701.24b: the found cards stay outside the shuffle.
     if let [shuffle @ ast::Effect::Shuffle(_), movement, ..] = &steps[at..]
-        && top_after_shuffle(movement, who)
+        && top_after_shuffle(movement, who, one)
     {
-        if joined_x || !one || group || of != player {
+        if joined_x || group || of != player {
             return Err(search_error("found_cards"));
         }
-        validate_search_shuffle(shuffle, who)?;
+        search_then_shuffle(shuffle, who)?;
         let node = search.found(vars, |what| {
             kir::Node::Seq(vec![
                 kir::Node::Do(Verb::Shuffle {
@@ -158,7 +162,7 @@ pub(super) fn search(
         return Ok((vec![act(node)], at + 2));
     }
     let done = steps.get(at).ok_or_else(|| search_error("found_cards"))?;
-    let node = if let Some((first, rest)) = split(done) {
+    let node = if let Some((count, first, rest)) = split(done) {
         // CR 608.2c, d: of the cards found, the searcher says which goes
         // where.
         if group {
@@ -172,8 +176,8 @@ pub(super) fn search(
             chooser: kir::ChoiceBy::decision(player.clone()),
             domain: kir::ChoiceDomain::Objects {
                 set: found.clone(),
-                minimum: Amount::fixed(1),
-                maximum: Amount::fixed(1),
+                minimum: Amount::fixed(count),
+                maximum: Amount::fixed(count),
                 together: None,
             },
             body: Box::new(kir::Node::Seq(vec![
@@ -238,15 +242,18 @@ pub(super) fn search(
         }
     };
     at += 1;
+    let node = match some_zones {
+        true => choose_zones(cx, player.clone(), node),
+        false => node,
+    };
     let mut instructions = vec![act(node)];
-    // CR 701.24a: another player's library is shuffled in a sentence of its
-    // own.
-    if let Some(shuffle) = steps.get(at) {
-        validate_search_shuffle(shuffle, who)?;
+    // CR 701.24a: a shuffle printed after other steps, or in a sentence of its
+    // own, is an instruction like any other.
+    if let Some(shuffle) = steps.get(at)
+        && search_then_shuffle(shuffle, who).is_ok()
+    {
         instructions.push(cx.act(Verb::shuffle(of)));
         at += 1;
-    } else if of == player {
-        return Err(search_error("shuffle"));
     }
     Ok((instructions, at))
 }
@@ -259,7 +266,7 @@ fn searched_zones(
     player: &PlayerExpr,
 ) -> Result<(PlayerExpr, Vec<kir::SearchZone>), Failure> {
     let (mut of, mut out) = (None, vec![]);
-    if zones.selection != ast::SearchZonesSelection::All {
+    if zones.selection == ast::SearchZonesSelection::One {
         return Err(search_error("zones"));
     }
     for zone in &zones.of {
@@ -282,6 +289,10 @@ fn searched_zones(
             Owner::Your if player.is_you() => player.clone(),
             Owner::Their if !player.is_you() => player.clone(),
             Owner::PlayerRef(owner) => searcher(cx, owner)?,
+            Owner::ThatPlayer => {
+                moving::whose(cx, Some(owner), crate::references::possessive(Some(owner)))?
+                    .ok_or_else(|| search_error("zones"))?
+            }
             _ => return Err(search_error("zones")),
         };
         if owner.is_group() && owner != *player
@@ -291,6 +302,21 @@ fn searched_zones(
         }
     }
     Ok((of.ok_or_else(|| search_error("zones"))?, out))
+}
+
+/// CR 608.2d, 701.23a: "your graveyard, hand, and/or library": `player` first
+/// says whether their library, which is then shuffled, is one of the zones.
+/// The others cost nothing to look through.
+fn choose_zones(cx: &StepCx<'_>, player: PlayerExpr, all: kir::Node) -> kir::Node {
+    let mut others = all.clone();
+    if let kir::Node::Inspect {
+        source: kir::InspectSource::Search { zones, .. },
+        ..
+    } = &mut others
+    {
+        zones.retain(|zone| *zone != kir::SearchZone::Library);
+    }
+    choices::either(cx, player, vec![all, others])
 }
 
 /// What a step that puts the found cards somewhere moves, and who it says
@@ -353,8 +379,8 @@ fn put(
 }
 
 /// "Put one onto the battlefield tapped and the other into your hand": the
-/// step for one of the found cards and the step for the rest.
-fn split(step: &ast::Effect) -> Option<(&ast::Effect, &ast::Effect)> {
+/// number of found cards of the first step, that step and the step for the rest.
+fn split(step: &ast::Effect) -> Option<(i64, &ast::Effect, &ast::Effect)> {
     let ast::Effect::Simultaneous(members) = step else {
         return None;
     };
@@ -374,15 +400,18 @@ fn split(step: &ast::Effect) -> Option<(&ast::Effect, &ast::Effect)> {
     else {
         return None;
     };
+    let ast::Amount::Fixed(count) = count.as_ref() else {
+        return None;
+    };
     let named = matches!(pool.as_ref(), ast::ObjectRef::Them(_))
-        && matches!(count.as_ref(), ast::Amount::Fixed(amount) if amount.value == 1)
+        && count.value >= 1
         && matches!(moved(rest)?, (ast::ObjectRef::Rest(rest), None)
             if matches!(rest.as_ref(), ast::ObjectRefRest { of: None, exclude: None }));
-    (named && step.first_unread_field(&["steps"]).is_none()).then_some((one, rest))
+    (named && step.first_unread_field(&["steps"]).is_none()).then_some((count.value, one, rest))
 }
 
 /// CR 701.24a: the mandatory shuffle of the library that was searched.
-fn validate_search_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Result<(), Failure> {
+fn search_then_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Result<(), Failure> {
     if matches!(shuffle, ast::Effect::Shuffle(shuffled)
         if shuffle.first_unread_field(&["who", "library"]).is_none()
             && shuffled.who.as_ref() == player
@@ -394,10 +423,18 @@ fn validate_search_shuffle(shuffle: &ast::Effect, player: &ast::PlayerRef) -> Re
     }
 }
 
-/// CR 701.24b: the found singleton stays outside the shuffle.
-fn top_after_shuffle(movement: &ast::Effect, player: &ast::PlayerRef) -> bool {
-    matches!(plain_move(movement), Some(PlainMove { what, to, order: None, tapped: None, controller: None, who: None })
-        if (matches!(what, ast::ObjectRef::It(_)) || that_card(what, false))
+/// CR 701.24b: the found cards stay outside the shuffle. Whoever puts them on
+/// top orders them.
+fn top_after_shuffle(movement: &ast::Effect, player: &ast::PlayerRef, one: bool) -> bool {
+    matches!(plain_move(movement), Some(PlainMove { what, to, order, tapped: None, controller: None, who })
+        if who.is_none_or(|who| who == player)
+            && match one {
+                true => order.is_none() && (matches!(what, ast::ObjectRef::It(_)) || that_card(what, false)),
+                false => {
+                    order != Some(ast::EffectMoveZoneOrder::Random)
+                        && (matches!(what, ast::ObjectRef::Them(_)) || that_card(what, true))
+                }
+            }
             && library_of(to, player, Some(Position::Top)))
 }
 
@@ -430,13 +467,7 @@ pub(super) fn shuffle(
         return Err(step("shuffle", "library"));
     }
     let player = pilot_player(cx, who)?;
-    if player.is_group() {
-        return Err(step("shuffle", "library"));
-    }
-    Ok(cx.act(Verb::Shuffle {
-        player,
-        except: None,
-    }))
+    Ok(cx.act(Verb::shuffle(player)))
 }
 
 /// CR 401.1, 404.1, 608.2c, 701.24c-d: shuffle one object, picked cards, or
@@ -782,16 +813,27 @@ fn found<'f>(
     if found.random.is_some() {
         return Err(search_error("for"));
     }
+    let mut any_number = false;
     let maximum = match &*found.count {
         ast::Amount::Fixed(n) if n.value >= 1 && u32::try_from(n.value).is_ok() => {
             Maximum::Printed(n.value)
         }
         ast::Amount::X(_) if together.is_none() => Maximum::X,
+        // CR 107.1c: "any number of".
+        ast::Amount::Chosen(any)
+            if any.minimum == 0
+                && any.maximum.is_none()
+                && found.up_to.is_none()
+                && together.is_none() =>
+        {
+            any_number = true;
+            Maximum::All
+        }
         that_many @ ast::Amount::ThatMuch(_) if together.is_none() => Maximum::Counted(that_many),
         other => return Err(operand("amount", variant(other))),
     };
     let up_to = match found.up_to {
-        None => false,
+        None => any_number,
         Some(true) => true,
         Some(false) => return Err(search_error("for")),
     };

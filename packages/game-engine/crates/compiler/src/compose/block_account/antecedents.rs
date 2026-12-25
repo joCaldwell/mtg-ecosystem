@@ -505,7 +505,7 @@ impl Walker<'_> {
         filtered: &ast::PlayerRefFiltered,
         read: crate::rules::card_result::PlayerResultRead,
     ) -> Proof<String> {
-        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Unable};
+        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Searched, Unable};
         use ast::{Effect as E, PlayerRef as P};
         let base = filtered.base.as_ref();
         if !matches!(base, P::EachPlayer(_) | P::EachOpponent(_)) {
@@ -514,6 +514,9 @@ impl Walker<'_> {
         let Some((prior, effect)) = self.paths.prior_player_step(path).map_err(no)? else {
             return Err(no("player_result:unproved"));
         };
+        if read == Searched {
+            return Ok(prior);
+        }
         let selects_one = |object: &ast::ObjectRef| {
             matches!(object, ast::ObjectRef::Filter(selection)
                 if matches!(selection.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)

@@ -223,6 +223,45 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
             keep: None,
         });
     }
+    // "From your hand or graveyard": the pick from either place declines.
+    let picks = |node: &Node| {
+        matches!(
+            node,
+            Node::Choose {
+                domain: kir::ChoiceDomain::Objects {
+                    set: SetExpr::Matching {
+                        zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
+                        ..
+                    },
+                    ..
+                },
+                ..
+            }
+        )
+    };
+    if let Node::Choose {
+        domain: kir::ChoiceDomain::Instructions { options, .. },
+        ..
+    } = &*node
+        && options.iter().all(picks)
+    {
+        let mut node = *node;
+        if let Node::Choose {
+            domain:
+                kir::ChoiceDomain::Instructions {
+                    options,
+                    may_be_impossible,
+                },
+            ..
+        } = &mut node
+        {
+            *may_be_impossible = true;
+            for option in options {
+                *option = optional(chooser.clone(), Box::new(option.clone()))?;
+            }
+        }
+        return Ok(node);
+    }
     // A printed "may" over a condition, alone or as a step, is not
     // offered: the kernel asks an `Optional` over an `If` without
     // reading its condition, which is only the private match's

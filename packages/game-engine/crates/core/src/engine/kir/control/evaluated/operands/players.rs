@@ -159,10 +159,11 @@ fn denoted_player_is(
             ..
         } => {
             let task = task.ok_or("player step result requires a resolving task")?;
-            let Some(result) = txn.kept_result(task, *id)? else {
+            let players = txn.kept_players(task, *id)?;
+            if players.is_empty() && txn.kept_result(task, *id)?.is_none() {
                 return Ok(Resolved::Absent(AbsentReason::NotPerformed));
-            };
-            result.players.clone()
+            }
+            players
         }
         _ => return Err("kernel player expression has no audited evaluation".into()),
     };
