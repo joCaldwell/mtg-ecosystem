@@ -1,6 +1,6 @@
 import { ServiceError, type Actor, type ApplicationPorts, type DeckCheck, type FrozenLobby, type FrozenPerson, type LobbyProblem, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
 import { DEFAULT_FORMAT, playersFit } from "@mtg-ecosystem/deck-builder/formats";
-import type { GameAdmission, GameCoordinatorOptions, GameDeck, GameIdentity, GameOpening, GameView, NativeGameAdapter, PassAnswer, PassRequest, SeatDeck, SeatGrant, SeatMode, StoredGame } from "../shared/contracts.ts";
+import type { GameAdmission, GameCoordinatorOptions, GameDeck, GameIdentity, GameOpening, GameView, NativeGameAdapter, PassAnswer, PassRequest, SayAnswer, SeatDeck, SeatGrant, SeatMode, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
 import { leaveMatch } from "./match-score.ts";
@@ -8,6 +8,7 @@ import { precon } from "./bot-decks.ts";
 import { gameViews, type Table } from "./game-view.ts";
 import { playerOf, playing } from "./seat-players.ts";
 import { replacementKey, withLands } from "./playable.ts";
+import { AFTER_END_MS, NUDGE_WAIT_MS, parseSignal, type Signals } from "./signals.ts";
 
 export type SharedLaunch = { problem: LobbyProblem } | { game: StoredGame; opening?: GameOpening };
 export interface SharedContext {
@@ -31,6 +32,7 @@ export interface SharedContext {
   dropPrepared: (userId: number) => void;
   admissions: ReturnType<typeof createAdmissionChecker>;
   supervisor: ReturnType<typeof createGameSupervisor>;
+  signals: Signals;
 }
 
 type Blocked = Extract<DeckCheck, { state: "blocked" }>;
@@ -46,7 +48,7 @@ class Refused extends Error {
 
 /** Games with several people: how one starts from its lobby, and how somebody leaves one, is passed for and comes back. */
 export function createSharedGames(ctx: SharedContext) {
-  const { ports, options, sql, isClosed, adapterFor, browserQualified, owns, now, table, sitting, occupied, ownDeck, launched, newRecord, insertLaunch, writeRecord, dropPrepared, admissions, supervisor } = ctx;
+  const { ports, options, sql, isClosed, adapterFor, browserQualified, owns, now, table, sitting, occupied, ownDeck, launched, newRecord, insertLaunch, writeRecord, dropPrepared, admissions, supervisor, signals } = ctx;
   const { lobbies, transaction, database: db } = ports;
   const starting = new Map<string, Promise<SharedLaunch>>();
   /** A seat in a game with other people, to whoever has not left it. Callers hold `sql`. */
@@ -212,6 +214,24 @@ export function createSharedGames(ctx: SharedContext) {
         if (answer.state === "stale" && answer.player !== "person") answer = await give();
         await supervisor.save(game);
         return answer.player === "person" ? player : undefined;
+      });
+    },
+    /** A fixed phrase or a nudge, in memory on the site only. Seat comes from
+     * `shares`, never from the body; every nudge refusal is `{ sent: false }`. */
+    say(actor: Actor, id: string, raw: unknown): Promise<SayAnswer> {
+      return sql(() => {
+        const { game, grant } = shares(actor, id);
+        const kind = parseSignal(raw);
+        if (kind === "nudge") {
+          const gone = supervisor.goneSeats(game);
+          if (game.state !== "active" || game.out?.includes(grant.seat) || playerOf(game, grant.seat).player !== "person" || game.waits.some(wait => wait.seat === grant.seat)) return { sent: false };
+          const targets = game.modes.flatMap((mode, seat) =>
+            mode === "person" && seat !== grant.seat && !gone.includes(seat) && !game.out?.includes(seat)
+            && playerOf(game, seat).player === "person" && (table.waited(game, seat) ?? 0) >= NUDGE_WAIT_MS ? [seat] : []);
+          return { sent: signals.nudge(id, grant.seat, targets) };
+        }
+        if (ended(game) && now() - (game.completed_at ?? game.updated_at) > AFTER_END_MS) return { sent: false };
+        return { sent: signals.phrase(id, grant.seat, kind) };
       });
     },
   };

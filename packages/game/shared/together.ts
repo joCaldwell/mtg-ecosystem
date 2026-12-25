@@ -82,3 +82,20 @@ export interface SharedRecap { shared: true; id: string; seats: Pick<GameSeatVie
 
 /** The host's answer from `POST /api/games/shared`. */
 export type SharedStart = { problem: LobbyProblem } | { game: GameView; opening?: GameOpening };
+
+/** Fixed phrases in games with friends; never free text. */
+export const TABLE_PHRASES = [
+  ["hello", "Hello!"],
+  ["nice", "Nice play!"],
+  ["thinking", "Thinking..."],
+  ["oops", "Oops"],
+  ["gg", "Good game"],
+] as const;
+export type TablePhrase = typeof TABLE_PHRASES[number][0];
+export type TableSignal = TablePhrase | "nudge";
+/** Body of `POST /api/games/:id/say`: one of the five phrases, or `"nudge"`. */
+export interface SayRequest { say: TableSignal }
+/** Answer from `POST /api/games/:id/say`: every refusal is `{ sent: false }`, so a nudge reveals no hidden wait. */
+export interface SayAnswer { sent: boolean }
+/** One transient phrase or nudge carried on `GameView` for at most 10 seconds, in memory only. */
+export interface GameSignal { readonly id: string; readonly seat: number; readonly say: TableSignal }
