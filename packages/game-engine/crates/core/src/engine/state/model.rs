@@ -197,6 +197,10 @@ pub struct Object {
     /// spell's from its declaration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bestowed: bool,
+    /// CR 702.151b: it was attached as an Equipment with reconfigure, so it
+    /// isn't a creature until it becomes unattached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconfigured: bool,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
@@ -240,6 +244,9 @@ pub enum FaceDown {
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).
     Manifested,
+    /// CR 708.2a: turned or put face down by an effect that lists no values
+    /// and is neither manifest nor cloak.
+    Turned,
     /// CR 708.2: index into the game's immutable compiled listings.
     Listed(u32),
 }

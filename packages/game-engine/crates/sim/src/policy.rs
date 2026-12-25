@@ -724,7 +724,7 @@ impl Strategy<'_> {
             (_, Shape::Name { fallback, .. }) => Answer::Name {
                 name: fallback.clone(),
             },
-            (Reason::AttackDestination, _) => {
+            (Reason::AttackDestination { .. }, _) => {
                 let defender = d
                     .candidates
                     .iter()

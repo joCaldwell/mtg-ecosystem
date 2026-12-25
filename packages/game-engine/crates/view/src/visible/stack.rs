@@ -289,6 +289,7 @@ pub enum PaidAction {
     Untap,
     Exert,
     Behold,
+    Unattach,
 }
 
 impl PaidAction {
@@ -305,6 +306,7 @@ impl PaidAction {
             A::Untap => Self::Untap,
             A::Exert => Self::Exert,
             A::Behold => Self::Behold,
+            A::Unattach => Self::Unattach,
         }
     }
 }

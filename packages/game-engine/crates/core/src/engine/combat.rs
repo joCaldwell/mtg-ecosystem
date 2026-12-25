@@ -126,7 +126,7 @@ impl RulesTxn {
     pub(super) fn settle_entry_attack(
         &self,
         entrant: &Object,
-        token: Option<&tokens::TokenIdentity>,
+        token: Option<(&tokens::TokenIdentity, mtg_view::TokenOf)>,
         attack: EntryAttack,
     ) -> Result<Option<AttackDefender>, RuleError> {
         settle_entry_attack(self, entrant, token, attack)
@@ -210,7 +210,7 @@ fn is_battlefield_planeswalker(txn: &RulesTxn, object: ObjectId) -> bool {
 fn settle_entry_attack(
     txn: &RulesTxn,
     entrant: &Object,
-    token: Option<&tokens::TokenIdentity>,
+    token: Option<(&tokens::TokenIdentity, mtg_view::TokenOf)>,
     attack: EntryAttack,
 ) -> Result<Option<AttackDefender>, RuleError> {
     let controller = entrant.controller;
@@ -225,7 +225,7 @@ fn settle_entry_attack(
     // CR 506.3a: a noncreature entrant never attacks. CR 506.3f: no battle
     // reaches the battlefield (`damageable_permanent_type`).
     if !txn
-        .prospective_entry(entrant, token)?
+        .prospective_entry(entrant, token.map(|(identity, _)| identity))?
         .characteristics
         .has_type(CardKind::Creature)
     {
@@ -267,6 +267,14 @@ fn settle_entry_attack(
         EntryAttack::Chosen { .. } => {
             let question = kir::EntryQuestion::Attack {
                 entrant: entrant.id,
+                token: token
+                    .map(|(identity, place)| {
+                        Ok::<_, String>(kir::AttackingToken {
+                            name: identity.shown_name()?,
+                            place,
+                        })
+                    })
+                    .transpose()?,
                 defenders,
             };
             let kir::EntryAnswer::Attack { defender } =

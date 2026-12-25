@@ -1,3 +1,4 @@
+import { DEFAULT_FORMAT, wrongSize } from "@mtg-ecosystem/deck-builder/formats";
 import { useFolders } from "../../app/Folders.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useEffect, useMemo, useState } from "react";
@@ -32,7 +33,9 @@ function hostOptions(view: GameServersView | null): SelectOption[] {
 }
 
 export function PlayPage({ deckId: requested, precon: requestedPrecon, server }: PlaySelection) {
-  const { decks } = useFolders();
+  // Play starts Commander games until its setup asks for a format.
+  const { decks: all } = useFolders();
+  const decks = useMemo(() => ({ ...all, data: all.data?.filter(d => d.format === DEFAULT_FORMAT.id) }), [all]);
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
   // Keep setup accessible while an open game blocks launching another.
@@ -75,7 +78,7 @@ export function PlayPage({ deckId: requested, precon: requestedPrecon, server }:
     if (precon && (!precons.data || precons.data.precons.some(p => p.id === precon && p.commanders_playable !== false))) return;
     if (deckId && decks.data.some(d => d.id === deckId) && (!playable || playable.has(deckId))) return;
     const recent = decks.data.filter(d => d.category !== "archived").sort((a, b) => (b.edited_at ?? "").localeCompare(a.edited_at ?? ""));
-    const suggested = recent.find(d => playable?.has(d.id)) ?? recent.find(d => d.card_count === 100) ?? recent[0] ?? decks.data[0];
+    const suggested = recent.find(d => playable?.has(d.id)) ?? recent.find(d => !wrongSize(d.format, d.card_count)) ?? recent[0] ?? decks.data[0];
     setPlayer(suggested ? `deck:${suggested.id}` : "");
   }, [explicit, deckId, precon, listedDecks.loading, decks.data, playable, precons.data, setPlayer]);
   const selectDeck = (selection: { deckId: number } | { precon: number }) => navigate({ page: "play", ...selection, server });

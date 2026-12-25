@@ -173,9 +173,20 @@ impl Broker {
         after: u64,
         deadline: tokio::time::Instant,
     ) -> Result<bool, BrokerError> {
+        self.wait_beyond_any(&[(seat, after)], deadline).await
+    }
+    /// `wait_beyond` for the first of several seats' streams to move.
+    pub(crate) async fn wait_beyond_any(
+        &self,
+        seen: &[(u8, u64)],
+        deadline: tokio::time::Instant,
+    ) -> Result<bool, BrokerError> {
         let mut heads = self.heads.subscribe();
-        let passed =
-            |value: &Option<Heads>| value.is_none_or(|heads| heads[usize::from(seat)] > after);
+        let passed = |value: &Option<Heads>| {
+            value.is_none_or(|heads| {
+                (seen.iter()).any(|&(seat, after)| heads[usize::from(seat)] > after)
+            })
+        };
         match tokio::time::timeout_at(deadline, heads.wait_for(passed)).await {
             Ok(Ok(value)) if value.is_some() => Ok(true),
             Ok(_) => Err(BrokerError::Unavailable),

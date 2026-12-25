@@ -29,7 +29,7 @@ export interface ServerBuildIdentity extends ProductSessionIdentity {
 const approvedServerBuilds: readonly ServerBuildIdentity[] = [
   // Build 14a938540fd8 (release 1798166529), archive sha256 9ed59ca4f078b0245f61b71521e5d95230318a28eeb45a8668716a23df82841e.
   {
-    profile: "commander-dynamic",
+    profile: "dynamic",
     catalog_sha256: "865c617acaf9ccd5ff56112d0558e996adc1984c1b68380b4d26751adc7f0e30",
     engine_build_id: "d199f36f466a3c4f2d05546e2f431044ab5107804ae8bfb949a8876629b3b429",
     server_build_id: "6873639cbaaa289dab1a453b2956640e18b9aee2bfa2d1529408c476340b1916",

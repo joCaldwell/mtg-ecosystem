@@ -10,6 +10,7 @@ import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
 import { ServiceError } from "./errors.ts";
+import { formatOf } from "./formats.ts";
 import { publicProfile } from "./profiles.ts";
 import { publicDeckState } from "./state.ts";
 
@@ -61,6 +62,7 @@ export function linkPreview(db: Database, viewer: Actor | null, pathname: string
     if (deck) {
       const shared = publicDeckState(db, viewer, decodeURIComponent(deck[1]));
       const commanders = shared.cards.filter((c) => c.role === "commander" && !c.maybe);
+      const format = formatOf(shared.deck.format);
       const target = shared.power.target?.mapping;
       const bracket = target?.bracket != null ? `Bracket ${target.bracket}${target.provisional ? " (provisional)" : ""}${target.name ? ` · ${target.name}` : ""} target` : null;
       // Art only with its credit (contract §18.5); an unrefreshed database has none.
@@ -68,10 +70,10 @@ export function linkPreview(db: Database, viewer: Actor | null, pathname: string
       const art = credited?.image_art_crop ?? null;
       const artist = credited?.artist ?? null;
       const description = [
-        commanders.length ? commanders.map((c) => c.name).join(" and ") : "No commander yet",
-        identityName(shared.deck.color_identity),
+        ...(format.commanders ? [commanders.length ? commanders.map((c) => c.name).join(" and ") : "No commander yet",
+          identityName(shared.deck.color_identity)] : []),
         bracket,
-        `Commander deck by ${shared.deck.owner.handle}`,
+        `${format.name} deck by ${shared.deck.owner.handle}`,
         artist && art ? `Art by ${artist}` : null,
       ].filter(Boolean).join(" · ");
       return {
@@ -85,7 +87,7 @@ export function linkPreview(db: Database, viewer: Actor | null, pathname: string
       status: 200,
       head: tags({
         title: `${profile.display_name} (${profile.handle}) · ${SITE}`,
-        description: [`${count} public Commander deck${count === 1 ? "" : "s"} by ${profile.handle}`, profile.banner ? `Art by ${profile.banner.artist}` : null].filter(Boolean).join(" · ") + ".",
+        description: [`${count} public deck${count === 1 ? "" : "s"} by ${profile.handle}`, profile.banner ? `Art by ${profile.banner.artist}` : null].filter(Boolean).join(" · ") + ".",
         url, image: profile.banner?.image_art_crop ?? null, type: "profile", index: count > 0,
       }),
     };

@@ -191,7 +191,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
       throw new Error('Unexpected SDK route');
     };
     const restore = install(injected ? async () => assert.fail('Hosted request bypassed transport') : requestFetch);
-    session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, ...(injected ? { requestFetch } : {}) } : undefined);
+    session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, viewer: 0, ...(injected ? { requestFetch } : {}) } : undefined);
     try {
       await session.join(file());
       assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/events`]);
@@ -208,7 +208,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
       throw new Error(`Unexpected network read: ${url.pathname}`);
     });
     session = browserCommandSession('4'.repeat(64), {
-      endpoint: prefix,
+      endpoint: prefix, viewer: 0,
       opening: { client_config: JSON.stringify({ client_config_version: 1, server_origin: origin }), resume: JSON.stringify(original) },
     });
     try { await session.join(file()); assert.deepEqual(bundledSeen, [`/v1/matches/${identity.match_id}/events`]); }
@@ -220,7 +220,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
   const restoreMismatch = install(async () => { requests++; throw new Error('Unexpected'); });
   try {
     for (const imported of [file('f'.repeat(32)), file(identity.match_id, 1)]) {
-      const s = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+      const s = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native`, viewer: 0 });
       await s.join(imported); assert.equal(s.getSnapshot().connection, 'invalid-file'); s.stop();
     }
     assert.equal(requests, 0);
@@ -229,7 +229,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
   const restoreDenied = install(async input => String(input).endsWith('/client-config.json')
     ? Response.json({ client_config_version: 1, server_origin: origin })
     : new Response(null, { status: 403 }));
-  const denied = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+  const denied = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native`, viewer: 0 });
   try {
     await denied.join(file());
     assert.equal(denied.getSnapshot().connection, 'unauthorized');
@@ -256,7 +256,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     }
     throw new Error('Unexpected SDK route');
   });
-  session = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+  session = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native`, viewer: 0 });
   try {
     await session.join(file());
     assert.equal(delays.length, 1); assert.ok(delays[0]! > 34_000 && delays[0]! <= 35_000);

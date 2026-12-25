@@ -64,9 +64,11 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
             .physical_definition(object.id.card)
             .is_ok_and(ability_layers::graveyard_grantor);
     }
-    // A bestowed Aura's own type change applies like a static's.
+    // The type change of being bestowed or reconfigured applies like a
+    // static's.
     object.present_on_battlefield()
         && (object.bestowed
+            || object.reconfigured
             || !(txn.copiable_definition(object.id))
                 .is_ok_and(|definition| definition.static_abilities.is_empty()))
 }
@@ -146,6 +148,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         copy_ends: old_copy_ends,
         merged: old_merged,
         bestowed: old_bestowed,
+        reconfigured: old_reconfigured,
         entry_haste: old_entry_haste,
         designations: old_designations,
         // Purely self-local state that cannot alter static effects on other
@@ -183,6 +186,7 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_copy_ends == now.copy_ends
         && *old_merged == now.merged
         && *old_bestowed == now.bestowed
+        && *old_reconfigured == now.reconfigured
         && *old_entry_haste == now.entry_haste
         && *old_designations == now.designations
 }

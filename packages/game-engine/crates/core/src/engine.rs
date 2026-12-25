@@ -135,7 +135,7 @@ pub const ALLOWED: [(&str, &str); 5] = [
 
 mod cast_uses;
 pub mod choices;
-mod condition;
+pub(crate) mod condition;
 mod permission_riders;
 mod play_window;
 mod spell_gifts;

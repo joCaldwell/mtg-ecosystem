@@ -365,6 +365,7 @@ fn printed_term(
         ast::Cost::UntapObjects(_) => term.starts_with("Untap "),
         ast::Cost::Mill(_) => term.starts_with("Mill "),
         ast::Cost::Exert(_) => term.starts_with("Exert "),
+        ast::Cost::Unattach(_) => term.starts_with("Unattach "),
         ast::Cost::Behold(_) => term.starts_with("Behold "),
         ast::Cost::CollectEvidence(evidence) => {
             fixed_count(&evidence.amount).is_some_and(|n| term == format!("Collect evidence {n}"))
@@ -618,6 +619,18 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
             ast::Cost::UntapSelf(_) => source(kir::Act::Untap),
             ast::Cost::Exert(exert) if crate::references::names_source(&exert.what) => {
                 source(kir::Act::Exert)
+            }
+            ast::Cost::Unattach(unattach)
+                if crate::references::names_source(&unattach.what)
+                    && !crate::references::grantor(&unattach.what) =>
+            {
+                source(kir::Act::Unattach)
+            }
+            ast::Cost::Unattach(unattach) if crate::references::grantor(&unattach.what) => {
+                CostTerm::The {
+                    act: kir::Act::Unattach,
+                    what: kir::Ref::Grantor,
+                }
             }
             ast::Cost::Mill(mill) => mill_term(mill)?,
             _ if let Some(top) = exile_top(cost) => top?,

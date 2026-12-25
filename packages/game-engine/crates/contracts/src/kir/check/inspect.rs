@@ -290,7 +290,12 @@ impl Walk<'_, '_> {
                     controller,
                     tapped: false,
                     counters,
-                    face: EntryFace::FaceDown(FaceDownEntry { listing: None, .. }),
+                    face:
+                        EntryFace::FaceDown(FaceDownEntry {
+                            listing: None,
+                            mana_turn_up: true,
+                            ..
+                        }),
                     ..
                 },
         }) = step.as_ref()

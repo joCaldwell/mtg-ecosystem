@@ -82,7 +82,7 @@ impl<'a> Staging<'a> {
         let useful = |p: &Production<'_>| need.iter().any(|slot| p.pays(*slot));
         (self.choices())
             .filter_map(|(_, choices)| match best(&choices, spendable, useful)[..] {
-                [at] => Some(choices[at].0.clone()),
+                [at] if !choices[at].1.harmful() => Some(choices[at].0.clone()),
                 _ => None,
             })
             .collect()
@@ -112,8 +112,11 @@ impl<'a> Staging<'a> {
         if self.slot(part) != CostPart::Generic
             || !self.made.alike.contains(&candidate)
             || amount > room
-            || !(tied.iter())
-                .all(|at| plain(&choices[*at].1) && made(at).len() == made(first).len())
+            || !(tied.iter()).all(|at| {
+                plain(&choices[*at].1)
+                    && made(at).len() == made(first).len()
+                    && choices[*at].1.costs() == choices[*first].1.costs()
+            })
         {
             return None;
         }
@@ -197,8 +200,8 @@ impl<'a> Staging<'a> {
     }
 }
 
-/// The best of a source's choices, when they are spendable and do no harm:
-/// useful first, then without side effects, then without a cost or
+/// The best of a source's choices, when they are spendable, and harmful only
+/// where every choice does the same: useful first, then without side effects, then without a cost or
 /// restriction. One click needs just one, or a tie that nothing breaks.
 fn best(
     choices: &[(PlannedMana, Production<'_>)],
@@ -212,7 +215,10 @@ fn best(
     };
     let least = choices.iter().map(|(_, p)| rank(p)).min();
     let tied = (choices.iter().enumerate()).filter(|(_, (_, p))| Some(rank(p)) == least);
-    let fits = |p: &Production<'_>| spendable(p) && !p.harmful() && !p.made.is_empty();
+    let same_cost =
+        |p: &Production<'_>| choices.iter().all(|(_, other)| p.costs() == other.costs());
+    let fits =
+        |p: &Production<'_>| spendable(p) && !p.made.is_empty() && (!p.harmful() || same_cost(p));
     let tied: Vec<_> = tied.map(|(at, (_, p))| (at, fits(p))).collect();
     if tied.iter().all(|(_, fits)| *fits) {
         tied.into_iter().map(|(at, _)| at).collect()

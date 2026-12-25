@@ -99,7 +99,8 @@ impl TableKeywordAction {
             | Kir::Search
             | Kir::Proliferate
             | Kir::CommitCrime
-            | Kir::Behold => return None,
+            | Kir::Behold
+            | Kir::Exploit => return None,
         })
     }
 }
@@ -127,6 +128,8 @@ pub enum VisibleDestructionBy {
 pub enum VisibleFaceChange {
     /// CR 708.8: turned face up.
     TurnedFaceUp,
+    /// CR 708.2a: turned face down.
+    TurnedFaceDown,
     /// CR 701.27a: shows its other printed face.
     Transformed,
 }
@@ -568,8 +571,12 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         pile: u8,
     },
-    /// What players chose in secret, shown to everyone at once.
-    ChoicesRevealed {
+    /// CR 608.2d: the values and players chosen as an effect resolved, by who
+    /// chose; one entry for each when one player chose several. `secretly`:
+    /// chosen in secret, and shown to everyone now. A choice made as a
+    /// permanent enters is on the permanent instead.
+    ChoicesMade {
+        secretly: bool,
         choices: Vec<RevealedChoice>,
     },
     /// CR 104.2b: an effect made `player` win. Its source is named as in

@@ -20,6 +20,11 @@ impl Worker {
         self.automation = Some(seats);
     }
 
+    /// How many seats no policy plays.
+    pub(super) fn people(&self) -> usize {
+        self.automated_seats.iter().filter(|bot| !**bot).count()
+    }
+
     /// One broker step (an advance or a clock control), then every automated
     /// decision it exposes. Commits inside the step sync once, before the reply.
     pub fn step(
@@ -274,11 +279,12 @@ impl Worker {
             return Ok(false);
         }
         let revision = self.store.viewer_cursor(seat)?;
+        let company = self.people() > 1;
         let pilot = &mut self.autopilot[usize::from(seat)];
         pilot.asked = request.answer;
         if request.stops.is_some() || request.pay.is_some() {
             if let Some(stops) = request.stops {
-                pilot.stops = Some(stops);
+                pilot.install(stops, company);
             }
             pilot.skip = open.clone();
             pilot.pay = None;

@@ -55,7 +55,7 @@ export function ServersPage({ deckId, precon, server }: PlaySelection) {
   async function resume(game: GameView) {
     await act(async () => {
       const result = await api.resumeGame(game.id);
-      if (result.game?.state === "active") gameBrowserHost.navigateGame(game.id, result.opening);
+      if (result.game?.state === "active") gameBrowserHost.navigateGame(game.id, result.opening, result.game);
     }, "Couldn't resume this game.", undefined, () => void resume(game));
   }
   const pause = (server: GameServerView): void => void act(() => api.pauseServer(server.id), `Couldn't pause games on ${server.name}.`, `Paused games on ${server.name}`, () => pause(server));

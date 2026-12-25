@@ -12,6 +12,7 @@ mod admission {
             engine_build_id: mtg_server::ENGINE_BUILD.id.into(),
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
+            format: mtg_contracts::format::FormatId::of_fixed_profiles(),
             decks: p.decks.clone().map(|deck| SeatDeck {
                 commanders: deck.commanders,
                 cards: deck.cards,

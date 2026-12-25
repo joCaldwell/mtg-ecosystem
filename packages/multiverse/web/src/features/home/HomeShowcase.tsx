@@ -1,3 +1,4 @@
+import { formatOf, sizeText } from "@mtg-ecosystem/deck-builder/formats";
 import type { ReactNode } from "react";
 import type { DeckSummary, PublicDeckTile } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
@@ -91,7 +92,7 @@ export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () =>
             }}>Make a copy</Button>
           </Toolbar>}
         {owner && <dl className={styles.stats}>
-          <div><dt>Cards</dt><dd>{owner.stats.cards} / 100</dd></div>
+          <div><dt>Cards</dt><dd>{owner.stats.cards} / {sizeText(formatOf(owner.selected.format))}</dd></div>
           <div><dt>Power</dt><dd>{owner.stats.power}</dd></div>
           <div><dt>Price</dt><dd>{owner.stats.price}</dd></div>
         </dl>}

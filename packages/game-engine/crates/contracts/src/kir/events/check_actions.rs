@@ -85,7 +85,10 @@ pub(super) fn check_shape(
     }
     if let EventPattern::KeywordAction { subject, action } = pattern
         && (matches!(subject, ActionSubject::Object(_)) != action.has_participant()
-            || *action == KeywordAction::ManifestDread)
+            || matches!(
+                action,
+                KeywordAction::ManifestDread | KeywordAction::Exploit
+            ))
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }

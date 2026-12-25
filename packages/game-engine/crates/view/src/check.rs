@@ -113,6 +113,20 @@ impl<S: Space> Shape<S> {
             }
             (
                 Self::Pay {
+                    step: PayStep::Produce { hybrid, .. },
+                    ..
+                },
+                Answer::Pay {
+                    pay: PayAnswer::Announce { halves },
+                },
+            ) if !halves.is_empty()
+                && halves.len() == hybrid.len()
+                && (hybrid.iter().zip(halves)).all(|(open, half)| open.admits(*half)) =>
+            {
+                Ok(())
+            }
+            (
+                Self::Pay {
                     step: PayStep::Produce { .. },
                     ..
                 },

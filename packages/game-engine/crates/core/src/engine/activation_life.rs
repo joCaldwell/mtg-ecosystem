@@ -127,11 +127,15 @@ fn stack_source_terms_check(
     let Some(printed) = txn.stack_cost_terms(entry) else {
         return Ok(Ok(()));
     };
+    let grantor = match &entry.kind {
+        StackKind::Activated { ability, .. } => payment::grantor_of(ability),
+        _ => None,
+    };
     Ok(if entry.payment.lock.is_some() {
         let locked = txn.locked_activation_terms(entry)?;
-        check_terms_beside_life(txn, player, source, &locked)
+        check_terms_beside_life(txn, player, source, grantor, &locked)
     } else {
-        check_terms_beside_life(txn, player, source, printed)
+        check_terms_beside_life(txn, player, source, grantor, printed)
     })
 }
 /// CR 119.4, 601.2g-h, 602.2b: whether `player` could meet the terms of
@@ -140,9 +144,10 @@ pub(super) fn check_offered_terms(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
+    grantor: Option<ObjectId>,
     ability: &mtg_contracts::ActivatedAbility,
 ) -> Result<(), String> {
-    check_terms_beside_life(txn, player, source, &ability.cost().terms)?;
+    check_terms_beside_life(txn, player, source, grantor, &ability.cost().terms)?;
     if let Some(n) = ability.cost().terms.life() {
         let quote = txn.activation_quote(source, player, ability)?;
         let asks_mana = quote.is_none_or(|cost| cost != zero_mana_cost());

@@ -144,7 +144,12 @@ fn viewer_reason(
         Reason::Replacement { affected } => Reason::Replacement {
             affected: affected.and_then(|entity| txn.player_entity(viewer, entity).ok()),
         },
-        Reason::AttackDestination => Reason::AttackDestination,
+        Reason::AttackDestination { token, previous } => Reason::AttackDestination {
+            token,
+            previous: (previous.into_iter())
+                .filter_map(|defender| txn.player_entity(viewer, defender).ok())
+                .collect(),
+        },
         Reason::OrderTriggers => Reason::OrderTriggers,
         Reason::OrderCosts => Reason::OrderCosts,
         Reason::OpeningHand {

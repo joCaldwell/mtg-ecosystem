@@ -4,6 +4,7 @@
 // and maybe cards that do not match, and the tokens no matching card makes;
 // totals elsewhere keep describing the whole deck.
 
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useMemo, useRef, type ComponentType, type ReactNode } from "react";
 import { matchCount, noMatchesLine } from "../../../domain/deckSearch.ts";
 import { costOf } from "../../../domain/price.ts";
@@ -59,7 +60,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   const commanderOnly = !filter && layout.groups.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0;
   const start = emptyAction && (nothingToShow || commanderOnly) && (
     <section className={styles.start}>
-      <h2>{nothingToShow ? "Start your deck" : `Fill the other ${Math.max(0, 100 - layout.commanders.length)}`}</h2>
+      <h2>{nothingToShow ? "Start your deck" : `Fill the other ${Math.max(0, formatOf(state.deck.format).deck.min - layout.commanders.length)}`}</h2>
       <div className={styles.actions}>{emptyAction}</div>
     </section>
   );

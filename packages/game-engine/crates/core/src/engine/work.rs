@@ -92,7 +92,7 @@ impl HistoryReplay {
         // Testkit's SearchWorldWitness attaches a profile match_source to a
         // Scenario board; replaying that board must preserve its Scenario origin.
         #[cfg(feature = "testkit")]
-        if prepared.config.mode != Mode::CommanderMatch {
+        if prepared.config.mode != Mode::Match {
             prepared.match_source = None;
         }
         let journal = txn.replay_journal();

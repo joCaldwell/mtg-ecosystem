@@ -10,7 +10,7 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     if a.counts_as(KeywordAbility::Equip)
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
-            && d.characteristics.subtypes == ["Equipment"]
+            && d.characteristics.has_subtype("Equipment")
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
                 if t.number.is_one() && t.permanent().is_some_and(equip_filter))
@@ -18,7 +18,9 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Attach {
-                        what: kir::Ref::Source,
+                        what: kir::SetExpr::One {
+                            object: kir::Ref::Source,
+                        },
                         to: kir::Ref::Target { slot: 0, .. }
                     }),
                     ..

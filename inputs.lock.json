@@ -46,6 +46,13 @@
       "usedBy": "Pool B exclusion provenance and the historical Sweep 5 coverage",
       "legacyPath": "generated/rl-train/poolb/poolb-decks.sweep5.json"
     },
+    "AllDeckFiles-20261225.tar.xz": {
+      "sha256": "7750fbb5727370c0c8d1946619f3ec34fdca773a08d5c3573a8785e5f3cc4061",
+      "bytes": 149803932,
+      "origin": "https://mtgjson.com/api/v5/AllDeckFiles.tar.xz (5.3.0+20261225)",
+      "captured": "2026-12-25",
+      "usedBy": "Bot decks without commanders (packages/game/scripts/bot-decks.py)"
+    },
     "node-v26.11.1-linux-x64.tar.gz": {
       "sha256": "15fc043a51a5783f2f4b634561091658f5a7f0e3db03f997dca3a8033a33e45b",
       "bytes": 62798625,

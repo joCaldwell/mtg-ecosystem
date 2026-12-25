@@ -1,3 +1,4 @@
+import { formatOf, sizeText } from "@mtg-ecosystem/deck-builder/formats";
 import { useFolders } from "../../app/Folders.tsx";
 import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
 // A deck on a phone (contract §11): the same read-only composition as a shared
@@ -71,7 +72,7 @@ function Deck() {
           </div>
           <p className={styles.facts}>
             <ColorIdentity colors={deck.color_identity} />
-            <a href="#deck-list">{model.list.computed.card_count} of 100 cards</a>
+            <a href="#deck-list">{model.list.computed.card_count} of {sizeText(formatOf(deck.format))} cards</a>
             {deck.visibility !== "private" && deck.slug && <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>}
           </p>
           {state!.computed.chosen && <PriceLink state={state!} />}
