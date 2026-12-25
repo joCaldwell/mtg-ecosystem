@@ -368,3 +368,36 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
     assert!(offered(&[], 2));
     assert!(!offered(&[step(of(3), 0, Some(0))], 2));
 }
+
+/// A source that is used up picks its own color where nothing reads it, and
+/// asks for one where the spell counts the colors spent. One that also makes
+/// mana for free never costs its player anything unasked.
+#[test]
+fn a_costly_source_says_whether_its_color_matters() {
+    let cards = [
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2"),
+        record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+    ];
+    let green = CostPart::Color(Color::G);
+    for (spell, source, part, matters) in [
+        ("Grizzly Bears", "Lotus Petal", CostPart::Generic, false),
+        ("Painful Truths", "Lotus Petal", CostPart::Generic, true),
+        ("Grizzly Bears", "Yavimaya Coast", green, true),
+    ] {
+        let mut g = setup(
+            &cards,
+            &format!("any; 0H {spell}; 0B {source}; 0B Swamp; 0B Forest*2"),
+        );
+        exec(&mut g, "cast 0; req");
+        let view = read(&mut g, 0);
+        let source = g.handle_for(PlayerId(0), g.obj(1)).unwrap();
+        let uses = staged(&g, &view, &[], &[], &[]).uses;
+        let part = |parts: &[CostPart]| parts.contains(&part);
+        let of: Vec<_> = (uses.iter())
+            .filter(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source: from, .. } if *from == source))
+            .collect();
+        assert!(of.iter().any(|uses| part(&uses.pays)), "{spell}");
+        assert_eq!(!of.iter().any(|uses| part(&uses.click)), matters, "{spell}");
+    }
+}

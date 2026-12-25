@@ -217,6 +217,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     txn.begin_payment_mana(&input, object, Frame::Mana { cast })?;
                 }
                 Answer::Pay {
+                    pay: PayAnswer::Announce { halves },
+                } => txn.announce_again(cast, halves.clone())?,
+                Answer::Pay {
                     pay: PayAnswer::Finish { undo_on_failure },
                 } => {
                     cast.undo_mana = *undo_on_failure;

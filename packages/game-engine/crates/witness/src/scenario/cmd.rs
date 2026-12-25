@@ -232,6 +232,16 @@ fn run_action_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
     true
 }
 
+fn hybrid_halves(rest: &str) -> Vec<HybridPayment> {
+    (items(rest))
+        .map(|tok| match tok {
+            "life" | "P" => HybridPayment::PayTwoLife,
+            "2" => HybridPayment::PayTwoGeneric,
+            c => HybridPayment::Mana(parse_color(c)),
+        })
+        .collect()
+}
+
 #[track_caller]
 fn run_payment_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
     match cmd {
@@ -271,13 +281,15 @@ fn run_payment_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
         }
         "hyb" => {
             let d = next_checked(g);
-            let payments = items(rest).map(|tok| match tok {
-                "life" | "P" => HybridPayment::PayTwoLife,
-                "2" => HybridPayment::PayTwoGeneric,
-                c => HybridPayment::Mana(parse_color(c)),
-            });
-            let picks = vec![vec![crate::outcome_at(&d, payments.collect())]];
+            let picks = vec![vec![crate::outcome_at(&d, hybrid_halves(rest))]];
             g.reply(&d, Answer::Pick { picks });
+        }
+        // CR 601.2b: the same symbols announced anew while the mana is paid.
+        "announce" => {
+            let d = next_checked(g);
+            let halves = hybrid_halves(rest);
+            let pay = PayAnswer::Announce { halves };
+            g.reply(&d, Answer::Pay { pay });
         }
         "add_cost" => {
             let d = next_checked(g);

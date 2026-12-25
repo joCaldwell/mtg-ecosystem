@@ -3,7 +3,7 @@
 use crate::{GroupSpend, TapPayKind, VisibleMana};
 use mtg_contracts::mana_spend::{self, Fund};
 use mtg_contracts::{
-    Color, ManaCost, Quantity,
+    Color, ColorHybridSymbol, HybridPayment, ManaCost, Quantity,
     card_names::CardNameFilter,
     kir::{Declaration, SpendAs},
 };
@@ -488,6 +488,12 @@ pub enum PayStep {
         /// waterbend: the generic mana of its cost that is left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waterbend: Option<u32>,
+        /// CR 107.4e, 601.2b, 602.2b: the hybrid symbols of the spell or
+        /// ability being paid for, in the order of its announcement, while
+        /// `PayAnswer::Announce` may still change how they are paid: until
+        /// a mana ability is activated for it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hybrid: Vec<OpenHybrid>,
         equivalent: bool,
     },
     Spend {
@@ -496,6 +502,23 @@ pub enum PayStep {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forced: Option<PayAnswer>,
     },
+}
+
+/// A hybrid symbol, and the way it is announced to be paid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenHybrid {
+    pub symbol: ColorHybridSymbol,
+    pub half: HybridPayment,
+}
+
+impl OpenHybrid {
+    /// Whether it may be announced as `half` now. What life pays was asked of
+    /// the player, and stays as it was answered.
+    pub fn admits(&self, half: HybridPayment) -> bool {
+        let life = |half| half == HybridPayment::PayTwoLife;
+        self.symbol.colors.contains(&half) && (half == self.half || !life(half) && !life(self.half))
+    }
 }
 
 /// A payer that is a creature, a land creature too. Automatic payments spare
@@ -835,6 +858,12 @@ pub enum PayAnswer {
     /// Replace all staged tap payments, clearing them with an empty list.
     Tap {
         picks: Vec<TapPick>,
+    },
+    /// CR 601.2b: announce the hybrid symbols anew, one way for each of the
+    /// step's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set
+    /// again, and a staged tap payment that can pay none of it is dropped.
+    Announce {
+        halves: Vec<HybridPayment>,
     },
     Finish {
         undo_on_failure: bool,
