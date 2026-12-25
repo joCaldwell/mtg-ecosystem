@@ -639,21 +639,27 @@ fn retire_returned_frames(txn: &mut RulesTxn) -> Result<(), String> {
 }
 
 /// Unwrap owning continuations without copying or mutating them.
-pub fn retained_effect_frame<'a>(frames: &'a [Frame], mut frame: &'a Frame) -> &'a Frame {
+pub fn retained_effect_frame<'a>(frames: &'a [Frame], frame: &'a Frame) -> &'a Frame {
+    retained_effect_slot(frames, frame).map_or(frame, |at| &frames[at])
+}
+
+/// Where [`retained_effect_frame`] is saved, or `None` for `frame` itself.
+pub fn retained_effect_slot(frames: &[Frame], frame: &Frame) -> Option<usize> {
+    let mut slot = None;
     loop {
-        frame = match frame {
-            Frame::ManaAbility { activation } => &frames[activation.resume.0],
-            Frame::ManaTrigger { mana } => &frames[mana.resume.0],
+        slot = Some(match slot.map_or(frame, |at| &frames[at]) {
+            Frame::ManaAbility { activation } => activation.resume.0,
+            Frame::ManaTrigger { mana } => mana.resume.0,
             Frame::ManaSourceChoice { resume, .. }
             | Frame::Stabilize { resume, .. }
-            | Frame::LegendRule { resume, .. } => &frames[resume.0],
+            | Frame::LegendRule { resume, .. } => resume.0,
             Frame::CommanderReturn {
                 continuation:
                     CommanderContinuation::StateBased { resume }
                     | CommanderContinuation::StateBasedBatch { resume, .. },
                 ..
-            } => &frames[resume.0],
-            _ => return frame,
-        };
+            } => resume.0,
+            _ => return slot,
+        });
     }
 }

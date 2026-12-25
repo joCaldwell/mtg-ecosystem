@@ -658,6 +658,16 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let n = [d.candidates.len(), d.mode_answers().len()][(key == "offer_modes") as usize];
             assert_eq!(n, parse_u32(rhs) as usize, "{raw}");
         }
+        "x_max" => {
+            let Shape::Number { max, .. } = g.next_test_decision().shape else {
+                panic!("{raw}: no number is asked")
+            };
+            assert_eq!(
+                max.map(|max| max.to_string()).unwrap_or("-".into()),
+                rhs,
+                "{raw}"
+            );
+        }
         "offer_submit" => {
             let mut next = g.fork();
             let player = next.req().player;

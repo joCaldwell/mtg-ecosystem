@@ -571,7 +571,7 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
             Some(CostTerm::Counters { .. }) => {
                 let (kind, _) = terms.picked_removal().ok_or("counters of no kind")?;
                 return txn
-                    .counter_removal_balance(entry.controller, entry.source_id()?, kind)
+                    .counter_removal_balance(entry.source_id()?, kind)
                     .map(Some);
             }
             Some(_) => {

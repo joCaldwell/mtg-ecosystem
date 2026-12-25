@@ -393,6 +393,17 @@ impl BoundPayment {
         Ok(bound)
     }
 
+    /// CR 118.3: each of its costs can still be paid as it was chosen.
+    pub(in crate::engine) fn stands(&self, txn: &RulesTxn) -> bool {
+        // What a cost that takes all of something takes is read as it is paid.
+        let mut chosen = (self.terms.iter())
+            .filter(|bound| !(bound.term.things()).is_some_and(|cost| cost.takes_all()));
+        chosen.all(|term| {
+            let group = term.group(txn);
+            group.is_ok_and(|group| term.check(txn, &group).is_ok())
+        })
+    }
+
     /// CR 101.4, 608.2f: several players' payments, each in its order, whose
     /// first costs are paid at once, then their second ones.
     pub(in crate::engine) fn settle_together(

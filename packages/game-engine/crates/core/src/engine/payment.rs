@@ -49,11 +49,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn counter_removal_balance(
         &self,
-        player: PlayerId,
         source: ObjectId,
         kind: &CounterKind,
     ) -> Result<Quantity, String> {
-        counter_removal_balance(self, player, source, kind)
+        counter_removal_balance(self, source, kind)
     }
 
     #[inline]
@@ -128,12 +127,12 @@ fn check_activation_source_terms<A: LifeQuote>(
 
 fn counter_removal_balance(
     txn: &RulesTxn,
-    player: PlayerId,
     source: ObjectId,
     kind: &CounterKind,
 ) -> Result<Quantity, String> {
+    // CR 118.3: removing counters doesn't need control of the permanent.
     let object = txn.current(source).map_err(|_| ILLEGAL_ORDER)?;
-    if !object.present_on_battlefield() || object.controller != player {
+    if !object.present_on_battlefield() {
         return Err(ILLEGAL_ORDER.into());
     }
     Ok(object.counter_count(kind))
@@ -146,7 +145,7 @@ pub(super) fn counter_removal_offer(
     (kind, n): (&CounterKind, &CostN),
 ) -> Result<Decision<Rules>, String> {
     let min = n.least();
-    let max = txn.counter_removal_balance(player, source, kind)?;
+    let max = txn.counter_removal_balance(source, kind)?;
     if max < min {
         return Err("counter removal has no payable count".into());
     }
@@ -168,7 +167,6 @@ pub(super) fn counter_removal_offer(
 /// counter cost. Zero has no payment occurrence or order slot.
 pub(super) fn bind_counter_removal_terms<'a>(
     txn: &RulesTxn,
-    player: PlayerId,
     source: ObjectId,
     terms: &'a Terms<Quantity>,
     count: Option<&Quantity>,
@@ -176,8 +174,7 @@ pub(super) fn bind_counter_removal_terms<'a>(
     match (terms.picked_removal(), count) {
         (None, None) => Ok(Cow::Borrowed(terms)),
         (Some((kind, n)), Some(count))
-            if *count >= n.least()
-                && txn.counter_removal_balance(player, source, kind)? >= *count =>
+            if *count >= n.least() && txn.counter_removal_balance(source, kind)? >= *count =>
         {
             let mut bound = terms.clone();
             bound.retain_mut(|term| match term {
@@ -222,7 +219,7 @@ fn check_cost_term<A: LifeQuote>(
             n,
         } => {
             let kind = kind.as_ref().ok_or(ILLEGAL_ORDER)?;
-            if txn.counter_removal_balance(player, source, kind)? < n.least() {
+            if txn.counter_removal_balance(source, kind)? < n.least() {
                 return Err(ILLEGAL_ORDER.into());
             }
             Ok(())

@@ -279,20 +279,25 @@ fn start(
             }),
         };
     };
-    let allowed = |form: &Object| -> Result<bool, RuleError> {
+    // `None` for a form a rule or its permission forbids, whatever the time.
+    let allowed = |form: &Object| -> Result<Option<bool>, RuleError> {
         if let Some(id) = permission {
             let held = txn.routes(player, form, face.0, false)?;
             if !held.iter().any(|held| held.id == *id) {
-                return Ok(false);
+                return Ok(None);
             }
         }
         match begins(form) {
-            Err(RuleError::Illegal(_)) => Ok(false),
-            in_time => in_time,
+            Err(RuleError::Illegal(_)) => Ok(None),
+            in_time => in_time.map(Some),
         }
     };
-    let (late, as_printed) = (!allowed(object)?, !allowed(&aura)?);
-    match late && as_printed && !spell_gifts::any_timed(txn)? {
+    let (card, aura) = (allowed(object)?, allowed(&aura)?);
+    let (late, as_printed) = (card != Some(true), aura != Some(true));
+    // CR 101.2, 118.9a: a timed gift is an alternative cost, which only the
+    // spell its card is can have.
+    let gifted = card.is_some() && spell_gifts::any_timed(txn)?;
+    match late && as_printed && !gifted {
         true => Err(RuleError::illegal("this spell can't be cast now")),
         false => Ok(Start { late, as_printed }),
     }
