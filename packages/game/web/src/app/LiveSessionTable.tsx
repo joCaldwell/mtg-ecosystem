@@ -495,9 +495,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         ]} />
         {leaving && way?.leave && <LeaveDialog body={way.leave.words} busy={leaving.busy} refused={leaving.refused} onClose={() => setLeaving(null)}
           onConfirm={() => { setLeaving({ busy: true, refused: null });
+            // What was seen until now is all there will be: the seat closes before the answer comes.
+            const keep = keepOwn.current;
             void way.leave!.go().then((refused) => {
-              // The seat is given up, so what was seen until now is all there will be.
-              if (refused === null) keepOwn.current();
+              if (refused === null) keep();
               setLeaving((open) => open && refused !== null ? { busy: false, refused } : null);
             }); }} />}
         {conceding && <ConcedeDialog busy={sent === null} refused={conceding.refused} onClose={() => setConceding(null)}

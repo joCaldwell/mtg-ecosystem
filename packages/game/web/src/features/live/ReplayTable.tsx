@@ -111,7 +111,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
   const seat = (n: number) => n === view.viewer ? 'You' : seatName(n);
   const resumed = index > 0 && !step.events;
   const turn = view.setup ? 'Opening hand' : view.turn_owner === view.viewer ? 'Your turn' : `${seat(view.turn_owner)}’s turn`;
-  const actor = endNote && index === last ? 'Game ended' : choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
+  const actor = endNote && index === last ? '' : choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
   const answer = summaries.get(index);
   const caption = endNote && index === last ? endNote : resumed ? 'Recording resumed'
     : choice && decision && decision_context ? [askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → ')
@@ -147,7 +147,7 @@ export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, pl
   }, [labels, last, round, roundsWidth, compact]);
   const controls = <ReplayBar barRef={root}>
     <div className={styles.description} aria-live={playing ? 'off' : 'polite'}>
-      <b>{actor}</b>
+      {actor && <b>{actor}</b>}
       <span title={caption}>{caption}</span>
       {actor !== phase && <small>{phase}</small>}
       {playFromHereBusy ? (

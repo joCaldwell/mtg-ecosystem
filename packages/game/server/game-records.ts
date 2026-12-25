@@ -106,7 +106,7 @@ export function recordView(ports: ApplicationPorts, record: GameRecord, facts = 
     deck: "precon" in deck ? { precon: deck.precon, name: deck.name } : { deck_id: deck.deck_id, revision: deck.revision },
     seats: of.seats.map(({ person, ...face }, seat): GameSeatView => ({
       seat, handle: person === undefined ? null : handles.get(person!) ?? "deleted_account", online: null, ...facts(face),
-      ...(result?.bots.includes(seat) && { played_by: "bot" as const }),
+      ...(result?.bots.includes(seat) && { played_by: "bot" as const }), ...(seat === viewer && record.fate === "left" && { gone: true as const }),
       outcome: result ? seatOutcome(seat, result) : seat === viewer && record.fate === "out" ? "lost" : null,
     })),
     from_board: of.board === true, state: result?.state ?? "active", pause: result?.pause ?? null, outcome: result?.outcome ?? null,
