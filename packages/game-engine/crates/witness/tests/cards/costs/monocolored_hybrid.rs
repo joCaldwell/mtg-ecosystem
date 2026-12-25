@@ -84,6 +84,7 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
         "any; 0H Merrow Skyswimmer; 0B Phyrexian Altar; 0B Storm Crow; 0B Island*4",
     );
     exec(&mut g, "cast 0");
+    g.req();
     let hint = g.observe_seat(0).decision.unwrap().mana_hint;
     assert!(matches!(
         hint,
