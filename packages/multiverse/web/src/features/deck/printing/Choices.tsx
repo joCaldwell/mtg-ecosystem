@@ -19,6 +19,17 @@ export function PrintDetails({ card }: { card: DeckCard }) {
   </div>;
 }
 
+/** The card as its copies in the sideboard: their count and their printings. */
+export const besideDeck = (card: DeckCard): DeckCard => ({ ...card, quantity: card.side, printings: card.side_printings });
+
+/** The chosen printings of each pile, the sideboard's named when the deck has copies too. */
+export function CardPrintings({ card }: { card: DeckCard }) {
+  return <>
+    {card.printings && <PrintDetails card={card} />}
+    {card.side_printings && <>{card.quantity > 0 && <span>Sideboard</span>}<PrintDetails card={besideDeck(card)} /></>}
+  </>;
+}
+
 export function PrintingMark({ picks }: { picks: ChosenPrinting[] }) {
   const p = picks[0];
   const title = picks.map(x => `${x.quantity} × ${label(x)}${x.printing ? "" : " (no longer listed)"}`).join(", ");

@@ -228,6 +228,7 @@ export interface MatchView extends MatchSummary {
   /** The game its player can start now; null while one runs and once it is over. */
   next: MatchNext | null;
 }
+export interface PoolCard { oracle_id: string; name: string; mana_cost: string | null; cmc: number; type_line: string; image_normal: string | null; deck: number; sideboard: number }
 export interface MatchNext {
   number: number;
   /** The game it follows; null for the first. */
@@ -235,7 +236,7 @@ export interface MatchNext {
   /** Its player says whether they go first. */
   choose: boolean;
   /** Their own cards and where each copy was last; null before the first game, when none may move. */
-  pool: { oracle_id: string; name: string; deck: number; sideboard: number }[] | null;
+  pool: PoolCard[] | null;
 }
 /** `POST /api/games/matches/:id/games`; `deck` and `sideboard` from the second game on. */
 export interface MatchGameRequest { request_id: string; after: string | null; deck?: Sideboard; sideboard?: Sideboard; first?: boolean }
@@ -489,4 +490,15 @@ export interface GameRecap {
   rounds: GameRound[];
   cards: { name: string; quantity: number; role: GameCards[number]["role"] }[];
   replay?: GameReplaySummary;
+}
+/** What a launch sends. `seats`: the human's deck first, then each bot's.
+ * `server` names one of the owner's servers; omitted, the site's own host.
+ * `length`: the most games of a match, 1 for a single game. */
+export interface LaunchRequest {
+  readonly format: string;
+  readonly seats: SeatChoice[];
+  readonly requestId: string;
+  readonly server?: string | undefined;
+  readonly title?: string | undefined;
+  readonly length: number;
 }

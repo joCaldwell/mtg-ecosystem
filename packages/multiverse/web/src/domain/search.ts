@@ -6,6 +6,8 @@ import { pendingOf } from "./grouping.ts";
 export interface AnnotatedResult {
   card: CardData;
   inDeck: boolean;
+  /** With copies in the sideboard, in the deck too or not. */
+  onSide: boolean;
   onMaybe: boolean;
   /** A pending proposal item names this card. */
   proposed: "add" | "cut" | null;
@@ -43,6 +45,7 @@ export function annotateResults(
     return {
       card,
       inDeck: !!row && inDeck(row),
+      onSide: !!row && row.side > 0,
       onMaybe: !!row && !!row.maybe,
       proposed: proposed.get(card.oracle_id) ?? null,
       lastRejection: rejection.get(card.oracle_id) ?? null,

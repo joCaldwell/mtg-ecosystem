@@ -1,7 +1,7 @@
 // The deck as a list (contract §5): commanders first, then the groups in columns,
-// then the maybe list, then the tokens the deck makes. A find query or tag
-// filter hides the rows, groups
-// and maybe cards that do not match, and the tokens no matching card makes;
+// then the sideboard, the maybe list and the tokens the deck makes. A find query or tag
+// filter hides the rows, groups,
+// sideboard and maybe cards that do not match, and the tokens no matching card makes;
 // totals elsewhere keep describing the whole deck.
 
 import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
@@ -16,6 +16,7 @@ import type { DeckListEditorEffectsProps } from "./DeckListEditorEffects.ts";
 import { GroupBlock } from "./GroupBlock.tsx";
 import { markLabel, Mark, type MarkKind } from "./Mark.tsx";
 import { MaybeList } from "./MaybeList.tsx";
+import { Sideboard } from "./Sideboard.tsx";
 import { TokenList } from "./TokenList.tsx";
 import { useContinuedGroups } from "./useContinuedGroups.ts";
 import styles from "./DeckList.module.css";
@@ -45,7 +46,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   const legend = useMemo(() => {
     const ids = new Set<string>();
     const card = (id: string) => { if (!filter || filter.cardIds.has(id)) ids.add(id); };
-    for (const c of [...layout.commanders, ...layout.companions]) card(c.oracle_id);
+    for (const c of [...layout.commanders, ...layout.companions, ...layout.side]) card(c.oracle_id);
     for (const g of layout.groups) {
       for (const c of g.cards) card(c.oracle_id);
       if (!filter) for (const c of [...(g.secondaryCards ?? []), ...(g.commandZoneCards ?? [])]) ids.add(c.oracle_id);
@@ -57,7 +58,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   const nothingToShow = state.cards.length === 0 && !layout.groups.some(group => group.proposedAdds?.length);
   const nothingMatches = !!filter && matchCount(filter) === 0;
 
-  const commanderOnly = !filter && layout.groups.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0;
+  const commanderOnly = !filter && layout.groups.length === 0 && layout.side.length === 0 && layout.maybe.length === 0 && layout.companions.length === 0;
   const start = emptyAction && (nothingToShow || commanderOnly) && (
     <section className={styles.start}>
       <h2>{nothingToShow ? "Start your deck" : `Fill the other ${Math.max(0, formatOf(state.deck.format).deck.min - layout.commanders.length)}`}</h2>
@@ -143,6 +144,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
             </div>
             {start && markerKey}
             {start || (starter && !filter && <div className={styles.starter}>{starter}</div>)}
+            <Sideboard cards={layout.side} marks={marks} filter={filter} />
             <MaybeList cards={layout.maybe} filter={filter} />
             <TokenList filter={filter} />
             {!start && markerKey}

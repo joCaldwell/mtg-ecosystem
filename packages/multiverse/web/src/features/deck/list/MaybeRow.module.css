@@ -34,6 +34,9 @@
   white-space: nowrap;
 }
 
+.quantity { color: var(--muted); font-size: var(--text-sm); }
+.marks { margin-left: var(--s-3); }
+
 .row > :last-child {
   align-self: center;
 }

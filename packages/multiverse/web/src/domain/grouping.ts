@@ -43,6 +43,8 @@ export interface DeckLayout {
   commanders: DeckCard[];
   companions: DeckCard[];
   groups: DeckGroup[];
+  /** Cards with copies in the sideboard; one with copies in the deck too is in both. Sorted as `maybe`. */
+  side: DeckCard[];
   /** Sorted by name, or by price when that is the chosen order. */
   maybe: DeckCard[];
 }
@@ -128,12 +130,14 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
     }
   }
 
+  // Outside the deck there is no curve to read, so that only leaves name order for price.
+  const outside = sortBy === "price" ? byPrice : byName;
   for (const group of groups) group.proposedAdds = adds.get(group.key);
   return {
     commanders: held.filter((c) => c.role === "commander"),
     companions: held.filter((c) => c.role === "companion"),
     groups,
-    // The maybe list has no curve to read, so it only leaves name order for price.
-    maybe: state.cards.filter((c) => c.maybe).sort(sortBy === "price" ? byPrice : byName),
+    side: state.cards.filter((c) => c.side > 0).sort(outside),
+    maybe: state.cards.filter((c) => c.maybe).sort(outside),
   };
 }

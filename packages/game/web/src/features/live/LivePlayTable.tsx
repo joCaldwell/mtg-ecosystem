@@ -590,11 +590,17 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
   const settings = useMemo(() => ({ ...SETTINGS, textCards, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [textCards, cardMarks, effectMarks, rows]);
 
+  // A match's score, with this game's result once the table has shown it.
+  const match = back?.match, matchWon = ended && beat.resultReady && winner !== undefined;
+  const wins = match?.wins.map((n, seat) => matchWon && seat === winner ? n + 1 : n);
+  const decided = !!match && !!wins && Math.max(...wins) > match.length / 2;
+  const score = match && wins && { number: match.number, wins, title: `${match.title}. ${wins.map((n, seat) => `${seatName(seat)} ${n}`).join(', ')}` };
+
   return <div ref={scope} className={styles.live}>
     <LiveBar turn={barView.turn.number} round={barView.setup || barView.players.length < 2 ? null : barView.turn.round} dayNight={barView.turn.day_night} step={barView.turn.step} own={barView.turn_owner === barView.viewer} setup={!!barView.setup}
       layout={layout.available ? { active: layout.active, toggle: layout.toggle, limit: layout.limit, mats, onMatsChange: n => { layout.changed(); onMatsChange(n); } } : undefined}
       owner={bar.ownerLabel} next={bar.next}
-      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back}
+      firstStrike={bar.firstStrike} combatNumber={bar.combatNumber} toCome={bar.toCome} without={barView.turn.without} stops={stops} onStopsChange={onStopsChange} primary={bar.primary} passIdle={passIdle} back={back} score={score}
       rules={{ ...rules, mutesOff: !!company, onChange: (next) => onRulesChange?.(next), image: (oracle) => printed.get(oracle)?.image ?? null,
         questions: (autopilot.pilotStatus?.questions ?? []).flatMap(({ question, again }) => again ? [{ ...question, name: autopilot.ruleName(question.key, undefined) }] : []) }}
       passed={bar.passed} notice={bar.notice} warning={bar.warning} stack={bar.stack} full={autopilot.full || autopilot.fullTurn === view.turn.number}
@@ -611,8 +617,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
       menu={menu} menuAt={menuAt} readOnly={Boolean(replay)} />
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label={replay ? "Replay table" : "Live table"} prompt={replay ?? (ended && beat.resultReady && back?.recap ?
-        <TableDecisionBar label="Game result" layoutKey="result" name={view.setup ? null : `Round ${view.turn.round}`} prompt={<strong>{over}</strong>} note={fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
-          commits={<><TableAction onClick={back.go}>Back to Play</TableAction><TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction></>} />
+        <TableDecisionBar label="Game result" layoutKey="result" name={[match && match.title, view.setup ? null : match ? `round ${view.turn.round}` : `Round ${view.turn.round}`].filter(Boolean).join(', ') || null} prompt={<strong>{decided ? `${seatName(winner!)} ${winner === view.viewer ? 'win' : 'wins'} the match` : over}</strong>} note={match && wins ? `Match ${wins.join('–')}` : fell && (fell.took ? <span>{fell.took.map((part, i) => typeof part === 'string' ? part : <PlayReference key={i} card={part.handle ? cardAt(part.handle) : null}>{part.name}</PlayReference>)}</span> : `You: ${fell.n ? `${fell.n} ` : ''}${fell.text}`)}
+          commits={<><TableAction onClick={back.go}>Back to Play</TableAction>{match?.sideboard && !decided ? <TableAction tone="go" onClick={match.sideboard}>Sideboard</TableAction>
+            : <TableAction tone="go" onClick={() => back.recap?.(winner)}>View recap</TableAction>}</>} />
         : ended && beat.resultReady && back?.practice && back.replayBack ?
           <TableDecisionBar label="Practice result" layoutKey="result" name="Practice" prompt={<strong>{over}</strong>}
             commits={<TableAction tone="go" onClick={back.replayBack}>Back to replay</TableAction>} />
