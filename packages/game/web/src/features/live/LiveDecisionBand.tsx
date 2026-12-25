@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, type CSSProperties, type Dispatch, type Re
 import { PlayManaText, PlayReplacedCost, spokenMana, TableAction, TableActionFind, TableActionHeading, TableActionNote, TableActions, TableDecisionBar, TableMenu, TableSetAsideMark, useSpaceAction, useStageTakesSpace, useTableMenu } from '@multiverse/game-ui';
 import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
-import { yieldLabel } from '../../decisions/priority-stops.ts';
+import { answerLabel, yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
 import { abilitySays } from '../../presentation/live-stack.ts';
 import { useDecisionRow, type DecisionRowInput, type RowAction, type RowGroup } from './live-decision-rows.tsx';
@@ -10,6 +10,7 @@ import { Held } from './LimitPause.tsx';
 import { PaymentStrip } from './PaymentStrip.tsx';
 import type { Company } from './company.ts';
 import { useWaiting, WaitingBar, WaitingFor } from './WaitingBar.tsx';
+import type { LiveAutopilot } from './use-live-autopilot.ts';
 import type { LiveBarState } from './use-live-bar.tsx';
 import styles from './LivePlayTable.module.css';
 
@@ -24,6 +25,18 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
       kind: 'action', id: member.id, label: <PlayManaText text={member.label} />, media: member.media,
       detail: member.pressed ? 'Chosen' : null, disabled: busy || !!member.disabled, onSelect: member.onSelect,
     }))} />
+  </>;
+}
+
+/** The standing answers a question that comes again offers, for this card and this game. */
+function Always({ of, busy, onTake }: { of: NonNullable<LiveAutopilot['always']>; busy: boolean; onTake: LiveAutopilot['takeAnswer'] }) {
+  const { trigger, menu } = useTableMenu();
+  return <>
+    <TableAction {...trigger} disabled={busy}>Always<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg></TableAction>
+    <TableMenu {...menu} label={`When ${of.name} asks`} placement="above" align="end" items={[
+      { kind: 'heading', id: 'when', label: `When ${of.name} asks, this game` },
+      ...[true, false].map((accept) => ({ kind: 'action' as const, id: String(accept), label: answerLabel({ ...of, accept }), onSelect: () => onTake({ ...of, accept }) })),
+    ]} />
   </>;
 }
 
@@ -143,6 +156,7 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const turnsUp = paidFor?.anchor === 'object' && /^Turn (?:up|face up)\b/.test(explanation?.name ?? '') ? cardAt(paidFor.object)?.hiddenFace?.name : undefined;
   const payName = payment.production ? explanation?.prompt : turnsUp ? `Turn up ${turnsUp}`
     : paidEntry?.ability?.text && autopilot.topSource ? abilitySays(autopilot.topSource, paidEntry.ability.text, autopilot.topCard?.onStack?.targets?.map(({ label }) => label) ?? []) : explanation?.name;
+  const always = !stage.browsed && row?.yes ? autopilot.always : null;
   const strip = limit ? limit : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payName ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} then={explanation.then} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
     entry={paidEntry} view={view} cardAt={cardAt} makers={payment.payment?.makers}
@@ -154,11 +168,12 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}:${always ? 'always' : ''}`}
       name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name && <PlayManaText text={row.name} />} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.passive && waiting.length ? <>Waiting for <WaitingFor people={waiting} /></> : row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={barAlert} options={rowOptions} note={row.note && <span className={row.steadyNote ? styles.steadyNote : undefined}><PlayManaText text={row.note} /></span>} trayed={row.trayed || !!row.find} shut={row.shut} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
       commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
+      extra={always && <Always of={always} busy={row.busy} onTake={autopilot.takeAnswer} />}
       stack /> : waiting.length ? <WaitingBar people={waiting} /> : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.

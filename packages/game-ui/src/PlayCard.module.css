@@ -461,6 +461,8 @@
 .badges { --game-mark-room: min(var(--game-w) - .5rem, var(--game-w) + var(--game-lane-shift, 0px)); }
 .slot[data-tapped] > .badges { --game-mark-room: min(var(--game-h) - 3.25rem, var(--game-h) + var(--game-lane-wide, 0px)); }
 .slot[data-attacking] > .badges { --game-lane-shift: var(--game-attacker-shift, 0px); --game-lane-wide: var(--game-attacker-wide, 0px); }
+/* No card covers the last one. */
+[data-overlap] > .slot:last-child > .badges { --game-lane-shift: 0px; --game-lane-wide: 0px; }
 .badgeNamed {
   display: inline-block;
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw);

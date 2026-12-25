@@ -1,7 +1,7 @@
 import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, groupCards, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayPile, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
+import { COMBAT_STEPS, type AbilityMute, type TriggerRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, dropped, dropTablePairs, pairCharge, pairPrice, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
@@ -32,8 +32,8 @@ export interface LiveBeats {
 /** Trigger rules as the host keeps them, every game's and this game's, and
  * this game's ability mutes. */
 export interface TableRules {
-  readonly every: readonly PassRule[];
-  readonly game: readonly PassRule[];
+  readonly every: readonly TriggerRule[];
+  readonly game: readonly TriggerRule[];
   readonly mutes: readonly AbilityMute[];
 }
 

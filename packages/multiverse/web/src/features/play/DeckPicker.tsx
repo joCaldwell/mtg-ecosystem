@@ -27,7 +27,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   index: number; decks: DeckSummary[]; current: string; precons: Query<{ precons: PreconSummary[] }>;
   /** Undefined while the playable list is unknown: then no deck is marked. */
   blocked: readonly BlockedDeck[] | undefined; records: readonly DeckRecord[];
-  excluded: string[]; onClose(): void; onPick(key: string): void; onImport(): void;
+  excluded: string[]; onClose(): void; onPick(key: string): void; onImport?(): void;
 }) {
   const phone = useIsPhone();
   const [source, setSource] = useState(current.startsWith("precon:") || !decks.length ? "precons" : "mine");
@@ -54,9 +54,9 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
   return <Dialog title={index ? `Choose Bot ${index}’s deck` : "Choose your deck"} width="gallery" placement={phone ? "sheet" : "center"} onClose={onClose}
     bodyClassName={styles.picker}>
     <div className={styles.bar}>
-      <Segmented label="Deck library" value={source} onChange={setSource} options={[
+      {onImport && <Segmented label="Deck library" value={source} onChange={setSource} options={[
         { value: "mine", label: `My decks ${decks.length}` }, { value: "precons", label: pool ? `Precons ${pool.length}` : "Precons" },
-      ]} />
+      ]} />}
       <div className={styles.search}>
         <Icon name="search" size={16} />
         <TextField data-autofocus type="search" aria-label="Search decks" placeholder={mine && folder.control ? "Search decks, commanders or folders" : "Search by deck or commander"}
@@ -75,7 +75,7 @@ export function DeckPicker({ index, decks, current, precons, blocked, records, e
       {!index && <>
         <Button icon={<Icon name="dice" />} title={random.length ? "Pick another deck from these results" : "No other playable decks match these filters"}
           disabled={!random.length} onClick={() => onPick(keyOf(randomDeck(random)!))}>Random deck</Button>
-        {mine && <Button icon={<Icon name="import" />} onClick={onImport}>Import deck</Button>}
+        {mine && onImport && <Button icon={<Icon name="import" />} onClick={onImport}>Import deck</Button>}
       </>}
     </div>
     <div className={styles.grid} key={JSON.stringify([source, query, colors, category, folder.value])}>

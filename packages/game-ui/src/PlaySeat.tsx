@@ -349,7 +349,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
     {forecast ? <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
       <span className={styles.hidden}>{forecast.label}</span>
       <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}><PlayArrowText text={forecast.lead} /></span>}{forecast.total}</span>
-      <span aria-hidden="true" className={styles.note}>{forecast.note}</span>
+      <span aria-hidden="true" className={styles.note} data-words={forecast.note.includes(' · ') ? undefined : ''}>{forecast.note.includes(' · ') ? forecast.note : forecast.note.split(' ').map((word, i) => <span key={i}>{word}</span>)}</span>
     </div> : forecast === null && candidate && <div className={styles.forecast} />}
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}

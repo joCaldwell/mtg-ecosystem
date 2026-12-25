@@ -8,7 +8,8 @@ export function routeIdentity(route: Route): string {
   if (route.page === "shared") return `shared:${route.slug}`;
   if (route.page === "user") return `user:${route.handle}`;
   if (route.page === "playgroup") return `playgroup:${route.id}`;
-  if (route.page === "join") return `join:${route.code}`;
+  if (route.page === "play" && route.lobby) return `lobby:${route.lobby}`;
+  if (route.page === "join") return `${route.game ? "game" : "join"}:${route.code}`;
   return route.page;
 }
 

@@ -14,9 +14,10 @@ pub use advice::{
     PaymentAdviceRequest, PaymentAdviceResponse,
 };
 pub use autopilot::{
-    AbilityKey, AutoPay, AutopilotRequest, AutopilotResult, DeclareWhy, PassRule, PassStops,
-    PassYield, PilotAbility, PilotNamed, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
-    PilotWhy, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
+    AbilityKey, AnswerRule, AutoPay, AutopilotRequest, AutopilotResult, DeclareWhy, PassRule,
+    PassStops, PassYield, PilotAbility, PilotNamed, PilotPass, PilotQuestion, PilotStackEntry,
+    PilotStatus, PilotVerdict, PilotWhy, RuleWhose, StackRule, StopWhy, TriggerKey,
+    TriggerQuestion, Verdict, YieldUntil,
 };
 pub use card_names::{CardNamesRequest, CardNamesResponse};
 pub use mtg_core::{PlannedMana, ReservePick};

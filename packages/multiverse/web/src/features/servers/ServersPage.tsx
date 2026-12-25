@@ -15,7 +15,7 @@ const ended = (game: GameView) => game.state === "completed" || game.state === "
 
 function gameState(game: GameView): string {
   if (game.outcome?.kind === "draw") return "Draw";
-  if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Seat ${game.outcome.winner + 1} won`;
+  if (game.outcome?.kind === "win") return game.outcome.winner === game.viewer ? "You won" : `${game.seats[game.outcome.winner]?.handle ?? `Seat ${game.outcome.winner + 1}`} won`;
   if (game.pause === "owner_ended") return "Ended by you";
   if (game.state === "completed") return "Complete";
   if (game.state === "interrupted") return "Interrupted";
@@ -146,12 +146,13 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
-        const bots = game.seats.length - 1;
+        const names = game.seats.map(s => s.seat === game.viewer ? "You" : s.handle ?? "Bot");
         return <li key={game.id} className={styles.game}>
-          <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
-          <span className={styles.seats} aria-label={`You and ${bots} automated ${bots === 1 ? "seat" : "seats"}`}>
-            <span className={`${styles.seat} ${styles.you}`} aria-hidden="true">Y</span>
-            {Array.from({ length: bots }, (_, seat) => <span key={seat} className={styles.seat} aria-hidden="true">B</span>)}
+          <DeckThumbnail cards={deck?.commander_art ?? game.seats[game.viewer]?.art} className={styles.art} />
+          <span className={styles.seats} aria-label={names.join(", ")}>
+            {names.map((name, i) => <span key={i} title={name} className={i === game.viewer ? `${styles.seat} ${styles.you}` : styles.seat} aria-hidden="true">
+              {name[0]?.toUpperCase()}
+            </span>)}
           </span>
           <span className={styles.gameText}>
             <span className={styles.deck}>{"precon" in game.deck ? game.deck.name : deck?.name ?? "Deck"}</span>
