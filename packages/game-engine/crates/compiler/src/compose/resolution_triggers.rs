@@ -8,7 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::takes::{Creator, Source, Takes};
 use super::*;
-use crate::rules::card_result::{ResultFamily, ThisWay, this_way};
+use crate::rules::card_result::{Did, ThisWay, this_way};
 use kir::{EventPattern, NamedTurn, Node, PlayerExpr, Until, WaitTimes, Waits};
 use mtg_contracts::{BeginningStep, TriggerCondition, TriggeredAbility};
 use std::rc::Rc;
@@ -625,7 +625,7 @@ fn discarded_this_way(trigger: &ast::EffectCreateReflexiveTrigger) -> Option<Thi
     match trigger.event.as_ref() {
         Event::EventResult(result) => this_way(&result.of)
             .ok()?
-            .filter(|way| way.family == ResultFamily::Discard),
+            .filter(|way| way.did == Did::Event(ast::ObjectRelationEventResultEvent::Discard)),
         _ => None,
     }
 }

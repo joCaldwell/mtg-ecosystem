@@ -117,7 +117,7 @@ impl ManaOutput {
             self.amount,
             kir::Amount::Var {
                 of: kir::Ref::Past {
-                    of: kir::Past::Cost,
+                    of: kir::Past::Cost { .. },
                     role: kir::StepRole::Amount,
                     ..
                 }

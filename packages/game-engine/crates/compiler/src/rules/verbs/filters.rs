@@ -54,11 +54,13 @@ pub(super) fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Resu
         // a spell's additional cost or an ability's, as the account linked
         // it; the checker admits it only where the cost records exactly one
         // object.
-        ast::ObjectRef::Related(_) if crate::references::names_cost(object) => Ok(Ref::Past {
-            of: kir::Past::Cost,
-            role: kir::StepRole::Objects,
-            side: Some(kir::Side::Was),
-        }),
+        ast::ObjectRef::Related(_) if let Some(of) = crate::references::paid_as(object) => {
+            Ok(Ref::Past {
+                of,
+                role: kir::StepRole::Objects,
+                side: Some(kir::Side::Was),
+            })
+        }
         ast::ObjectRef::Related(_)
             if crate::references::object(object).and_then(|r| r.event_object_role())
                 == Some(kir::EventObjectRole::Sacrificed) =>

@@ -306,7 +306,7 @@ impl<'a> Binder<'a> {
             }
             // CR 602.2b, 608.2h: the number the cost paid.
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Amount,
                 ..
             } => match (self.removed, self.entry) {

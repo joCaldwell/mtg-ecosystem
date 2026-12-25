@@ -198,7 +198,7 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 counters: vec![],
                 attacking: Some(kir::AttackEntry::SameAs {
                     object: Ref::Past {
-                        of: kir::Past::Cost,
+                        of: kir::Past::COST,
                         role: StepRole::Objects,
                         side: None,
                     },

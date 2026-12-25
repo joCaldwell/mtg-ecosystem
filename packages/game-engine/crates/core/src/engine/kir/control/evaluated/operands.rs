@@ -292,11 +292,11 @@ pub(in crate::engine) fn measured_object(
             ))
         }
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Objects,
             ..
         } => txn
-            .paid_cost_object(entry)
+            .paid_cost_object(entry, *term)
             .cloned()
             .map(Some)
             .ok_or_else(|| "missing paid cost result".into()),
@@ -472,11 +472,11 @@ fn evaluated_object(
             _ => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Objects,
             ..
         } => {
-            txn.paid_cost_object(entry)
+            txn.paid_cost_object(entry, *term)
                 .ok_or("missing paid cost result")?
                 .object
         }

@@ -51,18 +51,21 @@ impl RulesTxn {
     pub(in crate::engine) fn paid_cost_object<'e>(
         &self,
         entry: &'e StackInstance,
+        term: Option<u8>,
     ) -> Option<&'e ObjectBefore> {
-        paid_cost_object(self, entry)
+        paid_object(self, entry, term).map(|(_, paid)| &paid.before)
     }
 
-    /// CR 118.8, 608.2h: every object paid for the one chosen-object cost.
+    /// CR 118.8, 608.2h: every object paid for one chosen-object cost.
     pub(in crate::engine) fn paid_cost_objects<'e>(
         &self,
         entry: &'e StackInstance,
+        term: Option<u8>,
     ) -> Result<impl Iterator<Item = &'e ObjectBefore> + use<'e>, String> {
         let paid = self.chosen_paid_objects(entry)?;
         // CR 107.3a: an announced 0 takes nothing.
-        let paid = paid.first().map_or(&[][..], |(_, paid)| *paid);
+        let term = usize::from(term.unwrap_or(0));
+        let paid = paid.get(term).map_or(&[][..], |(_, paid)| *paid);
         Ok(paid.iter().map(|paid| &paid.before))
     }
 
@@ -317,46 +320,38 @@ fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
     })
 }
 
-fn paid_cost_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e ObjectBefore> {
-    paid_object(txn, entry).map(|paid| &paid.before)
-}
-
 /// Scalar reads exclude total-power costs, even if one object paid.
-fn paid_object<'e>(txn: &RulesTxn, entry: &'e StackInstance) -> Option<&'e PaidObject> {
-    match txn.chosen_paid_objects(entry).ok()?.first()? {
-        (cost, [object]) if cost.single() => Some(object),
+fn paid_object<'e>(
+    txn: &RulesTxn,
+    entry: &'e StackInstance,
+    term: Option<u8>,
+) -> Option<(Things, &'e PaidObject)> {
+    let paid = txn.chosen_paid_objects(entry).ok()?;
+    match paid.into_iter().nth(usize::from(term.unwrap_or(0)))? {
+        (cost, [object]) if cost.single() => Some((cost, object)),
         _ => None,
     }
 }
 
-/// CR 707.10. Copy the entire original total-power cohort, never a source tap.
+/// CR 707.10: a copy has what was paid for the original, by the terms the
+/// text can name: a spell's printed ones, an ability's all. Never a source
+/// tap.
 fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObject>, String> {
-    let activated = entry.kind.activated().is_some();
-    if activated && paid_object_costs(txn, entry)?.len() > 1 {
-        return Ok(vec![]);
-    }
-    let cost = match entry.kind {
-        StackKind::Spell => txn.stack_definition(entry)?.printed_cost_object().cloned(),
-        StackKind::Activated { .. } => txn.paid_object_cost(entry)?,
-        _ => None,
+    let paid = chosen_paid_objects(txn, entry)?;
+    let named = match entry.kind {
+        StackKind::Spell => txn.stack_definition(entry)?.required_objects().count(),
+        StackKind::Activated { .. } => paid.len(),
+        _ => 0,
     };
-    match cost {
-        Some(c) if c.act == Act::Tap && c.together.is_some() && activated => {
-            Ok(chosen_payment(txn, entry)?.to_vec())
-        }
-        Some(c) if c.single() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
-        // CR 707.10: a copy of a spell copies what was paid for it.
-        Some(_) if !activated => Ok((chosen_paid_objects(txn, entry)?.first())
-            .map(|(_, paid)| paid.to_vec())
-            .unwrap_or_default()),
-        _ => Ok(vec![]),
-    }
+    Ok((paid.into_iter().take(named))
+        .flat_map(|(_, paid)| paid.to_vec())
+        .collect())
 }
 
 fn paid_cost_amount(txn: &RulesTxn, entry: &StackInstance) -> Result<Quantity, String> {
     match (
         &entry.declaration.counter_removal,
-        txn.paid_cost_object(entry),
+        txn.paid_cost_object(entry, None),
     ) {
         (Some(removal), _) if entry.payment.paid.is_some() => Ok(removal.count.clone()),
         (None, Some(_)) => Ok(Quantity::from(1)),
@@ -369,27 +364,21 @@ fn paid_object_cost(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Thin
 }
 
 /// The chosen-object costs an invocation's payment pays. CR 707.10: a spell
-/// copy holds its original's one printed object.
+/// copy holds its original's printed ones.
 fn paid_object_costs(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<Things>, String> {
     if txn.is_spell_copy(entry) {
         return Ok(txn
             .stack_definition(entry)?
-            .printed_cost_object()
+            .required_objects()
             .cloned()
-            .into_iter()
             .collect());
     }
-    let costs: Vec<_> = (txn.choosing_terms(entry)?.into_iter())
+    Ok((txn.choosing_terms(entry)?.into_iter())
         .filter_map(|term| match term {
             CostTerm::Things(cost) => Some(cost),
             _ => None,
         })
-        .collect();
-    // An ability copy has none of several: no text reads them.
-    Ok(match entry.copy_of {
-        Some(_) if costs.len() > 1 => vec![],
-        _ => costs,
-    })
+        .collect())
 }
 
 fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
@@ -436,6 +425,7 @@ impl PaidObject {
         program: &SpellProgram,
         context: mtg_contracts::kir::Context,
         action: Act,
+        term: Option<u8>,
     ) -> Result<Option<Box<publish::PaymentReads>>, String> {
         use mtg_contracts::kir::{CostRead, cost_reads};
         let (object, stat_final) = match &self.outcome {
@@ -449,11 +439,27 @@ impl PaidObject {
             None
         };
         let stat = match reads {
-            Some(Some(CostRead::Stat(stat))) => Some(txn.stat_of(&self.before, stat)),
+            Some(Some(CostRead::Stat { term: of, stat })) if of == term => {
+                Some(txn.stat_of(&self.before, stat))
+            }
             _ => None,
         };
         Ok(publish::PaymentReads::payment(txn, object, action, stat))
     }
+}
+
+/// CR 118.10: with several terms, the text says which one's object it reads.
+pub(in crate::engine) fn read_term(
+    program: &SpellProgram,
+    context: mtg_contracts::kir::Context,
+) -> Result<Option<u8>, String> {
+    use mtg_contracts::kir::{CostRead, cost_reads};
+    Ok(
+        match cost_reads(program, context, false).map_err(|e| e.to_string())? {
+            Some(CostRead::Stat { term, .. }) => term,
+            _ => None,
+        },
+    )
 }
 
 pub(in crate::engine) fn payment_reads(
@@ -479,17 +485,15 @@ pub(in crate::engine) fn payment_reads(
     if entry.declaration.paid.is_empty() {
         return Ok(None);
     }
-    let Some(paid) = paid_object(txn, entry) else {
-        return Ok(None);
-    };
-    let action = txn
-        .paid_object_cost(entry)?
-        .ok_or("missing paid object cost")?
-        .act;
     let context = if entry.kind.is_spell() {
         Context::Spell
     } else {
         Context::Activated
     };
-    paid.bound_reads(txn, txn.program_for(entry)?, context, action)
+    let program = txn.program_for(entry)?;
+    let term = read_term(program, context)?;
+    let Some((cost, paid)) = paid_object(txn, entry, term) else {
+        return Ok(None);
+    };
+    paid.bound_reads(txn, program, context, cost.act, term)
 }

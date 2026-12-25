@@ -90,7 +90,7 @@ pub struct Env<'a> {
     /// The event of a triggered ability (CR 603.2).
     pub event: Option<&'a EventPattern>,
     /// CR 601.2h, 602.2b, 118.8: what the invocation's cost records, which
-    /// `Past::Cost` reads.
+    /// `Past::Cost { .. }` reads.
     pub paid: PaidObjects,
     /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
     pub exiles_source: bool,
@@ -236,28 +236,49 @@ fn check_step(
     Ok(walk.out)
 }
 
-/// The objects a cost records as paid.
+/// The objects a cost records as paid, by the terms that take chosen ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaidObjects {
-    None,
-    One,
-    /// Any number of them, all by one instruction of the cost.
-    Many,
+    Terms {
+        count: u8,
+        /// A bit for each term that takes exactly one.
+        single: u32,
+    },
     /// Admission of the whole definition decides it.
     Undecided,
 }
 
 impl PaidObjects {
-    pub(crate) fn of<'c>(mut costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
-        match (costs.next(), costs.next()) {
-            (Some(cost), None) if cost.single() => Self::One,
-            (Some(_), None) => Self::Many,
-            _ => Self::None,
+    #[allow(non_upper_case_globals)]
+    pub const None: Self = Self::Terms {
+        count: 0,
+        single: 0,
+    };
+
+    pub(crate) fn of<'c>(costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
+        let (mut count, mut single) = (0, 0);
+        for cost in costs {
+            single |= u32::from(cost.single()) << count;
+            count += 1;
+        }
+        Self::Terms { count, single }
+    }
+
+    /// CR 601.2h: whether it records what `term` took, and whether that is
+    /// one object. A cost of one term has no need to say which.
+    fn took(self, term: Option<u8>) -> Option<bool> {
+        match (self, term) {
+            (Self::Undecided, _) => Some(true),
+            (Self::Terms { count: 1, single }, None) => Some(single == 1),
+            (Self::Terms { count, single }, Some(term)) if count > 1 && term < count => {
+                Some(single >> term & 1 == 1)
+            }
+            _ => None,
         }
     }
 
-    fn one(self) -> bool {
-        matches!(self, Self::One | Self::Undecided)
+    fn one(self, term: Option<u8>) -> bool {
+        self.took(term) == Some(true)
     }
 }
 

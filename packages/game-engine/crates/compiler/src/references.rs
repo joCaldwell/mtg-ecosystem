@@ -36,10 +36,10 @@ use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
-    filter_control, library_owner, measures_own_cast, names_attached_host, names_cost,
-    names_objects_of, names_remainder, names_result, names_source, names_target_of, object, other,
-    paid, path, player, player_path, possessive, recipient, step_result, unread_exclusion,
-    zone_owner,
+    filter_control, library_owner, measures_own_cast, names_attached_host, names_objects_of,
+    names_remainder, names_result, names_source, names_target_of, object, other, paid, paid_as,
+    path, payment_at, player, player_path, possessive, recipient, removed_as_cost, step_result,
+    unread_exclusion, zone_owner,
 };
 pub(crate) use tracking::{
     PrefixPick, defer_x_to_payment, each_player_performs, enclosed, hand_inspection, inspected,
@@ -110,7 +110,7 @@ struct Held {
     /// CR 608.2c: what a filter's printed "other" excludes, at `/other`.
     other: Option<Resolved>,
     /// A filter's "sacrificed this way" names what the cost took.
-    paid: bool,
+    paid: Option<mtg_contracts::kir::Past>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -176,6 +176,11 @@ struct Table {
     /// CR 107.3: each "If you do" sentence (an archive path) that reads the
     /// X of its optional payment ([`payment_binds_x`]).
     kept_x: HashMap<String, KeptX>,
+    /// CR 118.10: each cost that takes chosen objects, by its path in the
+    /// archive, in printed order ([`paid_at`]).
+    chosen_costs: Vec<String>,
+    /// CR 122.1: each cost that removes counters, and which.
+    removals: Vec<(String, ast::ObjectFilterCounterConstraintsItemCounter)>,
     /// CR 118.12: the sacrifices and exiles that are costs ([`payment`]).
     payments: HashSet<String>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
@@ -204,6 +209,43 @@ struct KeptX {
 }
 
 impl Table {
+    /// CR 601.2h, 602.2b: the payment `resolved` names: an object, or the
+    /// number, a term of a cost took. The invocation's own cost, or a
+    /// spell's additional cost in an earlier block of the face.
+    fn payment(&self, resolved: &Resolved) -> Option<mtg_contracts::kir::Past> {
+        let RefEntry::Ref(entry) = &resolved.entry else {
+            return None;
+        };
+        match entry.r#ref.as_ref() {
+            ResolvedRef::Past(past) => self.paid_at(past.path()?),
+            _ => None,
+        }
+    }
+
+    /// CR 118.10: the payment of the term at the archive path `at`, or of what
+    /// it acts on. A quoted ability has its own costs (CR 113.10); a payment
+    /// an instruction asks for is a step.
+    fn paid_at(&self, at: &str) -> Option<mtg_contracts::kir::Past> {
+        let (ability, term) = at.rsplit_once("/costs/")?;
+        let holds = ability.is_empty()
+            || ability.ends_with("/ability")
+            || (ability.rsplit_once('/')).is_some_and(|(list, _)| list.ends_with("/abilities"));
+        if !holds {
+            return None;
+        }
+        let term = term.split('/').next()?;
+        let costs = format!("{ability}/costs/");
+        let own: Vec<_> = (self.chosen_costs.iter())
+            .filter_map(|cost| cost.strip_prefix(&costs))
+            .collect();
+        Some(mtg_contracts::kir::Past::Cost {
+            term: (own.len() > 1)
+                .then(|| own.iter().position(|cost| *cost == term))
+                .flatten()
+                .and_then(|index| u8::try_from(index).ok()),
+        })
+    }
+
     /// Whether the object at `path` is the spell of a "mana spent to cast"
     /// amount.
     fn measures_spent_mana(&self, path: &str) -> bool {
@@ -343,6 +385,19 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
     };
     let mut selections = HashMap::new();
     ability.visit_operands(|path, node| {
+        let ast::AbilityNode::Cost(cost) = node else {
+            return;
+        };
+        if crate::compose::costs::takes_chosen(cost) {
+            table.chosen_costs.push(path.to_owned());
+        }
+        if let ast::Cost::RemoveCounters(removal) = cost {
+            table
+                .removals
+                .push((path.to_owned(), (*removal.counter).clone()));
+        }
+    });
+    ability.visit_operands(|path, node| {
         if let Some(id) = selection(&node) {
             selections.insert(path.to_owned(), id.to_owned());
             if let ast::AbilityNode::Player(who) = node {
@@ -377,7 +432,10 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };
-        let paid = matches!(node, Node::Filter(_)) && child("relation").is_some();
+        let paid = (matches!(node, Node::Filter(_))
+            .then(|| child("relation"))
+            .flatten())
+        .and_then(|resolved| table.payment(&resolved));
         let other_target = match node {
             Node::Object(ast::ObjectRef::Target(target))
                 if target.selection_id.is_some() && target.filter.other == Some(true) =>
@@ -436,7 +494,7 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
                 zone_owner: None,
                 distinct_target: None,
                 other: None,
-                paid: false,
+                paid: None,
             },
         );
     });

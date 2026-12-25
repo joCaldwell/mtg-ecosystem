@@ -655,10 +655,10 @@ impl<'a> Binder<'a> {
             } => (None, filter),
             SetExpr::One { object } => return self.found_one(txn, object),
             SetExpr::Past {
-                of: Past::Cost,
+                of: Past::Cost { term },
                 filter,
                 ..
-            } => return self.found_paid(txn, filter),
+            } => return self.found_paid(txn, *term, filter),
             set => return self.found_before(txn, set),
         };
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
@@ -775,6 +775,7 @@ impl<'a> Binder<'a> {
     fn found_paid<'t>(
         &self,
         txn: &'t RulesTxn,
+        term: Option<u8>,
         filter: &Pred,
     ) -> Result<Resolved<Vec<Found<'t>>>, String> {
         let entry = self.entry.ok_or("a paid group before its cost is paid")?;
@@ -783,7 +784,7 @@ impl<'a> Binder<'a> {
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         };
         let mut found = vec![];
-        for facts in txn.paid_cost_objects(entry)? {
+        for facts in txn.paid_cost_objects(entry, term)? {
             if meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
                 found.push(Found::Last(Cow::Owned(facts.clone())));
             }
@@ -876,7 +877,7 @@ impl<'a> Binder<'a> {
                     set,
                     SetExpr::Matching { .. }
                         | SetExpr::Past {
-                            of: Past::Linked { .. } | Past::Cost,
+                            of: Past::Linked { .. } | Past::Cost { .. },
                             ..
                         }
                 ) =>

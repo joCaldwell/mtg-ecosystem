@@ -367,7 +367,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
 /// CR 601.2h, 118.8: only a printed additional cost of chosen objects names
 /// cost objects.
 pub(crate) fn spell_cost_object(d: &Definition) -> PaidObjects {
-    PaidObjects::of(d.printed_cost_object().into_iter())
+    PaidObjects::of(d.required_objects())
 }
 
 /// CR 602.2b, 118.8: an activation's cost records the objects its one term

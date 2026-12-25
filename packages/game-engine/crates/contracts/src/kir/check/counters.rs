@@ -479,7 +479,10 @@ impl Walk<'_, '_> {
                 | Ref::AttachedTo
                 | Ref::EventObject { .. }
                 | Ref::BoundVar { .. }
-                | Ref::Past { of: Past::Cost, .. } => {}
+                | Ref::Past {
+                    of: Past::Cost { .. },
+                    ..
+                } => {}
                 Ref::Target { .. } => self.audit_counter_targets(on)?,
                 _ => return unaudited("counter recipient"),
             },

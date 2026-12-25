@@ -372,7 +372,7 @@ pub(super) fn validate_taken(
                 held
             }
             Past::Step { id: of } => step_holds(txn, creator, row, trigger, taken, of)?,
-            Past::Cost | Past::Shown { .. } | Past::Linked { .. } => false,
+            Past::Cost { .. } | Past::Shown { .. } | Past::Linked { .. } => false,
         };
         if !holds {
             return Err("delayed trigger taken entry invariant".into());

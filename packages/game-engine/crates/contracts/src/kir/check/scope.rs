@@ -127,7 +127,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     self.names_target(*slot, *member);
                 }
                 Ref::Past {
-                    of: of @ (Past::Step { .. } | Past::Cost),
+                    of: of @ (Past::Step { .. } | Past::Cost { .. }),
                     ..
                 } => {
                     self.past_reads.insert(*of);
@@ -297,7 +297,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             // information once it has left (CR 608.2h). A trigger pays no
             // cost.
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { term },
                 role,
                 ..
             } => {
@@ -305,10 +305,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     && self.env.context == Context::Activated
                     && !self.env.granted
                     && self.env.chosen_counter_removal
-                    && !self.env.paid.one();
+                    && !self.env.paid.one(*term);
                 if !removal_amount
                     && (self.env.context == Context::Triggered
-                        || !self.env.paid.one()
+                        || !self.env.paid.one(*term)
                         || self.env.chosen_counter_removal)
                 {
                     return scope("invocation cost records no single object");

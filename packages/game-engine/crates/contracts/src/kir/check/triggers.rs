@@ -158,7 +158,7 @@ impl Walk<'_, '_> {
                 | Past::Next {
                     of: Next::Resolving,
                 }
-                | Past::Cost
+                | Past::Cost { .. }
                 | Past::Shown { .. }
                 | Past::Linked { .. } => {}
             }
@@ -229,7 +229,7 @@ impl Walk<'_, '_> {
             Past::Next {
                 of: Next::Resolving,
             } => unaudited("delayed trigger takes its own spell"),
-            Past::Cost | Past::Shown { .. } | Past::Linked { .. } => {
+            Past::Cost { .. } | Past::Shown { .. } | Past::Linked { .. } => {
                 unaudited("delayed trigger takes no proved objects")
             }
         }

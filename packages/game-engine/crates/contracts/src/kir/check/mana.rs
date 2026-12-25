@@ -585,7 +585,7 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         Amount::Var {
             of:
                 Ref::Past {
-                    of: Past::Cost,
+                    of: Past::Cost { .. },
                     role: StepRole::Amount,
                     ..
                 },

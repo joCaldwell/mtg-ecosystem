@@ -96,75 +96,85 @@ pub(super) fn reached(id: u32, zone: kir::ZoneExpr) -> SetExpr {
     }
 }
 
-/// The action whose result a printed "this way" names.
+/// What a printed "this way" says was done to the objects it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResultFamily {
-    Draw,
-    Discard,
-    Mill,
-    /// CR 406.2: a move to exile.
-    Exile,
-    /// CR 400.3: a move to a hand or onto the battlefield.
-    Return,
-    /// CR 701.8a: the permanents a destruction moved off the battlefield.
-    Destroy,
-    /// CR 701.21a.
-    Sacrifice,
-    /// CR 122.1, 609.3.
-    RemoveCounters,
-    /// CR 701.26a.
-    Tap,
-    /// CR 122.6.
-    PutCounters,
-    /// CR 400.3, 614.6: any action that puts its objects into a graveyard.
-    ToGraveyard,
-    /// CR 120.1: the objects an instruction dealt damage to.
+pub(crate) enum Did {
+    Event(ast::ObjectRelationEventResultEvent),
+    /// CR 400.3, 614.6: any action that puts its objects into this zone.
+    Reached(ast::Zone),
+    /// CR 120.1.
     Damage,
+    /// CR 122.1, 122.6, 609.3.
+    Counters {
+        put: bool,
+    },
 }
 
-impl ResultFamily {
-    fn produces(self, verb: &Verb) -> bool {
-        match (self, verb) {
-            (Self::Draw, Verb::Draw { .. }) => true,
-            (Self::Discard, Verb::Discard { .. }) | (Self::Mill, Verb::Mill { .. }) => true,
-            (
-                Self::Exile,
+impl Did {
+    /// CR 608.2c: whether that is what `verb` does, by its own row.
+    fn by(self, verb: &Verb) -> bool {
+        use ast::ObjectRelationEventResultEvent as Event;
+        use kir::{EvaluatedVerb as Kind, Home, ZoneExpr};
+        let row = verb.row();
+        let home = |zone: ast::Zone| match (zone, &row.leaves) {
+            _ if !row.moves => false,
+            (_, kir::Leaves::Things { home, .. }) => match zone {
+                ast::Zone::Graveyard => *home == Home::Public,
                 // CR 406.3a: cards exiled face down have nothing to read.
-                Verb::Move {
-                    to:
-                        Destination::Exile {
-                            face_down: false, ..
-                        }
-                        | Destination::ExileUntilSourceLeaves,
-                    ..
-                },
-            ) => verb.row().evaluated.is_some(),
-            (Self::Exile, Verb::ExileLibraryTop { .. })
-            | (Self::Destroy, Verb::Destroy { .. })
-            | (Self::Sacrifice, Verb::Sacrifice { .. })
-            | (Self::RemoveCounters, Verb::RemoveCounters { .. })
-            | (Self::Tap, Verb::Tap { .. })
-            | (Self::Damage, Verb::Damage { .. })
-            | (Self::PutCounters, Verb::PutCounters { .. })
-            | (
-                Self::ToGraveyard,
-                Verb::Mill { .. }
-                | Verb::Destroy { .. }
-                | Verb::Sacrifice { .. }
-                | Verb::Discard { .. }
-                | Verb::Move {
-                    to: Destination::OwnerGraveyard,
-                    ..
-                },
-            ) => true,
-            (
-                Self::Return,
-                Verb::Move {
-                    to: Destination::OwnerHand | Destination::Battlefield { .. },
-                    ..
-                },
-            ) => verb.row().evaluated.is_some(),
+                ast::Zone::Exile => {
+                    *home == Home::Reached(ZoneExpr::Exile)
+                        && !matches!(
+                            verb,
+                            Verb::Move {
+                                to: Destination::Exile {
+                                    face_down: true,
+                                    ..
+                                } | Destination::ExileLinkedToSource { .. },
+                                ..
+                            }
+                        )
+                }
+                ast::Zone::Battlefield => *home == Home::Reached(ZoneExpr::Battlefield),
+                ast::Zone::Hand => matches!(
+                    verb,
+                    Verb::Move {
+                        to: Destination::OwnerHand,
+                        ..
+                    }
+                ),
+                _ => false,
+            },
             _ => false,
+        };
+        let kind = |kind| row.kind == Some(kind);
+        match self {
+            Self::Event(event) => match event {
+                Event::Draw => kind(Kind::Draw),
+                Event::Discard => kind(Kind::Discard),
+                Event::Mill => kind(Kind::Mill),
+                Event::Exile => home(ast::Zone::Exile),
+                Event::Return => home(ast::Zone::Hand) || home(ast::Zone::Battlefield),
+                // CR 700.4: "died" is put into a graveyard from the battlefield.
+                Event::Destroy | Event::Die => kind(Kind::Destroy),
+                Event::Sacrifice => kind(Kind::Sacrifice),
+                Event::Tap => matches!(verb, Verb::Tap { .. }),
+                Event::Counter => kind(Kind::Counter),
+                Event::Create => kind(Kind::CreateTokens),
+                Event::Cast => kind(Kind::Play),
+                Event::Reveal | Event::Choose | Event::Goad => false,
+            },
+            // "Put into your hand" and "put onto the battlefield" are said of
+            // either.
+            Self::Reached(ast::Zone::Hand | ast::Zone::Battlefield) => {
+                Self::Event(Event::Return).by(verb)
+            }
+            Self::Reached(zone) => home(zone),
+            Self::Damage => kind(Kind::Damage),
+            Self::Counters { put } => kind(if put {
+                Kind::PutCounters
+            } else {
+                Kind::RemoveCounters
+            }),
         }
     }
 }
@@ -181,7 +191,7 @@ pub(crate) enum Arrival<'a> {
 /// What a printed "this way" names: the action, the filter without it, the
 /// zone the objects must have reached, and the player who acted.
 pub(crate) struct ThisWay<'a> {
-    pub(crate) family: ResultFamily,
+    pub(crate) did: Did,
     filter: ast::ObjectFilter,
     reached: Option<Arrival<'a>>,
     pub(crate) who: Option<&'a ast::PlayerRef>,
@@ -196,65 +206,64 @@ pub(crate) fn this_way(filter: &ast::ObjectFilter) -> Result<Option<ThisWay<'_>>
         let mut filter = filter.clone();
         filter.damage_history = None;
         return Ok(Some(ThisWay {
-            family: ResultFamily::Damage,
+            did: Did::Damage,
             filter,
             reached: None,
             who: None,
         }));
     }
-    let (family, reached, who) = match filter.relation.as_deref() {
+    let (did, reached, who) = match filter.relation.as_deref() {
         Some(ast::ObjectRelation::EventResult(relation)) => {
-            let family = match relation.event {
-                Event::Discard => ResultFamily::Discard,
-                Event::Mill => ResultFamily::Mill,
+            let this_way = relation.scope == ast::ObjectRelationEventResultScope::ThisWay;
+            match relation.event {
                 // Another exile or return relation ("the exiled card", "cards
                 // exiled with") belongs to its own lowerer.
-                Event::Exile | Event::Return
-                    if relation.scope != ast::ObjectRelationEventResultScope::ThisWay =>
-                {
-                    return Ok(None);
-                }
-                Event::Exile => ResultFamily::Exile,
-                Event::Return => ResultFamily::Return,
-                // CR 700.4: "died" is put into a graveyard from the battlefield.
-                Event::Destroy | Event::Die => ResultFamily::Destroy,
-                Event::Sacrifice => ResultFamily::Sacrifice,
-                Event::Tap => ResultFamily::Tap,
-                _ => return Ok(None),
-            };
-            if relation.scope != ast::ObjectRelationEventResultScope::ThisWay
-                || relation.period.is_some()
-            {
-                return Err(operand("result", "qualified_event_result"));
+                Event::Exile | Event::Return if !this_way => return Ok(None),
+                Event::Discard
+                | Event::Mill
+                | Event::Exile
+                | Event::Return
+                | Event::Destroy
+                | Event::Die
+                | Event::Sacrifice
+                | Event::Tap => {}
+                Event::Draw
+                | Event::Cast
+                | Event::Reveal
+                | Event::Counter
+                | Event::Choose
+                | Event::Create
+                | Event::Goad => return Ok(None),
+            }
+            if !this_way || relation.period.is_some() {
+                return Err(operand("this_way", "qualified"));
             }
             let reached = (relation.event == Event::Die).then_some(Arrival::Graveyard(&Any));
-            (family, reached, relation.who.as_deref())
+            (Did::Event(relation.event), reached, relation.who.as_deref())
         }
         Some(ast::ObjectRelation::ZoneChange(change)) if change.scope.is_some() => {
             let to = &*change.to;
-            let (family, reached) = match (to.zone, to.owner.as_deref()) {
+            let reached = match (to.zone, to.owner.as_deref()) {
                 _ if to.depth.is_some() || to.position.is_some() => {
-                    return Err(operand("result", "destination"));
+                    return Err(operand("this_way", "destination"));
                 }
-                (ast::Zone::Graveyard, Some(owner)) => {
-                    (ResultFamily::ToGraveyard, Arrival::Graveyard(owner))
-                }
-                (ast::Zone::Hand, Some(Your)) => (ResultFamily::Return, Arrival::YourHand),
-                (ast::Zone::Battlefield, None) => (ResultFamily::Return, Arrival::Battlefield),
-                (ast::Zone::Exile, None) => (ResultFamily::Exile, Arrival::Exile),
-                _ => return Err(operand("result", "destination")),
+                (ast::Zone::Graveyard, Some(owner)) => Arrival::Graveyard(owner),
+                (ast::Zone::Hand, Some(Your)) => Arrival::YourHand,
+                (ast::Zone::Battlefield, None) => Arrival::Battlefield,
+                (ast::Zone::Exile, None) => Arrival::Exile,
+                _ => return Err(operand("this_way", "destination")),
             };
             if change.period.is_some() || change.who.is_some() || change.from.is_some() {
-                return Err(operand("result", "qualified_zone_change"));
+                return Err(operand("this_way", "zone_change"));
             }
-            (family, Some(reached), None)
+            (Did::Reached(to.zone), Some(reached), None)
         }
         _ => return Ok(None),
     };
     let mut filter = filter.clone();
     filter.relation = None;
     Ok(Some(ThisWay {
-        family,
+        did,
         filter,
         reached,
         who,
@@ -306,13 +315,19 @@ impl ThisWay<'_> {
             // sacrificed was theirs.
             (Some(who), Some(PlayerExpr::EachPlayer))
                 if !who.is_group()
-                    && matches!(self.family, ResultFamily::Discard | ResultFamily::Sacrifice) =>
+                    && matches!(
+                        self.did,
+                        Did::Event(
+                            ast::ObjectRelationEventResultEvent::Discard
+                                | ast::ObjectRelationEventResultEvent::Sacrifice
+                        )
+                    ) =>
             {
                 Some(who)
             }
             // CR 608.2: the resolving effect's own controller acts.
             (Some(who), None) if who.is_you() => None,
-            _ => return Err(operand("result", "qualified_event_result")),
+            _ => return Err(operand("this_way", "who")),
         };
         let reached = match self.reached {
             None => None,
@@ -332,7 +347,7 @@ impl ThisWay<'_> {
                     of: acting.expect("a mill's player").clone(),
                 })
             }
-            Some(_) => return Err(operand("result", "unbound_destination_owner")),
+            Some(_) => return Err(operand("this_way", "destination")),
         };
         // CR 608.2h: a permanent that left the battlefield is read as it last
         // existed there, so its filter is a permanent's.
@@ -374,23 +389,22 @@ impl ThisWay<'_> {
 /// the phrase links to.
 pub(crate) fn producer<'a>(
     nodes: impl IntoIterator<Item = &'a kir::Node>,
-    family: ResultFamily,
+    did: Did,
 ) -> Result<usize, Failure> {
-    let is_family = |verb: &Verb| family.produces(verb);
     let mut producer = None;
     for (index, node) in nodes.into_iter().enumerate() {
         let mut count = 0;
-        kir::visit_verbs(node, &mut |verb| count += usize::from(is_family(verb)));
+        kir::visit_verbs(node, &mut |verb| count += usize::from(did.by(verb)));
         // CR 608.2d: an action that was declined or not reached has no result.
         if count > 0
             && (count != 1
-                || !kir::step_of(node).is_some_and(|step| is_family(step.verb))
+                || !kir::step_of(node).is_some_and(|step| did.by(step.verb))
                 || producer.replace(index).is_some())
         {
-            return Err(operand("result", "ambiguous_event_result"));
+            return Err(operand("this_way", "several_steps"));
         }
     }
-    producer.ok_or_else(|| operand("result", "unbound_event_result"))
+    producer.ok_or_else(|| operand("this_way", "no_step"))
 }
 
 /// The one action of the linked instruction at `index`.
@@ -428,10 +442,10 @@ impl Steps for StepCx<'_> {
     }
 }
 
-/// The block's one step of `family`, whose result the step now lowering
+/// The block's one step that did `did`, whose result the step now lowering
 /// reads: its instruction and its name.
-fn link(cx: &mut StepCx<'_>, family: ResultFamily) -> Result<(usize, u32), Failure> {
-    let index = block(cx) + producer(cx.nodes(), family)?;
+fn link(cx: &mut StepCx<'_>, did: Did) -> Result<(usize, u32), Failure> {
+    let index = block(cx) + producer(cx.nodes(), did)?;
     let id = keep(cx, index);
     Ok((index, id))
 }
@@ -442,12 +456,12 @@ pub(super) fn among_this_way(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Pred, Failure> {
-    let way = this_way(filter)?.ok_or_else(|| operand("result", "unbound_event_result"))?;
+    let way = this_way(filter)?.ok_or_else(|| operand("this_way", "no_step"))?;
     if way.reached.is_some() || way.who.is_some() {
-        return Err(operand("result", "qualified_event_result"));
+        return Err(operand("this_way", "who"));
     }
     let mut members = crate::operands::lower_declaration_filter(&way.filter)?;
-    let (_, id) = link(cx, way.family)?;
+    let (_, id) = link(cx, way.did)?;
     let object = Ref::kept(id, kir::StepRole::Objects);
     members.0.insert(0, Atom::Is { object });
     Ok(members)

@@ -148,9 +148,9 @@ impl Site<'_> {
         };
         let object = |at: &str, what: &ast::ObjectRef, read: Read| -> Result<Ref, Failure> {
             let previous = read == Read::Was;
-            if crate::references::names_cost(what) {
+            if let Some(of) = crate::references::paid_as(what) {
                 return Ok(Ref::Past {
-                    of: kir::Past::Cost,
+                    of,
                     role: kir::StepRole::Objects,
                     side: Some(kir::Side::Was),
                 });

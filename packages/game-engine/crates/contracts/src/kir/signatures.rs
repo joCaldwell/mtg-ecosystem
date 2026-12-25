@@ -122,7 +122,7 @@ impl OperandClass {
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::Past { of, .. } => match of {
                 Past::Step { .. } => Self::StepResult,
-                Past::Cost => Self::CostResult,
+                Past::Cost { .. } => Self::CostResult,
                 Past::Event { .. } | Past::Next { .. } => Self::EventObject,
                 Past::Shown { .. } => Self::Bound,
                 Past::Linked { .. } => Self::StepResult,

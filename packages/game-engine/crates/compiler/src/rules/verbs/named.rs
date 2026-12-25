@@ -484,8 +484,8 @@ pub(super) fn facts(
         role: kir::StepRole::Objects,
         side: Some(side),
     };
-    if (result.objects()).is_some_and(|at| at.starts_with("/costs/")) {
-        return Ok(Some(past(kir::Past::Cost, kir::Side::Was)));
+    if let Some(paid) = result.objects().and_then(references::payment_at) {
+        return Ok(Some(past(paid, kir::Side::Was)));
     }
     let Some(found) = step(cx, result) else {
         return Ok(None);

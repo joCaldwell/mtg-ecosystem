@@ -4,6 +4,7 @@ use super::tracking::{selection_of, step_path};
 use super::{BLOCK, Node, Owned, Owner, Resolved, in_quoted, lookup, selection, typed_node};
 use crate::ast;
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
+use mtg_contracts::kir::Past as Paid;
 
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
@@ -97,17 +98,16 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     })
 }
 
-/// CR 601.2h, 602.2b: the account names this object node the one object a
-/// cost term (`/costs/N/what`) acted on: the invocation's own cost, or a
-/// spell's additional cost in an earlier block of the face.
-pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
-    object(node).is_some_and(|resolved| match &resolved.entry {
-        RefEntry::Ref(entry) => match entry.r#ref.as_ref() {
-            ResolvedRef::Past(past) => past.path().is_some_and(|at| at.starts_with("/costs/")),
-            _ => false,
-        },
-        _ => false,
-    })
+/// CR 601.2h, 602.2b: the payment whose objects the account names by this
+/// object node.
+pub(crate) fn paid_as(node: &ast::ObjectRef) -> Option<Paid> {
+    let resolved = object(node)?;
+    BLOCK.with(|block| block.borrow().as_ref()?.payment(&resolved))
+}
+
+/// The payment of the cost term at the archive path `at`.
+pub(crate) fn payment_at(at: &str) -> Option<Paid> {
+    BLOCK.with(|block| block.borrow().as_ref()?.paid_at(at))
 }
 
 /// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
@@ -300,15 +300,28 @@ pub(crate) fn other(node: &ast::ObjectFilter) -> Option<Resolved> {
     })
 }
 
-/// CR 601.2h, 608.2h: a filter's "sacrificed this way" names what the
-/// block's cost took.
-pub(crate) fn paid(node: &ast::ObjectFilter) -> bool {
+/// CR 602.2b, 608.2h: the payment that removed `counter`s, for "each counter
+/// removed this way" in the ability lowering now.
+pub(crate) fn removed_as_cost(
+    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
+) -> Option<Paid> {
+    let quoted = in_quoted();
     BLOCK.with(|block| {
         let block = block.borrow();
-        (block
-            .as_ref()
-            .and_then(|table| table.held(Node::Filter(node))))
-        .is_some_and(|held| held.paid)
+        let table = block.as_ref()?;
+        let mut own = (table.removals.iter())
+            .filter(|(at, kind)| at.starts_with("/costs/") != quoted && kind == counter);
+        let (at, _) = own.next().filter(|_| own.next().is_none())?;
+        table.paid_at(at)
+    })
+}
+
+/// CR 601.2h, 608.2h: a filter's "sacrificed this way" names what the
+/// block's cost took.
+pub(crate) fn paid(node: &ast::ObjectFilter) -> Option<Paid> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        block.as_ref()?.held(Node::Filter(node))?.paid
     })
 }
 

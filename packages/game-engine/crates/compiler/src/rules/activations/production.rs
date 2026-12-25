@@ -53,7 +53,7 @@ pub(super) fn paid_counter_production(
 ) -> Result<ManaProduction, Failure> {
     let removed = Amount::Var {
         of: kir::Ref::Past {
-            of: kir::Past::Cost,
+            of: kir::Past::COST,
             role: kir::StepRole::Amount,
             side: None,
         },

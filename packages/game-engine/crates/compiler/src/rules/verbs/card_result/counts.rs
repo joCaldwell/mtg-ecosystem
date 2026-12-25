@@ -4,7 +4,9 @@ use super::super::{
     Amount, Atom, Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named,
     operand, pilot_player, references,
 };
-use super::{Arrival, ResultFamily, Steps, keep, link, produced, producer, this_way};
+use super::{Arrival, Did, Steps, keep, link, produced, producer, this_way};
+
+use ast::ObjectRelationEventResultEvent as Event;
 
 /// CR 109.4, 608.2h: how many permanents an earlier step destroyed or
 /// exiled were last controlled by `player`. Each is read as it last existed
@@ -20,19 +22,19 @@ pub(in super::super) fn last_controlled_count(
         .filter(|way| {
             way.who.is_none()
                 && matches!(
-                    way.family,
-                    ResultFamily::Destroy | ResultFamily::Exile | ResultFamily::ToGraveyard
+                    way.did,
+                    Did::Event(Event::Destroy | Event::Exile) | Did::Reached(ast::Zone::Graveyard)
                 )
         })
         .ok_or_else(|| operand("result", "last_controller"))?;
     let mut filter =
         crate::operands::lower_permanent_filter(&way.filter, &PlayerExpr::you(cx.context))?;
     filter.0.push(Atom::ControlledBy { player });
-    let (index, id) = link(cx, way.family)?;
+    let (index, id) = link(cx, way.did)?;
     let destination = match way.reached {
         None => None,
         Some(Arrival::Graveyard(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any))
-            if ResultFamily::Destroy.produces(produced(cx, index)) =>
+            if Did::Event(Event::Destroy).by(produced(cx, index)) =>
         {
             Some(kir::ZoneExpr::Graveyards)
         }
@@ -66,7 +68,7 @@ pub(crate) fn count_this_way(
     context: kir::Context,
     targeted: &dyn Fn(&PlayerExpr) -> bool,
 ) -> Result<Option<Amount>, Failure> {
-    use ast::{ObjectRelationEventResultEvent as Event, ObjectRelationEventResultScope::ThisWay};
+    use ast::ObjectRelationEventResultScope::ThisWay;
 
     let number = |of| Amount::Var {
         of: Ref::Past {
@@ -85,24 +87,24 @@ pub(crate) fn count_this_way(
             || relation.period.is_some()
             || !crate::operands::lower_card_filter(&filter)?.is_empty()
         {
-            return Err(operand("result", "qualified_draw_count"));
+            return Err(operand("this_way", "drawn_card"));
         }
-        let at = producer(steps.nodes(), ResultFamily::Draw)?;
+        let at = producer(steps.nodes(), Did::Event(Event::Draw))?;
         return Ok(Some(number(steps.past(at))));
     }
-    if references::paid(filter) {
+    if let Some(of) = references::paid(filter) {
         return Ok(Some(Amount::Count {
-            set: paid_group(filter, context)?,
+            set: paid_group(of, filter, context)?,
         }));
     }
     let Some(way) = this_way(filter)? else {
         return Ok(None);
     };
-    let at = producer(steps.nodes(), way.family)?;
+    let at = producer(steps.nodes(), way.did)?;
     let of = steps.past(at);
     let nodes = steps.nodes();
     let step = kir::step_of(nodes[at]).expect("a checked producer");
-    if way.family == ResultFamily::Tap {
+    if way.did == Did::Event(Event::Tap) {
         // CR 701.26a: every permanent it was picked from passed the filter.
         let refused = || operand("result", "tapped_filter");
         let Some(SetExpr::Matching {
@@ -145,11 +147,10 @@ pub(in super::super) fn linked_count(
 /// CR 601.2h, 608.2h: the objects of `filter` among those the cost took, as
 /// each last was.
 pub(in super::super) fn paid_group(
+    of: kir::Past,
     filter: &ast::ObjectFilter,
     context: kir::Context,
 ) -> Result<SetExpr, Failure> {
-    use ast::ObjectRelationEventResultEvent as Event;
-
     let mut printed = filter.clone();
     let permanents = match printed.relation.take().as_deref() {
         Some(ast::ObjectRelation::EventResult(result)) => match result.event {
@@ -165,7 +166,7 @@ pub(in super::super) fn paid_group(
         crate::operands::lower_card_filter(&printed)?
     };
     Ok(SetExpr::Past {
-        of: kir::Past::Cost,
+        of,
         reached: None,
         filter,
     })
@@ -266,13 +267,10 @@ pub(in super::super) fn counted(
         };
     }
 
-    if producer
-        .strip_prefix("/costs/")
-        .is_some_and(|slot| slot.parse::<usize>().is_ok())
-    {
+    if let Some(of) = references::payment_at(producer) {
         return Ok(Amount::Var {
             of: Ref::Past {
-                of: kir::Past::Cost,
+                of,
                 role: kir::StepRole::Amount,
                 side: None,
             },
@@ -407,7 +405,19 @@ pub(in super::super) fn counters_removed(
         return Err(operand("result", "removed_counter_kind"));
     };
     let kind = crate::operands::object_counter_kind(&counter.r#type)?;
-    let (index, id) = link(cx, ResultFamily::RemoveCounters)?;
+    let number = |of| Amount::Var {
+        of: Ref::Past {
+            of,
+            role: kir::StepRole::Amount,
+            side: None,
+        },
+    };
+    if let Err(none) = producer(cx.nodes(), Did::Counters { put: false }) {
+        return references::removed_as_cost(&removed.counter)
+            .map(number)
+            .ok_or(none);
+    }
+    let (index, id) = link(cx, Did::Counters { put: false })?;
     match cx.program.instructions[index].verb() {
         Some(Verb::RemoveCounters {
             from: SetExpr::One { .. },

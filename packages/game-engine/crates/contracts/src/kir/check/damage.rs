@@ -305,7 +305,7 @@ impl Walk<'_, '_> {
                 ..
             }
             | Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Objects,
                 ..
             } => Ok(()),

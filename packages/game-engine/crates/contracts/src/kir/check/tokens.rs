@@ -193,7 +193,7 @@ impl Walk<'_, '_> {
             | Some(AttackEntry::SameAs {
                 object:
                     Ref::Past {
-                        of: Past::Cost,
+                        of: Past::Cost { .. },
                         role: StepRole::Objects,
                         side: None,
                     },
@@ -370,7 +370,7 @@ impl Walk<'_, '_> {
                 copy_original(OriginalDomain::Reference)
             }
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Objects,
                 ..
             } => copy_original(OriginalDomain::Reference),

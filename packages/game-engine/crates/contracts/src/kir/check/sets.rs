@@ -29,7 +29,7 @@ impl Walk<'_, '_> {
     pub(super) fn tested_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Past {
-                of: of @ (Past::Step { .. } | Past::Cost),
+                of: of @ (Past::Step { .. } | Past::Cost { .. }),
                 reached,
                 filter,
             } => self.counted_past(*of, reached.as_ref(), filter),
@@ -228,13 +228,13 @@ impl Walk<'_, '_> {
         reached: Option<&ZoneExpr>,
         filter: &Pred,
     ) -> Result<(), KirError> {
-        if of == Past::Cost {
+        if let Past::Cost { term } = of {
             self.past_reads.insert(of);
             // CR 601.2h, 608.2h: what the cost took, as it last was.
-            return match self.env.paid {
-                _ if self.scan => self.pred(filter),
-                paid if paid != PaidObjects::None && reached.is_none() => self.pred(filter),
-                _ => scope("invocation cost records no group"),
+            return if self.scan || self.env.paid.took(term).is_some() && reached.is_none() {
+                self.pred(filter)
+            } else {
+                scope("invocation cost records no group")
             };
         }
         let Past::Step { id } = of else {
