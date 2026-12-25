@@ -195,14 +195,14 @@ fn the_cards_a_permission_opens() {
             "only its new holder sees a card exiled face down",
             &[MIND_EATER, PIKER],
             "any; 0B Kheru Mind-Eater; 1H Goblin Piker; 0B Mountain*2",
-            "atk 0->1; blk -; to PostcombatMain; chk face_down 1=y; chk sees 0:1=y; chk sees 2:1=n; cast_grant 1@0; pay 2,3; settle",
+            "atk 0->1; blk -; to PostcombatMain; chk face_down 1=y; chk sees 0:1=y; chk sees 2:1=n; cast 1; pay 2,3; settle",
             "ctrl 1=0; face_down 1=n",
         ),
         (
             "the top of the library stays open while the hand is closed",
             &[FRENZY, PIKER],
             "any; 0H Forest; 0H Goblin Piker; 0L Forest; 0B Experimental Frenzy; 0B Mountain*2",
-            "chk can_land 0=n; chk can_cast 1=n; land 2",
+            "chk can_land 0=n; chk can_cast 1=n; land 2; settle",
             "zone 2=B; hand 0=2",
         ),
     ]);

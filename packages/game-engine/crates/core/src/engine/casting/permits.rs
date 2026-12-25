@@ -150,16 +150,21 @@ impl<'a> Leave<'a> {
                 };
                 there.then_some(filter)
             }
-            // CR 607.2a: the cards this incarnation of its source exiled.
+            // CR 607.2a: the cards this incarnation of its source exiled. The
+            // link ends as the card is cast.
             SetExpr::Past { filter, .. } => (object.zone == Zone::Exile
-                && (self.source).is_some_and(|source| txn.linked_to(source, object.id)))
+                && (self.source).is_some_and(|source| {
+                    txn.linked_to(source, object.id) || txn.current(object.id).is_err()
+                }))
             .then_some(filter),
             _ => None,
         };
         let Some(filter) = filter else {
             return Ok(false);
         };
+        // What else its zone's cards were asked was read as the cast began.
         Ok(filter.is_empty()
+            || txn.current(object.id).is_err()
             || txn.described_at(filter, self.holder(), object, effects::ReadAt::Now, None)?)
     }
 
