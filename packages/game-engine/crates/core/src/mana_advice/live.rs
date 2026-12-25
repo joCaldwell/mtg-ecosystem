@@ -79,6 +79,7 @@ impl From<ActivationAdvice> for mtg_view::PlannedMana {
             output: advice.output,
             hybrid: advice.hybrid,
             pays: None,
+            takes: vec![],
         }
     }
 }

@@ -455,6 +455,13 @@ fn public_candidate_order(
         } => {
             for source in &mut sources {
                 source.candidate = m(&source.candidate);
+                for takes in (source.options.iter_mut()).filter_map(|o| o.takes.as_mut()) {
+                    let among = takes.limit.iter_mut().map(|limit| &mut limit.among);
+                    for list in among.chain([&mut takes.from]) {
+                        list.iter_mut().for_each(|candidate| *candidate = m(candidate));
+                        list.sort_unstable();
+                    }
+                }
             }
             sources.sort_unstable_by_key(|s| s.candidate);
             for payer in &mut tap_payers {
@@ -995,6 +1002,7 @@ fn payment_decision(
             }
             alternatives |= !tap_payers.is_empty();
         }
+        name_takes(txn, player, &mut sources, &mut candidates)?;
         (
             Reason::Mana { source },
             PayStep::Produce {
@@ -1033,6 +1041,46 @@ fn payment_decision(
             step,
         },
     ))
+}
+/// Lists what each option's cost may take, adding the objects that aren't
+/// candidates yet.
+fn name_takes(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: &mut [ManaSource],
+    candidates: &mut Vec<Candidate<Rules>>,
+) -> Result<(), String> {
+    let mut rows: BTreeMap<_, _> = (0u32..)
+        .zip(candidates.iter())
+        .filter_map(|(at, row)| match row {
+            Candidate::Object { object } => Some((*object, at)),
+            _ => None,
+        })
+        .collect();
+    let chooses = |effect: &ManaEffect| {
+        effect.takes_another() || matches!(effect, ManaEffect::TapOther | ManaEffect::Other)
+    };
+    for source in sources {
+        let Candidate::Action {
+            action: Action::ActivateMana { object },
+        } = candidates[source.candidate as usize]
+        else {
+            continue;
+        };
+        if !(source.options.iter()).any(|option| option.effects.iter().any(chooses)) {
+            continue;
+        }
+        let takes = txn.mana_option_takes(player, object, &mut |object| {
+            *rows.entry(object).or_insert_with(|| {
+                candidates.push(Candidate::Object { object });
+                candidates.len() as u32 - 1
+            })
+        })?;
+        for (option, takes) in source.options.iter_mut().zip(takes) {
+            option.takes = takes;
+        }
+    }
+    Ok(())
 }
 fn creature_payer(txn: &RulesTxn, object: ObjectId) -> Result<Option<CreaturePayer>, String> {
     if !txn.characteristics(object)?.has_type(CardKind::Creature) {

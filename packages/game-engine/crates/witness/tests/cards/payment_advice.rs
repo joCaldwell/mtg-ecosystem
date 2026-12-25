@@ -58,6 +58,7 @@ fn step(source: ObjectHandle, option: u32, output: Option<u32>) -> PlannedMana {
         output,
         hybrid: vec![],
         pays: None,
+        takes: vec![],
     }
 }
 
@@ -118,6 +119,12 @@ fn activate(
             source: source_index(d, &step.source).unwrap(),
             option: Some(step.option),
             output: step.output,
+            takes: (step.takes.iter())
+                .map(|object| {
+                    let object = object.clone();
+                    d.index(&Candidate::Object { object }).unwrap()
+                })
+                .collect(),
         },
     };
     let mut view = view.clone();
@@ -2110,6 +2117,7 @@ fn pay_by_hand(
             output: Some(*output),
             hybrid: vec![],
             pays: pays.clone(),
+            takes: vec![],
         })
         .collect();
     let staging = mtg_core::Staging::new(&first, &plan, &[], Some(reserve), &made).unwrap();
@@ -2472,4 +2480,97 @@ fn delve_is_planned_after_mana_and_picked_like_a_tap() {
     assert_eq!(plan(1, ""), Some((1, 7, true)));
     assert_eq!(plan(8, "; reserve 1"), Some((7, 1, true)));
     assert_eq!(plan(8, "; mana 8"), Some((7, 0, false)));
+}
+/// CR 118.3, 601.2h, 605.3a: what a mana ability's cost takes is picked with
+/// the payment, each object once, though one tapped before may still leave.
+#[test]
+fn picks_for_a_mana_cost_travel_with_the_payment() {
+    let cards = [
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+        record!("bdeb440d-a714-40e8-9038-f651e6ae45fb"),
+    ];
+    let green = Some(4);
+    for (board, steps, legal) in [
+        ("0B Phyrexian Altar; 0B Llanowar Elves*2", &[(1, 2), (1, 3)][..], true),
+        ("0B Phyrexian Altar; 0B Llanowar Elves*2", &[(1, 2), (1, 2)], false),
+        ("0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves", &[(2, 3), (1, 3)], true),
+        ("0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves", &[(1, 3), (2, 3)], false),
+    ] {
+        let mut g = setup(&cards, &format!("any; 0H Grizzly Bears; {board}"));
+        exec(&mut g, "cast 0; req");
+        let mut view = read(&mut g, 0);
+        let of = |g: &Game, n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+        let plan: Vec<_> = (steps.iter())
+            .map(|(source, taken)| PlannedMana {
+                takes: vec![of(&g, *taken)],
+                ..step(of(&g, *source), 0, green)
+            })
+            .collect();
+        let made = surely_made(&g.prepared.catalog, &view);
+        let first = view.decision.clone().unwrap();
+        let staging = mtg_core::Staging::new(&first, &plan, &[], None, &made);
+        assert_eq!(staging.is_some(), legal, "{board} {steps:?}");
+        let Some(staging) = staging else { continue };
+        assert!(staging.judge(&[], &[]).unwrap().paid.covered);
+        let mut run = mtg_core::ManaRun::new(&staging);
+        for step in &plan {
+            run.reached(None);
+            (view, _) = activate(&mut g, &view, step, &mut run);
+            let reason = &view.decision.as_ref().unwrap().reason;
+            assert!(matches!(reason, Reason::Mana { source: None }), "{reason:?}");
+        }
+        assert_recoverable((&g).into());
+        exec(&mut g, &format!("pay; chk zone {}=G0", steps[1].1));
+    }
+}
+#[test]
+fn zz_probe() {
+    let cards: Vec<&str> = vec![
+        record!("1167fe30-32b8-4381-8067-a05cd345977b"),
+        record!("40b36bc6-c185-4bda-99e7-0118953c2c97"),
+        record!("dc974eb4-72b9-4213-887b-8ee684b93420"),
+        record!("db623754-e078-4030-ba07-818803c348a8"),
+        record!(witness_only "61b85077-64aa-4bcc-890d-2d88da9543c0"),
+        record!("42bf259d-4bb9-49c3-b4ec-223dca62f4d6"),
+        record!("b1ee0503-be92-4a06-89cd-5dfa937930d3"),
+        record!("bd7accec-ca8a-49c7-9ae4-fe97d99b4a34"),
+        record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2"),
+        record!("33de01e9-ce5a-42d4-afcb-343cd54a6d80"),
+        record!(witness_only "32e5339e-9e4f-46f8-b305-f9d6d3ba8bb5"),
+        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+        record!("8d02b297-97c4-4379-9862-0a462400f66f"),
+    ];
+    for (board, steps, seat0) in [
+        ("0H A Little Chat; 0B Yavimaya Coast; 0B Island; 0B Grizzly Bears*2", "cast 0; add_cost casualty; req", ""),
+        ("0H A Little Chat; 0B Island*2; 0B Grizzly Bears*2", "cast 0; add_cost casualty; req", ""),
+        ("0H Colossal Dreadmaw; 0B Flooded Grove; 0B Twilight Mire; 0B Island; 0B Swamp; 0B Forest", "", "short"),
+        ("0H Colossal Dreadmaw; 0B Flooded Grove; 0B Twilight Mire; 0B Wooded Bastion; 0B Fetid Heath; 0B Island", "", "short"),
+        ("0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire", "", "short"),
+        ("0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire; 0B Wooded Bastion; 0B Fetid Heath", "", "short"),
+        ("0H Grizzly Bears; 0B Flooded Grove; 0B Twilight Mire; 0B Swamp", "", "ok"),
+        ("0H Colossal Dreadmaw; 0B Overabundance; 0B Barbflare Gremlin!; 0B Forest*3", "cast 0; req", ""),
+        ("0H Colossal Dreadmaw; 0B Barbflare Gremlin!; 0B Forest*3", "cast 0; req", "ok?"),
+        ("0H Grizzly Bears; 0B Barbflare Gremlin!; 0B Forest*1", "cast 0; req", "ok?"),
+        ("0H Grizzly Bears; 0B Overabundance; 0B Forest*1", "cast 0; req", "ok?"),
+        ("0H Coiling Oracle; 0H Grizzly Bears; 0B Yavimaya Coast; 0B Island", "", "short?"),
+    ] {
+        eprintln!("== {board}");
+        let r = std::panic::catch_unwind(|| {
+            let mut g = setup(&cards, &format!("any; {board}"));
+            exec(&mut g, "");
+            let v = read(&mut g, 0);
+            eprintln!("  hint {:?}", v.decision.as_ref().unwrap().mana_hint);
+            if !steps.is_empty() {
+                exec(&mut g, steps);
+                let v = read(&mut g, 0);
+                let d = v.decision.as_ref().unwrap();
+                eprintln!("  reason {:?} hint {:?} {seat0}", d.reason, d.mana_hint);
+                match advice(&g, &v) {
+                    Some(PaymentAdvice::Plan { activations, .. }) => eprintln!("  plan {}", activations.len()),
+                    other => eprintln!("  advice {:?}", other.is_some()),
+                }
+            }
+        });
+        if r.is_err() { eprintln!("  PANIC"); }
+    }
 }

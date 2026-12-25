@@ -718,6 +718,7 @@ mod broker {
             output: activations[0].output,
             hybrid: vec![],
             pays: None,
+            takes: vec![],
         };
         assert_eq!(staged.fill, std::slice::from_ref(&plains));
         let staging = PaymentAdviceRequest {
@@ -3518,6 +3519,7 @@ mod worker {
                     output: Some(0),
                     hybrid: vec![],
                     pays: pays.map(|part| mtg_core::ManaUse::Part { part }),
+                    takes: vec![],
                 })
                 .collect();
             for (step, to) in row.funds {
