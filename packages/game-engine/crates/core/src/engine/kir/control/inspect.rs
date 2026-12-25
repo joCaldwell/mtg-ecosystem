@@ -1,12 +1,13 @@
 //! CR 701.20a-b, 701.20e: an inspection shows cards in place, to every
 //! player (a reveal) or only to its viewer (a look), and binds them for its
 //! body. What each player saw is remembered as knowledge of where those
-//! cards are, in the seat that saw them.
+//! cards are, in the seat that saw them. A search shows whole zones, which no
+//! seat may remember by place (CR 401.2, 701.23a).
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::InspectSource;
+use mtg_contracts::kir::{InspectSource, SearchZone};
 
 /// The inspected cards and, for a reveal "until", the found ones.
 type Inspected = (PlayerId, Vec<ObjectId>, Vec<ObjectId>, Option<u32>);
@@ -38,7 +39,7 @@ impl RulesTxn {
         inspection_viewer(self, viewer)
     }
 
-    /// The order of the cards shown to this seat by the active inspection.
+    /// The cards shown to this seat in an order it may know.
     #[inline]
     pub(in crate::engine) fn visible_inspected_cards(
         &self,
@@ -52,11 +53,12 @@ impl RulesTxn {
     #[inline]
     pub(super) fn remember_inspection(
         &mut self,
+        task: &Task,
         cards: &[ObjectId],
         shown: Shown,
         source: Option<ObjectId>,
     ) -> Result<(), String> {
-        remember_inspection_impl(self, cards, shown, source)
+        remember_inspection_impl(self, task, cards, shown, source)
     }
 }
 
@@ -74,8 +76,8 @@ fn inspected_cards_impl(
 fn inspection_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
     txn.active_kernel_task().is_some_and(|task| {
         txn.is_live(viewer)
-            && (task.inspection_shows(object, Shown::Only(viewer))
-                || task.inspection_shows(object, Shown::All))
+            && (txn.state.rules.cards.get(&object.card))
+                .is_some_and(|card| task.inspection_shows(viewer, object, card.owner))
     })
 }
 fn inspection_viewer(txn: &RulesTxn, viewer: PlayerId) -> bool {
@@ -92,11 +94,11 @@ fn visible_inspected_cards(
         .into_iter()
         .flat_map(|task| task.bindings.values())
         .filter_map(move |binding| match binding {
-            Binding::Inspected { cards, shown_to }
-                if *shown_to == Shown::All || *shown_to == Shown::Only(viewer) =>
-            {
-                Some(cards)
-            }
+            Binding::Inspected {
+                cards,
+                shown_to,
+                searched: false,
+            } if *shown_to == Shown::All || *shown_to == Shown::Only(viewer) => Some(cards),
             _ => None,
         })
         .flatten()
@@ -105,11 +107,12 @@ fn visible_inspected_cards(
 
 fn remember_inspection_impl(
     txn: &mut RulesTxn,
+    task: &Task,
     cards: &[ObjectId],
     shown: Shown,
     source: Option<ObjectId>,
 ) -> Result<(), String> {
-    remember_inspection(txn, cards, shown, source)
+    remember_inspection(txn, task, cards, shown, source)
 }
 
 fn inspected_cards(
@@ -118,6 +121,38 @@ fn inspected_cards(
     viewer: &PlayerExpr,
     source: &InspectSource,
 ) -> Result<Option<Inspected>, String> {
+    // CR 701.23a, 800.4a: a player who left searches nothing, and nothing of
+    // theirs is searched. Players who search their own zones do so at once.
+    if let InspectSource::Search { of, zones } = source {
+        let mut owners = txn.control_players(task, of)?;
+        owners.retain(|&owner| txn.is_live(owner));
+        let viewer = match viewer {
+            viewer if viewer.is_group() => owners.first().copied(),
+            viewer => match txn.measured_player(task, viewer)? {
+                Resolved::Present(viewer) if txn.is_live(viewer) => Some(viewer),
+                _ => None,
+            },
+        };
+        let (Some(viewer), false) = (viewer, owners.is_empty()) else {
+            return Ok(None);
+        };
+        let within = |zone: Zone| match zone {
+            Zone::Library { owner } => {
+                zones.contains(&SearchZone::Library) && owners.contains(&owner)
+            }
+            Zone::Hand { owner } => zones.contains(&SearchZone::Hand) && owners.contains(&owner),
+            Zone::Graveyard { owner } => {
+                zones.contains(&SearchZone::Graveyard) && owners.contains(&owner)
+            }
+            _ => false,
+        };
+        // CR 111.6: a token put there is not a card.
+        let rules = &txn.state.rules;
+        let cards = (rules.objects.values())
+            .filter(|object| within(object.zone) && !rules.tokens.contains_key(&object.id.card));
+        let cards = actuals::unordered_visibility_order(txn, cards.map(|object| object.id))?;
+        return Ok(Some((viewer, cards, vec![], None)));
+    }
     let Resolved::Present(viewer) = txn.measured_player(task, viewer)? else {
         return Ok(None);
     };
@@ -224,11 +259,13 @@ fn inspected_cards(
                 .collect();
             Ok(Some((viewer, cards, vec![], None)))
         }
+        InspectSource::Search { .. } => unreachable!("read above"),
     }
 }
 
 fn remember_inspection(
     txn: &mut RulesTxn,
+    task: &Task,
     cards: &[ObjectId],
     shown: Shown,
     source: Option<ObjectId>,
@@ -238,11 +275,21 @@ fn remember_inspection(
     }
     // Each zone in the order it was shown: a group's libraries in turn order.
     let mut zones = Vec::<(PlayerId, Zone, Vec<ObjectId>)>::new();
+    let mut found = zones.clone();
     for &object in cards {
         let zone = txn.current(object)?.zone;
         let (Zone::Hand { owner } | Zone::Library { owner }) = zone else {
             return Err("inspected card outside a hidden zone".into());
         };
+        // CR 401.2, 701.23a: a card found by searching is shown by name; nobody
+        // learns where in the library it is.
+        if matches!(zone, Zone::Library { .. }) && task.searches_for(object) {
+            match found.iter_mut().find(|(_, shown, _)| *shown == zone) {
+                Some((_, _, cards)) => cards.push(object),
+                None => found.push((owner, zone, vec![object])),
+            }
+            continue;
+        }
         match zones.iter_mut().find(|(_, shown, _)| *shown == zone) {
             Some((_, _, cards)) => cards.push(object),
             None => zones.push((owner, zone, vec![object])),
@@ -250,8 +297,8 @@ fn remember_inspection(
     }
     // CR 701.20a, 701.20e: one table event per shown zone; a player's own
     // look already shows them the cards.
-    for (owner, zone, cards) in &zones {
-        if shown != Shown::Only(*owner) {
+    for (owner, zone, cards) in zones.iter().chain(&found) {
+        if shown != Shown::Only(*owner) && shown != Shown::Own {
             publish::table_events::push_reveal(txn, shown, *owner, *zone, cards, source)?;
         }
     }
@@ -269,7 +316,9 @@ fn remember_inspection(
             // their own library they looked at.
             Shown::Only(viewer) if viewer == owner => txn.remember_library_order(owner, &cards)?,
             Shown::Only(viewer) => txn.remember_looked_library_cards(viewer, &cards),
-            Shown::Nobody => unreachable!("an unshown inspection remembers nothing"),
+            // CR 402.3: each saw only their own.
+            Shown::Own if hand => {}
+            Shown::Own | Shown::Nobody => unreachable!("an unshown inspection remembers nothing"),
         }
     }
     Ok(())

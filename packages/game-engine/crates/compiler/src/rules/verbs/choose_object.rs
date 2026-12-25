@@ -89,6 +89,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                 set: SetExpr::shown(pool, filter),
                 minimum: kir::Amount::fixed(minimum),
                 maximum: kir::Amount::fixed(maximum),
+                together: None,
             },
             body: Box::new(kir::Node::Seq(vec![])),
             keep: None,
@@ -512,6 +513,7 @@ pub(super) fn selected(
                 minimum: kir::Amount::fixed(0),
                 maximum: kir::Amount::Count { set: set.clone() },
                 set,
+                together: None,
             });
         }
         _ => return Err(reject("count")),
@@ -523,6 +525,7 @@ pub(super) fn selected(
         set,
         minimum: kir::Amount::fixed(if up_to { 0 } else { count.value }),
         maximum: kir::Amount::fixed(count.value),
+        together: None,
     })
 }
 

@@ -223,8 +223,8 @@ fn parts(
         }
         ChoiceDomain::Objects {
             set,
-            minimum,
-            maximum,
+            together: None,
+            ..
         } => {
             let mut candidates = txn.control_objects(&probe, set)?;
             // CR 701.38a: the options are those the vote began with.
@@ -234,17 +234,12 @@ fn parts(
             {
                 candidates.retain(|object| txn.voted_objects(vote).contains(object));
             }
-            let min = txn.amount(&probe, minimum)?;
-            let max = txn.amount(&probe, maximum)?;
-            if min.is_negative() || max < min {
-                return Err("invalid kernel choice bounds".into());
-            }
-            let minimum = capped(&min, candidates.len());
+            let (minimum, maximum) = finding::pick_bounds(txn, &probe, choice.domain, &candidates)?;
             parts.push(Part {
                 kind: None,
                 hidden: hidden_pick(txn, &probe, set, candidates.len(), minimum)?,
                 minimum,
-                maximum: capped(&max, candidates.len()),
+                maximum,
                 candidates,
             });
         }
@@ -603,6 +598,7 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
         binding = Binding::Inspected {
             cards: picked,
             shown_to: *shown_to,
+            searched: false,
         };
     }
     child.bindings.insert(choice.var, binding);
@@ -765,7 +761,8 @@ pub(super) fn request(
         return Err("missing choice".into());
     };
     let asked = *remaining.first().ok_or("missing member")?;
-    let choice = choice(txn.node_at(task)?.0)?;
+    let node = txn.node_at(task)?.0;
+    let choice = choice(node)?;
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
     match choice.domain {
         ChoiceDomain::Value { .. }
@@ -830,9 +827,12 @@ pub(super) fn request(
     Ok(Some(
         txn.decision(
             player,
-            Reason::ChooseForEach {
-                member: asked.for_,
-                types: parts.iter().filter_map(|part| part.kind).collect(),
+            match task.finds(node) {
+                true => Reason::SearchLibrary,
+                false => Reason::ChooseForEach {
+                    member: asked.for_,
+                    types: parts.iter().filter_map(|part| part.kind).collect(),
+                },
             },
             offered
                 .into_iter()

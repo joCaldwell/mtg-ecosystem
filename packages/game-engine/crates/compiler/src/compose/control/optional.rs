@@ -5,7 +5,11 @@ fn own_library(node: &Node, player: &PlayerExpr) -> bool {
     use kir::Verb;
     match node.unnamed() {
         Node::Seq(nodes) => nodes.iter().all(|node| own_library(node, player)),
-        Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
+        Node::Do(Verb::Shuffle { player: p, .. }) => p == player,
+        Node::Inspect {
+            source: kir::InspectSource::Search { of, .. },
+            ..
+        } => of == player,
         _ => false,
     }
 }
@@ -38,7 +42,6 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::Play { .. }
             | V::Discard { .. }
             | V::Sacrifice { .. }
-            | V::Search { .. }
             | V::Counter { .. }
             | V::PartitionLibraryTop { .. } => true,
             // CR 702.26b, d: no zone change, but a later read treats a
@@ -214,6 +217,7 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
                 set: set.clone(),
                 minimum: kir::Amount::fixed(0),
                 maximum: maximum.clone(),
+                together: None,
             },
             body: body.clone(),
             keep: None,

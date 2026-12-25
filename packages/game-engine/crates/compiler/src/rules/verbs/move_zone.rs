@@ -550,6 +550,7 @@ fn commander(
                 },
                 minimum: one.clone(),
                 maximum: one,
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::Pool {

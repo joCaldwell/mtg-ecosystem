@@ -38,6 +38,7 @@ impl Walk<'_, '_> {
                 set,
                 minimum,
                 maximum,
+                together: None,
             } => {
                 self.set(set)?;
                 self.nonnegative_question_amount(minimum)?;

@@ -334,12 +334,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 role,
                 ..
             } => {
-                let producer = self.kept_projection(*id, *role)?;
-                // CR 401.2: a generic pool reads the prior objects, never
-                // the public successors a library search supplies.
-                if producer.verb() == Some(EvaluatedVerb::Search) {
-                    return unaudited("search result outside a live battlefield recipient");
-                }
+                self.kept_projection(*id, *role)?;
                 match role {
                     StepRole::Objects => RefKind::Pool,
                     StepRole::Player => RefKind::Player,

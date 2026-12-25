@@ -98,6 +98,7 @@ pub(super) fn lower<'a>(
                 minimum: Amount::fixed(0),
                 maximum: Amount::Count { set: set.clone() },
                 set: set.clone(),
+                together: None,
             },
             body: Box::new(body),
             keep: None,

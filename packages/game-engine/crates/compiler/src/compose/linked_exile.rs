@@ -176,11 +176,7 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
         kir::Verb::Move { what, .. } if exiling && moves_source(what) => {
             return Err(rejected());
         }
-        kir::Verb::Move { to, .. }
-        | kir::Verb::Search {
-            search: kir::SearchSpec { to, .. },
-            ..
-        } => to,
+        kir::Verb::Move { to, .. } => to,
         kir::Verb::ExileLibraryTop { linked, .. } => {
             *linked = true;
             *marked = true;
@@ -211,11 +207,7 @@ fn mark_verb(verb: &mut kir::Verb, marked: &mut bool) -> Result<(), Failure> {
 /// The verb puts cards into exile.
 fn exiles(verb: &kir::Verb) -> bool {
     match verb {
-        kir::Verb::Move { to, .. }
-        | kir::Verb::Search {
-            search: kir::SearchSpec { to, .. },
-            ..
-        } => {
+        kir::Verb::Move { to, .. } => {
             matches!(
                 to,
                 kir::Destination::Exile { .. }

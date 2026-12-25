@@ -1279,7 +1279,6 @@ impl Strategy<'_> {
             // permanents as a choice for each player allows.
             (
                 Reason::SearchLibrary
-                | Reason::SearchSplitBattlefield
                 | Reason::ChooseInspected
                 | Reason::ResolveCardChoice
                 | Reason::ChooseForEach { .. },

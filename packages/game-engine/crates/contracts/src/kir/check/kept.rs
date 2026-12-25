@@ -590,6 +590,8 @@ impl Walk<'_, '_> {
                         ..
                     }
             )
+            // CR 608.2c: a search for "up to that many".
+            || node.searches()
             // CR 608.2c, 608.2f: "for each of those tokens".
             || matches!(node, Node::ForEach { over: Domain::Objects { set }, .. }
                 if set.kept_id().is_some())

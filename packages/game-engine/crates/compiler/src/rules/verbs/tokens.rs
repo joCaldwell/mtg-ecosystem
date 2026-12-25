@@ -125,6 +125,7 @@ fn copy_of(
                 set,
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: picked.id() }))),
             keep: None,

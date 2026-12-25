@@ -68,6 +68,7 @@ pub(super) fn picked(
                 },
                 minimum: count(if cards.up_to { 0 } else { cards.count }),
                 maximum: count(cards.count),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::Pool {

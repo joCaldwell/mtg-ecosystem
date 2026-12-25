@@ -78,6 +78,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
                 },
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::put_counters(
                 SetExpr::Pool {
@@ -220,6 +221,7 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
             set: eligible.clone(),
             minimum: Amount::fixed(0),
             maximum: Amount::Count { set: eligible },
+            together: None,
         },
         body: Box::new(Node::ForEach {
             var: member.id(),
@@ -288,6 +290,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     ])),
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(kir::Node::Do(Verb::CreateTokens {
                     controller: player,
@@ -348,6 +351,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     set: holders.clone(),
                     minimum: Amount::fixed(0),
                     maximum: Amount::Count { set: holders },
+                    together: None,
                 },
                 body: Box::new(kir::Node::Choose {
                     var: players.id(),
@@ -677,6 +681,7 @@ pub(super) fn blight(
                 ])),
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::put_counters(
                 SetExpr::Pool {

@@ -196,6 +196,7 @@ fn for_objects(
                 set,
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(body),
             keep: None,

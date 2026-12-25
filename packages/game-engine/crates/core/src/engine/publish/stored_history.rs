@@ -507,7 +507,6 @@ impl Serialize for SharedCommanders {
 pub struct StoredViewBody {
     known_searched_hand: Vec<(PlayerId, String)>,
     known_library_positions: Vec<KnownLibraryPosition>,
-    revealed_library_cards: Vec<(PlayerId, String)>,
     revealed_face_down: Vec<RevealedFaceDown>,
     pub(in crate::engine) setup: Option<VisibleSetup>,
     pub(in crate::engine) effects:
@@ -575,8 +574,6 @@ struct FlatStoredViewRef<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     known_library_positions: &'a Vec<KnownLibraryPosition>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    revealed_library_cards: &'a Vec<(PlayerId, String)>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     revealed_face_down: &'a Vec<RevealedFaceDown>,
     #[serde(skip_serializing_if = "Option::is_none")]
     choosing: &'a Option<VisibleChoosing<super::StoredObjectHandle>>,
@@ -614,8 +611,6 @@ struct FlatStoredViewOwned {
     #[serde(default)]
     known_library_positions: Vec<KnownLibraryPosition>,
     #[serde(default)]
-    revealed_library_cards: Vec<(PlayerId, String)>,
-    #[serde(default)]
     revealed_face_down: Vec<RevealedFaceDown>,
     #[serde(default)]
     choosing: Option<VisibleChoosing<super::StoredObjectHandle>>,
@@ -650,7 +645,6 @@ impl Serialize for StoredViewData {
         FlatStoredViewRef {
             known_searched_hand: &body.known_searched_hand,
             known_library_positions: &body.known_library_positions,
-            revealed_library_cards: &body.revealed_library_cards,
             revealed_face_down: &body.revealed_face_down,
             choosing: &self.choosing,
             setup: &body.setup,
@@ -726,7 +720,6 @@ impl<'de> Deserialize<'de> for StoredPermittedView {
                 body: Arc::new(StoredViewBody {
                     known_searched_hand: flat.known_searched_hand,
                     known_library_positions: flat.known_library_positions,
-                    revealed_library_cards: flat.revealed_library_cards,
                     revealed_face_down: flat.revealed_face_down,
                     setup: flat.setup,
                     effects: flat.effects,
@@ -754,7 +747,6 @@ impl From<PermittedView> for StoredPermittedView {
         let PermittedView {
             known_searched_hand,
             known_library_positions,
-            revealed_library_cards,
             revealed_face_down,
             random_outcomes,
             votes,
@@ -797,7 +789,6 @@ impl From<PermittedView> for StoredPermittedView {
                 body: Arc::new(StoredViewBody {
                     known_searched_hand,
                     known_library_positions,
-                    revealed_library_cards,
                     revealed_face_down,
                     random_outcomes,
                     votes,
@@ -1152,7 +1143,6 @@ impl StoredPermittedView {
         let PermittedView {
             known_searched_hand,
             known_library_positions,
-            revealed_library_cards,
             revealed_face_down,
             random_outcomes,
             votes,
@@ -1264,7 +1254,6 @@ impl StoredPermittedView {
                     && old.data.body.votes == votes
                     && old.data.body.known_searched_hand == known_searched_hand
                     && old.data.body.known_library_positions == known_library_positions
-                    && old.data.body.revealed_library_cards == revealed_library_cards
                     && old.data.body.revealed_face_down == revealed_face_down =>
             {
                 old.data.body.clone()
@@ -1272,7 +1261,6 @@ impl StoredPermittedView {
             _ => Arc::new(StoredViewBody {
                 known_searched_hand,
                 known_library_positions,
-                revealed_library_cards,
                 revealed_face_down,
                 random_outcomes,
                 votes,
@@ -1340,7 +1328,6 @@ impl StoredPermittedView {
         let StoredViewBody {
             known_searched_hand,
             known_library_positions,
-            revealed_library_cards,
             revealed_face_down,
             random_outcomes,
             votes,
@@ -1360,7 +1347,6 @@ impl StoredPermittedView {
         PermittedView {
             known_searched_hand: known_searched_hand.clone(),
             known_library_positions: known_library_positions.clone(),
-            revealed_library_cards: revealed_library_cards.clone(),
             revealed_face_down: revealed_face_down.clone(),
             random_outcomes: random_outcomes.clone(),
             votes: votes.clone(),
@@ -1427,7 +1413,6 @@ impl StoredPermittedView {
             let StoredViewBody {
                 known_searched_hand,
                 known_library_positions,
-                revealed_library_cards,
                 revealed_face_down,
                 setup,
                 effects,
@@ -1452,11 +1437,6 @@ impl StoredPermittedView {
                 target
                     .known_library_positions
                     .clone_from(known_library_positions);
-            }
-            if *revealed_library_cards != ob.revealed_library_cards {
-                target
-                    .revealed_library_cards
-                    .clone_from(revealed_library_cards);
             }
             if *revealed_face_down != ob.revealed_face_down {
                 target.revealed_face_down.clone_from(revealed_face_down);
@@ -1539,7 +1519,6 @@ impl StoredPermittedView {
         let PermittedView {
             known_searched_hand,
             known_library_positions,
-            revealed_library_cards,
             revealed_face_down,
             random_outcomes,
             votes,
@@ -1572,7 +1551,6 @@ impl StoredPermittedView {
         let StoredViewBody {
             known_searched_hand: searched,
             known_library_positions: positions,
-            revealed_library_cards: revealed,
             revealed_face_down: departed,
             random_outcomes: flips,
             votes: polls,
@@ -1591,7 +1569,6 @@ impl StoredPermittedView {
         } = body.as_ref();
         searched == known_searched_hand
             && positions == known_library_positions
-            && revealed == revealed_library_cards
             && departed == revealed_face_down
             && flips == random_outcomes
             && polls == votes
@@ -1716,7 +1693,6 @@ impl StoredPermittedView {
         let StoredViewBody {
             known_searched_hand,
             known_library_positions,
-            revealed_library_cards,
             revealed_face_down,
             setup,
             effects,
@@ -1905,10 +1881,6 @@ impl StoredPermittedView {
             put(writer, &mut meta_len, b",\"revealed_face_down\":")?;
             put_canonical(writer, &mut meta_len, &mut all_safe, revealed_face_down)?;
         }
-        if !revealed_library_cards.is_empty() {
-            put(writer, &mut meta_len, b",\"revealed_library_cards\":")?;
-            put_json(writer, &mut meta_len, &mut all_safe, revealed_library_cards)?;
-        }
         if let Some(setup) = setup {
             put(writer, &mut meta_len, b",\"setup\":")?;
             put_canonical(writer, &mut meta_len, &mut all_safe, setup)?;
@@ -2009,7 +1981,6 @@ impl StoredPermittedView {
         let StoredViewBody {
             known_searched_hand,
             known_library_positions,
-            revealed_library_cards,
             revealed_face_down,
             setup,
             effects,
@@ -2155,11 +2126,6 @@ impl StoredPermittedView {
             len = len
                 .saturating_add(22) // `,"revealed_face_down":`
                 .saturating_add(payload_charge(revealed_face_down));
-        }
-        if !revealed_library_cards.is_empty() {
-            len = len
-                .saturating_add(26) // `,"revealed_library_cards":`
-                .saturating_add(payload_charge(revealed_library_cards));
         }
         if let Some(setup) = setup {
             len = len
@@ -3713,7 +3679,6 @@ impl CommittedObservation {
             players: n_players,
             random_outcomes: n_random,
             revealed_face_down: n_rev_fd,
-            revealed_library_cards: n_rev_lib,
             setup: n_setup,
             stack: n_stack,
             turn_owner: n_turn_owner,
@@ -3886,19 +3851,6 @@ impl CommittedObservation {
                 write_canonical_field(writer, n_rev_fd)?;
             } else {
                 view_remove.push("revealed_face_down");
-            }
-        }
-        if !same_body && pb.revealed_library_cards != *n_rev_lib {
-            if !n_rev_lib.is_empty() {
-                start_vs(
-                    writer,
-                    &mut wrote_section,
-                    &mut view_set_started,
-                    "revealed_library_cards",
-                )?;
-                write_canonical_field(writer, n_rev_lib)?;
-            } else {
-                view_remove.push("revealed_library_cards");
             }
         }
         if !same_body && pb.setup != *n_setup {

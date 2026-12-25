@@ -90,8 +90,7 @@ fn update_library_position_memory(txn: &mut RulesTxn, event: &ProposedEvent, act
             return false;
         }
         match event {
-            ProposedEvent::ShuffleLibrary { player }
-            | ProposedEvent::ShuffleLibraryToTop { player, .. } => player != owner,
+            ProposedEvent::ShuffleLibrary { player, .. } => player != owner,
 
             // CR 401.4: the placement already forgot every position it
             // made unknowable, reading the library before it changed

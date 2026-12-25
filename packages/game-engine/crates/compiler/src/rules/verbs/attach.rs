@@ -91,6 +91,7 @@ pub(crate) fn attach_to_result(what: Ref, var: u32, hosts: SetExpr) -> kir::Node
             set: hosts,
             minimum: kir::Amount::fixed(1),
             maximum: kir::Amount::fixed(1),
+            together: None,
         },
         body: Box::new(kir::Node::Do(Verb::Attach {
             what,

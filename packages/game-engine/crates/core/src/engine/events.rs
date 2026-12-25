@@ -1038,13 +1038,11 @@ fn access(
             }
             (read, write)
         }
-        ProposedEvent::RevealFound { objects, .. } => {
+        ProposedEvent::RevealFromHand { objects, .. } => {
             let keys: BTreeSet<_> = objects.iter().map(|o| FactKey::Object(o.card)).collect();
             (keys, BTreeSet::new())
         }
-        ProposedEvent::ShuffleLibrary { .. }
-        | ProposedEvent::ShuffleLibraryToTop { .. }
-        | ProposedEvent::Setup { .. } => {
+        ProposedEvent::ShuffleLibrary { .. } | ProposedEvent::Setup { .. } => {
             let keys = BTreeSet::from([FactKey::Libraries, FactKey::Turn]);
             (keys.clone(), keys)
         }
@@ -1301,7 +1299,7 @@ fn shuffle_append(game: &RulesTxn, children: &[EventGroup]) -> bool {
     let mut owners = BTreeSet::new();
     for child in rest {
         let EventGroup::Occurrence {
-            proposed: ProposedEvent::ShuffleLibrary { player },
+            proposed: ProposedEvent::ShuffleLibrary { player, .. },
         } = child
         else {
             return false;

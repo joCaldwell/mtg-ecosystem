@@ -541,6 +541,11 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         from: Zone,
     },
+    /// CR 701.23a: `player` searched these zones. Never what they saw.
+    Searched {
+        player: PlayerId,
+        zones: Vec<Zone>,
+    },
     /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
     /// made. `objects` are this seat's handles, in its handle order: the
     /// milled cards in whatever public zone they reached (701.17c), the

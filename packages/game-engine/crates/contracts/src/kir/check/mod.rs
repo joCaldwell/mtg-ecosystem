@@ -284,6 +284,8 @@ struct InspectedZone {
     player: PlayerExpr,
     /// Their hand, not their library.
     hand: bool,
+    /// CR 701.23a: every card of the zones, in no order.
+    searched: bool,
     /// The one player who sees them; `None` when every player does.
     viewer: Option<PlayerExpr>,
 }

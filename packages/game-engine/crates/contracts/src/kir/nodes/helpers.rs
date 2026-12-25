@@ -836,6 +836,7 @@ impl Node {
                     set,
                     minimum,
                     maximum: Amount::Count { set: counted },
+                    together: None,
                 },
             body,
             ..
@@ -877,6 +878,7 @@ impl Node {
                     set: SetExpr::Matching { zone, filter },
                     minimum,
                     maximum,
+                    together: None,
                 },
             body,
             ..
@@ -907,6 +909,24 @@ impl Node {
             maximum,
             to,
         })
+    }
+
+    /// CR 701.23a: whether this shows whole zones to whoever searches them.
+    pub fn searches(&self) -> bool {
+        let search =
+            |source: &super::InspectSource| matches!(source, super::InspectSource::Search { .. });
+        matches!(self.unnamed(), Self::Inspect { source, .. } if search(source))
+    }
+
+    /// What the objects a choice takes must have in common.
+    pub fn found_together(&self) -> Option<&crate::targets::Together> {
+        match self {
+            Self::Choose {
+                domain: ChoiceDomain::Objects { together, .. },
+                ..
+            } => together.as_ref(),
+            _ => None,
+        }
     }
 
     /// CR 101.4a, 402.3: a choice of cards from a hand, whoever makes it.
@@ -940,6 +960,7 @@ impl Node {
                         },
                     minimum,
                     maximum,
+                    together: None,
                 },
             ..
         } = self.unnamed()

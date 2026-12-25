@@ -250,6 +250,7 @@ pub(super) fn pick(
             set: pool.clone(),
             minimum: count.clone(),
             maximum: count,
+            together: None,
         },
         pool,
     ))

@@ -527,7 +527,10 @@ fn commit_zone_moves(
         let mut children: Vec<_> = group.into_iter().collect();
         if let Resolved::Present(owners) = txn.evaluated_players(task, whose)? {
             children.extend(owners.into_iter().map(|player| EventGroup::Occurrence {
-                proposed: ProposedEvent::ShuffleLibrary { player },
+                proposed: ProposedEvent::ShuffleLibrary {
+                    player,
+                    except: vec![],
+                },
             }));
         }
         group = match children.len() {
@@ -651,7 +654,9 @@ fn movers(
             Some(_) => library_orderer(txn, task, to, owner)?,
             None => None,
         };
-        movers.extend((orderer.or_else(|| task.sole_looker(object))).map(|seat| (object, seat)));
+        movers.extend(
+            (orderer.or_else(|| task.sole_looker(object, owner))).map(|seat| (object, seat)),
+        );
     }
     Ok(movers)
 }
@@ -758,7 +763,10 @@ fn commit_moves(
             face_down: true, ..
         } => live
             .iter()
-            .map(|object| (*object, task.inspection_lookers(*object)))
+            .map(|object| {
+                let owner = rules_txn.state.rules.cards[&object.card].owner;
+                (*object, task.inspection_lookers(*object, owner))
+            })
             .collect(),
         _ => BTreeMap::new(),
     };
@@ -826,6 +834,20 @@ fn commit_moves(
         }
         for (owner, top) in tops {
             rules_txn.remember_library_order(owner, &top)?;
+        }
+    }
+    // CR 701.23a, 701.24b: one found card put on top is known there to those
+    // who were shown it.
+    if library_depth(&to) == Some(1)
+        && let [found] = objects
+        && task.searches_for(*found)
+        && let Some(now) = rules_txn.object_id(found.card)
+        && let Some(Zone::Library { owner }) = rules_txn.zone(now)
+    {
+        if task.publicly_reveals(*found) {
+            rules_txn.remember_revealed_library_top(now);
+        } else if let Some(looker) = task.sole_looker(*found, owner) {
+            rules_txn.remember_looked_library_cards(looker, &[now]);
         }
     }
     // CR 400.7, 405.1: retire the exact spell once its movement has

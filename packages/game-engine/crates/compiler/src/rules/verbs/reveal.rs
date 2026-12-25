@@ -721,6 +721,7 @@ fn random_hand_cards(
                 },
                 minimum: count.clone(),
                 maximum: count,
+                together: None,
             },
             body: Box::new(Node::Inspect {
                 var,

@@ -3,12 +3,14 @@
 //! - `walk`: tree walking, child addressing, and continuation provenance for `Cond` and `Node`.
 //! - `helpers`: helper methods and pattern queries on control nodes and choice types.
 use super::*;
-use crate::{ModalSpell, SpellProgram, TriggeredAbility};
+use crate::{ModalSpell, SpellProgram, Together, TriggeredAbility};
 
 mod helpers;
+mod search;
 mod walk;
 
 pub use helpers::{CardPick, colors_within};
+pub use search::Search;
 
 // ---------------------------------------------------------------------------
 // Control
@@ -204,6 +206,9 @@ pub enum ChoiceDomain {
         set: SetExpr,
         minimum: Amount,
         maximum: Amount,
+        /// What the picked objects have to have in common.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        together: Option<Together>,
     },
     /// CR 608.2d: between `minimum` and `maximum` of the live players
     /// `players` denotes, chosen together and bound as one set.
@@ -423,6 +428,22 @@ pub enum InspectSource {
     Hand { player: PlayerExpr },
     /// Cards an enclosing inspection already bound ("reveal it").
     Objects { set: SetExpr },
+    /// CR 701.23a: every card of these zones of the player, or of each
+    /// player of a group, who then each see only their own.
+    Search {
+        of: PlayerExpr,
+        zones: Vec<SearchZone>,
+    },
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchZone {
+    Library,
+    Hand,
+    Graveyard,
 }
 
 /// CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.

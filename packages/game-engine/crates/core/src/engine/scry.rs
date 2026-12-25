@@ -130,26 +130,25 @@ impl RulesTxn {
     }
 
     /// CR 701.24a-b: randomize the library with the seeded Fisher-Yates
-    /// stream, excluding the found card on a search that puts it on top.
+    /// stream, leaving out the cards that are put on top of it after.
     #[inline]
     pub(super) fn apply_library_shuffle(
         &mut self,
         player: PlayerId,
-        found: Option<ObjectId>,
+        except: &[ObjectId],
     ) -> Result<EventFacts, String> {
-        apply_library_shuffle(self, player, found)
+        apply_library_shuffle(self, player, except)
     }
 
-    /// CR 701.23e: every player sees the found cards, still in `player`'s
-    /// library, before they move. The search records what stays known.
+    /// CR 701.20a: every player sees the cards, still in `player`'s hand.
     #[inline]
-    pub(super) fn apply_found_reveal(
+    pub(super) fn apply_hand_reveal(
         &mut self,
         player: PlayerId,
         objects: &[ObjectId],
         source: Option<ObjectId>,
     ) -> Result<EventFacts, String> {
-        apply_found_reveal(self, player, objects, source)
+        apply_hand_reveal(self, player, objects, source)
     }
 }
 
@@ -392,26 +391,20 @@ fn randomize_library_remainder(
 fn apply_library_shuffle(
     txn: &mut RulesTxn,
     player: PlayerId,
-    found: Option<ObjectId>,
+    except: &[ObjectId],
 ) -> Result<EventFacts, String> {
     if !txn.is_live(player) {
         return Err("departed library shuffle".into());
     }
-    if found.is_some_and(|object| txn.zone(object) != Some(Zone::Library { owner: player })) {
-        return Err("found card is outside the shuffled library".into());
+    if (except.iter()).any(|object| txn.zone(*object) != Some(Zone::Library { owner: player })) {
+        return Err("card left out of the shuffle is outside the library".into());
     }
     let cold = &mut *txn.rules_mut().cold;
     let library = cold.libraries.entry(player).or_default();
     if library.len() > capacities::OWNED_LIMIT + capacities::LAST_ROOM as usize {
         return Err("shuffle library exceeds the physical card and token bound".into());
     }
-    if let Some(found) = found {
-        let index = library
-            .iter()
-            .position(|card| *card == found.card)
-            .ok_or("found card missing from shuffled library")?;
-        library.remove(index);
-    }
+    library.retain(|card| !except.iter().any(|object| object.card == *card));
     // CR 111.6, 701.24a, 707.10: only cards participate in the
     // permutation. Noncard objects stay in the zone until SBAs.
     let tokens = &cold.tokens;
@@ -444,13 +437,8 @@ fn apply_library_shuffle(
         .ok_or("public shuffle count overflow")?;
     let count = *ordinal;
     state.random.open = None;
-    if let Some(found) = found {
-        library.insert(0, found.card);
-    }
+    library.splice(0..0, except.iter().map(|object| object.card));
     txn.remember_library_action(player, OwnKnowledgeAction::Shuffled)?;
-    if let Some(found) = found {
-        txn.remember_library_order(player, &[found])?;
-    }
     Ok(EventFacts {
         player: Some(player),
         // CR 701.24e: even with no card to move.
@@ -462,35 +450,21 @@ fn apply_library_shuffle(
         ..Default::default()
     })
 }
-fn apply_found_reveal(
+fn apply_hand_reveal(
     txn: &mut RulesTxn,
     player: PlayerId,
     objects: &[ObjectId],
     source: Option<ObjectId>,
 ) -> Result<EventFacts, String> {
-    let zone = objects
-        .first()
-        .and_then(|o| txn.current(*o).ok())
-        .map(|o| o.zone);
-    let zone = match zone {
-        Some(zone @ (Zone::Library { owner } | Zone::Hand { owner }))
-            if owner == player
-                && objects
-                    .iter()
-                    .all(|o| txn.current(*o).is_ok_and(|o| o.zone == zone)) =>
-        {
-            zone
-        }
-        _ => return Err("revealed cards must share their revealer's library or hand".into()),
-    };
+    let zone = Zone::Hand { owner: player };
+    if objects.is_empty() || objects.iter().any(|object| txn.zone(*object) != Some(zone)) {
+        return Err("revealed cards must be in their revealer's hand".into());
+    }
     if objects.iter().collect::<BTreeSet<_>>().len() != objects.len() {
         return Err("revealed cards must be distinct".into());
     }
     publish::table_events::push_reveal(txn, kir::Shown::All, player, zone, objects, source)?;
-    // CR 701.20a: a cost reveals a hand card to every player.
-    if zone == (Zone::Hand { owner: player }) {
-        txn.remember_revealed_hand_cards(player, objects)?;
-    }
+    txn.remember_revealed_hand_cards(player, objects)?;
     Ok(EventFacts {
         player: Some(player),
         objects: objects.to_vec(),

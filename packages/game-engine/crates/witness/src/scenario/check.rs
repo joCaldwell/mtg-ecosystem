@@ -462,7 +462,6 @@ fn check_reason(g: &Game, raw: &str, arg: &str, rhs: &str) {
         "Modes" | "ChooseModes" => matches!(d.reason, Reason::ChooseModes),
         "OptionalEffect" => matches!(d.reason, Reason::OptionalEffect),
         "SearchLibrary" => matches!(d.reason, Reason::SearchLibrary),
-        "SearchSplitBattlefield" => matches!(d.reason, Reason::SearchSplitBattlefield),
         "ChooseInspected" => matches!(d.reason, Reason::ChooseInspected),
         "SeparatePiles" => matches!(d.reason, Reason::SeparatePiles),
         "ResolveCardChoice" => matches!(d.reason, Reason::ResolveCardChoice),
@@ -541,16 +540,14 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             }
         }
         "offer_to" => {
-            use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
+            use mtg_contracts::kir::Destination as D;
             let got = match g.pick_route() {
                 None => "-".into(),
-                Some(PickRoute::TappedRestHand) => "battlefield+tapped/hand".into(),
-                Some(PickRoute::To(D::OwnerHand)) => "hand".into(),
-                Some(PickRoute::To(D::OneTappedRestOwnerHand)) => "one_tapped_rest_hand".into(),
-                Some(PickRoute::To(D::Battlefield { tapped, .. })) => {
+                Some(D::OwnerHand) => "hand".into(),
+                Some(D::Battlefield { tapped, .. }) => {
                     format!("battlefield{}", if *tapped { "+tapped" } else { "" })
                 }
-                Some(PickRoute::To(to)) => format!("{to:?}"),
+                Some(to) => format!("{to:?}"),
             };
             assert_eq!(got, rhs, "{raw}");
         }

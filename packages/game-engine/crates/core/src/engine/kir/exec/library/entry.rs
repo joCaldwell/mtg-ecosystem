@@ -1,10 +1,7 @@
 //! Battlefield entry hosts, entry question offers/answers/validation, and entry-group commits.
 use std::collections::BTreeMap;
 
-use mtg_contracts::{
-    Act, KeywordAbility, TargetSpec,
-    kir::{CounterKind, StaticEffect},
-};
+use mtg_contracts::{Act, KeywordAbility, TargetSpec, kir::CounterKind};
 
 use super::{EntryAnswer, EntryQuestion, EntryReveals, subset};
 use crate::engine::battlefield_entry::EntryChoice;
@@ -93,25 +90,6 @@ impl RulesTxn {
         terms: &EntryTerms<'_>,
     ) -> Result<Option<EntryQuestion>, String> {
         next_entry_question(self, player, found, hosts, paid, revealed, terms)
-    }
-
-    /// The saved answers of a battlefield search are, structurally, its own
-    /// whether or not the searcher is still in the game: found cards in
-    /// strictly increasing object order, distinct cards of the searcher's
-    /// library within the maximum, and hosts then payments answered for
-    /// found cards in that order, each at most once, with no earlier
-    /// payable entrant skipped (life is read even after a departure).
-    #[inline]
-    pub(in crate::engine::kir) fn valid_entry_answers(
-        &self,
-        player: PlayerId,
-        maximum: usize,
-        found: &[ObjectId],
-        hosts: &[(ObjectId, AttachmentHost)],
-        paid: &[(ObjectId, bool)],
-        revealed: &[(ObjectId, Option<ObjectId>)],
-    ) -> Result<bool, String> {
-        valid_entry_answers(self, player, maximum, found, hosts, paid, revealed)
     }
 
     /// CR 110.2a, 303.4f, 614.1c, 614.12, 701.20a: `entering` enters the
@@ -408,139 +386,6 @@ fn next_entry_question(
         return Err("search entry reveal without an entrant".into());
     }
     Ok(None)
-}
-
-fn valid_entry_answers(
-    txn: &RulesTxn,
-    player: PlayerId,
-    maximum: usize,
-    found: &[ObjectId],
-    hosts: &[(ObjectId, AttachmentHost)],
-    paid: &[(ObjectId, bool)],
-    revealed: &[(ObjectId, Option<ObjectId>)],
-) -> Result<bool, String> {
-    let owned = |o: &ObjectId| {
-        txn.state
-            .rules
-            .cards
-            .get(&o.card)
-            .is_some_and(|card| card.owner == player)
-    };
-    let ordered = |ids: &[ObjectId]| {
-        let positions = ids
-            .iter()
-            .map(|id| found.iter().position(|row| row == id))
-            .collect::<Option<Vec<_>>>();
-        positions.is_some_and(|positions| positions.windows(2).all(|w| w[0] < w[1]))
-    };
-    let auras: Vec<_> = hosts.iter().map(|(aura, _)| *aura).collect();
-    for (aura, host) in hosts {
-        let printed = &txn.card_definition(aura.card)?.characteristics;
-        if !printed.is_aura() {
-            return Ok(false);
-        }
-        // CR 303.4f: the chosen host is still the exact permanent the
-        // Aura could enchant, or left with its departed owner; read by
-        // printed definitions, so this holds after the searcher left.
-        // COR-20: the Aura is read as the library card's face it was chosen
-        // as, never as a live object.
-        let face = txn
-            .card_definition(aura.card)?
-            .face(aura.face)
-            .ok_or("card has no selected face")?;
-        let Some(host) = host.object() else {
-            if !host
-                .player()
-                .is_some_and(|player| txn.state.rules.original_seating.contains(&player))
-                || !RulesTxn::aura_enchants_player(face)
-            {
-                return Ok(false);
-            }
-            continue;
-        };
-        let owner = txn.state.rules.cards[&aura.card].owner;
-        let chosen = match txn.state.rules.objects.get(&host.card) {
-            Some(current) => {
-                current.id == host
-                    && current.present_on_battlefield()
-                    && txn.enchant_allows(face, host, owner)?
-                    && txn.protected_from(host, printed, owner) == Ok(false)
-            }
-            None => {
-                txn.state
-                    .rules
-                    .cards
-                    .get(&host.card)
-                    .is_some_and(|card| !txn.is_live(card.owner))
-                    && txn.departed_host_admissible(*aura)?
-            }
-        };
-        if !chosen {
-            return Ok(false);
-        }
-    }
-    let asked: Vec<_> = paid.iter().map(|(o, _)| *o).collect();
-    let shown: Vec<_> = revealed.iter().map(|(o, _)| *o).collect();
-    for (entrant, card) in revealed {
-        let reveals = txn
-            .card_definition(entrant.card)?
-            .static_abilities
-            .iter()
-            .any(|a| matches!(a.effect, StaticEffect::RevealOrEnterTapped { .. }));
-        if !reveals || card.is_some_and(|card| card.card == entrant.card || found.contains(&card)) {
-            return Ok(false);
-        }
-    }
-    if found.is_empty()
-        || found.len() > maximum
-        || !found.iter().all(owned)
-        || !ordered(&auras)
-        || !ordered(&asked)
-        || !ordered(&shown)
-        || hosts.iter().any(|(aura, host)| {
-            host.object()
-                .is_some_and(|host| *aura == host || found.contains(&host))
-        })
-    {
-        return Ok(false);
-    }
-    // No answered payment may skip an earlier entrant whose cost the
-    // remaining life covered (CR 119.4), by the printed definitions.
-    let mut committed = Quantity::zero();
-    let mut answered = paid.iter().peekable();
-    for object in found {
-        let Some(next) = answered.peek() else {
-            break;
-        };
-        let definition = txn.card_definition(object.card)?;
-        let Some(amount) = definition
-            .static_abilities
-            .iter()
-            .find_map(|a| match &a.effect {
-                StaticEffect::PayLifeOrEnterTapped { amount } => Some(amount.clone()),
-                _ => None,
-            })
-        else {
-            continue;
-        };
-        let mut total = committed.clone();
-        total.add(&amount);
-        // Only an affordable payment is ever asked (CR 119.4), and an
-        // affordable one is never skipped.
-        let affordable = txn.can_pay_life(player, &total)?;
-        if next.0 == *object {
-            if !affordable {
-                return Ok(false);
-            }
-            if next.1 {
-                committed = total;
-            }
-            answered.next();
-        } else if affordable {
-            return Ok(false);
-        }
-    }
-    Ok(answered.next().is_none())
 }
 
 #[allow(clippy::too_many_arguments)]

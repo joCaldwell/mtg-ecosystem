@@ -21,7 +21,7 @@ pub use counters::{
 };
 pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
-    LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
+    LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
 pub use play::{PlayAction, PlayHolder, PlayPrice, PlayZone, SpendAs, TurnUseLimit};
 pub use rules::{
@@ -388,11 +388,6 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
         until: crate::ManaUntil,
     },
-    /// CR 701.23.
-    Search {
-        player: PlayerExpr,
-        search: SearchSpec,
-    },
     /// CR 701.6a: a countered spell goes to its owner's graveyard, or `to`
     /// instead if it is `only`.
     Counter {
@@ -446,9 +441,12 @@ pub enum Verb {
         amount: Amount,
         destination: LibraryPartitionDestination,
     },
-    /// CR 701.24.
+    /// CR 701.24. CR 701.24b: a card found and put back afterwards is no
+    /// part of it.
     Shuffle {
         player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<SetExpr>,
     },
 }
 
@@ -505,6 +503,14 @@ impl TurnPart {
 }
 
 impl Verb {
+    /// CR 701.24a: `player` shuffles their whole library.
+    pub const fn shuffle(player: PlayerExpr) -> Self {
+        Self::Shuffle {
+            player,
+            except: None,
+        }
+    }
+
     /// CR 607.2a: whether the exiled cards are linked to the source.
     pub fn exiles_linked(&self) -> bool {
         self.linked_exile_face_down().is_some()
@@ -530,11 +536,7 @@ impl Verb {
 
     fn linked_exile_face_down(&self) -> Option<bool> {
         match self {
-            Self::Move { to, .. }
-            | Self::Search {
-                search: SearchSpec { to, .. },
-                ..
-            } => match to {
+            Self::Move { to, .. } => match to {
                 Destination::ExileLinkedToSource { face_down } => Some(*face_down),
                 _ => None,
             },
@@ -871,7 +873,6 @@ impl Verb {
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
             Self::Mill { .. }
             | Self::ExileLibraryTop { .. }
-            | Self::Search { .. }
             | Self::Shuffle { .. }
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,

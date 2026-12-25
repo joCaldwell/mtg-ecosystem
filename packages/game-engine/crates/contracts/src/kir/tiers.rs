@@ -326,8 +326,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::MultiTypeCreatureTokensV1
         | C::GraveyardCardTargetV1
         | C::OwnGraveyardCardReturnV1
-        | C::SearchLibraryTopV1
-        | C::SearchSplitBasicLandsV1
         | C::OwnerLibraryBottomMoveV1
         | C::OwnerLibraryShuffleMoveV1
         | C::ResolutionCardChoiceV1

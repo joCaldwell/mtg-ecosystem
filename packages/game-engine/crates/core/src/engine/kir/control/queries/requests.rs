@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, ValueDomain, ValueKind};
 
-use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
+use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, finding, in_turn};
 use crate::engine::{
     Candidate, Decision, Flag, Frame, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape,
     kept, stored_history,
@@ -216,13 +216,18 @@ fn object_pick_request(
         )));
     }
     Ok(
-        if candidates.is_empty() && !cards.as_ref().is_some_and(CardPick::hidden) {
+        if candidates.is_empty()
+            && !cards.as_ref().is_some_and(CardPick::hidden)
+            && !task.finds(node)
+        {
             None
         } else {
             Some(txn.pick(
                 player,
                 if node.separated().is_some() {
                     Reason::SeparatePiles
+                } else if task.finds(node) {
+                    Reason::SearchLibrary
                 } else if cards.is_some() {
                     Reason::ResolveCardChoice
                 } else if minimum == 1 && maximum == 1 {
@@ -272,9 +277,6 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     }
     if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
         return txn.collect_request(task);
-    }
-    if let Some(progress) = task.search_progress() {
-        return txn.search_request(task, progress);
     }
     if let Stage::Step(StepProgress::PartitionCaptured { captured }) = &task.stage {
         return txn.partition_request(task, captured).map(Some);
@@ -333,6 +335,15 @@ pub(in crate::engine::kir::control) fn offered_pick(
         .copied()
         .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
         .collect();
+    if let (Some(together), Some((picked, maximum))) = (node.found_together(), task.found_so_far())
+    {
+        let fit = match picked.len() < maximum {
+            true => finding::fitting(txn, task, together, &objects, picked)?,
+            false => vec![],
+        };
+        let one = usize::from(!fit.is_empty());
+        return Ok((fit, 0, one));
+    }
     let size = objects.len();
     Ok((objects, minimum.min(size), maximum.min(size)))
 }

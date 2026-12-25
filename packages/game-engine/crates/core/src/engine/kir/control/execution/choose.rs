@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Node, Past, PlayerExpr, Pred, SetExpr, StepDecision, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Node, Past, PlayerExpr, Pred, SetExpr, ShownCards, StepDecision,
+    ZoneExpr,
 };
 
 use super::super::{
     AskKind, Asked, Binding, CoinFlip, Frame, Picked, Shown, Stage, Task, attach, choosing,
-    evaluated, queries,
+    evaluated, finding, queries,
 };
 use super::step_kernel_task;
 use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
@@ -57,7 +58,7 @@ pub(in crate::engine::kir::control) fn current_pick(
         domain: ChoiceDomain::Objects { set, .. },
         ..
     } = node
-        && forced_pick(txn, set, remaining)?
+        && forced_pick(txn, task, set, remaining)?
     {
         return Ok(false);
     }
@@ -72,10 +73,19 @@ pub(in crate::engine::kir::control) fn current_pick(
 /// object every player sees (CR 400.2): on the battlefield or stack, or face
 /// up in another public zone (CR 708.2). One card in a hand or library is
 /// still asked, as `PickInspected` asks one question (engine invariant).
-fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<bool, String> {
+fn forced_pick(
+    txn: &RulesTxn,
+    task: &Task,
+    from: &SetExpr,
+    objects: &[ObjectId],
+) -> Result<bool, String> {
     let [object] = objects else {
         return Ok(false);
     };
+    // CR 701.20a: everyone was shown the only card found.
+    if task.searches_for(*object) && task.publicly_reveals(*object) {
+        return Ok(true);
+    }
     if matches!(
         from,
         SetExpr::Past {
@@ -96,9 +106,9 @@ fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<b
     })
 }
 
-/// CR 402.3: whether to ask a pick from a hand, `None` for any other pick:
-/// whenever the hand holds a card that may stay, even if none fits. Skipping
-/// the question would tell every other player what the hand holds.
+/// CR 402.3, 701.23a: whether to ask a pick from a hand or a search, `None`
+/// for any other pick: whenever it holds a card that may stay, even if none
+/// fits. Skipping the question would tell every other player what is there.
 pub(in crate::engine::kir::control) fn hidden_pick(
     txn: &RulesTxn,
     task: &Task,
@@ -106,18 +116,34 @@ pub(in crate::engine::kir::control) fn hidden_pick(
     candidates: usize,
     minimum: usize,
 ) -> Result<Option<bool>, String> {
-    let SetExpr::Matching {
-        zone: zone @ ZoneExpr::Hand { .. },
-        ..
-    } = from
-    else {
-        return Ok(None);
+    let held = match from {
+        SetExpr::Matching {
+            zone: zone @ ZoneExpr::Hand { .. },
+            ..
+        } => {
+            let hand = SetExpr::Matching {
+                zone: zone.clone(),
+                filter: Pred::default(),
+            };
+            txn.control_objects(task, &hand)?.len()
+        }
+        from if task.searched(from).is_some() => {
+            let shown = from.shown_cards().ok_or("missing searched cards")?;
+            // CR 101.4: one of several searchers finds only among their own.
+            let own = Pred(
+                (shown.filter.0.iter())
+                    .filter(|atom| matches!(atom, Atom::OwnedBy { .. }))
+                    .cloned()
+                    .collect(),
+            );
+            let pool = ShownCards {
+                filter: &own,
+                ..shown
+            };
+            txn.revealed_objects(task, pool)?.len()
+        }
+        _ => return Ok(None),
     };
-    let hand = SetExpr::Matching {
-        zone: zone.clone(),
-        filter: Pred::default(),
-    };
-    let held = txn.control_objects(task, &hand)?.len();
     Ok(Some(
         held > 0 && (minimum < candidates || candidates < held),
     ))
@@ -148,6 +174,7 @@ pub(super) fn inspected_pick(task: &Task, node: &Node, pool: u32) -> bool {
     match task.bindings.get(&pool) {
         Some(Binding::Inspected {
             shown_to: Shown::Only(_),
+            searched: false,
             ..
         }) => true,
         Some(Binding::Inspected {
@@ -189,7 +216,8 @@ pub(super) fn step_object_pick_answer(
         return Err("missing choose node".into());
     };
     let (offered, min, max) = queries::offered_pick(txn, &task, node, remaining, minimum, maximum)?;
-    if offered.is_empty() && !node.card_pick().is_some_and(|pick| pick.hidden()) {
+    let hidden = node.card_pick().is_some_and(|pick| pick.hidden()) || task.finds(node);
+    if offered.is_empty() && !hidden {
         if choosing_for_action(txn, &task)? {
             return txn.return_kernel(task.resume);
         }
@@ -201,6 +229,24 @@ pub(super) fn step_object_pick_answer(
         || objects.iter().any(|o| !offered.contains(o))
     {
         return Err("invalid public object choice".into());
+    }
+    if node.found_together().is_some() {
+        let Stage::Ask(AskKind::Pick {
+            maximum, picked, ..
+        }) = &mut task.stage
+        else {
+            return Err("missing search".into());
+        };
+        // CR 701.23b: asked again even when nothing more fits, so nobody
+        // learns that from the question.
+        let more = !objects.is_empty();
+        picked.extend(objects);
+        if more && picked.len() < *maximum {
+            txn.install_kernel(task);
+            return Ok(());
+        }
+        let found = std::mem::take(picked);
+        return bind_pick(txn, task, *var, chooser, found);
     }
     bind_pick(txn, task, *var, chooser, objects)
 }
@@ -264,6 +310,7 @@ pub(super) fn step_pick_inspected_answer(
             .filter(|object| chosen.contains(object))
             .collect(),
         shown_to: *shown_to,
+        searched: false,
     };
     let mut child = task.child(0);
     child.bindings.insert(*var, binding);
@@ -312,8 +359,6 @@ pub(super) fn step_object_choice(
     var: u32,
     chooser: &PlayerExpr,
     from: &SetExpr,
-    minimum: &Amount,
-    maximum: &Amount,
     by: Option<PlayerId>,
 ) -> Result<(), String> {
     let (named, mut objects) = if node.attachment_operands().is_some() {
@@ -342,14 +387,20 @@ pub(super) fn step_object_choice(
     if from.shown_cards().is_none() {
         objects = ordered(txn, player, objects);
     }
+    let Node::Choose {
+        domain: domain @ ChoiceDomain::Objects {
+            minimum, maximum, ..
+        },
+        ..
+    } = node
+    else {
+        return Err("missing object choice".into());
+    };
     let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
         && maximum.as_fixed() == Some(&Quantity::from_u64(1));
-    let min = txn.amount(&task, minimum)?;
-    let max = txn.amount(&task, maximum)?;
-    if min.is_negative() || max < min {
-        return Err("invalid kernel choice bounds".into());
-    }
-    let (min, max) = (capped(&min, objects.len()), capped(&max, objects.len()));
+    let (min, max) = finding::pick_bounds(txn, &task, domain, &objects)?;
+    // CR 701.23a: a search for no cards still looks, and finds nothing.
+    let finds = task.finds(node);
     // CR 700.3, 701.20e: one question forms a public pile or
     // selects among privately seen cards, however many qualify.
     if let Some(shown) = from.shown_cards()
@@ -379,10 +430,10 @@ pub(super) fn step_object_choice(
     let ordered = max > 1 && node.card_pick().is_some_and(|pick| pick.ordered());
     let forced = match hidden_pick(txn, &task, from, objects.len(), min)? {
         _ if ordered => false,
-        Some(asked) => !asked,
+        Some(asked) => !asked || finds && max == 0 && !objects.is_empty(),
         None => {
             max == 0
-                || (single && forced_pick(txn, from, &objects)?)
+                || (single && forced_pick(txn, &task, from, &objects)?)
                 || (!single && min == objects.len())
         }
     };
@@ -399,6 +450,7 @@ pub(super) fn step_object_choice(
             remaining: objects,
             minimum: min,
             maximum: max,
+            picked: vec![],
         });
         txn.install_kernel(task);
     }
@@ -448,6 +500,7 @@ fn bind_pick(
             Some(Binding::Inspected { shown_to, .. }) => Binding::Inspected {
                 cards: selected,
                 shown_to: *shown_to,
+                searched: false,
             },
             _ => return Err("missing inspected pool binding".into()),
         },

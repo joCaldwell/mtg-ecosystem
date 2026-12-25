@@ -180,15 +180,14 @@ fn apply_occurrence_leaf(
         } => {
             _txn.apply_library_partition(*player, looked, top, selected, *destination, movement)?
         }
-        ProposedEvent::ShuffleLibrary { player } => _txn.apply_library_shuffle(*player, None)?,
-        ProposedEvent::ShuffleLibraryToTop { player, found } => {
-            _txn.apply_library_shuffle(*player, *found)?
+        ProposedEvent::ShuffleLibrary { player, except } => {
+            _txn.apply_library_shuffle(*player, except)?
         }
-        ProposedEvent::RevealFound {
+        ProposedEvent::RevealFromHand {
             player,
             objects,
             source,
-        } => _txn.apply_found_reveal(*player, objects, *source)?,
+        } => _txn.apply_hand_reveal(*player, objects, *source)?,
         ProposedEvent::Attach { object, target } => {
             let prior = entry_state.unwrap_or(_txn);
             let current = prior.current(*object)?;

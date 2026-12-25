@@ -306,6 +306,7 @@ fn choose(
                 ),
                 minimum: kir::Amount::fixed(i64::from(selection.minimum)),
                 maximum: kir::Amount::fixed(i64::from(selection.maximum)),
+                together: None,
             },
             body: Box::new(kir::Node::Seq(vec![])),
             keep: None,
@@ -711,7 +712,10 @@ pub(super) fn shuffle_rest(
     {
         return Err(reject("remainder_shuffle"));
     }
-    Ok(Some(cx.act(Verb::Shuffle { player: owner })))
+    Ok(Some(cx.act(Verb::Shuffle {
+        player: owner,
+        except: None,
+    })))
 }
 
 /// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into
@@ -752,6 +756,7 @@ pub(super) fn earlier_cards(
                 set,
                 minimum: kir::Amount::fixed(i64::from(minimum)),
                 maximum: kir::Amount::fixed(i64::from(maximum)),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::Pool {

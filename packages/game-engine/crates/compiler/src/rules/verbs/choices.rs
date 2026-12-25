@@ -454,6 +454,7 @@ pub(super) fn tied(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Instru
                 set,
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(node),
             keep: None,

@@ -23,7 +23,7 @@ impl Site<'_> {
             let Ok([original, replacement]) = <[Node; 2]>::try_from(nodes) else {
                 return reject("self_replacement_instructions");
             };
-            let action = |node: &Node| matches!(node.unnamed(), Node::Do(_));
+            let action = |node: &Node| matches!(node.unnamed(), Node::Do(_)) || node.searches();
             let actions = |node: &Node| match node {
                 Node::Seq(nodes) => nodes.iter().all(action),
                 node => action(node),
@@ -162,10 +162,7 @@ impl Site<'_> {
                         who: Ref::BoundVar { id: member.id() },
                     };
                     let mut node = *node;
-                    let Node::Do(verb) = &mut node else {
-                        return reject("group_payment_shape");
-                    };
-                    if !group_may::act(verb, &group, &payer) {
+                    if !group_may::act(&mut node, &group, &payer) {
                         return reject("group_payment_member_read");
                     }
                     let pay = kir::Pay::may(payer, price);

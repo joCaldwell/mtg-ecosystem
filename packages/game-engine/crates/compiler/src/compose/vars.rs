@@ -9,6 +9,7 @@
 //! (`mtg_contracts::kir::check`), so nothing shadows.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 /// The allocator of one ability: one per printed block, and one for each
 /// ability a resolution creates (CR 603.12 reflexive triggers).
@@ -57,6 +58,15 @@ impl VarIds<'_> {
         BoundId { ids: self, id }
     }
 
+    /// [`Self::bind`], passing over the ids that lowered words already use:
+    /// a binder put around them after they were lowered.
+    pub(crate) fn bind_around(&self, used: &BTreeSet<u32>) -> BoundId<'_> {
+        while used.contains(&self.depth.get()) {
+            self.depth.set(self.depth.get() + 1);
+        }
+        self.bind()
+    }
+
     /// Bind the printed quantifier that the block account names.
     pub(crate) fn bind_named(&self, path: &str) -> BoundId<'_> {
         let guard = self.bind();
@@ -96,6 +106,33 @@ impl VarIds<'_> {
             .rev()
             .find_map(|(name, id)| (name == path).then_some(*id))
     }
+}
+
+/// The ids lowered words bind or read.
+pub(crate) fn ids_in(words: &impl serde::Serialize) -> BTreeSet<u32> {
+    fn collect(words: &serde_json::Value, ids: &mut BTreeSet<u32>) {
+        match words {
+            serde_json::Value::Object(fields) => {
+                let read = fields.get("ref").is_some_and(|kind| kind == "bound_var");
+                for (name, value) in fields {
+                    if matches!(name.as_str(), "var" | "member" | "found") || read && name == "id" {
+                        ids.extend(value.as_u64().and_then(|id| u32::try_from(id).ok()));
+                    }
+                    collect(value, ids);
+                }
+            }
+            serde_json::Value::Array(values) => {
+                values.iter().for_each(|value| collect(value, ids));
+            }
+            _ => {}
+        }
+    }
+    let mut ids = BTreeSet::new();
+    // Lowered words always have a wire form.
+    if let Ok(words) = serde_json::to_value(words) {
+        collect(&words, &mut ids);
+    }
+    ids
 }
 
 /// An id held by a binder whose body is being lowered.

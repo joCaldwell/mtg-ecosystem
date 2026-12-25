@@ -24,8 +24,6 @@ enum Place {
     BottomRandom,
     Shuffled,
     Battlefield,
-    /// CR 611.2e: with changes to what enters.
-    SearchSplit,
 }
 
 const LIBRARY: &[Place] = &[
@@ -241,7 +239,6 @@ impl Walk<'_, '_> {
                 LibraryPlace::Shuffled { .. } => Place::Shuffled,
             },
             Destination::Battlefield { .. } => Place::Battlefield,
-            Destination::OneTappedRestOwnerHand => Place::SearchSplit,
         }
     }
 
@@ -599,7 +596,6 @@ impl Walk<'_, '_> {
                 self.enters_under(to, from)
                     && (from.named != Named::Filter || from.at != At::Battlefield)
             }
-            Place::SearchSplit => false,
         };
         if lawful { Ok(()) } else { unaudited(refused) }
     }
@@ -649,6 +645,7 @@ impl Walk<'_, '_> {
             Named::Shown | Named::Taken | Named::Earlier => {
                 matches!(from.at, At::Hidden | At::Public)
                     && (you
+                        || from.viewer.as_ref() == Some(controller)
                         || matches!(
                             controller,
                             PlayerExpr::OwnerOf {

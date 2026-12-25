@@ -54,6 +54,9 @@ pub enum Together {
         stat: kir::Stat,
         amount: kir::Amount,
     },
+    /// "A white card, a blue card, and a black card": each one fits a
+    /// description of its own.
+    Each { of: Vec<kir::Pred> },
 }
 
 /// What two members of a group are compared by.
@@ -63,6 +66,8 @@ pub enum Compared {
     Owner,
     Controller,
     Name,
+    /// CR 205.3i: any two share one.
+    LandType,
     Power,
     ManaValue,
 }

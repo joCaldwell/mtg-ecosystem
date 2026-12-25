@@ -133,6 +133,7 @@ fn lower_amass(
                     set: armies,
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(kir::Node::Seq(vec![
                     kir::Node::Do(Verb::put_counters(

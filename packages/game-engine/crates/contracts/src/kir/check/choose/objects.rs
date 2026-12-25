@@ -4,7 +4,7 @@ use crate::kir::{
     Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr,
     damage_source_pred_valid,
 };
-use crate::{Capability, Quantity};
+use crate::{Capability, Compared, Quantity, Together};
 
 impl Walk<'_, '_> {
     #[allow(clippy::too_many_arguments)]
@@ -53,7 +53,7 @@ impl Walk<'_, '_> {
                 return unaudited("inspected choice by a player who can't see it");
             }
             if node.separated().is_none() {
-                Self::audit_choice(from, minimum, maximum)?;
+                self.audit_choice(from, minimum, maximum)?;
             }
             if !revealed {
                 self.out.capabilities.insert(if cards.is_some() {
@@ -293,11 +293,63 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    fn audit_choice(from: &SetExpr, minimum: &Amount, maximum: &Amount) -> Result<(), KirError> {
+    /// CR 701.23a: what the cards a search finds must have in common. A
+    /// stated quality lets the searcher find fewer, so a lone card fits.
+    pub(super) fn picked_together(
+        &mut self,
+        from: &SetExpr,
+        together: Option<&Together>,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
+        let Some(together) = together else {
+            return Ok(());
+        };
+        let searched = (from.shown_cards())
+            .filter(|shown| !shown.filter.is_empty() && shown.except.is_none())
+            .and_then(|shown| self.inspected_zone(shown.var))
+            .is_some_and(|zone| zone.searched);
+        let fits = match together {
+            Together::Same {
+                by: Compared::LandType,
+                with: None,
+            }
+            | Together::Different { by: Compared::Name } => true,
+            Together::Each { of } => {
+                for one in of {
+                    self.pred(one)?;
+                    self.reads_cards(one)?;
+                }
+                maximum.as_fixed() == Some(&Quantity::from(of.len() as i64))
+                    && of.iter().all(|one| !one.is_empty())
+            }
+            _ => false,
+        };
+        let fixed = minimum.as_fixed().is_some() && maximum.as_fixed().is_some();
+        if !self.scan && !(searched && fits && fixed) {
+            return unaudited("what the picked objects have in common");
+        }
+        Ok(())
+    }
+
+    fn audit_choice(
+        &self,
+        from: &SetExpr,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
         if let (Some(min), Some(max)) = (minimum.as_fixed(), maximum.as_fixed())
             && min > max
         {
             return kind("reversed choice bounds");
+        }
+        // CR 608.2h: how many to find is counted once, as they are picked.
+        if (minimum == maximum || minimum.as_fixed() == Some(&Quantity::zero()))
+            && (from.shown_cards())
+                .and_then(|shown| self.inspected_zone(shown.var))
+                .is_some_and(|zone| zone.searched)
+        {
+            return Ok(());
         }
         // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
         // Core caps both bounds at the available candidates.

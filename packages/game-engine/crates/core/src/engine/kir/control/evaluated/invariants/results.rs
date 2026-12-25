@@ -257,22 +257,6 @@ fn validate_battlefield_result(
     let rules = &txn.state.rules;
     let count = result.objects.len();
     match verb {
-        Verb::Search { player, search } => {
-            let maximum = search.maximum.as_fixed().filter(|_| !player.is_group());
-            if search.result_zone().is_none()
-                || maximum.is_some_and(|max| Quantity::from(count as i64) > *max)
-                || !(result.players.iter())
-                    .all(|p| result.objects.iter().any(|o| o.controller_before == *p))
-                || result.objects.iter().any(|o| {
-                    o.public_card.is_some()
-                        || o.last_known.is_some()
-                        || !result.players.contains(&o.controller_before)
-                        || rules.cards[&o.prior.card].owner != o.controller_before
-                })
-            {
-                return Err("invalid searched battlefield result".into());
-            }
-        }
         Verb::Move {
             what,
             to: Destination::Battlefield { .. },
@@ -544,7 +528,6 @@ fn validate_result(
             | EvaluatedVerb::Mill
             | EvaluatedVerb::ExileLibraryTop
             | EvaluatedVerb::Move
-            | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
     // CR 701.26a: a tap counts only those whose status it changed.

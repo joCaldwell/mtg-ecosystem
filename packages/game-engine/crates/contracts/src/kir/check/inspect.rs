@@ -15,13 +15,21 @@ impl Walk<'_, '_> {
         visibility: InspectVisibility,
         body: &Node,
     ) -> Result<(), KirError> {
-        self.single_player(viewer)?;
-        if visibility == InspectVisibility::Unshown {
-            return self.manifest_prefix(var, viewer, source, body);
+        // CR 701.23i: several players search their own zones at once.
+        if let InspectSource::Search { of, .. } = source
+            && of.is_group()
+            && viewer == of
+        {
+            self.control_player(viewer, false)?;
+        } else {
+            self.single_player(viewer)?;
+            if visibility == InspectVisibility::Unshown {
+                return self.manifest_prefix(var, viewer, source, body);
+            }
+            // CR 701.20e: a look shows cards to one player, who stays the one
+            // viewer while the body is performed.
+            self.inspected_player(viewer)?;
         }
-        // CR 701.20e: a look shows cards to one player, who stays the one
-        // viewer while the body is performed.
-        self.inspected_player(viewer)?;
         let until = match source {
             InspectSource::LibraryTop {
                 player,
@@ -90,6 +98,18 @@ impl Walk<'_, '_> {
                 }
                 None
             }
+            InspectSource::Search { of, zones } => {
+                if of != viewer {
+                    self.inspected_player(of)?;
+                }
+                if visibility != InspectVisibility::Private
+                    || zones.is_empty()
+                    || zones.iter().collect::<BTreeSet<_>>().len() != zones.len()
+                {
+                    return unaudited("searched zones");
+                }
+                None
+            }
         };
         self.bind(var, RefKind::Inspected)?;
         let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
@@ -113,6 +133,9 @@ impl Walk<'_, '_> {
         let zone = match source {
             InspectSource::LibraryTop { player, .. } => Some((player.clone(), false)),
             InspectSource::Hand { player } => Some((player.clone(), true)),
+            InspectSource::Search { of, zones } => {
+                Some((of.clone(), zones[..] == [SearchZone::Hand]))
+            }
             InspectSource::Objects { set } => match set.whole() {
                 SetExpr::Past {
                     of: Past::Shown { var },
@@ -128,19 +151,24 @@ impl Walk<'_, '_> {
                 _ => None,
             },
         };
-        if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
+        let searched = matches!(source, InspectSource::Search { .. });
+        if let Some((player, hand)) = zone.filter(|(player, _)| searched || !player.is_group()) {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
                     var,
                     player: player.clone(),
                     hand,
+                    searched,
                     viewer: (visibility == InspectVisibility::Private).then(|| viewer.clone()),
                 });
             }
         }
         let looked = visibility == InspectVisibility::Private
             && viewer.is_you()
-            && matches!(source, InspectSource::LibraryTop { .. });
+            && matches!(
+                source,
+                InspectSource::LibraryTop { .. } | InspectSource::Search { .. }
+            );
         if looked {
             self.looked.push(var);
         }

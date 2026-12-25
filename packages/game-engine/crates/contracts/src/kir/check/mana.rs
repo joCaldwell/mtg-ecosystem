@@ -208,16 +208,12 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Destination::ExileUntilSourceLeaves
         | Destination::ExileLinkedToSource { .. }
         | Destination::OwnerHand
-        | Destination::OneTappedRestOwnerHand
         | Destination::OwnerGraveyard
         | Destination::Command
         | Destination::Battlefield { .. } => false,
     };
     match verb {
-        Verb::Draw { .. }
-        | Verb::Mill { .. }
-        | Verb::Search { .. }
-        | Verb::ExileLibraryTop { .. } => Some(true),
+        Verb::Draw { .. } | Verb::Mill { .. } | Verb::ExileLibraryTop { .. } => Some(true),
         Verb::PartitionLibraryTop { destination, .. } => {
             Some(*destination == LibraryPartitionDestination::Graveyard)
         }

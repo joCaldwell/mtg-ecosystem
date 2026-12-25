@@ -4,7 +4,7 @@ use mtg_contracts::{FunctioningZone as FZ, *};
 use std::collections::BTreeSet;
 
 const SUBS: &str = r#"
-$FIND|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}
+$FIND|{"inspect":{"var":90,"viewer":$YS,"source":{"from":"search","of":$YS,"zones":["library"]},"visibility":"private","body":{"choose":{"var":91,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"shown","var":90},"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"move","what":{"set":"past","of":{"past":"shown","var":91}},"to":{"to":"battlefield","controller":$YS,"tapped":true}}}}}}}
 $YS|{"player":"is","who":{"ref":"controller","role":"spell_controller"}}
 $YT|{"player":"is","who":{"ref":"controller","role":"ability_controller"}}
 $OS|{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}
@@ -155,11 +155,8 @@ ua|{"do":{"verb":"move","what":{"set":"matching","zone":{"zone":"graveyards"},"f
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"mana_value","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}
 scope|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YT}]}}}
 ex|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"past","of":{"past":"step","id":0},"reached":{"zone":"battlefield"}}}}]}
-ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"phase_out","what":{"set":"past","of":{"past":"step","id":0},"reached":{"zone":"battlefield"}}}}]}
 ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"put_counters","parts":[{"on":{"set":"past","of":{"past":"step","id":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}]}
-ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"past","of":{"past":"step","id":0}}}}}]}
-ua|{"seq":[{"keep":{"id":0,"node":$FIND}},{"do":{"verb":"untap","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"is_not","object":{"ref":"past","of":{"past":"step","id":0},"role":"objects"}}]}}}]}
-ex|{"do":{"verb":"search","player":$YS,"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"owner_hand"}}}}
+ex|{"inspect":{"var":90,"viewer":$YS,"source":{"from":"search","of":$YS,"zones":["library"]},"visibility":"private","body":{"choose":{"var":91,"chooser":{"by":"decision","player":$YS},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"shown","var":90},"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"move","what":{"set":"past","of":{"past":"shown","var":91}},"to":{"to":"owner_hand"}}}}}}}
 ex|{"do":{"verb":"partition_library_top","player":$YS,"amount":{"amount":"fixed","value":"2"},"destination":"graveyard"}}
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a"]},"body":$G1S}}
 type|{"choose":{"var":0,"chooser":{"by":"each","member":90,"players":{"player":"each_player"},"vote":true,"start":$YS},"domain":{"domain":"words","words":["a","a"]},"body":$G1S}}
@@ -256,7 +253,7 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
     );
     run_table(
         r#"
-ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","slot":0}},"node":{"seq":[{"do":{"verb":"search","player":{"player":"controller_of","object":{"ref":"target","slot":0}},"search":{"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}],"maximum":{"amount":"fixed","value":"1"},"to":{"to":"battlefield","controller":{"player":"controller_of","object":{"ref":"target","slot":0}},"tapped":true}}}},{"do":{"verb":"shuffle","player":{"player":"controller_of","object":{"ref":"target","slot":0}}}}]}}}
+ex|{"optional":{"chooser":{"player":"controller_of","object":{"ref":"target","slot":0}},"node":{"seq":[{"inspect":{"var":90,"viewer":{"player":"controller_of","object":{"ref":"target","slot":0}},"source":{"from":"search","of":{"player":"controller_of","object":{"ref":"target","slot":0}},"zones":["library"]},"visibility":"private","body":{"choose":{"var":91,"chooser":{"by":"decision","player":{"player":"controller_of","object":{"ref":"target","slot":0}}},"domain":{"domain":"objects","set":{"set":"past","of":{"past":"shown","var":90},"filter":[{"atom":"type","kind":"land"},{"atom":"supertype","supertype":"basic"}]},"minimum":{"amount":"fixed","value":"1"},"maximum":{"amount":"fixed","value":"1"}},"body":{"do":{"verb":"move","what":{"set":"past","of":{"past":"shown","var":91}},"to":{"to":"battlefield","controller":{"player":"controller_of","object":{"ref":"target","slot":0}},"tapped":true}}}}}}},{"do":{"verb":"shuffle","player":{"player":"controller_of","object":{"ref":"target","slot":0}}}}]}}}
 "#,
         &spell(&ct),
     );

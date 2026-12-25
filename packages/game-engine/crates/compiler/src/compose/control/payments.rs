@@ -108,6 +108,7 @@ impl Site<'_> {
                         set: SetExpr::battlefield(part.filter),
                         minimum: count.clone(),
                         maximum: count,
+                        together: None,
                     },
                     body: Box::new(Node::Do(Verb::Move {
                         what: SetExpr::Pool {

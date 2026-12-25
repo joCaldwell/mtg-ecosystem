@@ -239,6 +239,9 @@ pub(super) fn action_words(step: &Node, targets: &[TargetSpec], limit: usize) ->
     if let Some(verb) = step.verb() {
         return verb_words(verb, targets, limit);
     }
+    if step.searches() {
+        return Some("Search library".into());
+    }
     let pick = step.card_pick()?;
     let to = choices::destination(pick.to?);
     let words = chosen_cards(&pick, to).into_iter().flatten().flatten();
@@ -409,7 +412,6 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Sacrifice { player, .. } => player_action(player, targets, "Sacrifice", "sacrifices")
             .unwrap_or_else(|| "Make a player sacrifice".into()),
         Verb::AddMana { .. } => "Add mana".into(),
-        Verb::Search { .. } => "Search library".into(),
         Verb::Counter { what, .. } => match what {
             Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
@@ -733,7 +735,7 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                     },
                 },
                 InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
-                InspectSource::Objects { .. } => return None,
+                InspectSource::Objects { .. } | InspectSource::Search { .. } => return None,
             }
         }
         Node::Perform { action, body, .. } => match action {

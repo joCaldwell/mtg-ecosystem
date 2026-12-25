@@ -94,6 +94,16 @@ pub fn requires_target(node: &Node, target: TargetUse) -> bool {
             ..
         } => requires_target(then, target),
         Node::Optional { node, .. } | Node::Attempt { node, .. } => requires_target(node, target),
+        // CR 701.23a: with no one to search, or no one's cards to search,
+        // nothing is found.
+        Node::Inspect {
+            viewer,
+            source: InspectSource::Search { of, .. },
+            ..
+        } => [viewer, of].into_iter().any(|player| {
+            let player = player.clone();
+            target_uses(&Node::Do(Verb::shuffle(player))).contains(&target)
+        }),
         // A payment, choice, alternative or iteration can have work of
         // its own even if a contained action requires the missing target.
         _ => false,

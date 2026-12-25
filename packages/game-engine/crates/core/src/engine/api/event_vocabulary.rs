@@ -110,18 +110,16 @@ pub enum ProposedEvent {
         destination: mtg_contracts::kir::LibraryPartitionDestination,
     },
     /// CR 701.24a: a whole resolving shuffle of one library.
+    /// CR 701.24b: the cards left out are not shuffled, and are put on top
+    /// until the instruction puts them where it says.
     ShuffleLibrary {
         player: PlayerId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<ObjectId>,
     },
-    /// CR 701.24b: shuffle every card except the found singleton, then
-    /// put it on top. An unsuccessful search still shuffles.
-    ShuffleLibraryToTop {
-        player: PlayerId,
-        found: Option<ObjectId>,
-    },
-    /// CR 701.23e: the found cards, now in their owner's hand, were revealed;
-    /// CR 701.20a: or a cost revealed cards from its payer's hand.
-    RevealFound {
+    /// CR 701.20a: a cost, or a card as it is drawn, is revealed from its
+    /// player's hand.
+    RevealFromHand {
         player: PlayerId,
         objects: Vec<ObjectId>,
         /// The object whose ability or cost reveals them.

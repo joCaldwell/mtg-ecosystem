@@ -1,5 +1,5 @@
-//! `OperandSlot` and `VerbSignature` definitions per verb family, `SearchSpec` helpers, and `producer_signature`.
-use crate::kir::{Destination, SearchSpec, SetExpr, StepRole, Verb, ZoneExpr};
+//! `OperandSlot` and `VerbSignature` definitions per verb family, and `producer_signature`.
+use crate::kir::{SetExpr, StepRole, Verb};
 
 use super::{
     Absent, Distribution, EvaluatedVerb, ObjectUse, OperandClass, OperandSlot, QuantityDomain,
@@ -192,6 +192,7 @@ const MOVE_SLOTS: &[OperandSlot] = &[
         field: "controller",
         accepts: &[
             OperandClass::Controller,
+            OperandClass::Target,
             OperandClass::EventPlayer,
             OperandClass::TargetRelation,
             OperandClass::ObjectRelation,
@@ -403,18 +404,7 @@ pub(super) const SHUFFLE: VerbSignature = VerbSignature {
     }],
     ..CHANGE_FACE
 };
-pub(super) const SEARCH: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::Search,
-    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
-    distribution: Distribution::CollectThenSimultaneous,
-    ..SHUFFLE
-};
-pub(super) const SEARCH_ENTRY: VerbSignature = VerbSignature {
-    projections: &[StepRole::Objects],
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
-    ..SEARCH
-};
-/// CR 101.4, 608.2f: each player, or each opponent, searches or shuffles
+/// CR 101.4, 608.2f: each player, or each opponent, shuffles
 /// their own library, one after another in APNAP order.
 const LIBRARY_GROUP: OperandSlot = OperandSlot {
     accepts: &[OperandClass::PlayerDomain],
@@ -425,31 +415,11 @@ pub(super) const SHUFFLE_GROUP: VerbSignature = VerbSignature {
     distribution: Distribution::EachSequential,
     ..SHUFFLE
 };
-pub(super) const SEARCH_GROUP: VerbSignature = VerbSignature {
-    slots: &[LIBRARY_GROUP, quantity(QuantityDomain::Positive)],
-    ..SEARCH
-};
-pub(super) const SEARCH_ENTRY_GROUP: VerbSignature = VerbSignature {
-    slots: SEARCH_GROUP.slots,
-    ..SEARCH_ENTRY
-};
-
-impl SearchSpec {
-    /// CR 400.7j: the one public zone every card found is put in. A split
-    /// destination has no such projection.
-    pub fn result_zone(&self) -> Option<ZoneExpr> {
-        matches!(self.to, Destination::Battlefield { .. }).then_some(ZoneExpr::Battlefield)
-    }
-
-    pub fn battlefield_result(&self) -> bool {
-        self.result_zone() == Some(ZoneExpr::Battlefield)
-    }
-}
-
 pub(super) const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PartitionLibrary,
-    slots: SEARCH.slots,
-    ..SEARCH
+    slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
+    distribution: Distribution::CollectThenSimultaneous,
+    ..SHUFFLE
 };
 pub(super) const LAND_PLAYS: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::AdditionalLandPlays,

@@ -64,6 +64,7 @@ impl Walk<'_, '_> {
                     set,
                     minimum,
                     maximum,
+                    together: None,
                 },
             body: assign,
             ..
@@ -207,6 +208,7 @@ impl Walk<'_, '_> {
                                 set,
                                 minimum,
                                 maximum,
+                                together: None,
                             },
                         body: entry,
                         ..

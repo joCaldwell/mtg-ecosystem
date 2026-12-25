@@ -188,7 +188,7 @@ fn record_chosen_payment(
             let (id, outcome) = match event.actual {
                 // CR 701.20b: the revealed card stays where it is.
                 EventFacts { objects, .. }
-                    if matches!(event.proposed, ProposedEvent::RevealFound { .. }) =>
+                    if matches!(event.proposed, ProposedEvent::RevealFromHand { .. }) =>
                 {
                     let [object] = objects.try_into().map_err(|_| "missing revealed card")?;
                     (object, CostOutcome::Revealed)

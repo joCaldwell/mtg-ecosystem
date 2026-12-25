@@ -408,7 +408,7 @@ fn facts(
                 players.insert(*player);
                 objects.extend(looked.iter().copied());
             }
-            ProposedEvent::RevealFound {
+            ProposedEvent::RevealFromHand {
                 player,
                 objects: found,
                 ..
@@ -416,12 +416,9 @@ fn facts(
                 players.insert(*player);
                 objects.extend(found.iter().copied());
             }
-            ProposedEvent::ShuffleLibraryToTop { player, found } => {
+            ProposedEvent::ShuffleLibrary { player, except } => {
                 libraries.insert(*player);
-                objects.extend(found.iter().copied());
-            }
-            ProposedEvent::ShuffleLibrary { player } => {
-                libraries.insert(*player);
+                objects.extend(except.iter().copied());
             }
             ProposedEvent::DestroyPermanent { object } => {
                 objects.insert(*object);

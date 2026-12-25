@@ -3,6 +3,7 @@
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 mod grouped_search;
 mod hand_choices;
@@ -42,11 +43,9 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
     reject_forged(
         g,
         |state: &mut Value| {
-            let search = &mut state["frame"]["task"]["stage"]["search"];
-            assert_eq!(search["phase"]["phase"], "pick");
-            search["phase"]["found"] = found;
+            state["frame"]["task"]["stage"]["picked"] = found;
         },
-        "snapshot search continuation invariant",
+        "invalid search progress",
     );
 }
 
@@ -256,7 +255,6 @@ fn search_forged_continuations_cultivate_split_and_entry_attachment() {
         &g,
         |state| {
             let task = &mut state["frame"]["task"];
-            assert_eq!(task["stage"]["progress"], "search");
             task["path"] = json!([255]);
         },
         "invalid kernel continuation address",
@@ -273,14 +271,18 @@ fn search_forged_continuations_cultivate_split_and_entry_attachment() {
     );
     exec(
         &mut g,
-        "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; recover; pickc 4,6; choice; chk reason=0:SearchSplitBattlefield; chk offer_objs=4,6",
+        "play 0 pay=1..=3 prio; choice; chk reason=0:SearchLibrary; chk offer_slot 0=0..2; chk private 0=4; recover; pickc 4,6; choice; chk offer_objs=4,6",
     );
-    let mut want = vec![
-        (PlayerId(0), identity("Island")),
-        (PlayerId(0), identity("Plains")),
-    ];
-    want.sort();
-    assert_eq!(g.observe_seat(1).view.revealed_library_cards, want);
+    for seat in 0..4 {
+        let view = g.observe_seat(seat).view;
+        let found = view
+            .objects
+            .iter()
+            .filter(|o| o.zone == Zone::Library { owner: PlayerId(0) });
+        let names: BTreeSet<_> = found.flat_map(|o| o.names.clone().unwrap()).collect();
+        assert!(names.contains("Island") && names.contains("Plains"));
+        assert_eq!(names.len(), if seat == 0 { 4 } else { 2 });
+    }
     exec(
         &mut g,
         "pickc 6; settle; chk zone 6=B; chk tap 6=y; chk zone 4=H0; chk shuffles 0=1",

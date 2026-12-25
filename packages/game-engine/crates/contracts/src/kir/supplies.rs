@@ -303,8 +303,6 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
         Verb::Move { what, to } => Supply {
             one: one(what),
             home: match to {
-                // CR 608.2c: one step, two destinations.
-                Destination::OneTappedRestOwnerHand => return None,
                 Destination::OwnerGraveyard => Home::Public,
                 to => move_result_zone(to).map_or(Home::Hidden, Home::Reached),
             },
@@ -338,10 +336,6 @@ fn supply(verb: &Verb, singles: Singles<'_>) -> Option<Supply> {
         } => Supply {
             one: until.is_none() && !player.is_group() && fixed_one(amount),
             home: Home::Reached(ZoneExpr::Exile),
-        },
-        Verb::Search { player, search } if let Some(zone) = search.result_zone() => Supply {
-            one: !player.is_group() && fixed_one(&search.maximum),
-            home: Home::Reached(zone),
         },
         // CR 111.1: a singular word needs exactly one printed token.
         Verb::CreateTokens { parts, .. } => Supply {

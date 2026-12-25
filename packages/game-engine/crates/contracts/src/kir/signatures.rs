@@ -1,6 +1,6 @@
 //! Checked slots for the verbs using the resolving evaluator.
 //!
-//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, `SearchSpec` helpers, and `producer_signature`.
+//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, and `producer_signature`.
 //! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`), and `Verb::evaluated`.
 //! - `actions`: distributed player/object action checks, `kept_step`, and reflexive `performed_producer`.
 //! - `feasible`: `optional_feasible`, `attempt_feasible`, and recorded decision helpers.
@@ -55,7 +55,6 @@ pub enum EvaluatedVerb {
     Counter,
     Destroy,
     ChangeFace,
-    Search,
     Shuffle,
     PartitionLibrary,
     /// CR 611.2c: a resolved continuous effect. Its step result is the set

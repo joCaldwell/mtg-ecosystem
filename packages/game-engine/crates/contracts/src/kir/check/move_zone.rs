@@ -141,25 +141,6 @@ impl VerbDesc for MoveZone {
 }
 
 impl Walk<'_, '_> {
-    pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        self.move_destination(to, false, false)
-    }
-
-    /// Where a search puts its cards.
-    pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
-        if let Destination::Battlefield {
-            face,
-            attached,
-            changes,
-            ..
-        } = &search.to
-            && (*face == EntryFace::Transformed || attached.is_some() || !changes.is_empty())
-        {
-            return unaudited("search entry modifiers");
-        }
-        self.destination(&search.to)
-    }
-
     /// CR 701.40a: whether `what` is a card a player chose from their hand,
     /// which may enter face down. Several would arrive in an order read from
     /// their hidden faces (CR 708.5), so only one may.
@@ -235,7 +216,6 @@ impl Walk<'_, '_> {
             Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
-            | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard
             | Destination::Command => Ok(()),
         }

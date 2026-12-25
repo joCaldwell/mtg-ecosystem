@@ -101,7 +101,6 @@ impl VerbDesc for Player {
                                         | Verb::Discard { .. }
                                         | Verb::Sacrifice { .. }
                                         | Verb::Move { .. }
-                                        | Verb::Search { .. }
                                         | Verb::Shuffle { .. }
                                         | Verb::SetDesignation { .. }
                                         | Verb::AddPhases { .. }

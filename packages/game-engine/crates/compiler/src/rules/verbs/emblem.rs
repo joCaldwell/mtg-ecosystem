@@ -65,6 +65,7 @@ pub(super) fn tempt(cx: &StepCx<'_>) -> Instruction {
             set: SetExpr::battlefield(filter),
             minimum: Amount::fixed(1),
             maximum: Amount::fixed(1),
+            together: None,
         },
         body: Box::new(Node::Do(Verb::DesignateObjects {
             on: SetExpr::Pool {

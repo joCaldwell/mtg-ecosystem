@@ -310,17 +310,10 @@ pub(super) fn partner_with(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             chooser: player.clone(),
             up_to: false,
             node: Box::new(Node::Seq(vec![
-                Node::Do(Verb::Search {
-                    player: player.clone(),
-                    search: kir::SearchSpec {
-                        group: None,
-                        filter: Pred(vec![Atom::Named { name }]),
-                        maximum: kir::Amount::fixed(1),
-                        to: Destination::OwnerHand,
-                        reveal: true,
-                    },
-                }),
-                Node::Do(Verb::Shuffle { player }),
+                kir::Search::library(player.clone(), Pred(vec![Atom::Named { name }]))
+                    .revealed()
+                    .put([0, 1, 2], Destination::OwnerHand),
+                Node::Do(Verb::shuffle(player)),
             ])),
         },
         block,
@@ -401,6 +394,7 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
                     set: revealed(looked, None),
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(Node::Seq(vec![
                     Node::Do(Verb::Move {

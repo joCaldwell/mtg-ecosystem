@@ -196,10 +196,12 @@ pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
         } => {
             fold_node(body)?;
             ask_unconditionally(*var, viewer, body)?;
-            let own_prefix = matches!(
-                source,
-                kir::InspectSource::LibraryTop { player, .. } if player == viewer
-            );
+            // CR 701.23b: nor does a search tell whether anything matched.
+            let own_prefix = match source {
+                kir::InspectSource::LibraryTop { player, .. } => player == viewer,
+                kir::InspectSource::Search { .. } => true,
+                _ => false,
+            };
             private_choices(*var, own_prefix, body)
         }
         node => node.try_children_mut(kir::Edges::BODIES, &mut fold_node),
@@ -472,9 +474,7 @@ fn hides(chosen: u32, node: &Node) -> bool {
         matches!(
             node,
             Node::Do(kir::Verb::Move {
-                to: to @ (D::OwnerHand
-                    | D::Library { .. }
-                    | D::OneTappedRestOwnerHand),
+                to: to @ (D::OwnerHand | D::Library { .. }),
                 what,
             }) if to.orderer().is_none() && !what.shown_cards().is_some_and(|shown| {
                 shown.var != chosen && shown.except == Some(chosen)

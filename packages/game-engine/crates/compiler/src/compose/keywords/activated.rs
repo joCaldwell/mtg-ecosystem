@@ -289,20 +289,13 @@ fn discard_this(
 fn search_to_hand(quality: Vec<kir::Atom>, block: u32) -> [Instruction; 2] {
     let player = PlayerExpr::you(Context::Activated);
     [
-        Instruction::act(
-            Verb::Search {
-                player: player.clone(),
-                search: kir::SearchSpec {
-                    group: None,
-                    filter: Pred(quality),
-                    maximum: Amount::fixed(1),
-                    to: kir::Destination::OwnerHand,
-                    reveal: true,
-                },
-            },
-            block,
-        ),
-        Instruction::act(Verb::Shuffle { player }, block),
+        Instruction::Kernel {
+            node: kir::Search::library(player.clone(), Pred(quality))
+                .revealed()
+                .put([0, 1, 2], kir::Destination::OwnerHand),
+            source_block: block,
+        },
+        Instruction::act(Verb::shuffle(player), block),
     ]
 }
 

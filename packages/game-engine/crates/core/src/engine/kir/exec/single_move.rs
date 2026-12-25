@@ -48,7 +48,10 @@ fn move_and_shuffle_owner_library(
                     },
                 },
                 EventGroup::Occurrence {
-                    proposed: ProposedEvent::ShuffleLibrary { player },
+                    proposed: ProposedEvent::ShuffleLibrary {
+                        player,
+                        except: vec![],
+                    },
                 },
             ],
         },

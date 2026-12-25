@@ -46,11 +46,6 @@ fn step_suspended_stage(
         return Ok(None);
     }
     match &task.stage {
-        Stage::Step(StepProgress::Search { search: progress }) => {
-            let progress = progress.clone();
-            txn.step_search(task, progress)?;
-            return Ok(None);
-        }
         Stage::Step(StepProgress::PartitionCaptured { captured }) => {
             let captured = captured.clone();
             txn.step_partition(task, captured)?;
@@ -129,14 +124,9 @@ pub(super) fn choose_by(
             chooser: ChoiceBy::Decision {
                 player: chooser, ..
             },
-            domain:
-                ChoiceDomain::Objects {
-                    set: from,
-                    minimum,
-                    maximum,
-                },
+            domain: ChoiceDomain::Objects { set: from, .. },
             ..
-        } => choose::step_object_choice(txn, task, node, *var, chooser, from, minimum, maximum, by),
+        } => choose::step_object_choice(txn, task, node, *var, chooser, from, by),
         _ => txn.start_division(task, node, by),
     }
 }

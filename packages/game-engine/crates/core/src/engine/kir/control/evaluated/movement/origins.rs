@@ -96,9 +96,6 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
         Destination::OwnerGraveyard => Zone::Graveyard { owner },
         Destination::Command => Zone::Command { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
-        Destination::OneTappedRestOwnerHand => {
-            return Err("search destination outside a search".into());
-        }
     })
 }
 
@@ -228,7 +225,7 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     of: Past::Step { .. },
                     ..
                 } => Some(MoveOrigin::Result),
-                set if set.event_cards() => Some(MoveOrigin::Result),
+                set if set.event_cards() || set.shown_cards().is_some() => Some(MoveOrigin::Result),
                 _ => None,
             });
         }
@@ -585,7 +582,10 @@ fn survivors(
                 _ if taken.is_some() => captured.contains(o),
                 // CR 400.7: still where it was inspected.
                 what if what.shown_cards().is_some() => txn.current(*o).is_ok_and(|object| {
-                    matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                    matches!(
+                        object.zone,
+                        Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+                    )
                 }),
                 _ if manifested.is_some() => {
                     captured.contains(o) && manifest_member_present(txn, *o)

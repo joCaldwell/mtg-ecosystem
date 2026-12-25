@@ -45,6 +45,7 @@ pub(super) fn choose_permanents(
             None => Amount::Count { set: set.clone() },
         },
         set,
+        together: None,
     };
     let id = cx.vars.bind().hold();
     cx.choice = Some((id, chooser, domain));

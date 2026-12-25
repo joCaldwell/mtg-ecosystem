@@ -265,6 +265,7 @@ fn source(
             set: SetExpr::DamageSources { filter },
             minimum: Amount::fixed(1),
             maximum: Amount::fixed(1),
+            together: None,
         },
     ));
     Ok(chosen)
