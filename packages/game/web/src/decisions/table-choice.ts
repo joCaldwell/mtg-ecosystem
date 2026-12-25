@@ -216,6 +216,9 @@ function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<
   if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
   const question = [prompt, asked].find((q) => line.startsWith(`${q}. `));
   if (question) return line.slice(question.length + 2);
+  // Wishclaw Talisman: the ability's cost and what it did before are behind the player who is asked for an opponent.
+  const asks = prompt === 'Choose an opponent' ? line.split(/(?<=\.) /) : [], at = asks.findIndex((part) => /^(then )?an opponent\b/i.test(part));
+  if (at > 0) return asks.slice(at).filter((part) => !part.startsWith('Activate only ')).join(' ');
   return !/[.;] /.test(line) && [prompt, asked].some((q) => plain(line).endsWith(plain(q))) ? null : line;
 }
 
