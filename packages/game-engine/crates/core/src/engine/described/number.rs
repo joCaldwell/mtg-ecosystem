@@ -432,6 +432,24 @@ impl<'a> Binder<'a> {
                 }
                 sum
             }
+            // CR 605.3b: what a mana ability's own cost sacrificed. Before it
+            // is paid, `removed` stands for the number.
+            (
+                Ref::Past {
+                    of: Past::Cost { .. },
+                    role: StepRole::Objects,
+                    ..
+                },
+                _,
+            ) if self.entry.is_none() => match (self.given, self.removed) {
+                (Some((before, characteristics)), _) => {
+                    let mut facts = before.clone();
+                    facts.characteristics = characteristics.clone();
+                    txn.stat_of(&facts, stat)
+                }
+                (None, Some(number)) => number.clone(),
+                (None, None) => return Err("a paid object before its cost is paid".into()),
+            },
             _ => {
                 if let Some(row) = self.live(txn, object)? {
                     return self.stat_now(txn, row, stat).map(Resolved::Present);

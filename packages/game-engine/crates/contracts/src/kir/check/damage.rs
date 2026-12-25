@@ -226,7 +226,7 @@ impl Walk<'_, '_> {
             // noncreature target or entered object has no power, so it
             // deals 0, which is no damage.
             Ref::Target { slot, .. } if self.permanent_target(*slot)? => {}
-            Ref::EventObject { .. } => {}
+            Ref::EventObject { .. } | Ref::AttachedTo => {}
             earlier if self.earlier_permanent(earlier) => {}
             _ => return unaudited("damage source"),
         }

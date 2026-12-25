@@ -590,6 +590,23 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
                     ..
                 },
         } if a.cost().terms.picked_removal().is_some() => Ok(()),
+        // CR 608.2h: "the sacrificed creature's power", the one permanent
+        // the cost chose.
+        Amount::StatOf {
+            object:
+                Ref::Past {
+                    of: Past::Cost { .. },
+                    role: StepRole::Objects,
+                    ..
+                },
+            ..
+        } if a.cost().terms.all_things().count() == 1
+            && (a.cost().terms.things()).is_some_and(|given| {
+                given.act == crate::kir::Act::Sacrifice && given.count() == Some(1)
+            }) =>
+        {
+            Ok(())
+        }
         // CR 122.1, 208.1: "its power", "each counter on it".
         Amount::CountersOn {
             object: Ref::Source,

@@ -374,8 +374,9 @@ fn mana_outputs(
     source: ObjectId,
     ability: &ManaAbility,
 ) -> Result<Vec<Vec<Color>>, String> {
-    // The count of counters to remove is announced with the activation.
-    if ability.production.paid_output().is_some() {
+    // The counters to remove or the permanent to sacrifice is announced with
+    // the activation.
+    if ability.production.paid_output().is_some() || ability.production.reads_paid_object() {
         return Ok(vec![]);
     }
     let reader = ManaReader::of(player, Some(source));

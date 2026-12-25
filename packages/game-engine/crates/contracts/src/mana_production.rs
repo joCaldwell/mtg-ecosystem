@@ -126,7 +126,28 @@ impl ManaOutput {
     }
 }
 
+/// Whether `amount` measures the permanent the activation's cost took.
+fn measures_paid(amount: &kir::Amount) -> bool {
+    match amount {
+        kir::Amount::StatOf { object, .. } => matches!(
+            object,
+            kir::Ref::Past {
+                of: kir::Past::Cost { .. },
+                ..
+            }
+        ),
+        kir::Amount::Times { of, .. } => measures_paid(of),
+        kir::Amount::Sum { terms } => terms.iter().any(measures_paid),
+        _ => false,
+    }
+}
+
 impl ManaProduction {
+    /// Whether how much it adds depends on what the cost will sacrifice.
+    pub fn reads_paid_object(&self) -> bool {
+        self.outputs().any(|output| measures_paid(&output.amount))
+    }
+
     pub const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
     pub fn of(outputs: impl Into<Vec<ManaOutput>>) -> Self {

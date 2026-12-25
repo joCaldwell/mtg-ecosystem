@@ -516,7 +516,15 @@ impl Place for Printed<'_> {
         match what {
             ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Ok(Ref::Source),
             _ if crate::references::names_source(what) => Ok(Ref::Source),
-            _ => Err(operand("object", variant(what))),
+            // CR 602.2b: "the sacrificed creature's power".
+            _ => match crate::references::paid_as(what) {
+                Some(of) => Ok(Ref::Past {
+                    of,
+                    role: kir::StepRole::Objects,
+                    side: None,
+                }),
+                None => Err(operand("object", variant(what))),
+            },
         }
     }
     fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
