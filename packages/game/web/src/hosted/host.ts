@@ -40,7 +40,7 @@ export interface GameBrowserHost {
   saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
-    /** `seats`: the human's deck first, then the three bots'. */
+    /** `seats`: the human's deck first, then each bot's. */
     gameAdmission(seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
     launchGame(seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */

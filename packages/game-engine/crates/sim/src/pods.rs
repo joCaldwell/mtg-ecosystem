@@ -1,4 +1,4 @@
-//! Headless throughput for admitted four-seat pods. Worker clocks measure elapsed
+//! Headless throughput for admitted pods. Worker clocks measure elapsed
 //! time in each phase and are summed across workers. Proof runs are outside the
 //! measured window and go through the ordinary snapshot verifier.
 use crate::events::{EventSink, drain};
