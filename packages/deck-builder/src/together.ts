@@ -85,6 +85,7 @@ export interface LobbyView {
   seats: LobbySeat[];
   /** Beyond what the seats show: the server, and why the last start failed. */
   problems: LobbyProblem[];
+  /** Only while the viewer still has a seat in the running game. */
   game_id?: string;
 }
 /** What a link shows before sign-in: nobody but the host is named. */

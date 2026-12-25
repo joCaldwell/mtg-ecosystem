@@ -113,7 +113,8 @@ function verdict({ item, game }: GameRecap) {
   switch (game.pause) {
     case "owner_ended": return "Ended without a result";
     case "rule_fault": return "Interrupted by a rules error";
-    case "human_timeout": return "Decision timed out";
+    case "person_gone": return "No players left";
+    case "human_timeout": return game.shared ? "The last player timed out" : "Decision timed out";
     case "lifetime_exceeded": return "Game timed out";
     default: return "Game interrupted";
   }
