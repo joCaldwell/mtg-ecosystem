@@ -31,7 +31,7 @@ use std::rc::Rc;
 use crate::ast;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 
-use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
@@ -67,8 +67,7 @@ impl Resolved {
     /// selected.
     pub(crate) fn names_selection(&self, path: &str) -> bool {
         matches!(&self.entry, RefEntry::Ref(row)
-            if matches!(&*row.r#ref, ResolvedRef::StepResult(result)
-                if result.step == path && result.role == crate::resolution::StepResultRole::Selection))
+            if matches!(&*row.r#ref, ResolvedRef::Past(Past::Picked(at)) if at == path))
     }
 
     pub(crate) fn event_object_role(&self) -> Option<mtg_contracts::kir::EventObjectRole> {
@@ -135,7 +134,7 @@ struct Table {
     /// Each object, player and amount node by address. A step's list may
     /// be rebuilt, but its fields live in its boxed payload, so these nodes
     /// place the step at the path the account's step results
-    /// (`StepResult { step }`) name.
+    /// ([`Past`]) name.
     nodes: HashMap<Address, Held>,
     /// The selection id of each of the account's block-local target slots
     /// (CR 115.1, 601.2c), read from the target mention it resolved. A

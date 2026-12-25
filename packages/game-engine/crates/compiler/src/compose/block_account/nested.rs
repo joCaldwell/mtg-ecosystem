@@ -164,15 +164,8 @@ impl Walker<'_> {
                         },
                         ResolvedRef::Controller(_)
                         | ResolvedRef::Target(_)
-                        | ResolvedRef::BoundVar(_) => Some(path),
-                        ResolvedRef::StepResult(result)
-                            if matches!(
-                                result.role,
-                                StepResultRole::Selection | StepResultRole::Remainder
-                            ) =>
-                        {
-                            Some(path)
-                        }
+                        | ResolvedRef::BoundVar(_)
+                        | ResolvedRef::Past(Past::Picked(_) | Past::Rest(_)) => Some(path),
                         // CR 702.21a: ward's payer is of the ward trigger's event.
                         ResolvedRef::EventPlayer(event) if event.role == "becomes-target" => {
                             Some(path)
@@ -327,7 +320,7 @@ impl Walker<'_> {
             ResolvedRef::Target(target) => {
                 (body.named.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
             }
-            ResolvedRef::StepResult(_) => true,
+            ResolvedRef::Past(past) => past.own(),
             ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
             _ => false,
         };

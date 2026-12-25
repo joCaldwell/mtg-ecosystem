@@ -30,12 +30,11 @@ pub(crate) use vocabulary::{
     ResolvedRef, SpanSegment, StepEntry,
 };
 pub(super) use vocabulary::{
-    BlockResolutionSpans, LitBullet, LitSelection, PlayerRelation, RefEntryDerived,
+    BlockResolutionSpans, LitBullet, LitSelection, Past, PlayerRelation, RefEntryDerived,
     RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRefAnnouncedX,
     ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventObject,
-    ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSourceSuccessor,
-    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, ResolvedRefTogether,
-    SpanCertificate, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
+    ResolvedRefEventPlayer, ResolvedRefSource, ResolvedRefSpellTarget, ResolvedRefTarget,
+    ResolvedRefTogether, SpanCertificate, SpanSegmentFields, SpanSegmentTrivia,
 };
 
 /// The verified resolution of a card, with a selected face's printed blocks.
@@ -198,7 +197,7 @@ impl Resolution {
         for (block, ability) in blocks.iter().zip(typed) {
             for entry in &block.refs {
                 if let RefEntry::Derived(d) = entry
-                    && matches!(&*d.derived.of, ResolvedRef::LinkedResult(_))
+                    && matches!(&*d.derived.of, ResolvedRef::Past(Past::Linked { .. }))
                 {
                     return Err(unsupported(
                         "resolution",
@@ -356,8 +355,7 @@ impl Resolution {
                     *scope = Some(at.clone()).filter(|at| !at.is_empty());
                 }
                 match reference {
-                    Some(ResolvedRef::StepResult(result)) => _ = strip(&mut result.step),
-                    Some(ResolvedRef::LinkedResult(result)) => _ = strip(&mut result.step),
+                    Some(ResolvedRef::Past(past)) => _ = past.path_mut().map(strip),
                     Some(ResolvedRef::BoundVar(binding)) => _ = strip(&mut binding.id),
                     _ => {}
                 }
@@ -561,9 +559,7 @@ impl Resolution {
             .ok_or_else(|| invalid("resolution", "missing block"))?;
         Ok(block.refs.iter().find_map(|entry| match entry {
             RefEntry::Ref(r) if r.path == path && r.scope.is_none() => match &*r.r#ref {
-                ResolvedRef::StepResult(p) if p.role == vocabulary::StepResultRole::Objects => {
-                    Some(p.step.as_str())
-                }
+                ResolvedRef::Past(Past::Step(at)) => Some(at.as_str()),
                 _ => None,
             },
             _ => None,
@@ -590,8 +586,9 @@ impl Resolution {
         // Both rows are one ability's: the block's, or one quoted ability's.
         Ok(match only(from) {
             Some(RefEntry::Ref(r)) => r.scope == payer.scope && r.r#ref == payer.r#ref,
-            Some(RefEntry::Evaluated(_)) => matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
-                if p.step == from && p.role == vocabulary::StepResultRole::Selection),
+            Some(RefEntry::Evaluated(_)) => {
+                matches!(&*payer.r#ref, ResolvedRef::Past(Past::Picked(at)) if at == from)
+            }
             _ => false,
         })
     }

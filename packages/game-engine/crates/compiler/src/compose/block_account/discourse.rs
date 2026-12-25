@@ -265,7 +265,7 @@ impl Walker<'_> {
                     return Err(no("ref:ambiguous"));
                 }
                 candidates.push(Referent {
-                    named: Ok(step_result(&at, StepResultRole::Group)),
+                    named: Ok(ResolvedRef::Past(Past::Group(at.clone()))),
                     tier: Tier::Counted,
                     at,
                     produced_from: None,
@@ -532,8 +532,7 @@ impl Walker<'_> {
             .iter()
             .filter_map(|entry| match entry {
                 RefEntry::Ref(row)
-                    if matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
-                        if result.step == pool && result.role == StepResultRole::Objects) =>
+                    if matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Step(at)) if at == pool) =>
                 {
                     let path = entry_path(entry);
                     path.strip_suffix("/filter/fromAmong")

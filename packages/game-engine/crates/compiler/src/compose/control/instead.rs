@@ -153,8 +153,8 @@ pub(super) fn referent(entry: &RefEntry) -> Option<&ResolvedRef> {
 pub(super) fn names_result_of(refs: &[RefEntry], half: &str, from: impl Fn(&str) -> bool) -> bool {
     refs.iter().any(|entry| {
         from(resolution::entry_path(entry))
-            && matches!(referent(entry), Some(ResolvedRef::StepResult(result))
-                if result.step.starts_with(half))
+            && matches!(referent(entry), Some(ResolvedRef::Past(past))
+                if past.own() && past.path().is_some_and(|at| at.starts_with(half)))
     })
 }
 
@@ -185,18 +185,18 @@ pub(super) fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_s
         | ResolvedRef::AttachedTo(_)
         | ResolvedRef::EventObject(_)
         | ResolvedRef::EventStackObject(_)
-        | ResolvedRef::EventMembers(_)
-        | ResolvedRef::SourceSuccessor(_)
+        | ResolvedRef::Past(Past::Event { .. } | Past::Next)
         | ResolvedRef::EventPlayer(_) => true,
-        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => {
-            reads_no_step && result.step.starts_with(&own)
+        ResolvedRef::Past(past)
+            if past.own() && past.path().is_some_and(|at| at.starts_with(&inside)) =>
+        {
+            reads_no_step && past.path().is_some_and(|at| at.starts_with(&own))
         }
         ResolvedRef::BoundVar(var) if var.id.starts_with(&own) => true,
         ResolvedRef::Target(_)
         | ResolvedRef::SpellTarget(_)
-        | ResolvedRef::StepResult(_)
+        | ResolvedRef::Past(_)
         | ResolvedRef::BoundVar(_)
-        | ResolvedRef::LinkedResult(_)
         | ResolvedRef::Together(_)
         | ResolvedRef::AnnouncedX(_) => original.contains(&referent),
     })

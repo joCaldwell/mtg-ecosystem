@@ -7,10 +7,10 @@ use super::{
 };
 use crate::ast;
 use crate::compose::block_account::{
-    EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, ResolvedRefTogether,
-    StepResultRole, Walker, after, bound_var, direct, entry_path, event_members, event_object,
+    EventObjectRole, Past, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo,
+    ResolvedRefTogether, Walker, after, bound_var, direct, entry_path, event_members, event_object,
     in_scope, instruction_scope, mode_split, no, operand, previous_step, printed_number, source,
-    step_result, target_ref,
+    target_ref,
 };
 
 impl Walker<'_> {
@@ -524,7 +524,7 @@ impl Walker<'_> {
             // CR 601.2h, 602.2b: an object a cost names.
             Named::Target(slot) if cost => referent(Ok(target_ref(*slot)), Tier::Cost),
             Named::Selection if cost => {
-                referent(Ok(step_result(at, StepResultRole::Selection)), Tier::Cost)
+                referent(Ok(ResolvedRef::Past(Past::Picked(at.into()))), Tier::Cost)
             }
             // CR 115.1, 608.2b: a target is fixed as the block is put on the
             // stack, so any of its instructions can name it; one acted on
@@ -545,7 +545,7 @@ impl Walker<'_> {
             }
             Named::Selection if !acted => return Err(no("ref:evaluated")),
             Named::Selection => {
-                referent(Ok(step_result(at, StepResultRole::Selection)), Tier::Acted)
+                referent(Ok(ResolvedRef::Past(Past::Picked(at.into()))), Tier::Acted)
             }
             Named::TriggerRole { role, alias } => {
                 let tier = if *alias {
@@ -556,7 +556,7 @@ impl Walker<'_> {
                 // CR 603.2c: a grouped mention names multiple objects.
                 if grouped {
                     let entry = if self.proves_event_member_noun(anaphor, at) {
-                        Ok(event_members(*role, at))
+                        Ok(event_members(*role))
                     } else {
                         Err("ref:unrepresented")
                     };
@@ -594,15 +594,15 @@ impl Walker<'_> {
             } if !operand(path_local) && !moved.is_empty() => match moved.as_slice() {
                 [(Named::Target(slot), _)] => referent(Ok(target_ref(*slot)), Tier::Acted),
                 _ if self.exiled_read(at, path) => {
-                    referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted)
+                    referent(Ok(ResolvedRef::Past(Past::Step(at.into()))), Tier::Acted)
                 }
-                _ => referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted),
+                _ => referent(Ok(ResolvedRef::Past(Past::Step(at.into()))), Tier::Acted),
             },
             Named::Produced {
                 onto_battlefield, ..
             } => Referent {
                 produced_from: self.acted_on(at).map(|from| (from, !onto_battlefield)),
-                ..referent(Ok(step_result(at, StepResultRole::Objects)), Tier::Acted)
+                ..referent(Ok(ResolvedRef::Past(Past::Step(at.into()))), Tier::Acted)
             },
             Named::Player => return Ok(None),
         }))
@@ -690,8 +690,8 @@ impl Walker<'_> {
         }
         // Steps performed together are one instruction, which did all of it.
         let whole = |part: &ResolvedRef| match part {
-            ResolvedRef::StepResult(result) if result.role == StepResultRole::Objects => {
-                let (whole, _) = result.step.rsplit_once("/steps/")?;
+            ResolvedRef::Past(Past::Step(at)) => {
+                let (whole, _) = at.rsplit_once("/steps/")?;
                 matches!(self.paths.effect(whole), Some(ast::Effect::Simultaneous(_)))
                     .then(|| whole.to_owned())
             }
@@ -703,7 +703,7 @@ impl Walker<'_> {
                 .iter()
                 .all(|part| whole(part).as_ref() == Some(&first))
         {
-            return Some(step_result(first, StepResultRole::Objects));
+            return Some(ResolvedRef::Past(Past::Step(first.into())));
         }
         (parts.len() > 1).then(|| ResolvedRef::Together(Box::new(ResolvedRefTogether { parts })))
     }
@@ -777,14 +777,13 @@ impl Walker<'_> {
     /// Whether the instruction at `step` exiles "it", the one card an
     /// earlier look or reveal of one library showed.
     fn exiles_one_looked_at(&self, step: &str) -> bool {
-        let Some(ResolvedRef::StepResult(shown)) = self.acted_on(step) else {
+        let Some(ResolvedRef::Past(Past::Step(shown))) = self.acted_on(step) else {
             return false;
         };
-        shown.role == StepResultRole::Objects
-            && !self.several(&format!("{step}/what"))
+        !self.several(&format!("{step}/what"))
             && self
                 .paths
-                .effect(&shown.step)
+                .effect(&shown)
                 .and_then(library_cards)
                 .is_some_and(|(count, _)| matches!(count, ast::Amount::Fixed(n) if n.value == 1))
     }
@@ -792,8 +791,7 @@ impl Walker<'_> {
     /// CR 608.2c: whether the instruction at `moved` moves "the rest", which
     /// leaves out every card picked before it.
     pub(super) fn moves_the_rest(&self, moved: &str) -> bool {
-        matches!(self.acted_on(moved), Some(ResolvedRef::StepResult(result))
-            if result.role == StepResultRole::Remainder)
+        matches!(self.acted_on(moved), Some(ResolvedRef::Past(Past::Rest(_))))
     }
 
     /// "If it's a [filter]", the resolving condition of an instruction.
@@ -816,7 +814,7 @@ impl Walker<'_> {
             return false;
         };
         let subject = format!("{owner}/permission/what");
-        let exiled = step_result(step, StepResultRole::Objects);
+        let exiled = ResolvedRef::Past(Past::Step(step.into()));
         matches!(
             self.paths.condition(&format!("{owner}/duration/condition")),
             Some(ast::Condition::Remains(_))
@@ -867,11 +865,10 @@ impl Agreement {
             .iter()
             .rev()
             .find(|entry| entry_path(entry) == format!("{at}/what"))
-            && let ResolvedRef::StepResult(moved) = row.r#ref.as_ref()
-            && moved.role == StepResultRole::Selection
+            && let ResolvedRef::Past(Past::Picked(moved)) = row.r#ref.as_ref()
         {
             self.superseded
-                .push(step_result(&moved.step, StepResultRole::Selection));
+                .push(ResolvedRef::Past(Past::Picked(moved.clone())));
         }
         if anaphor.one
             && matches!(named, Named::Selection)

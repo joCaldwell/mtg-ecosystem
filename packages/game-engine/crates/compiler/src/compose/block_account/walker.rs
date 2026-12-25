@@ -870,7 +870,7 @@ impl<'a> Walker<'a> {
                 .find(|entry| entry_path(entry) == what)
             {
                 Some(RefEntry::Ref(row)) => row.r#ref.as_ref().clone(),
-                Some(RefEntry::Evaluated(_)) => step_result(what, StepResultRole::Selection),
+                Some(RefEntry::Evaluated(_)) => ResolvedRef::Past(Past::Picked(what.into())),
                 _ => return Err(no(&format!("{key}:owner-of"))),
             };
             self.derive(format!("{path}/{key}"), PlayerRelation::Owner, of);

@@ -25,7 +25,7 @@ impl Walker<'_> {
             .filter(|c| names_choice(chosen, &c.category))
             .collect();
         let entry = match own.as_slice() {
-            [choice] => step_result(&choice.step, StepResultRole::Choice),
+            [choice] => ResolvedRef::Past(Past::Answer(choice.step.clone())),
             [] => match self
                 .linked
                 .iter()
@@ -33,11 +33,10 @@ impl Walker<'_> {
                 .collect::<Vec<_>>()
                 .as_slice()
             {
-                [choice] => ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
-                    block: i64::try_from(choice.block).map_err(|_| no("choice:block"))?,
-                    step: choice.step.clone(),
-                    role: StepResultRole::Choice,
-                })),
+                [choice] => ResolvedRef::Past(Past::Linked {
+                    block: choice.block,
+                    of: Box::new(Past::Answer(choice.step.clone())),
+                }),
                 [] => return Err(no("choice:unmade")),
                 _ => return Err(no("choice:ambiguous")),
             },
@@ -108,7 +107,7 @@ impl Walker<'_> {
                 let producer = self.quantity_antecedent(path)?;
                 self.refer(
                     path.to_owned(),
-                    step_result(producer, StepResultRole::Quantity),
+                    ResolvedRef::Past(Past::Number(producer.into())),
                 );
             }
         }
@@ -124,7 +123,7 @@ impl Walker<'_> {
         {
             self.refer(
                 path.to_owned(),
-                step_result("/trigger".to_owned(), StepResultRole::Quantity),
+                ResolvedRef::Past(Past::Number("/trigger".to_owned())),
             );
         }
         // CR 702.54b, 702.77a: bloodthirst defines its own X, and reinforce's
@@ -146,7 +145,7 @@ impl Walker<'_> {
             let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
                 (Some(id), false, None) => bound_var(id),
                 (None, true, None) => announced_x(),
-                (None, false, Some(step)) => step_result(step.clone(), StepResultRole::Quantity),
+                (None, false, Some(step)) => ResolvedRef::Past(Past::Number(step.clone())),
                 (None, false, None) if self.payment_reader(path) => {
                     bound_var(self.priced_x.as_deref().unwrap_or_default())
                 }
@@ -246,10 +245,9 @@ impl Walker<'_> {
             P::You(_) => None,
             // "Unless its controller pays": the controller the condition
             // evaluates is the payer.
-            P::Controller(_) => Some(Payer::Ref(step_result(
-                format!("{path}/who"),
-                StepResultRole::Selection,
-            ))),
+            P::Controller(_) => Some(Payer::Ref(ResolvedRef::Past(Past::Picked(format!(
+                "{path}/who"
+            ))))),
             P::APlayer(_) | P::AnOpponent(_) | P::AnyOneOf(_) | P::EachPlayer(_) => {
                 Some(Payer::Any)
             }

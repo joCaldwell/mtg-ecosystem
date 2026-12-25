@@ -7,7 +7,7 @@ use super::*;
 use crate::compose::linked_exile;
 use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
-use crate::resolution::vocabulary::{RefEntry, ResolvedRef, ResolvedRefStepResult, StepResultRole};
+use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 /// An earlier step whose objects a mention names.
 pub(super) struct Earlier {
@@ -47,12 +47,12 @@ impl Earlier {
 /// one (CR 603.7c). A selection names the step that printed it as its own
 /// operand. `None` when it is no instruction of its own, or records no
 /// objects.
-pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Earlier> {
+pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
     let selected = ["/on", "/what", "/to/ref"].iter();
-    let steps: Vec<_> = match result.role {
-        StepResultRole::Objects => vec![result.step.as_str()],
-        StepResultRole::Selection => selected
-            .filter_map(|field| result.step.strip_suffix(field))
+    let steps: Vec<_> = match result {
+        Past::Step(at) => vec![at.as_str()],
+        Past::Picked(at) => selected
+            .filter_map(|field| at.strip_suffix(field))
             .collect(),
         _ => return None,
     };
@@ -210,12 +210,12 @@ pub(crate) fn plural(object: &ast::ObjectRef) -> Option<bool> {
 }
 
 /// The step result an answer of the account names.
-pub(super) fn step_result(resolved: Resolved) -> Option<ResolvedRefStepResult> {
+pub(super) fn step_result(resolved: Resolved) -> Option<Past> {
     let RefEntry::Ref(entry) = resolved.entry else {
         return None;
     };
     match *entry.r#ref {
-        ResolvedRef::StepResult(result) => Some(*result),
+        ResolvedRef::Past(past) if past.own() => Some(past),
         _ => None,
     }
 }
@@ -436,7 +436,7 @@ pub(super) fn measured(
 /// text calls it a card.
 pub(super) fn facts(
     cx: &mut StepCx<'_>,
-    result: &ResolvedRefStepResult,
+    result: &Past,
     card: bool,
 ) -> Result<Option<Ref>, Failure> {
     let past = |of, side| Ref::Past {
@@ -444,12 +444,7 @@ pub(super) fn facts(
         role: kir::StepRole::Objects,
         side: Some(side),
     };
-    if result.step.starts_with("/costs/")
-        && matches!(
-            result.role,
-            StepResultRole::Objects | StepResultRole::Selection
-        )
-    {
+    if (result.objects()).is_some_and(|at| at.starts_with("/costs/")) {
         return Ok(Some(past(kir::Past::Cost, kir::Side::Was)));
     }
     let Some(found) = step(cx, result) else {

@@ -67,7 +67,7 @@ fn free_tap(choice: &ast::ObjectRefFilter) -> bool {
         ast::Amount::Chosen(n) => n.minimum == 0 && n.maximum.is_none(),
         ast::Amount::X(_) => matches!(references::amount(&choice.count).map(|r| r.entry),
             Some(crate::resolution::RefEntry::Ref(row)) if matches!(&*row.r#ref,
-                crate::resolution::ResolvedRef::StepResult(from) if row.path == format!("{}/what/count", from.step))),
+                crate::resolution::ResolvedRef::Past(from) if from.path().is_some_and(|at| row.path == format!("{at}/what/count")))),
         _ => false,
     }
 }
@@ -96,22 +96,21 @@ pub(crate) fn tap_x(ability: &ast::Ability) -> Option<String> {
 
 /// CR 608.2h: every X reader reads the tap at the account's step address.
 pub(super) fn result_x(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Option<Amount>, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let mut result = None;
     step.visit_operands(|_, node| {
         if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
             && let Some(references::Resolved {
                 entry: RefEntry::Ref(row),
             }) = references::amount(x)
-            && let ResolvedRef::StepResult(from) = *row.r#ref
-            && from.role == StepResultRole::Quantity
-            && from.step.starts_with("/effects/")
+            && let ResolvedRef::Past(Past::Number(from)) = *row.r#ref
+            && from.starts_with("/effects/")
         {
             result = Some(from);
         }
     });
     let Some(from) = result else { return Ok(None) };
-    let index = named::instruction(cx, &from.step)
+    let index = named::instruction(cx, &from)
         .filter(|&index| {
             let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
             node.unnamed().tap_choice().is_some()

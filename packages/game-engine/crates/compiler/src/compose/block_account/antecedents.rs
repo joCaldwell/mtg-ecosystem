@@ -664,11 +664,7 @@ impl Walker<'_> {
                 let Some(producer) = self.out.iter().find_map(|entry| match entry {
                     RefEntry::Ref(row) if row.path == mention && row.scope.is_none() => {
                         match row.r#ref.as_ref() {
-                            ResolvedRef::StepResult(result)
-                                if result.role == StepResultRole::Quantity =>
-                            {
-                                Some(result.step.as_str())
-                            }
+                            ResolvedRef::Past(Past::Number(at)) => Some(at.as_str()),
                             _ => None,
                         }
                     }

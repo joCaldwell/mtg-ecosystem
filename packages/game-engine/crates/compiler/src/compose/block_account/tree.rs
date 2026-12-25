@@ -285,11 +285,10 @@ pub(super) fn event_object(role: EventObjectRole) -> ResolvedRef {
     }))
 }
 
-pub(super) fn event_members(role: EventObjectRole, antecedent: &str) -> ResolvedRef {
-    ResolvedRef::EventMembers(Box::new(resolution::vocabulary::ResolvedRefEventMembers {
+pub(super) fn event_members(role: EventObjectRole) -> ResolvedRef {
+    ResolvedRef::Past(Past::Event {
         role: resolution::object_role_label(role).into(),
-        antecedent: antecedent.into(),
-    }))
+    })
 }
 
 pub(super) fn event_player_ref(role: &str) -> ResolvedRef {
@@ -328,13 +327,6 @@ fn fixed_one(count: &ast::Amount) -> Option<bool> {
     }
 }
 
-pub(super) fn step_result(step: impl Into<String>, role: StepResultRole) -> ResolvedRef {
-    ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
-        step: step.into(),
-        role,
-    }))
-}
-
 pub(super) fn bound_var(id: &str) -> ResolvedRef {
     ResolvedRef::BoundVar(Box::new(ResolvedRefBoundVar { id: id.into() }))
 }
@@ -362,12 +354,13 @@ pub(super) fn path_and_scope(entry: &mut RefEntry) -> (&mut String, &mut Option<
 /// Root the instruction and binding paths a reference names at its grant.
 pub(super) fn reroot(reference: &mut ResolvedRef, at: &str) {
     let path = match reference {
-        ResolvedRef::StepResult(result) => &mut result.step,
-        ResolvedRef::LinkedResult(result) => &mut result.step,
-        ResolvedRef::BoundVar(binding) => &mut binding.id,
-        _ => return,
+        ResolvedRef::Past(past) => past.path_mut(),
+        ResolvedRef::BoundVar(binding) => Some(&mut binding.id),
+        _ => None,
     };
-    path.insert_str(0, at);
+    if let Some(path) = path {
+        path.insert_str(0, at);
+    }
 }
 
 /// The block's typed walk in field order: each object's path, the field it

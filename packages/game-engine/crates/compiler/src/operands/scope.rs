@@ -1,4 +1,5 @@
 use super::*;
+use crate::resolution::vocabulary::Past as Left;
 use mtg_contracts::kir::Past;
 
 /// What an ability's resolving instructions may refer back to besides their
@@ -693,8 +694,6 @@ fn pile(what: &ast::ObjectRef) -> bool {
 }
 
 pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
-    use crate::resolution::vocabulary::StepResultRole;
-
     if pile(what) {
         return open_objects(|chosen| chosen.pile) == Some(true);
     }
@@ -710,16 +709,13 @@ pub(crate) fn names_chosen(what: &ast::ObjectRef) -> bool {
             | ast::ObjectRef::Them(_)
             | ast::ObjectRef::ChoiceResult(_)
     ) && crate::references::step_result(what).is_some_and(|result| {
-        result.role == StepResultRole::Selection
-            && open_objects(|chosen| chosen.at(&result.step)) == Some(true)
+        matches!(result, Left::Picked(at) if open_objects(|chosen| chosen.at(&at)) == Some(true))
     })
 }
 
 /// CR 608.2c: the open choice's own object, when the block account resolved a
 /// mention of one object to that choice's step.
-pub(crate) fn chosen_one(
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-) -> Option<Ref> {
+pub(crate) fn chosen_one(result: &Left) -> Option<Ref> {
     chosen_result(result, true)
 }
 
@@ -729,14 +725,10 @@ pub(crate) fn chosen_from() -> Option<SetExpr> {
 }
 
 /// CR 608.2c: what "other" leaves out after a choice: every chosen object.
-pub(crate) fn chosen_result(
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
-    single: bool,
-) -> Option<Ref> {
-    use crate::resolution::vocabulary::StepResultRole as Role;
-    let named = matches!(result.role, Role::Selection | Role::Objects)
-        && open_objects(|chosen| (chosen.single || !single) && chosen.at(&result.step))
-            == Some(true);
+pub(crate) fn chosen_result(result: &Left, single: bool) -> Option<Ref> {
+    let named = result.objects().is_some_and(|at| {
+        open_objects(|chosen| (chosen.single || !single) && chosen.at(at)) == Some(true)
+    });
     let (id, _) = named.then(read_objects)??;
     Some(Ref::BoundVar { id })
 }

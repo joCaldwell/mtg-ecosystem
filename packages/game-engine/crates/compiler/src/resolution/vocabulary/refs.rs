@@ -50,20 +50,9 @@ pub struct ResolvedRefAttachedTo {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedRefEventStackObject {}
 
-/// CR 400.7f, 603.6e: the card an Aura became in its owner's graveyard
-/// after its host left, as the Aura's host-departure trigger finds it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedRefSourceSuccessor {}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedRefEventObject {
     pub role: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedRefEventMembers {
-    pub role: String,
-    pub antecedent: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -71,41 +60,81 @@ pub struct ResolvedRefEventPlayer {
     pub role: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-pub enum StepResultRole {
-    /// The public set an instruction acted on or counted, by operand path.
-    #[serde(rename = "group")]
-    Group,
-    #[serde(rename = "player")]
-    Player,
-    #[serde(rename = "choice")]
-    Choice,
-    #[serde(rename = "objects")]
-    Objects,
-    #[serde(rename = "selection")]
-    Selection,
-    #[serde(rename = "quantity")]
-    Quantity,
-    #[serde(rename = "remainder")]
-    Remainder,
+/// What an instruction, a payment, another ability or the event left, by the
+/// path that printed it: the account's spelling of `kir::Past`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "past", content = "at", rename_all = "kebab-case")]
+pub enum Past {
+    /// The objects the instruction moved, made or changed.
+    Step(String),
+    /// The objects or player its operand picked.
+    Picked(String),
+    /// What the pick left over: "the rest".
+    Rest(String),
+    /// The set its operand described or counted, as it was then.
+    Group(String),
+    /// The number it produced.
+    Number(String),
+    /// The player who acted.
+    Player(String),
+    /// The word, color or player it chose.
+    Answer(String),
+    /// CR 607.1: what an earlier ability of the card left.
+    Linked { block: usize, of: Box<Past> },
+    /// CR 603.2c: the objects one event happened to together.
+    Event { role: String },
+    /// CR 400.7f, 603.6e: the card an Aura became in its owner's graveyard
+    /// after its host left, as the Aura's host-departure trigger finds it.
+    Next,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedRefStepResult {
-    pub step: String,
-    pub role: StepResultRole,
+impl Past {
+    /// The instruction, or its operand, that left it.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Step(at)
+            | Self::Picked(at)
+            | Self::Rest(at)
+            | Self::Group(at)
+            | Self::Number(at)
+            | Self::Player(at)
+            | Self::Answer(at) => Some(at),
+            Self::Linked { of, .. } => of.path(),
+            Self::Event { .. } | Self::Next => None,
+        }
+    }
+
+    pub(crate) fn path_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Step(at)
+            | Self::Picked(at)
+            | Self::Rest(at)
+            | Self::Group(at)
+            | Self::Number(at)
+            | Self::Player(at)
+            | Self::Answer(at) => Some(at),
+            Self::Linked { of, .. } => of.path_mut(),
+            Self::Event { .. } | Self::Next => None,
+        }
+    }
+
+    /// Whether this resolution's own instructions left it.
+    pub fn own(&self) -> bool {
+        !matches!(self, Self::Linked { .. } | Self::Event { .. } | Self::Next)
+    }
+
+    /// The objects it moved, or picked: what "it" and "those cards" name.
+    pub fn objects(&self) -> Option<&str> {
+        match self {
+            Self::Step(at) | Self::Picked(at) => Some(at),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedRefBoundVar {
     pub id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ResolvedRefLinkedResult {
-    pub block: i64,
-    pub step: String,
-    pub role: StepResultRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -126,14 +155,11 @@ pub enum ResolvedRef {
     Target(Box<ResolvedRefTarget>),
     SpellTarget(Box<ResolvedRefSpellTarget>),
     AttachedTo(Box<ResolvedRefAttachedTo>),
-    SourceSuccessor(Box<ResolvedRefSourceSuccessor>),
     EventObject(Box<ResolvedRefEventObject>),
     EventStackObject(Box<ResolvedRefEventStackObject>),
-    EventMembers(Box<ResolvedRefEventMembers>),
     EventPlayer(Box<ResolvedRefEventPlayer>),
-    StepResult(Box<ResolvedRefStepResult>),
+    Past(Past),
     BoundVar(Box<ResolvedRefBoundVar>),
-    LinkedResult(Box<ResolvedRefLinkedResult>),
     AnnouncedX(Box<ResolvedRefAnnouncedX>),
     Together(Box<ResolvedRefTogether>),
 }
@@ -197,8 +223,7 @@ impl RefEntryDerived {
             && self.derived.relation == PlayerRelation::Owner
             && matches!(object, RefEntry::Ref(row)
                 if row.scope.is_none() && row.r#ref == self.derived.of
-                    && matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
-                        if result.role == StepResultRole::Objects))
+                    && matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Step(_))))
     }
 }
 
@@ -222,4 +247,14 @@ pub enum RefEntry {
     Ref(Box<RefEntryRef>),
     Derived(Box<RefEntryDerived>),
     Evaluated(Box<RefEntryEvaluated>),
+}
+
+impl ResolvedRef {
+    /// What an earlier instruction, payment, ability or event left.
+    pub fn past(&self) -> Option<&Past> {
+        match self {
+            Self::Past(past) => Some(past),
+            _ => None,
+        }
+    }
 }

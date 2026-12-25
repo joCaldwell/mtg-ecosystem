@@ -50,13 +50,10 @@ pub(super) fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
 
 /// What an earlier paragraph's `choice` chose.
 fn linked_choice(choice: &Choice) -> Option<ResolvedRef> {
-    Some(ResolvedRef::LinkedResult(Box::new(
-        ResolvedRefLinkedResult {
-            block: i64::try_from(choice.block).ok()?,
-            step: choice.step.clone(),
-            role: StepResultRole::Selection,
-        },
-    )))
+    Some(ResolvedRef::Past(Past::Linked {
+        block: choice.block,
+        of: Box::new(Past::Picked(choice.step.clone())),
+    }))
 }
 
 impl Walker<'_> {
@@ -118,7 +115,7 @@ impl Walker<'_> {
                         {
                             return Err(no("related:sacrificed"));
                         }
-                        step_result(step.as_str(), StepResultRole::Selection)
+                        ResolvedRef::Past(Past::Picked((step.as_str()).into()))
                     }
                     ([], Some(cost)) => linked_choice(cost).ok_or_else(|| no("cost:block"))?,
                     _ => return Err(no("related:sacrificed")),
@@ -147,8 +144,8 @@ impl Walker<'_> {
                     _ => None,
                 };
                 let revealed = match picked {
-                    Some(what) => step_result(what, StepResultRole::Selection),
-                    None => step_result(self.library_reveal(path)?, StepResultRole::Objects),
+                    Some(what) => ResolvedRef::Past(Past::Picked(what.into())),
+                    None => ResolvedRef::Past(Past::Step((self.library_reveal(path)?).into())),
                 };
                 self.refer(path.to_owned(), revealed);
             }
@@ -169,7 +166,7 @@ impl Walker<'_> {
                 let step = self.earlier_step(path, "ref:related", |effect| {
                     object_evidence::performed(effect) == Some(event)
                 })?;
-                self.refer(path.to_owned(), step_result(&step, StepResultRole::Objects));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(step.into())));
             }
             _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
         }
@@ -207,7 +204,7 @@ impl Walker<'_> {
         let mut own = (self.selections.iter())
             .filter(|(at, selected)| *selected == event && at.starts_with("/costs/"));
         match (own.next(), own.next()) {
-            (Some((at, _)), None) => Some(step_result(at.as_str(), StepResultRole::Selection)),
+            (Some((at, _)), None) => Some(ResolvedRef::Past(Past::Picked((at.as_str()).into()))),
             (None, _) => (self.cost_object)
                 .filter(|(_, paid)| self.kind == "spell" && *paid == event)
                 .and_then(|(choice, _)| linked_choice(choice)),
@@ -268,10 +265,10 @@ fn one_shown(at: &str, what: &ast::ObjectRef) -> Option<ResolvedRef> {
     let one = |count: &ast::Amount| matches!(count, ast::Amount::Fixed(n) if n.value == 1);
     match what {
         ast::ObjectRef::LibraryCards(cards) if one(&cards.count) => {
-            Some(step_result(at, StepResultRole::Objects))
+            Some(ResolvedRef::Past(Past::Step(at.into())))
         }
         ast::ObjectRef::Filter(card) if one(&card.count) => {
-            Some(step_result(format!("{at}/what"), StepResultRole::Selection))
+            Some(ResolvedRef::Past(Past::Picked(format!("{at}/what"))))
         }
         _ => None,
     }

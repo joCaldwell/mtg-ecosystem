@@ -122,13 +122,12 @@
 use super::*;
 use crate::resolution::{AbilityPaths, mode_split};
 use crate::resolution::{
-    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, PlayerRelation, RefEntry,
+    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, Past, PlayerRelation, RefEntry,
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
-    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefSourceSuccessor, ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget,
-    ResolvedRefTogether, SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields,
-    SpanSegmentTrivia, StepResultRole, entry_path,
+    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefSource, ResolvedRefSpellTarget,
+    ResolvedRefTarget, ResolvedRefTogether, SpanCertificate, SpanFields, SpanSegment,
+    SpanSegmentFields, SpanSegmentTrivia, entry_path,
 };
 use crate::rules::{each_other_player, listed_player_group};
 
@@ -169,7 +168,7 @@ use tree::{
     event_members, event_mention, event_object, event_player_ref, first_instruction, holder,
     in_quoted, in_scope, index, instruction_scope, kept_choices, kernel_player_ref, letters,
     names_choice, operand, path_and_scope, permanent, previous_step, printed_number, quoted_at,
-    reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
+    reference_entry, reroot, source, source_nouns, step_of, step_position, target_ref,
 };
 use trigger_players::trigger_player_mentions;
 use walker::{Payer, Walker, XCosts, You, refs};

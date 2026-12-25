@@ -59,7 +59,7 @@ impl Walker<'_> {
                     // on the card it became there.
                     self.refer(
                         path.to_owned(),
-                        ResolvedRef::SourceSuccessor(Box::new(ResolvedRefSourceSuccessor {})),
+                        ResolvedRef::Past(Past::Next),
                     );
                 } else {
                     self.refer(path.to_owned(), source());
@@ -152,7 +152,7 @@ impl Walker<'_> {
                 }
                 self.refer(
                     path.to_owned(),
-                    step_result(reveal, StepResultRole::Objects),
+                    ResolvedRef::Past(Past::Step(reveal.into())),
                 );
                 self.named.push((Named::Selection, path.to_owned()));
             }
@@ -196,8 +196,8 @@ impl Walker<'_> {
             // ("all other [pool]") of the choice just made.
             Reference::Object(
                 ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_) | ObjectRef::Rest(_),
-            ) if let Some((choice, role)) = object_choice::choice_read(self.paths, path) => {
-                self.refer(path.to_owned(), step_result(choice, role));
+            ) if let Some(choice) = object_choice::choice_read(self.paths, path) => {
+                self.refer(path.to_owned(), choice);
             }
             // CR 603.2: "whenever enchanted creature blocks a creature, ...
             // the other creature".
@@ -218,7 +218,7 @@ impl Walker<'_> {
                     .and_then(|filter| filter.types.as_deref())
                     .unwrap_or_default();
                 let named = match self.cast_spell(path) {
-                    Some(cast) => step_result(cast, StepResultRole::Objects),
+                    Some(cast) => ResolvedRef::Past(Past::Step(cast.into())),
                     None => {
                         let found = self.antecedent_at(&Anaphor {
                             path,
@@ -243,9 +243,8 @@ impl Walker<'_> {
                             Ok(found) => found,
                             // CR 608.2c: nothing but the choice just made.
                             Err(unknown) => {
-                                let (choice, role) =
-                                    object_choice::just_chosen(self.paths, path).ok_or(unknown)?;
-                                (step_result(choice, role), None)
+                                let choice = object_choice::just_chosen(self.paths, path).ok_or(unknown)?;
+                                (choice, None)
                             }
                         };
                         if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
@@ -258,19 +257,22 @@ impl Walker<'_> {
                 // of them") selects one of the instruction's objects,
                 // or of the cards a search found (CR 701.23a).
                 if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
-                    && let ResolvedRef::StepResult(result) = &named
-                    && (result.role == StepResultRole::Objects
-                        || (result.role == StepResultRole::Selection
-                            && result.step.ends_with("/for")))
+                    && let Some(pool) = match &named {
+                        ResolvedRef::Past(Past::Step(at)) => Some(at.clone()),
+                        ResolvedRef::Past(Past::Picked(at)) => {
+                            at.ends_with("/for").then(|| at.clone())
+                        }
+                        _ => None,
+                    }
                 {
-                    self.refine(result.step.clone());
+                    self.refine(pool.clone());
                     if let Some(choice) = discourse::mode_step(path)
                         && matches!(
                             self.paths.effect(choice),
                             Some(ast::Effect::ChooseObject(_))
                         )
                     {
-                        self.chosen.push((result.step.clone(), choice.to_owned()));
+                        self.chosen.push((pool, choice.to_owned()));
                     }
                 }
                 names_source = matches!(named, ResolvedRef::Source(_))
@@ -280,9 +282,9 @@ impl Walker<'_> {
             // CR 700.3: the two operands name complementary groups of
             // the same split. Neither reference denotes a new object.
             Reference::Object(ObjectRef::Variant(_) | ObjectRef::Rest(_))
-                if let Some((split, role)) = admission::pile_operand(self.paths, path) =>
+                if let Some(pile) = admission::pile_operand(self.paths, path) =>
             {
-                self.refer(path.to_owned(), step_result(split, role));
+                self.refer(path.to_owned(), pile);
             }
             // CR 608.2c: "the rest" are the objects of the one group a
             // selection was drawn from that the selection left, as the
@@ -314,7 +316,7 @@ impl Walker<'_> {
                 };
                 self.refer(
                     path.to_owned(),
-                    step_result(group, StepResultRole::Remainder),
+                    ResolvedRef::Past(Past::Rest(group.into())),
                 );
             }
             Reference::Object(ObjectRef::Related(related)) => {
@@ -329,13 +331,13 @@ impl Walker<'_> {
                         choice.number == ast::ObjectRefCopyResultNumber::Plural,
                     ) =>
             {
-                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(step.into())));
             }
             // CR 701.38b: "each [object] with the most votes".
             Reference::Object(ObjectRef::VoteLeaders(_))
                 if let Some(vote) = object_choice::vote(self.paths, path) =>
             {
-                self.refer(path.to_owned(), step_result(vote, StepResultRole::Selection));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(vote.into())));
             }
             // CR 115.1d, 608.2c: "Choose two target creature cards ...
             // return the chosen cards": the one target group the block
@@ -399,7 +401,7 @@ impl Walker<'_> {
                     && let Some(cast) =
                         self.cast_spell(&format!("{step}/replacement/event/what")) =>
             {
-                self.refer(path.to_owned(), step_result(cast, StepResultRole::Objects));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(cast.into())));
             }
             Reference::Object(ObjectRef::ReplacementEventObject(_))
                 if let Some(affected) = self.installed_move_target(path) =>
@@ -412,7 +414,7 @@ impl Walker<'_> {
                 let copy = self.earlier_step(path, "ref:copy-result", |effect| {
                     matches!(effect, ast::Effect::CopyCard(_))
                 })?;
-                self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(copy.into())));
             }
             // CR 608.2d: "if two or more are tied, you choose one of them":
             // the instruction's own choice names the one it acts on
@@ -422,7 +424,7 @@ impl Walker<'_> {
                     && step_of(path).is_some() =>
             {
                 let step = step_of(path).unwrap_or(path);
-                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(step.into())));
             }
             Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
             // CR 615.5: a prevention's follow-up names the object that would

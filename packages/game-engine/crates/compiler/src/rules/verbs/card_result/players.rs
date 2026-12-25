@@ -78,7 +78,7 @@ pub(in super::super) fn reported_players(
     filtered: &ast::PlayerRefFiltered,
     read: PlayerResultRead,
 ) -> Result<PlayerExpr, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
 
     let unproved = || operand("player_result", "unproved");
     let Some(references::Resolved {
@@ -87,19 +87,16 @@ pub(in super::super) fn reported_players(
     else {
         return Err(unproved());
     };
-    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+    let ResolvedRef::Past(Past::Player(producer)) = row.r#ref.as_ref() else {
         return Err(unproved());
     };
-    if producer.role != StepResultRole::Player {
-        return Err(unproved());
-    }
     let base = match filtered.base.as_ref() {
         ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
         ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
         _ => return Err(unproved()),
     };
     let instructions = &cx.program.instructions;
-    let from = references::instruction_of(&producer.step).ok_or_else(unproved)?;
+    let from = references::instruction_of(producer).ok_or_else(unproved)?;
     let Some(instruction) = instructions.get(from) else {
         return Err(unproved());
     };

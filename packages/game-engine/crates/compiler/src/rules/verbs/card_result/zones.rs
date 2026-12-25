@@ -117,19 +117,16 @@ pub(in super::super) fn exiled_by_each(
 
 /// CR 608.2h: the lexical pool counted at the account's operand.
 pub(in super::super) fn counted_group(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let RefEntry::Ref(row) = crate::references::object(object)?.entry else {
         return None;
     };
-    let ResolvedRef::StepResult(result) = *row.r#ref else {
+    let ResolvedRef::Past(Past::Group(at)) = *row.r#ref else {
         return None;
     };
-    if result.role != StepResultRole::Group {
-        return None;
-    }
     Some(SetExpr::Pool {
         pool: Ref::BoundVar {
-            id: cx.vars.named(&result.step)?,
+            id: cx.vars.named(&at)?,
         },
     })
 }
@@ -140,17 +137,16 @@ pub(in super::super) fn linked_capture(
     cx: &mut StepCx<'_>,
     resolved: Option<crate::references::Resolved>,
 ) -> Option<SetExpr> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let RefEntry::Ref(row) = resolved?.entry else {
         return None;
     };
-    let ResolvedRef::LinkedResult(link) = *row.r#ref else {
+    let ResolvedRef::Past(Past::Linked { block, of }) = *row.r#ref else {
         return None;
     };
     let producer = cx.program.instructions.first()?;
-    let captured = link.role == StepResultRole::Group
-        && link.step == "/effects/0/steps/0/what"
-        && link.block == i64::from(producer.source_block())
+    let captured = matches!(*of, Past::Group(at) if at == "/effects/0/steps/0/what")
+        && block == producer.source_block() as usize
         && producer.source_block() < cx.source_block
         && matches!(
             producer.verb(),
@@ -220,7 +216,7 @@ fn acted_targets(cx: &StepCx<'_>, slot: i64) -> Option<SetExpr> {
 /// every object that step recorded (the account's antecedent `result`).
 pub(in super::super) fn excluded_result(
     cx: &mut StepCx<'_>,
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+    result: &crate::resolution::vocabulary::Past,
 ) -> Result<Ref, Failure> {
     if let Some(chosen) = crate::operands::chosen_result(result, false) {
         return Ok(chosen);

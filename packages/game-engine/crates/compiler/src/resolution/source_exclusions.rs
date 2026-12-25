@@ -1,5 +1,7 @@
 //! CR 109.1, 201.5, 608.2c: prove which object an "other" set excludes.
-use super::{AbilityPaths, BlockKind, BlockResolution, RefEntry, ResolvedRef, ast, entry_path};
+use super::{
+    AbilityPaths, BlockKind, BlockResolution, Past, RefEntry, ResolvedRef, ast, entry_path,
+};
 use ast::{AbilityNode, ObjectRef};
 
 /// The referent is still proved in printed field order by the block walker.
@@ -132,7 +134,9 @@ fn antecedent_excluded(block: &BlockResolution, mention: &str) -> bool {
             &*entry.r#ref,
             ResolvedRef::Target(_)
                 | ResolvedRef::SpellTarget(_)
-                | ResolvedRef::StepResult(_)
+                | ResolvedRef::Past(
+                    Past::Step(_) | Past::Picked(_) | Past::Rest(_) | Past::Group(_)
+                )
                 | ResolvedRef::EventObject(_)
                 | ResolvedRef::AttachedTo(_)
         )

@@ -4,15 +4,12 @@ use super::*;
 pub(in super::super) fn counted_operand(
     refs: &[crate::resolution::RefEntry],
 ) -> Result<Option<&str>, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let mut path = None;
     for entry in refs {
         if let RefEntry::Ref(row) = entry
-            && let ResolvedRef::StepResult(result) = &*row.r#ref
-            && result.role == StepResultRole::Group
-            && path
-                .replace(result.step.as_str())
-                .is_some_and(|old| old != result.step)
+            && let ResolvedRef::Past(Past::Group(at)) = &*row.r#ref
+            && path.replace(at.as_str()).is_some_and(|old| old != at)
         {
             return reject("multiple_counted_sets");
         }
@@ -81,10 +78,10 @@ pub(in super::super) fn capture_scope(
     instructions: &[Instruction],
     base: usize,
 ) -> Result<(), Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let captures = refs.iter().any(|entry| {
         matches!(entry, RefEntry::Ref(row)
-            if matches!(&*row.r#ref, ResolvedRef::LinkedResult(link) if link.role == StepResultRole::Group))
+            if matches!(&*row.r#ref, ResolvedRef::Past(Past::Linked { of, .. }) if matches!(**of, Past::Group(_))))
     });
     let guarded = matches!(
         instructions,

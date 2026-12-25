@@ -3,7 +3,7 @@
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
     Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, Past, PickedValue, PlayerExpr, Ref,
-    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
+    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb,
 };
 
 use super::super::super::{Task, attach};

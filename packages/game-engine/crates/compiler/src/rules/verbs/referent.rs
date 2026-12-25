@@ -14,7 +14,7 @@ use super::*;
 use crate::compose::resolution_triggers::Watched;
 use crate::compose::takes::Source;
 use crate::references::{self, Resolved};
-use crate::resolution::vocabulary::{PlayerRelation, RefEntry, ResolvedRef};
+use crate::resolution::vocabulary::{Past, PlayerRelation, RefEntry, ResolvedRef};
 
 /// CR 400.7d, 702.51c: "each creature that convoked this spell" or, as the
 /// spell's own permanent enters, "that convoked it". Any other term leaves
@@ -407,7 +407,7 @@ pub(super) fn live(
         };
     };
     if let RefEntry::Ref(entry) = &resolved.entry
-        && let ResolvedRef::SourceSuccessor(_) = &*entry.r#ref
+        && let ResolvedRef::Past(Past::Next) = &*entry.r#ref
     {
         let taken = cx.vars.takes.source_successor().map(SetExpr::kept);
         return Ok(Some(
@@ -445,8 +445,8 @@ pub(super) fn live(
             }
             Ref::EventObject { role }
         }
-        ResolvedRef::EventMembers(row) => {
-            let role = crate::resolution::object_role(&row.role)
+        ResolvedRef::Past(Past::Event { role }) => {
+            let role = crate::resolution::object_role(role)
                 .ok_or_else(|| operand("object", "event_members:unbound"))?;
             return Ok(Some(Referent::Group(SetExpr::event(role))));
         }
@@ -454,7 +454,7 @@ pub(super) fn live(
         ResolvedRef::Together(_) => return together(cx, of).map(|set| Some(Referent::Group(set))),
         // CR 608.2h: the member its instruction is being performed for.
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
-        ResolvedRef::StepResult(result) => {
+        ResolvedRef::Past(result) if result.own() => {
             if let Some(chosen) = crate::operands::chosen_one(result) {
                 return Ok(Some(Referent::One(chosen)));
             }
@@ -467,8 +467,7 @@ pub(super) fn live(
         }
         ResolvedRef::Controller(_)
         | ResolvedRef::EventPlayer(_)
-        | ResolvedRef::LinkedResult(_)
-        | ResolvedRef::SourceSuccessor(_)
+        | ResolvedRef::Past(_)
         | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
     };
     // CR 115.1d, 608.2b: the targets of a group, each while it is legal.
@@ -509,7 +508,7 @@ pub(super) fn together(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<SetExpr,
                 None => SetExpr::group(slot),
             }
         }
-        ResolvedRef::StepResult(result) => {
+        ResolvedRef::Past(result) => {
             let found = named::step(cx, result).ok_or_else(|| operand("object", "step_result"))?;
             named::acted(cx, &found)?
         }
@@ -704,7 +703,7 @@ pub(super) fn answer(cx: &mut StepCx<'_>, resolved: &Resolved) -> Result<PlayerE
             ResolvedRef::BoundVar(bound) => Ok(PlayerExpr::Is {
                 who: bound_ref(cx, bound)?,
             }),
-            ResolvedRef::StepResult(_) => Err(operand("player", "step_result")),
+            ResolvedRef::Past(_) => Err(operand("player", "step_result")),
             _ => Err(operand("player", "referent")),
         },
         RefEntry::Derived(derived) => {
@@ -764,12 +763,12 @@ fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
             member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::SourceSuccessor(_) => Ref::NEXT_OF_SOURCE,
+        ResolvedRef::Past(Past::Next) => Ref::NEXT_OF_SOURCE,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
         ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
-        ResolvedRef::StepResult(result) => named::facts(cx, result, false)?
+        ResolvedRef::Past(result) => named::facts(cx, result, false)?
             .ok_or_else(|| operand("player", "related:step_result"))?,
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         _ => return Err(operand("player", "related:referent")),
@@ -810,25 +809,21 @@ pub(super) fn facts(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
             member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::SourceSuccessor(_) => Ref::NEXT_OF_SOURCE,
+        ResolvedRef::Past(Past::Next) => Ref::NEXT_OF_SOURCE,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
         ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
-        ResolvedRef::StepResult(result)
-            if let Some(chosen) = crate::operands::chosen_one(result) =>
-        {
+        ResolvedRef::Past(result) if let Some(chosen) = crate::operands::chosen_one(result) => {
             chosen
         }
-        ResolvedRef::StepResult(result) => named::facts(cx, result, named::names_card(object))?
+        ResolvedRef::Past(result) => named::facts(cx, result, named::names_card(object))?
             .ok_or_else(|| operand("object", "step_result"))?,
         // CR 608.2h: the member its instruction is being performed for.
         ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::Controller(_)
         | ResolvedRef::Together(_)
-        | ResolvedRef::EventMembers(_)
         | ResolvedRef::EventPlayer(_)
-        | ResolvedRef::LinkedResult(_)
         | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
     })
 }
@@ -857,7 +852,7 @@ pub(super) fn other_antecedent(
         ResolvedRef::EventObject(event) => Ref::EventObject {
             role: accounted_event_object(cx, event)?,
         },
-        ResolvedRef::StepResult(result) => super::card_result::excluded_result(cx, result)?,
+        ResolvedRef::Past(result) => super::card_result::excluded_result(cx, result)?,
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         _ => return Err(operand("filter", "other:referent")),
     }))

@@ -71,11 +71,10 @@ pub(super) fn spell_mentions(abilities: &[ast::Ability], block: usize) -> Vec<Sp
                     let filter = &*each.filter;
                     (
                         filter,
-                        ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
-                            block: index as i64,
-                            step: path.into(),
-                            role: StepResultRole::Group,
-                        })),
+                        ResolvedRef::Past(Past::Linked {
+                            block: index,
+                            of: Box::new(Past::Group(path.into())),
+                        }),
                     )
                 }
                 _ => return,
@@ -209,7 +208,7 @@ impl Walker<'_> {
                     .is_some_and(|types| types == ["creature"])
                 && agrees(noun, with)
             {
-                found.push(event_members(EventObjectRole::Attacked, "/trigger/with"));
+                found.push(event_members(EventObjectRole::Attacked));
             }
         } else if matches!(
             self.paths.node(a.path),
@@ -221,7 +220,7 @@ impl Walker<'_> {
                     && step_of(&row.path) == Some(&prior)
                     && acts_on(&row.path)
                     && matches!(self.paths.object(&row.path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
-                    && matches!(&*row.r#ref, ResolvedRef::LinkedResult(r) if r.role == StepResultRole::Group)
+                    && matches!(&*row.r#ref, ResolvedRef::Past(Past::Linked { of, .. }) if matches!(**of, Past::Group(_)))
                 {
                     found.push((*row.r#ref).clone());
                 }

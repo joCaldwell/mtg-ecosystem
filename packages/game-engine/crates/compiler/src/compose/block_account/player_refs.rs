@@ -286,7 +286,10 @@ impl Walker<'_> {
                 if let Some(read) = crate::rules::card_result::player_result_read(filtered) =>
             {
                 let prior = self.player_result_antecedent(path, filtered, read)?;
-                self.refer(path.to_owned(), step_result(prior, StepResultRole::Player));
+                self.refer(
+                    path.to_owned(),
+                    ResolvedRef::Past(Past::Player(prior.into())),
+                );
             }
             // CR 102.2-102.3, 608.2h: the players a count reads, each by
             // its own measure; the base and filter are walked as members.

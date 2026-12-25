@@ -762,7 +762,6 @@ struct Found<'a> {
 /// Across an X definition the antecedent may compete with an earlier
 /// step. Both plural mentions must name this search's selection.
 fn pronoun(what: &ast::ObjectRef, selection: Option<&ast::ObjectRef>) -> bool {
-    use crate::resolution::vocabulary::StepResultRole;
     let Some(selection) = selection else {
         return matches!(
             what,
@@ -771,8 +770,8 @@ fn pronoun(what: &ast::ObjectRef, selection: Option<&ast::ObjectRef>) -> bool {
     };
     (matches!(what, ast::ObjectRef::Them(_)) || that_card(what, true))
         && crate::references::step_result(what).is_some_and(|result| {
-            result.role == StepResultRole::Selection
-                && Some(result.step) == crate::references::path(selection)
+            matches!(result, crate::resolution::vocabulary::Past::Picked(at)
+                if crate::references::path(selection).as_ref() == Some(&at))
         })
 }
 

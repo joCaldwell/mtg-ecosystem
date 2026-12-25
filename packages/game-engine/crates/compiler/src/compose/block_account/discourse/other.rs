@@ -140,9 +140,9 @@ impl Walker<'_> {
                 })
                 && match &named {
                     ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) => true,
-                    ResolvedRef::StepResult(result) => {
-                        self.paths.object(&format!("{}/what", result.step))
-                            != self.paths.object(object)
+                    ResolvedRef::Past(past) if past.own() => {
+                        let what = format!("{}/what", past.path().unwrap_or_default());
+                        self.paths.object(&what) != self.paths.object(object)
                     }
                     _ => false,
                 }

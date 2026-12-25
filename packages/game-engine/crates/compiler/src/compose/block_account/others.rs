@@ -428,7 +428,7 @@ impl Walker<'_> {
                     })
                     .ok()
                 });
-                if let Some(result @ ResolvedRef::StepResult(_)) = named {
+                if let Some(result) = named.filter(|named| named.past().is_some_and(Past::own)) {
                     return Ok(result);
                 }
             }

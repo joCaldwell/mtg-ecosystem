@@ -5,9 +5,8 @@ use super::referent::Agreement;
 use super::{Anaphor, Named, Referent, Tier, within};
 use crate::ast;
 use crate::compose::block_account::{
-    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, acts_on, after, antecedents, bound_var,
-    entry_path, in_scope, mode_split, no, object_evidence, operand, printed_number, source,
-    target_ref,
+    Past, Proof, RefEntry, ResolvedRef, Walker, acts_on, after, antecedents, bound_var, entry_path,
+    in_scope, mode_split, no, object_evidence, operand, printed_number, source, target_ref,
 };
 use crate::resolution;
 
@@ -180,10 +179,13 @@ impl Walker<'_> {
                 // "Exile target creature, then return that card": each
                 // instruction's object replaced the one before.
                 let earlier = std::iter::successors(Some(from.clone()), |from| match from {
-                    ResolvedRef::StepResult(result) => self.acted_on(&result.step).filter(|next| {
-                        !matches!(next, ResolvedRef::StepResult(before)
-                                if order(&before.step) >= order(&result.step))
-                    }),
+                    ResolvedRef::Past(past) if past.own() => {
+                        let at = past.path()?;
+                        self.acted_on(at).filter(|next| {
+                            !(next.past().and_then(Past::path))
+                                .is_some_and(|before| order(before) >= order(at))
+                        })
+                    }
                     _ => None,
                 })
                 .find_map(|from| {
@@ -309,12 +311,9 @@ impl Walker<'_> {
                         None if ranked.iter().any(|c| self.in_half(&c.at, path)) => {
                             return Err(no("ref:evaluated"));
                         }
-                        None => match self.words_and_use(anaphor, &ranked) {
-                            Some(one) => one.clone(),
-                            None => {
-                                return Err(no("ref:ambiguous"));
-                            }
-                        },
+                        None => (self.words_and_use(anaphor, &ranked))
+                            .ok_or_else(|| no("ref:ambiguous"))?
+                            .clone(),
                     },
                 }
             }
@@ -627,19 +626,16 @@ impl Walker<'_> {
                 && !path.starts_with(&format!("{at}/"))
         };
         let moved_it = self.moves.iter().filter(reaches).any(|moved| {
-            let selected_after_move = matches!(entry, ResolvedRef::StepResult(result)
-                if matches!(result.role, StepResultRole::Selection | StepResultRole::Objects)
-                    && after(moved, &result.step)
-                    && mode_step(&result.step) != Some(moved.as_str()));
+            let selected_after_move = (entry.past().and_then(Past::objects))
+                .is_some_and(|at| after(moved, at) && mode_step(at) != Some(moved.as_str()));
             // CR 608.2c: "the rest" leaves out what an earlier pick from the
             // same cards took.
-            let picked = matches!(entry, ResolvedRef::StepResult(result)
-            if result.role == StepResultRole::Objects
-                && self.moves_the_rest(moved)
-                && matches!(
-                    self.paths.object(&format!("{}/what", result.step)),
-                    Some(ast::ObjectRef::FromPool(_))
-                ));
+            let picked = matches!(entry, ResolvedRef::Past(Past::Step(at))
+            if self.moves_the_rest(moved)
+            && matches!(
+                self.paths.object(&format!("{at}/what")),
+                Some(ast::ObjectRef::FromPool(_))
+            ));
             !selected_after_move && !picked && self.may_have_moved(moved, entry)
         });
         // CR 608.2h: a read of an object the move took ("draw cards equal
@@ -682,7 +678,9 @@ impl Walker<'_> {
     /// as CR 400.7 requires. A move of a group (several or all objects, or
     /// one each of several players) may have moved any referent.
     fn may_have_moved(&self, moved: &str, entry: &ResolvedRef) -> bool {
-        if matches!(entry, ResolvedRef::StepResult(result) if mode_step(&result.step) == Some(moved))
+        if entry
+            .past()
+            .is_some_and(|past| past.own() && past.path().and_then(mode_step) == Some(moved))
         {
             return true;
         }

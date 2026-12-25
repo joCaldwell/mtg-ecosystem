@@ -47,7 +47,7 @@
 use super::*;
 use ast::PlayerFilterPrecedingAction as Outcome;
 use kir::{Cmp, Cond, Node, Ref};
-use resolution::vocabulary::{RefEntry, ResolvedRef};
+use resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 /// The typed actions whose generic may reaches the shared resolution-control
 /// check, as `(optional, decided_by)` field accesses.

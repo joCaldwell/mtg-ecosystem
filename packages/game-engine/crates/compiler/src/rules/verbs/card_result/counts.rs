@@ -232,7 +232,7 @@ pub(in super::super) fn counted(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
 ) -> Result<Amount, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
 
     let unproved = || operand("amount", "quantity_unproved");
     let Some(references::Resolved {
@@ -242,21 +242,18 @@ pub(in super::super) fn counted(
         return Err(unproved());
     };
     let producer = match row.r#ref.as_ref() {
-        ResolvedRef::StepResult(producer) => producer,
+        ResolvedRef::Past(Past::Number(producer)) => producer,
         // CR 107.3f, 603.12: how many times the cost was paid.
         ResolvedRef::AnnouncedX(_) => return Ok(Amount::announced_x()),
         _ => return Err(unproved()),
     };
-    if producer.role != StepResultRole::Quantity {
-        return Err(unproved());
-    }
     // CR 113.10, 603.2c: a granted ability reads its own occurrence.
     // The innermost quote excludes both the granting trigger and outer quotes.
     let quoted = references::in_quoted();
-    if quoted || producer.step.ends_with("/trigger") {
+    if quoted || producer.ends_with("/trigger") {
         if quoted {
             let (grant, _) = row.path.rsplit_once("/ability/").ok_or_else(unproved)?;
-            if producer.step.strip_suffix("/ability/trigger") != Some(grant) {
+            if producer.strip_suffix("/ability/trigger") != Some(grant) {
                 return Err(unproved());
             }
         }
@@ -270,7 +267,6 @@ pub(in super::super) fn counted(
     }
 
     if producer
-        .step
         .strip_prefix("/costs/")
         .is_some_and(|slot| slot.parse::<usize>().is_ok())
     {
@@ -285,10 +281,10 @@ pub(in super::super) fn counted(
 
     // CR 608.2c-d: "that many" of a number chosen, while what follows the
     // choice is lowered inside it.
-    if references::instruction_of(&producer.step).is_none() {
+    if references::instruction_of(producer).is_none() {
         return crate::operands::chosen_number(false).ok_or_else(unproved);
     }
-    let from = named::instruction(cx, &producer.step).ok_or_else(unproved)?;
+    let from = named::instruction(cx, producer).ok_or_else(unproved)?;
     let Instruction::Kernel { node, .. } = &cx.program.instructions[from];
     if node.pays_any() {
         return Ok(Amount::Var {
@@ -336,7 +332,7 @@ pub(in super::super) fn counted(
 pub(in super::super) fn member_quantity_sequence(
     sentence: &ast::Sentence,
 ) -> Option<(std::ops::RangeInclusive<usize>, Vec<&ast::PlayerRef>)> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
 
     let steps = &sentence.steps;
     let mut sequence = None;
@@ -369,9 +365,8 @@ pub(in super::super) fn member_quantity_sequence(
                         && let Some(references::Resolved {
                             entry: RefEntry::Ref(row),
                         }) = references::amount(amount)
-                        && let ResolvedRef::StepResult(producer) = row.r#ref.as_ref()
-                        && producer.role == StepResultRole::Quantity
-                        && producer.step == path
+                        && let ResolvedRef::Past(Past::Number(producer)) = row.r#ref.as_ref()
+                        && *producer == path
                     {
                         reads = true;
                     }

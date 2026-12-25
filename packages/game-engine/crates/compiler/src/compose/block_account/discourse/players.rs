@@ -4,8 +4,8 @@ use super::position::{instruction, sentence_of};
 use super::{Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun, within};
 use crate::ast;
 use crate::compose::block_account::{
-    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, admission, antecedents::prior_sentence,
-    bound_var, entry_path, event_mention, mode_split, no, step_result, target_ref,
+    Past, Proof, RefEntry, ResolvedRef, Walker, admission, antecedents::prior_sentence, bound_var,
+    entry_path, event_mention, mode_split, no, target_ref,
 };
 use crate::resolution::{self, PlayerRelation};
 
@@ -408,7 +408,7 @@ impl Walker<'_> {
                 {
                     // "Its controller searches their library": the one player
                     // the instruction evaluated.
-                    Candidate::Named(step_result(subject.clone(), StepResultRole::Selection))
+                    Candidate::Named(ResolvedRef::Past(Past::Picked(subject.clone())))
                 } else if let Some(row) = self.player_rows.iter().find(|row| row.at == *subject) {
                     row.named.clone().map_err(no)?
                 } else {
