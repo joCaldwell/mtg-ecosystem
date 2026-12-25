@@ -547,8 +547,6 @@ fn governs(
     }
 }
 
-/// "Choose [one thing]. If you do, ..." or "If it's a [filter], ...
-/// Otherwise, ...", whose steps hold no choice or condition of their own.
 pub(in super::super) fn reads_choice(condition: &ast::Condition) -> bool {
     use ast::Condition as C;
     match condition {
@@ -569,6 +567,8 @@ pub(in super::super) fn encloses(step: &ast::Effect) -> bool {
     }
 }
 
+/// "Choose [one thing]. If you do, ..." or "If it's a [filter], ...
+/// Otherwise, ...", whose steps hold no choice or condition of their own.
 pub(in super::super) fn tests_chosen(chooses: &ast::Sentence, sentence: &ast::Sentence) -> bool {
     let (chosen, may) = match chooses.steps.as_slice() {
         [ast::Effect::ChooseObject(choice)] => (true, choice.optional.is_some()),

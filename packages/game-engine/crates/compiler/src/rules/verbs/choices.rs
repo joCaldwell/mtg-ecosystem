@@ -631,7 +631,8 @@ pub(super) fn secret(
 ) -> Result<Instruction, Failure> {
     let players = pilot_player(cx, &e.who)?;
     let (answers, member) = (cx.vars.bind(), cx.vars.bind());
-    let scope = crate::operands::open_choice(answers.id(), Named::Word, true);
+    let words: Vec<String> = [&e.options.0, &e.options.1].map(String::clone).into();
+    let scope = crate::operands::open_choice(answers.id(), Named::Word(words.clone()), true);
     let reject = |detail: &str| step("secret-choice", detail);
     let body = super::vote::guarded(cx, &mut branch, rest, reject, |cx, clause, kind| {
         // Printed "if", or the kindless "Otherwise" (CR 608.2c).
@@ -648,9 +649,7 @@ pub(super) fn secret(
         node: kir::Node::Choose {
             var: answers.id(),
             chooser: kir::ChoiceBy::each(member.id(), players).secretly(),
-            domain: kir::ChoiceDomain::Words {
-                words: [&e.options.0, &e.options.1].map(String::clone).into(),
-            },
+            domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),
             keep: None,
         },
@@ -673,7 +672,8 @@ pub(super) fn friend_or_foe(
     let decider = pilot_player(cx, &e.who)?;
     let players = pilot_player(cx, &e.players)?;
     let (answers, member) = (cx.vars.bind(), cx.vars.bind());
-    let scope = crate::operands::open_choice(answers.id(), Named::Word, true);
+    let words: Vec<String> = [Friend, Foe].map(|word| word.as_str().to_owned()).into();
+    let scope = crate::operands::open_choice(answers.id(), Named::Word(words.clone()), true);
     let body = coin::outcome(cx, &mut branch, rest, |detail| {
         step("choose-friend-or-foe", detail)
     })?;
@@ -692,9 +692,7 @@ pub(super) fn friend_or_foe(
                 vote: false,
                 secret: false,
             },
-            domain: kir::ChoiceDomain::Words {
-                words: [Friend, Foe].map(|word| word.as_str().to_owned()).into(),
-            },
+            domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),
             keep: None,
         },

@@ -471,7 +471,9 @@ function markConditionalContinuations(c: Cursor, sentences: Sentence[]): void {
   for (let i = 1; i < sentences.length; i++) {
     const previous = sentences[i - 1], current = sentences[i];
     if (current.condition) continue;
-    const governed = previous.afterConditional !== undefined || (previous.condition !== undefined && previous.conditionKind === "if");
+    // The kindless "all-of" is an "Otherwise" after two choices' sentences.
+    const governed = previous.afterConditional !== undefined || (previous.condition !== undefined &&
+      (previous.conditionKind === "if" || (!previous.conditionKind && previous.condition.condition === "all-of")));
     if (governed && anaphor.test(JSON.stringify(current.steps))) {
       current.afterConditional = "scope-unresolved";
       c.hull(current);
