@@ -1,5 +1,4 @@
-import type { PresentationArtifact } from "../../../generated/presentation.d.ts";
-import type { Observation, RulesResult, VisibleTableEvent } from "@multiverse/game-server-sdk";
+import type { Observation, PrintedCard, RulesResult, VisibleTableEvent } from "@multiverse/game-server-sdk";
 
 /** Archived replay payload version. Breaking observation/envelope changes bump this. */
 export const REPLAY_SCHEMA_VERSION = 2;
@@ -27,17 +26,12 @@ export interface StoredReplayRead {
   readonly match_id: string;
   readonly viewer: number;
   readonly profile: string;
-  readonly catalog_sha256: string;
   readonly protocol_version: number;
   readonly engine_build_id: string;
   readonly server_build_id: string;
   readonly next: string;
   readonly outcome: RulesResult;
 }
-
-export type StoredReplayMetadata = PresentationArtifact;
-export type StoredReplayCard = PresentationArtifact["cards"][number];
-export type StoredReplayFace = StoredReplayCard["faces"][number];
 
 export const POOLED_KEYS = ["objects", "stack", "players", "commanders"] as const;
 type PooledKey = typeof POOLED_KEYS[number];
@@ -60,7 +54,8 @@ export interface StoredReplay {
   readonly schema_version: typeof REPLAY_SCHEMA_VERSION;
   readonly read: StoredReplayRead;
   readonly partial: boolean;
-  readonly metadata: StoredReplayMetadata | null;
+  /** The cards the viewer had seen, with the site's own image paths. */
+  readonly cards: readonly PrintedCard[];
   readonly pools: ReplayPools;
   readonly steps: readonly StoredReplayStep[];
   readonly choices: readonly (readonly [string, string | null])[];

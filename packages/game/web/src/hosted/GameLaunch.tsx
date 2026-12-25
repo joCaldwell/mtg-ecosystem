@@ -1,4 +1,4 @@
-import type { GameAdmission, GameOpening, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameOpening, GameView, SeatChoice } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
@@ -29,7 +29,7 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checkRetry, setCheckRetry] = useState<{ key: string; n: number } | null>(null);
   const [launchBusy, setLaunchBusy] = useState(false);
-  const [game, setGame] = useState<GameRecord | null>(null);
+  const [game, setGame] = useState<GameView | null>(null);
   const [launching, setLaunching] = useState(false);
   const selectionKey = JSON.stringify([server ?? null, seats]);
   const mounted = useRef(true), requestId = useRef<string | null>(null), launchInFlight = useRef(false);
@@ -78,7 +78,7 @@ export function GameLaunch({ seats, server, title, onCreated, options, host, onL
     try {
       launchingRef.current = true;
       setLaunching(true);
-      const result: { admission: GameAdmission; game?: GameRecord; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server, title);
+      const result: { admission: GameAdmission; game?: GameView; opening?: GameOpening } = await api.launchGame(seats, requestId.current, server, title);
       if (result.game) onCreated?.();
       if (!mounted.current) return;
       setCheckError(null);

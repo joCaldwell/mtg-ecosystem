@@ -1,8 +1,8 @@
-import type { Observation } from '@multiverse/game-server-sdk';
+import type { Observation, PrintedFace } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
 import { protectionText } from './live-effects.ts';
-import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
 export const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
@@ -137,7 +137,7 @@ export function counters(object: VisibleObject): PlayBadge[] {
 
 /** The printed halves of a Room permanent (CR 709.5): its own card's, or those
  * of the Room it copies (CR 707.2), whose own card says nothing of them. */
-function roomHalves(object: VisibleObject, printed: Printings): Printed['faces'] | undefined {
+function roomHalves(object: VisibleObject, printed: Printings): PrintedFace[] | undefined {
   const halves = printed.cards.get(object.copied_oracle_id ?? object.oracle_id)?.faces;
   return object.zone.zone === 'battlefield' && !object.face_down && object.characteristics?.subtypes?.includes('Room')
     && halves && isRoom(halves) ? halves : undefined;
@@ -226,7 +226,7 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   // the printing's: the face carries them as an indicator, as they are now.
   const set = object.copy_exceptions?.recolored?.length ? object.copy_exceptions.recolored : undefined;
   const recolored = set ? c?.colors ?? set : [];
-  const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
+  const shown = (f: PrintedFace, own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
     name: f.name,
     ...printingImage(printed, object, f, images),

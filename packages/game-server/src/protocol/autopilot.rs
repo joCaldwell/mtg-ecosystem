@@ -194,6 +194,9 @@ pub struct AutopilotResult {
     pub paying: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PilotStatus>,
+    /// The cards this answer names (`printed.rs`), added as it leaves the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<super::PrintedCard>,
 }
 /// What the host's autopilot holds and decided for the seat, from the
 /// seat's own view only.

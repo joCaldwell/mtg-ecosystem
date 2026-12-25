@@ -1,19 +1,16 @@
 import type {
   AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution,
   CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse, Observation, PaymentAdviceRequest,
-  PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage, SubmissionResult,
+  PaymentAdviceResponse, SeatResume, StreamPage, SubmissionResult,
 } from '../generated/protocol-types.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
-import { autopilotRequest, autopilotResult, cardNamesRequest, cardNamesResponse, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
+import { autopilotRequest, autopilotResult, cardNamesRequest, cardNamesResponse, command, commandIdentifier, counter, execution, stream, submission, resume, bootstrap, draftCheckRequest, draftCheckResponse, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
-import { resolvePage, type ResolvedEntry } from './views.ts';
 export type { ResolvedEntry, ResolvedPage } from './views.ts';
 export { ViewMismatch, resolvePage } from './views.ts';
-import { presentationDescriptor, presentationArtifact } from './public.ts';
-import type { PresentationDescriptor, PresentationArtifact } from './public.ts';
 export { parseClientConfig, readClientConfig } from './public.ts';
-export type { ClientConfig, PresentationDescriptor, PresentationArtifact } from './public.ts';
+export type { ClientConfig } from './public.ts';
 export { HttpError, TransportError } from './transport.ts';
 import { ROUTES } from '../generated/routes.ts';
 export { stream as validateStreamPage, ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
@@ -22,7 +19,8 @@ export type {
   StreamPage, StreamEntry, ViewChanges, VisibleTableEvent, VisibleStackOutcome, VisiblePaidCosts, VisiblePaidCounters, VisiblePaidObject, PaidAction, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter,
   SubmissionResult, RejectionReason,
   CommandExecution, CommandExecutionStatus,
-  PublicManifest, Decklist, DeckEntry,
+  PrintedCard,
+  PrintedFace,
   SeatResume, ResumeState,
   CardNamesRequest, CardNamesResponse, DraftCheckRequest, DraftCheckResponse,
   PaymentAdviceRequest, PaymentAdviceResponse, PaymentActivation,
@@ -102,12 +100,6 @@ export class GameClient {
       ...(body === undefined ? {} : {body}),
     }, maximumBytes, signal)).value;
   }
-  /** Public immutable metadata only. 404 is explicit; invalid data fails closed. */
-  async presentation(options:{signal?:AbortSignal}={}):Promise<{descriptor:PresentationDescriptor;artifact:PresentationArtifact}> {
-    const descriptor=presentationDescriptor(await this.#request('get_presentation',undefined,options.signal,{maximumBytes:4096}));
-    const {value,bytes}=await requestJSON(this.#fetch, `${this.#base}${descriptor.path}`, {method:'GET',headers:{Accept:'application/json'}},Math.min(this.#maximumResponseBytes,4*1024*1024),options.signal);
-    return {descriptor,artifact:await presentationArtifact(value,bytes,descriptor)};
-  }
   /** No retries: after an ambiguous transport error, caller reuses the exact envelope/id. */
   async submit(envelope: CommandEnvelope, options: { signal?: AbortSignal } = {}): Promise<SubmissionResult> {
     return this.submitExact(prepareCommand(envelope).exactBody, options);
@@ -120,13 +112,7 @@ export class GameClient {
     if (result.command_id !== commandId) throw new ProtocolError('Submission result has a different command identifier');
     return result;
   }
-  /** Public catalog/open decklists, without actual seed or private state. */
-  async manifest(options: { signal?: AbortSignal } = {}): Promise<PublicManifest> {
-    const result = manifest(await this.#request('get_manifest', undefined, options.signal));
-    if (result.match_id !== this.#matchId) throw new ProtocolError('Public manifest has a different match identifier');
-    return result;
-  }
-  /** One committed boundary; caller binds viewer/build/catalog and polls after next.
+  /** One committed boundary; caller binds viewer/build and polls after next.
    * With `after`, the host answers once this seat's stream passes it, or after `waitMs`. */
   async resume(options: { after?: string; waitMs?: number; signal?: AbortSignal } = {}): Promise<SeatResume> {
     let query: URLSearchParams | undefined;
@@ -196,18 +182,5 @@ export class GameClient {
     const page = stream(await this.#request('poll_events', undefined, options.signal, { query }), after);
     if (page.entries.length > limit) throw new ProtocolError('Server exceeded requested page limit');
     return page;
-  }
-  /** Reconnect from the last entry the consumer processed; no hidden acknowledgment.
-   * Views arrive full (`resolvePage`) from `base`, the view at `after`. On
-   * ViewMismatch, resume and continue from its cursor and observation. */
-  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<ResolvedEntry, void, void> {
-    let after = counter(options.after), view = options.base ?? null;
-    for (;;) {
-      const page = await resolvePage(view, await this.poll({ ...options, after }));
-      for (const entry of page.entries) {
-        if (entry.publication.kind === 'view_replaced') view = entry.publication.observation;
-        yield entry; after = entry.cursor;
-      }
-    }
   }
 }

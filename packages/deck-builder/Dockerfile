@@ -21,7 +21,6 @@ COPY packages/game-server/sdk/tsconfig.json ./
 COPY packages/game-server/sdk/schema schema
 COPY packages/game-server/sdk/src src
 COPY packages/game-server/sdk/scripts/build.mjs packages/game-server/sdk/scripts/build-browser.mjs packages/game-server/sdk/scripts/generate.mjs packages/game-server/sdk/scripts/numeric-formats.mjs packages/game-server/sdk/scripts/protocol-schema.mjs packages/game-server/sdk/scripts/standalone.mjs scripts/
-COPY packages/game-server/tools/client-artifacts.ts packages/game-server/tools/presentation.schema.json ../tools/
 RUN npm run build
 
 # Browser bundle stage: copy only frontend inputs before `vite build` so

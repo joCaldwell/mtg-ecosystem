@@ -1,6 +1,6 @@
 import { useFolders } from "../../app/Folders.tsx";
 import { useState } from "react";
-import { api, errorWords, type DeckSummary, type GameRecord, type GameServerView } from "../../api/client.ts";
+import { api, errorWords, type DeckSummary, type GameView, type GameServerView } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { gameBrowserHost } from "../../app/game-host.ts";
@@ -10,10 +10,10 @@ import { DeckThumbnail } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, Dialog, Dot, EmptyState, ErrorLine, ErrorPanel, Field, Icon, Loading, Menu, Page, PageHeader, TextField, useToast } from "../../ui/index.ts";
 import styles from "./ServersPage.module.css";
 
-const live = (game: GameRecord) => game.state === "active" || game.state === "provisioning";
-const ended = (game: GameRecord) => game.state === "completed" || game.state === "interrupted";
+const live = (game: GameView) => game.state === "active" || game.state === "provisioning";
+const ended = (game: GameView) => game.state === "completed" || game.state === "interrupted";
 
-function gameState(game: GameRecord): string {
+function gameState(game: GameView): string {
   if (game.outcome?.kind === "draw") return "Draw";
   if (game.outcome?.kind === "win") return game.outcome.winner === 0 ? "You won" : `Seat ${game.outcome.winner + 1} won`;
   if (game.pause === "owner_ended") return "Ended by you";
@@ -35,7 +35,7 @@ export function ServersPage({ deckId, precon, server }: PlaySelection) {
   const [renaming, setRenaming] = useState<GameServerView | null>(null);
   const [removing, setRemoving] = useState<GameServerView | null>(null);
   // One game the owner is ending or removing, with its server.
-  const [gameAction, setGameAction] = useState<{ kind: "end" | "remove"; game: GameRecord; server: GameServerView } | null>(null);
+  const [gameAction, setGameAction] = useState<{ kind: "end" | "remove"; game: GameView; server: GameServerView } | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
 
@@ -52,7 +52,7 @@ export function ServersPage({ deckId, precon, server }: PlaySelection) {
     }
     finally { setBusy(false); }
   }
-  async function resume(game: GameRecord) {
+  async function resume(game: GameView) {
     await act(async () => {
       const result = await api.resumeGame(game.id);
       if (result.game?.state === "active") gameBrowserHost.navigateGame(game.id, result.opening);
@@ -115,8 +115,8 @@ export function ServersPage({ deckId, precon, server }: PlaySelection) {
 
 function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart, onRemove, onResume, onEndGame, onRemoveGame }: {
   server: GameServerView; decks: ReadonlyMap<number, DeckSummary>; busy: boolean;
-  onStart(): void; onRename(): void; onPause(): void; onRestart(): void; onRemove(): void; onResume(game: GameRecord): void;
-  onEndGame(game: GameRecord): void; onRemoveGame(game: GameRecord): void;
+  onStart(): void; onRename(): void; onPause(): void; onRestart(): void; onRemove(): void; onResume(game: GameView): void;
+  onEndGame(game: GameView): void; onRemoveGame(game: GameView): void;
 }) {
   const update = server.status === "update_required", offline = server.status === "offline";
   const running = server.games.filter(live).length;
@@ -146,7 +146,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
     {server.games.length > 0 && <ul className={styles.games} role="list" aria-label={`Games on ${server.name}`}>
       {server.games.map(game => {
         const deck = "deck_id" in game.deck ? decks.get(game.deck.deck_id) : undefined;
-        const bots = (game.bots ?? game.opponents ?? []).length;
+        const bots = game.players - 1;
         return <li key={game.id} className={styles.game}>
           <DeckThumbnail cards={deck?.commander_art} className={styles.art} />
           <span className={styles.seats} aria-label={`You and ${bots} automated ${bots === 1 ? "seat" : "seats"}`}>

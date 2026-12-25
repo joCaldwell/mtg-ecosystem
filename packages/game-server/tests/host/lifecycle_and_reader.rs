@@ -433,6 +433,7 @@ pub(crate) mod resume_reader {
                 }],
                 next: mtg_server::protocol::Counter::new(cursor),
                 has_more: false,
+                cards: vec![],
             };
             sql.execute(
                 "INSERT INTO latest VALUES(?1,'lifecycle',?2,?3) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
@@ -478,6 +479,7 @@ pub(crate) mod resume_reader {
                 protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
                 next: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                 has_more: false,
+                cards: vec![],
                 entries: vec![mtg_server::protocol::StreamEntry {
                     cursor: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                     publication: mtg_server::protocol::Publication::Outcome {
@@ -517,6 +519,7 @@ pub(crate) mod resume_reader {
                 protocol_version: mtg_server::protocol::PROTOCOL_VERSION,
                 next: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                 has_more: false,
+                cards: vec![],
                 entries: vec![mtg_server::protocol::StreamEntry {
                     cursor: mtg_server::protocol::Counter::new((cursor + 1) as u64),
                     publication: mtg_server::protocol::Publication::ViewReplaced {
@@ -601,6 +604,53 @@ pub(crate) mod resume_reader {
             assert!(reader.read(0).is_err(), "mutation {mutation}");
             assert!(f.worker.resume(0).is_err());
             assert!(reader.read(1).is_ok());
+        }
+    }
+    #[test]
+    fn a_seats_answers_carry_the_cards_they_show_and_no_other() {
+        use mtg_server::{
+            printed::PrintedCards,
+            protocol::{AutopilotResult, SeatResume},
+        };
+        let (catalog, mut f) = (catalog(), Fixture::new());
+        f.begin_first_cast();
+        let printed = PrintedCards::new(&catalog).unwrap();
+        for seat in 0..4 {
+            let resume = f.worker.resume(seat).unwrap();
+            let ResumeState::Available { observation } = &resume.state else {
+                panic!("a committed view");
+            };
+            let shown: Vec<_> = (observation.view.objects.iter())
+                .map(|object| object.oracle_id.as_str())
+                .collect();
+            let body = printed.attach(serde_json::to_string(&resume).unwrap());
+            let body = body.unwrap();
+            let answer: SeatResume = serde_json::from_str(&body).unwrap();
+            let mut hidden = 0;
+            for card in catalog.definitions.iter().map(|d| d.oracle_id.as_str()) {
+                let sent = answer.cards.iter().any(|sent| sent.oracle_id == card);
+                assert_eq!(sent, shown.contains(&card));
+                assert_eq!(sent, body.contains(card));
+                hidden += u32::from(!sent);
+                for reveal in [
+                    serde_json::json!({"events": [{"kind": "revealed", "cards": [card]}]}),
+                    serde_json::json!({"view": {"known_searched_hand": [[1, card]]}}),
+                    serde_json::json!({"view": {"revealed_library_cards": [[1, card]]}}),
+                ] {
+                    let reveal = printed.attach(reveal.to_string()).unwrap();
+                    let reveal: serde_json::Value = serde_json::from_str(&reveal).unwrap();
+                    assert_eq!(reveal["cards"][0]["oracle_id"], card);
+                }
+                // An ID the player sent, echoed in a yield, is no question.
+                let guess = serde_json::json!({
+                    "protocol_version": 2, "paying": false,
+                    "status": {"yields": [{"until": {"kind": "turn", "turn": 1}, "at": card}], "stack": [], "passed": []}
+                });
+                let guess = printed.attach(guess.to_string()).unwrap();
+                let guess: AutopilotResult = serde_json::from_str(&guess).unwrap();
+                assert!(guess.cards.is_empty());
+            }
+            assert!(hidden > 0, "other seats' cards are in this match");
         }
     }
     #[test]

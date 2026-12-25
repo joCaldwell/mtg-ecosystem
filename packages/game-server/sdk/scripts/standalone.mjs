@@ -17,7 +17,7 @@ const DEFS_PREFIX = '#/$defs/';
 // https://github.com/ajv-validator/ajv/blob/v8.20.0/docs/standalone.md
 // Bundle its static helper requires too: the published file is real ESM and
 // needs neither Node globals nor Ajv's runtime code compiler under browser CSP.
-export async function standalone({ protocol, bootstrap, presentation }) {
+export async function standalone({ protocol, bootstrap }) {
   const ajv = new Ajv({ ...validationOptions, formats: numericFormats,
     code: { source: true, esm: true, formats: _`require("./numeric-formats.mjs").numericFormats` },
   });
@@ -41,8 +41,6 @@ export async function standalone({ protocol, bootstrap, presentation }) {
   }
   ajv.addSchema(bootstrap, 'bootstrap');
   names.bootstrapValidator = 'bootstrap';
-  ajv.addSchema(presentation, 'presentation');
-  names.presentationValidator = 'presentation';
   const commandDef = protocol.roots.command.$ref.slice(DEFS_PREFIX.length);
   ajv.addSchema(protocol.$defs[commandDef].properties.command_id, 'commandId');
   ajv.addSchema({ $ref: `${PROTOCOL_ID}#/$defs/DecimalU64Counter` }, 'counter');
@@ -58,10 +56,8 @@ export async function standalone({ protocol, bootstrap, presentation }) {
   const declaration = [
     `import type { ${protocolTypes.join(', ')} } from './protocol-types.js';`,
     `import type { SeatBootstrap } from './bootstrap.js';`,
-    `import type { PresentationArtifact } from './presentation.js';`,
     ...rootEntries.map(([name, type]) => `export declare function ${name}Validator(value: unknown): value is ${type};`),
     'export declare function bootstrapValidator(value: unknown): value is SeatBootstrap;',
-    'export declare function presentationValidator(value: unknown): value is PresentationArtifact;',
     'export declare function commandIdValidator(value: unknown): value is string;',
     'export declare function counterValidator(value: unknown): value is string;',
   ].join('\n') + '\n';

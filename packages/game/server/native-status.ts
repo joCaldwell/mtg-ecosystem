@@ -67,7 +67,7 @@ export async function nativeStatus(game: GameRecord, signal: AbortSignal, input:
       const resume = await sdk.resume({ signal });
       mark("timing_resume_ms"); timing.timing_phase = "identity";
       cause = "identity_failure";
-      if (resume.viewer !== 0 || resume.engine_build_id !== game.identity.engine_build_id || resume.server_build_id !== game.identity.server_build_id || resume.catalog_sha256 !== catalog) throw new Error("Native lifecycle unavailable");
+      if (resume.viewer !== 0 || resume.engine_build_id !== game.identity.engine_build_id || resume.server_build_id !== game.identity.server_build_id) throw new Error("Native lifecycle unavailable");
       cause = "private_file";
       fileDetail = { file_scope: "status" };
       timing.timing_phase = "status_file"; mark("timing_file_ms");

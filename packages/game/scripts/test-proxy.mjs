@@ -13,7 +13,7 @@ for (const [path, options, expected] of [
   ['/v1/matches/a1/resume', { method: 'POST' }, 404],
   ['/v1/matches/a1/resume?viewer=1', {}, 404],
   ['/v1/matches/a1/commands', { method: 'POST' }, 404],
-  ['/presentation/secret.json', {}, 404], ['/generated/private.json', {}, 404],
+  ['/generated/private.json', {}, 404],
 ]) {
   const result = await new Promise((resolve, reject) => {
     const req = request(`http://127.0.0.1:4179${path}`, options, response => {

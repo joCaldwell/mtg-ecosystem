@@ -11,8 +11,8 @@ export const trackedSchema = {
 };
 export const protocolRootNames = [
   'autopilot', 'autopilot_request', 'card_names', 'card_names_request', 'client_config', 'command',
-  'draft_check', 'draft_check_request', 'execution', 'manifest',
-  'payment_advice', 'payment_advice_request', 'presentation_descriptor',
+  'draft_check', 'draft_check_request', 'execution',
+  'payment_advice', 'payment_advice_request',
   'resume', 'stream', 'submission',
 ];
 // The one schema identity: SHA-256 of snapshot bytes (a file read or a `git show`
@@ -29,14 +29,12 @@ export function protocolRootSchema(protocol, name) {
 // themselves are exported by Rust; no parallel endpoint strings live in client.
 const operations = {
   get_client_config: { method: 'GET', response_schema: 'client_config', public: true },
-  get_presentation: { method: 'GET', response_schema: 'presentation_descriptor' },
   get_resume: { method: 'GET', response_schema: 'resume' },
   check_draft: { method: 'POST', response_schema: 'draft_check' },
   get_payment_advice: { method: 'POST', response_schema: 'payment_advice' },
   find_card_names: { method: 'POST', response_schema: 'card_names' },
   set_autopilot: { method: 'POST', response_schema: 'autopilot' },
   submit_command: { method: 'POST', response_schema: 'submission' },
-  get_manifest: { method: 'GET', response_schema: 'manifest' },
   poll_events: { method: 'GET', response_schema: 'stream' },
   command_execution: { method: 'GET', response_schema: 'execution', command_id: true },
   cancel_command: { method: 'POST', response_schema: 'submission', command_id: true },
