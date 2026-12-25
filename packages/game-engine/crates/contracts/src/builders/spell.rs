@@ -166,7 +166,7 @@ impl SpellProgram {
                     kir::Atom::Type {
                         kind: CardKind::Creature,
                     },
-                    kir::Atom::not(kir::Atom::Subtype {
+                    kir::Atom::isnt(kir::Atom::Subtype {
                         subtype: "Human".into(),
                     }),
                     kir::Atom::OwnedBy {

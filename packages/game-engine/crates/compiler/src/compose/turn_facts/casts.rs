@@ -121,7 +121,7 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             }) =>
         {
             HistoryCast {
-                spell: Pred(vec![kir::Atom::not(kir::Atom::Type {
+                spell: Pred(vec![kir::Atom::isnt(kir::Atom::Type {
                     kind: CardKind::Creature,
                 })]),
                 ..HistoryCast::default()

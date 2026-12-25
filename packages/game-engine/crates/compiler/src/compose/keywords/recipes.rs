@@ -434,7 +434,7 @@ fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
     }
     match strings(&filter.non_supertypes) {
         [] => {}
-        [basic] if basic == "basic" => atoms.push(Atom::not(Atom::Supertype {
+        [basic] if basic == "basic" => atoms.push(Atom::isnt(Atom::Supertype {
             supertype: kir::Supertype::Basic,
         })),
         _ => return None,

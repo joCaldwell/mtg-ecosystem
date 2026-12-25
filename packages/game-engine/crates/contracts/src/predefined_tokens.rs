@@ -846,7 +846,7 @@ fn mana(
 /// CR 106.6, 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
 /// nonartifact spell."
 fn powerstone_mana() -> PrintedAbilities {
-    let nonartifact = kir::Pred(vec![kir::Atom::not(kir::Atom::Type {
+    let nonartifact = kir::Pred(vec![kir::Atom::isnt(kir::Atom::Type {
         kind: CardKind::Artifact,
     })]);
     let forbid = vec![ManaPurchase::spell(nonartifact)];

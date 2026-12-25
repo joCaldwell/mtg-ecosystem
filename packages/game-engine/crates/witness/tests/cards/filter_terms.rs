@@ -355,7 +355,7 @@ fn filter_terms_chosen_type_bounds_modified_and_shared_characteristics() {
                 record!("f90fe86c-5cca-483b-93c2-6e856fa01c88"),
             ],
             "any; 0H Technomancer; 0G Metrognome; 0G Darksteel Myr*2; 0G Grizzly Bears; 0B Swamp*7; libs Forest*8",
-            "play 0 pay=5..=11 prio; to_choice; chk no_offer=4; pickc 2,3; settle; restore",
+            "play 0 pay=5..=11 prio; to_choice; chk no_offer=4; pickc 2; pickc 3; settle; restore",
             "zone 1=G0; zone 2=B; zone 3=B; zone 4=G0; gy 0=5",
         ),
         (

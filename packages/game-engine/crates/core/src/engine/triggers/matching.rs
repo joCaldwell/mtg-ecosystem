@@ -688,9 +688,12 @@ pub(super) fn identity_holds(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    all_hold(pred, &|atom| {
-        names(atom, Some(subject), identity).unwrap_or(Tri::Yes)
+    query::match_pred(pred, &|atom| {
+        Ok::<_, std::convert::Infallible>(
+            names(atom, Some(subject), identity).unwrap_or(Tri::Unknown),
+        )
     })
+    .is_ok_and(|answer| answer != Tri::No)
 }
 
 pub(super) fn attack_defender_holds(

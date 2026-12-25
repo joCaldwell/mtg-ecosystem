@@ -395,13 +395,13 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             };
             take(&creature, true)
                 && take(
-                    &Atom::not(Atom::Subtype {
+                    &Atom::isnt(Atom::Subtype {
                         subtype: "Spirit".into(),
                     }),
                     false,
                 )
                 && take(&Atom::ControlledBy { player: you() }, true)
-                && take(&Atom::not(Atom::Token), false)
+                && take(&Atom::isnt(Atom::Token), false)
                 && take(
                     &Atom::IsNot {
                         object: kir::Ref::Source,

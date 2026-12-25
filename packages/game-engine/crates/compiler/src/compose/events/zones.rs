@@ -407,7 +407,7 @@ fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, 
         return moves_reject("what");
     };
     let mut object = Printed::event().describe(filter, Thing::Card(None))?;
-    object.0.push(Atom::not(Atom::Token));
+    object.0.push(Atom::isnt(Atom::Token));
     Ok(object)
 }
 

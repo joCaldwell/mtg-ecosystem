@@ -481,7 +481,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
         return None;
     }
     let mut atoms = match filter.cls {
-        Some(Class::Card) => vec![Atom::not(Atom::Token)],
+        Some(Class::Card) => vec![Atom::isnt(Atom::Token)],
         Some(Class::Token) => vec![Atom::Token],
         Some(Class::Permanent) if battlefield => vec![],
         None => vec![],
@@ -489,7 +489,7 @@ pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Opt
     };
     match filter.non_token {
         None => {}
-        Some(true) => atoms.push(Atom::not(Atom::Token)),
+        Some(true) => atoms.push(Atom::isnt(Atom::Token)),
         Some(false) => return None,
     }
     if let Some(types) = &filter.types {

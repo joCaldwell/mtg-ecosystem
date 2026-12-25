@@ -10,6 +10,7 @@ use crate::engine::{
     CardFace, Characteristics, Color, ObjectId, PaidOptions, Phase, PlayerId, Quantity, RulesTxn,
     StackInstance, StackKind, TriggerOccurrenceId, Zone, triggers,
 };
+use crate::query::Tri;
 use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
     Atom, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryDamageRole, HistoryEvent,
@@ -405,13 +406,13 @@ pub(super) fn history_matches(
             .flatten()
     };
     let characteristic = |atom: &Atom, characteristics: &Characteristics| {
-        atom.matches_characteristics(characteristics) == Some(true)
+        (atom.matches_characteristics(characteristics)).map_or(Tri::Unknown, Tri::from)
     };
     let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
         let object = object.map(same_incarnation);
         triggers::all_hold(filter, &|atom| {
             triggers::names(atom, object, &identity)
-                .unwrap_or_else(|| characteristic(atom, characteristics).into())
+                .unwrap_or_else(|| characteristic(atom, characteristics))
         })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
@@ -459,9 +460,7 @@ pub(super) fn history_matches(
                     }
                     atom => {
                         triggers::names(atom, appearance.object.map(same_incarnation), &identity)
-                            .unwrap_or_else(|| {
-                                characteristic(atom, &appearance.characteristics).into()
-                            })
+                            .unwrap_or_else(|| characteristic(atom, &appearance.characteristics))
                     }
                 })
         }
@@ -581,7 +580,7 @@ pub(super) fn history_matches(
                         })
                         .into(),
                     atom => triggers::names(atom, facts.object.map(same_incarnation), &identity)
-                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics).into()),
+                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics)),
                 })
         }
         (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,

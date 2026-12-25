@@ -154,11 +154,11 @@ pub(super) fn same_host(
 fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
     use kir::Atom;
     Some(match atom.clone() {
-        Atom::Type { kind } => Atom::not(Atom::Type { kind }),
-        Atom::Subtype { subtype } => Atom::not(Atom::Subtype { subtype }),
-        Atom::Color { color } => Atom::not(Atom::Color { color }),
-        Atom::Supertype { supertype } => Atom::not(Atom::Supertype { supertype }),
-        Atom::Keyword { keyword } => Atom::not(Atom::Keyword { keyword }),
+        Atom::Type { kind } => Atom::isnt(Atom::Type { kind }),
+        Atom::Subtype { subtype } => Atom::isnt(Atom::Subtype { subtype }),
+        Atom::Color { color } => Atom::isnt(Atom::Color { color }),
+        Atom::Supertype { supertype } => Atom::isnt(Atom::Supertype { supertype }),
+        Atom::Keyword { keyword } => Atom::isnt(Atom::Keyword { keyword }),
         _ => return None,
     })
 }

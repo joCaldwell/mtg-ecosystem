@@ -72,7 +72,6 @@ fn at(g: &mut Game, holder: u8, owner: u8, step: TurnStep) {
 /// payment, planner, published bans, removal) and Abeyance (non-mana across zones until EOT).
 #[test]
 fn grand_abolisher_and_abeyance_activation_bans() {
-    let of = |kind| Pred(vec![Atom::Type { kind }]);
     let abol_rules = vec![
         PlayerAction::Cast {
             spells: Pred(vec![]),
@@ -81,11 +80,11 @@ fn grand_abolisher_and_abeyance_activation_bans() {
         },
         PlayerAction::Activate {
             abilities: ActivationBan::All,
-            sources: Some(Pred(vec![Atom::AnyOf {
-                alternatives: vec![
-                    of(CardKind::Artifact),
-                    of(CardKind::Creature),
-                    of(CardKind::Enchantment),
+            sources: Some(Pred(vec![Atom::AnyType {
+                kinds: vec![
+                    CardKind::Artifact,
+                    CardKind::Creature,
+                    CardKind::Enchantment,
                 ],
             }])),
         },

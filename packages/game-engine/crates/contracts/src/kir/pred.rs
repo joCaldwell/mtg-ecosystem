@@ -283,7 +283,7 @@ impl Atom {
     }
 
     /// "Isn't": the denial of one term.
-    pub fn not(atom: Self) -> Self {
+    pub fn isnt(atom: Self) -> Self {
         Self::Not {
             is: Pred(vec![atom]),
         }
@@ -325,7 +325,7 @@ impl Atom {
                                 if color == only {
                                     Atom::Color { color }
                                 } else {
-                                    Atom::not(Atom::Color { color })
+                                    Atom::isnt(Atom::Color { color })
                                 }
                             })
                             .into(),
@@ -469,12 +469,12 @@ impl Pred {
 
     /// CR 111.1: whether it names no token outright.
     pub fn asks_nontoken(&self) -> bool {
-        self.0.contains(&Atom::not(Atom::Token))
+        self.0.contains(&Atom::isnt(Atom::Token))
     }
 
     /// CR 105.2c: no color.
     pub fn colorless() -> Self {
-        Self(COLORS.map(|color| Atom::not(Atom::Color { color })).into())
+        Self(COLORS.map(|color| Atom::isnt(Atom::Color { color })).into())
     }
 
     /// CR 702.16a,g: fixed characteristic qualities. A lone color has
@@ -929,7 +929,7 @@ impl Pred {
     }
     /// "Nonland permanent" (CR 110.1, 205.2a).
     pub fn nonland_permanents() -> Self {
-        Self(vec![Atom::not(Atom::Type {
+        Self(vec![Atom::isnt(Atom::Type {
             kind: CardKind::Land,
         })])
     }

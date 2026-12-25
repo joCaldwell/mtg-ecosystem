@@ -219,7 +219,7 @@ fn lower_move(
             let mut filter = describe(filter, thing, &mut at)?;
             // CR 111.1, 111.7: a token is no card.
             if matches!(event.from.as_deref(), Some(Anywhere)) {
-                filter.0.push(Atom::not(Atom::Token));
+                filter.0.push(Atom::isnt(Atom::Token));
             }
             Scope::matching(filter)
         }

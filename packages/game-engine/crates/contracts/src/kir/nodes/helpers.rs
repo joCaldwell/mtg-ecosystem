@@ -196,7 +196,7 @@ impl PickedValue {
                 .map_or(Atom::AnyType { kinds: vec![] }, |kind| Atom::Type { kind }),
             _ => return None,
         };
-        Some(if negated { Atom::not(atom) } else { atom })
+        Some(if negated { Atom::isnt(atom) } else { atom })
     }
 
     /// CR 205.3: the subtype this names.

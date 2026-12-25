@@ -366,7 +366,7 @@ fn asked(filter: &ast::ObjectFilter, casts: bool) -> Result<Pred, Failure> {
         if !land.0.contains(&Atom::Type { kind }) {
             return Err(gap("play-permission:members"));
         }
-        spell.0.push(Atom::not(Atom::Type { kind }));
+        spell.0.push(Atom::isnt(Atom::Type { kind }));
         return Ok(Pred(vec![Atom::AnyOf {
             alternatives: vec![land, spell],
         }]));

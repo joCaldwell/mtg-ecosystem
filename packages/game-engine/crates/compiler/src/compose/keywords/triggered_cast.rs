@@ -146,7 +146,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
         // the bottom in a random order. Each instance triggers (702.85c).
         "cascade" => {
             let found = Pred(vec![
-                Atom::not(Atom::Type {
+                Atom::isnt(Atom::Type {
                     kind: CardKind::Land,
                 }),
                 Atom::ManaValue {
@@ -283,7 +283,7 @@ pub(super) fn cast_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program.instructions.push(kernel(pump(this, 1, 1), block));
             EventPattern::Cast {
                 caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred(vec![Atom::not(Atom::Type {
+                spell: Pred(vec![Atom::isnt(Atom::Type {
                     kind: CardKind::Creature,
                 })]),
                 from: None,

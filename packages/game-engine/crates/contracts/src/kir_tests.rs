@@ -146,7 +146,7 @@ ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":$BC}}}
 ex|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"graveyards"},"filter":$C}}}}
 ok|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"library","of":$YS},"filter":[]}}}}
-ua|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
+ok|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"count","set":{"set":"matching","zone":{"zone":"exile"},"filter":$C}}}}
 ok|{"do":{"verb":"move","what":$BC,"to":{"to":"exile"}}}
 ex|{"do":{"verb":"destroy","what":$BC,"regeneration_forbidden":true}}
 ok|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"controlled_by","player":$YS}]}}}
@@ -551,7 +551,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
     }])));
     for raw in [
         r#"[{"atom":"named","name":"Clever Conjurer"}]"#,
-        r#"[{"atom":"not_named","name":"Clever Conjurer"}]"#,
+        r#"[{"atom":"not","is":[{"atom":"named","name":"Clever Conjurer"}]}]"#,
     ] {
         let f: Pred = k(raw);
         let tpl = r#"{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":$F}}}"#;

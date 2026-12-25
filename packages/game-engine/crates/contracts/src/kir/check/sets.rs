@@ -301,7 +301,7 @@ impl Walk<'_, '_> {
                 if self.scan
                     || of.is_you()
                         && verb == Some(EvaluatedVerb::Move)
-                        && filter.0.iter().all(|atom| *atom == Atom::not(Atom::Token)) =>
+                        && filter.0.iter().all(|atom| *atom == Atom::isnt(Atom::Token)) =>
             {
                 self.player(of)?;
             }

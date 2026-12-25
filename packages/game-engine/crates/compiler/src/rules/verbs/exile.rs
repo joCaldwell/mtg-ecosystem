@@ -626,7 +626,7 @@ pub(super) fn discover(
     }
     let value = cx.number(amount)?;
     let found = kir::Pred(vec![
-        kir::Atom::not(kir::Atom::Type {
+        kir::Atom::isnt(kir::Atom::Type {
             kind: CardKind::Land,
         }),
         kir::Atom::ManaValue {

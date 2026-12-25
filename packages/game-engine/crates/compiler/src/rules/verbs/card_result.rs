@@ -360,7 +360,7 @@ impl ThisWay<'_> {
         if matches!(self.reached, Some(Arrival::YourHand))
             && self.filter.cls == Some(ast::ObjectFilterCls::Card)
         {
-            filter.0.push(Atom::not(Atom::Token));
+            filter.0.push(Atom::isnt(Atom::Token));
         }
         Ok(SetExpr::Past {
             of,
