@@ -207,11 +207,12 @@ pub(crate) fn permanent(
     damage: &str,
     goaded_by: &[u8],
 ) -> serde_json::Value {
+    let goaded = |by| serde_json::json!({"name": "goaded", "by": by});
+    let marks: Vec<_> = goaded_by.iter().map(goaded).collect();
     serde_json::json!({"handle": handle, "kind": kind, "owner": player, "controller": player,
         "entered_this_turn": false, "ready": true, "tapped": false, "damage": damage,
-        "counters": [], "unlocked": [], "prepared": false, "monstrous": false,
-        "goaded_by": goaded_by, "back_face": false, "phased_out": false,
-        "ring_bearer": false, "unexplained": []})
+        "counters": [], "marks": marks, "back_face": false, "phased_out": false,
+        "unexplained": []})
 }
 /// Seat 0's main phase on turn 6, in the second round.
 pub(crate) fn board_start(
