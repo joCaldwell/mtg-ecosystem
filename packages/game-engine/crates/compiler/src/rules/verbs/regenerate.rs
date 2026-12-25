@@ -33,10 +33,7 @@ pub(super) fn cant(
         _ => None,
     };
     let object = match hit {
-        Some(filter) => Scope::matching(
-            referent::damaged_members(cx, filter)?
-                .ok_or_else(|| step("cant", "regenerate_damage_result"))?,
-        ),
+        Some(filter) => Scope::matching(card_result::among_this_way(cx, filter)?),
         None => destroyed(cx, what)?,
     };
     Ok(cx.act(Verb::InstallRule {
@@ -51,7 +48,7 @@ pub(super) fn cant(
 }
 
 fn destroyed(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-    match referent::acted_on(cx, what)? {
+    match named::acts_on(cx, what, TargetRequirement::Permanent)? {
         SetExpr::One { object } => Ok(Scope::one(object)),
         SetExpr::Matching {
             zone: kir::ZoneExpr::Battlefield,

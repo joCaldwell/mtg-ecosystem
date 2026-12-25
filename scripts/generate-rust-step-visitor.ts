@@ -196,7 +196,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
       if (key === "countered") onlyIf(present, "Condition");
       // CR 707.9f: an entry counter's "if it's a creature".
-      if (key === "entrantType") onlyIf(present, "Condition");
+      if (key === "entrantType" || key === "entrant") onlyIf(present, "Condition");
       // The nested condition already carries the printed "if".
       if (key === "conditionalCount") onlyIf(present, "May");
       if (key === "conditionKind") {
@@ -732,6 +732,13 @@ impl Sentence {
 
 impl ObjectFilter {
     /// Visit a filter's nested operands at filter-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
+impl Trigger {
+    /// Visit an event's operands at trigger-relative paths.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
         self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
     }

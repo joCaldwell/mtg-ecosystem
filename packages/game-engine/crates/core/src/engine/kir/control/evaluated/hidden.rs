@@ -306,21 +306,15 @@ fn result_members(
     let to_hand = matches!(destination, Some(ZoneExpr::Hand { .. }));
     let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
         || matches!(verb, Verb::Move { .. }) && !filter.0.is_empty() && !to_hand;
-    let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
-    let destination = match destination {
-        None | Some(ZoneExpr::Graveyards) => None,
-        Some(ZoneExpr::Graveyard { of }) => match txn.measured_player(task, of)? {
-            Resolved::Present(owner) => Some(Zone::Graveyard { owner }),
+    // CR 614.6: a member a replacement put elsewhere instead is not one. A
+    // commander exiled is in exile until the next state-based check (CR
+    // 903.9a), so it is one.
+    let place = match destination {
+        None => None,
+        Some(zone) => match super::operands::result_place(txn, task, zone)? {
+            Resolved::Present(place) => Some(place),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
-        Some(ZoneExpr::Hand { of }) => match txn.measured_player(task, of)? {
-            Resolved::Present(owner) => Some(Zone::Hand { owner }),
-            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-        },
-        // CR 614.6: a member a replacement put elsewhere instead is
-        // not one. A commander exiled is in exile until the next
-        // state-based check (CR 903.9a), so it is one.
-        Some(fixed) => Some(super::operands::result_zone(fixed)?),
     };
     let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
     let Resolved::Present(is) = binder.bind(txn, filter)? else {
@@ -342,9 +336,7 @@ fn result_members(
             .map(move |part| (member, permanent, part))
     });
     for (member, permanent, (prior, successor, reached)) in parts {
-        if any_graveyard && !matches!(reached, Some(Zone::Graveyard { .. }))
-            || destination.is_some() && reached != destination
-        {
+        if place.is_some_and(|place| !reached.is_some_and(|zone| place.is(zone))) {
             continue;
         }
         // CR 111.7: a token is still in the hand it was put into until

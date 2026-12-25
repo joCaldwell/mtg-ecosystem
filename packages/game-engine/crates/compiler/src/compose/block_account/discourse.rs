@@ -49,7 +49,7 @@
 //!
 //! A **player anaphor** ("that player", "the player", "they", "their") is
 //! resolved by [`Walker::player_antecedent`] once the walk has recorded
-//! every player mention ([`PlayerRow`]): the trigger's event player, target
+//! every player mention ([`Participant`]): the trigger's event player, target
 //! players, a target's controller or owner, the defending player and each
 //! group's member. "You" is a role, never a mention. In order:
 //!
@@ -99,7 +99,8 @@ pub(super) enum Named {
         moved: Vec<(Named, String)>,
         onto_battlefield: bool,
     },
-    Player,
+    /// A player, as an object's sentence may name one too.
+    Player(Participant),
     /// CR 301.5, 303.4: the permanent the source is attached to.
     Attached,
 }
@@ -118,13 +119,23 @@ pub(super) enum Candidate {
 
 /// A player mention (CR 608.2c): what it names, or why this account
 /// cannot name it yet.
-#[derive(Clone)]
-pub(super) struct PlayerRow {
-    pub(super) at: String,
-    pub(super) named: Result<Candidate, &'static str>,
-    /// A member of a group the mention evaluates ("each opponent"): in
-    /// scope only within its own instruction.
-    pub(super) member: bool,
+#[derive(Clone, PartialEq)]
+pub(super) struct Participant {
+    pub(super) who: Result<Candidate, &'static str>,
+    pub(super) reach: Reach,
+}
+
+/// How far a player mention reaches.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// The words after it.
+    Text,
+    /// A member of a group the mention evaluates ("each opponent"): its own
+    /// instruction.
+    Member,
+    /// CR 400.3: a player no word names, whom an instruction concerns ("its
+    /// owner's hand"): "that player", when no other player was named.
+    Implied,
 }
 
 /// How a player anaphor finds its antecedent.
@@ -202,6 +213,30 @@ impl Walker<'_> {
         self.antecedent_at(anaphor).map(|(entry, _)| entry)
     }
 
+    /// "A creature with toughness greater than its power": inside a
+    /// description, power beside toughness is the described thing's own.
+    fn own_stat(&self, anaphor: &Anaphor<'_>) -> bool {
+        use ast::PropertyConstraintProperty::{BasePower, BaseToughness, Power, Toughness};
+        let Some((filter, property)) = (anaphor.path.strip_suffix("/comparison/value/of"))
+            .and_then(|at| at.rsplit_once("/properties/"))
+        else {
+            return false;
+        };
+        anaphor.it
+            && (self.paths.filter(filter))
+                .and_then(|filter| {
+                    filter
+                        .properties
+                        .as_ref()?
+                        .get(property.parse::<usize>().ok()?)
+                })
+                .is_some_and(|property| {
+                    matches!(&*property.comparison.value, ast::Amount::Attribute(own)
+                        if matches!((property.property, own.attribute),
+                            (Power | BasePower, Toughness) | (Toughness | BaseToughness, Power)))
+                })
+    }
+
     /// [`Self::antecedent`] with the path of the mention it picked, when
     /// one named mention was picked.
     pub(super) fn antecedent_at(
@@ -209,6 +244,9 @@ impl Walker<'_> {
         anaphor: &Anaphor<'_>,
     ) -> Proof<(ResolvedRef, Option<String>)> {
         let path = anaphor.path;
+        if self.own_stat(anaphor) {
+            return Ok((ResolvedRef::Described, None));
+        }
         if let Some((entry, at)) = self.dealt_by(anaphor) {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, Some(&at), vec![]));
@@ -231,7 +269,7 @@ impl Walker<'_> {
         let (trigger, named) = match &local {
             Some((trigger, named)) if anaphor.one => (Some(*trigger), named.as_slice()),
             Some(_) => return Err(no("ref:unrepresented")),
-            None => (self.trigger, self.named.as_slice()),
+            None => (self.trigger, self.mentions.as_slice()),
         };
         let grouped = trigger.is_some_and(ast::Trigger::grouped);
         let mut agreement = Agreement::default();
@@ -265,7 +303,7 @@ impl Walker<'_> {
                     return Err(no("ref:ambiguous"));
                 }
                 candidates.push(Referent {
-                    named: Ok(step_result(&at, StepResultRole::Group)),
+                    named: Ok(ResolvedRef::Past(Past::Group(at.clone()))),
                     tier: Tier::Counted,
                     at,
                     produced_from: None,
@@ -291,8 +329,12 @@ impl Walker<'_> {
         if restated.is_some() && candidates.is_empty() {
             return Err(no("ref:evaluated"));
         }
+        let together = || match anaphor.one || local.is_some() {
+            true => None,
+            false => self.together(anaphor),
+        };
         if candidates.is_empty()
-            && let Some(entry) = self.group_or_earlier_target(anaphor)?
+            && let Some(entry) = (self.group_or_earlier_target(anaphor)?).or_else(together)
         {
             self.live(path, &entry)?;
             super::super::meanings::note(|| self.meaning(anaphor, &entry, None, vec![]));
@@ -334,8 +376,13 @@ impl Walker<'_> {
     ) -> Vec<(&'n Named, &'n String)> {
         let sentence = sentence_of(path);
         let trailing = within(&format!("{sentence}/condition"), path)
-            && (self.paths.sentence(&sentence))
-                .is_some_and(|sentence| sentence.condition_position.is_some());
+            && (self.paths.sentence(&sentence)).is_some_and(|sentence| {
+                sentence.condition_position.is_some()
+                        // CR 118.12a: "exile target creature unless its
+                        // controller pays" asks first.
+                        || matches!(sentence.condition.as_deref(), Some(ast::Condition::Pays(_)))
+                            && sentence.condition_kind == Some(ast::SentenceConditionKind::Unless)
+            });
         named
             .iter()
             .flat_map(|(entry, at)| match entry {
@@ -395,7 +442,7 @@ impl Walker<'_> {
     ) -> super::super::meanings::Meaning {
         let path = anaphor.path;
         let (scope, _) = instruction_scope(path);
-        let nearest = (self.named.iter())
+        let nearest = (self.mentions.iter())
             .filter(|(named, other)| {
                 let (mode, _) = instruction_scope(other);
                 order(other) < order(path)
@@ -487,7 +534,7 @@ impl Walker<'_> {
     /// not there to restate: "instead create two tokens that are copies of
     /// it" names an earlier object.
     fn restated(&self, anaphor: &Anaphor<'_>, trigger: Option<&ast::Trigger>) -> Option<&str> {
-        let chosen = self.named.iter().find_map(|(named, at)| {
+        let chosen = self.mentions.iter().find_map(|(named, at)| {
             let base = self.replaced_half(at, anaphor.path)?;
             let one = match self.paths.object(at) {
                 Some(ast::ObjectRef::Each(_)) => Some(false),
@@ -528,8 +575,7 @@ impl Walker<'_> {
             .iter()
             .filter_map(|entry| match entry {
                 RefEntry::Ref(row)
-                    if matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
-                        if result.step == pool && result.role == StepResultRole::Objects) =>
+                    if matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Step(at)) if at == pool) =>
                 {
                     let path = entry_path(entry);
                     path.strip_suffix("/filter/fromAmong")
@@ -546,7 +592,7 @@ impl Walker<'_> {
     }
 
     /// Whether the object at `at` is printed as one object.
-    fn one_object(&self, at: &str) -> bool {
+    pub(super) fn one_object(&self, at: &str) -> bool {
         self.paths.object(at).and_then(printed_number) == Some(true)
     }
 
@@ -592,6 +638,20 @@ impl Walker<'_> {
         }
     }
 
+    /// CR 611.3a, 613.4c: the one a static's change is read for: each of a
+    /// described set, or the permanent it names.
+    pub(super) fn changed_one(&self, at: &str) -> Option<ResolvedRef> {
+        match self.paths.object(at)? {
+            ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => Some(bound_var(at)),
+            _ => self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == at && row.scope.is_none() => {
+                    Some(row.r#ref.as_ref().clone())
+                }
+                _ => None,
+            }),
+        }
+    }
+
     /// Whether the mention at `path` names each member of the static
     /// effect's described set at `at`: the block is a static, `at` is the
     /// subject of a `modify` effect, and the mention is in one of its
@@ -622,15 +682,11 @@ impl Walker<'_> {
                 && self.mana_spent_on(path)
                 && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)));
         }
-        // CR 608.2f, 707.2: "its controller" and the permanent a token
-        // copies ("a copy of that creature") name the member of this loop.
+        // CR 608.2c, 608.2f: a loop's body names the one it is at.
         if let Some(step) = at.strip_suffix("/each") {
             return matches!(self.paths.effect(step), Some(ast::Effect::ForEach(_)))
                 && matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
-                && matches!(
-                    path.strip_prefix(step),
-                    Some("/effects/0/steps/0/who/of" | "/effects/0/steps/0/token/copyOf")
-                );
+                && within(&format!("{step}/effects"), path);
         }
         // CR 120.3, 608.2h: an instruction whose damage source is "each"
         // object is dealt by every member, each with its own amount and
@@ -644,6 +700,21 @@ impl Walker<'_> {
                 && !(step.len() + 1..path.len())
                     .filter(|&end| path.as_bytes()[end] == b'/')
                     .any(|end| self.paths.ability(&path[..end]).is_some());
+        }
+        // CR 608.2f, h: "put a number of +1/+1 counters on each other creature
+        // equal to that creature's toughness": each is measured for itself.
+        let group = matches!(
+            self.paths.object(at),
+            Some(ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
+        );
+        if let Some((step, to)) = at.rsplit_once('/')
+            && group
+            && matches!(
+                (self.paths.effect(step), to),
+                (Some(ast::Effect::PutCounters(_)), "on") | (Some(ast::Effect::Pump(_)), "what")
+            )
+        {
+            return within(step, path) && !within(at, path);
         }
         let Some(effect) = at.strip_suffix("/what") else {
             return false;

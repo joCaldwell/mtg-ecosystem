@@ -3791,8 +3791,6 @@
             "graveyard_recursion_v1",
             "own_graveyard_card_return_v1",
             "graveyard_card_target_v1",
-            "search_library_top_v1",
-            "search_split_basic_lands_v1",
             "owner_library_bottom_move_v1",
             "owner_library_shuffle_move_v1",
             "creature_anthem_v1",
@@ -9288,26 +9286,6 @@
           },
           "type": "array"
         },
-        "revealed_library_cards": {
-          "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-          "items": {
-            "items": [
-              {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "maxItems": 2,
-            "minItems": 2,
-            "type": "array"
-          },
-          "type": "array"
-        },
         "setup": {
           "anyOf": [
             {
@@ -11190,21 +11168,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 608.2d: the found land to put onto the battlefield tapped.",
-          "properties": {
-            "reason": {
-              "const": "search_split_battlefield",
-              "type": "string"
-            }
-          },
-          "required": [
-            "reason"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "CR 701.20e, 608.2d: choose among cards only the chooser looked at.",
+          "description": "CR 608.2d: the found land to put onto the battlefield tapped.\nCR 701.20e, 608.2d: choose among cards only the chooser looked at.",
           "properties": {
             "reason": {
               "const": "choose_inspected",
@@ -13785,26 +13749,6 @@
               "description": "CR 708.9: the face-down cards each departed owner revealed as they\nleft the game, by owner and Oracle identity.",
               "items": {
                 "$ref": "#/$defs/RevealedFaceDown"
-              },
-              "type": "array"
-            },
-            "revealed_library_cards": {
-              "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-              "items": {
-                "items": [
-                  {
-                    "format": "uint8",
-                    "maximum": 255,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "string"
-                  }
-                ],
-                "maxItems": 2,
-                "minItems": 2,
-                "type": "array"
               },
               "type": "array"
             },
@@ -17896,6 +17840,34 @@
             "viewer",
             "player",
             "from"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 701.23a: `player` searched these zones. Never what they saw.",
+          "properties": {
+            "kind": {
+              "const": "searched",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "zones": {
+              "items": {
+                "$ref": "#/$defs/Zone"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "zones"
           ],
           "type": "object"
         },

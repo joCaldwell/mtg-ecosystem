@@ -95,6 +95,20 @@ export function libraryCards(view: { readonly objects: readonly { readonly handl
 /** A look with no card it may take: core still asks, and the cards are shown. */
 export const emptyLook = (request: Decision): boolean => request.reason.reason === 'choose_inspected' && !request.candidates.length;
 
+/** The library a search looks through: of those core shows any of, the one it shows the most of, as a
+ * card on top may be seen too. */
+export function searchedCards(view: Parameters<typeof libraryCards>[0], shown: (handle: string) => boolean): readonly string[] {
+  const held = view.objects.filter((o) => o.zone.zone === 'library' && shown(o.handle)).map((o) => o.owner);
+  const owners = [...new Set(held)].map((owner) => libraryCards({ objects: view.objects.filter((o) => o.owner === owner) }, shown));
+  return owners.reduce((most, cards) => cards.length > most.length ? cards : most, []);
+}
+
+/** What a search with no card it may take shows: another player's library, which is not seen again. */
+export function emptySearch(request: Decision, view: Parameters<typeof libraryCards>[0] & { readonly viewer: number }, shown: (handle: string) => boolean): readonly string[] {
+  if (request.reason.reason !== 'search_library' || request.candidates.length) return [];
+  return searchedCards({ objects: view.objects.filter((o) => o.owner !== view.viewer) }, shown);
+}
+
 /** The cards an offer to cast is over (core's `among`, CR 608.2g) that open
  * in the Gallery: those not on the table, as a hand's own cards are lit there.
  * A lone card core offers is the bar's own button, as cascade's is. */
@@ -167,15 +181,17 @@ export function libraryLayout(request: Decision, shown: (handle: string) => bool
   // A few looked-at or found cards, or a few to pick among in piles (a mill's
   // results), show on the stage; more, and any search, are table picks in the Gallery.
   const inspected = reason === 'choose_inspected' || reason === 'separate_piles';
-  const few = inspected || reason === 'search_split_battlefield' || (reason !== 'search_library' && ids.every(piled));
+  const few = inspected || (reason !== 'search_library' && ids.every(piled));
   if (few && ids.length < STAGE_PICKS && shape.shape === 'pick' && shape.slots.length === 1) {
     const slot = shape.slots[0]!;
     const draft = (chosen: readonly string[]): TableDraft => [chosen.map(index)];
-    const label = inspected ? 'Cards you looked at' : reason === 'search_split_battlefield' ? 'Cards you found' : 'Cards to choose from';
+    const label = inspected ? 'Cards you looked at' : 'Cards to choose from';
     const allowed = slot.allowed.map((i) => ids[i]!);
     // A look shows all it took in; past the stage's count, in the Gallery.
-    const seen = reason === 'search_split_battlefield' ? [] : looked(allowed[0]!);
-    if (seen.length >= STAGE_PICKS && allowed.every((id) => seen.includes(id))) return null;
+    // The one of a few found cards shows with those alone, not the library searched.
+    const all = looked(allowed[0]!), long = all.length >= STAGE_PICKS && allowed.every((id) => all.includes(id));
+    if (long && reason !== 'resolve_object_choice') return null;
+    const seen = long ? [] : all;
     const whole = seen.length > allowed.length ? seen : hand(allowed[0]!);
     const beside = allowed.every((id) => whole.includes(id)) ? { ids: whole, off: new Set(whole.filter((id) => !allowed.includes(id))) } : { ids: allowed };
     return { mode: 'choose', label, stage: titled(null), ...beside, max: slot.max, draft, progress: (chosen) => tableProgress(request, draft(chosen)) };
@@ -195,9 +211,9 @@ export function stagedOrder(request: Decision, staged: StagedLibrary | null): An
   return tableAnswer(request, [group.map((h) => request.candidates.findIndex((c) => c.candidate === 'object' && c.object === h))]);
 }
 
-/** Found cards that are the same card, of which one enters and the other goes to hand: nothing to choose, so the first enters. */
+/** Found cards that are the same card, of which one enters and the other goes to hand: nothing to choose, so the first enters. `cardOf` knows library cards only. */
 export function evenSplit(request: Decision, cardOf: (handle: string) => string | null | undefined): Answer | null {
-  const slot = request.reason.reason === 'search_split_battlefield' && request.shape.shape === 'pick' && request.shape.slots.length === 1 ? request.shape.slots[0]! : null;
+  const slot = request.reason.reason === 'resolve_object_choice' && request.shape.shape === 'pick' && request.shape.slots.length === 1 ? request.shape.slots[0]! : null;
   const cards = slot?.min === 1 && slot.max === 1 ? slot.allowed.map((i) => cardOf(candidateObject(request.candidates[i]) ?? '')) : [];
   return cards.length > 1 && cards[0] && cards.every((card) => card === cards[0]) ? tableAnswer(request, [[slot!.allowed[0]!]]) : null;
 }

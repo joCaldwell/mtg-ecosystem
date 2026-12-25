@@ -207,5 +207,16 @@ fn a_static_changes_how_often_an_event_triggers() {
             "play 2; settle",
             "hand 0=0; zone 2=B",
         ),
+        (
+            "CR 603.6a, 603.10a: a noncreature card still leaves the graveyard as it enters",
+            &[
+                record!("97326cad-b13c-4e52-82ce-850a39e5ff08"),
+                record!("28b64167-b7ea-4b4f-8434-061298050366"),
+                record!("34143cfa-aa48-481c-af42-1240af174b80"),
+            ],
+            "any; 1B Torpor Orb; 0B Quintorius, Field Historian; 0H Wake the Past; 0G Torpor Orb; 0B Mountain*4; 0B Plains*3; libs Island*8",
+            "play 2; settle",
+            "zone 3=B; tok 0=1",
+        ),
     ]);
 }

@@ -18,6 +18,13 @@ const WORMFANG_BEHEMOTH: &str = record!("77a000de-76d9-44f8-9789-875aa9f576e7");
 const SCARAB_GOD: &str = record!("c75e55f2-fd6c-4816-9d96-21eeb8369aff");
 const CLEAVER_SKAAB: &str = record!("9fa66e03-7b20-43f6-8c53-1ce18169c382");
 const FELDON: &str = record!("be094704-5232-4b10-beeb-aa9bbfae063d");
+const LEYLINE_OF_THE_VOID: &str = record!("f4e32fc1-1b8d-441e-8e76-71f19f98e925");
+const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
+const DECREE_OF_PAIN: &str = record!("932668fa-d6e3-41c0-ad0c-8e0a00e68d11");
+const ZERO_POINT_BALLAD: &str = record!(witness_only "835abd35-27ea-45fe-b55d-25081c57bd4a");
+const CORPSE_COBBLE: &str = record!(witness_only "5b0b6c8f-472a-4ee2-8368-3b17a2df498d");
+const BLIGHTNING: &str = record!(witness_only "a6496440-dc0c-4d9b-bf37-f537b6f0187b");
+const ULTIMATE_NULLIFICATION: &str = record!(witness_only "2fe0ebf5-52ed-4e92-9b93-81e9ae564439");
 const PERMEATING_MASS: &str = record!("5e719329-612e-4ad5-ac95-6eb5328738ab");
 const UNIVERSAL_AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 
@@ -315,6 +322,165 @@ fn a_later_paragraph_names_an_earlier_target_or_the_latest_object() {
     );
 }
 
+/// CR 400.7j, 608.2h, 608.2i: what an earlier step moved, hit or destroyed.
+#[test]
+fn later_words_name_what_an_earlier_step_did() {
+    run_cases(&[
+        (
+            "a creature exiled instead was not put into a graveyard this way",
+            &[ZERO_POINT_BALLAD, LEYLINE_OF_THE_VOID],
+            "any; 0H Zero Point Ballad; 0B Leyline of the Void; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Swamp*7; libs Swamp*4",
+            "cast 0; x 6; pay 5..=11; to_choice; recover; chk offer_objs=2,3; pickc 2; settle",
+            "zone 2=B; zone 3=G0; zone 4=E; life 0=34",
+        ),
+        (
+            "an \"if\" asks what a returned card is now",
+            &[
+                record!(witness_only "dbf9c3e8-35dd-4b80-bd23-f43e21cfd991"),
+                UNIVERSAL_AUTOMATON,
+            ],
+            "any; 0H Defy Death*2; 0G Universal Automaton; 0G Grizzly Bears; 0B Plains*10; libs Plains*4",
+            "cast 0; t 2; pay 4..=8; settle; cast 1; t 3; pay 9..=13; settle",
+            "zone 2=B; ctr 2:+1=2; zone 3=B; ctr 3:+1=0",
+        ),
+        (
+            "creatures destroyed this way count wherever they went",
+            &[DECREE_OF_PAIN, LEYLINE_OF_THE_VOID],
+            "any; 0H Decree of Pain; 0B Leyline of the Void; 0B Grizzly Bears; 1B Grizzly Bears*2; 0B Swamp*8; libs Swamp*4",
+            "cast 0; pay 5..=12; settle",
+            "zone 2=G0; zone 3=E; zone 4=E; hand 0=3",
+        ),
+        (
+            "the controller of a targeted planeswalker discards",
+            &[BLIGHTNING, JACE_BELEREN],
+            "any; 0H Blightning; 1B Jace Beleren; 1H Island*2; 0H Swamp; 0B Swamp*2; 0B Mountain; libs Swamp*4",
+            "cast 0; t 1; pay 5..=7; settle",
+            "zone 1=G1; hand 1=0; hand 0=1; life 1=40",
+        ),
+        (
+            "CR 601.2h, 608.2h: the creatures a cost took, as many as were announced",
+            &[CORPSE_COBBLE],
+            "any; 0H Corpse Cobble; 0B Grizzly Bears; 0B Colossal Dreadmaw; 0B Llanowar Elves; 0B Swamp; 0B Island; libs Swamp*4",
+            "cast 0; x 2; recover; pay 4,5; pickc 1,2; recover; settle",
+            "zone 1=G0; zone 2=G0; zone 3=B; tok 0:Zombie Token=1; pt T0=8/8",
+        ),
+        (
+            "a targeted player discards",
+            &[BLIGHTNING],
+            "any; 0H Blightning; 1H Island*2; 0H Swamp; 0B Swamp*2; 0B Mountain; libs Swamp*4",
+            "cast 0; t p1; pay 4..=6; settle",
+            "hand 1=0; hand 0=1; life 1=37",
+        ),
+        (
+            "a spell puts itself under its owner's library after exiling creatures and graveyards",
+            &[ULTIMATE_NULLIFICATION],
+            "any; 0H Ultimate Nullification; 0B Isamaru, Hound of Konda; 1B Grizzly Bears; 1G Forest; 0B Plains*5; libs Forest*4",
+            "cast 0; pay 4..=8; pickc 1; settle",
+            "zone 0=L0; lib 0=5; zone 2=E; zone 3=E; gy 0=0; gy 1=0",
+        ),
+        (
+            "CR 608.2b: \"those creatures\" are the targets still legal",
+            &[record!(witness_only "d96763a0-6a6e-4520-899a-468b4bb307c8")],
+            "any; 0H Mass Mutiny; 0B Mountain*5; 1B Grizzly Bears; 2B! Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*4",
+            "cast 0; t 6 | 7 | -; pay 1..=5; play 8 t=6 pay=9; settle",
+            "zone 6=H1; ctrl 7=0; has_kw 7=Haste; tap 7=n",
+        ),
+        (
+            "\"that creature\" is the other one of a block",
+            &[record!(witness_only "867c5592-50d5-420c-ac71-50014bc390eb")],
+            "any; 0B Barrow-Blade; 0B Colossal Dreadmaw; 0B Forest; 1B Colossal Dreadmaw; libs Forest*4",
+            "use 0 t=1 pay=2; settle; atk 1->1; blk 3->1; settle_stack",
+            "no_kw 3=Trample; has_kw 1=Trample",
+        ),
+        (
+            "\"that creature\" is the only one, for as long as it is",
+            &[record!(witness_only "3bc51b45-1f96-4277-8b80-bb0a528c6ac2")],
+            "any; 0B Homicidal Seclusion; 0B Grizzly Bears; 0H Llanowar Elves; 0B Forest; 1B Grizzly Bears; libs Forest*4",
+            "chk pt 1=5/3; chk has_kw 1=Lifelink; chk pt 4=2/2; play 2 pay=3; settle",
+            "pt 1=2/2; no_kw 1=Lifelink; pt 2=1/1",
+        ),
+        (
+            "CR 608.2h: a creature an earlier paragraph destroyed still had a controller",
+            &[
+                record!(witness_only "9c51893f-9118-4d95-b88a-e264f4cbd7a8"),
+                record!("7121b877-d262-4627-acd8-a159f8a779b1"),
+            ],
+            "any; 0H Predator's Rapport; 0B Grizzly Bears; 0B Forest*3; 0H Foolish Fate; 0B Swamp*3; 1B Grizzly Bears; libs Forest*4",
+            "play 0 t=1 pay=2,3,4; play 5 t=9 pay=6,7,8; settle",
+            "zone 9=G1; life 1=37; life 0=44",
+        ),
+    ]);
+}
+
+/// CR 608.2f, 608.2h, 613.4c: words that name each one of a group.
+#[test]
+fn a_group_is_measured_one_by_one() {
+    run_cases(&[
+        (
+            "CR 115.3: Amy Rose isn't an \"other\" creature, though an Equipment is named before",
+            &[record!(witness_only "b2d597b4-f9ba-44b0-a947-0c2ecda2d308")],
+            "any; 0B Amy Rose; libs Forest*4",
+            "atk 0->1; choice; chk offer_objs=-; t -|-; settle_stack",
+            "pt 0=3/3",
+        ),
+        (
+            "a creature's power is its own when the ones tougher than strong are counted",
+            &[record!(witness_only "1c95b7cf-be4d-4961-9073-3e39487492c8")],
+            "any; 0H Plagon, Lord of the Beach; 0B Island*3; 0B Grizzly Bears; libs Forest*4",
+            "cast 0; pay 1..=3; settle",
+            "hand 0=1",
+        ),
+        (
+            "each creature reads its own controller's counters",
+            &[record!(witness_only "47148b5d-3850-4614-822e-6ef2755996f8")],
+            "any; 0H Phyresis Outbreak; 0B Swamp*3; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*4",
+            "cast 0; pay 1..=3; settle",
+            "pt 4=2/2; pt 5=1/1; poison 1=1",
+        ),
+        (
+            "CR 903.9b: a commander among creatures put on the bottom together goes elsewhere",
+            &[record!(witness_only "dcaaddee-00b1-495c-9161-40c91c900aac")],
+            "any; 1B! Isamaru, Hound of Konda; 1B Grizzly Bears*2; 0H Hallowed Burial; 0B Plains*5; libs Forest*4",
+            "cast 3; pay 4..=8; choice; chk reason=1:OrderLibraryBottom; orderc 0,1,2; choice; chk reason=1:CommanderReturn; flag cmd; settle_stack",
+            "zone 0=C1; zone 1=L1; zone 2=L1",
+        ),
+        (
+            "CR 704.5d: two tokens put into libraries together cease to exist together",
+            &[
+                record!("5b2364d7-a811-4595-a1b4-224c70555ffa"),
+                record!(witness_only "dcaaddee-00b1-495c-9161-40c91c900aac"),
+            ],
+            "any; 0H Raise the Alarm; 0H Hallowed Burial; 0B Plains*7; libs Forest*4",
+            "cast 0; pay 2,3; settle; chk tok 0=2; cast 1; pay 4..=8; settle",
+            "tok 0=0; zone 1=G0",
+        ),
+        (
+            "the one chosen of the exiled cards may be played",
+            &[record!(witness_only "43306a78-85b5-4df4-a018-75dd75aa8997")],
+            "empty; 0H Heroes' Hangout; 0B Mountain; 0L Forest; 0L Island",
+            "cast 0; pay 1; choice; pickc 3; settle; land 3; settle",
+            "zone 2=E; zone 3=B",
+        ),
+        (
+            "each creature is measured before any grows",
+            &[record!(witness_only "ec1e69b1-f664-494b-8da2-c7199872b08b")],
+            "any; 0B Canopy Gargantuan; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Grizzly Bears; libs Forest*4",
+            "to_turn 0; settle",
+            "ctr 0:+1=0; ctr 1:+1=2; ctr 2:+1=6; ctr 3:+1=0",
+        ),
+        (
+            "a description reads the thing it describes, and a change the one it changes",
+            &[
+                record!(witness_only "d714f1f6-539e-4a2a-b738-226854d7ff09"),
+                record!(witness_only "5f7f133e-58ea-41ab-b1be-be4b400fac4c"),
+            ],
+            "any; 0B Ancient Lumberknot; 0B Coat of Arms; 0B Llanowar Elves*2; 0B Grizzly Bears; 1B Llanowar Elves; libs Forest*4",
+            "chk pt 0=1/4; chk pt 2=3/3; chk pt 4=2/2; chk pt 5=3/3; atk 0->1,4->1; to PostcombatMain",
+            "life 1=34",
+        ),
+    ]);
+}
+
 #[test]
 fn conditions_about_a_thing_named_before() {
     const SADDLE: &str = record!(witness_only "d6780d29-0dd7-4f04-95b8-4ca6a55308f2");
@@ -389,6 +555,74 @@ fn conditions_about_a_thing_named_before() {
             "any; 0H Federation Field Medic*3; 0B Plains*12; libs Forest*8",
             "cast 0; pay 3..=6; pass 4; mode 1; settle; chk hand 0=2; cast 1; pay 7..=10; pass 4; mode 0; t 1; settle; cast 2; pay 11..=14; pass 4; mode 1; settle",
             "hand 0=1",
+        ),
+    ]);
+}
+
+#[test]
+fn cards_an_object_exiled_and_what_one_or_more_did() {
+    const STEED: &str = record!(witness_only "22c643b1-62dd-477c-8944-97b3becdfdbe");
+    const CONVERTER: &str = record!(witness_only "981298e6-ddee-49c0-9377-f47f019b4138");
+    run_cases(&[
+        (
+            "CR 607.3: a copied ability exiled a second card, and both are \"the exiled card\"",
+            &[
+                STEED,
+                record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+            ],
+            "any; 0H Phantom Steed; 0B Island*6; 0B Strionic Resonator; 0B Grizzly Bears; 0B Llanowar Elves; libs Forest*8",
+            "cast 0; pay 1..=4; pass 4; t 8; act 7; t s0; pay 5,6; to_choice; pickc 9; settle; chk zone 8=E; chk zone 9=E; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; to_choice; pick 1; to_choice; pick 1; settle",
+            "tok 0:Grizzly Bears=1; tok 0:Llanowar Elves=1",
+        ),
+        (
+            "CR 113.7a: a waiting Steed trigger reads its own exile though the Steed is a copy by now",
+            &[
+                STEED,
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+                record!(witness_only "14221c18-7801-49c9-a2c8-53b8c5181d63"),
+            ],
+            "any; 0H Phantom Steed; 0B Island*4; 0B Grizzly Bears; 0B Llanowar Elves; 0H Cytoshape; 0B Forest; libs Forest*8",
+            "cast 0; pay 1..=4; pass 4; t 5; settle; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; play 7 t=0 pay=1,2,8 prio; to_choice; pickc 6; to_choice; pick 1; settle",
+            "tok 0:Grizzly Bears=1",
+        ),
+        (
+            "CR 400.7: a Steed that left and came back reads only what it exiled since",
+            &[STEED, record!("6879f5ce-7a1b-4606-bad1-885779b0d456")],
+            "any; 0H Phantom Steed; 0B Island*4; 0B Grizzly Bears; 0B Llanowar Elves; 0H Cloudshift; 0B Plains; libs Forest*8",
+            "cast 0; pay 1..=4; pass 4; t 5; settle; chk zone 5=E; cast 7; t 0; pay 8; pass 4; t 6; settle; chk zone 5=B; chk zone 6=E; to_turn 1; to_turn 0; to BeginCombat; atk 0->1; to_choice; pick 1; settle",
+            "tok 0:Grizzly Bears=0; tok 0:Llanowar Elves=1",
+        ),
+        (
+            "CR 400.7e: one of the three milled cards has left the graveyard",
+            &[
+                record!(witness_only "df8e0d1b-b47c-4807-9c9b-84dcec835254"),
+                record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67"),
+            ],
+            "any; 0B Colossal Grave-Reaver; 1B Scavenging Ooze; 1B Forest; 0L Grizzly Bears*2; 0L Llanowar Elves; libs Forest*8",
+            "to BeginCombat; atk 0->1; pass 4; pass 1; act 1; t 3; pay 2; to_choice; pickc 5; settle",
+            "zone 3=E; zone 4=G0; zone 5=B; ctrl 5=0",
+        ),
+        (
+            "a mirror that stopped being a copy no longer has the card it exiled as one",
+            &[CONVERTER, record!("6a84eda1-7e72-4b5a-849f-b6e177565aeb")],
+            "any; 0B Mirage Mirror; 1B Currency Converter; 0B Island*6; 0H Grizzly Bears; libs Forest*8",
+            "act 0; t 1; pay 2,3; settle; act 0.0; pay 4,5; to_choice; pickc 8; to_choice; opt y; settle; chk exile=1; to_turn 1; to_turn 0; to PrecombatMain; act 0; t 1; pay 2,3; settle; act 0.1; settle",
+            "exile=1; tok 0=0",
+        ),
+        (
+            "CR 400.3: necropotence's card goes to the hand it came from",
+            &[record!(witness_only "94a844d2-0574-45a7-b347-e0e329767c42")],
+            "any; 0B Necropotence; 0H Grizzly Bears; libs Forest*8",
+            "act 0; settle; chk exile=1; chk hand 0=1; to_turn 1",
+            "exile=0; hand 0=2; life 0=39",
+        ),
+        (
+            "\"they\" are all the attackers",
+            &[record!(witness_only "2f959c67-2b0b-4ba8-a8aa-90c25a3806ec")],
+            "any; 0B Angelic Guardian; 0B Grizzly Bears*2; libs Forest*8",
+            "to BeginCombat; atk 0->1,1->2; settle",
+            "has_kw 0=indestructible; has_kw 1=indestructible; no_kw 2=indestructible",
         ),
     ]);
 }

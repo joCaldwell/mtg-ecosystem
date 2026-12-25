@@ -122,13 +122,12 @@
 use super::*;
 use crate::resolution::{AbilityPaths, mode_split};
 use crate::resolution::{
-    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, PlayerRelation, RefEntry,
+    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, Past, PlayerRelation, RefEntry,
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
-    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefSourceSuccessor, ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget,
-    SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
-    entry_path,
+    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefSource, ResolvedRefSpellTarget,
+    ResolvedRefTarget, ResolvedRefTogether, SpanCertificate, SpanFields, SpanSegment,
+    SpanSegmentFields, SpanSegmentTrivia, entry_path,
 };
 use crate::rules::{each_other_player, listed_player_group};
 
@@ -147,6 +146,7 @@ mod others;
 mod player_refs;
 mod related;
 mod relations;
+mod restated_groups;
 mod spans;
 mod tree;
 mod trigger_players;
@@ -157,7 +157,7 @@ use antecedents::{
     affected_move, affected_player, decisions_linked, prior_sentence, target_relation,
     trigger_object_mentions,
 };
-use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
+use discourse::{Anaphor, Candidate, Named, Participant, PlayerAnaphor, Pronoun, Reach};
 use groups::{SpellMention, spell_mentions};
 use related::{CostObject, cost_object};
 use relations::{KeywordCost, Pregame, Relation, keyword_cost, relation};
@@ -168,7 +168,7 @@ use tree::{
     event_members, event_mention, event_object, event_player_ref, first_instruction, holder,
     in_quoted, in_scope, index, instruction_scope, kept_choices, kernel_player_ref, letters,
     names_choice, operand, path_and_scope, permanent, previous_step, printed_number, quoted_at,
-    reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
+    reference_entry, reroot, source, source_nouns, step_of, step_position, target_ref,
 };
 use trigger_players::trigger_player_mentions;
 use walker::{Payer, Walker, XCosts, You, refs};
@@ -241,6 +241,7 @@ fn face_account(
     };
     copy_retarget::join_copy_retargets(&mut typed);
     action_payments::read_actions_as_costs(&mut typed);
+    restated_groups::describe_restated_groups(&mut typed);
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
@@ -342,7 +343,7 @@ fn face_account(
             return Ok(Err(decline));
         }
         let fields = SpanFields::new(typed);
-        let spans = match spans(typed, &fields, &line.text) {
+        let spans = match spans(typed, &fields, line) {
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
@@ -382,7 +383,8 @@ fn no(reason: &str) -> Decline {
 
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
 /// outside quotes and parentheses, each with its separator, leading
-/// whitespace skipped.
+/// whitespace skipped. A quoted ability's last full stop also ends the
+/// sentence around it, when another sentence follows.
 pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
     let mut pieces = vec![];
     let (mut depth, mut quote, mut start) = (0i32, false, None);
@@ -393,7 +395,16 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
         }
         let next_space = chars.peek().is_none_or(|(_, c)| *c == ' ');
         match ch {
-            '"' | '“' | '”' => quote = !quote,
+            '"' | '“' | '”' => {
+                quote = !quote;
+                let end = i + ch.len_utf8();
+                let ended = text[..i].trim_end_matches(['\'', '’']).ends_with(separator);
+                let follows = (text[end..].strip_prefix(' '))
+                    .is_some_and(|next| next.starts_with(|c: char| c.is_uppercase()));
+                if separator == '.' && !quote && depth == 0 && ended && follows {
+                    pieces.extend(start.take().map(|start| (start, end)));
+                }
+            }
             '(' => depth += 1,
             ')' => depth -= 1,
             c if c == separator && !quote && depth == 0 && next_space => {

@@ -409,7 +409,7 @@ fn draw_and_action_members(
         BatchCause::RevealAsDrawn {
             object, ability, ..
         },
-        ProposedEvent::RevealFound { .. },
+        ProposedEvent::RevealFromHand { .. },
     ) = (cause, &occurrence.proposed)
     {
         members.push(vec![Facet::StaticApplied {

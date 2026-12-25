@@ -58,15 +58,14 @@ fn library_prefix(
         (ast::PlayerRef::You(_), Some(Owner::Your)) => PlayerExpr::you(cx.context),
         (ast::PlayerRef::You(_), Some(Owner::PlayerRef(of))) => pilot_player(cx, of)?,
         (who, Some(Owner::Their)) => {
-            use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+            use crate::resolution::{Past, RefEntry, ResolvedRef};
             // The possessive names the player evaluated at this reveal's
             // "who", by its path, or the same player the account resolved.
             let same = references::library_owner(&reveal.what)
                 .zip(references::player_path(who))
                 .is_some_and(|(owner, path)| {
                     matches!(owner.entry, RefEntry::Ref(row)
-                    if matches!(row.r#ref.as_ref(), ResolvedRef::StepResult(result)
-                        if result.role == StepResultRole::Selection && result.step == path))
+                    if matches!(row.r#ref.as_ref(), ResolvedRef::Past(Past::Picked(at)) if *at == path))
                 });
             let player = pilot_player(cx, who)?;
             if !same && !referent::mover_matches(cx, who, &player, &reveal.what)? {
@@ -548,13 +547,10 @@ pub(crate) fn until_put(
         let you = kir::PlayerExpr::you(cx.context);
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());
-        let put = |var, except, to| {
+        let put = |var, except: Option<u32>, to| {
             Node::Do(Verb::Move {
-                what: SetExpr::Revealed {
-                    var,
-                    filter: kir::Pred::default(),
-                    except,
-                },
+                what: SetExpr::shown(var, kir::Pred::default())
+                    .without(except.map(|var| SetExpr::shown(var, Pred::default()))),
                 to,
             })
         };
@@ -725,6 +721,7 @@ fn random_hand_cards(
                 },
                 minimum: count.clone(),
                 maximum: count,
+                together: None,
             },
             body: Box::new(Node::Inspect {
                 var,

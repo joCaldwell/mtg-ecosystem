@@ -112,6 +112,10 @@ fn rewritten(line: &SourceLine, edits: &[(Range<usize>, &str)], ability: Value) 
     for at in line.node_ends.values_mut() {
         *at = moved(*at);
     }
+    line.stops = (line.stops.iter())
+        .filter(|(at, _)| kept(&(**at - 1..**at)))
+        .map(|(at, owner)| (moved(*at), owner.clone()))
+        .collect();
     line.recorded_costs.retain(|_, range| kept(range));
     line.printed_names.retain(|(range, _)| kept(range));
     for range in (line.recorded_costs.values_mut())
@@ -169,7 +173,27 @@ fn without_brackets(line: &SourceLine) -> Option<SourceLine> {
     // The evidence locates the bracketed text's nodes.
     line.node_starts = cleaved_nodes(&line.node_starts);
     line.node_ends = cleaved_nodes(&line.node_ends);
+    line.stops = renumbered(line.stops);
     Some(line)
+}
+
+/// The stops left once whole sentences went, each at its sentence's new place.
+fn renumbered(stops: BTreeMap<usize, String>) -> BTreeMap<usize, String> {
+    let mut sentences: Vec<String> = vec![];
+    (stops.into_iter())
+        .map(|(at, owner)| {
+            let Some(path) = owner.strip_prefix("/effects/") else {
+                return (at, owner);
+            };
+            let (sentence, below) = path.split_at(path.find('/').unwrap_or(path.len()));
+            let index =
+                (sentences.iter().position(|known| known == sentence)).unwrap_or_else(|| {
+                    sentences.push(sentence.to_owned());
+                    sentences.len() - 1
+                });
+            (at, format!("/effects/{index}{below}"))
+        })
+        .collect()
 }
 
 fn cleaved_nodes<T: Clone>(nodes: &BTreeMap<String, T>) -> BTreeMap<String, T> {

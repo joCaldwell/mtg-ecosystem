@@ -55,24 +55,17 @@ pub(in crate::engine::decision_context) use replacement::{
     anchor_source, anchor_word, arranged_card, moved,
 };
 
-/// CR 608.2c, 614.1a: where a pending search or inspected pick is
-/// instructed to go, never the result after replacements (CR 903.9b's
-/// commander choice stays its own decision). A partial route (entry
-/// counters or effects, attacking, face down, another controller) is absent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PickRoute<'a> {
-    To(&'a Destination),
-    /// CR 701.23a: the split's chosen land enters tapped, the other goes to hand.
-    TappedRestHand,
-}
-
 impl RulesTxn {
+    /// CR 608.2c, 614.1a: where a pending search or inspected pick is
+    /// instructed to go, never the result after replacements (CR 903.9b's
+    /// commander choice stays its own decision). A partial route (entry
+    /// counters or effects, attacking, face down, another controller) is absent.
     #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn pick_route<S: crate::engine::Space>(
         &self,
         reason: &Reason<S>,
-    ) -> Option<PickRoute<'_>> {
+    ) -> Option<&Destination> {
         pick_route_impl(self, reason)
     }
 }
@@ -81,7 +74,7 @@ impl RulesTxn {
 fn pick_route_impl<'txn, S: crate::engine::Space>(
     txn: &'txn RulesTxn,
     reason: &Reason<S>,
-) -> Option<PickRoute<'txn>> {
+) -> Option<&'txn Destination> {
     choices::pick_route(pending_node(txn), reason)
 }
 
@@ -421,7 +414,6 @@ fn dispatch_reason(
         | OrderLibraryBottom
         | LibraryPartition { .. }
         | SearchLibrary
-        | SearchSplitBattlefield
         | OptionalEffect
         | OptionalResolution { .. }
         | ChooseForEach { .. }
@@ -499,7 +491,7 @@ pub(super) fn describe(
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
     let node = pending_node(txn);
-    let caption = choices::route_text(choices::pick_route(node, &d.reason));
+    let caption = choices::pick_route(node, &d.reason).map(choices::destination);
     let slots: &[Slot] = match &d.shape {
         Shape::Pick { slots, .. } => slots,
         _ => &[],

@@ -312,17 +312,20 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
-        // `seen V,O=N`: seat V identifies N cards in seat O's hand.
+        // `seen V,O=N`: seat V identifies N cards in seat O's hand, or in exile for `E`.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
-            let hand = Zone::Hand {
-                owner: PlayerId(parse_u8(owner)),
+            let zone = match owner {
+                "E" => Zone::Exile,
+                seat => Zone::Hand {
+                    owner: PlayerId(parse_u8(seat)),
+                },
             };
             let view = g.observe_seat(parse_u8(viewer)).view;
             let seen = view
                 .objects
                 .iter()
-                .filter(|o| o.zone == hand && o.names.is_some());
+                .filter(|o| o.zone == zone && !o.oracle_id.is_empty());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
         // `known V=N/O:P,…`: seat V knows N searched cards in hands (CR 701.23a)
@@ -476,7 +479,6 @@ fn check_reason(g: &Game, raw: &str, arg: &str, rhs: &str) {
         "Modes" | "ChooseModes" => matches!(d.reason, Reason::ChooseModes),
         "OptionalEffect" => matches!(d.reason, Reason::OptionalEffect),
         "SearchLibrary" => matches!(d.reason, Reason::SearchLibrary),
-        "SearchSplitBattlefield" => matches!(d.reason, Reason::SearchSplitBattlefield),
         "ChooseInspected" => matches!(d.reason, Reason::ChooseInspected),
         "SeparatePiles" => matches!(d.reason, Reason::SeparatePiles),
         "ResolveCardChoice" => matches!(d.reason, Reason::ResolveCardChoice),
@@ -555,16 +557,14 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             }
         }
         "offer_to" => {
-            use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
+            use mtg_contracts::kir::Destination as D;
             let got = match g.pick_route() {
                 None => "-".into(),
-                Some(PickRoute::TappedRestHand) => "battlefield+tapped/hand".into(),
-                Some(PickRoute::To(D::OwnerHand)) => "hand".into(),
-                Some(PickRoute::To(D::OneTappedRestOwnerHand)) => "one_tapped_rest_hand".into(),
-                Some(PickRoute::To(D::Battlefield { tapped, .. })) => {
+                Some(D::OwnerHand) => "hand".into(),
+                Some(D::Battlefield { tapped, .. }) => {
                     format!("battlefield{}", if *tapped { "+tapped" } else { "" })
                 }
-                Some(PickRoute::To(to)) => format!("{to:?}"),
+                Some(to) => format!("{to:?}"),
             };
             assert_eq!(got, rhs, "{raw}");
         }

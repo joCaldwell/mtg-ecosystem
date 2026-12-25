@@ -60,12 +60,15 @@ pub(super) fn validate_division(
 
 pub(super) fn reject_unannounced_search_x(p: &SpellProgram) -> Result<(), String> {
     for Instruction::Kernel { node, .. } in &p.instructions {
-        if node.any_verb(&mut |verb| match verb {
-            kir::Verb::Search { search, .. } => search
-                .filter
-                .computed_bounds()
-                .any(kir::bound_reads_announced_x),
-            _ => false,
+        let reads_x = |node: &kir::Node, searched: u32| {
+            node.any_along(kir::Edges::ALL, &mut |node| {
+                matches!(node, kir::Node::Choose { domain: kir::ChoiceDomain::Objects { set, .. }, .. }
+                    if (set.shown_cards()).is_some_and(|shown| shown.var == searched
+                        && (shown.filter.computed_bounds()).any(kir::bound_reads_announced_x)))
+            })
+        };
+        if node.any_along(kir::Edges::ALL, &mut |node| {
+            matches!(node, kir::Node::Inspect { var, body, .. } if node.searches() && reads_x(body, *var))
         }) {
             return cell("search", "comparison_requires_announced_x");
         }
@@ -164,13 +167,14 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
         Together::Same { by, with: None } | Together::Different { by } => match by {
             Compared::Owner => graveyard,
             Compared::Controller => battlefield,
+            Compared::LandType => false,
             Compared::Name | Compared::Power | Compared::ManaValue => true,
         },
         Together::TotalAtMost { amount, .. } => {
             p.targets.len() == 1 && (amount.as_fixed().is_some() || amount.is_announced_x())
         }
         // Only a cost asks for a least total.
-        Together::TotalAtLeast { .. } => false,
+        Together::TotalAtLeast { .. } | Together::Each { .. } => false,
     };
     if !valid {
         return cell("target", "together:condition");

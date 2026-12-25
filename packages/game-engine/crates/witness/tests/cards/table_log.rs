@@ -155,7 +155,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Oreskos Explorer shuffles even with nothing found; Devoted Druid's mana {T} is silent, its untap is not.
         (&[record!("a3055ae8-990d-495a-9cb5-971407990cfa"), record!("cb814e16-acf7-41d5-a357-1323dcc369f3")],
             "any; empty; 0H Oreskos Explorer; 0B Plains*2; 1B Island*2; 0L Plains*3; 0B Devoted Druid".into(),
-            "play 0 pay=1,2 prio; settle; mana 8; req; act 8; req; settle",
+            "play 0 pay=1,2 prio; choice; pickc -; settle; mana 8; req; act 8; req; settle",
             "hand 0=0; lib 0=3; shuffles 0=1; tap 8=n", vec![Told::Shuffled(0, 'r'), Told::Tap(1, false)]),
         // Opt: the count looked at, never the card kept on top.
         (&[record!("713332c1-5bd8-400f-bfff-c1ca0697a043")],

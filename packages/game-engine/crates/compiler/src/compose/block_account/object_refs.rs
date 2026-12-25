@@ -38,7 +38,7 @@ impl Walker<'_> {
                     },
                     None => Named::Source,
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
                 // CR 113.7a, 608.2h, 603.10a: a source that left through
                 // its own trigger event is read by its last known
                 // information, and can still deal damage. An instruction
@@ -47,7 +47,9 @@ impl Walker<'_> {
                 // the acting lowerer decides whether it can.
                 if self.left
                     && !in_trigger
-                    && acts_on(path)
+                    && (acts_on(path) || operand(path)
+                            && matches!(self.paths.object(path),
+                                Some(ObjectRef::This(this)) if this.noun == "card"))
                     && let Some(role) = self.source_event_role()
                 {
                     self.refer(path.to_owned(), event_object(role));
@@ -57,7 +59,7 @@ impl Walker<'_> {
                     // on the card it became there.
                     self.refer(
                         path.to_owned(),
-                        ResolvedRef::SourceSuccessor(Box::new(ResolvedRefSourceSuccessor {})),
+                        ResolvedRef::Past(Past::Next),
                     );
                 } else {
                     self.refer(path.to_owned(), source());
@@ -91,7 +93,7 @@ impl Walker<'_> {
                     && !in_trigger
                     && let Some(relation) = target_relation(target)
                 {
-                    self.player_row(path, Ok(Candidate::Related(relation, target_ref(slot))));
+                    self.player_mention(path, Ok(Candidate::Related(relation, target_ref(slot))));
                 }
                 self.refer(path.to_owned(), target_ref(slot));
                 let named = if in_trigger {
@@ -99,7 +101,7 @@ impl Walker<'_> {
                 } else {
                     Named::Target(slot)
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
             }
             // CR 301.5f, 303.4m: what the source is attached to. A
             // source that its trigger event or a cost moved names its
@@ -126,14 +128,18 @@ impl Walker<'_> {
                     // Equipment is attached elsewhere (CR 701.3a).
                     // "The upkeep of enchanted creature's controller" is no
                     // event of that creature.
-                    None if in_trigger && !discourse::within("/trigger/whose", path) => {
+                    // Nor is what a description compares the event's object with.
+                    None if in_trigger
+                        && !discourse::within("/trigger/whose", path)
+                        && !path.contains("/filter/") =>
+                    {
                         Named::UnprovedTriggerObject
                     }
                     // An explicitly attached host names that host even
                     // when the pattern supplies no event-object role.
                     None => Named::Attached,
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
             }
             // CR 608.2c, 701.20a: "all land cards revealed this way" are
             // those of the cards an earlier instruction revealed.
@@ -146,9 +152,9 @@ impl Walker<'_> {
                 }
                 self.refer(
                     path.to_owned(),
-                    step_result(reveal, StepResultRole::Objects),
+                    ResolvedRef::Past(Past::Step(reveal)),
                 );
-                self.named.push((Named::Selection, path.to_owned()));
+                self.mentions.push((Named::Selection, path.to_owned()));
             }
             // CR 601.2c, 601.2f: "the creature it targets" is read as the
             // price is determined.
@@ -162,7 +168,7 @@ impl Walker<'_> {
                     None if in_trigger => Named::UnprovedTriggerObject,
                     None => Named::Selection,
                 };
-                self.named.push((named, path.to_owned()));
+                self.mentions.push((named, path.to_owned()));
             }
             // CR 509.1b: the source measured by this blocker's power
             // comparison is the only singular antecedent of "it".
@@ -190,8 +196,8 @@ impl Walker<'_> {
             // ("all other [pool]") of the choice just made.
             Reference::Object(
                 ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_) | ObjectRef::Rest(_),
-            ) if let Some((choice, role)) = object_choice::choice_read(self.paths, path) => {
-                self.refer(path.to_owned(), step_result(choice, role));
+            ) if let Some(choice) = object_choice::choice_read(self.paths, path) => {
+                self.refer(path.to_owned(), choice);
             }
             // CR 603.2: "whenever enchanted creature blocks a creature, ...
             // the other creature".
@@ -212,7 +218,7 @@ impl Walker<'_> {
                     .and_then(|filter| filter.types.as_deref())
                     .unwrap_or_default();
                 let named = match self.cast_spell(path) {
-                    Some(cast) => step_result(cast, StepResultRole::Objects),
+                    Some(cast) => ResolvedRef::Past(Past::Step(cast)),
                     None => {
                         let found = self.antecedent_at(&Anaphor {
                             path,
@@ -237,9 +243,8 @@ impl Walker<'_> {
                             Ok(found) => found,
                             // CR 608.2c: nothing but the choice just made.
                             Err(unknown) => {
-                                let (choice, role) =
-                                    object_choice::just_chosen(self.paths, path).ok_or(unknown)?;
-                                (step_result(choice, role), None)
+                                let choice = object_choice::just_chosen(self.paths, path).ok_or(unknown)?;
+                                (choice, None)
                             }
                         };
                         if let (ResolvedRef::Target(_), Some(at)) = (&named, at) {
@@ -252,19 +257,22 @@ impl Walker<'_> {
                 // of them") selects one of the instruction's objects,
                 // or of the cards a search found (CR 701.23a).
                 if (path.ends_with("/fromAmong") || path.ends_with("/pool"))
-                    && let ResolvedRef::StepResult(result) = &named
-                    && (result.role == StepResultRole::Objects
-                        || (result.role == StepResultRole::Selection
-                            && result.step.ends_with("/for")))
+                    && let Some(pool) = match &named {
+                        ResolvedRef::Past(Past::Step(at)) => Some(at.clone()),
+                        ResolvedRef::Past(Past::Picked(at)) => {
+                            at.ends_with("/for").then(|| at.clone())
+                        }
+                        _ => None,
+                    }
                 {
-                    self.refine(result.step.clone());
+                    self.refine(pool.clone());
                     if let Some(choice) = discourse::mode_step(path)
                         && matches!(
                             self.paths.effect(choice),
                             Some(ast::Effect::ChooseObject(_))
                         )
                     {
-                        self.chosen.push((result.step.clone(), choice.to_owned()));
+                        self.chosen.push((pool, choice.to_owned()));
                     }
                 }
                 names_source = matches!(named, ResolvedRef::Source(_))
@@ -274,9 +282,9 @@ impl Walker<'_> {
             // CR 700.3: the two operands name complementary groups of
             // the same split. Neither reference denotes a new object.
             Reference::Object(ObjectRef::Variant(_) | ObjectRef::Rest(_))
-                if let Some((split, role)) = admission::pile_operand(self.paths, path) =>
+                if let Some(pile) = admission::pile_operand(self.paths, path) =>
             {
-                self.refer(path.to_owned(), step_result(split, role));
+                self.refer(path.to_owned(), pile);
             }
             // CR 608.2c: "the rest" are the objects of the one group a
             // selection was drawn from that the selection left, as the
@@ -308,7 +316,7 @@ impl Walker<'_> {
                 };
                 self.refer(
                     path.to_owned(),
-                    step_result(group, StepResultRole::Remainder),
+                    ResolvedRef::Past(Past::Rest(group)),
                 );
             }
             Reference::Object(ObjectRef::Related(related)) => {
@@ -323,13 +331,13 @@ impl Walker<'_> {
                         choice.number == ast::ObjectRefCopyResultNumber::Plural,
                     ) =>
             {
-                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(step)));
             }
             // CR 701.38b: "each [object] with the most votes".
             Reference::Object(ObjectRef::VoteLeaders(_))
                 if let Some(vote) = object_choice::vote(self.paths, path) =>
             {
-                self.refer(path.to_owned(), step_result(vote, StepResultRole::Selection));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(vote)));
             }
             // CR 115.1d, 608.2c: "Choose two target creature cards ...
             // return the chosen cards": the one target group the block
@@ -338,7 +346,7 @@ impl Walker<'_> {
                 if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
             {
                 let declared: Vec<i64> = self
-                    .named
+                    .mentions
                     .iter()
                     .filter_map(|(named, at)| match named {
                         Named::Target(slot)
@@ -393,7 +401,7 @@ impl Walker<'_> {
                     && let Some(cast) =
                         self.cast_spell(&format!("{step}/replacement/event/what")) =>
             {
-                self.refer(path.to_owned(), step_result(cast, StepResultRole::Objects));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(cast)));
             }
             Reference::Object(ObjectRef::ReplacementEventObject(_))
                 if let Some(affected) = self.installed_move_target(path) =>
@@ -406,7 +414,7 @@ impl Walker<'_> {
                 let copy = self.earlier_step(path, "ref:copy-result", |effect| {
                     matches!(effect, ast::Effect::CopyCard(_))
                 })?;
-                self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Step(copy)));
             }
             // CR 608.2d: "if two or more are tied, you choose one of them":
             // the instruction's own choice names the one it acts on
@@ -416,7 +424,7 @@ impl Walker<'_> {
                     && step_of(path).is_some() =>
             {
                 let step = step_of(path).unwrap_or(path);
-                self.refer(path.to_owned(), step_result(step, StepResultRole::Selection));
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(step.into())));
             }
             Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
             // CR 615.5: a prevention's follow-up names the object that would

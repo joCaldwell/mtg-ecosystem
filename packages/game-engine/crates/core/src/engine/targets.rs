@@ -644,6 +644,14 @@ fn together_rule(
     };
     let stat = |object: &Object, stat| txn.total_stat([object.id], stat);
     let (by, same) = match together {
+        Together::Each { .. }
+        | Together::Same {
+            by: Compared::LandType,
+            ..
+        }
+        | Together::Different {
+            by: Compared::LandType,
+        } => return Err("targets that a search compares".into()),
         Together::Same { by, .. } => (by, true),
         Together::Different { by } => (by, false),
         Together::TotalAtLeast { .. } => return Err("targets with a least total".into()),
@@ -686,6 +694,7 @@ fn together_rule(
                         card.ok_or("target without its card")?.owner.0.to_string()
                     }
                     Compared::Controller => object.controller.0.to_string(),
+                    Compared::LandType => return Err("targets compared by land type".into()),
                     Compared::Name => txn.object_names(object)?.join(" // "),
                     Compared::Power => stat(object, mtg_contracts::kir::Stat::Power)?.to_string(),
                     Compared::ManaValue => {

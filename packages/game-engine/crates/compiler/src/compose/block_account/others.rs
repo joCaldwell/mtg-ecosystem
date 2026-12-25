@@ -197,6 +197,22 @@ impl Walker<'_> {
                 return Ok(object);
             }
         }
+        // "Each other creature becomes a copy of target nonlegendary creature."
+        if let Some(step) = step_of(path)
+            && within(&format!("{step}/what"), path)
+        {
+            let copied = format!("{step}/spec/copyOf");
+            let target = self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == copied => match row.r#ref.as_ref() {
+                    ResolvedRef::Target(target) => Some(target.slot),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let Some(slot) = target {
+                return Ok(target_ref(slot));
+            }
+        }
         if self.per_member(path) {
             return Err(no("other:member"));
         }
@@ -261,7 +277,7 @@ impl Walker<'_> {
         slots[1..]
             .iter()
             .all(|slot| {
-                self.named
+                self.mentions
                     .iter()
                     .any(|(named, at)| *named == Named::Target(*slot) && distinct(at))
             })
@@ -357,7 +373,7 @@ impl Walker<'_> {
             .event_objects
             .iter()
             .any(|(at, _)| matches!(self.paths.object(at), Some(ast::ObjectRef::Variant29(_))));
-        for (named, at) in &self.named {
+        for (named, at) in &self.mentions {
             if within(parent, at) || !in_scope(at, path) || own.is_some() && selection(at) == own {
                 continue;
             }
@@ -387,7 +403,7 @@ impl Walker<'_> {
         // What an earlier instruction of a spell chose or moved. An
         // ability's sentences keep meaning its source.
         if !self.permanent || rated[0].0 == Fit::No {
-            let earlier = self.named.iter().any(|(named, at)| {
+            let earlier = self.mentions.iter().any(|(named, at)| {
                 // "Choose a token": the step itself names what it chose.
                 let chosen = match self.paths.effect(at) {
                     Some(ast::Effect::ChooseObject(_)) => Some(format!("{at}/what")),
@@ -412,7 +428,7 @@ impl Walker<'_> {
                     })
                     .ok()
                 });
-                if let Some(result @ ResolvedRef::StepResult(_)) = named {
+                if let Some(result) = named.filter(|named| named.past().is_some_and(Past::own)) {
                     return Ok(result);
                 }
             }

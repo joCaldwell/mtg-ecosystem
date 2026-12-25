@@ -129,9 +129,7 @@ pub(super) fn lower(
     } else if linked_exile::read_exists(condition) {
         // CR 607.2a: "if a card is exiled with this land".
         kir::Cond::Exists {
-            set: kir::SetExpr::LinkedExile {
-                filter: kir::Pred::default(),
-            },
+            set: kir::SetExpr::linked(kir::Pred::default()),
         }
     } else {
         activation_restrictions::condition(path, condition, player).map_err(|_| reject())?

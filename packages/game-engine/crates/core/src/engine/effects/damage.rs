@@ -138,6 +138,7 @@ fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> R
                 original_amount: d.amount.clone(),
                 amount: d.amount,
                 applied: vec![],
+                unpreventable: false,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

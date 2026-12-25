@@ -7,7 +7,7 @@ impl Walk<'_, '_> {
     /// reference walk. Creation grants must capture the whole fresh batch.
     pub(super) fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
         let SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached: Some(ZoneExpr::Battlefield),
             filter,
         } = what
@@ -29,7 +29,7 @@ impl Walk<'_, '_> {
     pub(super) fn tested_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Past {
-                of,
+                of: of @ (Past::Step { .. } | Past::Cost),
                 reached,
                 filter,
             } => self.counted_past(*of, reached.as_ref(), filter),
@@ -55,8 +55,22 @@ impl Walk<'_, '_> {
             self.partial_operand(|part| part.set(set))?;
         }
         match set {
-            SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
-            SetExpr::EventMembers { role } => {
+            // An event's members are read whole.
+            SetExpr::Past {
+                of: Past::Event { .. },
+                filter,
+                reached,
+            } if !filter.0.is_empty() || reached.is_some() => {
+                unaudited("event members by description")
+            }
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } if !self.scan => self.event_members(*role),
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } => {
                 if let Some(reads) = &mut self.absent_reads {
                     reads.insert(AbsentRead::EventMembers(*role));
                 }
@@ -73,12 +87,18 @@ impl Walk<'_, '_> {
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
             // is not one of the pair.
-            SetExpr::LinkedExile { .. } if self.nested_trigger => {
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } if self.nested_trigger => {
                 scope("linked exile read inside a delayed or reflexive ability")
             }
-            SetExpr::LinkedExile { filter }
-                if self.scan
-                    || matches!(self.env.context, Context::Activated | Context::Triggered) =>
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } if self.scan
+                || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
                 self.pred(filter)?;
                 if !self.scan {
@@ -88,9 +108,10 @@ impl Walk<'_, '_> {
                 self.linked_cards = true;
                 Ok(())
             }
-            SetExpr::LinkedExile { .. } => {
-                scope("linked exile read outside an ability of its object")
-            }
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => scope("linked exile read outside an ability of its object"),
             // CR 702.51c: read only by its two own operands
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
             SetExpr::TappedFor { .. } if self.scan => self.reference(&Ref::Source).map(drop),
@@ -130,17 +151,28 @@ impl Walk<'_, '_> {
                 reached,
                 filter,
             } => {
-                let Past::Kept { id } = of else {
-                    return unaudited("a cost's objects as a set");
+                let id = match of {
+                    Past::Step { id } => id,
+                    Past::Shown { var } if reached.is_none() => {
+                        self.expect(
+                            &Ref::BoundVar { id: *var },
+                            &[RefKind::Inspected],
+                            "shown cards",
+                        )?;
+                        self.pred(filter)?;
+                        if self.scan {
+                            return Ok(());
+                        }
+                        return self.reads_cards(filter);
+                    }
+                    _ => return unaudited("a set of nothing an earlier step left"),
                 };
                 self.pred(filter)?;
-                if !self.exiled_from_hand(*id, reached.as_ref()) {
-                    self.expect(
-                        &Ref::kept(*id, StepRole::Objects),
-                        &[RefKind::Pool],
-                        "result",
-                    )?;
-                }
+                self.expect(
+                    &Ref::kept(*id, StepRole::Objects),
+                    &[RefKind::Pool],
+                    "result",
+                )?;
                 if self.scan {
                     return Ok(());
                 }
@@ -157,40 +189,35 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            SetExpr::Revealed {
-                var,
-                filter,
-                except,
-            } => {
-                self.expect(
-                    &Ref::BoundVar { id: *var },
-                    &[RefKind::Inspected],
-                    "revealed pool",
-                )?;
-                if let Some(id) = except {
-                    self.expect(
-                        &Ref::BoundVar { id: *id },
-                        &[RefKind::Inspected],
-                        "excluded pool",
-                    )?;
+            // CR 607.2a: the cards exiled with the source but for the ones
+            // this ability exiled.
+            SetExpr::Without { from, less }
+                if from.reads_links()
+                    && less.iter().all(|set| {
+                        matches!(
+                            set,
+                            SetExpr::Past {
+                                of: Past::Step { .. },
+                                reached: Some(ZoneExpr::Exile),
+                                ..
+                            }
+                        )
+                    }) =>
+            {
+                self.set(from)?;
+                less.iter().try_for_each(|set| self.set(set))
+            }
+            // CR 608.2c: the shown cards but the pick among them.
+            SetExpr::Without { from, less } => {
+                if from.shown_cards().is_none()
+                    || !matches!(less.as_slice(), [less] if less.shown_cards().is_some())
+                {
+                    return unaudited("the rest of a set");
                 }
-                self.pred(filter)?;
-                if self.scan {
-                    return Ok(());
-                }
-                self.reads_cards(filter)
+                self.set(from)?;
+                less.iter().try_for_each(|set| self.set(set))
             }
         }
-    }
-
-    /// CR 400.7j: whether the step `id` is a hand choice whose card, exiled
-    /// face up, is public in the zone `reached`.
-    fn exiled_from_hand(&self, id: u32, reached: Option<&ZoneExpr>) -> bool {
-        !self.scan
-            && reached == Some(&ZoneExpr::Exile)
-            && self.producer(id).is_some_and(|producer| {
-                producer.verb() == Some(EvaluatedVerb::Search) && producer.finds(reached)
-            })
     }
 
     /// CR 608.2c, 608.2h: the objects of an earlier action as it happened,
@@ -201,12 +228,18 @@ impl Walk<'_, '_> {
         reached: Option<&ZoneExpr>,
         filter: &Pred,
     ) -> Result<(), KirError> {
-        let Past::Kept { id } = of else {
-            return unaudited("a cost's objects as a set");
-        };
-        if filter.is_empty() && self.exiled_from_hand(id, reached) {
-            return Ok(());
+        if of == Past::Cost {
+            self.past_reads.insert(of);
+            // CR 601.2h, 608.2h: what the cost took, as it last was.
+            return match self.env.paid {
+                _ if self.scan => self.pred(filter),
+                paid if paid != PaidObjects::None && reached.is_none() => self.pred(filter),
+                _ => scope("invocation cost records no group"),
+            };
         }
+        let Past::Step { id } = of else {
+            return unaudited("a count of nothing an earlier step left");
+        };
         let member = std::mem::take(&mut self.member_steps);
         // A direct sequence member reads the shared result.
         // A sequence inside a player group has per-player steps.
@@ -308,11 +341,11 @@ impl Walk<'_, '_> {
         if self
             .env
             .event
-            .is_some_and(|event| event.supplies_battlefield_members(role))
+            .is_some_and(|event| event.supplies_members(role))
         {
             Ok(())
         } else {
-            scope("event has no grouped battlefield members in this role")
+            scope("event has no grouped members in this role")
         }
     }
 
@@ -349,7 +382,11 @@ impl Walk<'_, '_> {
                 pool: Ref::BoundVar { .. },
             } => Ok(()),
             set if self.takes(set) => Ok(()),
-            SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
+            SetExpr::Past {
+                of: Past::Shown { .. } | Past::Linked { .. },
+                ..
+            }
+            | SetExpr::Without { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot, .. },
             } if matches!(

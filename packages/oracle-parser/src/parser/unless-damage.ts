@@ -30,7 +30,11 @@ export function parseOfferedDamageFallback(c: Cursor, parseFallback: (c: Cursor)
     const noun = c.word("player", "opponent");
     if (!noun || !c.words("may", "have")) return null;
     const condition = parseDamageOffer(c, { player: noun === "player" ? "a-player" : "an-opponent" }, true);
-    if (!condition || !c.punct(".") || c.word("if") === null) return null;
+    const end = c.pos;
+    if (!condition || !c.punct(".")) return null;
+    // The offer is a sentence of its own.
+    c.fold(condition, end);
+    if (c.word("if") === null) return null;
     const kind = c.words("no", "one", "does") || c.words("no", "player", "does") ? "unless" : c.words("a", "player", "does") ? "if" : null;
     if (!kind || !c.punct(",")) return null;
     const fallback = parseFallback(c);

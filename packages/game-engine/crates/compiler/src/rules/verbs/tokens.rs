@@ -87,9 +87,9 @@ fn copy_of(
         .collect::<Result<Vec<_>, _>>()?
         .concat();
     let count = amount(cx, count, None)?;
-    let original = copied_object(cx, copy_of, "token")?;
-    Ok(cx.act(Verb::CreateTokens {
-        controller: PlayerExpr::you(cx.context),
+    let you = PlayerExpr::you(cx.context);
+    let create = |original| Verb::CreateTokens {
+        controller: you.clone(),
         parts: vec![kir::TokenPart {
             count,
             token: kir::TokenSpec::Copy {
@@ -100,7 +100,39 @@ fn copy_of(
         tapped: *tapped == Some(true),
         attacking,
         counters: vec![],
-    }))
+    };
+    // CR 607.2a, 607.3: "the exiled card" is each card exiled with this, "a
+    // card exiled with this" one that you choose.
+    if let Some(cards) = linked_exile::cards(copy_of) {
+        let set = named::linked(cx, cards)?;
+        let member = cx.vars.bind();
+        return Ok(cx.act_node(kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Objects { set },
+            body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: member.id() }))),
+        }));
+    }
+    if let ast::ObjectRef::Filter(chosen) = &**copy_of
+        && crate::operands::fixed_count(&chosen.count) == Some(1)
+        && let Some(cards) = linked_exile::matching(&chosen.filter)
+    {
+        let set = named::linked(cx, cards)?;
+        let picked = cx.vars.bind();
+        return Ok(cx.act_node(kir::Node::Choose {
+            var: picked.id(),
+            chooser: kir::ChoiceBy::decision(you.clone()),
+            domain: kir::ChoiceDomain::Objects {
+                set,
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+                together: None,
+            },
+            body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: picked.id() }))),
+            keep: None,
+        }));
+    }
+    let original = copied_object(cx, copy_of, "token")?;
+    Ok(cx.act(create(original)))
 }
 
 /// CR 707.2, 707.8a: the object a copy reads: an announced permanent or
@@ -128,7 +160,7 @@ pub(super) fn copied_object(
     if let Some(earlier) = super::named::measured(cx, what)? {
         return Ok(earlier);
     }
-    match super::referent::mentioned(cx, what)? {
+    match super::referent::resolve(cx, what)? {
         kir::Ref::Source if cx.context == Context::Spell => {
             Err(operand("object", "pronoun:spell_source"))
         }

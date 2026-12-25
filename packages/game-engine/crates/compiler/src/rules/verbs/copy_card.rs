@@ -22,16 +22,14 @@ pub(super) fn lower(
     // "that card" is the card an earlier exile of this instruction moved.
     let (what, spells) = if crate::compose::linked_exile::read(&effect.what) {
         (
-            SetExpr::LinkedExile {
-                filter: kir::Pred::default(),
-            },
+            SetExpr::linked(kir::Pred::default()),
             crate::compose::linked_exile::spell_cards(),
         )
     } else {
         match named::live(cx, &effect.what)? {
             Some(
                 set @ SetExpr::Past {
-                    of: kir::Past::Kept { id },
+                    of: kir::Past::Step { id },
                     reached: Some(kir::ZoneExpr::Exile),
                     ..
                 },

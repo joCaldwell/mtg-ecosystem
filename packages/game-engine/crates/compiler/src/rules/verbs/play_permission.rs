@@ -120,7 +120,15 @@ pub(super) fn lower(
         Some(_) => None,
         None => named::live(cx, subject)?,
     };
-    let Some(set) = result else {
+    let announced = |set: &SetExpr| {
+        matches!(
+            set,
+            SetExpr::One {
+                object: Ref::Target { .. }
+            }
+        )
+    };
+    let Some(set) = result.filter(|set| !announced(set)) else {
         if !matches!(**who, ast::PlayerRef::You(_)) {
             return Err(operand("play_permission_holder", variant(&**who)));
         }
@@ -134,13 +142,17 @@ pub(super) fn lower(
     };
     // CR 406.3: each of these exiles face up, or face down only cards you
     // looked at, which you may go on looking at.
-    if !matches!(
-        &set,
-        SetExpr::Past {
-            reached: Some(kir::ZoneExpr::Exile),
-            ..
+    let set = match set {
+        SetExpr::One {
+            object: Ref::BoundVar { id },
+        } if crate::operands::chosen_from().is_some_and(|from| from.exiled_by_step()) => {
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            }
         }
-    ) {
+        set => set,
+    };
+    if !set.exiled_by_step() && !matches!(set, SetExpr::Pool { .. }) {
         return Err(operand("play_permission_subject", "not_exiled_in_view"));
     }
     let holder = match &**who {
@@ -203,9 +215,16 @@ fn from_graveyard(
                 && mention.plural.is_none()
                 && card_result::bare_card_filter(&mention.filter) =>
         {
-            let slot = referent::own_graveyard_card(cx, what)?
-                .ok_or_else(|| operand("play_permission_subject", variant(what)))?;
-            SetExpr::target(slot)
+            let named = named::live(cx, what)?;
+            let own = |target: &TargetSpec| target.is_own_graveyard();
+            match named {
+                Some(
+                    set @ SetExpr::One {
+                        object: Ref::Target { slot, .. },
+                    },
+                ) if cx.program.targets.get(slot as usize).is_some_and(own) => set,
+                _ => return Err(operand("play_permission_subject", variant(what))),
+            }
         }
         (Some(from), ast::ObjectRef::Target(target)) if target.filter.zone.is_none() => {
             let mut target = target.clone();

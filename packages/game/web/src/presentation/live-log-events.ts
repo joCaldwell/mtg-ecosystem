@@ -447,6 +447,13 @@ const SHUFFLED = { did: { what: 'shuffled' as const } };
 export function looked(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   const said = new Set<string>();
   for (const [i, e] of events.entries()) {
+    // CR 701.23a: which zones someone searched is no secret; what they saw is.
+    if (e.kind === 'searched') for (const owner of new Set(e.zones.flatMap((z) => 'owner' in z ? [z.owner] : []))) {
+      const zones = e.zones.flatMap((z) => 'owner' in z && z.owner === owner ? [z.zone] : []);
+      const what = `searched ${owner === e.player ? 'the' : seatOwns(view, owner)} ${zones.length > 1 ? `${zones.slice(0, -1).join(', ')} and ${zones.at(-1)}` : zones[0]}`;
+      lines.at = i;
+      lines.add(e.player, [`S${what.slice(1)}`], { did: { what: 'revealed', phrase: [what] } });
+    }
     if (e.kind !== 'looked_at') continue;
     const cause = lines.causes[i], key = `${e.viewer} ${e.player} ${e.from.zone} ${cause}`;
     if (said.has(key) || events.some((x, k) => x.kind === 'revealed' && x.player === e.player && x.from.zone === e.from.zone && lines.causes[k] === cause)) continue;
@@ -512,14 +519,15 @@ export function topped(lines: Lines, view: View, events: readonly VisibleTableEv
 
 /** This seat's search that found nothing, before the shuffle that ends it: core sends no event for it.
  * Shown cards it may leave, the seat chose none if none left the library or was revealed, nor one it
- * offered from a graveyard or hand searched with it. */
+ * offered from a graveyard or hand searched with it. What a graveyard gave up counts too: core finds a card
+ * that must be found without asking, and may ask for the rest one at a time. */
 export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
   const own = view.viewer, shuffle = eventAt(events, (e) => e.kind === 'shuffled' && e.player === own);
   const at = offer.search === 'empty' ? shuffle ?? eventAt(events, (e) => e.kind === 'departed') : offer.search === 'open' ? shuffle : undefined;
   if (at === undefined) return;
   const outside = offer.outside ?? [];
-  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own
-    || (e.kind === 'moved' ? outside.includes(e.previous ?? '') : e.kind === 'revealed' && !!outside.length && e.player === own && e.from.zone !== 'library'))) return;
+  if (events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own
+    || (e.kind === 'moved' ? outside.includes(e.previous ?? '') || e.from.zone === 'graveyard' && e.from.owner === own : e.kind === 'revealed' && (!!outside.length || e.from.zone === 'graveyard') && e.player === own && e.from.zone !== 'library'))) return;
   const [said, phrase] = offer.search === 'empty' ? ['Found no matching cards', 'found no matching cards'] : ['Chose to find nothing', 'chose to find nothing'];
   lines.at = at - .5;
   lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });

@@ -1,6 +1,6 @@
 //! Checked slots for the verbs using the resolving evaluator.
 //!
-//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, `SearchSpec` helpers, and `producer_signature`.
+//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, and `producer_signature`.
 //! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`), and `Verb::evaluated`.
 //! - `actions`: distributed player/object action checks, `kept_step`, and reflexive `performed_producer`.
 //! - `feasible`: `optional_feasible`, `attempt_feasible`, and recorded decision helpers.
@@ -55,7 +55,6 @@ pub enum EvaluatedVerb {
     Counter,
     Destroy,
     ChangeFace,
-    Search,
     Shuffle,
     PartitionLibrary,
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
@@ -103,22 +102,30 @@ impl OperandClass {
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
-            Ref::AttachedPlayer | Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => {
+            Ref::AttachedPlayer
+            | Ref::ActivePlayer
+            | Ref::Recipient
+            | Ref::PickPlayer
+            | Ref::Described => {
                 return None;
             }
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             // CR 400.7f: the source's successor is found through the
             // triggering event, like an event object.
-            Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
+            Ref::EventObject { .. } => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } | Ref::Answer { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::Past { of, .. } => match of {
-                Past::Kept { .. } => Self::StepResult,
+                Past::Step { .. } => Self::StepResult,
                 Past::Cost => Self::CostResult,
+                Past::Event { .. } | Past::Next { .. } => Self::EventObject,
+                Past::Shown { .. } => Self::Bound,
+                Past::Linked { .. } => Self::StepResult,
+                Past::Target { .. } => Self::Target,
             },
             Ref::ChosenOpponent => Self::CostResult,
         })
@@ -137,6 +144,7 @@ impl OperandClass {
             PlayerExpr::Where { players, .. } => Self::player(players),
             PlayerExpr::Union { members } => match members.as_slice() {
                 [player] => Self::player(player),
+                _ if !player.is_group() => Some(Self::TargetRelation),
                 _ => Some(Self::PlayerDomain),
             },
             PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } => Some(Self::PlayerDomain),
@@ -159,11 +167,13 @@ impl OperandClass {
             SetExpr::Matching { .. } | SetExpr::DamageSources { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
-            SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::TappedFor { .. } => {
-                Some(Self::StepResult)
-            }
-            SetExpr::Revealed { .. } => Some(Self::Bound),
+            SetExpr::Past { of, .. } => Self::reference(&Ref::Past {
+                of: *of,
+                role: StepRole::Objects,
+                side: None,
+            }),
+            SetExpr::TappedFor { .. } => Some(Self::StepResult),
+            SetExpr::Without { from, .. } => Self::set(from),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,
         }

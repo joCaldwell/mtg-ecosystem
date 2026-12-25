@@ -89,9 +89,6 @@ fn affected(
     if let Some(target) = named::live(cx, what)? {
         return Ok(CombatScope::Target { target });
     }
-    if let Some(target) = super::referent::target_group(cx, what)? {
-        return Ok(CombatScope::Target { target });
-    }
     // CR 611.2c, 109.5: a class is read at each declaration with "you" as
     // the spell or ability's controller, as a combat filter is.
     let printed = match what {
@@ -113,6 +110,7 @@ fn affected(
         filter.controlled_by = None;
     }
     let except = referent::excluded_other(cx, printed, &mut filter)?;
+    let filter = crate::references::copied(printed.as_ref(), *filter);
     Ok(CombatScope::Matching {
         filter: lower_declaration_filter(&filter)?,
         of,

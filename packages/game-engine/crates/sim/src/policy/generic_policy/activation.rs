@@ -63,7 +63,7 @@ impl Strategy<'_> {
         if s.controller != v.viewer
             && bought(p, block).any(|(pay, paid, node)| {
                 let ours = match node {
-                    kir::Node::Do(kir::Verb::Counter { what }) => match what {
+                    kir::Node::Do(kir::Verb::Counter { what, .. }) => match what {
                         kir::Ref::EventStackObject => true,
                         kir::Ref::Target { slot, .. } => aims_at_ours(v, s, *slot),
                         _ => false,

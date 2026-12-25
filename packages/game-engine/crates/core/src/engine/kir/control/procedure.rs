@@ -79,7 +79,14 @@ fn evaluate_procedure(
             };
             txn.kernel_group_status(frame, objects, event, block)
         }
-        Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
+        Evaluated::Counter { what, to, only } => {
+            // CR 614.6: what is said of the spell is read as it is countered.
+            let to = match (to, only) {
+                (Some(_), Some(only)) if !txn.counters_described(&frame, *what, only)? => None,
+                (to, _) => to.cloned(),
+            };
+            txn.execute_counter(frame, *what, to, block)
+        }
         Evaluated::ChangeFace { what } => {
             let objects = txn.turning_members(&task, what)?;
             txn.kernel_change_faces(frame, objects, block)

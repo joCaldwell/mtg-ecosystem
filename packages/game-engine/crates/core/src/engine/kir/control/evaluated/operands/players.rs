@@ -155,14 +155,15 @@ fn denoted_player_is(
             vec![facts.controller]
         }
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             ..
         } => {
             let task = task.ok_or("player step result requires a resolving task")?;
-            let Some(result) = txn.kept_result(task, *id)? else {
+            let players = txn.kept_players(task, *id)?;
+            if players.is_empty() && txn.kept_result(task, *id)?.is_none() {
                 return Ok(Resolved::Absent(AbsentReason::NotPerformed));
-            };
-            result.players.clone()
+            }
+            players
         }
         _ => return Err("kernel player expression has no audited evaluation".into()),
     };
@@ -186,7 +187,7 @@ fn denoted_player_of(
         PlayerExpr::ControllerOf {
             object:
                 Ref::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     ..
                 },
         } if let Some(taken) = txn.taken_entry(frame, *id)?
@@ -238,7 +239,9 @@ fn denoted_player_of(
             if let Ref::Target { slot, member } = object {
                 let at = TargetUse::of(slot, member);
                 // CR 601.2c: "up to" targets may leave a pick unchosen.
-                if txn.entry(frame.stack_id)?.targets.pick(at).is_none() {
+                // CR 108.4: a targeted player has no controller.
+                let targets = &txn.entry(frame.stack_id)?.targets;
+                if targets.pick(at).is_none() || targets.player(at).is_some() {
                     return Ok(Resolved::Absent(AbsentReason::NotChosen));
                 }
                 if !frame.legal(at) {

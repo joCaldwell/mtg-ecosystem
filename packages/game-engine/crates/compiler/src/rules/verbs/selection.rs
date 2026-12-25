@@ -133,11 +133,9 @@ pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failu
             placed: false,
         });
     }
-    Ok(Some(SetExpr::Revealed {
-        var,
-        filter: kir::Pred::default(),
-        except,
-    }))
+    Ok(Some(SetExpr::shown(var, kir::Pred::default()).without(
+        except.map(|var| SetExpr::shown(var, Pred::default())),
+    )))
 }
 
 /// The selection `what` makes among a library-prefix inspection's cards,
@@ -301,13 +299,14 @@ fn choose(
             var,
             chooser: kir::ChoiceBy::decision(looker.unwrap_or_else(|| PlayerExpr::you(cx.context))),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Revealed {
-                    var: selection.pool,
-                    filter: selection.filter,
-                    except: selection.except,
-                },
+                set: SetExpr::shown(selection.pool, selection.filter).without(
+                    selection
+                        .except
+                        .map(|var| SetExpr::shown(var, Pred::default())),
+                ),
                 minimum: kir::Amount::fixed(i64::from(selection.minimum)),
                 maximum: kir::Amount::fixed(i64::from(selection.maximum)),
+                together: None,
             },
             body: Box::new(kir::Node::Seq(vec![])),
             keep: None,
@@ -317,11 +316,7 @@ fn choose(
 }
 
 fn revealed(var: u32) -> SetExpr {
-    SetExpr::Revealed {
-        var,
-        filter: kir::Pred::default(),
-        except: None,
-    }
+    SetExpr::shown(var, kir::Pred::default())
 }
 
 /// CR 608.2c-d, 701.20a, 701.20e: lower `step` when it selects among a
@@ -377,14 +372,13 @@ fn lower_at(
                     ]));
                 }
                 crate::references::picked_from_prefix(pick(pool, None, Some(&to)));
-                return Ok(Some(vec![cx.act(Verb::Move {
-                    what: SetExpr::Revealed {
-                        var: pool,
-                        filter,
-                        except: left,
-                    },
-                    to,
-                })]));
+                return Ok(Some(vec![
+                    cx.act(Verb::Move {
+                        what: SetExpr::shown(pool, filter)
+                            .without(left.map(|var| SetExpr::shown(var, Pred::default()))),
+                        to,
+                    }),
+                ]));
             }
             if movement.optional.is_some()
                 && let Some((pool, slots)) = slots(cx, &movement.what)?
@@ -695,11 +689,8 @@ pub(super) fn rest(what: &ast::ObjectRef) -> Result<Option<Rest>, Failure> {
         crate::references::inspected_owner(pool).ok_or_else(|| reject("remainder_choice"))?;
     Ok(Some(Rest {
         pool,
-        set: SetExpr::Revealed {
-            var: pool,
-            filter: kir::Pred::default(),
-            except: except(pool, &picks)?,
-        },
+        set: SetExpr::shown(pool, kir::Pred::default())
+            .without(except(pool, &picks)?.map(|var| SetExpr::shown(var, Pred::default()))),
         owner,
     }))
 }
@@ -721,7 +712,10 @@ pub(super) fn shuffle_rest(
     {
         return Err(reject("remainder_shuffle"));
     }
-    Ok(Some(cx.act(Verb::Shuffle { player: owner })))
+    Ok(Some(cx.act(Verb::Shuffle {
+        player: owner,
+        except: None,
+    })))
 }
 
 /// CR 400.7j, 608.2c-d, 701.17c: "put a [filter] card from among them into
@@ -762,6 +756,7 @@ pub(super) fn earlier_cards(
                 set,
                 minimum: kir::Amount::fixed(i64::from(minimum)),
                 maximum: kir::Amount::fixed(i64::from(maximum)),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::Move {
                 what: SetExpr::Pool {
@@ -779,7 +774,11 @@ pub(super) fn earlier_cards(
 /// the source already carry theirs.
 pub(super) fn matching(set: SetExpr, filter: kir::Pred) -> SetExpr {
     match set {
-        SetExpr::Past { of, reached, .. } => SetExpr::Past {
+        SetExpr::Past {
+            of: of @ kir::Past::Step { .. },
+            reached,
+            ..
+        } => SetExpr::Past {
             of,
             reached,
             filter,
@@ -788,12 +787,56 @@ pub(super) fn matching(set: SetExpr, filter: kir::Pred) -> SetExpr {
     }
 }
 
+/// CR 400.7e, 603.2c, 608.2d: "put one of them onto the battlefield", of the
+/// cards the members of a "one or more" event became.
+fn event_pick(
+    cx: &mut StepCx<'_>,
+    movement: &ast::EffectMoveZone,
+    pick: &ast::ObjectRefFromPool,
+) -> Result<Option<Instruction>, Failure> {
+    let Some(set) = super::named::live(cx, &pick.pool)?.filter(SetExpr::event_cards) else {
+        return Ok(None);
+    };
+    if pick.random.is_some() || pick.group_constraints.is_some() || movement.who.is_some() {
+        return Err(reject("selection"));
+    }
+    let you = PlayerExpr::you(cx.context);
+    let mut plain = movement.clone();
+    let owner = plain
+        .controller
+        .take_if(|by| matches!(by, ast::EffectMoveZoneController::Owner));
+    let to = printed_destination(cx, &plain, &you.clone(), you.clone(), None)?;
+    let up_to = pick.up_to.is_some();
+    let domain = super::choose_object::selected(set, Some((&pick.count, up_to)), None)?;
+    let var = cx.vars.bind().hold();
+    let what = SetExpr::Pool {
+        pool: Ref::BoundVar { id: var },
+    };
+    let body = match owner {
+        Some(_) => super::move_zone::owner_return(cx, what, to),
+        None => kir::Node::Do(Verb::Move { what, to }),
+    };
+    Ok(Some(Instruction::Kernel {
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(you),
+            domain,
+            body: Box::new(body),
+            keep: None,
+        },
+        source_block: cx.source_block,
+    }))
+}
+
 /// [`earlier_cards`] for a zone move: onto the battlefield under your
 /// control (CR 110.2a), or into your hand.
 pub(super) fn earlier_move(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Option<Instruction>, Failure> {
+    if let ast::ObjectRef::FromPool(pick) = movement.what.as_ref() {
+        return event_pick(cx, movement, pick);
+    }
     earlier_cards(cx, &movement.what, |cx, yours| {
         let ast::EffectMoveZone {
             // CR 608.2d: move_zone or the peeled sentence folds a printed "may".
@@ -814,6 +857,10 @@ pub(super) fn earlier_move(
         else {
             return Err(step("move-zone", "milled_modifier"));
         };
+        // CR 400.3: "into its owner's graveyard".
+        if !yours && matches!(to.zone, ast::Zone::Graveyard) {
+            return super::move_zone::owners_place(to, None);
+        }
         let hand = matches!(to.zone, ast::Zone::Hand);
         if hand && !yours {
             return Err(step("move-zone", "milled_player"));

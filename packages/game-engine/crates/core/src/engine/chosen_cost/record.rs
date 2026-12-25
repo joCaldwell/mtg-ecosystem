@@ -55,6 +55,17 @@ impl RulesTxn {
         paid_cost_object(self, entry)
     }
 
+    /// CR 118.8, 608.2h: every object paid for the one chosen-object cost.
+    pub(in crate::engine) fn paid_cost_objects<'e>(
+        &self,
+        entry: &'e StackInstance,
+    ) -> Result<impl Iterator<Item = &'e ObjectBefore> + use<'e>, String> {
+        let paid = self.chosen_paid_objects(entry)?;
+        // CR 107.3a: an announced 0 takes nothing.
+        let paid = paid.first().map_or(&[][..], |(_, paid)| *paid);
+        Ok(paid.iter().map(|paid| &paid.before))
+    }
+
     /// CR 118.8: the amount a resolution reads from its paid cost.
     #[inline]
     pub(in crate::engine) fn paid_cost_amount(
@@ -177,7 +188,7 @@ fn record_chosen_payment(
             let (id, outcome) = match event.actual {
                 // CR 701.20b: the revealed card stays where it is.
                 EventFacts { objects, .. }
-                    if matches!(event.proposed, ProposedEvent::RevealFound { .. }) =>
+                    if matches!(event.proposed, ProposedEvent::RevealFromHand { .. }) =>
                 {
                     let [object] = objects.try_into().map_err(|_| "missing revealed card")?;
                     (object, CostOutcome::Revealed)
@@ -334,6 +345,10 @@ fn copied_payment(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<PaidObjec
             Ok(chosen_payment(txn, entry)?.to_vec())
         }
         Some(c) if c.single() => Ok(paid_object(txn, entry).cloned().into_iter().collect()),
+        // CR 707.10: a copy of a spell copies what was paid for it.
+        Some(_) if !activated => Ok((chosen_paid_objects(txn, entry)?.first())
+            .map(|(_, paid)| paid.to_vec())
+            .unwrap_or_default()),
         _ => Ok(vec![]),
     }
 }
@@ -360,7 +375,6 @@ fn paid_object_costs(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<Things
         return Ok(txn
             .stack_definition(entry)?
             .printed_cost_object()
-            .filter(|cost| cost.single())
             .cloned()
             .into_iter()
             .collect());

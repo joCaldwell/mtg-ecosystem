@@ -134,7 +134,7 @@ impl Walk<'_, '_> {
             }
             // CR 608.2c, 700.1: "destroy A and B" destroys each battlefield
             // part this audit admits alone, in one event.
-            SetExpr::Union { parts } => self.union_audit(parts, |part| {
+            SetExpr::Union { parts } => Self::union_audit(parts, |part| {
                 self.audit_destroy(part, regeneration_forbidden)
             }),
             _ => unaudited("verb"),
@@ -167,7 +167,10 @@ impl Walk<'_, '_> {
             // CR 113.7a, 400.7: a granted ability's grantor is the exact
             // incarnation recorded on its stack entry; a new object is not it.
             let grantor = self.env.granted && *object == Ref::Grantor;
-            if !grantor && !matches!(object, Ref::Source | Ref::EventObject { .. }) {
+            if !grantor
+                && !matches!(object, Ref::Source | Ref::EventObject { .. })
+                && !self.chosen_permanent(object)
+            {
                 return unaudited("designated sacrifice object");
             }
             return Ok(Tiers::EXECUTES);
@@ -212,11 +215,9 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
         | SetExpr::Past { .. }
-        | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. } => {}
+        | SetExpr::Without { .. } => {}
     }
 }
 

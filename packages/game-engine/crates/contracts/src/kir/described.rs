@@ -166,6 +166,7 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
                 value.as_fixed().is_some()
+                    || value.described_stat().is_some()
                     || site.number(value)
                     || (atom.answer_read()).is_some_and(|(of, what)| site.answer(what, &of))
             }
@@ -220,7 +221,7 @@ pub(crate) fn candidate_history(query: &HistoryQuery) -> Result<(), KirError> {
 impl Pred {
     /// Whether `test` holds of an object this names, besides the one it is
     /// asked of.
-    pub(crate) fn any_object(&self, test: &impl Fn(&Ref) -> bool) -> bool {
+    pub fn any_object(&self, test: &impl Fn(&Ref) -> bool) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::Is { object } | Atom::IsNot { object } => test(object),
             Atom::SharesValue {
@@ -228,7 +229,13 @@ impl Pred {
                 ..
             } => test(object),
             Atom::SharesValue {
-                set: SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter },
+                set:
+                    SetExpr::Matching { filter, .. }
+                    | SetExpr::Past {
+                        of: Past::Linked { .. },
+                        filter,
+                        ..
+                    },
                 ..
             } => filter.any_object(test),
             Atom::Power { value, .. }
@@ -246,9 +253,12 @@ impl Ask<'_> {
         match self {
             Self::Things { set, .. } => match set {
                 SetExpr::One { object } => test(object),
-                SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter } => {
-                    filter.any_object(test)
-                }
+                SetExpr::Matching { filter, .. }
+                | SetExpr::Past {
+                    of: Past::Linked { .. },
+                    filter,
+                    ..
+                } => filter.any_object(test),
                 _ => false,
             },
             // CR 702.30a: its controller may no longer be that player.
