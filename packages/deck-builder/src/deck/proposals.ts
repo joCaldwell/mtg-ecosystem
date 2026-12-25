@@ -479,6 +479,24 @@ export function acceptItems(
           : { action: "cut" as const, oracle_id: i.oracle_id, side: !!i.side, park: !!i.to_maybe, item_id: i.id, reason: i.reason },
       );
     changes.unshift(...moves.map(({ add, cut }): Change => ({ action: "move", oracle_id: add.oracle_id, side: !!add.side, quantity: 1, add: item(add), cut: item(cut) })));
+    // Re-check combined copy limits against current counts (the deck may have grown since creation).
+    const format = formatOf(requireDeck(db, actor, deckId).format);
+    const delta = new Map<string, number>();
+    for (const c of changes)
+      if (c.action === "add" || c.action === "cut")
+        delta.set(c.oracle_id, (delta.get(c.oracle_id) ?? 0) + (c.action === "add" ? 1 : -1));
+    for (const [oracleId, by] of delta) {
+      if (by <= 0) continue;
+      const card = requireCardById(db, oracleId), row = findDeckCard(db, actor, deckId, oracleId);
+      const before = row && !row.maybe ? row.quantity + row.side : 0;
+      const cap = copyLimit(card, format, legalityIn(format, card.legalities));
+      if (before + by > cap)
+        throw new ServiceError(
+          before
+            ? `${card.name} is already in the deck, and a ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of it`
+            : `A ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of ${card.name}`,
+        );
+    }
     const logId = applyChanges(db, actor, deckId, changes, {
       kind: "accept",
       printings: new Map(printing.map(i => [i.oracle_id, JSON.parse(i.picks!)])),

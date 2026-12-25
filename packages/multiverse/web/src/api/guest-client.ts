@@ -149,10 +149,12 @@ async function commit(edit: GuestDeck, state: DeckState) {
   tellGuestTabs("deck", id);
   return { state: display(state, saved) };
 }
-function edit(id: number, action: GuestAction) {
+function edit(id: number, action: GuestAction, expectedRevision?: number) {
   return serial(id, async () => {
     if (pending.has(id)) throw new ApiError(0, "Resolve the unsaved change first.");
     const deck = await current(id);
+    if (expectedRevision !== undefined && deck.revision !== expectedRevision)
+      throw new ApiError(409, "This changed since you opened it. Reload and try again.");
     const reply = await send<Reply>(deck, action);
     return commit({ ...deck, ...contents(reply, deck) }, reply.state);
   });
@@ -257,8 +259,8 @@ export function guestMethods(account: AccountApi): Pick<AccountApi, Methods> {
     addCard: (id, oid, opts = {}) => edit(id, { kind: "add", oid, patch: {
       slot_id: opts.slotId, secondary_slot_ids: opts.secondarySlotIds, role: opts.role, maybe: opts.maybe, side: opts.side,
     } }),
-    updateCard: (id, oid, { expected_revision: _, ...patch }) => edit(id, { kind: "patch", oid, patch }),
-    removeCard: (id, oid, _expectedRevision) => edit(id, { kind: "remove", oid }),
+    updateCard: (id, oid, { expected_revision, ...patch }) => edit(id, { kind: "patch", oid, patch }, expected_revision),
+    removeCard: (id, oid, expectedRevision) => edit(id, { kind: "remove", oid }, expectedRevision),
     async cardHistory(id, oid) {
       const deck = await current(id);
       return { decisions: displayLog(deck, oid), memories: [], ownership: [] };

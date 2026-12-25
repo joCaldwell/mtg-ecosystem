@@ -90,7 +90,7 @@ import { formatOf, inDeck, type Format } from "../formats.ts";
 import { type Actor, requireUi } from "../actor.ts";
 import { type CardRow, CardResolutionError, isNearMiss, type ResolutionFailure, tryResolveCard } from "../cards.ts";
 import { type Change, applyChanges } from "./membership.ts";
-import { commanderPair, isBackground } from "./roles.ts";
+import { commanderPair, isBackground, roleEligibility } from "./roles.ts";
 import { type Role, findDeckCard, getDeck, requireFormat } from "./service.ts";
 import { publicDeckState } from "../state.ts";
 
@@ -218,6 +218,8 @@ export interface ParsedLine {
   name: string;
   // The line's own [Category] tags, then the section header it sits under.
   categories: string[];
+  /** Under a Companion section heading (as opposed to an inline [Category] slot tag). */
+  companion_section?: boolean;
   /** Read as Moxfield's unlabelled command zone; kept only if the card can be a commander. */
   guessed_commander?: boolean;
 }
@@ -287,11 +289,11 @@ export function parseDeckList(text: string, format: Format): ParseResult {
   const entries: ParsedLine[] = [];
   const unparsed: Array<{ line_no: number; raw: string }> = [];
   const ignored: ParseResult["ignored"] = [];
-  let companionIgnored = 0, companionName = "";
   // The category of the header the current line sits under. It holds until
   // the next header, not the next blank line — except a Moxfield board, which
   // a blank line ends.
   let section: string | null = null;
+  let companionSection = false;
   // The header's own words, for reporting ignored lines ("STICKERS").
   let sectionLabel = "";
   let skipping = false;
@@ -311,7 +313,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
     let line = raw.trim();
     if (!line) {
       if (blocks[block]?.entries.length || blockLabelled) { block++; blockLabelled = false; }
-      if (board) { section = null; board = false; sectionLabel = ""; }
+      if (board) { section = null; companionSection = false; board = false; sectionLabel = ""; }
       return;
     }
     if (line.startsWith("//") || line.startsWith("#")) return;
@@ -328,6 +330,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
     if (header && (SECTIONS.has(key!) || key === ABOUT)) {
       skipping = key === ABOUT;
       section = skipping ? null : SECTIONS.get(key!) ?? null;
+      companionSection = section === COMPANION_CATEGORY;
       sectionLabel = header[1];
       board = BOARD_HEADER.test(line);
       if (!board) wordHeaders = true;
@@ -341,6 +344,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
     const counted = line.match(COUNT_HEADER);
     if (counted) {
       section = SECTIONS.get(counted[1].toLowerCase()) ?? null;
+      companionSection = false;
       sectionLabel = counted[1];
       wordHeaders = true;
       if (section === COMMANDER_CATEGORY) explicitCommandZone = true;
@@ -438,13 +442,7 @@ export function parseDeckList(text: string, format: Format): ParseResult {
       ignored.push({ line_no: lineNo, name, section: sectionLabel });
       return;
     }
-    if (!format.commanders && categories.some((c) => c.toLowerCase() === "companion")) {
-      ignored.push({ line_no: lineNo, name, section: sectionLabel || COMPANION_CATEGORY });
-      if (!companionIgnored) companionName = name;
-      companionIgnored++;
-      return;
-    }
-    const entry: ParsedLine = { line_no: lineNo, raw, quantity, name, categories };
+    const entry: ParsedLine = { line_no: lineNo, raw, quantity, name, categories, ...(companionSection ? { companion_section: true } : {}) };
     if (printing || finish !== "nonfoil") entry.printing = { set: printing?.[1].toUpperCase() ?? "", number: printing?.[2] ?? "", finish };
     entries.push(entry);
     blocks[block] ??= { labelled: blockLabelled, entries: [] };
@@ -480,11 +478,8 @@ export function parseDeckList(text: string, format: Format): ParseResult {
       "Moxfield keeps a companion under SIDEBOARD:, so sideboard cards go to the maybe list. " +
         "If one of them is the companion, set it as the companion by hand after importing.",
     );
-  const boardIgnored = ignored.length - companionIgnored;
-  if (boardIgnored)
-    notes.push(`${boardIgnored} line${boardIgnored === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${boardIgnored === 1 ? "is" : "are"} left out.`);
-  if (companionIgnored)
-    notes.push(`Companions aren't supported in ${format.name}, so ${companionIgnored === 1 ? `${companionName} is` : `${companionIgnored} companion lines are`} left out.`);
+  if (ignored.length)
+    notes.push(`${ignored.length} line${ignored.length === 1 ? " is" : "s are"} on a board that is not part of a ${format.name} deck (attractions, stickers or contraptions) and ${ignored.length === 1 ? "is" : "are"} left out.`);
   return { entries, unparsed, ignored, notes };
 }
 
@@ -627,7 +622,9 @@ function diffAgainst(
   propose: boolean,
 ): ImportDiff {
   const format = formatOf(deck.format), seats = format.commanders?.max ?? 0;
-  const { entries, unparsed, ignored, notes } = parseDeckList(text, format);
+  const { entries, unparsed, ignored: parsedIgnored, notes: parsedNotes } = parseDeckList(text, format);
+  const ignored = [...parsedIgnored], notes = [...parsedNotes];
+  let companionIgnored = 0, companionName = "";
 
   const slotByName = new Map(slots.map((s) => [s.name.toLowerCase(), s]));
   // The maybe list is not the deck: a pasted card that is only shortlisted
@@ -688,6 +685,16 @@ function diffAgainst(
     // A guessed command zone holds only what could be a commander there.
     if (entry.guessed_commander && !canLeadADeck(card))
       entry.categories = entry.categories.filter((c) => c !== COMMANDER_CATEGORY);
+    // In formats without commanders, a real companion declaration (Companion section,
+    // or [Companion] when not a deck slot) is left out instead of entering the main deck.
+    if (!seats && (entry.companion_section || !slotByName.has("companion"))
+      && entry.categories.some((c) => c.toLowerCase() === "companion")
+      && roleEligibility(card).can_be_companion && entry.quantity === 1) {
+      ignored.push({ line_no: entry.line_no, name: card.name, section: COMPANION_CATEGORY });
+      if (!companionIgnored) companionName = card.name;
+      companionIgnored++;
+      continue;
+    }
     const outside = entry.categories.find((c) => OUTSIDE_CATEGORIES.has(c.toLowerCase()));
     const side = outside?.toLowerCase() === "sideboard" && format.sideboard > 0;
     if (outside && !side) {
@@ -852,6 +859,8 @@ function diffAgainst(
   const cutCount =
     cuts.reduce((total, card) => total + card.quantity, 0) +
     quantityChanges.reduce((total, change) => total + Math.max(0, change.from - change.to), 0);
+  if (companionIgnored)
+    notes.push(`Companions aren't supported in ${format.name}, so ${companionIgnored === 1 ? `${companionName} is` : `${companionIgnored} companion lines are`} left out.`);
 
   return {
     ...(Object.keys(printings).length ? { printings } : {}),

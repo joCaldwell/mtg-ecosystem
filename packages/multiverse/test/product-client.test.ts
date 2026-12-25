@@ -286,6 +286,15 @@ test("copies in two piles save one write at a time, keep the card's limit and lo
   void d.flush(); d.move(-1);
   assert.deepEqual(sent.splice(0), [{ quantity: 1, side: 1, expected_revision: 9 }]);
   await answer(false);
+  // Queued moves do not inherit a newer revision from a concurrent tab's sync.
+  const g = edit(2, 0);
+  g.move(-1); g.move(-1);
+  g.sync({ quantity: 2, side: 1, revision: 3 });
+  const settledG = g.flush();
+  await answer(); // first move resolves at revision 2 (< synced 3)
+  await answer(false); // second move must send expected_revision 2 (rejected by server at rev 3)
+  await settledG;
+  assert.deepEqual([sent.splice(0), shown(g)], [[{ quantity: 1, side: 1, expected_revision: 1 }, { quantity: 0, side: 2, expected_revision: 2 }], [2, 1]]);
   // Switching format updates the limit even while an open panel is subscribed.
   const f = new CopyEdit({ quantity: 1, side: 0, revision: 1 }, 1);
   let told = 0;
@@ -335,4 +344,44 @@ test("proposal review counts only main-deck moves, and Recap offers Rematch afte
   const buttons = (n: any): string[] => !n ? [] : Array.isArray(n) ? n.flatMap(buttons)
     : n.type === "Button" ? [JSON.stringify(n.props.children)] : typeof n === "object" ? buttons(n.props?.children) : [];
   assert.ok(buttons(render(exports.Recap({ gameId: "g1", onClose: () => {} }))).some(b => b.includes("Rematch")));
+});
+
+test("guest card edits enforce expected_revision so a stale Undo cannot delete a promoted card", async () => {
+  const code = ts.transpileModule(readFileSync(new URL("../web/src/api/guest-client.ts", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  class ApiError extends Error { status: number; constructor(status: number, msg: string) { super(msg); this.status = status; } }
+  const sent: string[] = [];
+  let stored: any = null;
+  const exports: Record<string, any> = {};
+  vm.runInNewContext(code, {
+    exports,
+    window: { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} },
+    Event: class { type: string; constructor(type: string) { this.type = type; } },
+    BroadcastChannel: class { postMessage() {} addEventListener() {} removeEventListener() {} },
+    require: (id: string) => {
+      if (id.endsWith("transport.ts")) return {
+        ApiError, localError: (e: unknown) => e,
+        request: async (_m: string, _p: string, body: any) => {
+          sent.push(body.action.kind);
+          return { state: { deck: {}, log: [] }, snapshot: body.deck, summary: { created_at: "", edited_at: "", commanders: [], commander_art: [], card_count: 1, color_identity: "" } };
+        },
+      };
+      if (id.endsWith("guest-library.ts")) return {
+        snapshot: (d: unknown) => d,
+        createGuestDeck: async (c: any) => (stored = { ...c, id: "00000000-0000-4000-8000-000000000001", revision: 1 }),
+        saveGuestDeck: async (d: any) => (stored = { ...d, revision: d.revision + 1 }),
+        readGuestDeck: async () => stored, listGuestDecks: async () => stored ? [stored] : [],
+      };
+      return {};
+    },
+  });
+  const guest = exports.guestMethods({});
+  const { state: created } = await guest.createDeck("Mine", "modern");
+  const id = created.deck.id;
+  const { state: shortlisted } = await guest.addCard(id, "id-forest", { maybe: true });
+  await guest.updateCard(id, "id-forest", { maybe: false });
+  assert.equal(stored.revision, 3);
+  await assert.rejects(guest.removeCard(id, "id-forest", shortlisted.deck.revision), { status: 409 });
+  await assert.rejects(guest.updateCard(id, "id-forest", { quantity: 1, expected_revision: shortlisted.deck.revision }), { status: 409 });
+  assert.deepEqual(sent, ["read", "add", "patch"]);
 });

@@ -507,7 +507,6 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
   // later role change may be what frees. Rows run latest first, so a card's
   // last word here is the role it had before the act.
   const roles = new Map<string, Role>();
-  const moved = new Set<(typeof rows)[number]>();
   const remaining = new Map<string, { quantity: number; side: number }>();
 
   for (let i = 0; i < rows.length; i++) {
@@ -518,7 +517,6 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
     let held = remaining.get(r.oracle_id);
     if (!held) remaining.set(r.oracle_id, held = current && !current.maybe ? { quantity: current.quantity, side: current.side } : { quantity: 0, side: 0 });
     if (r.action === "add") {
-      if (moved.has(r)) continue;
       const pile = side ? "side" : "quantity";
       if (!current || current.maybe || !held[pile]) {
         skipped.push(`${r.card_name} is no longer in the ${side ? "sideboard" : "deck"}`);
@@ -535,16 +533,17 @@ export function undo(db: Database, actor: Actor, logId: number, options: { parti
       }
     } else if (r.action === "cut") {
       const b = before as Partial<CutBefore>;
-      // A move logs its add before its cut, so in reverse id order its add lies ahead.
-      const arrived = rows.slice(i + 1).find(o => !moved.has(o) && o.action === "add" && o.oracle_id === r.oracle_id && !!o.side !== side && o.quantity === r.quantity);
+      // A move logs its add immediately before its cut, so in reverse id order its add is the next row.
+      const next = rows[i + 1];
+      const arrived = next && next.action === "add" && next.oracle_id === r.oracle_id && !!next.side !== side && next.quantity === r.quantity;
       if (side && !restored.sideboard) {
         skipped.push(`A ${restored.name} deck has no sideboard for ${r.card_name}`);
-        if (arrived) moved.add(arrived);
+        if (arrived) i++;
         continue;
       }
       // An add to the other pile beside this cut was a move, and goes back as one.
       if (arrived) {
-        moved.add(arrived);
+        i++;
         const from = side ? "quantity" : "side", to = side ? "side" : "quantity";
         const quantity = Math.min(r.quantity, held[from]);
         if (quantity) {
