@@ -262,8 +262,10 @@ fn damage_source_facts(
             let controller = facts.controller;
             (facts, controller)
         }
-        // CR 608.2h: the permanent an earlier step left, or as it last was.
-        Ref::Past {
+        // CR 608.2h: the permanent an earlier step left, or the one the source
+        // is attached to, or as it last was.
+        Ref::AttachedTo
+        | Ref::Past {
             of: Past::Step { .. },
             role: StepRole::Objects,
             ..

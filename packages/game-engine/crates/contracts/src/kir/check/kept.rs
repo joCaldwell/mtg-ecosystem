@@ -456,8 +456,12 @@ impl Walk<'_, '_> {
     pub(super) fn earlier_permanents(&self, what: &SetExpr) -> bool {
         what.kept_id().is_some_and(|id| {
             let supply = self.producer(id).and_then(|step| step.supply.as_ref());
-            supply
-                .is_some_and(|supply| supply.permanents() && supply.live(id).as_ref() == Some(what))
+            // CR 608.2c: "a creature dealt damage this way" is some of them.
+            let mut all = what.clone();
+            if let SetExpr::Past { filter, .. } = &mut all {
+                *filter = Pred::default();
+            }
+            supply.is_some_and(|supply| supply.permanents() && supply.live(id) == Some(all))
         })
     }
 

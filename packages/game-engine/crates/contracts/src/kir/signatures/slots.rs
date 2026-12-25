@@ -69,6 +69,7 @@ const DAMAGE_SLOTS: &[OperandSlot] = &[
         field: "source",
         accepts: &[
             OperandClass::Source,
+            OperandClass::Attached,
             OperandClass::Target,
             OperandClass::EventObject,
             OperandClass::Bound,
