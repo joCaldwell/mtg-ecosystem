@@ -8,6 +8,7 @@ import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, pool
 import { waitingCount } from "../web/src/domain/inbox.ts";
 import { DEFAULT_FORMAT, formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
+import { CopyEdit, type Copies } from "../web/src/domain/copies.ts";
 import { move, pilesOf } from "../web/src/domain/sideboarding.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
@@ -225,4 +226,32 @@ test("sideboarding counts both piles, says what is wrong with each and keeps a c
   assert.deepEqual(pilesOf(pool, out, format).deck.cards.map(({ card, count }) => [card.oracle_id, count]), [["a", 59], ["b", 0]]);
   assert.deepEqual(seen(move(out, "c", "deck")), [60, null, 15, null]);
   assert.equal(pilesOf(pool, move(move({}, "a", "sideboard"), "a", "deck"), format).sideboard.cards.some(({ card }) => card.oracle_id === "a"), true);
+});
+
+test("copies in two piles save one write at a time, keep the card's limit and lose no step or move", async () => {
+  const sent: Partial<Copies>[] = [], answers: ((ok: boolean) => void)[] = [];
+  const edit = (quantity: number, side: number) => {
+    let held = { quantity, side };
+    const copies = new CopyEdit(held, 4);
+    copies.save = change => new Promise(resolve => { sent.push(change); answers.push(ok => { if (ok) held = { ...held, ...change }; resolve(ok ? held : null); }); });
+    return copies;
+  };
+  const answer = async (ok = true) => { answers.shift()!(ok); await new Promise(setImmediate); };
+  // Two moves, then a step back to the count first saved, all while the first write is under way.
+  const a = edit(2, 0);
+  a.move(-1); a.move(-1); a.set("quantity", 2);
+  const settled = a.flush();
+  await answer(); await answer(); await settled;
+  assert.deepEqual([sent.splice(0), a.shown], [[{ quantity: 1, side: 1 }, { quantity: 2, side: 2 }], { quantity: 2, side: 2 }]);
+  // The limit counts what the other pile was just given, and a refused number moves nothing.
+  const b = edit(2, 1);
+  assert.deepEqual([b.set("quantity", 3), b.set("side", 2), b.shown], [true, false, { quantity: 3, side: 1 }]);
+  b.move(1);
+  await answer();
+  assert.deepEqual([sent.splice(0), b.set("side", 1), b.set("quantity", 0)], [[{ quantity: 4, side: 0 }], false, false]);
+  // A failed write shows what is saved, and what waited behind it is not sent.
+  const c = edit(2, 0);
+  c.move(-1); c.set("side", 2);
+  await answer(false);
+  assert.deepEqual([sent.splice(0), c.shown, c.idle], [[{ quantity: 1, side: 1 }], { quantity: 2, side: 0 }, true]);
 });

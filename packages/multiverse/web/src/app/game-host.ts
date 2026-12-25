@@ -150,11 +150,22 @@ async function withImagesPaused(start: () => Promise<GameLaunchResult>) {
     release();
   }
 }
-const launchGameWithPause = (request: LaunchRequest) => withImagesPaused(() => api.launchGame(request));
+/** Starts already sent: asked again, each finds what it began. */
+const sentStarts = new Set<string>();
+/** The site closes an open match when something else starts, so a page that has
+ * not heard of one, begun in another tab, asks before its first try. */
+async function unlessMatchOpen(requestId: string): Promise<void> {
+  if (!sentStarts.has(requestId) && (await api.openMatch()).match?.next) {
+    bumpSavedGames();
+    throw new ApiError(409, "You have a match open. Continue or end it on Play first.");
+  }
+  sentStarts.add(requestId);
+}
+const launchGameWithPause = (request: LaunchRequest) => withImagesPaused(async () => { await unlessMatchOpen(request.requestId); return api.launchGame(request); });
 /** The next game of a match, or its first once its player chose who starts. */
 export const nextMatchGame = (...next: Parameters<typeof api.nextMatchGame>) => withImagesPaused(() => api.nextMatchGame(...next));
 /** Plays a game's lineup, or its whole match, again; the site knows its decks. */
-export const playAgain = (gameId: string, requestId: string) => withImagesPaused(() => api.playAgain(gameId, requestId));
+export const playAgain = (gameId: string, requestId: string) => withImagesPaused(async () => { await unlessMatchOpen(requestId); return api.playAgain(gameId, requestId); });
 
 function beginLaunch(request: LaunchRequest, onCreated?: () => void): boolean {
   if (typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches) return false;

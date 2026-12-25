@@ -2,7 +2,7 @@ import { findFormat, FORMATS, wrongSize } from "@mtg-ecosystem/deck-builder/form
 import { useFolders } from "../../app/Folders.tsx";
 import { usePlaySetup } from "../../app/PlaySetup.tsx";
 import { useEffect, useMemo, useState } from "react";
-import { api, type GameServersView } from "../../api/client.ts";
+import { api, ApiError, type GameServersView } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { type PlaySelection, href, navigate } from "../../app/routes.ts";
@@ -57,7 +57,9 @@ function Setup({ deckId: requested, precon: requestedPrecon, format: requestedFo
   useEffect(() => {
     if (!open) return;
     const timer = setInterval(() => {
-      if (!document.hidden) void api.getGame(open.id).then(({ game }) => { if (game.state !== open.state) games.reload(); }, () => {});
+      if (!document.hidden) void api.getGame(open.id).then(
+        ({ game }) => { if (game.state !== open.state || !openGame([game])) games.reload(); },
+        error => { if (error instanceof ApiError && error.status === 404) games.reload(); });
     }, 3_000);
     return () => clearInterval(timer);
   }, [open?.id, open?.state, games.reload]);
