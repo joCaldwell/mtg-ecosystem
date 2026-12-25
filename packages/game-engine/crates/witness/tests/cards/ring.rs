@@ -34,7 +34,13 @@ fn choosing_again_counts_without_a_second_grant() {
     );
     exec(
         &mut g,
-        "cast 0; pay 4; choice; recover; pick 0; settle; cast 1; pay 5; choice; pick 0; settle; recover; chk life 0=36",
+        "cast 0; pay 4; choice; recover",
+    );
+    let asked = g.observe_seat(0).decision_context.unwrap().prompt;
+    assert_eq!(asked, "Choose your Ring-bearer");
+    exec(
+        &mut g,
+        "pick 0; settle; cast 1; pay 5; choice; pick 0; settle; recover; chk life 0=36",
     );
     let v = g.observe_seat(1).view;
     assert_eq!(v.players[0].temptations, 2.into());

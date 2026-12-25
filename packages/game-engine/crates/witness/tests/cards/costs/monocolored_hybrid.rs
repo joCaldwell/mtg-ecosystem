@@ -7,6 +7,7 @@ use mtg_witness::{exec, outcome, record, setup};
 const SPECTRAL_PROCESSION: &str = record!("376271a6-80f0-47a6-990a-5ec5517aae42");
 const PEARL_MEDALLION: &str = record!("19015380-1332-4960-8cc6-0732009525a2");
 const MERROW_SKYSWIMMER: &str = record!("d709f396-021f-49eb-adb5-374aa790eaae");
+const PHYREXIAN_ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
 
 fn develop_hybrid(g: &mut Game) -> Vec<Candidate<Rules>> {
     let prepared = g.prepared.clone();
@@ -77,6 +78,21 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
         &mut g,
         "cast 0; hyb W,W; reserve 2; announce U,U; req; chk cost=2+U,U; restore; pay 3,4,5; chk zone 0=S; chk tap 2=y",
     );
+    // A source that is used up doesn't ask for the colors before it pays.
+    let mut g = setup(
+        &[MERROW_SKYSWIMMER, PHYREXIAN_ALTAR],
+        "any; 0H Merrow Skyswimmer; 0B Phyrexian Altar; 0B Storm Crow; 0B Island*4",
+    );
+    exec(&mut g, "cast 0");
+    let hint = g.observe_seat(0).decision.unwrap().mana_hint;
+    assert!(matches!(
+        hint,
+        Some(mtg_core::ManaHint::CostOutcomes {
+            announce: Some(_),
+            ..
+        })
+    ));
+
     // A tap that needn't move leaves the new symbol to the mana picked for it.
     let mut g = setup(
         &[MERROW_SKYSWIMMER],

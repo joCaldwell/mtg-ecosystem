@@ -638,18 +638,23 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
             open.push((i as u32, total));
         }
     }
+    // CR 107.4f: a two-color Phyrexian symbol can't be turned while paying.
+    let turns = (txn.entry_hybrid_symbols(entry).ok()?.iter()).all(|symbol| {
+        symbol.colors.len() < 3 || !symbol.colors.contains(&HybridPayment::PayTwoLife)
+    });
     let announce = match open.as_slice() {
         _ if !free || !cast.origin.is_spell() || !txn.cancellable(player).ok()? => None,
         [(i, _)] => Some(*i),
-        _ => any_colors(txn, player, &purse, &open),
+        _ if turns => any_colors(txn, player, &purse, &open),
+        _ => None,
     };
     Some(ManaHint::CostOutcomes { short, announce })
 }
 
 /// CR 601.2f, 107.4e: of `open` outcomes whose totals differ only in color,
 /// which no text can read, the one that takes the most floating mana, then
-/// leaves the most of the color it leaves least of. None when mana of such a
-/// color may come with a rule or a price: then the color is the player's say.
+/// leaves the most of the color it leaves least of. What a source charges for
+/// a color is no reason to ask: the player turns each symbol until mana is made.
 fn any_colors(
     txn: &RulesTxn,
     player: PlayerId,
@@ -669,33 +674,7 @@ fn any_colors(
         return None;
     }
     let asks = |total: &ManaCost, color| total.colored.iter().filter(|c| **c == color).count();
-    let varies = |color: Color| {
-        totals
-            .iter()
-            .any(|(_, t)| asks(t, color) != asks(first, color))
-    };
     let pool = &txn.state.rules.players[usize::from(player.0)].mana;
-    if (pool.iter()).any(|unit| unit.kind.rule.is_some() && varies(unit.kind.color)) {
-        return None;
-    }
-    for candidate in txn.beginning_candidates(player, false).ok()? {
-        let Candidate::Action {
-            action: Action::ActivateMana { object },
-        } = candidate
-        else {
-            continue;
-        };
-        for option in txn.mana_options(player, object, None) {
-            let known = !option.outputs.is_empty();
-            let free = !option.restricted
-                && option.then <= mtg_view::ManaSteps::Harmless
-                && (option.effects.iter())
-                    .all(|effect| matches!(effect, mtg_view::ManaEffect::Step { .. }));
-            if !free && (!known || option.outputs.iter().flatten().any(|c| varies(*c))) {
-                return None;
-            }
-        }
-    }
     let floating = |total: &ManaCost| -> usize {
         let taken = |unit: &mtg_contracts::ManaUnit| {
             asks(total, unit.kind.color).min(unit.amount.to_usize().unwrap_or(usize::MAX))
