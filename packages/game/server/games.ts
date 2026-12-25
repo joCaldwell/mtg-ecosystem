@@ -186,7 +186,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     return Object.keys(looks).length ? looks : undefined;
   }
 
-  /** Starts a game from a board, `opponents` in seats 1-3. `deckId` is the deck
+  /** Starts a game from a board, `opponents` in every seat but 0. `deckId` is the deck
    * whose playtest the board came from. */
   async function launchBoard(actor: Actor, board: BoardStart, opponents: Opponents, deckId: number, requestId: string, server?: string, printings?: Record<string, string>): Promise<GameLaunchResult<BoardAdmission>> {
     if (closed) return { admission: unavailable("native_unavailable") };

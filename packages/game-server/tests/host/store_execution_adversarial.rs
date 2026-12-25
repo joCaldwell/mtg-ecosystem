@@ -29,6 +29,7 @@ impl Directory {
     fn open(&self) -> MatchStore {
         MatchStore::open(
             &self.0,
+            mtg_core::Seating::of(4).unwrap(),
             &json!({"trusted_execution_fixture":1}),
             0,
             &format!("{:064x}", 0),
@@ -73,7 +74,7 @@ fn transition(store: &MatchStore) -> Transition {
         record: json!({"trusted_transition":expected.sequence+1}),
         expected,
         command: None,
-        publications: std::array::from_fn(|_| vec![]),
+        publications: mtg_core::Seating::of(4).unwrap().seats(|_| vec![]),
         execution_updates: vec![],
     }
 }
@@ -229,6 +230,7 @@ fn forged_out_of_domain_rows_in_all_four_tables_fail_load_before_generation_chan
             drop(sql);
             let failure = MatchStore::open(
                 &d.0,
+                mtg_core::Seating::of(4).unwrap(),
                 &json!({"trusted_execution_fixture":1}),
                 0,
                 &format!("{:064x}", 0),

@@ -170,7 +170,7 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .collect()
 }
 
-/// A new match's catalog: the definitions its four admissible decks hold, or
+/// A new match's catalog: the definitions its admissible decks hold, or
 /// `board_catalog`'s (`MatchStart::prepare` judges the board), with their
 /// pinned source text attached for the presentation.
 pub fn projection(

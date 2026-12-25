@@ -70,7 +70,7 @@ mod admission {
             engine_build_id: mtg_server::ENGINE_BUILD.id.into(),
             server_build_id: mtg_server::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
-            decks: p.decks.clone().four_seats().map(|deck| SeatDeck {
+            decks: p.decks.clone().map(|deck| SeatDeck {
                 commanders: deck.commanders,
                 cards: deck.cards,
                 fill: false,
@@ -111,14 +111,16 @@ mod auth {
 
     #[test]
     fn random_capabilities_are_seat_match_and_operator_scoped() {
-        let (mut hashes, secrets) = CredentialHashes::issue("a123").unwrap();
+        let (mut hashes, secrets) =
+            CredentialHashes::issue("a123", mtg_core::Seating::of(4).unwrap()).unwrap();
         for (seat, token) in secrets.seats.iter().enumerate() {
             assert_eq!(hashes.authenticate_seat(token), Some(seat as u8));
             assert!(!hashes.authenticate_operator(token));
         }
         assert!(hashes.authenticate_operator(&secrets.operator));
         assert!(hashes.authenticate_seat(&secrets.operator).is_none());
-        let (other, _) = CredentialHashes::issue("b456").unwrap();
+        let (other, _) =
+            CredentialHashes::issue("b456", mtg_core::Seating::of(4).unwrap()).unwrap();
         for token in &secrets.seats {
             assert!(other.authenticate_seat(token).is_none());
         }
@@ -378,7 +380,7 @@ mod broker {
             supervisor_admission: Arc::new(Semaphore::new(1)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             draft_admission: Arc::new(Semaphore::new(1)),
-            heads: Arc::new(watch::Sender::new(Some([0; 4]))),
+            heads: Arc::new(watch::Sender::new(Some([0; 4].into()))),
             running: Arc::new(watch::Sender::new(false)),
         }
     }
@@ -439,7 +441,7 @@ mod broker {
                 reason: mtg_server::protocol::RejectionReason::Cancelled,
             },
             status: ExecutionStatus::Waiting,
-            heads: [0; 4],
+            heads: [0; 4].into(),
         };
         for sender in item.replies {
             sender.send(Ok(result.clone())).unwrap();
@@ -450,10 +452,10 @@ mod broker {
     #[tokio::test]
     async fn long_polls_wake_on_their_seats_commit_not_a_timer() {
         let broker = idle();
-        let commit = |heads| {
+        let commit = |heads: [u64; 4]| {
             broker.publish_heads(&WorkerReply::Advanced {
                 status: ExecutionStatus::Waiting,
-                heads,
+                heads: heads.into(),
             })
         };
         let soon = || tokio::time::Instant::now() + Duration::from_millis(50);
@@ -474,7 +476,7 @@ mod broker {
         let mut status = ExecutionStatus::Waiting;
         let running = |status| WorkerReply::Advanced {
             status,
-            heads: [9, 6, 0, 0],
+            heads: [9, 6, 0, 0].into(),
         };
         broker.observe(&mut status, &running(ExecutionStatus::Running));
         let settling = tokio::spawn({
@@ -565,7 +567,8 @@ mod broker {
             }
         };
         let opening = request_at(fixture.worker.resume(0).unwrap());
-        let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
+        let (credentials, capabilities) =
+            CredentialHashes::issue("a1", mtg_core::Seating::of(4).unwrap()).unwrap();
         let broker = idle();
         *broker.reader.lock().unwrap() = Some(fixture.reader());
         let host = Host::new(vec![
@@ -1114,7 +1117,7 @@ mod lifecycle {
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
             start: BindingStart::Decks {
-                decks: p.decks.clone().four_seats(),
+                decks: p.decks.clone(),
                 looks: Default::default(),
             },
             human_origin: "http://127.0.0.1:8787".into(),
@@ -1486,7 +1489,7 @@ mod process {
                 tasks_max: 32,
             },
             status: ExecutionStatus::Running,
-            heads: [0; 4],
+            heads: [0; 4].into(),
             read: mtg_server::store::ReadDescriptor {
                 generation: 1,
                 bootstrap_sha256: "a".repeat(64),
@@ -1525,7 +1528,7 @@ mod process {
                     tasks_max: ipc::TASKS_MAX,
                 },
                 status: ExecutionStatus::Running,
-                heads: [0; 4],
+                heads: [0; 4].into(),
                 read: f.worker.read_descriptor().unwrap(),
             },
             status: ExecutionStatus::Running,
@@ -2506,28 +2509,54 @@ mod worker {
         let stalled = PauseReason::AutomationFailed;
         assert_eq!(worker.host.phase, WorkerPhase::Paused { reason: stalled });
     }
-    #[test]
-    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
-        let temp = Temp::new();
+    /// A match of `players` of the dynamic profile, on exactly its decks' cards.
+    fn dynamic_match(players: usize) -> (Temp, Catalog, Worker) {
         let mut config = super::pod_config();
         config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
-        // The match catalog is exactly the decks' cards.
+        let decks = config.decks.iter().cycle().take(players).cloned();
+        config.decks = mtg_core::Seats::from_vec(decks.collect()).unwrap();
         let mut projection = catalog();
-        projection.definitions.retain(|d| {
-            config
-                .decks
-                .iter()
-                .flat_map(|deck| &deck.cards)
-                .any(|row| row.oracle_id == d.oracle_id)
-        });
-        let mut worker = Worker::create(
-            &temp.pod(),
-            projection.clone(),
-            config,
-            "a1",
-            Instant::now(),
-        )
-        .unwrap();
+        let rows = || config.decks.iter().flat_map(|deck| &deck.cards);
+        (projection.definitions).retain(|d| rows().any(|row| row.oracle_id == d.oracle_id));
+        let (temp, now) = (Temp::new(), Instant::now());
+        let worker = Worker::create(&temp.pod(), projection.clone(), config, "a1", now).unwrap();
+        (temp, projection, worker)
+    }
+    #[test]
+    fn matches_of_two_and_of_six_take_answers_restart_and_play_on() {
+        for (players, modes) in [(2, "person,bot"), (6, "person,bot,bot,bot,bot,bot")] {
+            let (temp, projection, mut worker) = dynamic_match(players);
+            let mut policy = mtg_server::policy::Scripted::default();
+            let mut play = |worker: &mut Worker, ids: std::ops::Range<u64>| {
+                worker.set_automation(super::seats(modes));
+                for id in ids {
+                    while worker.step(now(worker), Worker::advance).unwrap()
+                        == ExecutionStatus::Running
+                    {}
+                    let observation = observe(&worker.game, 0).unwrap();
+                    let token = observation.decision.as_ref().unwrap().id.clone();
+                    let answer = scripted_answer(0, &observation, &mut policy, id);
+                    let command = request(worker, 0, id, CommandBody::Decision { token, answer });
+                    let result = worker.submit(0, command, now(worker)).unwrap();
+                    assert!(matches!(result, SubmissionResult::Accepted { .. }));
+                }
+                observe(&worker.game, 0).unwrap().view
+            };
+            let before = play(&mut worker, 1..20);
+            assert_eq!(before.players.len(), players);
+            assert!(worker.stream_page(players as u8, 0, 32).is_err());
+            let head = worker.head.clone();
+            drop(worker);
+            let mut worker =
+                Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
+            assert_eq!(worker.head, head);
+            assert_eq!(observe(&worker.game, 0).unwrap().view, before);
+            assert!(play(&mut worker, 20..30).turn.number >= before.turn.number);
+        }
+    }
+    #[test]
+    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
+        let (temp, projection, mut worker) = dynamic_match(4);
         worker.set_automation(super::seats("bot,passive,bot,bot"));
         let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
         for _ in 0..10_000 {
@@ -2689,7 +2718,7 @@ mod worker {
     fn a_card_shows_its_look_to_who_can_see_it_and_nothing_else_changes() {
         let config = super::pod_config();
         let look = |oracle_id: &str, copy| format!("{}-{copy}", &oracle_id[..8]);
-        let looks = config.decks.clone().four_seats().map(|deck| {
+        let looks = config.decks.iter().map(|deck| {
             let rows = deck.cards.iter().map(|row| {
                 let looked = row.count / (1 + u32::from(row.oracle_id == FOREST));
                 let copies = (0..looked).map(|copy| Some(look(&row.oracle_id, copy % 2)));
@@ -2697,6 +2726,7 @@ mod worker {
             });
             rows.collect::<std::collections::BTreeMap<_, _>>()
         });
+        let looks = looks.collect::<Vec<_>>();
         let mut many = looks.clone();
         (many[0].values_mut().next().unwrap()).extend(vec![None; 100]);
         let start = |looks| MatchStart::Decks {
@@ -3843,7 +3873,7 @@ mod worker {
             let mut cursor = ReplayCursor {
                 game: initial_game.fork(),
                 host: initial_host.clone(),
-                recent: Recent::default(),
+                recent: Recent::new(initial_game.seating(), Default::default()),
                 expected_head: initial_head.clone(),
                 forced_fault: None,
             };
@@ -3892,7 +3922,7 @@ mod worker {
     #[test]
     fn snapshot_and_tail_recovery_matches_a_full_replay() {
         use mtg_core::PayAnswer::Finish;
-        use mtg_server::policy::{Scripted, Seats};
+        use mtg_server::policy::Scripted;
         let (temp, mut worker) = create();
         worker.set_automation(super::seats("bot,bot,bot,bot"));
         while worker.snapshot_sequence == 0 {
@@ -3904,7 +3934,7 @@ mod worker {
                 .unwrap();
         }
         // Snapshot at Pay::Finish, then replay an advance with unchanged views.
-        worker.set_automation(Seats::scripted(Default::default()));
+        worker.set_automation(super::seats("person,person,person,person"));
         let (mut policy, mut id) = (Scripted::default(), 1u64);
         let (seat, body) = loop {
             let (seat, dec) = decision(&worker);

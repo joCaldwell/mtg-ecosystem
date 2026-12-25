@@ -17,7 +17,7 @@ pub(crate) struct WorkerTransition {
     pub state_sha256: Option<String>,
     pub record_json: String,
     pub command: Option<PreparedCommandCommit>,
-    pub publications: [Vec<crate::views::Encoded>; 4],
+    pub publications: mtg_core::Seats<Vec<crate::views::Encoded>>,
     pub execution_updates: Vec<ExecutionUpdate>,
 }
 pub(crate) fn execution_status_json(status: &CommandExecutionStatus) -> &'static str {

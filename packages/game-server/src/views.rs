@@ -13,7 +13,7 @@
 use crate::protocol::ViewChanges;
 use crate::{protocol::Publication, store::MAX_VIEW_BYTES};
 use mtg_contracts::sha256;
-use mtg_core::CommittedObservation;
+use mtg_core::{CommittedObservation, Seating, Seats};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -317,12 +317,20 @@ impl Encoded {
 }
 
 /// One transition's publications per seat and each changed seat's new view.
-#[derive(Default)]
 #[doc(hidden)]
 pub struct Staged {
-    pub rows: [Vec<Encoded>; 4],
-    pub views: [Option<CommittedObservation>; 4],
-    pub ready_observations: [Option<CommittedObservation>; 4],
+    pub rows: Seats<Vec<Encoded>>,
+    pub views: Seats<Option<CommittedObservation>>,
+    pub ready_observations: Seats<Option<CommittedObservation>>,
+}
+impl Staged {
+    pub fn new(seating: Seating) -> Self {
+        Self {
+            rows: seating.seats(|_| vec![]),
+            views: seating.seats(|_| None),
+            ready_observations: seating.seats(|_| None),
+        }
+    }
 }
 
 fn turn(view: &Map<String, Value>) -> Option<&Value> {

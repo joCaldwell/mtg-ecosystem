@@ -2620,8 +2620,6 @@
           "items": {
             "$ref": "#/$defs/BoardSeat"
           },
-          "maxItems": 4,
-          "minItems": 4,
           "type": "array"
         },
         "step": {
@@ -2699,8 +2697,6 @@
           "items": {
             "$ref": "#/$defs/BoardSeatOutbound"
           },
-          "maxItems": 4,
-          "minItems": 4,
           "type": "array"
         },
         "step": {
@@ -9991,8 +9987,8 @@
           "items": {
             "$ref": "#/$defs/Decklist"
           },
-          "maxItems": 4,
-          "minItems": 4,
+          "maxItems": 6,
+          "minItems": 2,
           "type": "array"
         },
         "engine_build_id": {

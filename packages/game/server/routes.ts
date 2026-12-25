@@ -1,6 +1,6 @@
 import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
-import type { Opponents, SeatChoice } from "../shared/contracts.ts";
+import { seatCountOk, type Opponents, type SeatChoice } from "../shared/contracts.ts";
 import type { BoardStart } from "@multiverse/game-server-sdk";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
@@ -40,17 +40,17 @@ function board(value: unknown): BoardStart {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ServiceError("That is not a board.");
   return value as BoardStart;
 }
-/** One mode for each of seats 1-3, an unused seat's included. */
+/** One mode for each seat but 0, an unused seat's included. */
 function opponents(value: unknown): Opponents {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each of the three opponents plays.");
+  if (!Array.isArray(value) || !seatCountOk(value.length + 1) || !value.every(mode => mode === "bot" || mode === "passive")) throw new ServiceError("Choose how each opponent plays.");
   return value as Opponents;
 }
-/** Four seats: seat 0 is the human's deck; seats 1–3 are explicit bot seats. */
+/** Seat 0 is the human's deck; every other seat is an explicit bot seat. */
 function seats(value: unknown): SeatChoice[] {
-  if (!Array.isArray(value) || value.length !== 4) throw new ServiceError("Choose a deck for each of the four seats.");
+  if (!Array.isArray(value) || !seatCountOk(value.length)) throw new ServiceError("Choose a deck for each of two to six players.");
   return value.map((seat, index) => {
     const controller = index === 0 ? "human" as const : "bot" as const;
-    if (!seat || typeof seat !== "object") throw new ServiceError("Choose a deck for each of the four seats.");
+    if (!seat || typeof seat !== "object") throw new ServiceError("Choose a deck for each of two to six players.");
     if ("precon" in seat) return { precon: num(seat.precon, "precon", 1), controller };
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision"), controller };
   });

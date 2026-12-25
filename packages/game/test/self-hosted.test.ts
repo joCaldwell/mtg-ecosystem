@@ -99,7 +99,7 @@ test("a board is checked and started on the owner's server over the relay", asyn
     assert.deepEqual((await post("/api/games/board/check", {})).admission, { state: "refused", refusals });
     f.local.checkBoard = check;
     const launch = (last: string) => post("/api/games", { opponents: ["bot", "passive", last], deck_id: f.deck, request_id: "self_hosted_board_01" });
-    assert.match((await launch("person")).error, /opponents/);
+    assert.match((await launch("person")).error, /opponent/);
     const { game } = await launch("bot");
     assert.deepEqual([game.state, game.bots], ["active", null]);
     assert.ok(f.calls.includes('board:[{"turn":3},["bot","passive","bot"]]'));

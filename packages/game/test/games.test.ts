@@ -114,6 +114,20 @@ test("request retries and concurrent retries deduplicate; changed input conflict
   } finally { await f.coordinator.close(); f.db.close(); }
 });
 
+test("games of two and of six launch, and their status names exactly their seats", async () => {
+  for (const [players, winner] of [[2, 1], [6, 5], [2, 2]] as const) {
+    const f = fixture();
+    try {
+      const [seat] = f.seats(), bots = players - 1;
+      f.setStatus({ consumers: Array(bots).fill("running") });
+      const { id } = (await f.coordinator.launch(OWNER, Array(players).fill(seat), key)).game!;
+      assert.equal(f.ensured[0]!.bots!.length, bots);
+      f.setStatus({ outcome: { kind: "win", winner } }); await f.coordinator.tick();
+      assert.deepEqual((await f.coordinator.get(OWNER, id)).outcome, winner < players ? { kind: "win", winner } : null);
+    } finally { await f.coordinator.close(); f.db.close(); }
+  }
+});
+
 test("player and bot seats play filled precons, and a seat's unplayable cards come back named", async () => {
   const f = fixture();
   try {

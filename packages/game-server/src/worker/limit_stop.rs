@@ -5,7 +5,7 @@ use super::{HostState, PauseReason, RuleFaultDiagnostic, WorkerPhase, observe_ru
 use crate::protocol::{
     CommandBody, CommandEnvelope, GoOnOffer, LimitKind, LimitStop, PilotNamed, RejectionReason,
 };
-use mtg_core::{Game, PermittedView, PlayerId, RuleFault};
+use mtg_core::{Game, PermittedView, PlayerId, RuleFault, Seats};
 use serde::{Deserialize, Serialize};
 
 pub(super) const PHASE: WorkerPhase = WorkerPhase::Paused {
@@ -24,7 +24,7 @@ pub struct LimitStopState {
     /// The room Go on asks for.
     pub to: Option<u32>,
     /// What was resolving, as each seat's own view names it.
-    pub causes: [Option<PilotNamed>; 4],
+    pub causes: Seats<Option<PilotNamed>>,
 }
 impl LimitStopState {
     fn limit(&self) -> (LimitKind, Option<u32>) {
@@ -91,10 +91,10 @@ pub fn cause(view: &PermittedView, at: usize) -> Option<PilotNamed> {
     (!named.face_down && named != PilotNamed::default()).then_some(named)
 }
 /// What was resolving on `candidate`, by each seat's own view of it.
-fn causes(candidate: &Game) -> [Option<PilotNamed>; 4] {
-    std::array::from_fn(|seat| {
+fn causes(candidate: &Game) -> Seats<Option<PilotNamed>> {
+    candidate.seating().seats(|seat| {
         let at = candidate.fault_entry()?;
-        cause(&observe_rules(candidate, seat as u8).ok()?.view, at)
+        cause(&observe_rules(candidate, seat.0).ok()?.view, at)
     })
 }
 /// Stops `host` at the typed limit `candidate` faulted at.
@@ -102,7 +102,7 @@ pub(super) fn pause(host: &mut HostState, candidate: &Game, diagnostic: RuleFaul
     let mut stop = LimitStopState {
         diagnostic,
         to: None,
-        causes: Default::default(),
+        causes: host.ready.map_ref(|_| None),
     };
     let (limit, _) = stop.limit();
     if !matches!(limit, LimitKind::History | LimitKind::Other) {
@@ -127,7 +127,7 @@ pub(super) fn pause_at_view(host: &mut HostState, game: &Game) {
             boundary: game.rule_boundary(),
         },
         to: None,
-        causes: Default::default(),
+        causes: host.ready.map_ref(|_| None),
     });
 }
 

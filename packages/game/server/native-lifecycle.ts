@@ -40,7 +40,7 @@ type NativeStart =
   | { board: { board: BoardStart; looks?: Record<string, string>; opponents: GameRecord["opponents"] } };
 const MAX_PRESENTATION_CACHE = 16;
 /** Rust `start::MAX_START_BYTES`: a saved board. */
-const MAX_START_BYTES = 1024 * 1024;
+const MAX_START_BYTES = 1536 * 1024;
 /** The board a rules error left (Rust `KEPT_BOARD_FILE`): a saved board's cards with all the game did to them. */
 const MAX_KEPT_BYTES = 8 * MAX_START_BYTES;
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
@@ -422,7 +422,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeLi
           await state.ready.catch(() => {});
         }
         // The exact persisted native unit must be quiescent even when ensure's
-        // response/process ownership was lost; its worker plays seats 1-3.
+        // response/process ownership was lost; its worker plays every other seat.
         await joinProcess(options.executable, ["lifecycle-join", directory]);
         running.delete(game.id);
         // The owner removed the game, or deleted their account: nothing of it stays.

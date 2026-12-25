@@ -115,7 +115,7 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
             directory: directory.clone(),
             catalog: catalog_path,
             config: None,
-            automation: Default::default(),
+            automation: mtg_server::policy::Automation::persons(mtg_core::Seating::of(4).unwrap()),
         },
         Duration::from_secs(120),
     )
@@ -125,7 +125,8 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
     let unit = process.unit().to_owned();
     let cgroup = process.ready().limits.cgroup.clone();
     let (broker, actor) = Broker::start(process);
-    let (credentials, capabilities) = CredentialHashes::issue("a1").unwrap();
+    let (credentials, capabilities) =
+        CredentialHashes::issue("a1", mtg_core::Seating::of(4).unwrap()).unwrap();
     let manifest = PublicManifest::new("a1".into(), &catalog, &config.into()).unwrap();
     let host = Host::new(vec![
         HostedMatch::new(credentials, manifest, catalog, broker.clone()).unwrap(),

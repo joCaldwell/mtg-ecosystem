@@ -16,14 +16,14 @@ use crate::protocol::{
     SubmissionResult,
 };
 use crate::store::{
-    CommitResult, ExecutionUpdate, MAX_RECORD_BYTES, PreparedCommandCommit, WorkerTransition,
-    durable_record_bound_len,
+    CommitResult, ExecutionUpdate, MAX_OUTSTANDING, MAX_RECORD_BYTES, PreparedCommandCommit,
+    WorkerTransition, durable_record_bound_len,
 };
 use crate::views::Staged;
 use mtg_contracts::{canonical, sha256};
 use mtg_core::{
     Answer, BackTo, Budget, CoreInputIdentity, Game, InputProcessingCause, InputProcessingFact,
-    QueryValue,
+    PlayerId, QueryValue,
 };
 
 impl Worker {
@@ -94,7 +94,7 @@ impl Worker {
                     // A lifecycle publication during suspension also ends the sequence.
                     self.pending_events = Some(no_table_events(&self.game));
                 }
-                let ready_observations = std::mem::take(&mut pubs.ready_observations);
+                let ready_observations = pubs.ready_observations.take();
                 self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
                 kept_board::hold(&mut self.held_board, &self.profile, &self.game);
@@ -142,7 +142,7 @@ impl Worker {
             false,
             None,
             None,
-            [false; 4],
+            self.game.seating().seats(|_| false),
         )?;
         let prepared =
             prepare_command_commit(seat, request.command_id.clone(), request_json, &result)?;
@@ -219,7 +219,7 @@ impl Worker {
         if self.halted {
             return Err("worker is halted".into());
         }
-        if seat >= 4 {
+        if !self.game.seating().has(PlayerId(seat)) {
             return Err("invalid authenticated seat".into());
         }
         let request_json = canonical(&request)?;
@@ -281,7 +281,7 @@ impl Worker {
             false,
             None,
             None,
-            [false; 4],
+            self.game.seating().seats(|_| false),
         )?;
         let stamp = CommandStamp::from_request(&request);
         let prepared = prepare_command_commit(seat, request.command_id, request_json, &result)?;
@@ -333,7 +333,7 @@ impl Worker {
         if self.halted {
             return Err("worker is halted".into());
         }
-        if seat >= 4 {
+        if !self.game.seating().has(PlayerId(seat)) {
             return Err("invalid authenticated seat".into());
         }
         let request_json = canonical(&request)?;
@@ -359,7 +359,7 @@ impl Worker {
             false,
             None,
             None,
-            [false; 4],
+            self.game.seating().seats(|_| false),
         )?;
         let prepared =
             prepare_command_commit(seat, request.command_id.clone(), request_json, &result)?;
@@ -461,7 +461,7 @@ impl Worker {
                     false,
                     None,
                     None,
-                    [false; 4],
+                    self.game.seating().seats(|_| false),
                 )?;
                 self.commit(
                     CandidateState {
@@ -561,7 +561,7 @@ impl Worker {
             false,
             None,
             None,
-            [false; 4],
+            self.game.seating().seats(|_| false),
         )?;
         self.commit(
             CandidateState {
@@ -598,7 +598,7 @@ pub(super) fn accept_input(
         vec![]
     };
     host.phase = WorkerPhase::Running;
-    host.ready = [false; 4];
+    host.ready.fill(false);
     Ok(updates)
 }
 
@@ -644,7 +644,7 @@ fn bind_pending(
             return Err("operation binds no core input".into());
         }
     };
-    if host.outstanding.len() >= 4
+    if host.outstanding.len() >= MAX_OUTSTANDING
         || host
             .outstanding
             .iter()
@@ -666,7 +666,7 @@ pub(super) fn process_facts(
     before: u64,
     after: u64,
 ) -> Result<Vec<ExecutionUpdate>, String> {
-    if facts.len() > 4 {
+    if facts.len() > MAX_OUTSTANDING {
         return Err("input processing fact bound".into());
     }
     let mut previous = before;

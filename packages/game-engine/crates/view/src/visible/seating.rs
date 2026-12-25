@@ -180,12 +180,6 @@ impl<T: Default> Seats<T> {
     pub fn map_ref<U: Default>(&self, mut change: impl FnMut(&T) -> U) -> Seats<U> {
         self.seating().seats(|player| change(&self[player]))
     }
-    /// The array of a caller that knows only four seats.
-    pub fn four_seats(self) -> [T; 4] {
-        assert_eq!(self.len, 4, "four seats");
-        let mut rows = self.into_iter();
-        std::array::from_fn(|_| rows.next().expect("four seats"))
-    }
     /// The values, leaving a default for each seat.
     pub fn take(&mut self) -> Self {
         let empty = self.seating().seats(|_| T::default());

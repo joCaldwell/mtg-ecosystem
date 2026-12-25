@@ -1,5 +1,5 @@
 //! A saved match as test material: a board and every answer in words. Both show
-//! all four hands, libraries and decks, so only one person's match is read, the
+//! every hand, library and deck, so only one person's match is read, the
 //! output is private, and no error here names a card, deck, seed or match.
 use super::{Action, CoreOperation, ReplayCursor, Worker, WorkerRecord, observe_rules};
 use super::{HostState, private_file, strict_read, valid_match_id};
@@ -122,7 +122,7 @@ fn one_persons_match(path: &Path) -> Result<String, String> {
         return Err(format!("this match needs {builds}"));
     }
     let binding: lifecycle::Binding = lifecycle::read(path).map_err(|_| UNREADABLE)?;
-    let seats = binding.start.seats().into_iter();
+    let seats = binding.start.seats()?.into_iter();
     if seats.filter(|seat| *seat == SeatMode::Person).count() != 1 || !valid_match_id(&binding.id) {
         return Err("not one person's match".into());
     }

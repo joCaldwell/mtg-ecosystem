@@ -139,7 +139,7 @@ impl Worker {
             false,
             None,
             None,
-            [false; 4],
+            self.game.seating().seats(|_| false),
         )?;
         self.commit(
             CandidateState {

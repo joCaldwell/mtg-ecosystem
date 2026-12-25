@@ -323,7 +323,7 @@ pub fn branch(
     {
         return Err("source match identity mismatch".into());
     }
-    let seats = source_binding.start.seats();
+    let seats = source_binding.start.seats()?;
     if seats[0] != SeatMode::Person || seats[1..].contains(&SeatMode::Person) {
         return Err("only single-human matches can branch to practice".into());
     }

@@ -1,4 +1,5 @@
 import type { Actor, ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { seatCountOk } from "../shared/contracts.ts";
 import type { GameAdmission, GameCards, GameIdentity, GameOpening, GameRecord, GameStopTarget, NativeGameAdapter, NativeGameStatus, SeatChoice, SeatDeck } from "../shared/contracts.ts";
 import { hash, playedDecks, sameIdentity, statusValid, validateOpening, type CallFn } from "./games-admission.ts";
 import { collectOpening } from "./relay-protocol.ts";
@@ -86,7 +87,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
   ): void {
     // Fairness gate (fail-closed): speculate only when every opponent seat is
     // explicitly marked as a bot. Any missing or non-bot seat turns it off.
-    if (seats.length !== 4 || seats.slice(1).some(seat => seat.controller !== "bot")) {
+    if (!seatCountOk(seats.length) || seats.slice(1).some(seat => seat.controller !== "bot")) {
       void evictOwnerSpeculative(actor.user_id);
       return;
     }
@@ -155,7 +156,7 @@ export function createSpeculativeManager(ctx: SpeculativeContext) {
           void stopSpeculativeHost(entry);
           return false;
         }
-        const validStatus = statusValid(status, !!record.server, now);
+        const validStatus = statusValid(status, record, now);
         if (!validStatus || !sameIdentity(record.identity, status.identity) || status.outcome !== null || status.human_clock_expired || status.rule_fault || status.consumers.some(v => v !== "running")) {
           void evictSpeculative(entry);
           return false;

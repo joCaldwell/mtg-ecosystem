@@ -220,12 +220,15 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
     assert!(!directory.exists());
     let mut store = MatchStore::open(
         &directory,
+        mtg_core::Seating::of(4).unwrap(),
         &json!({"structural_codec_fixture":1}),
         0,
         &"0".repeat(64),
     )
     .unwrap();
-    let mut publications: [Vec<Encoded>; 4] = std::array::from_fn(|_| vec![]);
+    let mut publications = mtg_core::Seating::of(4)
+        .unwrap()
+        .seats(|_| Vec::<Encoded>::new());
     publications[0].push(Encoded::of(&typed).unwrap());
     let transition = Transition {
         expected: store.head().unwrap(),

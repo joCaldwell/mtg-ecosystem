@@ -1,4 +1,5 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { playerCount } from "../shared/contracts.ts";
 import type { GameHistoryItem, GameRecap, GameRecord, GameRound, RoundSeat } from "../shared/contracts.ts";
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
@@ -14,17 +15,17 @@ function integer(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number
 }
 
 /** Rebuild the small public counters only. No observations, names or log text. */
-function checked(value: unknown): GameRound {
+function checked(value: unknown, players: number): GameRound {
   const { round, cursor, seats, final } = (value ?? {}) as GameRound;
   if (final !== undefined && final !== true) invalid();
-  if (typeof cursor !== "string" || !/^(0|[1-9]\d{0,19})$/.test(cursor) || !Array.isArray(seats) || !seats.length || seats.length > 4) invalid();
+  if (typeof cursor !== "string" || !/^(0|[1-9]\d{0,19})$/.test(cursor) || !Array.isArray(seats) || !seats.length || seats.length > players) invalid();
   const seen = new Set<number>();
   return { ...(final && { final }), round: integer(round, 0, 10_000), cursor, seats: seats.map((row): RoundSeat => {
     if (!row || typeof row.out !== "boolean" || seen.has(row.seat)) invalid();
     seen.add(row.seat);
     const { seat, life, out, reason, totals } = row;
     if (reason !== undefined && (!out || !["commander_damage", "life", "poison", "failed_draw", "effect", "conceded"].includes(reason))) invalid();
-    return { seat: integer(seat, 0, 3), life: integer(life, Number.MIN_SAFE_INTEGER), out,
+    return { seat: integer(seat, 0, players - 1), life: integer(life, Number.MIN_SAFE_INTEGER), out,
       ...(reason ? { reason } : {}), ...(totals ? { totals: { damage: integer(totals.damage), drawn: integer(totals.drawn), spells: integer(totals.spells), gained: integer(totals.gained) } } : {}) };
   }) };
 }
@@ -93,7 +94,8 @@ export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: st
       const game = read(actor, id);
       if (game.practice) throw new ServiceError("Practice games don't save round history.", 409);
       if (!Array.isArray(input) || !input.length || input.length > 32 || Buffer.byteLength(JSON.stringify(input)) > 65536) invalid();
-      const rounds = input.map(checked);
+      const players = playerCount(game);
+      const rounds = input.map(row => checked(row, players));
       // Native cursors are unsigned decimal strings, potentially beyond JS precision.
       const put = db.prepare(`INSERT INTO game_rounds(game_id,round,cursor,seats,final) VALUES(?,?,?,?,?)
         ON CONFLICT(game_id,round) DO UPDATE SET cursor=excluded.cursor,seats=excluded.seats,final=excluded.final

@@ -1,4 +1,4 @@
-//! How a match starts: four decks, or a board set up by hand. Every saved
+//! How a match starts: a deck for each player, or a board set up by hand. Every saved
 //! start (registry, lifecycle, worker bootstrap) is this one type.
 use mtg_contracts::Catalog;
 use mtg_core::{
@@ -8,17 +8,17 @@ use mtg_core::{
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
-/// A request that carries decks, or none. Four decks of 100 different cards,
-/// each with a look, are about 70 KiB.
+/// A request that carries decks, or none. Six decks of 100 different cards,
+/// each with a look, are about 105 KiB.
 pub const MAX_REQUEST_BYTES: usize = 128 * 1024;
-/// A request that carries a board. The largest legal board is 400 cards and
+/// A request that carries a board. The largest legal board is 600 cards and
 /// 256 tokens: a permanent with every field and full handles is about 700
 /// bytes, a token's own facts about 600 more and its makers 620, and a look
-/// with its handle about 130, so about 800 KiB in all. The site also takes no
-/// larger body than 1 MiB.
-pub const MAX_BOARD_REQUEST_BYTES: usize = 832 * 1024;
+/// with its handle about 130, so under 1.2 MiB in all. The site also takes no
+/// larger body than 1.5 MiB.
+pub const MAX_BOARD_REQUEST_BYTES: usize = 1_248 * 1024;
 /// A saved start: a board's omitted optional fields are written out as null.
-pub const MAX_START_BYTES: usize = 1024 * 1024;
+pub const MAX_START_BYTES: usize = 1536 * 1024;
 /// Handles are the sender's text. Rows over the legal count still get their
 /// refusals, up to this many.
 const MAX_HANDLE_BYTES: usize = 64;
@@ -30,8 +30,9 @@ const MAX_TOKEN_NAMES: usize = 16;
 const MAX_LOOK_BYTES: usize = 64;
 
 /// By seat and Oracle ID, what each copy looks like: any short text the
-/// product chose, or none. Kept out of the decklists, which every player sees.
-pub type DeckLooks = [BTreeMap<String, Vec<Option<String>>>; 4];
+/// product chose, or none. Empty, or one row for each deck. Kept out of the
+/// decklists, which every player sees.
+pub type DeckLooks = Vec<BTreeMap<String, Vec<Option<String>>>>;
 /// The same for a board, by the handle of a card.
 pub type BoardLooks = BTreeMap<BoardHandle, String>;
 /// A match's looks by physical card. Beside the game and never in it.
@@ -86,13 +87,17 @@ impl MatchStart {
     pub fn check_looks(&self) -> Result<(), String> {
         let short = |look: &String| (1..=MAX_LOOK_BYTES).contains(&look.len());
         let fit = match self {
-            Self::Decks { config, looks } => config.decks.iter().zip(looks).all(|(deck, looks)| {
-                looks.iter().all(|(oracle_id, copies)| {
-                    let row = deck.cards.iter().find(|row| row.oracle_id == *oracle_id);
-                    row.is_some_and(|row| copies.len() <= row.count as usize)
-                        && copies.iter().flatten().all(short)
-                })
-            }),
+            Self::Decks { config, looks } => {
+                let one_each = looks.is_empty() || looks.len() == config.decks.len();
+                one_each
+                    && config.decks.iter().zip(looks).all(|(deck, looks)| {
+                        looks.iter().all(|(oracle_id, copies)| {
+                            let row = deck.cards.iter().find(|row| row.oracle_id == *oracle_id);
+                            row.is_some_and(|row| copies.len() <= row.count as usize)
+                                && copies.iter().flatten().all(short)
+                        })
+                    })
+            }
             Self::Board { board, looks, .. } => looks.iter().all(|(handle, look)| {
                 short(look) && board.owned_cards().any(|(_, card, _)| card == handle)
             }),
@@ -104,11 +109,11 @@ impl MatchStart {
     /// gave it. Which of a card's equal copies gets which look is arbitrary.
     pub fn looks(&self, prepared: &Prepared) -> CardLooks {
         let cards = match self {
-            Self::Decks { looks, .. } => (0..4u8)
+            Self::Decks { config, looks } => (config.decks.seating().all())
                 .zip(looks)
                 .flat_map(|(seat, looks)| {
                     looks.iter().flat_map(move |(oracle_id, copies)| {
-                        let cards = prepared.copies_of(PlayerId(seat), oracle_id);
+                        let cards = prepared.copies_of(seat, oracle_id);
                         cards
                             .zip(copies)
                             .filter_map(|(card, look)| Some((card, look.clone()?)))
