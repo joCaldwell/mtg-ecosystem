@@ -7,6 +7,7 @@ import type { CommentNotice, DocumentEdit, Inbox, PlaygroupInvite, PlaygroupMent
 import { editDiff, isTextEdit } from "../../domain/documents.ts";
 import { changesOf, waitingProposals } from "../../domain/changeReview.ts";
 import { parseServerTime } from "../../domain/time.ts";
+import { pendingEdits } from "../../domain/inbox.ts";
 
 export type Entry =
   | { key: string; type: "changes"; created_at: string; deckId: number; deckName: string; proposals: Proposal[]; count: number }
@@ -19,8 +20,7 @@ export type Entry =
 export function inboxEntries(inbox: Inbox): Entry[] {
   const entries: Entry[] = [
     ...byDeck(inbox.proposals),
-    ...inbox.document_edits
-      .filter((e) => e.status === "pending" && (e.group_id == null || e.group_id === e.id))
+    ...pendingEdits(inbox.document_edits)
       .map((edit): Entry => ({ key: `edit-${edit.id}`, type: "edit", created_at: edit.created_at, edit })),
     ...inbox.playgroups.invites.map((invite): Entry => ({ key: `invite-${invite.id}`, type: "invite", created_at: invite.created_at, invite })),
     ...inbox.playgroups.mentions.map((mention): Entry => ({ key: `mention-${mention.post_id}`, type: "mention", created_at: mention.created_at, mention })),
