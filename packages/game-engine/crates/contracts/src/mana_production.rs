@@ -6,7 +6,7 @@ use crate::{
     kir::{self, PickedValue},
 };
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The most ways to make its mana that a production offers as whole bundles.
 pub const MAX_MANA_BUNDLES: usize = 128;
@@ -53,7 +53,6 @@ fn is_one(amount: &kir::Amount) -> bool {
 }
 
 /// How an amount is shared among an output's colors (CR 106.1a).
-#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaSplit {
