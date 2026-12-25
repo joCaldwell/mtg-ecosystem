@@ -114,7 +114,11 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<Things, Failure> {
             filter.control = (filter.control).filter(|who| *who != ast::ObjectFilterControl::You);
             Printed::cost().describe(&filter, Thing::Permanent)?
         }
-        Discard if filter.cls == Some(Card) => {
+        // "A land card or Shrine card" says it of each.
+        Discard
+            if filter.cls == Some(Card)
+                || (filter.any_of.iter().flatten()).any(|one| one.cls == Some(Card)) =>
+        {
             Printed::cost().describe(&filter, Thing::Card(None))?
         }
         // CR 701.20b: the revealed card stays in its owner's hand.
