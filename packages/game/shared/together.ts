@@ -11,8 +11,9 @@ export type SeatMode = "person" | "bot" | "passive";
 export interface SeatGrant { game_id: string; user_id: number; seat: number; owner: boolean }
 
 /** A person's open decision. Hosts' clocks are never compared with the site's:
- * `since` is site time, `host_since` only tells one wait from the next. */
-export interface SeatWait { seat: number; since: number; host_since: number }
+ * `since` is site time, `host_since` only tells one wait from the next. Of a
+ * `hidden` one the others are told nothing. */
+export interface SeatWait { seat: number; since: number; host_since: number; hidden?: true }
 
 /** Every relay call about a match but its first. The match's own catalog is absent until its host reports it. */
 export interface HostGameRef { id: string; identity: GameIdentity; catalog_sha256?: string }
@@ -26,6 +27,8 @@ export interface HostGame extends HostGameRef {
   /** Seat 0's; part of the start the host saved. */
   deck_sha256: string;
   board_looks?: Record<string, string>;
+  /** Who goes first; the host draws when nobody is named. */
+  starting_player?: number;
   /** Its host must already hold it: a practice game is never dealt anew. */
   practice?: true;
 }

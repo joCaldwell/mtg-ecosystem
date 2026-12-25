@@ -9,12 +9,13 @@ use mtg_contracts::{
     SpentRead,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeSet;
 
 pub(crate) const COLORS: [Color; 5] = [Color::W, Color::U, Color::B, Color::R, Color::G];
 
 /// Rules text that reads the mana spent on the spell being paid for.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpentWish {

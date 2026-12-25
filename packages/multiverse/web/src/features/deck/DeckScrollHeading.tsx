@@ -7,7 +7,7 @@ import styles from "./DeckScrollHeading.module.css";
 export function DeckScrollHeading({ deck, shown, review }: { deck: Pick<DeckState["deck"], "name" | "category">; shown: boolean; review: ReactNode }) {
   return <div className={styles.heading} role="region" aria-label="Current deck" hidden={!shown}>
     <span className={styles.name}>{deck.name}</span>
-    <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
+    <Chip className={styles.category}>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
     {review}
   </div>;
 }

@@ -1,3 +1,4 @@
+import { inDeck } from "../formats.ts";
 import { requireDeckOwner } from "../actor.ts";
 import type { Database } from "../sqlite.ts";
 import type { Actor } from "../actor.ts";
@@ -97,9 +98,9 @@ export function compareDeckSources(db: Database, actor: Actor, targetId: number,
     const asOf = pricesAsOf(db);
     const { currency, store, source } = priceResolver(db, actor);
     const price = { currency, store, source, as_of: asOf };
-    const all = target.cards.filter(c => !c.maybe).map(c => {
+    const all = target.cards.filter(inDeck).map(c => {
       const source_decks = sources.flatMap(s => {
-        const match = s.cards.find(card => !card.maybe && card.oracle_id === c.oracle_id);
+        const match = s.cards.find(card => inDeck(card) && card.oracle_id === c.oracle_id);
         return match ? [{ id: s.deck.id, name: s.deck.name, revision: s.deck.revision, quantity: match.quantity, tag: `From ${s.deck.name}` }] : [];
       });
       const evidence = ownershipEvidence(db, actor, c.oracle_id);

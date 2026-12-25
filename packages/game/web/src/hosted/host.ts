@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameOpening, GameView, HostedHumanSeat, LaunchRequest, MatchView, SeatChoice } from "../../../shared/contracts.ts";
 import type { PackedReplay, ReplayLink } from "../app/session.ts";
 export type { GameOpening, PackedReplay, ReplayLink };
 /** One-shot in-memory launch/resume handoff: fresh game record + opening reads. */
@@ -12,14 +12,9 @@ export interface StashedLaunch {
 }
 /** An in-flight game launch shown inside the immediate table shell before the
  * server has minted a game id. Memory only; never stored in URL or storage. */
-export interface StartingLaunch {
+export interface StartingLaunch extends LaunchRequest {
   readonly id: number;
-  readonly format: string;
-  readonly seats: SeatChoice[];
-  readonly server?: string | undefined;
-  readonly title?: string | undefined;
   readonly onCreated?: (() => void) | undefined;
-  readonly requestId: string;
   readonly promise: Promise<GameLaunchResult>;
 }
 /** Product navigation, HTTP and visual primitives; no product-private imports. */
@@ -38,6 +33,8 @@ export interface GameBrowserHost {
   onRename?: () => void;
   /** The final table's result, or null when opened from game details. */
   onRecap?: (finalBoard: GameView["outcome"], replay?: ReplayLink) => void;
+  /** Between two games of a match: sideboard, then start the next. */
+  onSideboard?: (matchId: string) => void;
   recordRounds?: (rounds: import("../../../shared/contracts.ts").GameRound[]) => void;
   /** Archive a finished game's viewer-only replay on the server. */
   saveReplay?: (pack: (startIndex?: number) => PackedReplay | null) => Promise<boolean>;
@@ -45,7 +42,7 @@ export interface GameBrowserHost {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
     /** `seats`: the human's deck first, then each bot's. */
     gameAdmission(format: string, seats: SeatChoice[], server?: string, signal?: AbortSignal): Promise<{ admission: GameAdmission }>;
-    launchGame(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string): Promise<GameLaunchResult>;
+    launchGame(request: LaunchRequest): Promise<GameLaunchResult>;
     /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
     branchGame?(id: string, cursor: string, decisionToken: string, requestId: string): Promise<GameLaunchResult>;
     resumeGame(id: string): Promise<GameLaunchResult>;
@@ -57,6 +54,8 @@ export interface GameBrowserHost {
     endGame(id: string): Promise<{ game: GameView }>;
     /** Another player leaves a paused game, which ends it with no result. */
     leaveGame(id: string): Promise<{ game: GameView }>;
+    /** The owner gives up an open match, and the game it is in. */
+    endMatch(id: string): Promise<{ match: MatchView }>;
     /** The owner removes an ended game, its host's copy included. */
     removeGame(id: string): Promise<{ removed: true }>;
     /** Opens the report `requestId` names, or with a note, sends it. */
@@ -66,7 +65,9 @@ export interface GameBrowserHost {
   gameHref(id: string): string;
   /** Start launching inside an immediate full-screen table shell; returns true
    * when the host took over the launch and navigation, false to stay inline. */
-  beginLaunch?(format: string, seats: SeatChoice[], requestId: string, server?: string, title?: string, onCreated?: () => void): boolean;
+  beginLaunch?(request: LaunchRequest, onCreated?: () => void): boolean;
+  /** Go where the viewer chooses who starts a match, or its next game. */
+  navigateMatch(match: MatchView): void;
   /** Navigate to the game; optional one-shot launch handoff stays in memory only. */
   navigateGame(id: string, opening?: GameOpening, game?: GameView, hand?: StashedLaunch['hand']): void;
   /** Consume and immediately delete any in-memory launch handoff stashed for `id`. */

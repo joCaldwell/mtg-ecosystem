@@ -155,7 +155,8 @@ impl MatchStart {
             Self::Board { .. } => true,
         }
     }
-    pub fn same_but_seed(&self, other: &Self) -> bool {
+    /// `drawn`: the starting player came from the seed too, and may differ.
+    pub fn same_but_seed(&self, other: &Self, drawn: bool) -> bool {
         match (self, other) {
             (
                 Self::Decks { config, looks },
@@ -164,10 +165,13 @@ impl MatchStart {
                     looks: others,
                 },
             ) => {
-                // The starting player is drawn from the seed.
                 let same = MatchConfig {
                     seed: b.seed,
-                    starting_player: b.starting_player,
+                    starting_player: if drawn {
+                        b.starting_player
+                    } else {
+                        config.starting_player
+                    },
                     ..config.clone()
                 };
                 same == *b && looks == others

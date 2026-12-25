@@ -81,6 +81,7 @@ pub enum RuleFault {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenIdentity {
@@ -107,6 +108,7 @@ pub struct TokenIdentity {
 /// ([`mtg_contracts::kir::Node::performed_once_at`]) whose recipe created a
 /// token. A top-level creation has an empty path. `key`: the values whose
 /// program ran it (CR 113.7a), a copied ability's included.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenOrigin {

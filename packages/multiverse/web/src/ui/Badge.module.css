@@ -20,3 +20,14 @@
   background: var(--warn-bg);
   color: var(--warn);
 }
+
+.brand {
+  flex: none;
+  min-inline-size: 1lh;
+  padding-inline: var(--s-2);
+  background: var(--brand);
+  color: var(--fill-ink);
+  font-weight: var(--weight-title);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

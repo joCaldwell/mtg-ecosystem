@@ -9,6 +9,7 @@ pub enum ArchiveCut {
     R7,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArchivePins {
@@ -32,6 +33,7 @@ pub struct ArchiveBaseline {
     pub file_sha256: String,
 }
 
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AcceptedArchive {

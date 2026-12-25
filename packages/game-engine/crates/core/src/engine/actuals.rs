@@ -28,6 +28,7 @@ pub(super) use publish::unordered_visibility_order;
 
 /// One semantic member of an occurrence. Member indices carry no public
 /// order; they only distinguish simultaneous members of one occurrence.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventId {
@@ -176,6 +177,7 @@ pub enum CounterHolder {
 }
 
 /// The operation that proved the placer of a committed counter addition.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CounterPlacementRoute {
@@ -190,6 +192,7 @@ pub enum CounterPlacementRoute {
 
 /// The settled change of one kind on one holder. The prior is zero on
 /// entry (CR 122.6, 400.7); the entry link names the new incarnation's event.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterChange {
@@ -225,6 +228,7 @@ impl CounterChange {
 
 /// A settled life change. Damage and lifelink retain their cause on the
 /// containing member, and each lifelink source produces its own gain.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifeChange {
@@ -464,6 +468,7 @@ impl ActualRef {
 
 /// Exact history rows produced by committed actuals, also used by CR 734.1
 /// to remove only the history made by a reversed payment.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerDelta {

@@ -16,6 +16,7 @@ mod admission {
             decks: p.decks.clone().map(|deck| SeatDeck {
                 commanders: deck.commanders,
                 cards: deck.cards,
+                sideboard: Vec::new(),
                 fill: false,
             }),
         }

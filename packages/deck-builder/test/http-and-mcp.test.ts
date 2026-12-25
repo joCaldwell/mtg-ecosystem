@@ -11,7 +11,7 @@ import { agentConnections } from "../src/agent-status.ts";
 import { createApp } from "../src/app.ts";
 import { INSTRUCTIONS } from "../src/mcp/playbook.ts";
 import { setVisibility } from "../src/sharing.ts";
-import { listDecks } from "../src/deck/service.ts";
+import { createDeck, getDeck, listDecks } from "../src/deck/service.ts";
 import { uiPreferences } from "../src/preferences.ts";
 import { createToken, revokeToken } from "../src/tokens.ts";
 import { OWNER } from "./actors.ts";
@@ -96,6 +96,11 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
   add(db, deck, "id-forest");
   assert.notEqual(listDecks(db, OWNER).find(d => d.id === deck)!.edited_at, "2000-01-01 00:00:00");
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Stale", expected_edit_version: 999 }) })).status, 409);
+  // The last copy in the deck may move to the sideboard, and stays in the list.
+  const pioneer = createDeck(db, OWNER, "Pioneer", { format: "pioneer" });
+  add(db, pioneer, "id-forest", { quantity: 1 });
+  assert.equal((await fetch(`${base}/api/decks/${pioneer}/cards/id-forest`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quantity: 0, side: 1 }) })).status, 200);
+  assert.deepEqual(getDeck(db, OWNER, pioneer).cards.map(c => [c.oracle_id, c.quantity, c.side]), [["id-forest", 0, 1]]);
   // An import approved for an earlier deck cuts nothing.
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}/import`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "1 Forest", expected_revision: 999 }) })).status, 409);
 

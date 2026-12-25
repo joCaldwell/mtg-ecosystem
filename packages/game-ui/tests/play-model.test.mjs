@@ -3,7 +3,7 @@ import test from "node:test";
 import { commanderShort, spokenMana } from "../src/play-model.ts";
 import { guardAdapter, readOnlyAdapter, viewerModel } from "../src/play-adapter.ts";
 import { effectBoard } from "../src/play-effect-model.ts";
-import { attachmentTree, candidateCount, fitLane, groupCards, pileCandidates, tappedParts } from "../src/play-groups.ts";
+import { attachmentTree, candidateCount, candidateSplit, fitLane, groupCards, pileCandidates, tappedParts } from "../src/play-groups.ts";
 
 const card = (id, attachments = []) => ({ id, face: { name: id }, attachments });
 
@@ -29,6 +29,11 @@ test("a chip counts the host's candidates on its board, attachments included", (
   // Its piles count the host's candidates among their cards, quiet ones aside.
   const piles = [{ id: "g", label: "Graveyard", count: 3, ids: ["x", "E", "y"] }, { id: "l", label: "Library", count: 9 }];
   assert.equal(pileCandidates(piles, { candidate: (id) => id === "x" ? { label: "Target" } : id === "E" ? { label: "Mana", quiet: true } : null }), 1);
+});
+test("a stack of attackers of different seats comes apart by seat while one of them is picked", () => {
+  const cards = ["a", "b", "c"].map((id, i) => ({ id, face: { name: "Human" }, stackKey: "human", attack: { seat: `seat:${i % 2}`, short: "", label: `Attacking ${i % 2}`, tone: i % 2 } }));
+  const ids = (host) => groupCards(cards, candidateSplit(host)).map((group) => group.ids);
+  assert.deepEqual([ids({ candidate: () => null }), ids({ candidate: () => ({ label: "Target" }) })], [[["a", "b", "c"]], [["a", "c"], ["b"]]]);
 });
 test("a stack with some cards tapped stays one slot, its tapped and untapped parts each a stack", () => {
   const forest = (id, tapped) => ({ id, face: { name: "Forest" }, stackKey: "forest", tapped });

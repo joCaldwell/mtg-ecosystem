@@ -155,13 +155,13 @@ function Counts({ counts }: { counts: [number, string][] }) {
 
 function Rows({ title, tone, rows, children }: {
   title: string; tone?: "add" | "cut"; children?: ReactNode;
-  rows: { oracle_id: string; name: string; quantity?: number; mana_cost?: string | null; detail?: string }[];
+  rows: { oracle_id: string; name: string; quantity?: number; mana_cost?: string | null; detail?: string; side?: true }[];
 }) {
   if (!rows.length && !children) return null;
   return <section className={styles.section}>
     <Text as="h3" size="lg" weight="medium" tone={tone}>{title}</Text>
     {children}
-    <ul className={styles.cards} data-card-list>{rows.map(card => <li key={card.oracle_id}>
+    <ul className={styles.cards} data-card-list>{rows.map(card => <li key={`${card.oracle_id}-${card.side}`}>
       <span className={styles.quantity}>{card.quantity}</span>
       <span className={styles.name}><CardRef name={card.name} /></span>
       {card.detail && <span className={styles.detail}>{card.detail}</span>}
@@ -173,6 +173,7 @@ function Rows({ title, tone, rows, children }: {
 function addDetail(card: ImportDiff["adds"][number]): string | undefined {
   // The command zone is not part of any slot, so a category says nothing more there.
   if (card.role !== "card") return card.role;
+  if (card.side) return "sideboard";
   return card.slot_name ? `to ${card.slot_name}` : card.category ? `no slot “${card.category}”` : undefined;
 }
 

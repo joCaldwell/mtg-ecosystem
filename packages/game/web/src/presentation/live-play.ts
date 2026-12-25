@@ -1,4 +1,4 @@
-import { allByName, byName, lowLife, seatDeck, seatName } from './seat-names.ts';
+import { allByName, byName, lowLife, seatAim, seatDeck, seatName } from './seat-names.ts';
 import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
 import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
@@ -53,14 +53,18 @@ export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], i
   });
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const graveyards = buildGraveyards(view, byHandle);
-  const card = createCardBuilder({ view, byHandle, printed, images, tones, name });
+  // The viewer's blocks have begun once core asks for them, and stay begun until combat ends; core's forecast says who has declared.
+  const blocksBegun = view.turn.step === 'declare_blockers'
+    ? view.priority === null && view.choosing?.chooser === view.viewer || !!read.state.observation.combat_forecast?.some((row) => row.player === view.viewer && row.blocks)
+    : ['first_strike_damage', 'combat_damage', 'end_combat'].includes(view.turn.step);
+  const card = createCardBuilder({ view, byHandle, printed, images, tones, name, blocksBegun });
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
   const lanes = (controller: number): PlayLane[][] => {
     const mine = field.filter((object) => object.controller === controller);
     const kind = (object: VisibleObject) => object.characteristics?.kind;
     const creature = (object: VisibleObject) => kind(object) === 'creature' || !!object.characteristics?.additional_types?.includes('creature');
     return [
-      [{ id: 'creatures', label: 'Creatures', cards: mine.filter(creature).map(card) }],
+      [{ id: 'creatures', label: 'Creatures', cards: apartLast(mine.filter(creature).map(card), seatHandle(view.viewer)) }],
       [{ id: 'permanents', label: 'Other permanents', cards: mine.filter((o) => !creature(o) && kind(o) !== 'land').map(card) }],
       [{ id: 'lands', label: 'Lands', cards: mine.filter((o) => !creature(o) && kind(o) === 'land').map(card) }],
     ];
@@ -153,6 +157,18 @@ export function liveStackCards(view: View, cursor: string, printed: Printings, i
   return buildStack({ ...shared, cursor, card: createCardBuilder(shared) }).cards;
 }
 
+/** What attackers of several players share while they lie in one stack. */
+const TOGETHER = 'attacking';
+
+/** The cards with those that left a stack of attackers after its others: the
+ * blocked and targeted ones, then the ones attacking `viewer`. */
+function apartLast(cards: readonly PlayCard[], viewer: string): PlayCard[] {
+  const alike = new Map<string, PlayCard[]>(), rank = (card: PlayCard) => !card.attack || card.stackPart === TOGETHER ? 0 : card.attack.seat === viewer ? 2 : 1;
+  for (const card of cards) if (card.stackKey) alike.set(card.stackKey, [...alike.get(card.stackKey) ?? [], card]);
+  for (const copies of alike.values()) copies.sort((a, b) => rank(a) - rank(b));
+  return cards.map((card) => card.stackKey ? alike.get(card.stackKey)!.shift()! : card);
+}
+
 const playerName = (view: View, player: number) => player === view.viewer ? 'You' : seatName(player);
 
 /** The band after the viewer's chip: the engine's live turn order from the
@@ -212,13 +228,14 @@ function buildGraveyards(view: View, byHandle: ReadonlyMap<string, VisibleObject
   return graveyards;
 }
 
-function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
+function createCardBuilder({ view, byHandle, printed, images, tones, name, blocksBegun = false }: {
   view: View;
   byHandle: ReadonlyMap<string, VisibleObject>;
   printed: Printings;
   images: CardImages;
   tones: ReadonlyMap<number, number>;
   name: (player: number) => string;
+  blocksBegun?: boolean;
 }) {
   // A commander card, by Oracle identity and owner (CR 903.3), in any zone.
   // A merged permanent is each commander that is one of its cards (CR 903.3c).
@@ -246,8 +263,16 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   // the creature attacks nothing (CR 506.4).
   const walkerShort = (attack: View['combat'][number]) => attack.defender_removed || !attack.planeswalker ? undefined
     : attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine);
-  const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
-    : walkerShort(attack) ?? (attack.defender === view.viewer ? 'You' : attack.defender + 1);
+  const attackShort = (attack: View['combat'][number]) => {
+    const word = attack.defender_removed ? 'none' : walkerShort(attack) ?? (attack.defender === view.viewer ? 'You' : null);
+    return word ? { short: `→ ${word}` } : seatAim(attack.defender);
+  };
+  const targeted = new Set(view.stack.flatMap((entry) => entry.targets.flatMap((t) => t.entity === 'object' && t.object.current ? [t.object.current] : [])));
+  /** Whether it lies in one stack with its like, whichever player each attacks: another seat's, while nothing tells it
+   * apart from them. One attacking the viewer leaves as their blocks begin, so that it is seen before it is picked. */
+  const together = (object: VisibleObject, attack: View['combat'][number]) => object.controller !== view.viewer && !attack.planeswalker && !attack.defender_removed
+    && !attack.blocked && !targeted.has(object.handle) && !(blocksBegun && attack.defender === view.viewer);
+  const rivals = view.live_turn_order.length - 1;
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -349,7 +374,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
       ? JSON.stringify([rest, shown.face.image, attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
     // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
-    const stackPart = attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null, blocked && (attack!.blockers.length ? object.handle : 'blocked'), blocking.get(object.handle) ?? null]) : null;
+    // Another seat's stays there until combat ends, its blockers gone or not. A targeted one stands alone, so its arrow ends on it.
+    const stackPart = attack && together(object, attack) ? TOGETHER : attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null,
+      blocked && (attack!.blockers.length || object.controller !== view.viewer ? object.handle : 'blocked'), blocking.get(object.handle) ?? null, attack && targeted.has(object.handle) ? object.handle : null]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey, stackPart } : {}),
@@ -393,8 +420,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(covered.length ? { covered } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
-        label: attackLabel(attack), tone, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), ...attackShort(attack),
+        label: attackLabel(attack), tone, rivals, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
         label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),

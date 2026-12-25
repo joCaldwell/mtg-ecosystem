@@ -4,10 +4,11 @@
 use crate::kir::{Cmp, HistoryAggregate, HistoryField, HistoryQuery};
 use crate::{ManaTest, Quantity};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 /// One number read from the mana spent, and what the payer wants it to be.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpentRead {

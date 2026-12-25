@@ -26,6 +26,7 @@ use mtg_contracts::kir::{Ref, SetExpr};
 use payment::{BoundPayment, refresh_order, validate_order_representative};
 pub(super) use resolve::tap_mana_amount;
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaSourceScope {
@@ -39,6 +40,7 @@ pub enum ManaSourceScope {
 pub fn zero_mana_cost() -> ManaCost {
     ManaCost::default()
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaStage {
@@ -56,6 +58,7 @@ pub enum ManaStage {
     /// as a body; the ability is done once this work resumes.
     Steps,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManaOrder {
@@ -190,6 +193,7 @@ impl ManaActivation {
 
 /// CR 113.10a, 605.3a: one of an object's current mana abilities: printed on
 /// it, or granted by a battlefield static and named by its grant.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSlot {
@@ -240,6 +244,7 @@ fn printed_mana_index(ability: &ManaAbilityIdentity<ObjectId, crate::EffectKey>)
 /// CR 602.5b: restriction belongs to the ability on this incarnation, across
 /// control changes. Index zero reserves the eventual
 /// selector without expanding the singleton public action.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaAbilityKind {
@@ -258,6 +263,7 @@ pub struct ManaAbilityUse {
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub nth: u32,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PaidCounterRemoval {
@@ -334,6 +340,7 @@ testkit_fields! {
 }
 
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct PaidEnergy {
@@ -343,6 +350,7 @@ testkit_fields! {
 }
 
 testkit_fields! {
+    #[mtg_de::via_value]
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     pub struct WrittenTap {
@@ -355,6 +363,7 @@ testkit_fields! {
 }
 
 /// The mana one occurrence added.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaCredit {
@@ -517,6 +526,7 @@ fn recorded_choice(ability: &ManaAbility) -> Option<&Things> {
 }
 
 /// The evidence a conditioned mana ability's receipt keeps.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaConditionEvidence {

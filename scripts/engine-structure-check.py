@@ -14,7 +14,7 @@ CRATES = 'packages/game-engine/crates'
 ALLOWED = {
     'mtg-de': set(),
     'mtg-contracts': {'mtg-de', 'serde', 'serde_core', 'serde_json', 'schemars', 'memchr', 'num-bigint', 'num-integer', 'num-traits', 'sha2'},
-    'mtg-oracle-ast': {'serde', 'serde_core', 'serde_json'},
+    'mtg-oracle-ast': {'mtg-de', 'serde', 'serde_core', 'serde_json'},
     'mtg-compiler': {'mtg-contracts', 'mtg-oracle-ast', 'serde', 'serde_json', 'sha2', 'regex', 'regex-automata', 'rustix', 'serde_path_to_error'},
     'mtg-view': {'mtg-contracts', 'mtg-de', 'serde', 'schemars'},
     'mtg-observe': {'mtg-view', 'mtg-contracts', 'serde_json', 'sha2'},
@@ -36,7 +36,7 @@ def dependency_errors(root):
         for target, table in tables:
             for kind in ('dependencies', 'build-dependencies', 'dev-dependencies'):
                 permit = allowed | ({'sha2'} if kind == 'build-dependencies' and crate in {'mtg-core', 'mtg-compiler'} else set())
-                permit |= {'syn'} if kind == 'build-dependencies' and crate in {'mtg-oracle-ast', 'mtg-contracts'} else set()
+                permit |= {'syn'} if kind == 'build-dependencies' and crate == 'mtg-contracts' else set()
                 permit |= DEV_ALLOWED.get(crate, set()) if kind == 'dev-dependencies' else set()
                 for alias, value in table.get(kind, {}).items():
                     spec = value if isinstance(value, dict) else {}

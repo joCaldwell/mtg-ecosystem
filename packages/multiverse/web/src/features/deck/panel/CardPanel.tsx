@@ -11,8 +11,8 @@ import { pendingOf } from "../../../domain/grouping.ts";
 import { CardImage, InlineText, ManaCost, OracleText, RichText, useCardLookup, type CardInfo } from "../../../mtg/index.ts";
 import { Box, Button, Chip, Loading, Text } from "../../../ui/index.ts";
 import { proposer } from "../../../domain/changeReview.ts";
-import { PrintDetails } from "../printing/Choices.tsx";
-import { PrintingButton } from "../printing/OwnerPrinting.tsx";
+import { CardPrintings } from "../printing/Choices.tsx";
+import { PrintingButtons } from "../printing/OwnerPrinting.tsx";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi, type OpenCard } from "../DeckUi.tsx";
 import { CardActions } from "./CardActions.tsx";
@@ -58,7 +58,9 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
         ? "Commander"
         : owned.role === "companion"
           ? "Companion"
-          : "In the deck";
+          : !owned.side
+            ? "In the deck"
+            : owned.quantity ? "In the deck and sideboard" : "In the sideboard";
   const pt = info ? ptString(info) : "";
   const type = info ? [info.type_line, pt].filter(Boolean).join(", ") : "";
 
@@ -97,10 +99,10 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
           <div className={styles.picture}>
             <CardImage name={open.name} card={info} />
             {owned && !owned.maybe && state.deck.category !== "archived" &&
-              <PrintingButton key={owned.oracle_id} card={owned} />}
+              <PrintingButtons key={owned.oracle_id} card={owned} />}
           </div>
           <div className={styles.about}>
-            {owned?.printings && !owned.maybe && <PrintDetails card={owned} />}
+            {owned && !owned.maybe && <CardPrintings card={owned} />}
             {info && (type || info.cents != null) && <div className={styles.head}>
               {type && <Text as="p">{type}</Text>}
               {info.cents != null && <div className={styles.price}>

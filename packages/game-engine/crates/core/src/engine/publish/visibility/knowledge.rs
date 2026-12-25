@@ -4,12 +4,14 @@ use super::*;
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenDecklist {
     pub player: PlayerId,
     pub definitions: BTreeMap<String, u32>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchContext {
@@ -249,6 +251,7 @@ impl std::ops::DerefMut for Knowledge {
 }
 impl<'de> Deserialize<'de> for Knowledge {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[mtg_de::via_value]
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct FlatKnowledge {
