@@ -12797,7 +12797,7 @@
     },
     "TakeLimit": {
       "additionalProperties": false,
-      "description": "CR 601.2h: all mana abilities of a payment together may take at most\n`most` of the candidates `among`; its other costs need the rest.",
+      "description": "CR 601.2h: all mana abilities of a payment together, their own sources\ncounted, may use up at most `most` of the candidates `among`; its other\ncosts need the rest. The same for every option of a decision.",
       "properties": {
         "among": {
           "items": {
@@ -12813,11 +12813,16 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "tapped": {
+          "description": "Whether tapping one uses it up, as giving it up does.",
+          "type": "boolean"
         }
       },
       "required": [
         "among",
-        "most"
+        "most",
+        "tapped"
       ],
       "type": "object"
     },

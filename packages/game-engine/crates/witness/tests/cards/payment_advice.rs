@@ -2530,7 +2530,14 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
         (elves, "cast 0; req", &[(1, 2), (1, 2)], false),
         (drum, "cast 0; req", &[(2, 3), (1, 3)], true),
         (drum, "cast 0; req", &[(1, 3), (2, 3)], false),
-        // CR 702.120a: escalate still has to tap one of them.
+        // CR 702.120a: escalate still has to tap one of them, whichever way
+        // the other is used up.
+        (
+            "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+            effort,
+            &[(2, 2), (1, 3)],
+            false,
+        ),
         (
             "0H Collective Effort; 0B Phyrexian Altar; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
             effort,
@@ -2544,7 +2551,11 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
         let of = |g: &Game, n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
         let plan: Vec<_> = (steps.iter())
             .map(|(source, taken)| PlannedMana {
-                takes: vec![of(&g, *taken)],
+                // A source that takes itself just taps.
+                takes: (source != taken)
+                    .then(|| of(&g, *taken))
+                    .into_iter()
+                    .collect(),
                 ..step(of(&g, *source), 0, green)
             })
             .collect();
@@ -2567,4 +2578,21 @@ fn picks_for_a_mana_cost_travel_with_the_payment() {
         assert_recoverable((&g).into());
         exec(&mut g, &format!("pay; chk zone {}=G0", steps[1].1));
     }
+    // The tapped Elves pay nothing more, so the Altar may still take them.
+    let mut g = setup(
+        &cards,
+        "any; 0H Collective Effort; 0B Phyrexian Altar; 0B Springleaf Drum; 0B Llanowar Elves*2; 1B Colossal Dreadmaw; 1B Glorious Anthem",
+    );
+    exec(&mut g, "cast 0; mode 0,1; t 5 | 6; req");
+    let view = read(&mut g, 0);
+    let of = |n| g.handle_for(PlayerId(0), g.obj(n)).unwrap();
+    let plan = [PlannedMana {
+        takes: vec![of(3)],
+        ..step(of(2), 0, green)
+    }];
+    let made = surely_made(&g.prepared.catalog, &view);
+    let first = view.decision.clone().unwrap();
+    let staging = mtg_core::Staging::new(&first, &plan, &[], None, &made).unwrap();
+    let uses = staging.judge(&[], &[]).unwrap().uses;
+    assert!(uses.iter().any(|uses| matches!(&uses.mana, mtg_core::UsableMana::Step { source, .. } if *source == of(1))), "{uses:?}");
 }

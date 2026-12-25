@@ -482,6 +482,8 @@ struct Taken<'a> {
     tapped: BTreeSet<&'a str>,
     /// The candidates picked for the steps' costs.
     picked: BTreeSet<u32>,
+    /// What the rest of the payment needs, if a step picked.
+    limit: Option<&'a TakeLimit>,
 }
 
 impl Taken<'_> {
@@ -491,10 +493,9 @@ impl Taken<'_> {
         !self.gone.contains(source) && !(option.taps && self.tapped.contains(source))
     }
 
-    /// Whether the picks so far, and `more`, keep to `limit`.
-    fn keeps(&self, limit: &TakeLimit, more: usize) -> bool {
-        let shared = self.picked.iter().filter(|at| limit.among.contains(at));
-        shared.count() + more <= limit.most as usize
+    /// Whether `object` can no longer pay what `limit` keeps it for.
+    fn uses_up(&self, limit: &TakeLimit, object: &str) -> bool {
+        self.gone.contains(object) || limit.tapped && self.tapped.contains(object)
     }
 }
 
@@ -826,7 +827,8 @@ impl<'a> Staging<'a> {
         for (step, made) in waiting {
             self.take(&mut taken, step, &made)?;
         }
-        Some(taken)
+        let kept = |limit| self.room(&taken, limit, None).is_some();
+        taken.limit.is_none_or(kept).then_some(taken)
     }
 
     /// Adds what `step` picked for its cost to `taken`, if it can still have it.
@@ -834,7 +836,7 @@ impl<'a> Staging<'a> {
         &self,
         taken: &mut Taken<'a>,
         step: &'a PlannedMana,
-        made: &Production<'_>,
+        made: &Production<'a>,
     ) -> Option<()> {
         if step.takes.is_empty() {
             return Some(());
@@ -851,9 +853,7 @@ impl<'a> Staging<'a> {
             return None;
         }
         taken.picked.extend(picks);
-        if (offer.limit.as_ref()).is_some_and(|limit| !taken.keeps(limit, 0)) {
-            return None;
-        }
+        taken.limit = taken.limit.or(offer.limit.as_ref());
         if made.gives_up_another() {
             taken.gone.extend(objects());
         } else if made.taps_another() {
@@ -871,27 +871,59 @@ impl<'a> Staging<'a> {
             })
     }
 
-    /// Whether `taken` leaves enough for the cost of `option`.
-    fn takes_left(&self, option: &ManaOption) -> bool {
+    /// The object that candidate `at` is.
+    fn object_at(&self, at: u32) -> Option<&'a str> {
+        match self.decision.candidates.get(at as usize)? {
+            Candidate::Object { object } => Some(object.0.as_str()),
+            _ => None,
+        }
+    }
+
+    /// How many more of its objects `limit` lets go after `taken` and
+    /// `source`. None when those are too many already.
+    fn room(&self, taken: &Taken<'_>, limit: &TakeLimit, source: Option<&str>) -> Option<usize> {
+        let used = (limit.among.iter())
+            .filter_map(|at| self.object_at(*at))
+            .filter(|object| taken.uses_up(limit, object) || source == Some(*object));
+        (limit.most as usize).checked_sub(used.count())
+    }
+
+    /// Whether the staged steps leave enough for the cost of `option` of `source`.
+    fn takes_left(&self, source: &ObjectHandle, option: &ManaOption) -> bool {
         let taken = &self.taken;
-        let Some(offer) = &option.takes else {
+        let offer = option.takes.as_ref();
+        let limit = (offer.and_then(|offer| offer.limit.as_ref())).or(taken.limit);
+        let gives_up = option.effects.iter().any(ManaEffect::takes_source);
+        let own = |limit: &TakeLimit| {
+            (gives_up || limit.tapped && option.taps).then_some(source.0.as_str())
+        };
+        let room = match limit.map(|limit| self.room(taken, limit, own(limit))) {
+            Some(None) => return false,
+            Some(Some(room)) => room,
+            None => usize::MAX,
+        };
+        let Some(offer) = offer else {
             return true;
         };
         let taps = option.effects.contains(&ManaEffect::TapOther);
-        let free = |at: &&u32| match self.decision.candidates.get(**at as usize) {
-            Some(Candidate::Object { object }) => {
-                !taken.gone.contains(object.0.as_str())
-                    && !(taps && taken.tapped.contains(object.0.as_str()))
-            }
-            _ => false,
+        let free = |at: &&u32| {
+            self.object_at(**at).is_some_and(|object| {
+                !taken.gone.contains(object) && !(taps && taken.tapped.contains(object))
+            })
         };
-        let shares = |at: &u32| (offer.limit.as_ref()).is_some_and(|l| l.among.contains(at));
+        // One used up before is no further loss to the rest of the payment.
+        let counts = |at: &u32| {
+            limit.is_some_and(|limit| {
+                (limit.tapped || !taps)
+                    && limit.among.contains(at)
+                    && (self.object_at(*at)).is_some_and(|object| {
+                        !taken.uses_up(limit, object) && own(limit) != Some(object)
+                    })
+            })
+        };
         let (shared, own): (Vec<u32>, Vec<u32>) =
-            (offer.from.iter().filter(free).copied()).partition(shares);
-        let most = (0..=shared.len())
-            .rev()
-            .find(|more| (offer.limit.as_ref()).is_none_or(|limit| taken.keeps(limit, *more)));
-        own.len() + most.unwrap_or(0) >= offer.count as usize
+            offer.from.iter().filter(free).copied().partition(counts);
+        own.len() + shared.len().min(room) >= offer.count as usize
     }
 
     pub fn steps(&self) -> &'a [PlannedMana] {
@@ -2262,7 +2294,7 @@ impl<'a> Staging<'a> {
                     if used > 0 && over
                         || staged.clone().any(|step| self.spends(step, ability))
                         || !self.taken.leaves(object, ability)
-                        || !self.takes_left(ability)
+                        || !self.takes_left(object, ability)
                     {
                         continue;
                     }

@@ -640,6 +640,8 @@ fn mana_option_takes(
     source: ObjectId,
     object: &mut dyn FnMut(ObjectId) -> u32,
 ) -> Result<Vec<Option<ManaTakes>>, String> {
+    let frame = &txn.state.rules.frame;
+    let outer = outer_payment_budget(txn, frame)?.filter(|budget| !budget.eligible.is_empty());
     let takes = |identity| -> Result<_, String> {
         let slot = match identity {
             ManaAbilityIdentity::Intrinsic { .. } => return Ok(None),
@@ -651,15 +653,16 @@ fn mana_option_takes(
         let Some(cost) = terms.things().filter(|cost| !cost.takes_all()) else {
             return Ok(None);
         };
-        let budget = remaining_payment_budget(txn, &txn.state.rules.frame, source, terms)?;
+        let budget = remaining_payment_budget(txn, frame, source, terms)?;
         let offer = mana_cost_offer(txn, player, source, terms, cost, budget.as_ref())?;
         let count = cost.locked_count()?;
         Ok(offer.map(|offer| ManaTakes {
             count,
             from: offer.objects.into_iter().map(&mut *object).collect(),
-            limit: (!offer.shared.is_empty()).then(|| TakeLimit {
-                among: offer.shared.into_iter().map(&mut *object).collect(),
-                most: offer.spare as u32,
+            limit: outer.as_ref().map(|outer| TakeLimit {
+                among: outer.eligible.iter().copied().map(&mut *object).collect(),
+                most: outer.eligible.len().saturating_sub(outer.required) as u32,
+                tapped: outer.needs_untapped,
             }),
         }))
     };
@@ -686,12 +689,16 @@ fn mana_cost_request(
     };
     let reason = chosen_cost::pick_reason(cost);
     let count = cost.locked_count()? as usize;
-    let weight = |id| Quantity::from(-i64::from(shared.contains(id)));
+    let mut decision = txn.pick_objects(a.player, reason, objects, count);
+    // By the decision's own order of its candidates.
+    let weight = |row: &_| {
+        let needed = matches!(row, Candidate::Object { object } if shared.contains(object));
+        Quantity::from(-i64::from(needed))
+    };
     let rule = (shared.len().min(count) > spare).then(|| JointRule::WeightAtLeast {
-        weights: objects.iter().map(weight).collect(),
+        weights: decision.candidates.iter().map(weight).collect(),
         min: Quantity::from(-(spare as i64)),
     });
-    let mut decision = txn.pick_objects(a.player, reason, objects, count);
     if let Shape::Pick { rules, .. } = &mut decision.shape {
         rules.extend(rule);
     }

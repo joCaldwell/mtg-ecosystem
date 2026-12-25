@@ -646,26 +646,24 @@ pub struct ManaTakes {
     pub limit: Option<TakeLimit>,
 }
 
-/// CR 601.2h: all mana abilities of a payment together may take at most
-/// `most` of the candidates `among`; its other costs need the rest.
+/// CR 601.2h: all mana abilities of a payment together, their own sources
+/// counted, may use up at most `most` of the candidates `among`; its other
+/// costs need the rest. The same for every option of a decision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TakeLimit {
     pub among: Vec<u32>,
     pub most: u32,
+    /// Whether tapping one uses it up, as giving it up does.
+    pub tapped: bool,
 }
 
 impl ManaTakes {
-    /// Whether `picks` pays the cost.
+    /// Whether `picks` pays the cost, `limit` aside.
     pub fn admits(&self, picks: &[u32]) -> bool {
-        let limited = |limit: &TakeLimit| {
-            let shared = picks.iter().filter(|pick| limit.among.contains(pick));
-            shared.count() <= limit.most as usize
-        };
         picks.len() == self.count as usize
             && (picks.iter().enumerate())
                 .all(|(at, pick)| self.from.contains(pick) && !picks[..at].contains(pick))
-            && self.limit.as_ref().is_none_or(limited)
     }
 }
 
