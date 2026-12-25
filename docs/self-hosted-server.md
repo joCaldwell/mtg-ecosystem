@@ -114,8 +114,8 @@ the next offer.
 
 ## Phases
 
-2. **Friends.** Two people with open precons play on the host's server. Next: own
-   decks, bots in the other seats and up to six players.
+2. **Friends.** Two to six seats, people and bots, on the host's server. Next: a
+   nudge, and a bot for whoever is gone.
 3. **Windows and macOS.** Portable equivalents for systemd worker isolation and
    `flock` locks; signed builds.
 4. **Our own servers.** Same download on our machines, listed in the picker.

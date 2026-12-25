@@ -1,3 +1,4 @@
+import { usedOpeningHand, waitClock, waitedFor } from '../web/src/features/live/company.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, DecisionContext, Observation } from '@multiverse/game-server-sdk';
@@ -590,4 +591,24 @@ test('a source used several times keeps its later uses after core asks which cre
   // One creature sacrificed: one black mana is new, and it pays the black symbol the Altar was picked for.
   assert.deepEqual(spentUses([altar, altar, altar, swamp], rows, [], [{ key: 'B', color: 'B', amount: '1' }] as never, () => true, 'altar'),
     [[{ key: 'B', amount: '1', pays: { use: 'part', part: { color: 'B' } } }], null, null, null]);
+});
+
+test('between people the table waits for people only, each on a clock that a late fact never sets back', () => {
+  const company = { at: 100_000, people: [{ seat: 1, online: true, waited_ms: 42_000 }, { seat: 2, online: false }] };
+  const base = { viewer: 0, priority: null, setup: null, choosing: null, turn: { step: 'upkeep' }, combat: [], objects: [], effects: [] };
+  const seats = (more: object) => waitedFor({ ...base, ...more } as unknown as Observation['view'], company).map((person) => person.seat);
+  const setup = (kept: boolean[]) => ({ setup: { players: kept.map((kept, player) => ({ player, kept, mulligans_taken: 0 })) } });
+  assert.deepEqual([seats({ priority: 1 }), seats({ priority: 3 }), seats({ priority: 0 }), seats({ choosing: { chooser: 2, member: 2 } })], [[1], [], [], [2]]);
+  // Hands: whoever has yet to keep; then, as the view names nobody, whoever the site says has a question open.
+  assert.deepEqual([seats(setup([true, false, false, false])), seats(setup([false, false, true, true])), seats(setup([true, true, true, true]))], [[1, 2], [], [1]]);
+  const maya = company.people[0]!;
+  // Opened in the middle of a wait, the page takes the site's word; it saw a later decision open itself.
+  assert.equal(waitClock(undefined, 'a', maya, 100_000, 100_100, true).start, 58_000);
+  const seen = waitClock(undefined, 'b', maya, 100_000, 99_000, false);
+  assert.deepEqual([seen.start, waitClock(seen, 'b', maya, 105_000, 105_000, false).start], [99_000, 99_000]);
+  assert.equal(waitClock({ ...seen, start: 120_000 }, 'b', maya, 150_000, 150_000, false).start, 108_000);
+  // One used card of an opening hand is the one confirmation.
+  const used = (more: object) => usedOpeningHand({ ...base, ...more } as unknown as Observation['view']);
+  assert.deepEqual([used({}), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 1 }] }), used({ objects: [{ zone: { zone: 'battlefield' }, controller: 0 }] }),
+    used({ effects: [{ kind: 'delayed_trigger', origin: { controller: 0 } }] })], [false, false, true, true]);
 });
