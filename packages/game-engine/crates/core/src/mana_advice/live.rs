@@ -56,6 +56,8 @@ pub struct ActivationAdvice {
     pub color: Option<Color>,
     /// CR 107.4e: the announced half of each of the option's hybrid symbols.
     pub hybrid: Vec<mtg_contracts::HybridPayment>,
+    /// The other permanents its cost taps, where the seat has no choice.
+    pub takes: Vec<ObjectHandle>,
 }
 
 impl From<ActivationAdvice> for mtg_view::PlannedMana {
@@ -66,7 +68,7 @@ impl From<ActivationAdvice> for mtg_view::PlannedMana {
             output: advice.output,
             hybrid: advice.hybrid,
             pays: None,
-            takes: vec![],
+            takes: advice.takes,
         }
     }
 }

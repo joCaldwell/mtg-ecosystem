@@ -682,7 +682,13 @@ impl<'a> Staging<'a> {
 
     /// Whether `plan` already uses up what `step` needs of its source.
     fn clashes(&self, plan: &[PlannedMana], step: &PlannedMana) -> bool {
-        let lost = |made: Production<'_>| !self.taken.leaves(&step.source, made.option);
+        let gone = |object: &ObjectHandle| {
+            let object = object.0.as_str();
+            self.taken.gone.contains(object) || self.taken.tapped.contains(object)
+        };
+        let lost = |made: Production<'_>| {
+            !self.taken.leaves(&step.source, made.option) || step.takes.iter().any(gone)
+        };
         self.production(step).is_some_and(lost)
             || !self.converts(step)
                 && (plan.iter()).any(|other| other.source == step.source && !self.converts(other))

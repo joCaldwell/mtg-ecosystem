@@ -884,6 +884,7 @@ fn named_prompt(
     node: &Node,
     prompt: &str,
 ) -> Option<String> {
+    use mtg_contracts::kir::DamageTo;
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
     let verb = step.verb().filter(|verb| {
@@ -915,7 +916,12 @@ fn named_prompt(
     }
     // CR 115.1, 400.7: the pronoun names the verb's own announced
     // operand, never a host or another target of the same instruction.
-    let (stem, rest) = prompt.split_once(" it")?;
+    let (stem, rest) = match verb {
+        // They name no object by themselves.
+        Verb::Tap { .. } | Verb::Untap { .. } => (prompt.strip_suffix('?')?, "?"),
+        Verb::Damage { .. } if prompt == "Deal damage?" => ("Deal damage to", "?"),
+        _ => prompt.split_once(" it")?,
+    };
     if !rest.starts_with([' ', '?']) {
         return None;
     }
@@ -930,7 +936,26 @@ fn named_prompt(
         _ => None,
     };
     let at = match verb {
-        Verb::Destroy { what, .. } => target_slot(what)?,
+        Verb::Destroy { what, .. }
+        | Verb::Tap { what }
+        | Verb::Untap { what }
+        | Verb::Sacrifice { what, .. }
+        | Verb::ChangeFace { what, .. } => target_slot(what)?,
+        Verb::Counter {
+            what: Ref::Target { slot, member },
+            ..
+        } => TargetUse::of(slot, member),
+        Verb::Damage { hits, .. } => match hits.as_slice() {
+            [hit] => match hit.to.as_slice() {
+                [
+                    DamageTo::Ref {
+                        who: Ref::Target { slot, member },
+                    },
+                ] => TargetUse::of(slot, member),
+                _ => return None,
+            },
+            _ => return None,
+        },
         Verb::SetCombatRules {
             affects: CombatScope::Target { target },
             ..
@@ -951,7 +976,10 @@ fn named_prompt(
     }
     let id = frame.legal_object(entry, at)?;
     if entry.source == Some(id)
-        || identified_candidate_object(txn, viewer, id)?.zone != Zone::Battlefield
+        || !matches!(
+            identified_candidate_object(txn, viewer, id)?.zone,
+            Zone::Battlefield | Zone::Stack
+        )
     {
         return None;
     }

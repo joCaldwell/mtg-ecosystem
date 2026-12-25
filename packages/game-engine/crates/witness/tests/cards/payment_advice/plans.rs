@@ -795,6 +795,42 @@ fn payment_advice_pays_what_it_names() {
         let judged = staging.judge(&rest, &[]).unwrap();
         assert!(judged.projected.unwrap().covered, "{board}");
     }
+    // CR 118.3, 601.2h: the one creature that can pay is tapped for the Drum,
+    // but never one of two, nor the one that escalate needs.
+    let alone = "0H Collective Effort; 0B Springleaf Drum; 0B Grizzly Bears; 0B Plains*2; \
+         1B Colossal Dreadmaw; 1B Glorious Anthem";
+    let two =
+        "0H Centaur Courser; 0B Springleaf Drum; 0B Grizzly Bears; 0B Forest*2; 0B Wild Cantor";
+    let ring = "0H Centaur Courser; 0B Sol Ring; 0B Springleaf Drum; 0B Grizzly Bears";
+    let drummers = [
+        &takers[..],
+        &[record!("6ad8011d-3471-4369-9d68-b264cc027487")],
+    ]
+    .concat();
+    for (board, steps, taken) in [
+        (ring, "cast 0", Some(3)),
+        (two, "cast 0", None),
+        (alone, "cast 0; mode 0,1; t 5 | 6", None),
+    ] {
+        let mut g = setup(&drummers, &format!("any; {board}; libs Forest*6"));
+        exec(&mut g, steps);
+        let mut view = read(&mut g, 0);
+        let plan = match advice(&g, &view) {
+            Some(PaymentAdvice::Plan { activations, .. }) => activations,
+            _ => vec![],
+        };
+        let takes: Vec<_> = plan.iter().flat_map(|row| row.takes.clone()).collect();
+        let helper = taken.map(|n| g.handle_for(PlayerId(0), g.obj(n)).unwrap());
+        assert_eq!(takes, Vec::from_iter(helper), "{board}");
+        let plan: Vec<_> = plan.into_iter().map(Into::into).collect();
+        let mut run = mana_run(&g, &view, &plan, &[]);
+        for step in &plan {
+            (view, _) = activate(&mut g, &view, step, &mut run);
+        }
+        if let Some(n) = taken {
+            exec(&mut g, &format!("pay; chk zone 0=S; chk tap {n}=y"));
+        }
+    }
     // CR 605.3b, 611.2b: what the Altar takes leaves the Cradle nothing to
     // count, also beside delve, or sends a stolen Sol Ring home.
     let gives_up = [

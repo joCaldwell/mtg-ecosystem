@@ -16,8 +16,8 @@ use mtg_contracts::{
 };
 use mtg_view::{
     Candidate, CostPart, CreaturePayer, Decision, MadeMana, ManaEffect, ManaOption, ManaSource,
-    ManaSteps, ObjectHandle, PayStep, PermittedView, Shape, Staging, SureMana, TapPay, TapPayKind,
-    TapPick, Viewer, VisibleObject, Zone,
+    ManaSteps, ObjectHandle, PayStep, PermittedView, Shape, Staging, SureMana, TakeLimit, TapPay,
+    TapPayKind, TapPick, Viewer, VisibleObject, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,7 +83,7 @@ pub(super) fn plan(
     let mut departed = BTreeSet::new();
     let mut counters_removed = false;
     let mut gone = vec![];
-    // What only its tap uses up.
+    // What is tapped.
     let mut tapped_for = vec![false; view.objects.len()];
     for step in picked.iter().flat_map(|picked| picked.staging.steps()) {
         let (index, _) = *objects.get(&step.source.0)?;
@@ -97,6 +97,7 @@ pub(super) fn plan(
         if !taps.is_empty() && (unnamed || !effects.iter().all(known)) {
             return None;
         }
+        tapped_for[index] |= option.taps;
         if option.converts() {
             *converted.entry((index, Some(step.option))).or_default() += 1;
         } else {
@@ -123,11 +124,29 @@ pub(super) fn plan(
     let taps_for_mana = ManaTaps::read(catalog, view, &offers, &gone, work)?;
     let mut proved = Vec::new();
     for &(index, object, offer) in &offers {
+        let helpers = (offer.options.iter())
+            .map(|option| sole_helpers(payment, tapped, option, &departed, &tapped_for, work))
+            .collect::<Option<Vec<_>>>()?;
+        for &helper in helpers.iter().flatten().flatten() {
+            let object = &view.objects[helper];
+            let creature =
+                (object.characteristics.as_ref()).is_some_and(|c| c.has_type(CardKind::Creature));
+            if creature {
+                (offered.creatures.entry(helper)).or_insert(CreaturePayer::Other);
+            }
+        }
+        for (option, helpers) in (0u32..).zip(&helpers) {
+            let handles = helpers.iter().flatten();
+            let handles = handles.map(|at| view.objects[*at].handle.clone());
+            (offered.takes).insert((&object.handle.0, option), handles.collect());
+        }
         proved.extend(source(
             &taps_for_mana,
             index,
             object,
             offer,
+            &helpers,
+            &offered.creatures,
             !gone.is_empty(),
             spends,
             work,
@@ -446,6 +465,7 @@ fn tap_payer_sources<'a>(
                 removes_counters: false,
                 stable_after_counters: true,
                 tap_other: None,
+                helpers: vec![],
                 amount: 1.into(),
                 makes: Makes::Fixed {
                     symbols: vec![color],
@@ -513,7 +533,11 @@ fn filter_sources<'a>(
             };
             let more = (source.offer).is_some_and(|(option, _)| told(option).is_none_or(step));
             let harms = source.harm && (hurts || more);
-            !source.sacrifices && !harms && Some(source.handle) != own
+            let helps_own = |helper: &usize| Some(&view.objects[*helper].handle) == own;
+            !source.sacrifices
+                && !harms
+                && Some(source.handle) != own
+                && !source.helpers.iter().any(helps_own)
         });
     }
     // CR 118.3, 107.14: another cost still due may need the same energy.
@@ -522,8 +546,11 @@ fn filter_sources<'a>(
     }
     // CR 118.3: a source that a cost still due may tap is the seat's to use.
     work.charge(proved.len() * taps.len())?;
-    let kept = |source: &Source<'_>, cost| payment.fits(cost, &view.objects[source.object_index]);
-    proved.retain(|source| taps.iter().all(|cost| kept(source, cost) == Tri::No));
+    let kept = |index: &usize| {
+        let object = &view.objects[*index];
+        (taps.iter()).all(|cost| payment.fits(cost, object) == Tri::No)
+    };
+    proved.retain(|source| kept(&source.object_index) && source.helpers.iter().all(kept));
     // What a picked sacrifice takes is gone before a later source counts it.
     proved.retain(|source| departed.is_empty() || !source.counts_departing);
     if proved.is_empty()
@@ -650,6 +677,8 @@ pub(super) struct Offers<'a> {
     pub(super) creatures: BTreeMap<usize, CreaturePayer>,
     /// The activations the seat picked.
     pub(super) picked: Vec<(&'a ObjectHandle, u32)>,
+    /// By source and option, what [`sole_helpers`] finds that it taps.
+    takes: BTreeMap<(&'a String, u32), Vec<ObjectHandle>>,
 }
 
 impl Offers<'_> {
@@ -661,7 +690,9 @@ impl Offers<'_> {
             .get(option as usize)?
             .outputs
             .get(output as usize)?;
+        let takes = self.takes.get(&(&row.source.0, option));
         Some(ActivationAdvice {
+            takes: takes.cloned().unwrap_or_default(),
             color: symbols
                 .first()
                 .filter(|first| symbols.iter().all(|c| c == *first))
@@ -679,12 +710,15 @@ impl Offers<'_> {
 /// source itself is unproved. Only eligible restricted mana can fund this
 /// purchase. Chosen objects and unknown effects need the seat. An option
 /// that removes counters from the source is named only where `spends` allows.
-/// `gives_up`: a picked source's cost takes a permanent.
+/// `helpers`: by option, what [`sole_helpers`] finds. `gives_up`: a picked
+/// source's cost takes a permanent.
 fn source<'a>(
     taps_for_mana: &ManaTaps<'a>,
     object_index: usize,
     object: &'a VisibleObject,
     offer: &ManaSource,
+    helpers: &[Option<Vec<usize>>],
+    creatures: &BTreeMap<usize, CreaturePayer>,
     gives_up: bool,
     spends: Spends<'_>,
     work: &mut Work,
@@ -735,7 +769,7 @@ fn source<'a>(
     });
     let held = taps_for_mana.held_by_departing(object, work)?;
     let mut rows = Vec::new();
-    for (option, offered) in (0u32..).zip(&offer.options) {
+    for ((option, offered), helpers) in (0u32..).zip(&offer.options).zip(helpers) {
         work.charge(1 + offered.outputs.len() + offered.effects.len())?;
         // CR 106.6: a rider need not forbid spending on this purchase.
         if offered.restricted && !offered.eligible {
@@ -743,6 +777,11 @@ fn source<'a>(
         }
         let stable_after_departure = !departure.contains(&option);
         let stable_after_counters = stable_after_departure && !counters_moved.contains(&option);
+        // CR 611.2b: a helper must still be the seat's.
+        let mut held = held;
+        for helper in helpers.iter().flatten() {
+            held |= taps_for_mana.held_by_departing(&view.objects[*helper], work)?;
+        }
         let counts_departing = counts_departing && stable_after_departure || held;
         let Some(OptionEffects {
             converts,
@@ -750,10 +789,13 @@ fn source<'a>(
             removes_counters,
             harm,
             energy,
-        }) = option_effects(offered, spends)
+        }) = option_effects(offered, helpers.is_some(), spends)
         else {
             continue;
         };
+        let helpers = helpers.clone().unwrap_or_default();
+        let helper = helpers.iter().find_map(|helper| creatures.get(helper));
+        let creature = helper.copied().or(offer.creature);
         // CR 107.4e, 602.2b: each announcement fixes one cost; the object
         // is still used at most once.
         let announcements =
@@ -795,7 +837,7 @@ fn source<'a>(
                     offer: Some((option, output)),
                     handle: &object.handle,
                     land,
-                    creature: offer.creature,
+                    creature,
                     taps: offered.taps,
                     sacrifices,
                     scoped: offered.restricted,
@@ -805,6 +847,7 @@ fn source<'a>(
                     removes_counters,
                     stable_after_counters,
                     tap_other: None,
+                    helpers: helpers.clone(),
                     amount: 1.into(),
                     makes: Makes::Fixed {
                         symbols: symbols.clone(),
@@ -836,7 +879,47 @@ struct OptionEffects {
     energy: Quantity,
 }
 
-fn option_effects(offered: &ManaOption, spends: Spends<'_>) -> Option<OptionEffects> {
+/// CR 118.3, 601.2h: the view indices of the other permanents that `option`
+/// taps for its cost, where just as many as it needs can still be tapped.
+/// `None` inside when the seat has a choice, or a cost still due needs them.
+fn sole_helpers(
+    payment: &Payment<'_>,
+    reserved: &[TapPick],
+    option: &ManaOption,
+    departed: &BTreeSet<usize>,
+    tapped: &[bool],
+    work: &mut Work,
+) -> Option<Option<Vec<usize>>> {
+    let Some(takes) = (option.takes.as_ref())
+        .filter(|_| option.effects.contains(&ManaEffect::TapOther))
+        .filter(|takes| takes.from.len() >= takes.count as usize)
+    else {
+        return Some(None);
+    };
+    work.charge(takes.from.len() * (1 + reserved.len()))?;
+    let mut helpers = vec![];
+    for at in &takes.from {
+        let Candidate::Object { object } = payment.decision.candidates.get(*at as usize)? else {
+            return None;
+        };
+        let (index, _) = *payment.objects.get(&object.0)?;
+        if departed.contains(&index)
+            || tapped[index]
+            || reserved.iter().any(|pick| pick.candidate == *at)
+        {
+            continue;
+        }
+        let due = |limit: &TakeLimit| limit.tapped && limit.among.contains(at);
+        if helpers.len() == takes.count as usize || takes.limit.as_ref().is_some_and(due) {
+            return Some(None);
+        }
+        helpers.push(index);
+    }
+    Some((helpers.len() == takes.count as usize).then_some(helpers))
+}
+
+/// `helped`: it taps no other permanents than [`sole_helpers`] finds.
+fn option_effects(offered: &ManaOption, helped: bool, spends: Spends<'_>) -> Option<OptionEffects> {
     let mut sacrifices = false;
     let mut removes_counters = false;
     if offered.then == ManaSteps::Unknown || offered.left == Some(0) {
@@ -845,7 +928,7 @@ fn option_effects(offered: &ManaOption, spends: Spends<'_>) -> Option<OptionEffe
     let converts = offered.converts();
     // CR 605.3a: what else gives up neither its source nor its untapped
     // state is the player's to repeat.
-    if !offered.taps && !converts && offered.effects.iter().all(costs_no_object) {
+    if !offered.taps && !converts && !helped && offered.effects.iter().all(costs_no_object) {
         return None;
     }
     let mut harm = offered.then == ManaSteps::Costly;
@@ -861,6 +944,7 @@ fn option_effects(offered: &ManaOption, spends: Spends<'_>) -> Option<OptionEffe
             }
             ManaEffect::Sacrifice { source: true } => sacrifices = true,
             ManaEffect::Step { .. } => {}
+            ManaEffect::TapOther if helped => {}
             ManaEffect::RemoveCounters if spends.counters => removes_counters = true,
             ManaEffect::Sacrifice { source: false }
             | ManaEffect::Exile { .. }
