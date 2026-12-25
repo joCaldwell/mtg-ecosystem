@@ -127,3 +127,4 @@ button.short[data-tone="quiet"] { color: var(--game-muted); opacity: .7; }
 /* A button with a small second line. */
 button.twoLines { flex-direction: column; justify-content: center; gap: 0; line-height: 1.2; }
 .twoLines > small { font: 500 .71875rem/1.2 var(--game-sans); opacity: .8; }
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

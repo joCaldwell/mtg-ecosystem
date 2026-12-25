@@ -172,12 +172,14 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   const tone = { '--game-seat': `var(--game-seat-${self ? seat.tone ?? 0 : seat.tone ?? 1})`, ...(width ? { inlineSize: `${width}px`, flex: 'none' } : {}) } as CSSProperties;
   const keywords = seat.keywords ?? [];
   const keywordList = keywords.map((badge) => badge.label).join(', ');
+  const bubble = seat.bubble && <span key={seat.bubble.id} className={styles.bubble} data-play-bubble="" aria-hidden="true">{seat.bubble.text}</span>;
   if (seat.out) return <section className={styles.seat} style={tone} aria-label={seat.out.label} data-play-seat={seat.id} data-out="" data-form={form} data-lit={lit || undefined}>
     <button ref={opened} type="button" className={styles.final} title={seat.out.label} aria-label={`${seat.out.label}: final totals`}
       aria-haspopup="dialog" aria-expanded={panel !== null} onClick={(e) => setPanel(panel ? null : e.currentTarget)}>
       <LifeTotal life={seat.life} low={seat.low} out><span className={styles.lifeValue}>{seat.life}</span></LifeTotal>
       <span className={styles.name}>{seat.out.short}</span>
     </button>
+    {bubble}
     {panel && <PlayCounterPanel title={seat.out.label} keywords={keywordList} anchor={panel} readOnly
       rows={[{ key: 'life', label: 'Life', short: 'Life', value: seat.life }, ...seat.counters, ...seat.damage]}
       onClose={() => setPanel(null)} />}
@@ -366,6 +368,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
       {skips.map((words) => <div key={words} className={float.line}>{words}</div>)}
       {attached.length > 0 && <><hr className={float.rule} /><div className={styles.attached}>{attachedWords(attached)}</div><PlayAttachedRows cards={attached} /></>}
     </PlayCounterPanel>}
+    {bubble}
   </section>;
 }
 

@@ -391,6 +391,8 @@ export interface PlayPlayer {
   readonly tone?: number;
   /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
   readonly out?: PlaySeat['out'];
+  /** Transient phrase or nudge shown below this seat's chip; takes no clicks. */
+  readonly bubble?: { readonly id: string; readonly text: string } | undefined;
 }
 
 /** What combat damage will do to a player, in the host's words. */
@@ -469,6 +471,8 @@ export interface PlaySeat {
   /** Cards in this player's hand the viewer sees, such as one revealed
    * while its ability is on the stack: marked on the chip's hand count. */
   readonly revealed?: readonly PlayCard[];
+  /** Transient phrase or nudge shown below this seat's chip; takes no clicks. */
+  readonly bubble?: { readonly id: string; readonly text: string } | undefined;
 }
 
 export interface PlayTableModel {

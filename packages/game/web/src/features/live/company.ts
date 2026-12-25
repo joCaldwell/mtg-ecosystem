@@ -13,11 +13,32 @@ export interface TablePerson {
   /** They can't come back. */
   readonly gone?: boolean | undefined;
 }
+/** Fixed phrases in games with friends; mirrors `shared/together.ts`. */
+export const TABLE_PHRASES = [
+  ['hello', 'Hello!'],
+  ['nice', 'Nice play!'],
+  ['thinking', 'Thinking...'],
+  ['oops', 'Oops'],
+  ['gg', 'Good game'],
+] as const;
+export type TablePhrase = typeof TABLE_PHRASES[number][0];
+export type TableSignal = TablePhrase | 'nudge';
+/** Transient phrase or nudge from another seat, carried on status reads. */
+export interface TableSignalEvent { readonly id: string; readonly seat: number; readonly say: TableSignal }
+
 /** The other people of a shared game, as the site told at `at` (this page's clock). */
 export interface Company {
   readonly people: readonly TablePerson[]; readonly at: number;
   /** Has the table pass for them until they are back; false when nothing came of it. */
   readonly pass?: ((seat: number) => Promise<boolean>) | undefined;
+  /** Nudges everyone visibly awaited for 30s or more; false when refused or over limit. */
+  readonly nudge?: (() => Promise<boolean>) | undefined;
+  /** Sends one of the five fixed phrases to the other people at the table. */
+  readonly say?: ((phrase: TablePhrase) => Promise<boolean>) | undefined;
+  /** When phrases close after an ended game (epoch ms); absent while live/paused. */
+  readonly sayUntil?: number | undefined;
+  /** Transient phrases and nudges for this viewer from the latest status read. */
+  readonly signals?: readonly TableSignalEvent[] | undefined;
   /** Who had played the viewer's seat until this page took it back, once for each time. */
   readonly back?: { readonly from: 'passive' | 'bot'; readonly id: string } | undefined;
 }

@@ -191,5 +191,6 @@ function playerSeat(player: PlayPlayer, cards: readonly PlayCard[]): PlaySeat {
     ...(player.hint ? { hint: player.hint } : {}), ...(player.tone !== undefined ? { tone: player.tone } : {}),
     ...(player.active ? { active: true } : {}), ...(player.commander ? { commander: player.commander } : {}), ...(player.low !== undefined ? { low: player.low } : {}),
     ...(player.skips ? { skips: player.skips } : {}), ...(player.out ? { out: player.out } : {}), ...(player.forecast !== undefined ? { forecast: player.forecast } : {}),
+    ...(player.bubble ? { bubble: player.bubble } : {}),
   };
 }

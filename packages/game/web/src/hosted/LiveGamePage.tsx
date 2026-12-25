@@ -1,6 +1,6 @@
 import { FinalGameTable, forgetFinalGame, GameSession, keepFinal, loadFinalGame, LiveTableShell, nameSeats, setTable, ReportForm, unpackReplay, useReport } from "../app/session.ts";
 import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
-import type { GameOpeningReads, GameView } from "../../../shared/contracts.ts";
+import type { GameOpeningReads, GameView, TablePhrase, TableSignal } from "../../../shared/contracts.ts";
 import type { GameBrowserHost, ReplayLink, StartingLaunch, StashedLaunch } from "./host.ts";
 import { type ComponentType, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { opened, openGame, REPORT_NOTE_MAX } from "../../../shared/open-game.ts";
@@ -138,7 +138,8 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         const handed = own?.played_by === "passive" || !own?.played_by && changes !== undefined && (own?.changes ?? 0) !== changes;
         changes = own?.changes ?? 0;
         if (grantAllowed && !own?.gone && (waiting || handed)) void takeSeat();
-        if (game.state === "completed" || game.state === "interrupted") again = 0;
+        const endAt = game.completed_at ?? game.updated_at;
+        if (game.state === "completed" || game.state === "interrupted") again = game.shared && !game.left && endAt !== undefined && Date.now() - endAt < 2 * 60_000 ? 5_000 : 0;
       } catch (error) {
         if (!current) return;
         const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
@@ -220,9 +221,28 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   // The table opens once the page knows whose seat it is and who sits in the others.
   const seated = game ? current : null;
   nameSeats(game ? seatNames(game) : []);
-  const company = useMemo(() => game?.shared && game.state === "active" ? { at: record?.at ?? Date.now(), back: tookBack, pass: passFor,
-    people: game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
-      seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) } : undefined, [game, record?.at, tookBack]);
+  const company = useMemo(() => {
+    if (!game?.shared || game.left || record?.denied) return undefined;
+    const active = game.state === "active", isOver = game.state === "completed" || game.state === "interrupted";
+    const endAt = isOver ? game.completed_at ?? game.updated_at : undefined;
+    const sayUntil = endAt !== undefined ? endAt + 2 * 60_000 : undefined;
+    const canSay = !!api.say && (!isOver || (sayUntil !== undefined && Date.now() < sayUntil));
+    const viewerOut = game.seats.some(({ seat, outcome }) => seat === game.viewer && outcome === "lost");
+    return {
+      at: record?.at ?? Date.now(), back: tookBack,
+      ...(active ? { pass: passFor } : {}),
+      ...(active && !viewerOut && api.say ? { nudge: () => sendSay("nudge") } : {}),
+      ...(canSay ? { say: (phrase: TablePhrase) => sendSay(phrase), ...(sayUntil !== undefined ? { sayUntil } : {}) } : {}),
+      ...(game.signals?.length ? { signals: game.signals } : {}),
+      people: active ? game.seats.flatMap(({ seat, handle, online, waited_ms, away_ms, can_pass, played_by, changes, gone, outcome }) =>
+        seat !== game.viewer && handle !== null && outcome === null ? [{ seat, online: online !== false, waited_ms, away_ms, can_pass, played_by, changes, gone }] : []) : [],
+    };
+  }, [game, record?.at, record?.denied, tookBack]);
+  async function sendSay(say: TableSignal): Promise<boolean> {
+    if (!api.say) return false;
+    try { return (await api.say(gameId, { say })).sent; }
+    catch { return false; }
+  }
   /** Has the table pass for someone away; the record that comes back says who plays now. */
   async function passFor(seat: number): Promise<boolean> {
     try {
@@ -459,7 +479,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
     {seated?.file ? <div className={styles.workspace}><GameSession retryAction={<Button onClick={retry}>Try again</Button>} gameId={gameId} viewer={game!.viewer} company={company} bootstrapFile={seated.file} {...(seated.opening ? { opening: seated.opening } : {})} startHand={seated.hand} headingLevel={2} over={!!game && !endable} stopped={denied ? "Unavailable" : botPlays ? "A bot plays for you. Click to take over" : inactive ? stoppedLabel(game!) : undefined} endNote={game?.state === "interrupted" ? savedStatus(game) || "The game ended without a result." : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : showShell ? <div className={styles.workspace}><LiveTableShell account={host.account} back={back} status={loadingReplay ? (initialReplay !== undefined ? "Opening replay" : "Opening game") : overNoTable ? (game?.shared ? (game.lobby_id ? "Returning to the lobby" : "Returning to Play") : "Opening recap") : waitingStart ? "Waiting for the game server" : "Opening game"} busy /></div>
-      : final ? <div className={styles.workspace}><FinalGameTable key={archivedReplay ? "archive" : "kept"} final={finalData} {...(archivedReplay ? { recording: archivedReplay.recording } : {})} {...(archivedReplay && initialReplay !== undefined ? { initialReplay } : {})} stopped={stoppedLabel(game)}
+      : final ? <div className={styles.workspace}><FinalGameTable key={archivedReplay ? "archive" : "kept"} final={finalData} {...(archivedReplay ? { recording: archivedReplay.recording } : {})} {...(archivedReplay && initialReplay !== undefined ? { initialReplay } : {})} stopped={stoppedLabel(game)} company={company}
         {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.tokenPrintings ? { tokenPrintings: host.tokenPrintings } : {})} {...(host.account ? { account: host.account } : {})} back={finalBack} /></div>
       : inactive ? <div className={styles.workspace}><LiveTableShell account={host.account} back={back} status={stoppedLabel(game)} busy={game.state === "provisioning"} body={<>
         <h2 id="saved-game-status">{game.state === "provisioning" ? "Preparing game" : game.pause === "rule_fault" ? "Game stopped" : "Game paused"}</h2>

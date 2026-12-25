@@ -4,11 +4,14 @@ import { seatName } from '../../presentation/seat-names.ts';
 import { seatHandle, type View } from '../../presentation/live-printings.ts';
 import { listNames } from './live-table-model.ts';
 import { clockText, waitClock, waitedFor, waitKey, type Clock, type Company } from './company.ts';
+import type { TableNudge } from './use-table-signals.ts';
 import styles from './WaitingBar.module.css';
 
-export interface Waiting { readonly seat: number; readonly online: boolean; readonly start: number }
+export interface Waiting { readonly seat: number; readonly online: boolean; readonly start: number; readonly siteStart?: number | undefined }
 /** A shorter wait shows nothing, so quick answers never flash a bar. */
 const SHOW_AFTER_MS = 2_000;
+/** Nudge appears once the shown wait reaches 30 seconds. */
+const NUDGE_AFTER_MS = 30_000;
 
 /** The people the table waits for and since when, once that is worth saying. */
 export function useWaiting(view: View, company: Company | undefined, cursor: string, over: boolean): readonly Waiting[] {
@@ -24,7 +27,7 @@ export function useWaiting(view: View, company: Company | undefined, cursor: str
     const timer = setTimeout(() => setShown(key), SHOW_AFTER_MS);
     return () => clearTimeout(timer);
   }, [key]);
-  return key && (view.setup || shown === key) ? waited.map(({ seat, online }) => ({ seat, online, start: clocks.current.get(seat)!.start })) : [];
+  return key && (view.setup || shown === key) ? waited.map(({ seat, online, waited_ms }) => ({ seat, online, start: clocks.current.get(seat)!.start, ...(waited_ms !== undefined ? { siteStart: company!.at - waited_ms } : {}) })) : [];
 }
 
 /** "Maya 0:42", each person with their own clock, and whether they are away. */
@@ -109,8 +112,27 @@ export function AwayBar({ people, company }: { people: readonly Away[]; company:
     commits={passable.length ? passable.map(({ seat }) => <PassFor key={seat} seat={seat} company={company} />) : null} stack />;
 }
 
+/** The Nudge button once any shown wait reaches 30 seconds; disabled until
+ * the site's clock agrees and for a minute after a press. */
+export function useNudgeButton(people: readonly Waiting[], nudge: TableNudge | undefined) {
+  const [now, setNow] = useState(Date.now);
+  const earliestShow = people.length ? Math.min(...people.map(({ start }) => start)) + NUDGE_AFTER_MS : Infinity;
+  const earliestReady = people.length ? Math.min(...people.map(({ start, siteStart }) => (siteStart ?? start) + NUDGE_AFTER_MS)) : Infinity;
+  const nextAt = nudge ? [earliestShow, earliestReady, nudge.cooldownUntil].filter((at) => Number.isFinite(at) && at > now).sort((a, b) => a - b)[0] : undefined;
+  useEffect(() => {
+    if (nextAt === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, nextAt - Date.now()) + 10);
+    return () => clearTimeout(timer);
+  }, [nextAt]);
+  const shown = !!nudge && people.length > 0 && now >= earliestShow;
+  if (!shown) return null;
+  const disabled = now < earliestReady || nudge.busy || now < nudge.cooldownUntil;
+  return <TableAction tone="quiet" busy={nudge.busy} disabled={disabled} onClick={nudge.send}>Nudge</TableAction>;
+}
+
 /** Who the table waits for, in the decision bar's place while the viewer has nothing to decide. */
-export function WaitingBar({ people }: { people: readonly Waiting[] }) {
-  return <TableDecisionBar label="Waiting" layoutKey={`waiting:${people.map(({ seat, online }) => `${seat}${online}`).join()}`}
-    name="Waiting for" prompt={<WaitingFor people={people} />} stack />;
+export function WaitingBar({ people, nudge }: { people: readonly Waiting[]; nudge?: TableNudge | undefined }) {
+  const button = useNudgeButton(people, nudge);
+  return <TableDecisionBar label="Waiting" layoutKey={`waiting:${people.map(({ seat, online }) => `${seat}${online}`).join()}:${button ? 'nudge' : ''}`}
+    name="Waiting for" prompt={<WaitingFor people={people} />} commits={button} stack />;
 }
