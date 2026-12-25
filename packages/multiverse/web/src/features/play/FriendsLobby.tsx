@@ -25,12 +25,12 @@ export function SeatLayout({ value, onChange }: { value: "gallery" | "list"; onC
 /** Preserve existing bot choices. Deal a playable precon into each new or unfilled seat. */
 function botChoices(first: number, choices: (MatchDeck | undefined)[], pool: PreconSummary[], used: number[]) {
   const taken = new Set([...used, ...choices.flatMap(d => d && !("revision" in d) ? [d.id] : [])]);
-  const playable = pool.filter(d => d.commanders_playable !== false);
+  const playable = pool.filter(d => d.commanders_playable);
   return choices.map((choice, index): BotDeck & { seat: number } => {
     const seat = first + index;
     if (choice && "revision" in choice) return { seat, deck_id: choice.id, deck_revision: choice.revision };
     const deck = choice ?? randomDeck(playable.filter(d => !taken.has(d.id))) ?? randomDeck(playable);
-    if (!deck) throw new Error("No precons available. Try again when the deck list has loaded.");
+    if (!deck) throw new Error("No playable precons available for the new seats. Try again when the deck list has loaded.");
     taken.add(deck.id);
     return { seat, precon: deck.id };
   });

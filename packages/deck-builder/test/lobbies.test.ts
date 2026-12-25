@@ -28,7 +28,8 @@ test("an invite seats one guest, and a start holds both people only for the line
     assert.equal((await (await ask(host, "", create)).json()).lobby.id, id);
     const preview = (key: string) => f.call("/api/public/lobby-links/"+key);
     const link = await (await preview(code)).json();
-    assert.equal(link.preview.state, "open"); assert.ok(!JSON.stringify(link).includes("Private name"));
+    assert.deepEqual([link.preview.state, link.preview.taken, link.preview.bots], ["open", 1, 1]);
+    assert.ok(!JSON.stringify(link).includes("Private name"));
     const joins = await Promise.all([one, two].map(who => ask(who, "/join", { code })));
     assert.deepEqual(joins.map(r => r.status).sort(), [200, 409]);
     const winner = joins[0].ok ? one : two, other = winner === one ? two : one;

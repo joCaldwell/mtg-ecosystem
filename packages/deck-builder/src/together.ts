@@ -93,8 +93,8 @@ export interface LobbyPreview {
   players: number;
   /** People only. */
   taken: number;
-  /** Seats a bot sits in: free for whoever joins once no other is. Absent: none. */
-  bots?: number;
+  /** Bots a joining person can replace once no empty seat remains. */
+  bots: number;
   /** `full`: a person sits in every seat. */
   state: "open" | "full" | "expired";
 }
