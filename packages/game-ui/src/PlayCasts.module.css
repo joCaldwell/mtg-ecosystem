@@ -41,6 +41,9 @@
 .list { position: absolute; z-index: 8; inset-inline-start: 14px; display: grid; gap: 8px; font-family: var(--game-sans); }
 .list p { display: flex; justify-content: space-between; align-items: center; margin: 0; block-size: 20px; color: var(--game-text); font-size: var(--game-text-body); white-space: nowrap; }
 .list .title, .list .more { color: var(--game-soft); }
+.list .more { pointer-events: none; }
+.list .more[data-long] { inline-size: max-content; block-size: auto; line-height: 20px; white-space: normal; }
+.list .more[data-over] { inline-size: max-content; padding-inline: 5px; border-radius: 5px; background: rgb(16 17 16 / .9); }
 .head b { display: flex; align-items: center; font-weight: 600; }
 .name {
   position: relative;
