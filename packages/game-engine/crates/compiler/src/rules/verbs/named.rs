@@ -252,7 +252,32 @@ pub(super) fn earlier(
     let Some(found) = step(cx, &result) else {
         return Ok(None);
     };
+    performed(cx, object, &found)?;
     agreed(found, plural).map(Some)
+}
+
+/// CR 608.2c: "the sacrificed creature" is what a sacrifice acted on: the
+/// account finds the step in the text, and the verb it lowered to must be the
+/// one the word names.
+fn performed(cx: &StepCx<'_>, object: &ast::ObjectRef, found: &Earlier) -> Result<(), Failure> {
+    use ast::ObjectRelationEventResultEvent as Event;
+    let (ast::ObjectRef::Related(related), At::Own(index)) = (object, found.at) else {
+        return Ok(());
+    };
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    let same = match crate::resolution::event_result(related) {
+        // No verb of its own: a card is shown or picked by what holds it.
+        None | Some(Event::Reveal | Event::Choose | Event::Goad) => true,
+        // CR 406.3a: a card exiled face down is still the exiled card.
+        Some(Event::Exile) => found.supply.home == kir::Home::Reached(kir::ZoneExpr::Exile),
+        Some(event) => {
+            kir::step_of(node).is_some_and(|step| card_result::Did::Event(event).by(step.verb))
+        }
+    };
+    match same {
+        true => Ok(()),
+        false => Err(operand("result", "another_action")),
+    }
 }
 
 fn agreed(found: Earlier, plural: bool) -> Result<Earlier, Failure> {
@@ -469,6 +494,9 @@ pub(super) fn measured(
     let Some(result) = references::step_result(object) else {
         return Ok(None);
     };
+    if let Some(found) = step(cx, &result) {
+        performed(cx, object, &found)?;
+    }
     facts(cx, &result, names_card(object))
 }
 

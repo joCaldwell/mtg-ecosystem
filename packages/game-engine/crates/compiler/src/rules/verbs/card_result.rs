@@ -112,7 +112,7 @@ pub(crate) enum Did {
 
 impl Did {
     /// CR 608.2c: whether that is what `verb` does, by its own row.
-    fn by(self, verb: &Verb) -> bool {
+    pub(super) fn by(self, verb: &Verb) -> bool {
         use ast::ObjectRelationEventResultEvent as Event;
         use kir::{EvaluatedVerb as Kind, Home, ZoneExpr};
         let row = verb.row();

@@ -810,20 +810,20 @@ impl RulesTxn {
         entered_this_turn(self, object)
     }
 
+    /// CR 400.7j: the card the payment of a cost put into a public zone as
+    /// it took `paid`, while it is still there.
+    pub(super) fn became(&self, paid: ObjectId) -> Option<ObjectId> {
+        let row = self.state.rules.objects.get(&paid.card)?;
+        (matches!(row.zone, Zone::Graveyard { .. } | Zone::Exile)
+            && paid.incarnation.checked_add(1) == Some(row.id.incarnation))
+        .then_some(row.id)
+    }
+
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left. The source's own move there
     /// must be in the trigger's batch, or the first move after it and
     /// state-based. `None` for any other route or a card gone since.
     #[inline]
-    /// CR 400.7j: the card the payment of a cost put into a public zone as
-    /// it took `paid`, while it is still there.
-    pub(super) fn became(&self, paid: ObjectId) -> Option<ObjectId> {
-        let row = self.state.rules.objects.get(&paid.card)?;
-        (matches!(row.zone, Zone::Graveyard | Zone::Exile)
-            && paid.incarnation.checked_add(1) == Some(row.id.incarnation))
-        .then_some(row.id)
-    }
-
     pub(super) fn source_successor(
         &self,
         entry: &StackInstance,
