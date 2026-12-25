@@ -76,15 +76,15 @@ export default defineConfig({
       manualChunks(id) {
         const p = id.replace(/\\/g, "/");
         if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(p)) return "react";
-        // Public-reader primitives and shared presentation helpers compress
-        // together instead of shipping dozens of tiny per-component chunks.
+        // Public decks use commander for cover art and KeyValue for mana stats.
+        // Invites use Avatar. Keep these out of the editor controls below.
         if (
           p.includes("vite/preload-helper")
-          || /\/web\/src\/ui\/(?:Text|Stack|Box|Byline|Eyebrow|Chip|Tabs|Segmented|EmptyState|IconButton|Banner|hooks|useNearView|useLocalStorage|floating|tokens|Button|Icon|Loading|Toast|ErrorPanel|ErrorLine|Chevron|Dot|Kbd|Meter|Row|Section|Spacer|Page|Dialog|internal)\.(?:ts|tsx)$/.test(p)
-          || /\/web\/src\/mtg\/(?:RichText|InlineText|CardRef|ManaCost|ManaSymbol|TokenRow|ColorIdentity|DeckCard|DeckPlate|DeckArt|CardHover|CardLookup|CardHoverView|Price|cardImage)\.(?:ts|tsx)$/.test(p)
+          || /\/web\/src\/ui\/(?:Text|TextField|TextArea|Stepper|Stack|Box|Byline|Eyebrow|Chip|Tabs|Segmented|EmptyState|IconButton|Banner|hooks|useNearView|useLocalStorage|floating|tokens|Button|Icon|Loading|Toast|ErrorPanel|ErrorLine|Chevron|Dot|Kbd|KeyValue|Meter|Row|Section|Spacer|Page|Dialog|internal)\.(?:ts|tsx)$/.test(p)
+          || /\/web\/src\/mtg\/(?:Avatar|RichText|InlineText|CardRef|ManaCost|ManaSymbol|TokenRow|ColorIdentity|DeckCard|DeckPlate|DeckArt|CardHover|CardLookup|CardHoverView|Price|cardImage)\.(?:ts|tsx)$/.test(p)
           || /\/game-ui\/src\/symbol-base\.ts$/.test(p)
           || /\/(?:deck-builder\/src\/formats\.ts|contracts\/formats\.json)$/.test(p)
-          || /\/web\/src\/domain\/(?:art|power|price|tokens|time|cards|deckCategory|visibility|grouping|deckSearch|marks|readOnlyDeck|inbox|changeReview)\.(?:ts|tsx)$/.test(p)
+          || /\/web\/src\/domain\/(?:art|commander|power|price|tokens|time|cards|deckCategory|visibility|grouping|deckSearch|marks|readOnlyDeck|inbox|changeReview)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/app\/(?:breakpoints|windowScroll|BrandMark|Session|routes|CardProviders|ErrorBoundary|routeAccessibility)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/api\/(?:transport|reader|guest-mode)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/features\/deck\/(?:DeckListStore|DeckUi)\.(?:ts|tsx)$/.test(p)
@@ -95,12 +95,12 @@ export default defineConfig({
           /\/web\/src\/api\/(?:client|guest-client|guest-library|live|request-budget|useQuery|useCardSearch|usePlayable|useGameServers|useTokenPrintings)\.(?:ts|tsx)$/.test(p)
           || /\/web\/src\/app\/(?:Providers|SignedIn|AppShell|Sidebar|Folders|FolderGroups|FolderDialog|Inbox|Preferences|Focus|TabletShell|GuestLibrary|PlaySetup|useReportFocus|useSignOut|deck-image-cache)\.(?:ts|tsx)$/.test(p)
         ) return "app-shell";
-        // Signed-in shared UI/MTG/domain controls in their own side-effect-free
-        // chunk so barrel re-exports never pull app-shell into public pages.
+        // Keep the forwardRef fields above with the shared UI. Otherwise the barrel
+        // loads this chunk eagerly and deferring it changes the focus style order.
         if (
-          /\/web\/src\/ui\/(?:Select|MultiSelect|Menu|ContextMenu|ConfirmDialog|Explainer|Popover|TextField|TextArea|Checkbox|Field|Stepper|DiffView|Table|ClickableRow|CounterControl|KeyValue|ResizeHandle|PageHeader|SplitPane|useHotkeys)\.(?:ts|tsx)$/.test(p)
-          || /\/web\/src\/mtg\/(?:Avatar|CardResult|DeckThumbnail)\.(?:ts|tsx)$/.test(p)
-          || /\/web\/src\/domain\/(?:commander|familyOrder|folders|liveFilter|search|selection)\.(?:ts|tsx)$/.test(p)
+          /\/web\/src\/ui\/(?:Select|MultiSelect|Menu|ContextMenu|ConfirmDialog|Explainer|Popover|Checkbox|Field|DiffView|Table|ClickableRow|CounterControl|ResizeHandle|PageHeader|SplitPane|useHotkeys)\.(?:ts|tsx)$/.test(p)
+          || /\/web\/src\/mtg\/(?:CardResult|DeckThumbnail)\.(?:ts|tsx)$/.test(p)
+          || /\/web\/src\/domain\/(?:familyOrder|folders|liveFilter|search|selection)\.(?:ts|tsx)$/.test(p)
         ) return "app-ui";
       },
     } } },
