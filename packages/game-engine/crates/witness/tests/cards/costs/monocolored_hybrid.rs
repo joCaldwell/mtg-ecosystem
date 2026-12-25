@@ -77,4 +77,16 @@ fn monocolored_hybrid_announcements_mv_and_develop_convoke_planning() {
         &mut g,
         "cast 0; hyb W,W; reserve 2; announce U,U; req; chk cost=2+U,U; restore; pay 3,4,5; chk zone 0=S; chk tap 2=y",
     );
+    // A tap that needn't move leaves the new symbol to the mana picked for it.
+    let mut g = setup(
+        &[MERROW_SKYSWIMMER],
+        "any; 0H Merrow Skyswimmer; 0B Storm Crow; 0B Plains*4",
+    );
+    exec(&mut g, "cast 0; hyb W,W; reserve 1; announce W,U");
+    let d = g.req();
+    assert!(matches!(
+        &d.shape,
+        Shape::Pay { step: PayStep::Produce { tapped, .. }, .. }
+            if tapped[0].pay.as_ref().unwrap().symbol == CostPart::Generic
+    ));
 }

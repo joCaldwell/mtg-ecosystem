@@ -522,11 +522,15 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
     }
     let live = (order.answers.iter()).map(|answer| live_order_keys(txn, &answer.request));
     let mut live = live.collect::<Result<Vec<_>, _>>()?.into_iter();
+    // CR 508.4a: the entrants after one asked again are asked after it, too.
+    let mut attack_asked = false;
     order.answers.retain_mut(|answer| {
         let rules = live.next().unwrap_or_default();
         let request = &mut answer.request;
         let holder = request.object();
-        txn.is_live(request.chooser)
+        let attack = attacks(&request.choice);
+        let stands = !(attack && attack_asked)
+            && txn.is_live(request.chooser)
             && request
                 .shown
                 .is_none_or(|object| txn.current(object).is_ok())
@@ -591,7 +595,9 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
                     _ => true,
                 },
                 _ => false,
-            }
+            };
+        attack_asked |= attack && !stands;
+        stands
     });
     txn.rules_mut().frame = Frame::ReplacementOrder {
         order: Box::new(order),

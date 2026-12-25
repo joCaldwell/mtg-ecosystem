@@ -549,34 +549,65 @@ pub(super) fn revise_taps_after_departure(txn: &mut RulesTxn) -> Result<(), Stri
     }
     Ok(())
 }
-/// Reserves again those of `staged` that the price now set still takes, in
-/// their order, whichever of its symbols each pays.
+/// Reserves again those of `staged` that the price now set still takes. Each
+/// pays the symbol it paid; one whose symbol is gone pays any that is left.
 fn stage_taps_again(txn: &mut RulesTxn, staged: &[(ObjectId, TapPay)]) -> Result<(), String> {
     if staged.is_empty() || !matches!(txn.state.rules.frame, Frame::Mana { .. }) {
         return Ok(());
     }
     let asked = txn.frame_decision()?.ok_or("missing payment decision")?;
-    let mut picks = vec![];
-    let mut kept = vec![];
-    let mut pays = vec![];
-    for (object, _) in staged {
+    let mut kept: Vec<(ObjectId, TapPick)> = vec![];
+    let mut displaced = vec![];
+    let fits = |kept: &[(ObjectId, TapPick)], object, pick| {
+        let mut all = kept.to_vec();
+        all.push((object, pick));
+        let picks: Vec<_> = all.iter().map(|(_, pick)| pick.clone()).collect();
+        let pays = asked.shape.assign_taps(&picks).ok()?;
+        for ((_, pick), pay) in all.iter_mut().zip(pays) {
+            pick.pay = Some(pay);
+        }
+        Some(all)
+    };
+    for (object, pay) in staged {
         let row = Candidate::Object { object: *object };
         let Some(at) = asked.candidates.iter().position(|c| *c == row) else {
             continue;
         };
-        picks.push(TapPick {
-            candidate: at as u32,
-            pay: None,
-        });
-        match asked.shape.assign_taps(&picks) {
-            Ok(assigned) => {
-                kept.push(*object);
-                pays = assigned;
-            }
-            Err(_) => drop(picks.pop()),
+        let candidate = at as u32;
+        let pick = TapPick {
+            candidate,
+            pay: Some(*pay),
+        };
+        match fits(&kept, *object, pick) {
+            Some(all) => kept = all,
+            None => displaced.push((*object, candidate)),
         }
     }
-    let selected: Vec<_> = kept.into_iter().zip(pays).collect();
+    for (object, candidate) in displaced {
+        let open = || TapPick {
+            candidate,
+            pay: None,
+        };
+        let moved = || {
+            let any = |(object, pick): &(ObjectId, TapPick)| {
+                let candidate = pick.candidate;
+                (
+                    *object,
+                    TapPick {
+                        candidate,
+                        pay: None,
+                    },
+                )
+            };
+            fits(&kept.iter().map(any).collect::<Vec<_>>(), object, open())
+        };
+        if let Some(all) = fits(&kept, object, open()).or_else(moved) {
+            kept = all;
+        }
+    }
+    let selected: Vec<_> = (kept.into_iter())
+        .filter_map(|(object, pick)| Some((object, pick.pay?)))
+        .collect();
     if let Frame::Mana { cast } = &mut txn.rules_mut().frame {
         cast.tap_payment = (!selected.is_empty()).then_some(selected);
     }
