@@ -8,7 +8,7 @@ import { seatForecasts, walkerForecast, type CombatForecast } from '../../presen
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withGivenUp, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
 
 export interface LiveTableViewInput {
@@ -108,7 +108,7 @@ export function useLiveTableView({
     const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const pooled = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     const paying = payment.lines.length ? { ...pooled, funds: payment.lines } : pooled;
-    return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapHeld]), payment.payment?.tapped ?? null);
+    return withTapped(withMove(withGivenUp(paying, payment.givenUp), move), new Set([...payment.used, ...costTaps, ...payment.tapHeld, ...payment.givenUp.keys()]), payment.payment?.tapped ?? null);
   }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify([payment.poolLeft, payment.lines]), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
   // The table waits on another seat: its chip says so.

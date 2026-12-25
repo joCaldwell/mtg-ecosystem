@@ -4,6 +4,7 @@ import type { DecisionBinding, DecisionContext, DecisionRequest } from '../../de
 import { cardOffers, namedSlots, playOffers, shortCasts, targetPrices, type TableDraft, type TableOption, type TablePick } from '../../decisions/table-choice.ts';
 import { bannedAbilities, stoppedCast } from '../../presentation/live-faces.ts';
 import { dropped, dropTablePairs, subjectSlots, type TablePairing } from '../../decisions/table-pairing.ts';
+import { takeWords } from '../../decisions/payment.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import type { PrintedSource, View, VisibleObject } from '../../presentation/live-printings.ts';
@@ -106,7 +107,9 @@ export function useLiveAdapter({
       // does: the playtester's card menu, limited to the legal choices.
       if (!declaring) {
         if (payment.running) return [];
-        if (payment.sources) return current && !payment.insufficient && !payment.dark(id) ? [
+        const { taking } = payment;
+        if (taking) return payment.takes.has(id) ? [{ id: 'take', label: takeWords(taking.p.ability)[0], onSelect: () => payment.take(id) }] : [];
+        if (payment.sources) return current && !payment.insufficient && !payment.dark(id) && !payment.taken.has(id) ? [
           ...payment.available.has(id) ? [{ id: 'mana', label: 'Choose mana', onSelect: () => payment.chooseSource(id, true) }] : [],
           ...payment.tappable(id) ? [{ id: 'tap', label: payment.tapHeld.has(id) ? `Undo ${payment.tapVerb(id)}` : payment.tapVerb(id), onSelect: () => payment.tapFor(id) }] : [],
           // A stack's face is a free copy; a reserved copy under it is taken back here.
@@ -201,17 +204,24 @@ export function useLiveAdapter({
         // A used card shows the mana it makes; a creature tapped for the cost, the part it pays.
         const pays = payment.markOf(id), step = payment.symbols.step, paysFor = payment.paysFor(id), tapped = payment.tapHeld.has(id);
         const says = pays ? `, ${tapped ? 'pays' : 'adds'} ${paysWords(pays)}${paysFor ? ` for ${paysFor}` : ''}` : '';
-        if (payment.awaiting.includes(id)) return { label: `Undo ${payment.nameOf(id)}`, grouped: true, quiet: true, asking: id === payment.step ? 'now' : 'later' };
-        if (payment.dark(id)) return { label: `Can't pay ${step ? `for ${step.name}` : partWords(payment.symbols.next!.part)}`, grouped: true, dark: true, ...(payment.used.includes(id) && { pays }) };
+        const { taking } = payment, given = payment.givenUp.get(id);
+        if (taking && payment.takes.has(id)) return { label: `${takeWords(taking.p.ability)[0]} ${payment.nameOf(id)}${says}`, grouped: true, picked: taking.picked.includes(id), ...(pays && { pays }) };
+        if (id === taking?.p.plan.source) return { label: `Undo ${payment.nameOf(id)}`, grouped: true, quiet: true, asking: 'now' };
+        if (payment.awaiting.includes(id)) return { label: `Undo ${payment.nameOf(id)}`, grouped: true, quiet: true, asking: !taking && id === payment.step ? 'now' : 'later' };
+        if (payment.dark(id)) return { label: taking ? `Can't be ${takeWords(taking.p.ability)[1]} for ${taking.p.name}` : `Can't pay ${step ? `for ${step.name}` : partWords(payment.symbols.next!.part)}`, grouped: true, dark: true, ...(payment.used.includes(id) && { pays }) };
+        // A card a source takes goes back by a click, and with it that use of the source.
+        if (given && !(step && payment.movable(id))) return taking ? null : { label: `Undo ${given.word}${says}`, grouped: true, quiet: true, pays };
         if (!payment.insufficient && payment.tapsOnClick(id)) return payment.tapHeld.has(id)
           ? { label: `Undo ${payment.tapVerb(id)}${says}`, grouped: true, quiet: true, pays }
           : payment.tappable(id) ? { label: payment.tapVerb(id), grouped: true, ...(payment.tapSuggest.has(id) && { suggest: payment.tapSuggest.get(id)! }) } : null;
         if (payment.insufficient || !payment.available.has(id)) return null;
         const committed = payment.staged.find(p => p.plan.source === id);
         if (committed && step && payment.movable(id)) return { label: `Move ${payment.nameOf(id)} to ${step.name}${says}`, grouped: true, pays, locked: !!committed.effect };
+        // One that can be used once more, such as Phyrexian Altar, stays lit.
+        if (committed && payment.again(id)) return { label: `Activate mana ability${says}`, grouped: true, pays, locked: !!committed.effect };
         if (committed) return { label: `Undo ${payment.nameOf(id)}${says}`, grouped: true, quiet: true, pays, locked: !!committed.effect };
         // Nothing is owed any more, so another source does nothing.
-        if (payment.symbols.paid) return null;
+        if (payment.symbols.paid || payment.available.get(id)!.every(payment.lacks)) return null;
         const suggested = payment.fill.find(p => p.plan.source === id);
         // While a source asks for its own cost, all that can pay it is lit alike.
         const suggest = step ? [] : [...suggested ? pays ?? [] : [], ...payment.tapSuggest.get(id) ?? []];
@@ -270,7 +280,8 @@ export function useLiveAdapter({
           && attacking.slots.some((slot) => slot.allowed.length > 0 && !next.picks[slot.slot]?.length)) goHome?.();
         return;
       }
-      if (payment.sources) { if (payment.tapsOnClick(id)) payment.tapFor(id); else payment.chooseSource(id); return; }
+      if (payment.taking) { payment.take(id); return; }
+      if (payment.sources) { if (payment.givenUp.has(id) || !payment.tapsOnClick(id)) payment.chooseSource(id); else payment.tapFor(id); return; }
       if (payment.follow === id) { payment.resetEdit(); return; }
       if (!current || !pick || !asked) return;
       if (pile) { pile.click(); return; }

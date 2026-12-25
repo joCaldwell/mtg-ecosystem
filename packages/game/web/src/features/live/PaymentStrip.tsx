@@ -60,14 +60,14 @@ function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostPro
 }
 
 /** A source's own cost, in the place of the payment's: what is owed for it, and what it then adds. */
-function StepCost({ step: { name, cost, makes }, root }: { step: PayStep; root: RefObject<HTMLSpanElement | null> }) {
-  const owed = costSymbols(cost), many = makes.length > 3 && makes.every((color) => color === makes[0]), adds = makes.map((color) => `{${color}}`).join('');
+function StepCost({ step: { name, cost, makes, asks }, root }: { step: PayStep; root: RefObject<HTMLSpanElement | null> }) {
+  const owed = asks ? [] : costSymbols(cost), many = makes.length > 3 && makes.every((color) => color === makes[0]), adds = makes.map((color) => `{${color}}`).join('');
   return <>
-    <span className={styles.cost} ref={root} role="group" aria-label={spokenMana(`${name} costs ${costText(cost)}${adds && `, adds ${adds}`}`)}>
-      <span className={styles.owed}>{owed.map(({ part, at, symbol }, i) => <span key={`${partKey(part)}${at}`} className={styles.symbol} data-next={!i || undefined}><PlayManaSymbol symbol={symbol} /></span>)}</span>
+    <span className={styles.cost} ref={root} role="group" aria-label={spokenMana(asks ? adds ? `Adds ${adds}` : name : `${name} costs ${costText(cost)}${adds && `, adds ${adds}`}`)}>
+      {!asks && <span className={styles.owed}>{owed.map(({ part, at, symbol }, i) => <span key={`${partKey(part)}${at}`} className={styles.symbol} data-next={!i || undefined}><PlayManaSymbol symbol={symbol} /></span>)}</span>}
       {adds && <><PlayArrow />{(many ? makes.slice(0, 1) : makes).map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}{many && <span>×{makes.length}</span>}</>}
     </span>
-    <span role="status" className={styles.hidden}>{spokenMana(`${costText(cost)} left to pay for ${name}`)}</span>
+    <span role="status" className={styles.hidden}>{asks ?? spokenMana(`${costText(cost)} left to pay for ${name}`)}</span>
   </>;
 }
 
@@ -169,9 +169,10 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
   // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
   const { step } = cost.payment.symbols, spell = cost.entry?.spell && cost.cardAt(cost.entry.spell)?.face.name;
-  return <TableActions className={styles.strip} label={step ? `Pay for ${step.name}` : spokenMana(prompt)} busy={busy} backdrop>
+  const asked = step?.asks ?? `Pay for ${step?.name}`;
+  return <TableActions className={styles.strip} label={step ? asked : spokenMana(prompt)} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
-      {step ? <span className={styles.step} key={step.source}><small>{step.outer || spell ? `For ${step.outer ?? spell}` : name}</small><b>Pay for {step.name}</b></span>
+      {step ? <span className={styles.step} key={`${step.source}${step.asks ?? ''}`}><small>{step.outer || spell ? `For ${step.outer ?? spell}` : name}</small><b>{asked}</b></span>
         : <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>}
       <StackPaymentCost {...cost} />
     </div>
