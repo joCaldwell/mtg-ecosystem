@@ -58,7 +58,7 @@ pub(crate) fn validate_body(
                 | Verb::SetCombatRules { .. }
                 | Verb::InstallReplacement { .. }
                 | Verb::InstallRule { .. }
-                | Verb::GrantPlay { .. }
+                | Verb::Permit { .. }
                 | Verb::AdditionalLandPlays { .. }
                 | Verb::Play { .. }
                 | Verb::CreateEmblem { .. }
@@ -694,7 +694,7 @@ fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
         && !d.convoke
         && !d.delve
         && d.cast_options.is_empty()
-        && d.play_permission_costs().next().is_none()
+        && d.permit_prices().next().is_none()
         && d.face_down.is_none()
         && !d.triggered.iter().any(|t| {
             matches!(

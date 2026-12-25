@@ -694,7 +694,7 @@ fn beginning_candidates(
                             && matches!(
                                 a.effect,
                                 mtg_contracts::kir::StaticEffect::Rule {
-                                    rule: mtg_contracts::kir::StaticRule::PlayPermission { .. },
+                                    rule: mtg_contracts::kir::StaticRule::Permit(_),
                                     ..
                                 }
                             )

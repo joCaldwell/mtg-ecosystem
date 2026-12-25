@@ -6,7 +6,6 @@ mod changes;
 mod continuous;
 mod counters;
 mod movement;
-mod play;
 mod rules;
 mod tokens;
 
@@ -23,7 +22,6 @@ pub use movement::{
     AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
     LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
-pub use play::{PlayAction, PlayHolder, PlayPrice, PlayZone, SpendAs, TurnUseLimit};
 pub use rules::{
     EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
     ReplacementUses, WaitTimes, Waits,
@@ -306,17 +304,10 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         linked: bool,
     },
-    /// CR 611.2a-c, 400.7: grant play from exile or the graveyard.
-    /// A granted ability fixes its recipients as the effect begins.
-    GrantPlay {
-        what: SetExpr,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
-        holder: PlayHolder,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PlayPrice>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        spend: Option<SpendAs>,
+    /// CR 611.2a-c, 400.7: leave to play cards for a time. Flashback fixes
+    /// its recipients as the effect begins.
+    Permit {
+        permit: Permit,
         until: Until,
     },
     /// CR 707.12: the controller creates `count` copies of each card in
@@ -327,25 +318,11 @@ pub enum Verb {
         what: SetExpr,
         count: Amount,
     },
-    /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
-    /// card of `what`, or with `any_number` each in turn, while this
-    /// instruction resolves. A cast spell becomes the topmost object and no
-    /// player receives priority. `cost` is what it pays in place of its
-    /// mana cost; its mana cost if none. `spell` is the quality of the spell cast,
-    /// tested on each spell the card could be cast as (CR 601.3e).
+    /// CR 608.2g, 601.2a-i, 305.2a-b: the permit is used while this
+    /// instruction resolves, one card at a time. A cast spell becomes the
+    /// topmost object and no player receives priority.
     Play {
-        what: SetExpr,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        spell: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PlayPrice>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        any_number: bool,
-        /// CR 614.1a: "if that spell would be put into a graveyard, exile it
-        /// instead" for each spell cast this way.
-        #[serde(default, skip_serializing_if = "is_false")]
-        graveyard_exile: bool,
+        permit: Permit,
     },
     /// CR 701.9.
     Discard {
@@ -753,11 +730,8 @@ impl Verb {
                     | Destination::Battlefield { .. },
             }
             // CR 608.2g: the legal members are cast one at a time.
-            | Self::Play {
-                what,
-                any_number: true,
-                ..
-            } => whole(what),
+            => whole(what),
+            Self::Play { permit } => permit.uses.is_none() && whole(&permit.cards),
             Self::AddExistingCounters {
                 on,
                 players: None,
@@ -848,7 +822,7 @@ impl Verb {
             | Self::EndTurn {}
             | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
-            Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
+            Self::Permit { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
             }
             Self::CopyStackObject { .. }

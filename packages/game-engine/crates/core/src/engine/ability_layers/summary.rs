@@ -212,7 +212,7 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                 of: mtg_contracts::kir::Priced::Abilities { .. },
                 ..
             } => s.activation_costs = true,
-            StaticRule::PlayPermission { .. } => s.play_permissions = true,
+            StaticRule::Permit(_) => s.play_permissions = true,
             StaticRule::Replacement { replacement } => {
                 s.replaced_events |= 1 << replacement.event.kind() as u16;
             }

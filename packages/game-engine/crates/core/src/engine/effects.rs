@@ -117,7 +117,7 @@ pub struct VisiblePtDelta {
 }
 use mtg_contracts::kir::{
     Amount, Change, ChangeOp, CombatScope, DamageEvent, EventChange, Fixed, Lasting, Layer,
-    ManaChange, Node, PlayAction, PlayHolder, PlayZone, PlayerExpr, Pred, Ref, ReplacedEvent,
+    ManaChange, Node, PlayerExpr, Pred, Ref, ReplacedEvent,
     SetExpr, StaticRule, Until, Verb,
 };
 pub(in crate::engine) use statics::{Facts, Holder, ReadAt, UntapStepSet, live_battlefield_rules};
@@ -380,7 +380,7 @@ impl ResolvedEffectKind {
         match self {
             Self::Continuous { targets, .. }
             | Self::Copy { targets, .. }
-            | Self::PlayPermission {
+            | Self::Permit {
                 objects: targets, ..
             } => targets.into(),
             Self::Replacement { bound, .. } | Self::CantBeReplaced { bound, .. } => {
@@ -412,7 +412,7 @@ impl ResolvedEffectKind {
     pub(super) fn only_objects(&self) -> Option<std::borrow::Cow<'_, [ObjectId]>> {
         match self {
             Self::Continuous { targets, .. } | Self::Copy { targets, .. } => Some(targets.into()),
-            Self::PlayPermission { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
+            Self::Permit { objects, .. } => (!objects.is_empty()).then(|| objects.into()),
             Self::Replacement {
                 replacement, bound, ..
             } => happens_to(&replacement.event, bound).map(Into::into),
@@ -451,7 +451,7 @@ impl ResolvedEffectKind {
                 affects: CombatScope::Target { target },
                 ..
             } => std::slice::from_ref(target).into(),
-            Self::PlayPermission { .. }
+            Self::Permit { .. }
             | Self::Combat {
                 affects: CombatScope::Matching { .. },
                 ..
@@ -499,7 +499,7 @@ impl ResolvedEffectKind {
             | Self::DamageCantBePrevented { .. }
             | Self::ActivationProhibition { .. }
             | Self::SpellRule { .. }
-            | Self::PlayPermission { .. } => None,
+            | Self::Permit { .. } => None,
         }
     }
     /// CR 611.2a: whether `verb` is the kind of KIR step that creates this
@@ -517,7 +517,7 @@ impl ResolvedEffectKind {
             }
             Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous(_)),
             Self::Replacement { .. } => matches!(verb, Verb::InstallReplacement { .. }),
-            Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
+            Self::Permit { .. } => matches!(verb, Verb::Permit { .. }),
             Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
             Self::Combat { .. } => matches!(verb, Verb::SetCombatRules { .. }),
             Self::PlayerRestriction { .. }
@@ -645,19 +645,10 @@ pub enum ResolvedEffectKind {
     },
     /// CR 611.2c, 400.7: named cards and ability recipients are
     /// incarnation-bound. A rules change can keep a live filter.
-    PlayPermission {
-        #[serde(default, skip_serializing_if = "PlayZone::is_exile")]
-        zone: PlayZone,
+    Permit {
+        permit: mtg_contracts::kir::Permit,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         objects: Vec<ObjectId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        filter: Option<Pred>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<mtg_contracts::kir::PlayPrice>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        spend: Option<mtg_contracts::kir::SpendAs>,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
-        holder: PlayHolder,
     },
 }
 /// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
@@ -809,7 +800,7 @@ fn instruction_until(verb: Option<&Verb>) -> Until {
             | Verb::InstallReplacement { until, .. }
             | Verb::InstallRule { until, .. }
             | Verb::SetCombatRules { until, .. }
-            | Verb::GrantPlay { until, .. },
+            | Verb::Permit { until, .. },
         ) => until.clone(),
         Some(verb)
             if verb.entry_changes().is_some()

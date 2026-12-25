@@ -10,7 +10,6 @@ mod continuous;
 mod damage;
 mod entry;
 mod grants;
-mod play;
 mod replacement;
 mod scopes;
 mod spells;
@@ -42,8 +41,6 @@ pub use grants::{
     granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
 };
 pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
-pub use play::PermissionRider;
-use play::play_permission_admitted;
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
 pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
@@ -52,6 +49,7 @@ pub(super) use scopes::enchants_player;
 use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
 use spells::all_hands;
 pub(crate) use spells::counts_all_counter_kinds;
+pub(in crate::kir) use spells::spell_told;
 use spells::validate_spell_or_player_rule;
 pub use spells::{
     ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
@@ -295,19 +293,8 @@ pub enum StaticRule {
     /// hideaway's grant, CR 702.75a). A player allowed once keeps looking
     /// while the card stays in exile.
     LinkedExileLook,
-    /// CR 113.6m, 611.3: permit playing cards in the stated zone.
-    PlayPermission {
-        zone: PlayZone,
-        affects: Scope,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        use_limit: Option<TurnUseLimit>,
-        /// CR 118.9, 601.2f-h: what a cast under it pays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PlayPrice>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        riders: Vec<PermissionRider>,
-    },
+    /// CR 113.6m, 611.3: leave to play cards.
+    Permit(Permit),
     CastAsThoughFlash {
         affects: Scope,
         caster: PlayerExpr,
@@ -527,7 +514,7 @@ impl StaticRule {
     /// CR 611.3: "once each turn", counted by the rule's own place.
     pub fn per_turn_uses(&self) -> bool {
         match self {
-            Self::PlayPermission { use_limit, .. } => use_limit.is_some(),
+            Self::Permit(permit) => permit.uses.as_ref().is_some_and(Uses::each_turn),
             Self::SpellAbility(grant) => {
                 matches!(&grant.gives, SpellRuleGift::Option(gift) if gift.limit.is_some())
             }
@@ -543,7 +530,6 @@ impl StaticRule {
         match self {
             Self::Combat { affects, .. }
             | Self::CantBeCountered { affects }
-            | Self::PlayPermission { affects, .. }
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Designate { affects, .. }
             | Self::CantTurnOver { affects }
@@ -573,6 +559,7 @@ impl StaticRule {
             | Self::Skip { .. }
             | Self::PlayerRestriction(_)
             | Self::PlayerKeywords { .. }
+            | Self::Permit(_)
             | Self::SpellAbility(_) => vec![],
         }
     }
@@ -627,7 +614,11 @@ impl StaticEffect {
         }
     }
 
-    pub(crate) fn capability(&self, kind: CardKind) -> Capability {
+    pub(crate) fn capability(
+        &self,
+        kind: CardKind,
+        functioning: crate::FunctioningZone,
+    ) -> Capability {
         match self {
             Self::EntersTapped {
                 condition: Some(_), ..
@@ -651,28 +642,18 @@ impl StaticEffect {
                 condition: None,
             } => Capability::SelfSpellProtectionV1,
             Self::Rule {
-                rule:
-                    StaticRule::PlayPermission {
-                        zone: PlayZone::OwnGraveyard,
-                        ..
-                    },
+                rule: StaticRule::Permit(permit),
                 ..
-            } => Capability::GraveyardPlayPermissionV1,
+            } => match permit.live_zone() {
+                Some(ZoneExpr::Library { .. }) => Capability::LibraryTopPermissionV1,
+                Some(ZoneExpr::Graveyard { .. }) => Capability::GraveyardPlayPermissionV1,
+                _ => match functioning {
+                    crate::FunctioningZone::Graveyard => Capability::GraveyardPlayPermissionV1,
+                    _ => Capability::ExilePlayPermissionV1,
+                },
+            },
             Self::Rule {
-                rule:
-                    StaticRule::PlayPermission {
-                        zone: PlayZone::Exile,
-                        ..
-                    },
-                ..
-            } => Capability::ExilePlayPermissionV1,
-            Self::Rule {
-                rule:
-                    StaticRule::LookPermission { .. }
-                    | StaticRule::PlayPermission {
-                        zone: PlayZone::OwnLibraryTop,
-                        ..
-                    },
+                rule: StaticRule::LookPermission { .. },
                 ..
             } => Capability::LibraryTopPermissionV1,
             Self::Rule {
@@ -938,7 +919,7 @@ fn validate_rule(
         | StaticRule::RevealAsDrawn
         | StaticRule::LinkedExileLook
         | StaticRule::LookPermission { .. }
-        | StaticRule::PlayPermission { .. }
+        | StaticRule::Permit(_)
         | StaticRule::CastAsThoughFlash { .. }
         | StaticRule::ActivationProhibition(_)
         | StaticRule::PlayerRestriction(_)

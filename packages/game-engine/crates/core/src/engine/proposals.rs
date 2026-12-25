@@ -5,7 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use cast::OptionRef;
-use casting::{GrantRoute, PlayPermissionId, SpellAnnouncement};
+use casting::{GrantRoute, PlayPermissionId, Route, SpellAnnouncement};
 use chosen_cost::SpellPayer;
 use mtg_contracts::SpendOnly;
 use optional_costs::{KeyedOption, printed};
@@ -275,8 +275,8 @@ fn start(
     };
     let allowed = |form: &Object| -> Result<bool, RuleError> {
         if let Some(id) = permission {
-            let held = txn.play_permissions(player, form, face.0, false)?;
-            if !held.iter().any(|(held, _)| held == id) {
+            let held = txn.routes(player, form, face.0, false)?;
+            if !held.iter().any(|held| held.id == *id) {
                 return Ok(false);
             }
         }
@@ -610,6 +610,7 @@ fn propose_by(
     let printed = &definition.characteristics;
     let values = casting::proposal_values(txn, object, face.0, face.1, player, printed)?;
     let cast = SpellAnnouncement {
+        then: casting::permission_then(txn, play_permission.as_ref()),
         player,
         original_object: object.id,
         cast_from: object.zone,
@@ -823,7 +824,7 @@ fn face_up_route<'t>(
             casting::cast_permissions(txn, player, object, face)?
                 .into_iter()
                 .rev()
-                .filter_map(|(id, limit)| limit.is_none().then_some(id))
+                .filter_map(|route| (!route.limited).then_some(route.id))
                 .max_by_key(|id| {
                     (
                         txn.permission_cost(id).is_none(),
@@ -845,23 +846,23 @@ fn face_up_route<'t>(
     // Adventure's (not as an Adventure) or a resolved effect's permission.
     let printed_graveyard_route =
         object.zone == (Zone::Graveyard { owner: player }) && !ordinary_graveyard;
+    // CR 108.3, 601.3: without a permission a player casts only their own
+    // cards; a permission says whose and where (`casting::routes`).
+    let unaided = match object.zone {
+        Zone::Hand { owner } => owner == player,
+        Zone::Command { owner } => {
+            owner == player && txn.state.rules.commanders.history(card).is_some()
+        }
+        Zone::Graveyard { owner } => {
+            owner == player
+                && (casting::opens_graveyard(txn, player, object.id, definition)?
+                    || transformed_cast)
+        }
+        _ => false,
+    };
     if !casting::allows_cast_origin(face, definition, object.zone)
         || (transformed_cast && !printed_graveyard_route)
-        || !(object.zone == (Zone::Hand { owner: player })
-            || (object.zone == (Zone::Command { owner: player })
-                && txn.state.rules.commanders.history(card).is_some())
-            || (object.zone == (Zone::Graveyard { owner: player })
-                && (ordinary_graveyard
-                    || casting::opens_graveyard(txn, player, object.id, definition)?
-                    || transformed_cast))
-            || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
-                && play_permission.is_some()))
-        // CR 108.3, 601.3: every other cast here is of the player's own.
-        || (txn.state.rules.cards[&card].owner != player
-            && play_permission != Some(PlayPermissionId::Prepare)
-            && !(object.zone == Zone::Exile
-                && (play_permission.as_ref())
-                    .is_some_and(PlayPermissionId::names_exiled_cards)))
+        || !(unaided || play_permission.is_some())
         || definition.spell.is_none()
         || !casting::permission_mana_payable(txn, play_permission.as_ref(), definition)
     {
@@ -896,14 +897,14 @@ fn face_down_route<'t>(
         };
         // CR 601.2b: the action names no permission, so it takes the one that
         // costs least: no use, nothing added, the widest mana spending.
-        txn.play_permissions(player, &spell, CardFace::Front, false)?
+        txn.routes(player, &spell, CardFace::Front, false)?
             .into_iter()
-            .filter(|(id, _)| casting::casts_face_down(txn, object, Some(id)))
-            .min_by_key(|(id, limit)| {
+            .filter(|route| casting::casts_face_down(txn, object, Some(&route.id)))
+            .min_by_key(|Route { id, limited }| {
                 let spend = std::cmp::Reverse(txn.permission_spend(Some(id)));
-                (limit.is_some(), txn.permission_cost(id).is_some(), spend)
+                (*limited, txn.permission_cost(id).is_some(), spend)
             })
-            .map(|(id, _)| Some(id))
+            .map(|route| Some(route.id))
     };
     let definition = txn.proposal_definition(object.id, true)?;
     Ok((permission.ok_or_else(refused)?, definition))

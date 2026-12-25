@@ -2,7 +2,7 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, Past, PickedValue, PlayerExpr, Ref,
+    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PickedValue, PlayerExpr, Ref, Until,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb,
 };
 
@@ -19,10 +19,10 @@ impl RulesTxn {
     pub(in crate::engine::kir::control::evaluated) fn grant_play(
         &mut self,
         task: Task,
-        operands: Evaluated<'_>,
+        permit: (&Permit, &Until),
         block: u32,
     ) -> Result<(), String> {
-        grant_play(self, task, operands, block)
+        grant_play(self, task, permit, block)
     }
 
     /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
@@ -134,58 +134,33 @@ impl RulesTxn {
 fn grant_play(
     txn: &mut RulesTxn,
     task: Task,
-    operands: Evaluated<'_>,
+    (permit, until): (&Permit, &Until),
     block: u32,
 ) -> Result<(), String> {
-    use mtg_contracts::kir::PlayZone;
-    let Evaluated::GrantPlay {
-        what,
-        action,
-        holder,
-        cost,
-        spend,
-        until,
-    } = operands
-    else {
-        return Err("expected a play permission".into());
-    };
-    let zone = match what {
-        // One chosen of the cards an earlier step exiled.
-        SetExpr::Pool { .. } => PlayZone::Exile,
-        what if what.exiled_by_step() => PlayZone::Exile,
-        _ => PlayZone::OwnGraveyard,
-    };
-    let (mut objects, filter) = match what {
-        // CR 611.2c: a rules change stays live, a granted ability captures
-        // its recipients just like a targeted grant.
-        SetExpr::Matching { filter, .. } if cost.is_none() => (vec![], Some(filter.clone())),
-        _ => (
-            match txn.evaluated_objects(&task, what)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            },
-            None,
-        ),
+    // CR 611.2c: a rules change stays live; flashback captures its recipients
+    // like any granted ability.
+    let live = permit.live_zone().is_some() && permit.price.is_none();
+    let mut objects = match live {
+        true => vec![],
+        false => match txn.evaluated_objects(&task, &permit.cards)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
     };
     // CR 111.7: a token that left the battlefield ceases to exist, so no
     // permission ever names one.
     objects.retain(|object| !txn.state.rules.tokens.contains_key(&object.card));
     objects.sort();
     objects.dedup();
-    if objects.is_empty() && filter.is_none() {
+    if objects.is_empty() && !live {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     }
     let frame = txn.kernel_root()?.clone();
     let actual = txn.create_resolved_effect(
         (&frame, &task.path),
-        ResolvedEffectKind::PlayPermission {
-            zone,
+        ResolvedEffectKind::Permit {
+            permit: permit.clone(),
             objects,
-            filter,
-            cost: cost.cloned(),
-            spend,
-            action,
-            holder,
         },
         until,
         block,

@@ -268,7 +268,7 @@ pub(super) const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
 pub(super) const PLAY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Play,
     slots: &[OperandSlot {
-        field: "what",
+        field: "cards",
         accepts: &[
             OperandClass::Source,
             OperandClass::StepResult,
@@ -285,11 +285,11 @@ pub(super) const PLAY: VerbSignature = VerbSignature {
     projections: &[StepRole::Objects],
 };
 /// CR 611.2a-b, 400.7: the exact live exiled successors a prior step of the
-/// same instruction sequence produced. The controller is the permitted player.
-pub(super) const GRANT_PLAY: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::GrantPlay,
+/// same instruction sequence produced.
+pub(super) const PERMIT: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::Permit,
     slots: &[OperandSlot {
-        field: "what",
+        field: "cards",
         accepts: &[
             OperandClass::StepResult,
             OperandClass::Target,

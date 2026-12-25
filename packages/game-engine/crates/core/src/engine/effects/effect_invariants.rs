@@ -212,34 +212,16 @@ fn validate_effect_node_match(
         // CR 400.7: a permitted card that has since left exile is
         // a new object; the record stays and no longer applies.
         (
-            Node::Do(Verb::GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
+            Node::Do(Verb::Permit {
+                permit: printed,
                 until,
             }),
-            ResolvedEffectKind::PlayPermission {
-                objects,
-                action: granted,
-                holder: held,
-                ..
-            },
+            ResolvedEffectKind::Permit { permit, objects },
         ) => {
-            action == granted
-                && holder == held
-                && *until == e.duration.until
-                && txn.valid_play_scope(
-                    what,
-                    e.origin.controller,
-                    &e.kind,
-                    cost.as_ref(),
-                    *spend,
-                    false,
-                )
+            *until == e.duration.until
+                && txn.valid_lasting_permit(printed, e.origin.controller, (permit, objects), false)
                 && objects.len() <= txn.event_group_limit()
-                && (cost.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
+                && (permit.price.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }
         (
             Node::Do(Verb::AdditionalLandPlays { amount, .. }),

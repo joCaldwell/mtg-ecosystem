@@ -318,30 +318,18 @@ fn valid_effect_creation(
                 && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
         }
         (
-            kernel!(GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
+            kernel!(Permit {
+                permit: printed,
                 until
             }),
-            ResolvedEffectKind::PlayPermission {
-                action: granted,
-                holder: held,
-                ..
-            },
+            ResolvedEffectKind::Permit { permit, objects },
         ) => {
             txn.is_live(effect.origin.controller)
-                && action == granted
-                && holder == held
                 && *until == effect.duration.until
-                && txn.valid_play_scope(
-                    what,
+                && txn.valid_lasting_permit(
+                    printed,
                     effect.origin.controller,
-                    &effect.kind,
-                    cost.as_ref(),
-                    *spend,
+                    (permit, objects),
                     true,
                 )
         }

@@ -26,7 +26,8 @@ mod move_zone;
 mod movement;
 mod numbers;
 mod payment;
-mod play;
+mod permit;
+pub(in crate::kir) use permit::{Stands, permit};
 mod player;
 mod queries;
 mod reads;
@@ -437,7 +438,7 @@ trait VerbDesc: Sync {
 fn verb_desc(verb: &Verb) -> &'static dyn VerbDesc {
     match verb.family() {
         VerbFamily::Player => &player::Player,
-        VerbFamily::Play => &play::Play,
+        VerbFamily::Play => &permit::Play,
         VerbFamily::Stack => &counter::Stack,
         VerbFamily::Damage => &damage::Damage,
         VerbFamily::Destroy => &destroy::Destroy,

@@ -263,6 +263,10 @@ pub struct CastFacts {
     pub from: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) permission: Option<casting::PlayPermissionId>,
+    /// CR 400.7h: what that permission says follows, kept for when the
+    /// permission is gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) then: Vec<mtg_contracts::kir::Then>,
     #[serde(default, skip_serializing_if = "BasePrice::is_printed")]
     pub base: BasePrice,
     /// CR 601.2b: the printed condition of its alternative cost, read once
@@ -337,6 +341,7 @@ impl CastFacts {
         Self {
             from,
             permission,
+            then: vec![],
             base,
             option_condition: None,
             picked: None,

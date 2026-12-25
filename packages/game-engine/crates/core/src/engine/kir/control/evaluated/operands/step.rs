@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::{
     self, Amount, CounterPart, DamageHit, Distribution, Evaluated, EvaluatedVerb, OperandSlot,
-    PlayerExpr, QuantityDomain, Ref, Resolved, Until, Verb, VerbSignature,
+    Permit, PlayerExpr, QuantityDomain, Ref, Resolved, Until, Verb, VerbSignature,
 };
 
 use super::super::super::{Stage, Task};
@@ -225,8 +225,8 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             }
             false
         }
-        Evaluated::GrantPlay { what, .. }
-        | Evaluated::Play { what, .. }
+        Evaluated::Permit { permit: Permit { cards: what, .. }, .. }
+        | Evaluated::Play { permit: Permit { cards: what, .. } }
         | Evaluated::CopyCard { what, .. } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
         }
@@ -386,11 +386,11 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     if let Evaluated::CopyCard { what, count } = operands {
         return perform::perform_card_copies(txn, &task, what, count, block);
     }
-    if let Evaluated::Play { what, .. } = operands {
-        return txn.begin_plays(task, what);
+    if let Evaluated::Play { permit } = operands {
+        return txn.begin_plays(task, &permit.cards);
     }
-    if matches!(operands, Evaluated::GrantPlay { .. }) {
-        return txn.grant_play(task, operands, block);
+    if let Evaluated::Permit { permit, until } = operands {
+        return txn.grant_play(task, (permit, until), block);
     }
     if let Evaluated::ExchangeControl { what } = operands {
         // A lone instruction is performed without its task running.

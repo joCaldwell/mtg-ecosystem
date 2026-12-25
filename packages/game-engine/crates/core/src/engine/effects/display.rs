@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
     ActivationBan, Amount, Atom, ChangeOp, Cmp, CombatAct, CombatObstacle, CombatOther, CombatRule,
     CombatSays, CombatScope, Cond, ControllerRole, DamageAssignment, DamageKindFilter, Destination,
     EventChange, EventObjectRole, EventPattern, HandSizeChange, HistoryZone, LibraryPlace,
-    NamedTurn, Node, PlayAction, PlayHolder, PlayZone, PlayerAction, PlayerExpr, Pred, Ref,
+    NamedTurn, Node, PermitHolder, PlayAction, PlayerAction, PlayerExpr, Pred, Ref,
     ReplacedEvent, ReplacementUses, Scope, SetExpr, SpendAs, SubtypeFamily, TokenChange, Verb,
     Waits, ZoneExpr,
 };
@@ -2192,15 +2192,8 @@ where
                 }
             }
         }
-        ResolvedEffectKind::PlayPermission {
-            zone,
-            objects,
-            filter,
-            action,
-            spend,
-            cost,
-            holder,
-        } => {
+        ResolvedEffectKind::Permit { permit, objects } => {
+            let (action, cost) = (&permit.action, &permit.price);
             mark = EffectMark::new(EffectMarkIcon::Play, EffectMarkTone::Accent);
             let ordered = set_views(objects)?;
             let live_objs: Vec<(ObjectId, O)> = ordered
@@ -2208,10 +2201,10 @@ where
                 .filter_map(|(_, cur, h)| cur.map(|id| (id, h.clone())))
                 .collect();
             cards = live_objs.iter().map(|(_, h)| h.clone()).collect();
-            players = match holder {
-                PlayHolder::You => vec![controller],
+            players = match permit.who {
+                PermitHolder::Is(_) => vec![controller],
                 // CR 701.65a: each card's own owner.
-                PlayHolder::Owner => (objects.iter())
+                PermitHolder::Owner => (objects.iter())
                     .filter_map(|id| txn.state.rules.cards.get(&id.card).map(|card| card.owner))
                     .collect::<BTreeSet<_>>()
                     .into_iter()
@@ -2221,24 +2214,21 @@ where
                 PlayAction::Play => "play",
                 PlayAction::Cast => "cast",
             };
-            let origin_str = match zone {
-                PlayZone::Exile => "exile".into(),
-                PlayZone::OwnLibraryTop => {
-                    format!("the top of {} library", own(viewer, controller))
-                }
-                PlayZone::OwnGraveyard => format!("{} graveyard", own(viewer, controller)),
+            let exile = !matches!(permit.cards, SetExpr::Matching { .. } | SetExpr::One { .. });
+            let origin_str = match exile {
+                true => "exile".into(),
+                false => format!("{} graveyard", own(viewer, controller)),
             };
-            let has_filter = filter.as_ref().is_some_and(|f| !f.0.is_empty());
             let subject = match players[..] {
                 [player] => format!("{} may {verb}", player_name(viewer, player)),
                 _ => format!("Each owner may {verb}"),
             };
-            let perm_text = if !objects.is_empty() && !has_filter {
+            let perm_text = if !objects.is_empty() {
                 let n = live_objs.len();
                 // CR 611.2a: with no stated end, it lasts as long as its cards stay.
-                let lasts = match (zone, &effect.duration.until) {
-                    (PlayZone::Exile, Until::Indefinite) if n == 1 => " while it remains exiled",
-                    (PlayZone::Exile, Until::Indefinite) => " while they remain exiled",
+                let lasts = match (exile, &effect.duration.until) {
+                    (true, Until::Indefinite) if n == 1 => " while it remains exiled",
+                    (true, Until::Indefinite) => " while they remain exiled",
                     _ => "",
                 };
                 let said = if n == 0 {
@@ -2263,7 +2253,7 @@ where
                         .is_some_and(|s| s.iter().collect::<BTreeSet<_>>().len() == s.len());
                     if let Some(names) = seen.filter(|_| unique) {
                         Some(format!("{subject} {} from {origin_str}", list(&names)))
-                    } else if *zone == PlayZone::Exile {
+                    } else if exile {
                         Some(format!(
                             "{subject} {}",
                             if n == 1 {
@@ -2284,19 +2274,17 @@ where
                     }
                 };
                 said.map(|said| said + lasts)
-            } else if objects.is_empty()
-                && let Some(f) = filter.as_ref().filter(|f| !f.0.is_empty())
-            {
+            } else if !permit.spell.is_empty() {
                 let base = match action {
                     PlayAction::Cast => NounBase::Spells,
                     PlayAction::Play => NounBase::Cards,
                 };
-                noun_phrase(f, base, Some(viewer), controller)
+                noun_phrase(&permit.spell, base, Some(viewer), controller)
                     .map(|noun| format!("{subject} {noun} from {origin_str}"))
             } else {
                 None
             };
-            let paid = match spend {
+            let paid = match permit.spend {
                 Some(SpendAs::AnyColor) => ", spending mana as though it were any color",
                 Some(SpendAs::AnyType) => ", spending mana of any type",
                 None => "",

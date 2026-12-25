@@ -273,7 +273,7 @@ pub(crate) fn static_interference(
             | StaticRule::LookPermission { .. }
             | StaticRule::LinkedExileLook
             | StaticRule::RevealAsDrawn
-            | StaticRule::PlayPermission { .. }
+            | StaticRule::Permit(_)
             | StaticRule::CastAsThoughFlash { .. }
             | StaticRule::DamageCantBePrevented { .. }
             | StaticRule::PlayerKeywords { .. }

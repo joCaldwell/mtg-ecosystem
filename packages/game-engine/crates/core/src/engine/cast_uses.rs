@@ -6,7 +6,7 @@
 use super::*;
 use casting::PlayPermissionId;
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::{SpellRuleGift, StaticEffect, StaticRule, TurnUseLimit};
+use mtg_contracts::kir::{SpellRuleGift, StaticEffect, StaticRule};
 
 /// A static ability, named as the face `key` lists it (CR 113.7a), so a count
 /// of its uses outlives its permanent.
@@ -26,23 +26,34 @@ pub struct CastUse {
     pub(super) count: u32,
 }
 
-/// The limit a static ability states.
-fn stated_limit(effect: &StaticEffect) -> Option<TurnUseLimit> {
+/// How often each turn a static ability may be used.
+#[derive(Clone, Copy)]
+pub(super) struct TurnLimit {
+    maximum: u32,
+    only_your_turn: bool,
+}
+
+fn stated_limit(effect: &StaticEffect) -> Option<TurnLimit> {
     let StaticEffect::Rule { rule, .. } = effect else {
         return None;
     };
-    match rule {
-        StaticRule::PlayPermission { use_limit, .. } => *use_limit,
+    let uses = match rule {
+        StaticRule::Permit(permit) => &permit.uses,
         StaticRule::SpellAbility(grant) => match &grant.gives {
-            SpellRuleGift::Option(given) => given.limit,
-            _ => None,
+            SpellRuleGift::Option(given) => &given.limit,
+            _ => return None,
         },
-        _ => None,
-    }
+        _ => return None,
+    };
+    let (maximum, only_your_turn) = uses.as_ref()?.turn_limit()?;
+    Some(TurnLimit {
+        maximum,
+        only_your_turn,
+    })
 }
 
 impl StaticPlace {
-    pub(super) fn limit(&self, txn: &RulesTxn) -> Option<TurnUseLimit> {
+    pub(super) fn limit(&self, txn: &RulesTxn) -> Option<TurnLimit> {
         let face = txn.face_definition(self.key).ok()?;
         stated_limit(&(face.static_abilities.get(self.ability as usize)?).effect)
     }

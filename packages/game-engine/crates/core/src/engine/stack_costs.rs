@@ -1174,16 +1174,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
         let d = txn.stack_definition(entry)?;
-        let consistent = if resolution_cast
-            || cast.permission == Some(casting::PlayPermissionId::Prepare)
-        {
+        let consistent = if cast.permission.is_some() {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
-            // CR 108.3, 601.3: `valid_stack_play_permission` checks that the
-            // permission covers this card.
-            let granted_exile = cast.from == Zone::Exile
-                && (entry.permission()).is_some_and(casting::PlayPermissionId::names_exiled_cards);
-            (entry.controller == owner || granted_exile)
+            entry.controller == owner
                 && (!transformed_back || matches!(cast.from, Zone::Graveyard { .. }))
                 && match cast.from {
                     Zone::Hand { owner: from } => from == owner,
@@ -1197,16 +1191,9 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                                 .is_some()
                     }
                     Zone::Graveyard { owner: from } => {
-                        from == owner && {
-                            if cast.permission.is_some() {
-                                !transformed_back && txn.valid_stack_play_permission(entry)?
-                            } else {
-                                d.can_cast_from_graveyard() || transformed_back
-                            }
-                        }
+                        from == owner && (d.can_cast_from_graveyard() || transformed_back)
                     }
-                    Zone::Exile | Zone::Library { .. } => txn.valid_stack_play_permission(entry)?,
-                    Zone::Battlefield | Zone::Stack => false,
+                    Zone::Exile | Zone::Library { .. } | Zone::Battlefield | Zone::Stack => false,
                 }
         };
         if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, cast.from) {
@@ -1230,7 +1217,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let departure_consistent = match entry.departure {
         StackDeparture::ExileInsteadOfGraveyard => {
             entry.kind.is_spell()
-                && (resolution_cast || casting::exiles_instead(txn, entry))
+                && casting::exiles_instead(txn, entry)?
                 && txn.printed_departure(entry) == StackDeparture::Unchanged
         }
         printed => printed == txn.printed_departure(entry),

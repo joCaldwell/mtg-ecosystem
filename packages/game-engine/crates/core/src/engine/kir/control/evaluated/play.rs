@@ -6,6 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::casting::{ResolutionCast, ResolutionCastEnd, SpellAnnouncement};
+use mtg_contracts::kir::Permit;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,20 +67,11 @@ impl RulesTxn {
         begin_plays(self, task, what)
     }
 
+    /// The step's permit with what it asks of the spell read as the step is
+    /// performed (CR 608.2h).
     #[inline]
-    fn play_operands(
-        &self,
-        task: &Task,
-    ) -> Result<(PlayAction, Option<PlayPrice>, bool, bool), String> {
-        play_operands(self, task)
-    }
-
-    /// The quality the cast spell must have, tested on the face being cast
-    /// (CR 601.3e, 702.85a, 701.57a). A bound that names a number is read as the step is
-    /// performed (CR 608.2h); an empty filter admits every face.
-    #[inline]
-    fn play_spell(&self, task: &Task) -> Result<Resolved<Pred>, String> {
-        play_spell(self, task)
+    fn play_permit(&self, task: &Task) -> Result<Resolved<Permit>, String> {
+        play_permit(self, task)
     }
 
     /// CR 608.2g: the cast of this card and face that the open play step lets
@@ -179,34 +171,26 @@ fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(),
     txn.install_kernel(task);
     Ok(())
 }
-fn play_operands(
-    txn: &RulesTxn,
-    task: &Task,
-) -> Result<(PlayAction, Option<PlayPrice>, bool, bool), String> {
+fn open_permit<'t>(txn: &'t RulesTxn, task: &Task) -> Result<&'t Permit, String> {
     match txn.node_at(task)?.0 {
-        Node::Do(Verb::Play {
-            action,
-            cost,
-            any_number,
-            graveyard_exile,
-            ..
-        }) => Ok((*action, cost.clone(), *any_number, *graveyard_exile)),
+        Node::Do(Verb::Play { permit }) => Ok(permit),
         _ => Err("missing admitted resolution play".into()),
     }
 }
-fn play_spell(txn: &RulesTxn, task: &Task) -> Result<Resolved<Pred>, String> {
-    let Node::Do(Verb::Play { spell, .. }) = txn.node_at(task)?.0 else {
-        return Err("missing admitted resolution play".into());
-    };
-    txn.measured_filter(task, spell)
+fn play_permit(txn: &RulesTxn, task: &Task) -> Result<Resolved<Permit>, String> {
+    let permit = open_permit(txn, task)?;
+    Ok(match txn.measured_filter(task, &permit.spell)? {
+        Resolved::Present(spell) => Resolved::Present(Permit {
+            spell,
+            ..permit.clone()
+        }),
+        Resolved::Absent(reason) => Resolved::Absent(reason),
+    })
 }
 /// CR 402.3, 701.20e: whether a card of a pool only the chooser sees, their
 /// own hand or cards only they looked at, is still there. An empty hand is public.
 fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
-    let Node::Do(Verb::Play { what, .. }) = txn.node_at(task)?.0 else {
-        return Err("missing admitted resolution play".into());
-    };
-    let private = match what {
+    let private = match &open_permit(txn, task)?.cards {
         SetExpr::Matching {
             zone: ZoneExpr::Hand { of },
             ..
@@ -230,8 +214,8 @@ fn private_pool_remains(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Res
             .any(|object| txn.current(*object).is_ok()))
 }
 fn play_open(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
-    let (_, _, any_number, _) = txn.play_operands(task)?;
-    Ok(!play.casting && txn.is_live(play.chooser) && (any_number || play.cast.is_empty()))
+    let once = open_permit(txn, task)?.plays_one();
+    Ok(!play.casting && txn.is_live(play.chooser) && !(once && !play.cast.is_empty()))
 }
 fn play_prompted(txn: &RulesTxn, task: &Task, play: &PlayProgress) -> Result<bool, String> {
     Ok(play_open(txn, task, play)?
@@ -250,14 +234,11 @@ fn offered_cast(
     let Stage::Step(StepProgress::Plays { play }) = &task.stage else {
         return Ok(None);
     };
-    let Resolved::Present(spell) = txn.play_spell(task)? else {
+    let Resolved::Present(permit) = txn.play_permit(task)? else {
         return Ok(None);
     };
-    let spell = (!spell.is_empty()).then_some(&spell);
-    let price = txn.play_operands(task)?.1;
     let owner = txn.kernel_root()?.stack_id;
-    let (chooser, scope) = (play.chooser, &play.remaining);
-    txn.resolution_spell_announcement(chooser, card, owner, scope, spell, price)
+    txn.resolution_spell_announcement(play.chooser, card, owner, &play.remaining, &permit)
 }
 fn play_offers(
     txn: &RulesTxn,
@@ -267,11 +248,11 @@ fn play_offers(
     if !play_open(txn, task, play)? {
         return Ok(vec![]);
     }
-    let (action, ..) = txn.play_operands(task)?;
+    let action = open_permit(txn, task)?.action;
     let frame = Frame::Kernel {
         task: Box::new(task.clone()),
     };
-    if let Resolved::Absent(_) = txn.play_spell(task)? {
+    if let Resolved::Absent(_) = txn.play_permit(task)? {
         return Ok(vec![]);
     }
     let mut offers = vec![];
@@ -348,10 +329,6 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
     }
     let object = chosen.0;
     let cast = (txn.offered_cast(&task, chosen)?).ok_or("ineligible resolution play")?;
-    let (action, _, _, graveyard_exile) = txn.play_operands(&task)?;
-    if action != PlayAction::Cast && action != PlayAction::Play {
-        return Err("unsupported resolution play action".into());
-    }
     play.remaining.retain(|candidate| *candidate != object);
     play.casting = true;
     let owner = txn.kernel_root()?.stack_id;
@@ -360,11 +337,7 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
     let resume = txn.save_frame(Frame::Kernel {
         task: Box::new(saved),
     });
-    let resolution = ResolutionCast {
-        owner,
-        resume,
-        graveyard_exile,
-    };
+    let resolution = ResolutionCast { owner, resume };
     txn.begin_spell_announcement(cast, Some(resolution))
 }
 /// CR 305.2a, 305.4, 608.2g: the chosen land is played. A land entry
@@ -377,11 +350,10 @@ fn play_resolution_land(
     (object, face): (ObjectId, CardFace),
     decision_id: u64,
 ) -> Result<(), String> {
-    let (.., any_number, _) = txn.play_operands(&task)?;
-    if any_number {
-        play.remaining.retain(|candidate| *candidate != object);
-    } else {
+    if open_permit(txn, &task)?.plays_one() {
         play.remaining.clear();
+    } else {
+        play.remaining.retain(|candidate| *candidate != object);
     }
     let player = play.chooser;
     let mut resume = task;
@@ -440,7 +412,7 @@ fn resume_resolution_cast(
         return Err("invalid resolution cast owner".into());
     };
     let mut task = *task;
-    let any_number = txn.play_operands(&task)?.2;
+    let once = open_permit(txn, &task)?.plays_one();
     let Stage::Step(StepProgress::Plays { play }) = &mut task.stage else {
         return Err("resolution cast owner is not casting".into());
     };
@@ -449,7 +421,7 @@ fn resume_resolution_cast(
     }
     match ended {
         ResolutionCastEnd::Cast(spell) => {
-            if !any_number {
+            if once {
                 // This permission has been used even if the spell later
                 // leaves the game and its link to this resolution is removed.
                 play.remaining.clear();
@@ -516,17 +488,14 @@ fn validate_plays(
     {
         return Err("snapshot resolution play invariant".into());
     }
-    if let Node::Do(Verb::Play {
-        what: SetExpr::Past {
-            of: Past::Shown { var },
-            ..
-        },
+    if let SetExpr::Past {
+        of: Past::Shown { var },
         ..
-    }) = txn.node_at(task)?.0
+    } = &open_permit(txn, task)?.cards
         && !matches!(task.bindings.get(var), Some(Binding::Inspected { cards, .. })
             if play.remaining.iter().all(|card| cards.contains(card)))
     {
         return Err("snapshot resolution play pool invariant".into());
     }
-    txn.play_operands(task).map(|_| ())
+    Ok(())
 }

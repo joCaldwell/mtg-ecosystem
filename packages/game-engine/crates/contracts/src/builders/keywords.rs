@@ -347,12 +347,14 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::source(),
-                action: kir::PlayAction::Play,
-                spell: kir::Pred::default(),
-                cost: Some(kir::PlayPrice::free()),
-                any_number: false,
-                graveyard_exile: false,
+                permit: kir::Permit {
+                    action: kir::PlayAction::Play,
+                    ..kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        you.clone(),
+                        kir::PlayPrice::free(),
+                    )
+                },
             })
             .keep(0),
         });
@@ -401,12 +403,11 @@ impl TriggeredAbility {
             source_block: block,
             node: kir::Node::Seq(vec![
                 kir::Node::Do(kir::Verb::Play {
-                    what: kir::SetExpr::source(),
-                    action: kir::PlayAction::Cast,
-                    spell: kir::Pred::default(),
-                    cost: Some(kir::PlayPrice::instead(mana)),
-                    any_number: false,
-                    graveyard_exile: false,
+permit: kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        kir::PlayerExpr::you(Context::Triggered),
+                        kir::PlayPrice::instead(mana),
+                    ),
                 }),
                 kir::Node::Do(kir::Verb::Move {
                     what: kir::SetExpr::source(),
@@ -431,12 +432,11 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::source(),
-                action: kir::PlayAction::Cast,
-                spell: kir::Pred::default(),
-                cost: Some(kir::PlayPrice::instead(mana)),
-                any_number: false,
-                graveyard_exile: false,
+permit: kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        kir::PlayerExpr::you(Context::Triggered),
+                        kir::PlayPrice::instead(mana),
+                    ),
             }),
         });
         Self::zone_trigger(

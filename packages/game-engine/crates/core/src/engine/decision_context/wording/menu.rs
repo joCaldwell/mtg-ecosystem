@@ -403,7 +403,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::CreateTokens { .. } => "Create tokens".into(),
         Verb::Mill { player, .. } => player_action(player, targets, "Mill", "mills")?,
         Verb::ExileLibraryTop { .. } => "Exile from library".into(),
-        Verb::GrantPlay { action, .. } | Verb::Play { action, .. } => match action {
+        Verb::Permit { permit, .. } | Verb::Play { permit } => match permit.action {
             PlayAction::Play => "Play",
             PlayAction::Cast => "Cast",
         }

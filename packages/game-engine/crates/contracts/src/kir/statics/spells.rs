@@ -311,7 +311,7 @@ pub struct SpellOptionGift {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger: Option<crate::TriggeredAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<super::super::TurnUseLimit>,
+    pub limit: Option<Uses>,
 }
 
 impl SpellOptionGift {
@@ -329,7 +329,7 @@ impl SpellOptionGift {
             && option.then.is_none()
             && option.completion.is_none()
             && self.trigger.as_ref().is_none_or(cast_trigger_admitted)
-            && self.limit.is_none_or(|limit| limit.maximum > 0)
+            && (self.limit.as_ref()).is_none_or(|limit| limit.turn_limit().is_some())
             && crate::kir::tiers::given_cost_admitted(option)
             && match option.role {
                 crate::CastRole::Instead => self.trigger.is_none() && !option.cost().own_mana(),
@@ -738,6 +738,21 @@ pub(crate) fn counts_all_counter_kinds(
     multiplier.is_some_and(amount) || condition.is_some_and(cond)
 }
 
+/// CR 601.2f: a spell's keywords are not read; its other values are the
+/// spell's as it is proposed or on the stack.
+fn spell_scope(s: &Scope, definition: &crate::Definition) -> bool {
+    s.attachment().is_none()
+        && action_scope_valid(s, definition)
+        && s.filter().is_none_or(|p| {
+            !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
+        })
+}
+
+/// Whether a static of `definition` can say this of a spell.
+pub(in crate::kir) fn spell_told(spell: &Pred, definition: &crate::Definition) -> bool {
+    spell_scope(&Scope::matching(spell.clone()), definition)
+}
+
 pub(super) fn validate_spell_or_player_rule(
     rule: &StaticRule,
     functioning_zone: crate::FunctioningZone,
@@ -747,15 +762,7 @@ pub(super) fn validate_spell_or_player_rule(
 ) -> bool {
     let kind = definition.characteristics.kind;
     let on_stack = kind != CardKind::Land && functioning_zone == crate::FunctioningZone::Stack;
-    // CR 601.2f: a spell's keywords are not read; its other
-    // values are the spell's as it is proposed or on the stack.
-    let spell_scope = |s: &Scope| {
-        s.attachment().is_none()
-            && action_scope_valid(s, definition)
-            && s.filter().is_none_or(|p| {
-                !p.has(&|atom| matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. }))
-            })
-    };
+    let spell_scope = |s: &Scope| spell_scope(s, definition);
     match rule {
         StaticRule::CantBeCountered { affects } => {
             spell_scope(affects)
@@ -871,13 +878,14 @@ pub(super) fn validate_spell_or_player_rule(
                 && (*player == PlayerExpr::static_controller()
                     || (*audience == LookAudience::AllPlayers && *player == PlayerExpr::EachPlayer))
         }
-        StaticRule::PlayPermission { affects, .. } => play_permission_admitted(
-            rule,
-            functioning_zone,
-            definition,
-            on_battlefield,
-            spell_scope(affects),
-        ),
+        StaticRule::Permit(given) => super::super::check::permit(
+            given,
+            super::super::check::Stands::Static {
+                zone: functioning_zone,
+                of: definition,
+            },
+        )
+        .is_ok(),
         StaticRule::CastAsThoughFlash { affects, caster } => {
             on_battlefield
                 && matches!(affects, Scope::Matching { .. })

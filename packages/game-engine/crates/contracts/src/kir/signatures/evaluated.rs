@@ -1,13 +1,13 @@
 //! Evaluated verb operand views, slot classification (`classes`), and `Verb::evaluated`.
 use crate::kir::{
     Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, PlayAction, PlayHolder, PlayPrice,
-    PlayerExpr, Pred, Ref, SetExpr, SpendAs, TokenPart, Until, Verb,
+    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, Permit,
+    PlayerExpr, Pred, Ref, SetExpr, TokenPart, Until, Verb,
 };
 
 use super::slots::{
     CHANGE_FACE, CLEAR_STATUS, COPY_CARD, COUNTER, COUNTERS, DAMAGE, DESTROY, DISCARD, DRAW,
-    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, LAND_PLAYS, LOSS,
+    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, PERMIT, LAND_PLAYS, LOSS,
     MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SET_LIFE, SHUFFLE, SHUFFLE_GROUP,
     TAP_STATUS, TOKENS,
 };
@@ -95,20 +95,12 @@ pub enum Evaluated<'a> {
         amount: &'a Amount,
         destination: LibraryPartitionDestination,
     },
-    GrantPlay {
-        what: &'a SetExpr,
-        action: PlayAction,
-        holder: PlayHolder,
-        cost: Option<&'a PlayPrice>,
-        spend: Option<SpendAs>,
+    Permit {
+        permit: &'a Permit,
         until: &'a Until,
     },
     Play {
-        what: &'a SetExpr,
-        action: PlayAction,
-        spell: &'a Pred,
-        cost: Option<&'a PlayPrice>,
-        any_number: bool,
+        permit: &'a Permit,
     },
     CopyCard {
         what: &'a SetExpr,
@@ -137,7 +129,7 @@ impl<'a> Evaluated<'a> {
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
             | Self::Shuffle { .. }
-            | Self::GrantPlay { .. }
+            | Self::Permit { .. }
             | Self::Damage { .. }
             | Self::Counters { .. }
             | Self::Tokens { .. }
@@ -187,8 +179,8 @@ impl<'a> Evaluated<'a> {
                 .into_iter()
                 .map(|class| (slot(0), class))
                 .collect(),
-            Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
-                vec![(slot(0), OperandClass::set(what))]
+            Self::Permit { permit, .. } | Self::Play { permit } => {
+                vec![(slot(0), OperandClass::set(&permit.cards))]
             }
             Self::CopyCard { what, count } => vec![
                 (slot(0), OperandClass::set(what)),
@@ -398,44 +390,13 @@ impl Verb {
                 &EXILE_LIBRARY_TOP,
                 Evaluated::PlayerAmount { player, amount },
             )),
-            Self::Play {
-                what,
-                action,
-                spell,
-                cost,
-                any_number,
-                ..
-            } => Some((
-                &PLAY,
-                Evaluated::Play {
-                    what,
-                    action: *action,
-                    spell,
-                    cost: cost.as_ref(),
-                    any_number: *any_number,
-                },
-            )),
+            Self::Play { permit } => Some((&PLAY, Evaluated::Play { permit })),
             Self::CopyCard { what, count } => {
                 Some((&COPY_CARD, Evaluated::CopyCard { what, count }))
             }
-            Self::GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
-                until,
-            } => Some((
-                &GRANT_PLAY,
-                Evaluated::GrantPlay {
-                    what,
-                    action: *action,
-                    holder: *holder,
-                    cost: cost.as_ref(),
-                    spend: *spend,
-                    until,
-                },
-            )),
+            Self::Permit { permit, until } => {
+                Some((&PERMIT, Evaluated::Permit { permit, until }))
+            }
             // CR 608.2n: spell_departure handles the resolving spell
             // before evaluation. An ability moves its source normally.
             Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),

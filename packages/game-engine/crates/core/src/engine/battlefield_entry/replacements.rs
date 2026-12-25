@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtg_contracts::{
     Definition, Duration, KeywordAbility, KeywordList, StaticAbility,
-    kir::{Amount, ChoiceBy, Cond, CounterKind, PermissionRider, Scope, StaticEffect},
+    kir::{Amount, ChoiceBy, Cond, CounterKind, Scope, StaticEffect},
 };
 
 use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, ProspectiveEntryState};
 use crate::engine::{
     Binder, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity, ResolvedChange,
     ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition,
-    copiable_identity, effects, history_query, kir, replacement, spell_gifts, tokens,
+    copiable_identity, effects, history_query, kir, replacement, tokens,
 };
 use crate::query::GrantedRef;
 
@@ -343,17 +343,10 @@ fn apply_entry_replacements(
             ));
         }
         // CR 614.1c: what its permission says of the spell cast.
-        for rider in (spell.permission()).map_or(&[][..], |id| txn.permission_riders(id)) {
-            if let PermissionRider::EntryCounters {
-                counter,
-                count,
-                spell: filter,
-            } = rider
-                && spell_gifts::SpellCast::of(txn, spell)?
-                    .is_some_and(|cast| cast.reaches(None, filter))
-            {
-                (counters.entry(counter.clone()).or_default())
-                    .add(&Quantity::from(i64::from(*count)));
+        for does in crate::engine::casting::follows(txn, spell)? {
+            for given in does.counters() {
+                let amount = given.amount.as_fixed().ok_or("a fixed number of counters")?;
+                (counters.entry(given.counter.clone()).or_default()).add(amount);
             }
         }
         // CR 106.6a, 614.12: each rider of the mana spent to cast it is

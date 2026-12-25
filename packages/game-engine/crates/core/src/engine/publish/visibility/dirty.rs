@@ -45,7 +45,7 @@ fn mark_effect_dirty(
         | ResolvedEffectKind::DamageCantBePrevented { .. }
         | ResolvedEffectKind::UntapSkip { .. }
         | ResolvedEffectKind::CantBeReplaced { .. }
-        | ResolvedEffectKind::PlayPermission { .. } => false,
+        | ResolvedEffectKind::Permit { .. } => false,
     }
 }
 

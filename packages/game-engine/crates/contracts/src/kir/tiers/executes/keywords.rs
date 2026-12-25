@@ -220,7 +220,7 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     // CR 122.1: counters put for an extra cost are not judged beside the
     // objects a graveyard cast gives up.
     let chosen_graveyard_cost = route.is_some_and(|option| option.things().is_some())
-        || d.play_permission_costs()
+        || d.permit_prices()
             .flat_map(|cost| cost.cost().terms.iter())
             .any(|term| term.things().is_some());
     let replaces_mana = d

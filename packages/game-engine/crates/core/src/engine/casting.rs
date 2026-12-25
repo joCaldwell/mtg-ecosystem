@@ -1,26 +1,24 @@
 //! Spell casting entry points and shared types (CR 601.2).
 //!
 //! - `announcement`: proposal checks, spell and resolution announcements, frame staging, departures, and next-spell rules.
-//! - `permissions`: play permissions, grant routes, permission costs/riders/spending, and scope/stack validation.
+//! - `permits`: play permissions, grant routes, permission costs/riders/spending, and scope/stack validation.
 //! - `handoff`: locking the spell cost into the mana window, intrinsic mana activation, and CR 734 cast reversal.
 
 mod announcement;
 mod handoff;
-mod permissions;
+mod permits;
 
 use super::*;
-use mtg_contracts::kir::{
-    PermissionRider, PlayAction, PlayPrice, PlayZone, Pred, SetExpr, StaticRule, TurnUseLimit,
-};
+use mtg_contracts::kir::{Permit, PlayAction, PlayPrice, Then};
 
 pub(super) use announcement::{
     OUT_OF_TIME, allows_cast_origin, begin_cast_values, cast_offer_route, cast_with_flashback,
-    exiles_instead, in_time, opened_graveyard, opens_graveyard, proposal_definition,
+    exiles_instead, follows, in_time, opened_graveyard, opens_graveyard, proposal_definition,
     proposal_values, proposed_names, respend_next_spell_rules,
 };
-pub(super) use permissions::{
-    cast_permissions, casts_face_down, designates, grant_routes, land_permission,
-    land_permission_source, permission_mana_payable, permission_oracle_id, route_life_payable,
+pub(super) use permits::{
+    Route, cast_permissions, casts_face_down, designates, grant_routes, land_permission,
+    land_permission_source, permission_mana_payable, permission_oracle_id, permission_then, route_life_payable,
 };
 
 /// CR 716.3d, 702.143a, 702.170d, 702.185a: a rule's permission to play an exiled card, stored
@@ -72,14 +70,6 @@ impl ExilePermission {
     }
 }
 
-impl PlayPermissionId {
-    /// CR 108.3, 611.2a, 716.3d: a resolved effect and an exiled card's own
-    /// permission name exact cards and their player, whoever owns the cards.
-    pub(super) fn names_exiled_cards(&self) -> bool {
-        matches!(self, Self::Resolved(_) | Self::Exile(_))
-    }
-}
-
 /// The words of a cast offer.
 pub(super) struct CastOfferRoute<'a> {
     /// The word for the option, or the grant, that opens the zone.
@@ -107,6 +97,8 @@ pub(super) struct SpellAnnouncement {
     pub play_permission: Option<PlayPermissionId>,
     /// CR 608.2g: what an instruction casting it asks instead of its cost.
     pub price: Option<PlayPrice>,
+    /// CR 400.7h: what the permission says follows.
+    pub then: Vec<Then>,
     /// CR 601.3b: only [`proposals::timed_option`] allows it now.
     pub late: bool,
     /// [`cast::CastFacts::as_printed`].
@@ -137,7 +129,6 @@ pub(super) enum ResolutionCastEnd {
 pub(super) struct ResolutionCast {
     pub owner: StackId,
     pub resume: FrameLink,
-    pub graveyard_exile: bool,
 }
 
 impl RulesTxn {
@@ -161,7 +152,7 @@ impl RulesTxn {
 
     /// CR 608.2g, 601.2a: whether the instruction resolving as `owner` may
     /// have `player` cast this exact card now, one of the cards it named
-    /// (`scope`). The instruction is the permission, so timing does not
+    /// (`named`). The instruction is the permission, so timing does not
     /// apply (CR 608.2g); prohibitions, a castable spell face, legal targets
     /// and a legal mode selection still do (CR 601.2c, 700.2). A filtered
     /// instruction tests the face being cast (CR 601.3e).
@@ -171,11 +162,10 @@ impl RulesTxn {
         player: PlayerId,
         arg1: (ObjectId, CardFace),
         owner: StackId,
-        scope: &[ObjectId],
-        spell: Option<&Pred>,
-        price: Option<PlayPrice>,
+        named: &[ObjectId],
+        permit: &Permit,
     ) -> Result<Option<SpellAnnouncement>, String> {
-        announcement::resolution_spell_announcement(self, player, arg1, owner, scope, spell, price)
+        announcement::resolution_spell_announcement(self, player, arg1, owner, named, permit)
     }
 
     // CR 601.2a-i: one proposal constructor owns the move, fresh stack identity
@@ -197,59 +187,19 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn play_origin(zone: PlayZone, player: PlayerId) -> Zone {
-        permissions::play_origin(zone, player)
-    }
-
-    /// CR 611.2c, 400.7: exact scopes name the original incarnation;
-    /// filters read the characteristics of the proposed face (CR 712.8c).
-    #[inline]
-    fn play_permission_matches(
-        &self,
-        permission: &permissions::PlayPermission,
-        player: PlayerId,
-        object: &Object,
-        face: CardFace,
-        land: bool,
-    ) -> Result<bool, String> {
-        permissions::play_permission_matches(self, permission, player, object, face, land)
-    }
-
-    #[inline]
-    fn resolved_permission(effect: &ResolvedEffect) -> Option<permissions::PlayPermission<'_>> {
-        permissions::resolved_permission(effect)
-    }
-
-    #[inline]
-    fn static_play_permission<'a>(
-        id: &'a PlayPermissionId,
-        rule: &'a StaticRule,
-    ) -> Option<permissions::PlayPermission<'a>> {
-        permissions::static_play_permission(id, rule)
-    }
-
-    #[inline]
-    fn exile_permission(
-        object: &Object,
-        grant: ExilePermission,
-    ) -> permissions::PlayPermission<'_> {
-        permissions::exile_permission(object, grant)
-    }
-
-    #[inline]
-    pub(super) fn play_permissions(
+    pub(super) fn routes(
         &self,
         player: PlayerId,
         object: &Object,
         face: CardFace,
         land: bool,
-    ) -> Result<Vec<(PlayPermissionId, Option<TurnUseLimit>)>, String> {
-        permissions::play_permissions(self, player, object, face, land)
+    ) -> Result<Vec<Route>, String> {
+        permits::routes(self, player, object, face, land)
     }
 
     #[inline]
     pub(super) fn permission_cost(&self, permission: &PlayPermissionId) -> Option<&PlayPrice> {
-        permissions::permission_cost(self, permission)
+        permits::permission_cost(self, permission)
     }
 
     #[inline]
@@ -257,12 +207,7 @@ impl RulesTxn {
         &self,
         permission: Option<&PlayPermissionId>,
     ) -> Option<mtg_contracts::kir::SpendAs> {
-        permissions::permission_spend(self, permission)
-    }
-
-    #[inline]
-    pub(super) fn permission_riders(&self, permission: &PlayPermissionId) -> &[PermissionRider] {
-        permissions::permission_riders(self, permission)
+        permits::permission_spend(self, permission)
     }
 
     #[inline]
@@ -272,7 +217,7 @@ impl RulesTxn {
         from: Zone,
         permission: Option<&PlayPermissionId>,
     ) -> Vec<LockedTerm> {
-        permissions::route_terms(self, definition, from, permission)
+        permits::route_terms(self, definition, from, permission)
     }
 
     #[inline]
@@ -282,20 +227,18 @@ impl RulesTxn {
         object: &Object,
         face: CardFace,
     ) -> Result<bool, String> {
-        permissions::may_play_land_with_permission(self, player, object, face)
+        permits::may_play_land_with_permission(self, player, object, face)
     }
 
     #[inline]
-    pub(super) fn valid_play_scope(
+    pub(super) fn valid_lasting_permit(
         &self,
-        what: &SetExpr,
-        player: PlayerId,
-        kind: &ResolvedEffectKind,
-        printed_cost: Option<&PlayPrice>,
-        printed_spend: Option<mtg_contracts::kir::SpendAs>,
+        printed: &Permit,
+        you: PlayerId,
+        saved: (&Permit, &[ObjectId]),
         live: bool,
     ) -> bool {
-        permissions::valid_play_scope(self, what, player, kind, printed_cost, printed_spend, live)
+        permits::valid_lasting(self, printed, you, saved, live)
     }
 
     /// CR 400.7, 601.2a: validate the authority that named the card's
@@ -305,7 +248,7 @@ impl RulesTxn {
         &self,
         entry: &StackInstance,
     ) -> Result<bool, String> {
-        permissions::valid_stack_play_permission(self, entry)
+        permits::valid_stack_play_permission(self, entry)
     }
 
     /// CR 716.3b: the spell is on the stack as an Adventure.

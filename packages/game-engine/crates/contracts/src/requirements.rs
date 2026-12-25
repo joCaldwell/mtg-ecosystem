@@ -129,7 +129,7 @@ impl Definition {
             .count();
         let may_order = |mode: usize| {
             let count = self.required_terms().count() + announced + mode;
-            let route = (self.play_permission_costs())
+            let route = (self.permit_prices())
                 .map(|cost| cost.cost().terms.len())
                 .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
@@ -275,14 +275,14 @@ impl Definition {
             set.extend(keyword.name.facts().capability);
         }
         for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
-            set.insert(ability.effect.capability(self.characteristics.kind));
+            set.insert(ability.effect.capability(self.characteristics.kind, ability.functioning_zone));
             if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
                 if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. } | kir::Change::PlayerProtection { .. })))
             {
                 set.insert(Capability::QualityProtectionV1);
             }
         }
-        for program in self.permission_gains() {
+        for program in self.permit_gains() {
             add_program_requirements(set, program);
         }
         for ability in self.granted_activated() {
