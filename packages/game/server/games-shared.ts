@@ -1,5 +1,5 @@
 import { ServiceError, type Actor, type ApplicationPorts, type FrozenLobby, type LobbyProblem, type LobbyRequests } from "@mtg-ecosystem/deck-builder/application";
-import type { GameAdmission, GameCoordinatorOptions, GameIdentity, GameLaunchResult, GameOpening, NativeGameAdapter, PreconDeck, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
+import type { GameAdmission, GameCoordinatorOptions, GameIdentity, GameOpening, NativeGameAdapter, PreconDeck, SeatDeck, SeatGrant, StoredGame } from "../shared/contracts.ts";
 import { ended, hash, playedDecks, sameIdentity, type createAdmissionChecker } from "./games-admission.ts";
 import { interrupt, type createGameSupervisor } from "./games-supervision.ts";
 import { precon } from "./precons.ts";
@@ -19,7 +19,6 @@ export interface SharedContext {
   newRecord: (deck: SeatDeck, others: SeatDeck[], identity: GameIdentity, server: string | undefined) => StoredGame;
   insertLaunch: (actor: Actor, requestId: string, inputHash: string, record: StoredGame) => void;
   writeRecord: (record: StoredGame) => boolean;
-  resume: (actor: Actor, id: string) => Promise<GameLaunchResult<GameAdmission, StoredGame>>;
   dropPrepared: (userId: number) => void;
   admissions: ReturnType<typeof createAdmissionChecker>;
   supervisor: ReturnType<typeof createGameSupervisor>;
@@ -33,7 +32,7 @@ class Refused extends Error {
 
 /** Games with several people: how one starts from its lobby, and how a guest leaves one. */
 export function createSharedGames(ctx: SharedContext) {
-  const { ports, options, sql, isClosed, adapterFor, browserQualified, owns, seated, occupied, launched, newRecord, insertLaunch, writeRecord, resume, dropPrepared, admissions, supervisor } = ctx;
+  const { ports, options, sql, isClosed, adapterFor, browserQualified, owns, seated, occupied, launched, newRecord, insertLaunch, writeRecord, dropPrepared, admissions, supervisor } = ctx;
   const { lobbies, transaction, database: db } = ports;
   const starting = new Map<string, Promise<SharedLaunch>>();
 
@@ -57,10 +56,9 @@ export function createSharedGames(ctx: SharedContext) {
     const inputHash = hash(["shared", lobby_id, revision]);
     const previous = await sql(() => launched(actor, request_id, inputHash));
     if (previous) {
-      // Asking again gets a start going that its server lost, but is no Resume of a game paused for another reason.
-      if (ended(previous) || previous.state === "paused" && previous.pause !== "native_unavailable") return { game: previous };
-      const { game, opening } = await resume(actor, previous.id);
-      return { game: game ?? previous, ...(opening && { opening }) };
+      // Asking again gets a start going that its server lost, but is no Resume: any other pause stays.
+      if (ended(previous) || previous.state === "paused" && (previous.pause !== "native_unavailable" || previous.absent_since == null)) return { game: previous };
+      return supervisor.runOpened(actor, previous);
     }
     const lobby = await sql(() => transaction(() => {
       const frozen = lobbies.freeze(actor, lobby_id, revision);

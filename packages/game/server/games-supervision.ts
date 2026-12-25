@@ -140,6 +140,8 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       supervising = true;
       const wantOpening = Boolean(onOpening) && browserQualified(record, native);
       let status: NativeGameStatus;
+      // An answer slow to arrive tells of waits as they were when it was asked for.
+      const asked = now();
       let bundledOpening: GameOpening | undefined;
       const board = record.others ? undefined : await sql(() => {
         const row = db.prepare("SELECT board_json FROM game_boards WHERE game_id=?").get(record.id) as { board_json: string } | undefined;
@@ -188,7 +190,7 @@ export function createGameSupervisor(ctx: SupervisionContext) {
       // A self-hosted server's clock is its own, so its new wait starts when the site first sees it.
       record.waits = status.people.flatMap(({ seat, waiting_since }) => waiting_since === null ? [] :
         [record.waits.find(wait => wait.seat === seat && wait.host_since === waiting_since) ?? { seat, since: record.server ? now() : waiting_since, host_since: waiting_since }]);
-      const late = record.waits.find(wait => now() - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
+      const late = record.waits.find(wait => asked - Math.max(wait.since, record.resumed_at ?? 0, record.server && changed.get(record.server) || 0) >= thinkTime + (wait.seat ? BEHIND_MS : 0));
       if (late) return await timedOut(late.seat);
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); return record; }
