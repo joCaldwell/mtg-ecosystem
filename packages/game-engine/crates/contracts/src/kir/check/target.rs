@@ -49,6 +49,10 @@ fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
             counter,
         } => reads.table && counter.as_ref().is_none_or(CounterKind::admitted),
         value if value.is_announced_x() => true,
+        // CR 603.3d, 608.2h: what the event did is settled before any target.
+        Amount::Var {
+            of: Ref::EventAmount,
+        } => (reads.event).is_some_and(|event| event.supplies_amount(EventAmountRole::Occurrence)),
         value => reads.table && crate::kir::Asker::GAME.reads(value).is_ok(),
     }
 }

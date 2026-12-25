@@ -259,6 +259,7 @@ impl Walk<'_, '_> {
         let verb = producer.and_then(StepProducer::verb);
         let to = producer.and_then(|producer| producer.reaches().cloned());
         let left = producer.is_some_and(StepProducer::left_battlefield);
+        let stay = producer.is_some_and(StepProducer::stay);
         // How many there were needs no characteristic.
         let to_hand = matches!(reached, Some(ZoneExpr::Hand { .. }));
         let counted = to_hand || reached == Some(&ZoneExpr::Battlefield) && filter.is_empty();
@@ -313,6 +314,7 @@ impl Walk<'_, '_> {
         // controller is its owner, who discarded it (CR 108.4a).
         // A scan, which knows no producers, admits both.
         let permanents = self.scan
+            || stay
             || matches!(
                 verb,
                 Some(EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice)

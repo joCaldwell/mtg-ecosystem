@@ -359,6 +359,18 @@ fn result_members(
                 let successor = successor.ok_or("missing result card successor")?;
                 matching.push((successor, known(facts)));
             }
+        } else if reached.is_none() {
+            // CR 608.2h: a permanent the step left where it was, as it is now
+            // or as it last was.
+            let facts = match txn.current(prior) {
+                Ok(_) => txn.object_before(prior)?,
+                Err(_) => (crate::engine::last_known::departed(txn, prior))
+                    .ok_or("missing last-known acted permanent")?
+                    .clone(),
+            };
+            if is.held_by(txn, &facts)? {
+                matching.push((prior, known(&facts)));
+            }
         } else if let Some(facts) = &member.public_card {
             let object = successor.ok_or("missing result card successor")?;
             // A successor now in a hidden zone is read only through

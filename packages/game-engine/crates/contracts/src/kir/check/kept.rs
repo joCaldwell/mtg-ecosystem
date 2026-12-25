@@ -284,7 +284,12 @@ impl StepProducer {
     /// CR 608.2h: whether each of the step's objects keeps characteristics
     /// a reader sees, now or as last known.
     pub(super) fn shows_objects(&self) -> bool {
-        self.moves
+        self.moves || self.stay()
+    }
+
+    /// CR 608.2h: whether its objects are permanents it left where they were.
+    pub(super) fn stay(&self) -> bool {
+        (self.supply.as_ref()).is_some_and(|supply| supply.home == Home::Stay)
     }
 
     pub(super) fn verb(&self) -> Option<EvaluatedVerb> {

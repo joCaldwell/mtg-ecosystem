@@ -240,7 +240,15 @@ pub(in super::super) fn damage(
     let other = || operand("amount", "damage:other_event");
     let role = damage_role(printed);
     let measured = measured(cx, amount, role)?;
-    let by = match printed.by.as_deref() {
+    // CR 603.2c: "those creatures" are all that dealt the grouped damage.
+    let all = printed.by.as_deref().is_some_and(|by| {
+        references::object(by).is_some_and(|found| {
+            matches!(found.entry, crate::resolution::RefEntry::Ref(row)
+                if matches!(&*row.r#ref, crate::resolution::ResolvedRef::Past(
+                    crate::resolution::Past::Event { role }) if role == "deals-damage"))
+        })
+    });
+    let by = match printed.by.as_deref().filter(|_| !all) {
         Some(by) => Some(super::super::pilot_object(cx, by)?),
         None => None,
     };
@@ -291,7 +299,7 @@ pub(in super::super) fn damage(
         Some(To::PlayerRef(_)) => return Err(other()),
     };
     let step = (cx.kept(id)).and_then(|Instruction::Kernel { node, .. }| kir::step_of(node));
-    if !step.is_some_and(|step| dealt_to(step.verb, by.as_ref(), to.as_ref())) {
+    if all || !step.is_some_and(|step| dealt_to(step.verb, by.as_ref(), to.as_ref())) {
         return Err(other());
     }
     Ok(measured)
