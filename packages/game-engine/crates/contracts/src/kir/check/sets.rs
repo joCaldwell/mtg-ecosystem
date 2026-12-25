@@ -7,7 +7,7 @@ impl Walk<'_, '_> {
     /// reference walk. Creation grants must capture the whole fresh batch.
     pub(super) fn battlefield_recipient(&mut self, what: &SetExpr) -> Result<(), KirError> {
         let SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached: Some(ZoneExpr::Battlefield),
             filter,
         } = what
@@ -29,7 +29,7 @@ impl Walk<'_, '_> {
     pub(super) fn tested_set(&mut self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Past {
-                of,
+                of: of @ (Past::Step { .. } | Past::Cost),
                 reached,
                 filter,
             } => self.counted_past(*of, reached.as_ref(), filter),
@@ -55,8 +55,14 @@ impl Walk<'_, '_> {
             self.partial_operand(|part| part.set(set))?;
         }
         match set {
-            SetExpr::EventMembers { role } if !self.scan => self.event_members(*role),
-            SetExpr::EventMembers { role } => {
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } if !self.scan => self.event_members(*role),
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } => {
                 if let Some(reads) = &mut self.absent_reads {
                     reads.insert(AbsentRead::EventMembers(*role));
                 }
@@ -73,12 +79,18 @@ impl Walk<'_, '_> {
             // CR 607.2a: only an ability of the linked object reads its
             // exiled cards; a delayed or reflexive ability it creates later
             // is not one of the pair.
-            SetExpr::LinkedExile { .. } if self.nested_trigger => {
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } if self.nested_trigger => {
                 scope("linked exile read inside a delayed or reflexive ability")
             }
-            SetExpr::LinkedExile { filter }
-                if self.scan
-                    || matches!(self.env.context, Context::Activated | Context::Triggered) =>
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } if self.scan
+                || matches!(self.env.context, Context::Activated | Context::Triggered) =>
             {
                 self.pred(filter)?;
                 if !self.scan {
@@ -88,9 +100,10 @@ impl Walk<'_, '_> {
                 self.linked_cards = true;
                 Ok(())
             }
-            SetExpr::LinkedExile { .. } => {
-                scope("linked exile read outside an ability of its object")
-            }
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => scope("linked exile read outside an ability of its object"),
             // CR 702.51c: read only by its two own operands
             // ([`Walk::tapped_for`], [`Walk::one_at_a_time`]).
             SetExpr::TappedFor { .. } if self.scan => self.reference(&Ref::Source).map(drop),
@@ -130,8 +143,21 @@ impl Walk<'_, '_> {
                 reached,
                 filter,
             } => {
-                let Past::Kept { id } = of else {
-                    return unaudited("a cost's objects as a set");
+                let id = match of {
+                    Past::Step { id } => id,
+                    Past::Shown { var } if reached.is_none() => {
+                        self.expect(
+                            &Ref::BoundVar { id: *var },
+                            &[RefKind::Inspected],
+                            "shown cards",
+                        )?;
+                        self.pred(filter)?;
+                        if self.scan {
+                            return Ok(());
+                        }
+                        return self.reads_cards(filter);
+                    }
+                    _ => return unaudited("a set of nothing an earlier step left"),
                 };
                 self.pred(filter)?;
                 if !self.exiled_from_hand(*id, reached.as_ref()) {
@@ -157,28 +183,15 @@ impl Walk<'_, '_> {
                 }
                 Ok(())
             }
-            SetExpr::Revealed {
-                var,
-                filter,
-                except,
-            } => {
-                self.expect(
-                    &Ref::BoundVar { id: *var },
-                    &[RefKind::Inspected],
-                    "revealed pool",
-                )?;
-                if let Some(id) = except {
-                    self.expect(
-                        &Ref::BoundVar { id: *id },
-                        &[RefKind::Inspected],
-                        "excluded pool",
-                    )?;
+            // CR 608.2c: the shown cards but the pick among them.
+            SetExpr::Without { from, less } => {
+                if from.shown_cards().is_none()
+                    || !matches!(less.as_slice(), [less] if less.shown_cards().is_some())
+                {
+                    return unaudited("the rest of a set");
                 }
-                self.pred(filter)?;
-                if self.scan {
-                    return Ok(());
-                }
-                self.reads_cards(filter)
+                self.set(from)?;
+                less.iter().try_for_each(|set| self.set(set))
             }
         }
     }
@@ -201,8 +214,8 @@ impl Walk<'_, '_> {
         reached: Option<&ZoneExpr>,
         filter: &Pred,
     ) -> Result<(), KirError> {
-        let Past::Kept { id } = of else {
-            return unaudited("a cost's objects as a set");
+        let Past::Step { id } = of else {
+            return unaudited("a count of nothing an earlier step left");
         };
         if filter.is_empty() && self.exiled_from_hand(id, reached) {
             return Ok(());
@@ -349,7 +362,11 @@ impl Walk<'_, '_> {
                 pool: Ref::BoundVar { .. },
             } => Ok(()),
             set if self.takes(set) => Ok(()),
-            SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. } => Ok(()),
+            SetExpr::Past {
+                of: Past::Shown { .. } | Past::Linked { .. },
+                ..
+            }
+            | SetExpr::Without { .. } => Ok(()),
             SetExpr::One {
                 object: Ref::Target { slot, .. },
             } if matches!(

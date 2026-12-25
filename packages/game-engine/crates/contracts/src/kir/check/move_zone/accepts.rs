@@ -4,7 +4,7 @@ use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
     Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, LibraryOrder,
-    LibraryPlace, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -318,9 +318,12 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
                 ..
             } => names(&|player| player == of),
-            SetExpr::Pool { .. } | SetExpr::Revealed { .. } => {
-                (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
-            }
+            SetExpr::Pool { .. }
+            | SetExpr::Without { .. }
+            | SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            } => (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner)),
             _ => names(&|_| false),
         };
         if covered {

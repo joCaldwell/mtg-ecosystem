@@ -322,11 +322,7 @@ fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, F
         .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| !stays(verb)));
     match moves {
         true => Err(operand("amount", "shown_card:moved")),
-        false => Ok(Some(SetExpr::Revealed {
-            var: shown,
-            filter: kir::Pred::default(),
-            except: None,
-        })),
+        false => Ok(Some(SetExpr::shown(shown, kir::Pred::default()))),
     }
 }
 

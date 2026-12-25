@@ -548,13 +548,10 @@ pub(crate) fn until_put(
         let you = kir::PlayerExpr::you(cx.context);
         // CR 701.20a: the found cards are bound inside the revealed prefix.
         let (shown, found) = (cx.vars.bind(), cx.vars.bind());
-        let put = |var, except, to| {
+        let put = |var, except: Option<u32>, to| {
             Node::Do(Verb::Move {
-                what: SetExpr::Revealed {
-                    var,
-                    filter: kir::Pred::default(),
-                    except,
-                },
+                what: SetExpr::shown(var, kir::Pred::default())
+                    .without(except.map(|var| SetExpr::shown(var, Pred::default()))),
                 to,
             })
         };

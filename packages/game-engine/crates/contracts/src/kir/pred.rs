@@ -358,7 +358,7 @@ impl Atom {
             self,
             Atom::SharesValue {
                 characteristic: SharedCharacteristic::Name,
-                set: SetExpr::LinkedExile { filter }
+                set: SetExpr::Past { of: Past::Linked { .. }, filter, .. }
             } if filter.is_empty()
         )
     }
@@ -750,18 +750,6 @@ pub enum SetExpr {
     /// CR 115.3, 608.2b: the still-legal announced objects, acted on
     /// together. A variable occurrence's sole slot supplies every member.
     Targets { slots: Vec<u32> },
-    /// CR 400.7, 603.2c, 608.2c: the matched members in this event role,
-    /// restricted to their original incarnations still on the battlefield.
-    EventMembers { role: EventObjectRole },
-    /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
-    /// exile instruction of this object put there, read by the invocation's
-    /// source incarnation; every such card, and none of an earlier object.
-    /// `filter` narrows them by their own characteristics and is read only
-    /// by [`Change::AbilitiesOf`]; every other reader refuses one.
-    LinkedExile {
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        filter: Pred,
-    },
     /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
     /// the spell, or of the spell that became this permanent.
     TappedFor { cost: TapCost },
@@ -778,12 +766,10 @@ pub enum SetExpr {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         filter: Pred,
     },
-    /// A public reveal's exact library incarnations, or a choice from them.
-    Revealed {
-        var: u32,
-        filter: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        except: Option<u32>,
+    /// CR 608.2c: what `from` names but `less` does not ("the rest").
+    Without {
+        from: Box<SetExpr>,
+        less: Vec<SetExpr>,
     },
     /// CR 609.7a: the sources of damage a player may choose from, each with
     /// `filter`'s properties (CR 609.7b): permanents, spells on the stack,
@@ -950,6 +936,31 @@ impl Pred {
     }
 }
 
+/// What [`SetExpr::shown_cards`] reads.
+#[derive(Clone, Copy)]
+pub struct ShownCards<'a> {
+    pub var: u32,
+    pub filter: &'a Pred,
+    /// The pick among them the set leaves out.
+    pub except: Option<u32>,
+}
+
+impl<'a> ShownCards<'a> {
+    /// These, whatever their filter.
+    pub fn any(self) -> Self {
+        static ANY: Pred = Pred(vec![]);
+        Self {
+            filter: &ANY,
+            ..self
+        }
+    }
+
+    /// Every card shown under `var`.
+    pub fn all_of(&self, var: u32) -> bool {
+        self.var == var && self.filter.is_empty() && self.except.is_none()
+    }
+}
+
 impl SetExpr {
     /// The parts of a union, or the set itself.
     pub fn parts(&self) -> &[SetExpr] {
@@ -984,10 +995,92 @@ impl SetExpr {
             _ => None,
         }
     }
+    /// Everything `of` names, wherever it is.
+    pub fn past(of: Past) -> Self {
+        Self::Past {
+            of,
+            reached: None,
+            filter: Pred::default(),
+        }
+    }
+
+    /// CR 701.20a, 701.20e: the cards of `filter` an enclosing look, reveal
+    /// or pick among them holds under `var`.
+    pub fn shown(var: u32, filter: Pred) -> Self {
+        Self::Past {
+            of: Past::Shown { var },
+            reached: None,
+            filter,
+        }
+    }
+
+    /// CR 608.2c: this set but for `less`, or the whole of it.
+    pub fn without(self, less: impl IntoIterator<Item = SetExpr>) -> Self {
+        let less: Vec<_> = less.into_iter().collect();
+        match less.is_empty() {
+            true => self,
+            false => Self::Without {
+                from: Box::new(self),
+                less,
+            },
+        }
+    }
+
+    /// The set a remainder is taken from, or the set itself.
+    pub fn whole(&self) -> &SetExpr {
+        match self {
+            Self::Without { from, .. } => from.whole(),
+            set => set,
+        }
+    }
+
+    /// The shown cards this names, or names all of but one pick.
+    pub fn shown_cards(&self) -> Option<ShownCards<'_>> {
+        let (set, except) = match self {
+            Self::Without { from, less } => match less.as_slice() {
+                [
+                    Self::Past {
+                        of: Past::Shown { var },
+                        reached: None,
+                        filter,
+                    },
+                ] if filter.is_empty() => (&**from, Some(*var)),
+                _ => return None,
+            },
+            set => (set, None),
+        };
+        match set {
+            Self::Past {
+                of: Past::Shown { var },
+                reached: None,
+                filter,
+            } => Some(ShownCards {
+                var: *var,
+                filter,
+                except,
+            }),
+            _ => None,
+        }
+    }
+
+    /// CR 607.2a: the cards of `filter` the source's linked ability exiled.
+    pub fn linked(filter: Pred) -> Self {
+        Self::Past {
+            of: Past::Linked { link: 0 },
+            reached: None,
+            filter,
+        }
+    }
+
+    /// CR 603.2c: the members of the event in `role`.
+    pub fn event(role: EventObjectRole) -> Self {
+        Self::past(Past::Event { role })
+    }
+
     /// The live objects of the saved entry `id`, wherever public they are.
     pub fn kept(id: u32) -> Self {
         Self::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached: None,
             filter: Pred::default(),
         }

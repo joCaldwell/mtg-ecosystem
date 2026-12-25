@@ -501,7 +501,7 @@ pub(super) fn connive(
             kir::CounterKind::PlusOnePlusOne,
             Amount::Count {
                 set: SetExpr::Past {
-                    of: kir::Past::Kept { id: discarded },
+                    of: kir::Past::Step { id: discarded },
                     reached: None,
                     filter: Pred(vec![Atom::NotType {
                         kind: CardKind::Land,
@@ -716,7 +716,7 @@ pub(super) fn recruit(cx: &mut StepCx<'_>) -> kir::Node {
         kir::Node::If {
             condition: kir::Cond::Exists {
                 set: SetExpr::Past {
-                    of: kir::Past::Kept { id: discarded },
+                    of: kir::Past::Step { id: discarded },
                     reached: None,
                     filter: Pred(vec![Atom::NotType {
                         kind: CardKind::Land,
@@ -739,7 +739,7 @@ pub(super) fn airbend(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Inst
     let exiled = cx.free_name();
     let cast = Verb::GrantPlay {
         what: SetExpr::Past {
-            of: kir::Past::Kept { id: exiled },
+            of: kir::Past::Step { id: exiled },
             reached: Some(kir::ZoneExpr::Exile),
             filter: Pred::default(),
         },

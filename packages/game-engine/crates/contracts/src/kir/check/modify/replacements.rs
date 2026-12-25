@@ -224,7 +224,7 @@ impl Walk<'_, '_> {
         match named {
             Some((
                 Ref::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     role: StepRole::Objects,
                     ..
                 },

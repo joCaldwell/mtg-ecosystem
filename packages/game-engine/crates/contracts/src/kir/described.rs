@@ -228,7 +228,13 @@ impl Pred {
                 ..
             } => test(object),
             Atom::SharesValue {
-                set: SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter },
+                set:
+                    SetExpr::Matching { filter, .. }
+                    | SetExpr::Past {
+                        of: Past::Linked { .. },
+                        filter,
+                        ..
+                    },
                 ..
             } => filter.any_object(test),
             Atom::Power { value, .. }
@@ -246,9 +252,12 @@ impl Ask<'_> {
         match self {
             Self::Things { set, .. } => match set {
                 SetExpr::One { object } => test(object),
-                SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter } => {
-                    filter.any_object(test)
-                }
+                SetExpr::Matching { filter, .. }
+                | SetExpr::Past {
+                    of: Past::Linked { .. },
+                    filter,
+                    ..
+                } => filter.any_object(test),
                 _ => false,
             },
             // CR 702.30a: its controller may no longer be that player.

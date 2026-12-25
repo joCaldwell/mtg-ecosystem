@@ -204,9 +204,7 @@ fn shared_set(cx: &mut StepCx<'_>, with: &ast::CharacteristicOperand) -> Result<
     let ast::CharacteristicOperand::MatchingSet(set) = with else {
         let what = crate::operands::compared_object(with)?;
         if linked_exile::read(what) {
-            return Ok(SetExpr::LinkedExile {
-                filter: Pred::default(),
-            });
+            return Ok(SetExpr::linked(Pred::default()));
         }
         let object = measured_object(cx, what)?;
         return Ok(SetExpr::One { object });

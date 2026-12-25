@@ -305,14 +305,9 @@ pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination)
                     .all(|step| bound_reads(step).is_some_and(|reads| !reads.contains(&var)))
         }),
         Node::Do(Verb::Move {
-            what:
-                SetExpr::Revealed {
-                    var: moved,
-                    filter,
-                    except: None,
-                },
+            what,
             to: destination,
-        }) => *moved == var && filter.is_empty() && destination == to,
+        }) => what.shown_cards().is_some_and(|shown| shown.all_of(var)) && destination == to,
         _ => false,
     }
 }

@@ -184,7 +184,10 @@ fn in_library(what: &SetExpr) -> Option<bool> {
         SetExpr::One {
             object: Ref::Source,
         }
-        | SetExpr::LinkedExile { .. }
+        | SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        }
         | SetExpr::TappedFor { .. }
         | SetExpr::DamageSources { .. } => Some(false),
         SetExpr::Union { parts } => {
@@ -193,9 +196,8 @@ fn in_library(what: &SetExpr) -> Option<bool> {
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. }
         | SetExpr::Past { .. } => None,
+        SetExpr::Without { from, .. } => in_library(from),
     }
 }
 

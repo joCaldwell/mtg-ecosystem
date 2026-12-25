@@ -691,7 +691,7 @@ fn picked(
                 return Err("expected one of the piles".into());
             };
             let [first, second] = txn.piles(task, choice.domain)?;
-            if matches!(set, SetExpr::Revealed { .. })
+            if set.shown_cards().is_some()
                 && let Some(events) = &mut txn.table_events
             {
                 events.push(publish::table_events::Beat::PileChosen(asked.by, index));

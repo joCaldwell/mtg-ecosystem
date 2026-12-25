@@ -375,7 +375,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         Node::Reflexive {
             when:
                 ReflexiveWhen {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     filter,
                 },
             ..

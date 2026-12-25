@@ -330,9 +330,9 @@ pub(crate) fn counted(filter: &ast::ObjectFilter) -> Result<Option<kir::SetExpr>
     if rest.other.is_some() {
         return Err(crate::operands::operand("filter", "linked_exile_other"));
     }
-    Ok(Some(kir::SetExpr::LinkedExile {
-        filter: crate::operands::lower_card_filter(&rest)?,
-    }))
+    Ok(Some(kir::SetExpr::linked(
+        crate::operands::lower_card_filter(&rest)?,
+    )))
 }
 
 /// CR 607.2a, 607.3: in a reader block, the power, toughness or mana value
@@ -367,9 +367,7 @@ pub(crate) fn owner_acts(
 }
 
 fn linked_cards() -> kir::SetExpr {
-    kir::SetExpr::LinkedExile {
-        filter: kir::Pred::default(),
-    }
+    kir::SetExpr::linked(kir::Pred::default())
 }
 
 /// CR 607.2a: in a reader block, "if a card is exiled with this".
@@ -428,9 +426,7 @@ pub(crate) fn borrowed(
         .flatten()
         .map(|name| crate::operands::card_kind(name, "filter").map(|kind| kir::Atom::Type { kind }))
         .collect::<Result<_, _>>()?;
-    Ok(Some(kir::SetExpr::LinkedExile {
-        filter: kir::Pred(atoms),
-    }))
+    Ok(Some(kir::SetExpr::linked(kir::Pred(atoms))))
 }
 
 /// The linked cards whose activated abilities a static gives `subject`. "it"

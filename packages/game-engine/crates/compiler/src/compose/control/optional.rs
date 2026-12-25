@@ -127,7 +127,7 @@ pub(super) fn on_decline(id: u32, chosen: Node, fallback: Node) -> Node {
     let declined = Node::If {
         condition: Cond::Not {
             condition: Box::new(Cond::Past {
-                of: kir::Past::Kept { id },
+                of: kir::Past::Step { id },
                 is: kir::StepDecision::Accepted,
             }),
         },
@@ -190,8 +190,10 @@ pub(crate) fn optional(chooser: PlayerExpr, node: Box<Node>) -> Result<Node, Fai
         domain:
             kir::ChoiceDomain::Objects {
                 set:
-                    set @ (SetExpr::Past { .. }
-                    | SetExpr::LinkedExile { .. }
+                    set @ (SetExpr::Past {
+                        of: kir::Past::Step { .. } | kir::Past::Linked { .. },
+                        ..
+                    }
                     | SetExpr::Matching {
                         zone: kir::ZoneExpr::Hand { .. } | kir::ZoneExpr::Graveyard { .. },
                         ..

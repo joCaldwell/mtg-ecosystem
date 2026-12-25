@@ -145,6 +145,7 @@ pub(super) fn lower(
     if !matches!(
         &set,
         SetExpr::Past {
+            of: kir::Past::Step { .. },
             reached: Some(kir::ZoneExpr::Exile),
             ..
         }

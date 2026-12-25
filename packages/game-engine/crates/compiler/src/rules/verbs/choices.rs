@@ -379,7 +379,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
     drop(scope);
     let reads_placement = |node: &kir::Node| {
         kir::past_reads(node)
-            .is_some_and(|reads| reads.contains(&kir::Past::Kept { id: placement }))
+            .is_some_and(|reads| reads.contains(&kir::Past::Step { id: placement }))
     };
     if body.iter().skip(1).any(reads_placement) {
         let own = body.remove(0);

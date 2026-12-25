@@ -536,7 +536,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                         Instruction::act(
                             Verb::GrantPlay {
                                 what: kir::SetExpr::Past {
-                                    of: kir::Past::Kept { id: 0 },
+                                    of: kir::Past::Step { id: 0 },
                                     reached: Some(kir::ZoneExpr::Exile),
                                     filter: kir::Pred(vec![]),
                                 },

@@ -162,7 +162,10 @@ fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
             | SetExpr::Matching { .. }
             | SetExpr::Targets { .. }
-            | SetExpr::Past { .. }
+            | SetExpr::Past {
+                of: Past::Step { .. },
+                ..
+            }
     ) {
         out.insert(Capability::TapPermanentV1);
     }
@@ -180,15 +183,19 @@ fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         {
             out.insert(Capability::UntapControllerLandsV1);
         }
-        SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Past { .. } => {
+        SetExpr::Matching { .. }
+        | SetExpr::Targets { .. }
+        | SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        } => {
             out.insert(Capability::UntapPermanentV1);
         }
         SetExpr::Pool { .. }
-        | SetExpr::LinkedExile { .. }
+        | SetExpr::Past { .. }
+        | SetExpr::Without { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => {}
     }
 }

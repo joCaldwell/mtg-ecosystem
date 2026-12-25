@@ -41,7 +41,7 @@ pub(in super::super) fn uncast_exiled(
     let Some(Verb::Play {
         what:
             SetExpr::Past {
-                of: kir::Past::Kept { id },
+                of: kir::Past::Step { id },
                 reached: Some(kir::ZoneExpr::Exile),
                 ..
             },
@@ -309,7 +309,15 @@ pub(in super::super) fn public_cards(
         })
         .ok_or_else(reject_pool)?;
     let mut set = supply.live(id).ok_or_else(reject_pool)?;
-    if let (SetExpr::Past { reached: at, .. }, Some(zone)) = (&mut set, reached) {
+    if let (
+        SetExpr::Past {
+            of: kir::Past::Step { .. },
+            reached: at,
+            ..
+        },
+        Some(zone),
+    ) = (&mut set, reached)
+    {
         *at = Some(zone);
     }
     let yours = in_yours

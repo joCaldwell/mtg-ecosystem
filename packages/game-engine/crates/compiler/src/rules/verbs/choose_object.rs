@@ -86,11 +86,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             var,
             chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Revealed {
-                    var: pool,
-                    filter,
-                    except: None,
-                },
+                set: SetExpr::shown(pool, filter),
                 minimum: kir::Amount::fixed(minimum),
                 maximum: kir::Amount::fixed(maximum),
             },

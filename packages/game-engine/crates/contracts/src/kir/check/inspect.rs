@@ -80,7 +80,7 @@ impl Walk<'_, '_> {
                     return unaudited("inspected objects");
                 }
                 match set {
-                    SetExpr::Revealed { .. } => self.control_set(set)?,
+                    set if set.shown_cards().is_some() => self.control_set(set)?,
                     SetExpr::Pool {
                         pool: Ref::BoundVar { id },
                     } if self.scan || self.card_pool(*id).is_some_and(|pool| pool.hand) => {
@@ -95,7 +95,7 @@ impl Walk<'_, '_> {
         let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
             if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
             || matches!(source, InspectSource::Objects {
-                set: SetExpr::Revealed { var, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
+                set: SetExpr::Past { of: Past::Shown { var }, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
             } if self.single_vars.contains(var));
         self.pick(var, single, visibility == InspectVisibility::Public);
         // CR 701.20a: the found cards are revealed library cards;
@@ -113,8 +113,11 @@ impl Walk<'_, '_> {
         let zone = match source {
             InspectSource::LibraryTop { player, .. } => Some((player.clone(), false)),
             InspectSource::Hand { player } => Some((player.clone(), true)),
-            InspectSource::Objects { set } => match set {
-                SetExpr::Revealed { var, .. } => self
+            InspectSource::Objects { set } => match set.whole() {
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                } => self
                     .inspected_zone(*var)
                     .map(|zone| (zone.player.clone(), zone.hand)),
                 SetExpr::Pool {
@@ -220,10 +223,10 @@ impl Walk<'_, '_> {
             over:
                 Domain::Objects {
                     set:
-                        SetExpr::Revealed {
-                            var: pool,
+                        SetExpr::Past {
+                            of: Past::Shown { var: pool },
                             filter,
-                            except: None,
+                            ..
                         },
                 },
             body: step,

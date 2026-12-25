@@ -143,9 +143,10 @@ fn names_recipient(cx: &mut StepCx<'_>, mention: &ast::ObjectRef, recipient: &Se
             pool: Ref::BoundVar { .. },
         } => crate::operands::names_chosen(mention),
         SetExpr::One { object } => referent::permanent(cx, mention).is_ok_and(|o| o == *object),
-        SetExpr::Past { .. } => {
-            named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient))
-        }
+        SetExpr::Past {
+            of: kir::Past::Step { .. },
+            ..
+        } => named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient)),
         _ => false,
     }
 }
@@ -582,7 +583,7 @@ pub(super) fn on_entry(
                     kir::Fixed {
                         what:
                             SetExpr::Past {
-                                of: kir::Past::Kept { id },
+                                of: kir::Past::Step { id },
                                 reached: Some(kir::ZoneExpr::Battlefield),
                                 ..
                             },

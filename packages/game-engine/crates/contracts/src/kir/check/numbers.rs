@@ -65,7 +65,13 @@ impl Counting<'_, '_, '_> {
     fn size(&self, set: &SetExpr) -> Result<(), KirError> {
         let walk = self.walk;
         match (self.read, set) {
-            (Read::Step | Read::Question(_), SetExpr::Past { .. }) => Ok(()),
+            (
+                Read::Step | Read::Question(_),
+                SetExpr::Past {
+                    of: Past::Step { .. },
+                    ..
+                },
+            ) => Ok(()),
             // CR 401.3, 402.3: a hand's or library's size is public, its
             // cards are not.
             (
@@ -123,13 +129,26 @@ impl Counting<'_, '_, '_> {
                 self.walk.reads(zone, filter)
             }
             // CR 607.2a, 607.3: the linked exiled cards.
-            (SetExpr::LinkedExile { .. }, OfThings::Total(_)) => self.open(step),
-            // CR 701.20a, 701.30d: cards every player sees.
-            (SetExpr::Revealed { var, .. }, OfThings::Total(_)) => {
-                self.open(step && self.walk.shown_vars.contains(var))
-            }
             (
-                SetExpr::Past { .. },
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                },
+                OfThings::Total(_),
+            ) => self.open(step),
+            // CR 701.20a, 701.30d: cards every player sees.
+            (
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                },
+                OfThings::Total(_),
+            ) => self.open(step && self.walk.shown_vars.contains(var)),
+            (
+                SetExpr::Past {
+                    of: Past::Step { .. },
+                    ..
+                },
                 OfThings::Total(_)
                 | OfThings::Distinct(
                     DistinctCharacteristic::CardType
@@ -186,7 +205,7 @@ impl Counting<'_, '_, '_> {
             (
                 OfThing::Stat(_),
                 Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     ..
                 },
             ) => self.open(step || self.sized()),
@@ -254,7 +273,7 @@ impl Counting<'_, '_, '_> {
                     ..
                 } => true,
                 Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     role: StepRole::Amount,
                     ..
                 } => self.sized(),

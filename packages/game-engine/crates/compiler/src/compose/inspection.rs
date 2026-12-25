@@ -143,7 +143,7 @@ fn last_reader<'n>(
             last = last.max(index);
         }
         if index <= last {
-            named.extend((node.kept()).map(|id| kir::Past::Kept { id }));
+            named.extend((node.kept()).map(|id| kir::Past::Step { id }));
         }
     }
     Ok(Some(last))
@@ -284,11 +284,11 @@ fn join_accepted(members: &mut Vec<Node>, at: usize) {
         return;
     };
     let accepted = kir::Cond::Past {
-        of: kir::Past::Kept { id },
+        of: kir::Past::Step { id },
         is: kir::StepDecision::Accepted,
     };
     let unread = |node: &Node| {
-        kir::past_reads(node).is_some_and(|reads| !reads.contains(&kir::Past::Kept { id }))
+        kir::past_reads(node).is_some_and(|reads| !reads.contains(&kir::Past::Step { id }))
     };
     let joins = matches!(
         &members[at + 1],
@@ -376,7 +376,7 @@ fn reads_decision(node: &Node, id: u32) -> bool {
     }
     node.any_along(
         kir::Edges::BODIES,
-        &mut |node| matches!(node, Node::If { condition, .. } if read(condition, kir::Past::Kept { id })),
+        &mut |node| matches!(node, Node::If { condition, .. } if read(condition, kir::Past::Step { id })),
     )
 }
 
@@ -416,24 +416,19 @@ fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failur
     node.try_walk(kir::Edges::BODIES, &mut |node| match node {
         Node::Choose {
             var: chosen,
-            domain:
-                kir::ChoiceDomain::Objects {
-                    set:
-                        kir::SetExpr::Revealed {
-                            var: pool, filter, ..
-                        },
-                    ..
-                },
+            domain: kir::ChoiceDomain::Objects { set, .. },
             body,
             ..
-        } if *pool == var => {
-            if splits_library(*pool, *chosen, body) {
+        } if let Some(shown) = set.shown_cards()
+            && shown.var == var =>
+        {
+            if splits_library(var, *chosen, body) {
                 return reject("private_library_split");
             }
             if own_prefix {
                 return Ok(());
             }
-            if !filter.is_empty() {
+            if !shown.filter.is_empty() {
                 return reject("private_match_decision");
             }
             if hides(*chosen, body) {
@@ -452,13 +447,14 @@ fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
     let mut moved = (false, false);
     let Ok(()) = node.try_walk(kir::Edges::BODIES, &mut |node| {
         if let Node::Do(kir::Verb::Move {
-            what: kir::SetExpr::Revealed { var, except, .. },
+            what,
             to: D::Library { .. },
         }) = node
+            && let Some(shown) = what.shown_cards()
         {
-            if *var == chosen {
+            if shown.var == chosen {
                 moved.0 = true;
-            } else if *var == pool && *except == Some(chosen) {
+            } else if shown.var == pool && shown.except == Some(chosen) {
                 moved.1 = true;
             }
         }
@@ -480,8 +476,9 @@ fn hides(chosen: u32, node: &Node) -> bool {
                     | D::Library { .. }
                     | D::OneTappedRestOwnerHand),
                 what,
-            }) if to.orderer().is_none() && !matches!(what, kir::SetExpr::Revealed { var, except, .. }
-                if *var != chosen && *except == Some(chosen))
+            }) if to.orderer().is_none() && !what.shown_cards().is_some_and(|shown| {
+                shown.var != chosen && shown.except == Some(chosen)
+            })
         ) && kir::bound_reads(node).is_none_or(|reads| reads.contains(&chosen))
     })
 }

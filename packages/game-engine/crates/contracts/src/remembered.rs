@@ -1,6 +1,7 @@
 //! What a card already on the battlefield reads that only its own past can
 //! tell: a game set up from a board has no such record.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use crate::kir::Past;
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
@@ -219,15 +220,11 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
         value,
         "to",
         &Destination::ExileLinkedToSource { face_down: false },
-    ) || has_form(
-        value,
-        "set",
-        &SetExpr::LinkedExile {
-            filter: Pred::default(),
-        },
-    ) || any_object(value, &|object| {
-        object.get("linked") == Some(&Value::Bool(true))
-    }) || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
+    ) || has_form(value, "past", &Past::Linked { link: 0 })
+        || any_object(value, &|object| {
+            object.get("linked") == Some(&Value::Bool(true))
+        })
+        || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
         || has_form(value, "rule", &StaticRule::LinkedExileLook)
     {
         facts.insert(RememberedFact::LinkedExile);

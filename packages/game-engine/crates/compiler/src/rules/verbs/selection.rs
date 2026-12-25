@@ -133,11 +133,9 @@ pub(super) fn cast_pool(among: &ast::ObjectRef) -> Result<Option<SetExpr>, Failu
             placed: false,
         });
     }
-    Ok(Some(SetExpr::Revealed {
-        var,
-        filter: kir::Pred::default(),
-        except,
-    }))
+    Ok(Some(SetExpr::shown(var, kir::Pred::default()).without(
+        except.map(|var| SetExpr::shown(var, Pred::default())),
+    )))
 }
 
 /// The selection `what` makes among a library-prefix inspection's cards,
@@ -301,11 +299,11 @@ fn choose(
             var,
             chooser: kir::ChoiceBy::decision(looker.unwrap_or_else(|| PlayerExpr::you(cx.context))),
             domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Revealed {
-                    var: selection.pool,
-                    filter: selection.filter,
-                    except: selection.except,
-                },
+                set: SetExpr::shown(selection.pool, selection.filter).without(
+                    selection
+                        .except
+                        .map(|var| SetExpr::shown(var, Pred::default())),
+                ),
                 minimum: kir::Amount::fixed(i64::from(selection.minimum)),
                 maximum: kir::Amount::fixed(i64::from(selection.maximum)),
             },
@@ -317,11 +315,7 @@ fn choose(
 }
 
 fn revealed(var: u32) -> SetExpr {
-    SetExpr::Revealed {
-        var,
-        filter: kir::Pred::default(),
-        except: None,
-    }
+    SetExpr::shown(var, kir::Pred::default())
 }
 
 /// CR 608.2c-d, 701.20a, 701.20e: lower `step` when it selects among a
@@ -377,14 +371,13 @@ fn lower_at(
                     ]));
                 }
                 crate::references::picked_from_prefix(pick(pool, None, Some(&to)));
-                return Ok(Some(vec![cx.act(Verb::Move {
-                    what: SetExpr::Revealed {
-                        var: pool,
-                        filter,
-                        except: left,
-                    },
-                    to,
-                })]));
+                return Ok(Some(vec![
+                    cx.act(Verb::Move {
+                        what: SetExpr::shown(pool, filter)
+                            .without(left.map(|var| SetExpr::shown(var, Pred::default()))),
+                        to,
+                    }),
+                ]));
             }
             if movement.optional.is_some()
                 && let Some((pool, slots)) = slots(cx, &movement.what)?
@@ -695,11 +688,8 @@ pub(super) fn rest(what: &ast::ObjectRef) -> Result<Option<Rest>, Failure> {
         crate::references::inspected_owner(pool).ok_or_else(|| reject("remainder_choice"))?;
     Ok(Some(Rest {
         pool,
-        set: SetExpr::Revealed {
-            var: pool,
-            filter: kir::Pred::default(),
-            except: except(pool, &picks)?,
-        },
+        set: SetExpr::shown(pool, kir::Pred::default())
+            .without(except(pool, &picks)?.map(|var| SetExpr::shown(var, Pred::default()))),
         owner,
     }))
 }
@@ -779,7 +769,11 @@ pub(super) fn earlier_cards(
 /// the source already carry theirs.
 pub(super) fn matching(set: SetExpr, filter: kir::Pred) -> SetExpr {
     match set {
-        SetExpr::Past { of, reached, .. } => SetExpr::Past {
+        SetExpr::Past {
+            of: of @ kir::Past::Step { .. },
+            reached,
+            ..
+        } => SetExpr::Past {
             of,
             reached,
             filter,

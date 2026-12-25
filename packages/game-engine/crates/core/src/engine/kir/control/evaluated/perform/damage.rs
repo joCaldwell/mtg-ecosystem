@@ -264,7 +264,7 @@ fn damage_source_facts(
         }
         // CR 608.2h: the permanent an earlier step left, or as it last was.
         Ref::Past {
-            of: Past::Kept { .. },
+            of: Past::Step { .. },
             role: StepRole::Objects,
             ..
         } => {

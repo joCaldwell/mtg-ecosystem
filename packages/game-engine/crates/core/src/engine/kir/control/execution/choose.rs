@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use mtg_contracts::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Node, PlayerExpr, Pred, SetExpr, StepDecision, ZoneExpr,
+    Amount, ChoiceBy, ChoiceDomain, Node, Past, PlayerExpr, Pred, SetExpr, StepDecision, ZoneExpr,
 };
 
 use super::super::{
@@ -76,7 +76,13 @@ fn forced_pick(txn: &RulesTxn, from: &SetExpr, objects: &[ObjectId]) -> Result<b
     let [object] = objects else {
         return Ok(false);
     };
-    if matches!(from, SetExpr::Past { .. }) {
+    if matches!(
+        from,
+        SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        }
+    ) {
         return Ok(true);
     }
     // A stale candidate (its player left) has no answer to force.
@@ -236,16 +242,13 @@ pub(super) fn step_pick_inspected_answer(
     }
     let Node::Choose {
         var,
-        domain:
-            ChoiceDomain::Objects {
-                set: SetExpr::Revealed { var: pool, .. },
-                ..
-            },
+        domain: ChoiceDomain::Objects { set, .. },
         ..
     } = node
     else {
         return Err("missing inspected choice node".into());
     };
+    let pool = &(set.shown_cards()).ok_or("missing inspected pool")?.var;
     let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(pool) else {
         return Err("missing inspected pool binding".into());
     };
@@ -336,7 +339,7 @@ pub(super) fn step_object_choice(
     if objects.is_empty() && choosing_for_action(txn, &task)? {
         return txn.return_kernel(task.resume);
     }
-    if !matches!(from, SetExpr::Revealed { .. }) {
+    if from.shown_cards().is_none() {
         objects = ordered(txn, player, objects);
     }
     let single = minimum.as_fixed() == Some(&Quantity::from_u64(1))
@@ -349,20 +352,16 @@ pub(super) fn step_object_choice(
     let (min, max) = (capped(&min, objects.len()), capped(&max, objects.len()));
     // CR 700.3, 701.20e: one question forms a public pile or
     // selects among privately seen cards, however many qualify.
-    if let SetExpr::Revealed {
-        var: pool, except, ..
-    } = from
-        && inspected_pick(&task, node, *pool)
-        && !txn
-            .revealed_objects(&task, *pool, &Pred::default(), *except)?
-            .is_empty()
+    if let Some(shown) = from.shown_cards()
+        && inspected_pick(&task, node, shown.var)
+        && !txn.revealed_objects(&task, shown.any())?.is_empty()
     {
         if by.is_none() {
             choosing::name_stand_in(txn, task, named);
             return Ok(());
         }
         // CR 701.20e: they look at the cards that player was looking at.
-        if let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get_mut(pool)
+        if let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get_mut(&shown.var)
             && *shown_to == Shown::Only(named)
         {
             *shown_to = Shown::Only(player);
@@ -443,13 +442,9 @@ fn bind_pick(
     // them shown as its pool was.
     let binding = match txn.node_at(&task)?.0 {
         Node::Choose {
-            domain:
-                ChoiceDomain::Objects {
-                    set: SetExpr::Revealed { var: pool, .. },
-                    ..
-                },
+            domain: ChoiceDomain::Objects { set, .. },
             ..
-        } => match task.bindings.get(pool) {
+        } if let Some(shown) = set.shown_cards() => match task.bindings.get(&shown.var) {
             Some(Binding::Inspected { shown_to, .. }) => Binding::Inspected {
                 cards: selected,
                 shown_to: *shown_to,

@@ -212,11 +212,9 @@ fn capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
         | SetExpr::Past { .. }
-        | SetExpr::LinkedExile { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. } => {}
+        | SetExpr::Without { .. } => {}
     }
 }
 

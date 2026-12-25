@@ -278,7 +278,7 @@ fn validate_battlefield_result(
             to: Destination::Battlefield { .. },
         } => match what {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: Some(ZoneExpr::Exile),
                 ..
             } => {

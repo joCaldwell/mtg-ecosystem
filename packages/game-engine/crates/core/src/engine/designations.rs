@@ -53,7 +53,7 @@ impl RuleTriggeredAbility {
             let player = || PlayerExpr::you(Context::Triggered);
             let nonland_milled = || Amount::Count {
                 set: SetExpr::Past {
-                    of: Past::Kept { id: 0 },
+                    of: Past::Step { id: 0 },
                     reached: None,
                     filter: Pred(vec![Atom::NotType {
                         kind: CardKind::Land,

@@ -643,6 +643,7 @@ fn dispatch_combat_and_counters(
                     matches!(
                         set,
                         SetExpr::Past {
+                            of: kir::Past::Step { .. },
                             reached: Some(kir::ZoneExpr::Exile),
                             ..
                         }

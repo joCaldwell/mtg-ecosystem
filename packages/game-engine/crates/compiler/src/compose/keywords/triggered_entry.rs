@@ -379,10 +379,9 @@ fn hideaway(n: u32, block: u32) -> TriggeredAbility {
     use kir::{Node, Pred, SetExpr, Verb};
     let you = PlayerExpr::you(Context::Triggered);
     let (looked, chosen) = (0, 1);
-    let revealed = |var, except| SetExpr::Revealed {
-        var,
-        filter: Pred::default(),
-        except,
+    let revealed = |var, except: Option<u32>| {
+        SetExpr::shown(var, Pred::default())
+            .without(except.map(|var| SetExpr::shown(var, Pred::default())))
     };
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.instructions.push(kernel(

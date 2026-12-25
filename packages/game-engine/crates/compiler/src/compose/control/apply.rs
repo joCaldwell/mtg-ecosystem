@@ -396,7 +396,7 @@ fn nodes_after(nodes: &mut Vec<Node>, node: Node, name: Option<u32>, split: bool
 /// CR 603.7a, 603.12: whether `node` only creates a trigger, or changes
 /// objects, that `steps` made: without them it does nothing.
 fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
-    let of = |id: Option<u32>| id.is_some_and(|id| steps.contains(&kir::Past::Kept { id }));
+    let of = |id: Option<u32>| id.is_some_and(|id| steps.contains(&kir::Past::Step { id }));
     match node.unnamed() {
         Node::Delayed { take, .. } => {
             !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
@@ -424,7 +424,7 @@ fn created_after(body: &mut Vec<Node>) -> Vec<Node> {
         return vec![];
     }
     let made: Vec<_> = (body.iter())
-        .filter_map(|node| node.kept().map(|id| kir::Past::Kept { id }))
+        .filter_map(|node| node.kept().map(|id| kir::Past::Step { id }))
         .collect();
     let about = (body.iter().rev())
         .take_while(|node| about_steps(node, &made))
@@ -448,7 +448,11 @@ fn render(
     while at < tree.end {
         if let Some(child) = children.next_if(|c| c.start == at) {
             push_wrap(
- child, render(child, block, site)?, (&mut nodes, &mut starts), site)?;
+                child,
+                render(child, block, site)?,
+                (&mut nodes, &mut starts),
+                site,
+            )?;
             at = child.end;
         } else {
             let Instruction::Kernel { node, .. } = &block[at];

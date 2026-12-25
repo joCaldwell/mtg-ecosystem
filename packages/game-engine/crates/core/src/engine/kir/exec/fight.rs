@@ -73,7 +73,7 @@ fn fight_participant(
         // CR 400.7j, 603.7c: the permanent an earlier step left, or a created
         // trigger took.
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             ..
         } => txn.earlier_permanent(frame, *id)?,

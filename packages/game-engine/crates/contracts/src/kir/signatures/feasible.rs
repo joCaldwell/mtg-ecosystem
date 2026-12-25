@@ -2,7 +2,7 @@
 use crate::Quantity;
 use crate::kir::{
     Amount, Change, ChangeOp, ChoiceDomain, CombatScope, Edges, Fixed, InspectSource,
-    InspectVisibility, Lasting, Node, SetExpr, SubtypeFamily, Verb, ZoneExpr, bound_reads,
+    InspectVisibility, Lasting, Node, Past, SetExpr, SubtypeFamily, Verb, ZoneExpr, bound_reads,
 };
 
 use super::{Evaluated, EvaluatedVerb, kept_step};
@@ -88,7 +88,10 @@ pub fn optional_feasible(node: &Node) -> bool {
                 Fixed {
                     what:
                         SetExpr::One { .. }
-                        | SetExpr::Past { .. }
+                        | SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        }
                         | SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             ..

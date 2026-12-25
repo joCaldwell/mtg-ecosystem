@@ -110,15 +110,19 @@ impl OperandClass {
             Ref::EventPlayer { .. } => Self::EventPlayer,
             // CR 400.7f: the source's successor is found through the
             // triggering event, like an event object.
-            Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
+            Ref::EventObject { .. } => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } | Ref::Answer { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::Past { of, .. } => match of {
-                Past::Kept { .. } => Self::StepResult,
+                Past::Step { .. } => Self::StepResult,
                 Past::Cost => Self::CostResult,
+                Past::Event { .. } | Past::Next { .. } => Self::EventObject,
+                Past::Shown { .. } => Self::Bound,
+                Past::Linked { .. } => Self::StepResult,
+                Past::Target { .. } => Self::Target,
             },
             Ref::ChosenOpponent => Self::CostResult,
         })
@@ -160,11 +164,13 @@ impl OperandClass {
             SetExpr::Matching { .. } | SetExpr::DamageSources { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
-            SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::TappedFor { .. } => {
-                Some(Self::StepResult)
-            }
-            SetExpr::Revealed { .. } => Some(Self::Bound),
+            SetExpr::Past { of, .. } => Self::reference(&Ref::Past {
+                of: *of,
+                role: StepRole::Objects,
+                side: None,
+            }),
+            SetExpr::TappedFor { .. } => Some(Self::StepResult),
+            SetExpr::Without { from, .. } => Self::set(from),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,
         }

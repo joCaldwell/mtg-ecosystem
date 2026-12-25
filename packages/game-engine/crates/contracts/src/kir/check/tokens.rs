@@ -113,8 +113,15 @@ impl VerbDesc for Tokens {
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
-                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
-                    SetExpr::LinkedExile { .. } => true,
+                    SetExpr::Past {
+                        of: Past::Step { .. },
+                        reached,
+                        ..
+                    } => *reached == Some(ZoneExpr::Exile),
+                    SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    } => true,
                     _ => false,
                 };
                 if !exiled || count.as_fixed().is_none() {
@@ -376,7 +383,7 @@ impl Walk<'_, '_> {
                 ..
             } => copy_original(OriginalDomain::Reference),
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 side,
             } if (self.producer(*id)).is_some_and(|step| step.copied(*side)) => {

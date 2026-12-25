@@ -181,7 +181,13 @@ fn move_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin
     ) {
         return Ok(MoveOrigin::Hand);
     }
-    if matches!(what, SetExpr::Past { .. }) {
+    if matches!(
+        what,
+        SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        }
+    ) {
         return Ok(MoveOrigin::Result);
     }
     if let Some(origin) = picked_from(txn, task, what)? {
@@ -216,8 +222,14 @@ fn picked_from(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Option<Mov
                     zone: ZoneExpr::Command { .. },
                     ..
                 } => Some(MoveOrigin::Command),
-                SetExpr::LinkedExile { .. } => Some(MoveOrigin::Exile),
-                SetExpr::Past { .. } => Some(MoveOrigin::Result),
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                } => Some(MoveOrigin::Exile),
+                SetExpr::Past {
+                    of: Past::Step { .. },
+                    ..
+                } => Some(MoveOrigin::Result),
                 _ => None,
             });
         }
@@ -277,7 +289,7 @@ fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrig
             .is_some_and(|fact| matches!(fact.zone, Zone::Graveyard { .. })),
         // CR 400.7f: an Aura's successor is found only in its owner's graveyard.
         SetExpr::One {
-            object: Ref::SourceSuccessor,
+            object: Ref::NEXT_OF_SOURCE,
         } => true,
         SetExpr::Targets { slots } => {
             let mut origins = slots.iter().map(|slot| announced(*slot as usize));
@@ -381,7 +393,11 @@ pub(super) fn manifest_member(
             var,
             over:
                 Domain::Objects {
-                    set: SetExpr::Revealed { var: pool, .. },
+                    set:
+                        SetExpr::Past {
+                            of: Past::Shown { var: pool },
+                            ..
+                        },
                 },
             ..
         } = txn.node_at(&binder)?.0
@@ -410,7 +426,7 @@ pub(super) fn exiled_source_move(
     what: &SetExpr,
 ) -> Result<bool, String> {
     if let SetExpr::One {
-        object: Ref::SourceSuccessor,
+        object: Ref::NEXT_OF_SOURCE,
     } = what
     {
         let entry = txn.entry(txn.kernel_root()?.stack_id)?;
@@ -559,7 +575,10 @@ fn survivors(
         SetExpr::One {
             object: Ref::BoundVar { .. },
         } => txn.taken_members()?,
-        SetExpr::LinkedExile { .. } => linked_members(txn)?,
+        SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        } => linked_members(txn)?,
         _ => vec![],
     };
     let live = objects
@@ -569,7 +588,7 @@ fn survivors(
             (match what {
                 _ if taken.is_some() => captured.contains(o),
                 // CR 400.7: still where it was inspected.
-                SetExpr::Revealed { .. } => txn.current(*o).is_ok_and(|object| {
+                what if what.shown_cards().is_some() => txn.current(*o).is_ok_and(|object| {
                     matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
                 }),
                 _ if manifested.is_some() => {
@@ -578,7 +597,10 @@ fn survivors(
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
                 }
-                | SetExpr::LinkedExile { .. } => captured.contains(o),
+                | SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                } => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {

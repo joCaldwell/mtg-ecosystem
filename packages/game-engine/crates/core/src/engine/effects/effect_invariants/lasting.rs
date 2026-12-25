@@ -139,7 +139,7 @@ pub(super) fn validate_combat_effect(
                 S::Target {
                     target:
                         SetExpr::Past {
-                            of: Past::Kept { id },
+                            of: Past::Step { id },
                             ..
                         },
                 },

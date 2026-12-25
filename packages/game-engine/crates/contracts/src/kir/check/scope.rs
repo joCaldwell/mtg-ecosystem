@@ -126,7 +126,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Ref::Target { slot, member } => {
                     self.names_target(*slot, *member);
                 }
-                Ref::Past { of, .. } => {
+                Ref::Past {
+                    of: of @ (Past::Step { .. } | Past::Cost),
+                    ..
+                } => {
                     self.past_reads.insert(*of);
                 }
                 Ref::EventObject { .. } | Ref::EventPlayer { .. } => {
@@ -324,7 +327,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 RefKind::Player
             }
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role,
                 ..
             } => {
@@ -349,24 +352,32 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::AttachedPlayer => return scope("enchanted player outside event or static scope"),
             // CR 400.7f, 603.6e, 704.5m: an Aura's host-departure trigger
             // finds the card the Aura became in its owner's graveyard.
-            Ref::SourceSuccessor
-                if self.env.aura
-                    && self.env.context == Context::Triggered
-                    && self.env.event.is_some_and(|event| event.host_departs()) =>
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } if self.env.aura
+                && self.env.context == Context::Triggered
+                && self.env.event.is_some_and(|event| event.host_departs()) =>
             {
                 RefKind::Object
             }
             // CR 400.7j: a cost's exile finds the card it exiled.
-            Ref::SourceSuccessor
-                if self.env.exiles_source
-                    && self.env.context == Context::Activated
-                    && self.env.source_zone == crate::FunctioningZone::Battlefield =>
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } if self.env.exiles_source
+                && self.env.context == Context::Activated
+                && self.env.source_zone == crate::FunctioningZone::Battlefield =>
             {
                 RefKind::Object
             }
-            Ref::SourceSuccessor => {
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } => {
                 return scope("source successor outside a departure that names it");
             }
+            Ref::Past { .. } => return scope("one object of what names a set or a take"),
             Ref::EventObject { role } => {
                 if self.env.event.is_none() || self.env.context != Context::Triggered {
                     return scope("event object outside a triggered ability");
@@ -401,7 +412,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             && match reference {
                 Ref::BoundVar { id } => self.single_vars.contains(id),
                 Ref::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     side: side @ Some(_),
                     ..
                 } => (self.producer(*id)).is_some_and(|step| step.measured(*side)),

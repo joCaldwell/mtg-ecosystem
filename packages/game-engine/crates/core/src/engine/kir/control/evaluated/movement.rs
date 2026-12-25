@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use mtg_contracts::kir::{
-    self, AbsentReason, Destination, EntryFace, Ref, Resolved, SetExpr, Verb, ZoneExpr,
+    self, AbsentReason, Destination, EntryFace, Past, Ref, Resolved, SetExpr, Verb, ZoneExpr,
 };
 
 use super::super::{Stage, Task};
@@ -106,11 +106,25 @@ fn move_members(
         }
         return Ok(Resolved::Present(members));
     }
-    if matches!(what, SetExpr::Past { .. }) {
+    if matches!(
+        what,
+        SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        }
+    ) {
         return txn.evaluated_objects(task, what);
     }
     // CR 607.2a: the linked cards, read by the source incarnation.
-    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile { .. }) {
+    if what.shown_cards().is_some()
+        || matches!(
+            what,
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            }
+        )
+    {
         return txn.evaluated_objects(task, what);
     }
     if let Some(member) = manifest_member(txn, task, what)? {

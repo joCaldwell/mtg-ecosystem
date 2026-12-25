@@ -146,11 +146,7 @@ pub(super) fn face_down_exile() -> Destination {
 /// showed, when `what` names them.
 fn inspected_library(what: &ast::ObjectRef) -> Option<SetExpr> {
     let (var, _) = crate::references::inspection(what)?;
-    crate::references::is_prefix(var).then(|| SetExpr::Revealed {
-        var,
-        filter: Pred::default(),
-        except: None,
-    })
+    crate::references::is_prefix(var).then(|| SetExpr::shown(var, Pred::default()))
 }
 
 /// CR 608.2n, 400.7e, 122.6: the resolving spell or the card the
@@ -516,7 +512,7 @@ pub(super) fn printed_until(
 pub(super) fn cast_exiled(id: u32, filter: kir::Pred) -> kir::Node {
     kir::Node::Do(Verb::Play {
         what: SetExpr::Past {
-            of: kir::Past::Kept { id },
+            of: kir::Past::Step { id },
             reached: Some(kir::ZoneExpr::Exile),
             filter: filter.clone(),
         },
@@ -543,7 +539,7 @@ pub(crate) fn exile_until_cast(
     uncast_to_hand: bool,
 ) -> kir::Node {
     let exiled = |filter| SetExpr::Past {
-        of: kir::Past::Kept { id },
+        of: kir::Past::Step { id },
         reached: Some(kir::ZoneExpr::Exile),
         filter,
     };

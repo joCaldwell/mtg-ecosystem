@@ -1,7 +1,7 @@
 //! Control-flow stepping, loops, optionals, inspections, and performability.
 
 use mtg_contracts::kir::{
-    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node,
+    Amount, ChoiceDomain, Domain, InspectSource, InspectVisibility, KeywordAction, Node, Past,
     PlayerExpr, Resolved, SetExpr, ValueDomain, Verb, ZoneExpr,
 };
 
@@ -465,7 +465,10 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 if matches!(
                     node.verb(),
                     Some(Verb::Move {
-                        what: SetExpr::Past { .. },
+                        what: SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        },
                         ..
                     })
                 ) {

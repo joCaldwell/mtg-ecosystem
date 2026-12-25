@@ -1,6 +1,7 @@
 use super::*;
 use crate::compose::condition::Read;
 use crate::rules::{card_result, named};
+use mtg_contracts::kir::Past;
 
 /// The instructions before a reader in its sequence, and the names it takes
 /// for those whose results it reads (CR 608.2c).
@@ -34,7 +35,7 @@ impl<'a> Siblings<'a> {
                 named.push((index, id));
                 id
             });
-        kir::Past::Kept { id }
+        kir::Past::Step { id }
     }
 
     /// What the step at `index` leaves.
@@ -273,8 +274,7 @@ impl Site<'_> {
         what: &ast::ObjectRef,
         siblings: Option<&Siblings<'_>>,
     ) -> Result<Option<Ref>, Failure> {
-        let (Some((step, supply)), Some(siblings)) = (self.earlier(at, siblings)?, siblings)
-        else {
+        let (Some((step, supply)), Some(siblings)) = (self.earlier(at, siblings)?, siblings) else {
             return Ok(None);
         };
         let of = siblings.past(step);
@@ -340,11 +340,13 @@ impl Site<'_> {
         let hidden = decided.decided_choice().is_some_and(|(_, from)| {
             !matches!(
                 from,
-                SetExpr::Past { .. }
-                    | SetExpr::Matching {
-                        zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
-                        ..
-                    }
+                SetExpr::Past {
+                    of: kir::Past::Step { .. },
+                    ..
+                } | SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield | kir::ZoneExpr::Graveyard { .. },
+                    ..
+                }
             )
         });
         if outcome == ast::PlayerFilterPrecedingAction::Unable && hidden {
@@ -429,15 +431,11 @@ impl Site<'_> {
                     && let Some(filter) = card_filter(&is.filter) =>
             {
                 Cond::Exists {
-                    set: SetExpr::Revealed {
-                        var,
-                        filter: if self.context == Context::Triggered {
+                    set: SetExpr::shown(var, if self.context == Context::Triggered {
                             crate::operands::lower_linked_card_filter(&filter)?
                         } else {
                             crate::operands::lower_card_filter(&filter)?
-                        },
-                        except: None,
-                    },
+                        }),
                 }
             }
             // CR 608.2h: "if it's a [card filter]" of the one object an
@@ -504,7 +502,7 @@ impl Site<'_> {
                     && let Some(last) = siblings.nodes.len().checked_sub(1)
                     && siblings.nodes[last].done_by().is_some() =>
             {
-                let kir::Past::Kept { id } = siblings.past(last) else {
+                let kir::Past::Step { id } = siblings.past(last) else {
                     return Ok(None);
                 };
                 Cond::Among {
@@ -603,12 +601,16 @@ impl Site<'_> {
                 let same = match (subject, what.clone()) {
                     (
                         Subject::DefiniteDescription(card),
-                        SetExpr::Revealed { except: None, .. },
+                        SetExpr::Past {
+                            of: Past::Shown { .. },
+                            ..
+                        },
                     ) => card_result::bare_card_filter(&card.filter),
                     (
                         Subject::Object(card),
-                        SetExpr::Revealed {
-                            var, except: None, ..
+                        SetExpr::Past {
+                            of: Past::Shown { var },
+                            ..
                         },
                     ) => crate::references::inspection(&card.what).is_some_and(|(at, _)| at == var),
                     (
@@ -687,7 +689,7 @@ fn decision_of(reader: &Node) -> Option<u32> {
     };
     match read {
         Cond::Past {
-            of: kir::Past::Kept { id },
+            of: kir::Past::Step { id },
             ..
         } => Some(*id),
         _ => None,

@@ -158,8 +158,15 @@ impl<'a> Counting<'a> {
     /// CR 208.1, 202.3, 205.2a: one number over the things of a public set.
     fn over(&self, set: &SetExpr, fact: OfThings) -> bool {
         // CR 607.2a, 613.8a: an exiled card's stats wait for no layer.
-        if let (SetExpr::LinkedExile { filter }, OfThings::Total(_), Read::Modify(_)) =
-            (set, fact, self.read)
+        if let (
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            },
+            OfThings::Total(_),
+            Read::Modify(_),
+        ) = (set, fact, self.read)
         {
             return filter.is_empty();
         }

@@ -703,7 +703,7 @@ impl Task {
             return None;
         };
         let accepted = Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         };
         (**condition == accepted).then_some(then.as_ref())

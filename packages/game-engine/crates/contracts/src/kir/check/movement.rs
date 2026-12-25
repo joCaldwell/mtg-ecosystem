@@ -63,8 +63,9 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
     match set {
         SetExpr::One { object } | SetExpr::Pool { pool: object } => *object == named,
         SetExpr::Matching { zone, filter } => zone_names(zone, named) || pred_names(filter, named),
-        SetExpr::Revealed { filter, .. } | SetExpr::DamageSources { filter } => {
-            pred_names(filter, named)
+        SetExpr::DamageSources { filter } => pred_names(filter, named),
+        SetExpr::Without { from, less } => {
+            set_names(from, named) || less.iter().any(|set| set_names(set, named))
         }
         SetExpr::Past {
             filter, reached, ..
@@ -74,10 +75,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         }
         SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.
-        SetExpr::Targets { .. }
-        | SetExpr::LinkedExile { .. }
-        | SetExpr::TappedFor { .. }
-        | SetExpr::EventMembers { .. } => false,
+        SetExpr::Targets { .. } | SetExpr::TappedFor { .. } => false,
     }
 }
 

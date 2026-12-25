@@ -208,7 +208,7 @@ pub fn member_amount(var: u32, amount: &Amount) -> bool {
         matches!(
             reference,
             Ref::Past {
-                of: Past::Kept { .. },
+                of: Past::Step { .. },
                 role: StepRole::Objects,
                 ..
             }
@@ -297,7 +297,7 @@ pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
                     out.insert(Capability::ResolutionCardChoiceV1);
                 }
                 (ChoiceBy::Decision { .. }, ChoiceDomain::Objects { set, .. })
-                    if !matches!(set, SetExpr::Revealed { .. }) =>
+                    if set.shown_cards().is_none() =>
                 {
                     out.insert(Capability::ResolutionObjectChoiceV1);
                 }

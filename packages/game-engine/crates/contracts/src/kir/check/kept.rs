@@ -413,7 +413,7 @@ impl Walk<'_, '_> {
     /// The one permanent an earlier step left, or a created trigger took.
     pub(super) fn earlier_permanent(&self, object: &Ref) -> bool {
         let Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             ..
         } = object
@@ -428,7 +428,13 @@ impl Walk<'_, '_> {
     /// cards an earlier step left in exile or in a graveyard, still there.
     pub(super) fn earlier_cards(&self, what: &SetExpr) -> bool {
         // CR 607.2a: nor are those the source's linked abilities exiled.
-        if matches!(what, SetExpr::LinkedExile { .. }) {
+        if matches!(
+            what,
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            }
+        ) {
             return true;
         }
         let SetExpr::Past { of, reached, .. } = what else {
@@ -462,7 +468,7 @@ impl Walk<'_, '_> {
     fn acting_step(&self, what: &SetExpr) -> Option<&StepProducer> {
         match what {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 filter,
             } if filter.is_empty() => self.producer(*id),

@@ -183,6 +183,7 @@ impl VerbDesc for Counters {
                                 crate::ExileDesignation::Plotted | crate::ExileDesignation::Warped,
                         },
                         SetExpr::Past {
+                            of: Past::Step { .. },
                             reached: Some(ZoneExpr::Exile),
                             ..
                         },
@@ -228,9 +229,20 @@ impl VerbDesc for Counters {
                     ) if filter.only_creatures() => {}
                     // CR 608.2c, 701.15a: "goad each creature that had
                     // counters put on it this way" reads the placement.
-                    (ObjectDesignation::Goaded, on @ SetExpr::Past { .. })
-                        if walk.acted_creatures(on) => {}
-                    (ObjectDesignation::Goaded, SetExpr::Past { .. }) => {
+                    (
+                        ObjectDesignation::Goaded,
+                        on @ SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        },
+                    ) if walk.acted_creatures(on) => {}
+                    (
+                        ObjectDesignation::Goaded,
+                        SetExpr::Past {
+                            of: Past::Step { .. },
+                            ..
+                        },
+                    ) => {
                         return unaudited("goaded set of noncreatures");
                     }
                     // `bind_objects` proves a goaded snapshot is of creatures.
@@ -491,7 +503,10 @@ impl Walk<'_, '_> {
                 pool: Ref::BoundVar { .. },
             } => {}
             on if self.earlier_permanents(on) => {}
-            SetExpr::EventMembers { role } => self.event_members(*role)?,
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } => self.event_members(*role)?,
             SetExpr::TappedFor { .. } => {}
             SetExpr::Targets { .. } => self.audit_counter_targets(on)?,
             _ => return unaudited("counter recipient"),

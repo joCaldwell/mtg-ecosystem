@@ -8,8 +8,8 @@ use crate::kir::{
 use crate::{CardKind, Color, Quantity, SpellProgram};
 
 use super::{
-    CardTypeName, ChoiceBy, ChoiceDomain, Cond, Node, PickedValue, StepDecision, Take, TakeFrom,
-    ValueDomain, ValueKind,
+    CardTypeName, ChoiceBy, ChoiceDomain, Cond, Node, PickedValue, StepDecision, Take, ValueDomain,
+    ValueKind,
 };
 
 impl ChoiceBy {
@@ -296,10 +296,7 @@ pub fn colors_within(colors: &[Color], minimum: u32, maximum: u32) -> bool {
 impl Take {
     /// The entry, and the creator's name of the step that saved it.
     pub fn kept(&self) -> Option<(u32, u32)> {
-        match self.from {
-            TakeFrom::Past { of } => Some((self.id, of.kept_id()?)),
-            _ => None,
-        }
+        Some((self.id, self.from.kept_id()?))
     }
 }
 
@@ -404,7 +401,7 @@ impl Node {
                         Amount::Var {
                             of:
                                 Ref::Past {
-                                    of: Past::Kept { id: read },
+                                    of: Past::Step { id: read },
                                     role: StepRole::Amount,
                                     side: None,
                                 },
@@ -513,7 +510,7 @@ impl Node {
     /// it was not.
     pub fn paying(id: u32, pay: Pay, paid: bool, reader: Self) -> [Self; 2] {
         let accepted = Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         };
         let reader = Self::If {

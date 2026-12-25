@@ -40,7 +40,7 @@ pub(in super::super) fn last_controlled_count(
     };
     Ok(Amount::Count {
         set: SetExpr::Past {
-            of: kir::Past::Kept { id },
+            of: kir::Past::Step { id },
             reached: destination,
             filter,
         },
@@ -114,8 +114,8 @@ pub(crate) fn count_this_way(
         }
         return Ok(Some(number(of)));
     }
-    let milled = at + 1 == nodes.len()
-        && matches!(step.verb, Verb::Mill { player, .. } if targeted(player));
+    let milled =
+        at + 1 == nodes.len() && matches!(step.verb, Verb::Mill { player, .. } if targeted(player));
     let set = way.members(nodes[at], of, who, context, milled)?;
     Ok(Some(Amount::Count { set }))
 }

@@ -108,7 +108,7 @@ impl Knows for Reading<'_, '_, '_> {
                 | Ref::AttachedTo
                 | Ref::BoundVar { .. }
                 | Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     role: StepRole::Objects,
                     ..
                 },
@@ -127,7 +127,11 @@ impl Knows for Reading<'_, '_, '_> {
                     | ZoneExpr::Exile),
                 filter,
             } => self.walk.reads(zone, filter).is_ok(),
-            SetExpr::LinkedExile { filter } => self.walk.reads_cards(filter).is_ok(),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => self.walk.reads_cards(filter).is_ok(),
             _ => false,
         }
     }

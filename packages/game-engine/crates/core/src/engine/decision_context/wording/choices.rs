@@ -168,11 +168,7 @@ pub(super) fn movement(node: &Node) -> Option<&Destination> {
 
 fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     match what {
-        SetExpr::Revealed {
-            var: v,
-            filter,
-            except: None,
-        } => *v == var && filter.0.is_empty(),
+        what if let Some(shown) = what.shown_cards() => shown.all_of(var),
         SetExpr::Pool {
             pool: Ref::BoundVar { id },
         } => *id == var,
@@ -258,27 +254,22 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
 fn left(txn: &RulesTxn, node: &Node) -> Option<String> {
     let Node::Choose {
         var: picked,
-        domain:
-            ChoiceDomain::Objects {
-                set: SetExpr::Revealed { var: shown, .. },
-                ..
-            },
+        domain: ChoiceDomain::Objects { set, .. },
         body,
         ..
     } = node
     else {
         return None;
     };
+    let pool = set.shown_cards()?.var;
     let unpicked = |step: &Node, beside| match step.verb()? {
-        Verb::Move {
-            what:
-                SetExpr::Revealed {
-                    var,
-                    filter,
-                    except,
-                },
-            to,
-        } if var == shown && filter.is_empty() && *except == beside => Some(destination(to)),
+        Verb::Move { what, to }
+            if what.shown_cards().is_some_and(|shown| {
+                shown.var == pool && shown.filter.is_empty() && shown.except == beside
+            }) =>
+        {
+            Some(destination(to))
+        }
         _ => None,
     };
     let to = (offers::steps(body).into_iter())

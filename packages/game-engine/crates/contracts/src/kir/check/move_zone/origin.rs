@@ -2,7 +2,7 @@
 
 use super::super::{KirError, RefKind, Walk};
 use crate::kir::{
-    Context, EventObjectRole, EventPattern, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
+    Context, EventObjectRole, EventPattern, Next, Past, Place, PlayerExpr, Pred, Ref, SetExpr,
     StackPlace, ZoneExpr,
 };
 use crate::{FunctioningZone, TargetRoute};
@@ -165,7 +165,10 @@ impl Walk<'_, '_> {
                 }
             }
             SetExpr::Matching { zone, filter } => self.origin_of_filter(zone, filter)?,
-            SetExpr::Past { .. } | SetExpr::LinkedExile { .. } => {
+            SetExpr::Past {
+                of: Past::Step { .. } | Past::Linked { .. },
+                ..
+            } => {
                 let at = if self.earlier_permanents(what) {
                     At::Battlefield
                 } else if self.earlier_cards(what) {
@@ -179,7 +182,7 @@ impl Walk<'_, '_> {
                     _ => Named::Earlier,
                 };
                 Origin {
-                    one: matches!(what, SetExpr::Past { of: Past::Kept { id }, .. }
+                    one: matches!(what, SetExpr::Past { of: Past::Step { id }, .. }
                         if self.kept_one(*id)),
                     ..Origin::new(named, at)
                 }
@@ -202,7 +205,10 @@ impl Walk<'_, '_> {
                     ..Origin::new(Named::Pick, at)
                 }
             }
-            SetExpr::Revealed { var, .. } => {
+            SetExpr::Past {
+                of: Past::Shown { var },
+                ..
+            } => {
                 let shown = self.inspected_zone(*var);
                 let hand = shown.is_some_and(|zone| zone.hand);
                 Origin {
@@ -218,8 +224,9 @@ impl Walk<'_, '_> {
                     )
                 }
             }
+            SetExpr::Without { from, .. } => self.origin(from)?,
             SetExpr::Pool { .. }
-            | SetExpr::EventMembers { .. }
+            | SetExpr::Past { .. }
             | SetExpr::TappedFor { .. }
             | SetExpr::DamageSources { .. }
             | SetExpr::Union { .. } => Origin::new(Named::Other, At::Unproven),
@@ -247,7 +254,10 @@ impl Walk<'_, '_> {
                 object,
             ),
             Ref::AttachedTo => Origin::one(Named::Host, At::Battlefield, object),
-            Ref::SourceSuccessor => Origin::one(Named::AuraCard, At::Graveyard, object),
+            Ref::Past {
+                of: Past::Next { of: Next::Source },
+                ..
+            } => Origin::one(Named::AuraCard, At::Graveyard, object),
             Ref::EventObject {
                 role: EventObjectRole::ZoneChangeSuccessor,
             } => Origin::one(Named::Became, At::Public, object),

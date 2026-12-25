@@ -9,7 +9,7 @@
 use super::*;
 use crate::engine::publish::stored_history::StoredRow;
 use actuals::CounterPlacementRoute;
-use mtg_contracts::kir::{HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery};
+use mtg_contracts::kir::{HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery, Past};
 
 mod eval;
 mod invariants;
@@ -585,6 +585,7 @@ impl HistoryLedger {
             Verb::Search { .. } => Some(Zone::Library { owner }),
             Verb::Move { what, .. } => match what {
                 SetExpr::Past {
+                    of: Past::Step { .. },
                     reached: Some(ZoneExpr::Exile),
                     ..
                 } => Some(Zone::Exile),

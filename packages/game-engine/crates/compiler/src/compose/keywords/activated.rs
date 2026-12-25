@@ -474,7 +474,7 @@ pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     ]);
     let back = kir::Node::Do(kir::Verb::Move {
         what: SetExpr::One {
-            object: kir::Ref::SourceSuccessor,
+            object: kir::Ref::NEXT_OF_SOURCE,
         },
         to: kir::Destination::Battlefield {
             controller: PlayerExpr::OwnerOf {

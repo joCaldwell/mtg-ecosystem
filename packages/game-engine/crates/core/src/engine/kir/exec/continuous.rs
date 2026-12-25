@@ -247,7 +247,7 @@ fn continuous_kind(
         // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
         // invocation's live taken incarnation as the effect begins.
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached: None,
             ..
         } => match txn.taken_entry(frame, *id)? {
@@ -258,7 +258,10 @@ fn continuous_kind(
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
-        SetExpr::EventMembers { role } => {
+        SetExpr::Past {
+            of: Past::Event { role },
+            ..
+        } => {
             let StackKind::Triggered { witness, .. } = &entry.kind else {
                 return Err("event members outside a triggered ability".into());
             };

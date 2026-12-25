@@ -103,7 +103,7 @@ impl Walk<'_, '_> {
         Ok(match target {
             // CR 508.1d, 608.2c: the tokens this instruction created.
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 ..
             } if self.kept_projection(*id, StepRole::Objects)?.verb()
@@ -201,7 +201,12 @@ impl Walk<'_, '_> {
             // the trigger event names.
             InstallableRule::UntapSkip {
                 affects:
-                    affects @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
+                    affects @ (SetExpr::Targets { .. }
+                    | SetExpr::Pool { .. }
+                    | SetExpr::Past {
+                        of: Past::Step { .. },
+                        ..
+                    }),
                 ..
             } => {
                 if let Until::AsLongAs { cond } = until {
@@ -252,7 +257,7 @@ impl Walk<'_, '_> {
             } => match object.named() {
                 Some((
                     Ref::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         role: StepRole::Objects,
                         ..
                     },

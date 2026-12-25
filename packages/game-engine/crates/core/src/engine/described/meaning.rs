@@ -640,7 +640,11 @@ impl<'a> Binder<'a> {
     ) -> Result<Resolved<Vec<Found<'t>>>, String> {
         let (zone, filter) = match set {
             SetExpr::Matching { zone, filter } => (Some(zone), filter),
-            SetExpr::LinkedExile { filter } => (None, filter),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => (None, filter),
             SetExpr::One { object } => return self.found_one(txn, object),
             set => return self.found_before(txn, set),
         };
@@ -765,22 +769,18 @@ impl<'a> Binder<'a> {
             .ok_or("an earlier step's things outside its steps")?;
         let facts = match set {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached,
                 filter,
             } => match txn.result_facts(task, *id, filter, reached.as_ref())? {
                 Resolved::Present(facts) => facts,
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
-            SetExpr::Revealed {
-                var,
-                filter,
-                except,
-            } => (txn
-                .revealed_objects(task, *var, filter, *except)?
-                .into_iter())
-            .map(|card| txn.object_before(card))
-            .collect::<Result<_, _>>()?,
+            set if let Some(shown) = set.shown_cards() => {
+                (txn.revealed_objects(task, shown)?.into_iter())
+                    .map(|card| txn.object_before(card))
+                    .collect::<Result<_, _>>()?
+            }
             _ => return Err("a set no number measures".into()),
         };
         let found = facts
@@ -839,7 +839,14 @@ impl<'a> Binder<'a> {
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
             set if let Some(task) = self.task
-                && !matches!(set, SetExpr::Matching { .. } | SetExpr::LinkedExile { .. }) =>
+                && !matches!(
+                    set,
+                    SetExpr::Matching { .. }
+                        | SetExpr::Past {
+                            of: Past::Linked { .. },
+                            ..
+                        }
+                ) =>
             {
                 match txn.counted_objects(task, set)? {
                     Resolved::Present(objects) => objects.len(),

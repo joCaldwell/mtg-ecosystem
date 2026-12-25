@@ -204,8 +204,14 @@ impl<'a> Reader<'a> {
             SetExpr::Pool {
                 pool: Ref::BoundVar { id },
             } => bound(id),
-            SetExpr::Revealed { var, .. } => bound(var),
-            SetExpr::LinkedExile { .. } => Some(Place::Off { own: false }),
+            SetExpr::Past {
+                of: Past::Shown { var },
+                ..
+            } => bound(var),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => Some(Place::Off { own: false }),
             _ => None,
         }
     }
@@ -278,7 +284,7 @@ impl<'a> Reader<'a> {
         };
         for node in later {
             let reads = past_reads(node);
-            if reads.is_some_and(|reads| !reads.contains(&Past::Kept { id })) {
+            if reads.is_some_and(|reads| !reads.contains(&Past::Step { id })) {
                 continue;
             }
             match node {

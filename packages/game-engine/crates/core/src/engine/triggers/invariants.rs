@@ -9,6 +9,7 @@
 //! - `zones`: zone-change, entry, discard, mill, land-play, and sacrifice trigger branches.
 use super::*;
 use crate::engine::kir::Taken;
+use mtg_contracts::kir::Past;
 
 mod actions;
 mod combat;
@@ -66,7 +67,7 @@ impl Referents<'_> {
         match *reference {
             Ref::Source => self.this,
             Ref::Past {
-                of: kir::Past::Kept { id },
+                of: Past::Step { id },
                 role: kir::StepRole::Objects,
                 side: None,
             } => {

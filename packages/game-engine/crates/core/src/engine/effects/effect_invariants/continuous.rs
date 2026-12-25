@@ -90,7 +90,7 @@ pub(super) fn validate_continuous_effect(
         && txn.valid_continuous_capture(e, program, what, targets)
         && match what {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: Some(ZoneExpr::Battlefield),
                 ..
             } => battlefield_capture(txn, e, program, *id, targets),
@@ -113,7 +113,11 @@ pub(super) fn validate_continuous_effect(
             } | SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 ..
-            } | SetExpr::Past { reached: None, .. }
+            } | SetExpr::Past {
+                of: Past::Step { .. },
+                reached: None,
+                ..
+            }
         )
         && *until == e.duration.until
         && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
@@ -539,6 +543,7 @@ pub(super) fn valid_continuous_capture(
     let exiled = matches!(
         what,
         SetExpr::Past {
+            of: Past::Step { .. },
             reached: Some(ZoneExpr::Exile),
             ..
         }
@@ -569,6 +574,7 @@ pub(super) fn valid_continuous_capture(
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             }
             | SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Stack),
                 ..
             } => {
@@ -580,7 +586,7 @@ pub(super) fn valid_continuous_capture(
             // CR 603.7c, 611.2c: a delayed trigger's effect on the one object
             // it took, no step of its own. Replay proves its exact identity.
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 ..
             } if NamedStep::find(program, effect.origin.cursor, *id).is_none() => {
@@ -592,8 +598,12 @@ pub(super) fn valid_continuous_capture(
                             if spell.card == permanent.card
                                 && spell.incarnation < permanent.incarnation)
             }
-            SetExpr::Past { .. } if exiled => true,
             SetExpr::Past {
+                of: Past::Step { .. },
+                ..
+            } if exiled => true,
+            SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Battlefield),
                 ..
             } => {
@@ -609,7 +619,10 @@ pub(super) fn valid_continuous_capture(
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).
-            SetExpr::EventMembers { .. } => {
+            SetExpr::Past {
+                of: Past::Event { .. },
+                ..
+            } => {
                 targets.len() <= txn.event_group_limit()
                     && targets
                         .iter()
@@ -631,7 +644,7 @@ pub(super) fn valid_continuous_capture(
                 ..
             } => targets.windows(2).all(|w| w[0].card < w[1].card),
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 ..
             } => {

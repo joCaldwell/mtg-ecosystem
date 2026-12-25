@@ -269,10 +269,14 @@ impl Walk<'_, '_> {
                     filter,
                 } => self.reads(&ZoneExpr::Graveyards, filter)?,
                 SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
+                    of: Past::Linked { .. },
                     ..
                 }
-                | SetExpr::LinkedExile { .. } => {}
+                | SetExpr::Past {
+                    of: Past::Step { .. },
+                    reached: Some(ZoneExpr::Exile),
+                    ..
+                } => {}
                 // CR 608.2d: what each player picked from their own cards.
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },
@@ -311,7 +315,10 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             out.insert(Capability::BoardWipesV1);
         }
         // CR 607.2a: a linked ability moves the cards its pair exiled.
-        SetExpr::LinkedExile { .. } => {
+        SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        } => {
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {
@@ -350,10 +357,9 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
         | SetExpr::Past { .. }
-        | SetExpr::EventMembers { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::Revealed { .. } => {}
+        | SetExpr::Without { .. } => {}
     }
 }
 

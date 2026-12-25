@@ -5,6 +5,7 @@
 //! - `step`: evaluated step performability, dispatch, life changes, and tapping.
 
 use super::*;
+use mtg_contracts::kir::Next;
 
 mod amounts;
 mod continuous;
@@ -312,7 +313,7 @@ pub(in crate::engine) fn measured_object(
         // before the move, or for a card that left a hidden zone, as it
         // was revealed in its destination.
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             side,
         } => {
@@ -454,7 +455,10 @@ fn evaluated_object(
         // CR 400.7f, 603.6e: the card the Aura became; a return onto the
         // battlefield reads only its controller's own graveyard, as
         // "from your graveyard" says.
-        Ref::SourceSuccessor => match txn.source_successor(entry)? {
+        Ref::Past {
+            of: Past::Next { of: Next::Source },
+            ..
+        } => match txn.source_successor(entry)? {
             Some(card)
                 if entry.kind.activated().is_some()
                     || !onto_battlefield(txn, task)?
@@ -497,7 +501,7 @@ fn evaluated_object(
         // CR 400.7j, 608.2c: the one object an earlier step acted on, where
         // that step put it.
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             ..
         } => match txn.live_result(task, *id, None, &Pred::default())? {
@@ -533,14 +537,21 @@ fn evaluated_objects(
             Resolved::Present(id) => vec![id],
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
-        SetExpr::Matching { .. } | SetExpr::LinkedExile { .. } => {
+        SetExpr::Matching { .. }
+        | SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        } => {
             return txn.evaluated_set(task, set);
         }
         SetExpr::DamageSources { .. } => txn.control_objects(task, set)?,
         SetExpr::Pool { .. } => txn.control_objects(task, set)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
-        SetExpr::EventMembers { role } => {
+        SetExpr::Past {
+            of: Past::Event { role },
+            ..
+        } => {
             let entry = txn.entry(txn.kernel_root()?.stack_id)?;
             let StackKind::Triggered { witness, .. } = &entry.kind else {
                 return Err("event members outside a triggered ability".into());
@@ -560,18 +571,24 @@ fn evaluated_objects(
             members
         }
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached,
             filter,
         } => return txn.live_result(task, *id, reached.as_ref(), filter),
-        SetExpr::Past { of: Past::Cost, .. } => {
-            return Err("the paid objects have no evaluated set".into());
+        set if let Some(shown) = set.shown_cards() => txn.revealed_objects(task, shown)?,
+        SetExpr::Past { .. } => return Err("a past no set reads".into()),
+        SetExpr::Without { from, less } => {
+            let mut rest = match txn.evaluated_objects(task, from)? {
+                Resolved::Present(objects) => objects,
+                absent => return Ok(absent),
+            };
+            for set in less {
+                if let Resolved::Present(taken) = txn.evaluated_objects(task, set)? {
+                    rest.retain(|object| !taken.contains(object));
+                }
+            }
+            rest
         }
-        SetExpr::Revealed {
-            var,
-            filter,
-            except,
-        } => txn.revealed_objects(task, *var, filter, *except)?,
         // CR 608.2b-c, 700.1: each part read as the verb reads it alone; a
         // part with no member adds none. An object two parts name is acted
         // on once.
@@ -670,7 +687,7 @@ fn counted_objects(
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
     Ok(Resolved::Present(match set {
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached,
             filter,
         } => return txn.result_cards(task, *id, filter, reached.as_ref()),

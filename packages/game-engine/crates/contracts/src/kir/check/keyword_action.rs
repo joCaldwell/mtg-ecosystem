@@ -192,11 +192,7 @@ impl Walk<'_, '_> {
         if *count != Amount::fixed(2) {
             return unaudited("manifest dread inspection");
         }
-        let revealed = |var: u32| SetExpr::Revealed {
-            var,
-            filter: Pred(vec![]),
-            except: None,
-        };
+        let revealed = |var: u32| SetExpr::shown(var, Pred::default());
         let shape = match steps.as_ref() {
             Node::Seq(nodes) => match nodes.as_slice() {
                 [

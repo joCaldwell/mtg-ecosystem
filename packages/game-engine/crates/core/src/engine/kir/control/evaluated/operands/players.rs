@@ -155,7 +155,7 @@ fn denoted_player_is(
             vec![facts.controller]
         }
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             ..
         } => {
             let task = task.ok_or("player step result requires a resolving task")?;
@@ -186,7 +186,7 @@ fn denoted_player_of(
         PlayerExpr::ControllerOf {
             object:
                 Ref::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     ..
                 },
         } if let Some(taken) = txn.taken_entry(frame, *id)?

@@ -117,7 +117,7 @@ pub(crate) fn cast_keyword_trigger(keyword: &str, block: u32) -> Option<Triggere
                     .keep(0),
                     kir::Node::If {
                         condition: kir::Cond::Past {
-                            of: kir::Past::Kept { id: 0 },
+                            of: kir::Past::Step { id: 0 },
                             is: kir::StepDecision::Accepted,
                         },
                         then: Box::new(kir::Node::Choose {

@@ -147,7 +147,7 @@ impl Walk<'_, '_> {
             _ => false,
         };
         let continues_on_taken = matches!(again, Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         } if signatures::kept_step(nodes, *id).and_then(crate::kir::decided_step)
                 .is_some_and(|(decided, _)| acts_on_taken(decided)));
@@ -184,7 +184,13 @@ impl Walk<'_, '_> {
         let graveyard = matches!(set, SetExpr::Matching { zone: ZoneExpr::Graveyard { of }, .. } if of.is_you());
         // CR 607.2a, 608.2f: the linked exiled cards are bound only for
         // their owners to create tokens.
-        let linked = matches!(set, SetExpr::LinkedExile { .. });
+        let linked = matches!(
+            set,
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            }
+        );
         if linked && !matches!(body, Node::Do(verb) if verb.creates_for_owners_of(var)) {
             return unaudited("linked exile bound for another step than its owners' creation");
         }

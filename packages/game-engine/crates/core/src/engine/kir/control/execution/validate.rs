@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb,
-};
+use mtg_contracts::kir::{Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, SetExpr, Verb};
 
 use super::super::{
     AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, in_turn,
@@ -154,8 +152,6 @@ fn validate_pick_inspected_stage(
     maximum: usize,
     named: &PlayerExpr,
     from: &SetExpr,
-    pool_var: u32,
-    except: Option<u32>,
     admitted_minimum: &Amount,
     admitted_maximum: &Amount,
 ) -> Result<(), String> {
@@ -166,8 +162,9 @@ fn validate_pick_inspected_stage(
     let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(eligible.len());
     // CR 800.4a: a concession may remove inspected cards after the
     // question was installed; the rest are still the eligible ones.
-    let pool = txn.revealed_objects(task, pool_var, &Pred::default(), except)?;
-    if !inspected_pick(task, node, pool_var)
+    let shown = from.shown_cards().ok_or("missing inspected pool")?;
+    let pool = txn.revealed_objects(task, shown.any())?;
+    if !inspected_pick(task, node, shown.var)
         || eligible
             .iter()
             .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
@@ -239,7 +236,7 @@ fn validate_ask_stage(
                     },
                 ..
             },
-        ) if !matches!(from, SetExpr::Revealed { var, .. } if inspected_pick(task, node, *var))
+        ) if !(from.shown_cards()).is_some_and(|shown| inspected_pick(task, node, shown.var))
             && minimum <= maximum
             && (*maximum > 0 || node.card_pick().is_some_and(|pick| pick.hidden()))
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
@@ -271,12 +268,7 @@ fn validate_ask_stage(
                 chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
-                        set:
-                            from @ SetExpr::Revealed {
-                                var: pool_var,
-                                except,
-                                ..
-                            },
+                        set: from,
                         minimum: admitted_minimum,
                         maximum: admitted_maximum,
                     },
@@ -292,8 +284,6 @@ fn validate_ask_stage(
             *maximum,
             named,
             from,
-            *pool_var,
-            *except,
             admitted_minimum,
             admitted_maximum,
         ),

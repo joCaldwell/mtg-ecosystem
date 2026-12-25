@@ -51,9 +51,9 @@ pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ab
 use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, counts_its_uses, member_amount, node_capabilities, past_reads,
-    reads_past, moves_object, references_moved_object, requires_target, target_slots, target_uses, uses_links,
-    visit_verbs,
+    amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
+    node_capabilities, past_reads, reads_past, references_moved_object, requires_target,
+    target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
     announced, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
@@ -112,7 +112,7 @@ pub struct Env<'a> {
     /// with.
     pub links: Links,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
-    /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
+    /// may read [`Ref::NEXT_OF_SOURCE`]. So may an activated ability whose
     /// cost exiled its permanent (CR 400.7j).
     pub aura: bool,
 }
@@ -269,7 +269,7 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
-    /// Scan only: a body read [`SetExpr::LinkedExile`] ([`reads_linked_cards`]).
+    /// Scan only: a body read [`Past::Linked`] ([`reads_linked_cards`]).
     linked_cards: bool,
     /// Scan only: a body read [`Cond::DeclaredAttackers`].
     reads_declaration: bool,

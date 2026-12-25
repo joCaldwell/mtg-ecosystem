@@ -308,15 +308,15 @@ fn validate_choose_binding(
             // CR 700.3a,c: the saved pile must be drawn entirely
             // from the public reveal, including after a move has begun.
             if node.separated().is_some()
-                && let SetExpr::Revealed { var: pool, .. } = from
-                && !matches!((task.bindings.get(pool), task.bindings.get(var)),
+                && let Some(shown) = from.shown_cards()
+                && !matches!((task.bindings.get(&shown.var), task.bindings.get(var)),
                     (Some(Binding::Inspected { cards, shown_to: Shown::All }),
                      Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
                     if chosen.iter().all(|id| cards.contains(id)))
             {
                 return Err("pile outside the revealed set".into());
             }
-            let kind = if matches!(from, SetExpr::Revealed { .. }) {
+            let kind = if from.shown_cards().is_some() {
                 kir::RefKind::Inspected
             } else {
                 kir::RefKind::Pool
@@ -328,9 +328,9 @@ fn validate_choose_binding(
             domain: ChoiceDomain::Pile { set, .. },
             ..
         } => {
-            let kind = match set {
-                SetExpr::Revealed { .. } => kir::RefKind::Inspected,
-                _ => kir::RefKind::Pool,
+            let kind = match set.shown_cards() {
+                Some(_) => kir::RefKind::Inspected,
+                None => kir::RefKind::Pool,
             };
             scope.insert(*var, kind);
         }

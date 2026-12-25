@@ -118,7 +118,7 @@ impl Walk<'_, '_> {
             Amount::StatOf {
                 object:
                     pool @ Ref::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         role: StepRole::Objects,
                         side,
                     },

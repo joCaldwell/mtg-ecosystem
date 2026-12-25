@@ -6,8 +6,8 @@ use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
     Context, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node, ObjectDesignation, Open,
-    PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Take,
-    TakeFrom, Verb, Waits, ZoneExpr,
+    Past, PlayerExpr, Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Take,
+    Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -150,7 +150,7 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
                 waits: Waits::next(),
                 take: vec![Take {
                     id: 0,
-                    from: TakeFrom::Event {
+                    from: Past::Event {
                         role: EventObjectRole::CombatCounterpart,
                     },
                 }],

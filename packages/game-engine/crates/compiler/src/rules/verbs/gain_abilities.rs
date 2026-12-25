@@ -123,6 +123,7 @@ pub(super) fn lower(
         && instance(grant).is_ok_and(|k| keywords::alone(k) == Some(KeywordAbility::Suspend))
         && let Some(
             what @ SetExpr::Past {
+                of: kir::Past::Step { .. },
                 reached: Some(kir::ZoneExpr::Exile),
                 ..
             },

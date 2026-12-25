@@ -359,7 +359,7 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::act(
             kir::Verb::continuous(
                 kir::SetExpr::Past {
-                    of: kir::Past::Kept { id: 0 },
+                    of: kir::Past::Step { id: 0 },
                     reached: Some(kir::ZoneExpr::Stack),
                     filter: kir::Pred(vec![kir::Atom::Type {
                         kind: CardKind::Creature,
@@ -531,7 +531,7 @@ impl TriggeredAbility {
             waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
-                from: kir::TakeFrom::Event {
+                from: kir::Past::Event {
                     role: kir::EventObjectRole::Attacked,
                 },
             }],
@@ -636,9 +636,7 @@ impl ActivatedAbility {
         let delayed = kir::Node::delayed_permanent_move(
             block,
             crate::BeginningStep::End,
-            kir::TakeFrom::Past {
-                of: kir::Past::Kept { id: 0 },
-            },
+            kir::Past::Step { id: 0 },
             kir::Destination::exile(),
         );
         let returned = kir::Scope::one(kir::Ref::kept(0, kir::StepRole::Objects));
@@ -654,7 +652,7 @@ impl ActivatedAbility {
             Instruction::act(
                 kir::Verb::continuous(
                     kir::SetExpr::Past {
-                        of: kir::Past::Kept { id: 0 },
+                        of: kir::Past::Step { id: 0 },
                         reached: Some(kir::ZoneExpr::Battlefield),
                         filter: kir::Pred::default(),
                     },
@@ -713,11 +711,7 @@ impl kir::Node {
         let viewer = PlayerExpr::Is {
             who: Ref::BoundVar { id: actor },
         };
-        let shown = |filter| SetExpr::Revealed {
-            var,
-            filter,
-            except: None,
-        };
+        let shown = |filter| SetExpr::shown(var, filter);
         let land = shown(Pred(vec![Atom::Type {
             kind: CardKind::Land,
         }]));

@@ -1,4 +1,5 @@
 use super::*;
+use mtg_contracts::kir::Past;
 
 /// What an ability's resolving instructions may refer back to besides their
 /// own steps: the trigger's event roles (CR 603.2, 608.2h) and whether the
@@ -601,10 +602,10 @@ fn without_chosen(mut set: SetExpr, var: u32) -> Option<SetExpr> {
         SetExpr::Matching { filter, .. } => filter.0.push(Atom::IsNot {
             object: Ref::BoundVar { id: var },
         }),
-        SetExpr::Revealed {
-            except: except @ None,
+        SetExpr::Past {
+            of: Past::Shown { .. },
             ..
-        } => *except = Some(var),
+        } => set = set.without([SetExpr::shown(var, Pred::default())]),
         _ => return None,
     }
     Some(set)
@@ -636,12 +637,8 @@ pub(crate) fn chosen_objects(what: &ast::ObjectRef) -> Option<SetExpr> {
         return None;
     }
     let (var, chosen) = read_objects()?;
-    if let Some(SetExpr::Revealed { .. }) = chosen.rest {
-        return Some(SetExpr::Revealed {
-            var,
-            filter: Pred::default(),
-            except: None,
-        });
+    if (chosen.rest.as_ref()).is_some_and(|rest| rest.shown_cards().is_some()) {
+        return Some(SetExpr::shown(var, Pred::default()));
     }
     Some(SetExpr::Pool {
         pool: Ref::BoundVar { id: var },

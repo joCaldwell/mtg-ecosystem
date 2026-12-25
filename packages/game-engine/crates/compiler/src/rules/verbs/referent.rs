@@ -199,7 +199,12 @@ pub(super) fn on_battlefield(cx: &StepCx<'_>, named: &named::Referent) -> Result
             },
         ) => "pronoun:nonpermanent_event",
         One(
-            Ref::SourceSuccessor
+            Ref::Past {
+                of: kir::Past::Next {
+                    of: kir::Next::Source,
+                },
+                ..
+            }
             | Ref::EventObject {
                 role: kir::EventObjectRole::ZoneChangeSuccessor,
             },
@@ -240,10 +245,14 @@ pub(super) fn successor(
     let became = |object: &Ref| {
         matches!(
             object,
-            Ref::SourceSuccessor
-                | Ref::EventObject {
-                    role: kir::EventObjectRole::ZoneChangeSuccessor
-                }
+            Ref::Past {
+                of: kir::Past::Next {
+                    of: kir::Next::Source
+                },
+                ..
+            } | Ref::EventObject {
+                role: kir::EventObjectRole::ZoneChangeSuccessor
+            }
         )
     };
     Ok(match named::name(cx, object, named::Want::Act)? {
@@ -269,7 +278,7 @@ pub(super) fn watched(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Wa
         }
         Ref::EventObject { role } => Watched::Taken(Source::Event(role)),
         Ref::Past {
-            of: kir::Past::Kept { id },
+            of: kir::Past::Step { id },
             ..
         } if let Some(index) = (cx.program.instructions.iter())
             .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id)) =>
@@ -321,11 +330,7 @@ pub(super) fn inspection(object: &ast::ObjectRef) -> Option<(SetExpr, PlayerExpr
         return None;
     }
     references::inspection(object).map(|(var, owner)| {
-        let set = SetExpr::Revealed {
-            var,
-            filter: kir::Pred::default(),
-            except: None,
-        };
+        let set = SetExpr::shown(var, kir::Pred::default());
         (set, owner)
     })
 }
@@ -374,7 +379,7 @@ fn creators(cx: &StepCx<'_>, of: &ResolvedRef, card: bool) -> Option<(u32, bool)
 fn creators_facts(cx: &StepCx<'_>, of: &ResolvedRef) -> Option<Ref> {
     let (id, permanent) = creators(cx, of, false)?;
     Some(Ref::Past {
-        of: kir::Past::Kept { id },
+        of: kir::Past::Step { id },
         role: kir::StepRole::Objects,
         side: permanent.then_some(kir::Side::Was),
     })
@@ -405,7 +410,7 @@ pub(super) fn live(
     {
         let taken = cx.vars.takes.source_successor().map(SetExpr::kept);
         return Ok(Some(
-            taken.map_or(Referent::One(Ref::SourceSuccessor), Referent::Group),
+            taken.map_or(Referent::One(Ref::NEXT_OF_SOURCE), Referent::Group),
         ));
     }
     if !mention && !this_card {
@@ -442,7 +447,7 @@ pub(super) fn live(
         ResolvedRef::EventMembers(row) => {
             let role = crate::resolution::object_role(&row.role)
                 .ok_or_else(|| operand("object", "event_members:unbound"))?;
-            return Ok(Some(Referent::Group(SetExpr::EventMembers { role })));
+            return Ok(Some(Referent::Group(SetExpr::event(role))));
         }
         ResolvedRef::EventStackObject(_) => Ref::EventStackObject,
         // CR 608.2h: the member its instruction is being performed for.
@@ -707,7 +712,7 @@ fn related(cx: &mut StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
             member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
+        ResolvedRef::SourceSuccessor(_) => Ref::NEXT_OF_SOURCE,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },
@@ -753,7 +758,7 @@ pub(super) fn facts(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref,
             member: None,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
-        ResolvedRef::SourceSuccessor(_) => Ref::SourceSuccessor,
+        ResolvedRef::SourceSuccessor(_) => Ref::NEXT_OF_SOURCE,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
         },

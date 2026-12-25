@@ -2,7 +2,7 @@
 
 use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
+    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, Past, PickedValue, PlayerExpr, Ref,
     Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
 };
 
@@ -151,6 +151,7 @@ fn grant_play(
     };
     let zone = match what {
         SetExpr::Past {
+            of: Past::Step { .. },
             reached: Some(ZoneExpr::Exile),
             ..
         } => PlayZone::Exile,
@@ -219,6 +220,7 @@ fn nested_continuous_targets(
     // the result zone, otherwise a present permanent or targeted spell.
     let reached = match what {
         SetExpr::Past {
+            of: Past::Step { .. },
             reached: Some(reached),
             ..
         } => Some(result_zone(reached)?),

@@ -90,7 +90,9 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     }
     if let Some((set, of)) = crate::operands::chosen_cards_of(what) {
         let to = match of {
-            SetExpr::Revealed { var, .. } => super::selection::destination(cx, movement, var)?,
+            ref of if let Some(shown) = of.shown_cards() => {
+                super::selection::destination(cx, movement, shown.var)?
+            }
             _ if order.is_some()
                 || who.is_some()
                 || matches!(controller, Some(ast::EffectMoveZoneController::Owner)) =>
@@ -178,7 +180,8 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             let controller = match (who.as_deref(), controller) {
                 (None, None | Some(ast::EffectMoveZoneController::You)) => you,
                 (Some(actor), None)
-                    if matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var))
+                    if (set.shown_cards())
+                        .is_some_and(|shown| references::library_cards(shown.var))
                         && referent::player(cx, actor)?.as_ref() == Some(&owner) =>
                 {
                     owner
@@ -288,10 +291,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     // hand, graveyard or library (`selection::inspected_destination`).
     let inspected = match referent::inspection(what) {
         Some((set, owner)) => {
-            let var = match &set {
-                SetExpr::Revealed { var, .. } => Some(*var),
-                _ => None,
-            };
+            let var = set.shown_cards().map(|shown| shown.var);
             let library = var.is_some_and(references::library_cards);
             Some((set, owner, library, var.and_then(references::looker)))
         }
@@ -588,7 +588,7 @@ pub(super) fn own_zone_card(
     // CR 400.7f, 603.6e: an Aura's host-departure trigger moves the card
     // the Aura became in its owner's graveyard.
     let what = match referent::successor(cx, what)? {
-        Some(object @ Ref::SourceSuccessor) if graveyard => SetExpr::One { object },
+        Some(object @ Ref::NEXT_OF_SOURCE) if graveyard => SetExpr::One { object },
         _ if cx.own_zone_source && crate::references::names_source(what) => SetExpr::source(),
         _ => return Err(step(verb, "from")),
     };

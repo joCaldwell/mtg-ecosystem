@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, Pred, SetExpr, ValueDomain, ValueKind};
+use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, ValueDomain, ValueKind};
 
 use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
 use crate::engine::{
@@ -348,16 +348,12 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         (
             Stage::Ask(AskKind::PickInspected { .. }),
             Node::Choose {
-                domain:
-                    ChoiceDomain::Objects {
-                        set: SetExpr::Revealed { var, except, .. },
-                        ..
-                    },
+                domain: ChoiceDomain::Objects { set, .. },
                 ..
             },
-        ) => Ok(!txn
-            .revealed_objects(task, *var, &Pred::default(), *except)?
-            .is_empty()),
+        ) if let Some(shown) = set.shown_cards() => {
+            Ok(!txn.revealed_objects(task, shown.any())?.is_empty())
+        }
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
         }

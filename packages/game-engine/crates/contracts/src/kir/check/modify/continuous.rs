@@ -5,7 +5,7 @@ use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
-    GrantedAbility, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
+    GrantedAbility, Past, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
     ValueKind, ZoneExpr,
 };
 use crate::{Capability, TargetRoute, kir::StackPlace};
@@ -207,6 +207,7 @@ impl Walk<'_, '_> {
     fn captured(&self, what: &SetExpr, bound: bool) -> Result<Holders<'_>, KirError> {
         let holder = match what {
             SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Exile),
                 ..
             } => Holder::Exiled,
@@ -250,6 +251,7 @@ impl Walk<'_, '_> {
         match what {
             SetExpr::One { .. }
             | SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Stack),
                 ..
             } => true,
@@ -358,6 +360,7 @@ impl Walk<'_, '_> {
         if matches!(
             what,
             SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Exile),
                 ..
             }
@@ -404,6 +407,7 @@ impl Walk<'_, '_> {
             // this sequence put onto the stack, and the permanents each
             // becomes.
             SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Stack),
                 ..
             } => Ok(Tiers::EXECUTES),

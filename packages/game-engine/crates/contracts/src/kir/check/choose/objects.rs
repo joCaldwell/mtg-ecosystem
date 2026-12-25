@@ -1,7 +1,8 @@
 //! Decided object choices (`ChoiceDomain::Objects`) and bound audits.
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
 use crate::kir::{
-    Amount, Atom, CardPick, Node, PlayerExpr, Ref, SetExpr, ZoneExpr, damage_source_pred_valid,
+    Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr,
+    damage_source_pred_valid,
 };
 use crate::{Capability, Quantity};
 
@@ -37,12 +38,12 @@ impl Walk<'_, '_> {
         } else {
             self.nonnegative_question_amount(maximum)?;
         }
-        let revealed = matches!(from, SetExpr::Revealed { .. });
+        let revealed = from.shown_cards().is_some();
         if !self.scan {
-            if let SetExpr::Revealed { var: pool, .. } = from
+            if let Some(shown) = from.shown_cards()
                 && !self.dread_actor(chooser)
                 && !match self
-                    .inspected_zone(*pool)
+                    .inspected_zone(shown.var)
                     .and_then(|zone| zone.viewer.as_ref())
                 {
                     Some(viewer) => viewer == chooser,
@@ -102,17 +103,16 @@ impl Walk<'_, '_> {
         binding_attachment: bool,
         body: &Node,
     ) -> Result<(), KirError> {
-        let revealed = matches!(from, SetExpr::Revealed { .. });
+        let pool = from.shown_cards().map(|shown| shown.var);
         self.bind(
             var,
-            if revealed {
+            if pool.is_some() {
                 RefKind::Inspected
             } else {
                 RefKind::Pool
             },
         )?;
-        let shown = matches!(from, SetExpr::Revealed { var, .. }
-            if self.shown_vars.contains(var));
+        let shown = pool.is_some_and(|pool| self.shown_vars.contains(&pool));
         self.pick(var, maximum.as_fixed() == Some(&Quantity::from(1)), shown);
         let permanents = matches!(
             from,
@@ -151,8 +151,8 @@ impl Walk<'_, '_> {
             self.attachment_choices.push(var);
         }
         let zones = self.inspected_zones.len();
-        if let SetExpr::Revealed { var: pool, .. } = from
-            && let Some(zone) = self.inspected_zone(*pool)
+        if let Some(pool) = pool
+            && let Some(zone) = self.inspected_zone(pool)
         {
             let zone = super::super::InspectedZone {
                 var,
@@ -160,8 +160,7 @@ impl Walk<'_, '_> {
             };
             self.inspected_zones.push(zone);
         }
-        let looked = matches!(from, SetExpr::Revealed { var: pool, .. }
-            if self.looked.contains(pool));
+        let looked = pool.is_some_and(|pool| self.looked.contains(&pool));
         if looked {
             self.looked.push(var);
         }
@@ -242,7 +241,11 @@ impl Walk<'_, '_> {
             {
                 return unaudited("damage source choice");
             }
-        } else if let SetExpr::Past { .. } | SetExpr::LinkedExile { .. } = from {
+        } else if let SetExpr::Past {
+            of: Past::Step { .. } | Past::Linked { .. },
+            ..
+        } = from
+        {
             self.set(from)?;
             if !self.scan && !self.earlier_permanents(from) && !self.earlier_cards(from) {
                 return unaudited("live result choice");
@@ -296,17 +299,20 @@ impl Walk<'_, '_> {
         // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
         // Core caps both bounds at the available candidates.
         if matches!(
-            from,
-            SetExpr::Revealed { .. }
-                | SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield
-                        | ZoneExpr::Hand { .. }
-                        | ZoneExpr::Graveyard { .. }
-                        | ZoneExpr::Command { .. },
-                    ..
-                }
-                | SetExpr::Past { .. }
-                | SetExpr::LinkedExile { .. }
+            from.whole(),
+            SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            } | SetExpr::Matching {
+                zone: ZoneExpr::Battlefield
+                    | ZoneExpr::Hand { .. }
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Command { .. },
+                ..
+            } | SetExpr::Past {
+                of: Past::Step { .. } | Past::Linked { .. },
+                ..
+            }
         ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
@@ -315,8 +321,10 @@ impl Walk<'_, '_> {
         if !matches!(
             from,
             SetExpr::Matching { .. }
-                | SetExpr::Past { .. }
-                | SetExpr::LinkedExile { .. }
+                | SetExpr::Past {
+                    of: Past::Step { .. } | Past::Linked { .. },
+                    ..
+                }
                 | SetExpr::Union { .. }
                 | SetExpr::DamageSources { .. }
                 | SetExpr::Targets { .. }

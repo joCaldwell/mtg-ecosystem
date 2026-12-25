@@ -15,11 +15,11 @@ mod counts;
 mod players;
 mod zones;
 
+pub(crate) use counts::{acting, count_this_way};
 pub(super) use counts::{
     counted, counters_removed, greatest_discarded, last_controlled_count, linked_count,
     member_quantity_sequence,
 };
-pub(crate) use counts::{acting, count_this_way};
 pub(super) use players::reported_players;
 pub(crate) use players::{PlayerResultRead, player_result_read};
 pub(super) use zones::{
@@ -90,7 +90,7 @@ pub(crate) fn keep(cx: &mut StepCx<'_>, index: usize) -> u32 {
 /// The live objects of the entry `id` that reached `zone`.
 pub(super) fn reached(id: u32, zone: kir::ZoneExpr) -> SetExpr {
     SetExpr::Past {
-        of: kir::Past::Kept { id },
+        of: kir::Past::Step { id },
         reached: Some(zone),
         filter: Pred::default(),
     }
@@ -425,7 +425,7 @@ impl Steps for StepCx<'_> {
     }
     fn past(&mut self, at: usize) -> kir::Past {
         let id = keep(self, block(self) + at);
-        kir::Past::Kept { id }
+        kir::Past::Step { id }
     }
 }
 

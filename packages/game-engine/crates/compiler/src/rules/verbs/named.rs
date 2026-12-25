@@ -73,7 +73,10 @@ pub(super) fn step(cx: &StepCx<'_>, result: &ResolvedRefStepResult) -> Option<Ea
     let linked = matches!(
         node.verb(),
         Some(Verb::CopyCard {
-            what: SetExpr::LinkedExile { .. },
+            what: SetExpr::Past {
+                of: kir::Past::Linked { .. },
+                ..
+            },
             ..
         })
     );
@@ -251,7 +254,10 @@ pub(super) fn linked(
             node.unnamed(),
             kir::Node::Choose {
                 domain: kir::ChoiceDomain::Objects {
-                    set: SetExpr::LinkedExile { .. },
+                    set: SetExpr::Past {
+                        of: kir::Past::Linked { .. },
+                        ..
+                    },
                     ..
                 },
                 ..
@@ -261,9 +267,7 @@ pub(super) fn linked(
     if cards.other.take().is_some() && !cx.program.instructions.last().is_some_and(took) {
         return Err(operand("filter", "linked_exile_other"));
     }
-    Ok(SetExpr::LinkedExile {
-        filter: crate::operands::lower_card_filter(&cards)?,
-    })
+    Ok(SetExpr::linked(crate::operands::lower_card_filter(&cards)?))
 }
 
 /// What the reader of a word does with it.
@@ -449,7 +453,7 @@ pub(super) fn facts(
     let found = agreed(found, false)?;
     let side = side(&found.supply, found.made, card);
     let id = found.name(cx);
-    Ok(Some(past(kir::Past::Kept { id }, side)))
+    Ok(Some(past(kir::Past::Step { id }, side)))
 }
 
 /// Whether a mention's noun is "card".
