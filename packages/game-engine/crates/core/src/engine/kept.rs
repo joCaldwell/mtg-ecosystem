@@ -192,6 +192,11 @@ fn copied(copy: Option<&CopiedValues>) -> bool {
 }
 
 impl Object {
+    /// Whether this keeps modes as chosen.
+    pub(in crate::engine) fn keeps_modes(&self) -> bool {
+        (self.choices.iter()).any(|row| matches!(row.answer.picked, Picked::Option(_)))
+    }
+
     /// Keeps the answer `by` gave the choosing ability `link` as this enters.
     pub(in crate::engine) fn keep(
         &mut self,

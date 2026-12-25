@@ -69,7 +69,8 @@ pub(super) fn describe(
         ChooseModes => {
             commit = Some("Choose modes");
             empty = Some("No modes");
-            ctx.detail = escalate(txn);
+            // An ability has no escalate cost.
+            ctx.detail = escalate(txn).or_else(|| crate::engine::modal::used_words(txn));
             let entwine = slots.len() == 2;
             let min = if entwine { 1 } else { min };
             // A fallback slot counts complete combinations, not modes.
