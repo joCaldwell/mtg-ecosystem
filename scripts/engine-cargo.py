@@ -155,6 +155,8 @@ def releasable_test_args(args):
     else:
         pre, post = list(args), []
     has_target = False
+    has_workspace = False
+    packages = []
     seen_sub = False
     i = 0
     n = len(pre)
@@ -171,20 +173,33 @@ def releasable_test_args(args):
             or arg.startswith('--message-format=')
         ):
             return None
+        if arg in ('--workspace', '--all'):
+            has_workspace = True
+            i += 1
+            continue
         if arg in TEST_VALUE_FLAGS:
             if i + 1 >= n:
                 return None
             if arg in ('--test', '--bin', '--example'):
                 has_target = True
+            elif arg in ('-p', '--package'):
+                packages.append(pre[i + 1])
             i += 2
             continue
         if '=' in arg and arg.startswith('-'):
-            if arg.split('=', 1)[0] in ('--test', '--bin', '--example'):
+            flag, val = arg.split('=', 1)
+            if flag in ('--test', '--bin', '--example'):
                 has_target = True
+            elif flag in ('-p', '--package'):
+                packages.append(val)
+        elif arg.startswith('-p') and len(arg) > 2:
+            packages.append(arg[2:])
         elif arg in ('--tests', '--lib', '--bins', '--examples'):
             has_target = True
         i += 1
-    if not has_target:
+    # Only mtg-core holds doctests (enforced by engine-structure-check.py), so
+    # package-scoped test runs excluding mtg-core never invoke rustdoc after build-finished.
+    if not has_target and not (not has_workspace and packages and 'mtg-core' not in packages):
         return None
     return [*pre, '--message-format=json-render-diagnostics', *post]
 

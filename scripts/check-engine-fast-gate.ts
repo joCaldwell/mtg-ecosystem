@@ -146,6 +146,25 @@ function isClippyInertScript(file: string): boolean {
   return /^scripts\/(?:test-[^/]+\.py|[^/]+\.test\.ts)$/.test(file);
 }
 
+const NON_BUILD_ID_CRATES = new Set(["mtg-server", "mtg-witness", "mtg-core-tests"]);
+
+function transitiveExclusions(touched: ReadonlySet<string>): string[] {
+  const affected = new Set(touched);
+  // Any production engine crate change refreshes mtg-build-id (see build_input.rs).
+  if ([...touched].some(c => !NON_BUILD_ID_CRATES.has(c))) affected.add("mtg-build-id");
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [crate, deps] of Object.entries(CRATE_DEPS)) {
+      if (!affected.has(crate) && deps.some(dep => affected.has(dep))) {
+        affected.add(crate);
+        grew = true;
+      }
+    }
+  }
+  return Object.keys(CRATE_DEPS).filter(crate => !affected.has(crate)).sort();
+}
+
 /** Workspace crates unaffected by `changed` that Clippy can exclude safely. */
 export function clippyExclusions(changed: readonly string[] | null): string[] {
   if (changed === null) return [];
@@ -164,31 +183,51 @@ export function clippyExclusions(changed: readonly string[] | null): string[] {
   if (touched.size === 0) {
     return sawInertScript ? Object.keys(CRATE_DEPS).sort() : [];
   }
-  // Any engine crate change refreshes mtg-build-id (tiny leaf crate).
-  if ([...touched].some(c => c !== "mtg-server")) touched.add("mtg-build-id");
-  const affected = new Set(touched);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [crate, deps] of Object.entries(CRATE_DEPS)) {
-      if (!affected.has(crate) && deps.some(dep => affected.has(dep))) {
-        affected.add(crate);
-        grew = true;
-      }
-    }
-  }
-  return Object.keys(CRATE_DEPS).filter(crate => !affected.has(crate)).sort();
+  return transitiveExclusions(touched);
 }
 
-function scopedClippyArgs(baseArgs: readonly string[], excluded: readonly string[]): string[] {
+/** Workspace crates unaffected by `changed` that Cargo can exclude safely for tests.
+ * Conservative: fixtures, scripts, parser and shared manifests run the full workspace. */
+export function testExclusions(changed: readonly string[] | null): string[] {
+  if (changed === null) return [];
+  const touched = new Set<string>();
+  for (const file of changed) {
+    if (!within(file, RUST_AREA)) continue;
+    if (file.startsWith("packages/game-engine/tests/fixtures/")) return [];
+    const match = CRATE_PATH_PREFIXES.find(([prefix]) => file.startsWith(prefix));
+    if (!match) return [];
+    for (const crate of match[1]) touched.add(crate);
+  }
+  if (touched.size === 0) return [];
+  return transitiveExclusions(touched);
+}
+
+/** Add `--exclude` for unaffected crates while preserving the unified workspace
+ * feature graph so excluded crates' dependents never cold-recompile `mtg-compiler`/`mtg-sim`. */
+export function scopedCargoArgs(baseArgs: readonly string[], excluded: readonly string[]): string[] {
   if (excluded.length === 0) return [...baseArgs];
   const args = [...baseArgs];
-  // mtg-witness/scenario-capture cannot be named when mtg-witness is excluded.
-  if (excluded.includes("mtg-witness")) {
-    const fi = args.indexOf("--features");
-    if (fi >= 0 && fi + 1 < args.length) {
-      args[fi + 1] = args[fi + 1].split(",").filter(f => f !== "mtg-witness/scenario-capture").join(",");
+  const excludedSet = new Set(excluded);
+  const kept = Object.keys(CRATE_DEPS).filter(c => !excludedSet.has(c));
+  const fi = args.indexOf("--features");
+  if (fi >= 0 && fi + 1 < args.length) {
+    const feats = args[fi + 1].split(",").filter(Boolean);
+    const keepScenario = !excludedSet.has("mtg-witness") && feats.includes("mtg-witness/scenario-capture");
+    const needSim = kept.some(c => c === "mtg-sim" || CRATE_DEPS[c].includes("mtg-sim"));
+    const needCore = kept.some(c => c === "mtg-core" || CRATE_DEPS[c].includes("mtg-core"));
+    const needCompiler = kept.some(c => c === "mtg-compiler" || CRATE_DEPS[c].includes("mtg-compiler"));
+    const needView = kept.some(c => c === "mtg-view" || CRATE_DEPS[c].includes("mtg-view"));
+    const unified: string[] = [];
+    // mtg-sim/testkit implies mtg-core/testkit + mtg-compiler/frozen-witness + mtg-view/test-intents.
+    if (needSim) unified.push("mtg-sim/testkit");
+    else {
+      if (needCore) unified.push("mtg-core/testkit");
+      else if (needView) unified.push("mtg-view/test-intents");
+      if (needCompiler) unified.push("mtg-compiler/frozen-witness");
     }
+    if (keepScenario) unified.push("mtg-witness/scenario-capture");
+    if (unified.length) args[fi + 1] = unified.join(",");
+    else args.splice(fi, 2);
   }
   const sep = args.indexOf("--");
   const extra = excluded.flatMap(crate => ["--exclude", crate]);
@@ -468,8 +507,10 @@ function spawnManaged(
     onStdoutLine?: (line: string) => void;
     onStdout?: (chunk: string) => void;
     onStderr?: (chunk: string) => void;
+    abortSignal?: AbortSignal;
   },
 ): Promise<{ code: number | null; signal: NodeJS.Signals | null; cancelled: boolean }> {
+  if (options.abortSignal?.aborted) return Promise.resolve({ code: 143, signal: "SIGTERM", cancelled: true });
   const proc = spawn(command, args, {
     cwd: options.cwd,
     env: options.env ?? process.env,
@@ -492,20 +533,25 @@ function spawnManaged(
       try { process.kill(-proc.pid, signal); } catch (error: any) { if (error.code !== "ESRCH") throw error; }
     }
   };
-  const detach = onCancelSignal(signal => {
+  const cancel = (signal: NodeJS.Signals) => {
     cancelledSignal = signal;
     killGroup(signal);
     escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
-  });
+  };
+  const detach = onCancelSignal(cancel);
+  const onAbort = () => cancel("SIGTERM");
+  options.abortSignal?.addEventListener("abort", onAbort, { once: true });
   return new Promise((resolve, reject) => {
     proc.once("error", error => {
       clearTimeout(escalation);
+      options.abortSignal?.removeEventListener("abort", onAbort);
       detach();
       reject(error);
     });
     proc.once("close", (code, signal) => {
       clearTimeout(escalation);
       if (cancelledSignal) killGroup("SIGKILL");
+      options.abortSignal?.removeEventListener("abort", onAbort);
       detach();
       resolve({
         code: cancelledSignal ? 128 + os.constants.signals[cancelledSignal] : code,
@@ -535,16 +581,20 @@ async function runPool<T, R>(
 }
 
 /** Expected `package/target` test binaries absent from the build. */
-export function missingExpectedTargets(binaries: readonly Pick<BuiltArtifact, "name" | "pkgName">[]): string[] {
+export function missingExpectedTargets(
+  binaries: readonly Pick<BuiltArtifact, "name" | "pkgName">[],
+  expected: readonly (readonly [string, string])[] = expectedTestTargets,
+): string[] {
   const present = new Set(binaries.map(targetId));
-  return expectedTestTargets.map(([pkgName, name]) => targetId({ pkgName, name })).filter(id => !present.has(id));
+  return expected.map(([pkgName, name]) => targetId({ pkgName, name })).filter(id => !present.has(id));
 }
 
 export function validateHarnessResults(
   binaries: readonly Pick<BuiltArtifact, "name" | "pkgName">[],
   results: readonly TestBinaryResult[],
+  expected: readonly (readonly [string, string])[] = expectedTestTargets,
 ): { ok: boolean; failed: string | null; reason: string | null } {
-  const missingBuilt = missingExpectedTargets(binaries);
+  const missingBuilt = missingExpectedTargets(binaries, expected);
   if (missingBuilt.length) {
     return {
       ok: false,
@@ -560,9 +610,10 @@ export function validateHarnessResults(
       reason: null,
     };
   }
+  const expectedNames = new Set(expected.map(([, name]) => name));
   const zeroPassed = results.filter(r => r.passed <= 0).map(targetId);
   const passedNames = new Set(results.filter(r => r.passed > 0).map(r => r.name));
-  const missingOrdinary = ordinaryHarnesses.filter(name => !passedNames.has(name));
+  const missingOrdinary = ordinaryHarnesses.filter(name => expectedNames.has(name) && !passedNames.has(name));
   const missingAll = [...new Set([...missingOrdinary, ...zeroPassed])];
   if (missingAll.length) {
     return {
@@ -603,6 +654,7 @@ async function buildTestBinaries(testPhase: CheckPhase, options: MeasurementOpti
     cwd: options.cwd,
     env: { ...(options.env ?? process.env), MTG_ENGINE_RAW_CARGO: "1" },
     stdio: ["inherit", "pipe", quiet ? "pipe" : "inherit"],
+    abortSignal: options.abortSignal,
     onStderr: quiet ? chunk => { stderrOutput += chunk; } : undefined,
     onStdoutLine: line => {
       if (!line.startsWith("{")) return;
@@ -662,6 +714,7 @@ async function runOneTestBinary(
     cwd: path.dirname(bin.manifestPath),
     env,
     stdio: ["ignore", "pipe", "pipe"],
+    abortSignal: options.abortSignal,
     onStdout: chunk => {
       stdout += chunk;
       output += chunk;
@@ -698,9 +751,10 @@ async function runTestBinariesParallel(
   binaries: BuiltArtifact[],
   options: MeasurementOptions,
   isCancelled: () => boolean,
+  expected: readonly (readonly [string, string])[] = expectedTestTargets,
 ): Promise<{ code: number; wallSeconds: number; failed: string | null }> {
   const started = performance.now();
-  const preMissing = missingExpectedTargets(binaries);
+  const preMissing = missingExpectedTargets(binaries, expected);
   if (preMissing.length) {
     console.error(`workspace-tests: missing expected test binaries: ${preMissing.join(", ")}`);
     return { code: 1, wallSeconds: 0, failed: `missing:${preMissing.join(",")}` };
@@ -727,7 +781,7 @@ async function runTestBinariesParallel(
   ]);
   const all = [...cardsResults, ...restResults];
   const wallSeconds = (performance.now() - started) / 1000;
-  const validation = validateHarnessResults(binaries, all);
+  const validation = validateHarnessResults(binaries, all, expected);
   if (!validation.ok) {
     if (validation.reason) console.error(validation.reason);
     const failedBin = all.find(r => r.code !== 0);
@@ -774,20 +828,47 @@ export async function runFastGate(
 
     const phase = (label: string) => gatePhases.find(p => p.label === label)!;
     const excludedClippy = clippyExclusions(changed);
+    const excludedTests = testExclusions(changed);
     const clippyBase = phase("clippy");
     const clippyAllExcluded = excludedClippy.length === Object.keys(CRATE_DEPS).length;
     const clippyPhase: CheckPhase = excludedClippy.length
-      ? { ...clippyBase, args: scopedClippyArgs(clippyBase.args, excludedClippy) }
+      ? { ...clippyBase, args: scopedCargoArgs(clippyBase.args, excludedClippy) }
       : clippyBase;
-    const rustLane = clippyAllExcluded ? [phase("doc-tests")] : [clippyPhase, phase("doc-tests")];
-    const reviewDiff = phase("review-diff");
+    const testsBase = phase("workspace-tests");
+    const testsPhase: CheckPhase = excludedTests.length
+      ? { ...testsBase, args: scopedCargoArgs(testsBase.args, excludedTests) }
+      : testsBase;
+    const expectedTargets = excludedTests.length
+      ? expectedTestTargets.filter(([pkg]) => !excludedTests.includes(pkg))
+      : expectedTestTargets;
+    const skipDocTests = excludedTests.includes("mtg-core");
+    const rustLane = [
+      ...(clippyAllExcluded ? [] : [clippyPhase]),
+      ...(skipDocTests ? [] : [phase("doc-tests")]),
+    ];
+    const reviewDiffBase = phase("review-diff");
+    const reviewDiff: CheckPhase = excludedTests.includes("mtg-server")
+      ? { ...reviewDiffBase, args: reviewDiffBase.args.map(arg => arg === "--built" ? "--cached" : arg) }
+      : reviewDiffBase;
     // client-typecheck rebuilds the SDK, which sdk-qualification-guard may be
     // rebuilding in the pool, so it runs after the pool.
     const later = [clientTypecheck].filter(p => selection.run.has(p.label));
     const nonCargoPhases = gatePhases.filter(p => p.label !== cachePreflight.label && !RUST_PHASES.has(p.label) && selection.run.has(p.label) && !later.includes(p));
     const phaseEnv = (p: CheckPhase) => (p.env ? { ...env, ...p.env } : env);
-    const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0" };
-    const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1" };
+    const stage0Abort = new AbortController();
+    const stage1Abort = new AbortController();
+    const stage0Fail: { first: { code: number; failed: string } | null } = { first: null };
+    const stage1Fail: { first: { code: number; failed: string } | null } = { first: null };
+    const failStage0 = (code: number, failed: string) => {
+      stage0Fail.first ??= { code, failed };
+      stage0Abort.abort();
+    };
+    const failStage1 = (code: number, failed: string) => {
+      stage1Fail.first ??= { code, failed };
+      stage1Abort.abort();
+    };
+    const stage0 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage0", abortSignal: stage0Abort.signal };
+    const stage1 = { ...options, env, lockFd: undefined, concurrency: "overlapped:stage1", abortSignal: stage1Abort.signal };
 
     // Stage 0: Cargo test build IN PARALLEL with the non-Cargo lane.
     const runNonCargoLane = async (): Promise<{ code: number; failed: string | null }> => {
@@ -796,15 +877,15 @@ export async function runFastGate(
         const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage0, env: phaseEnv(p) });
         const code = res.code ?? 1;
         if (code === 0) completed.push(p.label);
-        else anyFailed = true;
+        else { anyFailed = true; failStage0(code, p.label); }
         return { label: p.label, code };
-      }, () => anyFailed || isCancelled());
+      }, () => anyFailed || stage0Abort.signal.aborted || isCancelled());
       const failed = results.find(r => r.code !== 0);
       if (failed) return { code: failed.code, failed: failed.label };
       for (const p of later) {
-        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        if (isCancelled() || stage0Abort.signal.aborted) return { code: cancelledCode(), failed: "cancelled" };
         const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage0, env: phaseEnv(p) });
-        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        if (res.code !== 0) { failStage0(res.code ?? 1, p.label); return { code: res.code ?? 1, failed: p.label }; }
         completed.push(p.label);
       }
       return { code: 0, failed: null };
@@ -821,24 +902,33 @@ export async function runFastGate(
     if (preRustKey && env.MTG_ENGINE_GATE_NO_CACHE !== "1" && readRustGateCache(cacheDir, preRustKey)) {
       options.record({ kind: "rust-gate-cache", hit: true, key: preRustKey });
       console.error(`rust-gate-cache: unchanged Rust inputs ${preRustKey.slice(0, 16)} passed before; reused (MTG_ENGINE_GATE_NO_CACHE=1 to force)`);
-      const cachedDiffArgs = reviewDiff.args.map(arg => arg === "--built" ? "--cached" : arg);
+      const cachedDiffArgs = reviewDiffBase.args.map(arg => arg === "--built" ? "--cached" : arg);
       const [nonCargoResult, diffRes] = await Promise.all([
         runNonCargoLane(),
-        measuredCommand(reviewDiff.label, reviewDiff.command, cachedDiffArgs, { ...stage0, env: phaseEnv(reviewDiff) }),
+        measuredCommand(reviewDiffBase.label, reviewDiffBase.command, cachedDiffArgs, { ...stage0, env: phaseEnv(reviewDiffBase) }),
       ]);
       if (isCancelled()) return finish(cancelledCode(), "cancelled");
       if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
-      if (diffRes.code !== 0) return finish(diffRes.code ?? 1, reviewDiff.label);
-      completed.push("workspace-tests", "clippy", "doc-tests", reviewDiff.label);
+      if (diffRes.code !== 0) return finish(diffRes.code ?? 1, reviewDiffBase.label);
+      completed.push("workspace-tests", "clippy", "doc-tests", reviewDiffBase.label);
       return finish(0, null);
     }
     if (preRustKey) options.record({ kind: "rust-gate-cache", hit: false, key: preRustKey });
+    if (excludedTests.length) {
+      options.record({ kind: "tests-scoped", excluded: excludedTests, expected: expectedTargets.map(([pkg, name]) => `${pkg}/${name}`) });
+    }
 
+    const runBuild = async () => {
+      const res = await buildTestBinaries(testsPhase, stage0);
+      if (res.code !== 0) failStage0(res.code, "workspace-tests-build");
+      return res;
+    };
     const [buildResult, nonCargoResult] = await Promise.all([
-      buildTestBinaries(phase("workspace-tests"), stage0),
+      runBuild(),
       runNonCargoLane(),
     ]);
     if (isCancelled()) return finish(cancelledCode(), "cancelled");
+    if (stage0Fail.first) return finish(stage0Fail.first.code, stage0Fail.first.failed);
     if (buildResult.code !== 0) return finish(buildResult.code, "workspace-tests-build");
     if (nonCargoResult.code !== 0) return finish(nonCargoResult.code, nonCargoResult.failed);
     completed.push("workspace-tests-build");
@@ -850,28 +940,40 @@ export async function runFastGate(
         options.record({ kind: "clippy-scoped", excluded: excludedClippy, skipped: true });
         completed.push("clippy");
       }
+      if (skipDocTests) {
+        options.record({ kind: "doc-tests-scoped", skipped: true });
+        completed.push("doc-tests");
+      }
       for (const p of rustLane) {
-        if (isCancelled()) return { code: cancelledCode(), failed: "cancelled" };
+        if (isCancelled() || stage1Abort.signal.aborted) return { code: cancelledCode(), failed: "cancelled" };
         // `doc-tests` keeps the sequential check that both authority examples ran.
         const res = await measuredCommand(p.label, p.command, [...p.args], { ...stage1, env: phaseEnv(p) });
-        if (res.code !== 0) return { code: res.code ?? 1, failed: p.label };
+        if (res.code !== 0) { failStage1(res.code ?? 1, p.label); return { code: res.code ?? 1, failed: p.label }; }
         completed.push(p.label);
       }
       return { code: 0, failed: null };
     };
 
     const runReviewDiff = async () => {
-      if (isCancelled()) return cancelledCode();
+      if (isCancelled() || stage1Abort.signal.aborted) return cancelledCode();
       const res = await measuredCommand(reviewDiff.label, reviewDiff.command, [...reviewDiff.args], { ...stage1, env: phaseEnv(reviewDiff) });
+      if ((res.code ?? 1) !== 0) failStage1(res.code ?? 1, reviewDiff.label);
       return res.code ?? 1;
     };
 
+    const runTests = async () => {
+      const res = await runTestBinariesParallel(buildResult.binaries, stage1, () => isCancelled() || stage1Abort.signal.aborted, expectedTargets);
+      if (res.code !== 0) failStage1(res.code, res.failed ?? "workspace-tests");
+      return res;
+    };
+
     const [testResult, checkResult, diffCode] = await Promise.all([
-      runTestBinariesParallel(buildResult.binaries, stage1, isCancelled),
+      runTests(),
       runRustCheckLane(),
       runReviewDiff(),
     ]);
     if (isCancelled()) return finish(cancelledCode(), "cancelled");
+    if (stage1Fail.first) return finish(stage1Fail.first.code, stage1Fail.first.failed);
     if (testResult.code !== 0) return finish(testResult.code, testResult.failed);
     completed.push("workspace-tests");
     if (checkResult.code !== 0) return finish(checkResult.code, checkResult.failed);

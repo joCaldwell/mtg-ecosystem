@@ -1,15 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, readFileSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { link, mkdir, open, rm } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { basename, dirname, resolve } from "node:path";
-import type { PrintedCard, PrintedNode } from "../packages/oracle-parser/src/printed/schema.ts";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { buildCardNameCatalog, type CardNameSource } from "../packages/oracle-parser/src/card-names.ts";
+import { parseOracleTextWithPrintedEvidence } from "../packages/oracle-parser/src/printed/evidence.ts";
+import type { PrintedCard, PrintedFace, PrintedNode } from "../packages/oracle-parser/src/printed/schema.ts";
+import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import {
   prepareArchive, publishSourceSnapshot, requireSnapshot, verifyRecordHashes,
   type ArchiveManifest, type ArchiveRecord,
 } from "./archive-parser.ts";
 import { printedIdentity } from "./generate-rust-ast.ts";
-import { lockedInput, type WriterPins } from "./lib/inputs.ts";
-import { sha256, sourceDigest } from "./validate-parser.ts";
+import { frozenSource, lockedInput, type WriterPins } from "./lib/inputs.ts";
+import { loadPaperEvidence, paperExclusion } from "./lib/paper-evidence.ts";
+import { readCards } from "./lib/scryfall.ts";
+import { identity, SCOPE, sha256, sourceDigest } from "./validate-parser.ts";
 
 const ARCHIVE_LIMITS = { bytes: 1024 ** 3, lineBytes: 1024 ** 2, rows: 60_000 };
 const BULK_LIMITS = { catalogBytes: 128 * 1024 ** 2, indexBytes: 32 * 1024 ** 2, manifestBytes: 64 * 1024, reasonBytes: 256 };
@@ -524,6 +531,296 @@ export async function checkR7Candidate(candidate: string, predecessor: Predecess
   return reportArchive(result, true);
 }
 
+const RULES = { edition: "2026-11-06", url: "https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt" };
+const WRITE_FLUSH_BYTES = 4 * 1024 * 1024;
+const PARALLEL_THRESHOLD = 256;
+
+interface ParseJobFace {
+  name: string;
+  oracle_text?: string | null;
+  hasOracleText: boolean;
+  type_line?: string | null;
+}
+interface ParseJob {
+  sourceIndex: number;
+  layout: string;
+  typeLine?: string;
+  faces: ParseJobFace[];
+}
+interface ShardResult {
+  indices: Int32Array;
+  parsedFlags: Uint8Array;
+  lengths: Uint32Array;
+  printedSha256s: string[];
+  tails: Uint8Array;
+  cardsOk: number;
+  linesChecked: number;
+  linesOk: number;
+  printedSummary: ReturnType<typeof emptyPrintedSummary>;
+}
+
+function requireFiniteJson(value: unknown): void {
+  if (typeof value === "number" && !Number.isFinite(value)) throw new Error("Non-finite number cannot be archived losslessly");
+  if (Array.isArray(value)) for (const item of value) requireFiniteJson(item);
+  else if (value !== null && typeof value === "object") {
+    for (const item of Object.values(value)) requireFiniteJson(item);
+  }
+}
+
+function archiveWorkerCount(jobCount: number): number {
+  const override = Number(process.env.MTG_ARCHIVE_THREADS);
+  if (Number.isInteger(override) && override >= 1) return Math.min(16, override, jobCount);
+  // 4 workers stays ~4.8 GiB peak RSS on a shared 30 GiB machine while giving ~4.5-5x speedup.
+  return Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4), jobCount));
+}
+
+function mergePrintedSummary(target: ReturnType<typeof emptyPrintedSummary>, part: ReturnType<typeof emptyPrintedSummary>): void {
+  target.records += part.records;
+  for (const k of ["read", "missing-oracle-text", "unmappable"] as const) target.faces[k] += part.faces[k];
+  for (const k of ["read", "failed"] as const) target.blocks[k] += part.blocks[k];
+  target.failedLexLines += part.failedLexLines;
+  for (const k of ["recorded", "hull", "alias", "implicit", "unlocated"] as const) target.bases[k] += part.bases[k];
+}
+
+function parseShard(jobs: ParseJob[], names: CardNameSource[]): ShardResult {
+  const cardNames = buildCardNameCatalog(names);
+  const printedSummary = emptyPrintedSummary();
+  const indices = new Int32Array(jobs.length);
+  const parsedFlags = new Uint8Array(jobs.length);
+  const lengths = new Uint32Array(jobs.length);
+  const printedSha256s: string[] = new Array(jobs.length);
+  const chunks: Buffer[] = new Array(jobs.length);
+  let totalBytes = 0;
+  let cardsOk = 0;
+  let linesChecked = 0;
+  let linesOk = 0;
+
+  for (let i = 0; i < jobs.length; i++) {
+    const job = jobs[i];
+    const printedFaces: PrintedFace[] = [];
+    const faces = job.faces.map((face, sourceFaceIndex) => {
+      if (face.oracle_text == null) {
+        printedFaces.push({
+          sourceFaceIndex,
+          status: "missing-oracle-text",
+          field: face.hasOracleText ? "null" : "absent",
+        });
+        return { sourceFaceIndex, status: "missing-oracle-text" as const, name: face.name };
+      }
+      const context = { layout: job.layout, typeLine: face.type_line ?? job.typeLine, cardNames };
+      const { result, printed } = parseOracleTextWithPrintedEvidence(face.oracle_text, face.name, context, sourceFaceIndex);
+      printedFaces.push(printed);
+      for (const line of result.lines) {
+        linesChecked++;
+        if (line.ok) linesOk++;
+      }
+      requireFiniteJson(result);
+      return { sourceFaceIndex, status: "attempted" as const, result };
+    });
+    const parsed = faces.every((face): face is { sourceFaceIndex: number; status: "attempted"; result: ParseCardResult } =>
+      face.status === "attempted" && face.result.ok);
+    if (parsed) cardsOk++;
+    const printed: PrintedCard = { artifactKind: "oracle-printed-evidence", schemaVersion: 1, faces: printedFaces };
+    requireFiniteJson(printed);
+    countPrinted(printedSummary, printed);
+    const printedBytes = Buffer.from(JSON.stringify(printed));
+    const printedSha256 = sha256(printedBytes);
+    const astField = parsed
+      ? `,"astSha256":"${sha256(JSON.stringify(faces.map(f => (f as { result: ParseCardResult }).result.abilities)))}"`
+      : "";
+    const tail = Buffer.from(
+      `,"faces":${JSON.stringify(faces)}${astField}${PRINTED_FIELD}${printedBytes.toString("utf8")},"printedSha256":"${printedSha256}"}\n`,
+    );
+    indices[i] = job.sourceIndex;
+    parsedFlags[i] = parsed ? 1 : 0;
+    lengths[i] = tail.length;
+    printedSha256s[i] = printedSha256;
+    chunks[i] = tail;
+    totalBytes += tail.length;
+  }
+  const tails = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    tails.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return { indices, parsedFlags, lengths, printedSha256s, tails, cardsOk, linesChecked, linesOk, printedSummary };
+}
+
+if (!isMainThread && workerData?.kind === "r7-parse-shard") {
+  const result = parseShard(workerData.jobs as ParseJob[], workerData.names as CardNameSource[]);
+  parentPort!.postMessage(result, [
+    result.indices.buffer,
+    result.parsedFlags.buffer,
+    result.lengths.buffer,
+    result.tails.buffer,
+  ]);
+}
+
+async function writeBodyParallel(
+  options: Parameters<typeof prepareArchive>[0],
+  identify: () => ReturnType<typeof fingerprint>,
+  pins: WriterPins,
+  expectPinned: boolean,
+  bodyFile: string,
+) {
+  const parser = identify();
+  const oracleFile = options?.cacheFile ?? frozenSource("oracle");
+  const evidence = options?.paperEvidence ?? loadPaperEvidence();
+  let manifest: ArchiveManifest;
+  let cardNames: ReturnType<typeof buildCardNameCatalog>;
+  let rowMeta: (
+    | { excluded: true; line: Buffer; oracleIdentity: string; sourceIndex: number }
+    | { excluded: false; sourceIndex: number; oracleIdentity: string; sourceSha256: string; canonicalSource: string }
+  )[];
+  const jobs: ParseJob[] = [];
+  let nameSources: CardNameSource[];
+
+  // Scope raw corpus & parsed Scryfall objects so V8 can reclaim ~800 MiB before spawning workers.
+  {
+    const sourceBytes = readFileSync(oracleFile);
+    const cards = readCards(sourceBytes);
+    cardNames = buildCardNameCatalog(cards);
+    requireFiniteJson(cards);
+    const corpusSha256 = sha256(sourceBytes);
+    manifest = {
+      recordType: "manifest", artifactKind: "oracle-ast-archive", executable: false,
+      corpus: { sha256: corpusSha256, bytes: sourceBytes.length, canonicalRecordsSha256: "", snapshotFile: `oracle-source-${corpusSha256}.json` },
+      paperEvidence: evidence.fingerprint,
+      parser,
+      rules: { ...RULES },
+      scope: SCOPE, inputRecords: cards.length, excluded: {},
+      cardsChecked: 0, cardsOk: 0, linesChecked: 0, linesOk: 0,
+    };
+    if (manifest.inputRecords > ARCHIVE_LIMITS.rows) throw new Error("line 1: archive row limit exceeded");
+    const sources = [manifest.corpus, manifest.paperEvidence];
+    const pinned = sources.map((source, i) =>
+      source.sha256 === [pins.oracle, pins.paperEvidence][i].sha256 && source.bytes === [pins.oracle, pins.paperEvidence][i].bytes);
+    if (expectPinned ? !pinned.every(Boolean) : !sources.every((source, i) => pinned[i] || lockedInput(source)))
+      throw new Error("Oracle or paper evidence bytes differ from the frozen inputs");
+
+    const sourceRecordsHash = createHash("sha256");
+    const seen = new Set<string>();
+    rowMeta = new Array(cards.length);
+    nameSources = new Array(cards.length);
+
+    for (let sourceIndex = 0; sourceIndex < cards.length; sourceIndex++) {
+      const source = cards[sourceIndex];
+      const canonicalSource = JSON.stringify(source);
+      sourceRecordsHash.update(canonicalSource).update("\n");
+      const oracleIdentity = identity(source);
+      const sourceSha256 = sha256(canonicalSource);
+      nameSources[sourceIndex] = {
+        name: source.name,
+        layout: source.layout,
+        ...(source.oracle_id ? { oracle_id: source.oracle_id } : {}),
+        ...(source.card_faces ? { card_faces: source.card_faces.map(f => ({ name: f.name, ...(f.oracle_id ? { oracle_id: f.oracle_id } : {}) })) } : {}),
+      };
+      const reason = paperExclusion(source, evidence) ?? (seen.has(oracleIdentity) ? "duplicate" : undefined);
+      if (reason) {
+        manifest.excluded[reason] = (manifest.excluded[reason] ?? 0) + 1;
+        const line = Buffer.from(
+          `{"recordType":"card","sourceIndex":${sourceIndex},"oracleIdentity":${JSON.stringify(oracleIdentity)},"sourceSha256":"${sourceSha256}","source":${canonicalSource},"status":"excluded","reason":${JSON.stringify(reason)}}\n`,
+        );
+        rowMeta[sourceIndex] = { excluded: true, line, oracleIdentity, sourceIndex };
+        continue;
+      }
+      seen.add(oracleIdentity);
+      manifest.cardsChecked++;
+      rowMeta[sourceIndex] = { excluded: false, sourceIndex, oracleIdentity, sourceSha256, canonicalSource };
+      const rawFaces = source.card_faces ?? [source];
+      jobs.push({
+        sourceIndex,
+        layout: source.layout,
+        typeLine: source.type_line ?? undefined,
+        faces: rawFaces.map(face => ({
+          name: face.name,
+          oracle_text: face.oracle_text,
+          hasOracleText: Object.hasOwn(face, "oracle_text"),
+          type_line: face.type_line,
+        })),
+      });
+    }
+    manifest.corpus.canonicalRecordsSha256 = sourceRecordsHash.digest("hex");
+  }
+
+  const shards = archiveWorkerCount(jobs.length);
+  const workerUrl = new URL(import.meta.url);
+  const shardResults = await Promise.all(Array.from({ length: shards }, (_, shard) => {
+    const shardJobs = jobs.filter((_, i) => i % shards === shard);
+    return new Promise<ShardResult>((resolveWorker, rejectWorker) => {
+      const worker = new Worker(workerUrl, { workerData: { kind: "r7-parse-shard", jobs: shardJobs, names: nameSources } });
+      let settled = false;
+      worker.once("message", (msg: ShardResult) => { settled = true; resolveWorker(msg); });
+      worker.once("error", err => { settled = true; rejectWorker(err); });
+      worker.once("exit", code => { if (!settled) rejectWorker(new Error(`archive worker exited ${code}`)); });
+    });
+  }));
+  nameSources.length = 0;
+
+  const printedSummary = emptyPrintedSummary();
+  const parsedByRow = new Map<number, { parsed: boolean; printedSha256: string; tail: Buffer }>();
+  for (const res of shardResults) {
+    manifest.cardsOk += res.cardsOk;
+    manifest.linesChecked += res.linesChecked;
+    manifest.linesOk += res.linesOk;
+    mergePrintedSummary(printedSummary, res.printedSummary);
+    let offset = 0;
+    for (let i = 0; i < res.indices.length; i++) {
+      const len = res.lengths[i];
+      parsedByRow.set(res.indices[i], {
+        parsed: res.parsedFlags[i] === 1,
+        printedSha256: res.printedSha256s[i],
+        tail: Buffer.from(res.tails.buffer, res.tails.byteOffset + offset, len),
+      });
+      offset += len;
+    }
+  }
+  requireSnapshot(parser, identify);
+
+  const printedHash = createHash("sha256");
+  let bytes = 0;
+  const body = await open(bodyFile, "wx");
+  let pending: Buffer[] = [];
+  let pendingBytes = 0;
+  const flush = async () => {
+    if (!pending.length) return;
+    await body.writeFile(pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingBytes));
+    pending = [];
+    pendingBytes = 0;
+  };
+  try {
+    for (let sourceIndex = 0; sourceIndex < rowMeta.length; sourceIndex++) {
+      const meta = rowMeta[sourceIndex];
+      let line: Buffer;
+      let printedSha256: string;
+      if (meta.excluded) {
+        line = meta.line;
+        printedSha256 = "excluded";
+      } else {
+        const parsed = parsedByRow.get(sourceIndex)!;
+        parsedByRow.delete(sourceIndex);
+        const prefix = Buffer.from(
+          `{"recordType":"card","sourceIndex":${sourceIndex},"oracleIdentity":${JSON.stringify(meta.oracleIdentity)},"sourceSha256":"${meta.sourceSha256}","source":${meta.canonicalSource},"status":"${parsed.parsed ? "parsed" : "unsupported"}"`,
+        );
+        line = Buffer.concat([prefix, parsed.tail]);
+        printedSha256 = parsed.printedSha256;
+      }
+      printedHash.update(`${sourceIndex}\t${meta.oracleIdentity}\t${printedSha256}\n`);
+      limitLine(line, sourceIndex + 2);
+      bytes += line.length;
+      if (bytes > ARCHIVE_LIMITS.bytes) throw new Error(`line ${sourceIndex + 2}: archive byte limit exceeded`);
+      pending.push(line);
+      pendingBytes += line.length;
+      if (pendingBytes >= WRITE_FLUSH_BYTES) await flush();
+    }
+    await flush();
+  } finally {
+    await body.close();
+  }
+  return { sourceManifest: manifest, cardNames, sourceBytes: readFileSync(oracleFile), paperEvidenceBytes: evidence.bytes, printedHash, printedSummary, bytes };
+}
+
 export async function writeR7Candidate(options: {
   output: string; rulesFile: string;
   archive: Parameters<typeof prepareArchive>[0];
@@ -548,47 +845,75 @@ export async function writeR7Candidate(options: {
     throw new Error("Archive output must not overwrite its source corpus");
   const rulesSha256 = sha256(readFileSync(rulesFile));
   if (rulesSha256 !== pins.rules.sha256) throw new Error("Rules file differs from the frozen edition pin");
-  const archive = prepareArchive({ ...options.archive, fingerprint: identify });
-  const { manifest: sourceManifest, cardNames } = archive;
-  if (sourceManifest.inputRecords > ARCHIVE_LIMITS.rows) throw new Error("line 1: archive row limit exceeded");
-  // Fresh reproduction reads exactly the compile pins. A new cut may read
-  // another source only when both snapshot files are locked inputs.
-  const sources = [sourceManifest.corpus, sourceManifest.paperEvidence];
-  const pinned = sources.map((source, i) =>
-    source.sha256 === [pins.oracle, pins.paperEvidence][i].sha256 && source.bytes === [pins.oracle, pins.paperEvidence][i].bytes);
-  if ("expect" in mode ? !pinned.every(Boolean) : !sources.every((source, i) => pinned[i] || lockedInput(source)))
-    throw new Error("Oracle or paper evidence bytes differ from the frozen inputs");
-  const printedContract = printedIdentity();
-  const names = createHash("sha256");
-  for (const name of Array.from(cardNames.spellings(), name => Buffer.from(name)).sort(Buffer.compare))
-    names.update(name).update("\n");
-  const nameCatalog = { sha256: names.digest("hex"), names: cardNames.size };
   const directory = dirname(output);
-  for (const snapshot of [sourceManifest.corpus.snapshotFile, sourceManifest.paperEvidence.snapshotFile]) {
-    if (resolve(output) === resolve(directory, snapshot))
-      throw new Error("Archive output must not overwrite a source or evidence snapshot");
-  }
   await mkdir(directory, { recursive: true });
   const temporary = `${output}.${randomUUID()}.tmp`;
   const bodyFile = `${temporary}.rows`;
   try {
-    const body = await open(bodyFile, "wx");
-    const printedHash = createHash("sha256");
-    const printedSummary = emptyPrintedSummary();
-    let bytes = 0;
-    try {
-      for (const { record, printed } of archive.records()) {
-        const { line, printedSha256 } = serializeR7Row(record, printed);
-        printedHash.update(orderedDigestEntry(record, printedSha256));
-        if (printed) countPrinted(printedSummary, printed);
-        limitLine(line, record.sourceIndex + 2);
-        bytes += line.length;
-        if (bytes > ARCHIVE_LIMITS.bytes) throw new Error(`line ${record.sourceIndex + 2}: archive byte limit exceeded`);
-        await body.writeFile(line);
+    // Use worker_threads for large archives (39k cards) and stay synchronous on tiny test fixtures.
+    const useParallel = archiveWorkerCount(PARALLEL_THRESHOLD) > 1
+      && statSync(options.archive?.cacheFile ?? frozenSource("oracle")).size > 1024 * 1024;
+    let sourceManifest: ArchiveManifest;
+    let cardNames: ReturnType<typeof buildCardNameCatalog>;
+    let sourceBytes: Buffer;
+    let paperEvidenceBytes: Buffer;
+    let printedHash: ReturnType<typeof createHash>;
+    let printedSummary: ReturnType<typeof emptyPrintedSummary>;
+    let bytes: number;
+    if (useParallel) {
+      ({ sourceManifest, cardNames, sourceBytes, paperEvidenceBytes, printedHash, printedSummary, bytes } =
+        await writeBodyParallel(options.archive, identify, pins, "expect" in mode, bodyFile));
+      for (const snapshot of [sourceManifest.corpus.snapshotFile, sourceManifest.paperEvidence.snapshotFile]) {
+        if (resolve(output) === resolve(directory, snapshot))
+          throw new Error("Archive output must not overwrite a source or evidence snapshot");
       }
-    } finally {
-      await body.close();
+    } else {
+      const archive = prepareArchive({ ...options.archive, fingerprint: identify });
+      ({ manifest: sourceManifest, cardNames, sourceBytes, paperEvidenceBytes } = archive);
+      if (sourceManifest.inputRecords > ARCHIVE_LIMITS.rows) throw new Error("line 1: archive row limit exceeded");
+      const sources = [sourceManifest.corpus, sourceManifest.paperEvidence];
+      const pinned = sources.map((source, i) =>
+        source.sha256 === [pins.oracle, pins.paperEvidence][i].sha256 && source.bytes === [pins.oracle, pins.paperEvidence][i].bytes);
+      if ("expect" in mode ? !pinned.every(Boolean) : !sources.every((source, i) => pinned[i] || lockedInput(source)))
+        throw new Error("Oracle or paper evidence bytes differ from the frozen inputs");
+      for (const snapshot of [sourceManifest.corpus.snapshotFile, sourceManifest.paperEvidence.snapshotFile]) {
+        if (resolve(output) === resolve(directory, snapshot))
+          throw new Error("Archive output must not overwrite a source or evidence snapshot");
+      }
+      const body = await open(bodyFile, "wx");
+      printedHash = createHash("sha256");
+      printedSummary = emptyPrintedSummary();
+      bytes = 0;
+      let pending: Buffer[] = [];
+      let pendingBytes = 0;
+      const flush = async () => {
+        if (!pending.length) return;
+        await body.writeFile(pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingBytes));
+        pending = [];
+        pendingBytes = 0;
+      };
+      try {
+        for (const { record, printed } of archive.records()) {
+          const { line, printedSha256 } = serializeR7Row(record, printed);
+          printedHash.update(orderedDigestEntry(record, printedSha256));
+          if (printed) countPrinted(printedSummary, printed);
+          limitLine(line, record.sourceIndex + 2);
+          bytes += line.length;
+          if (bytes > ARCHIVE_LIMITS.bytes) throw new Error(`line ${record.sourceIndex + 2}: archive byte limit exceeded`);
+          pending.push(line);
+          pendingBytes += line.length;
+          if (pendingBytes >= WRITE_FLUSH_BYTES) await flush();
+        }
+        await flush();
+      } finally {
+        await body.close();
+      }
     }
+    const printedContract = printedIdentity();
+    const names = createHash("sha256");
+    for (const name of Array.from(cardNames.spellings(), name => Buffer.from(name)).sort(Buffer.compare))
+      names.update(name).update("\n");
+    const nameCatalog = { sha256: names.digest("hex"), names: cardNames.size };
     requireSnapshot(sourceManifest.parser, identify);
     const header = r7Manifest(sourceManifest, {
       parser: { sourceSha256: sourceManifest.parser.sourceSha256 },
@@ -610,8 +935,8 @@ export async function writeR7Candidate(options: {
     }
     const result = await verifyR7Archive(temporary, pins.rules, baseline, predecessor);
     const report = reportArchive(result, predecessor !== undefined);
-    await publishSourceSnapshot(archive.sourceBytes, header.corpus, directory);
-    await publishSourceSnapshot(archive.paperEvidenceBytes, header.paperEvidence, directory);
+    await publishSourceSnapshot(sourceBytes, header.corpus, directory);
+    await publishSourceSnapshot(paperEvidenceBytes, header.paperEvidence, directory);
     await publishSourceSnapshot(headerLine, {
       sha256: sha256(headerLine), bytes: headerLine.length, snapshotFile: report.registryEntry.manifest_file,
     }, directory);
