@@ -6,6 +6,7 @@ import { href, isPublicRoute, parseRoute, safeNext } from "../web/src/app/routes
 import { routeIdentity } from "../web/src/app/routeAccessibility.ts";
 import { addDie, decodePool, DIE_SIDES, POOL_LIMIT, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals, type DicePool } from "../web/src/domain/dice.ts";
 import { waitingCount } from "../web/src/domain/inbox.ts";
+import { botSeats, savedBots } from "../web/src/domain/lineup.ts";
 import { parseRange, rollInRange } from "../web/src/domain/random.ts";
 import { acceptsDeckState } from "../web/src/features/deck/stateOrdering.ts";
 import { createDeckImageCache, selectDeckPrefetchUrls, type PrefetchImageHandle } from "../web/src/app/deck-image-cache.ts";
@@ -190,4 +191,14 @@ test("a deck's record leads with the last played and counts a game without a res
     { deckId: 1, ended: 10, outcome: win(0) }, { deckId: 2, ended: 30, outcome: win(1) },
     { deckId: 1, ended: 20, outcome: { kind: "draw" } }, { deckId: 2, ended: 40, outcome: null },
   ]), [{ deckId: 2, last: 40, won: 0, lost: 1, drawn: 0 }, { deckId: 1, last: 20, won: 1, lost: 0, drawn: 1 }]);
+});
+
+test("the saved lineup keeps its number of players, and changing the number keeps locked opponents first", () => {
+  const bots = [{ key: "deck:7", locked: true }, { key: "self", locked: false }, { key: "precon:3", locked: false }, { key: "deck:9", locked: false }, { key: "deck:4", locked: true }];
+  const saved = (seats: unknown) => savedBots(JSON.parse(JSON.stringify(seats)));
+  assert.deepEqual(saved(bots), bots);
+  assert.deepEqual(saved(botSeats(2, bots)), [bots[0]]);
+  assert.deepEqual(botSeats(3, bots), [bots[0], bots[4]]);
+  assert.deepEqual(botSeats(4, [bots[0]!]).map(seat => seat.key), ["deck:7", "", ""]);
+  for (const broken of [null, [], [...bots, bots[0]]]) assert.equal(saved(broken).length, 3);
 });

@@ -448,7 +448,7 @@ fn validate_trigger_source(
     // The source facts are refreshed as last known on departure (CR
     // 608.2h), so they can name a later controller; CR 603.3a fixes the
     // trigger's controller when it triggers (`enqueue_trigger`).
-    if controller.0 >= 4
+    if !txn.seating().has(controller)
         || fact.object != source
         || fact.owner
             != txn
@@ -458,8 +458,8 @@ fn validate_trigger_source(
                 .get(&source.card)
                 .ok_or("snapshot unknown trigger source")?
                 .owner
-        || fact.controller.0 >= 4
-        || fact.default_controller.0 >= 4
+        || !txn.seating().has(fact.controller)
+        || !txn.seating().has(fact.default_controller)
         || intrinsic.is_some_and(|definition| {
             // CR 113.6k: a discard of this card, or its move from anywhere,
             // triggers where it went, under its owner's control (CR 108.4a,
@@ -500,7 +500,7 @@ fn validate_trigger_source(
                     // player's card (CR 608.2g).
                     || (expected == FunctioningZone::Stack && controller != fact.controller)
         })
-        || handles.len() != 4
+        || !txn.handles_fit(handles, 1)
     {
         return Err("snapshot trigger source invariant".into());
     }
@@ -662,7 +662,7 @@ fn validate_trigger_branch(
     let binds_object = handle_roles.contains(&EventObjectRole::Entered);
     let binds = binds_death_controller(definition);
     if death_controller.is_some() != binds
-        || death_controller.is_some_and(|p| p.0 >= 4 || p == controller)
+        || death_controller.is_some_and(|p| !txn.seating().has(p) || p == controller)
     {
         return Err("snapshot X/death LKI binding invariant".into());
     }

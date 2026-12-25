@@ -145,7 +145,7 @@ fn emblem_trigger(txn: &RulesTxn, grant: Emblem, index: u32) -> Result<&Triggere
     // CR 800.4a,d: an invocation can finish after the live grant leaves.
     // Its immutable key supplies only this ability, never a live static.
     if !txn.state.rules.timestamps.contains(grant.timestamp)
-        || !txn.state.rules.original_seating.contains(&grant.owner)
+        || !txn.seating().has(grant.owner)
         || (txn.is_live(grant.owner) && txn.emblem(grant.timestamp)? != &grant)
         || (!txn.is_live(grant.owner) && txn.emblem(grant.timestamp).is_ok())
     {
@@ -315,7 +315,7 @@ fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
     // CR 701.54a, 701.54d: a player gets The Ring as the action starts and is
     // counted as tempted once it is done.
     let tempting = kir::unfinished_temptations(txn)?;
-    for &player in &rules.original_seating {
+    for player in txn.seating().all() {
         let count = &rules.players[usize::from(player.0)].temptations;
         let earned = *count != Quantity::zero() || tempting.contains(&player);
         if count.is_negative() || (txn.is_live(player) && earned != rings.contains(&player)) {

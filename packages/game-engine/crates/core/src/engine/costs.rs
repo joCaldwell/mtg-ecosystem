@@ -36,7 +36,7 @@ pub struct CostLock {
 #[serde(deny_unknown_fields)]
 pub(super) struct LockedChange {
     pub source: ObjectId,
-    pub handles: [Option<publish::StoredObjectHandle>; 4],
+    pub handles: Seats<Option<publish::StoredObjectHandle>>,
     pub change: ManaChange,
 }
 
@@ -97,10 +97,11 @@ impl LockedChange {
 
     /// CR 611.2f: a change a resolved rule makes, named by its source as the
     /// rule was installed.
-    pub(super) fn installed(origin: &EffectOrigin, change: ManaChange) -> Self {
+    pub(super) fn installed(seating: Seating, origin: &EffectOrigin, change: ManaChange) -> Self {
         Self {
             source: origin.source,
-            handles: std::array::from_fn(|seat| origin.source_handles.get(seat).cloned()),
+            handles: seating
+                .seats(|seat| (origin.source_handles.get(usize::from(seat.0))).cloned()),
             change,
         }
     }

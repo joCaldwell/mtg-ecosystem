@@ -17,19 +17,23 @@ pub struct Source {
     decks: DeckSource,
 }
 enum DeckSource {
-    Profile(&'static MatchProfile, Vec<[Decklist; 4]>),
-    Bulk(Box<BulkArtifact>, Vec<[Vec<DynamicDeckEntry>; 4]>),
+    Profile(&'static MatchProfile, Vec<Seats<Decklist>>),
+    Bulk(Box<BulkArtifact>, Vec<Seats<Vec<DynamicDeckEntry>>>),
 }
 impl Source {
     pub fn load(name: &str, pods: &[String], pin: Option<&str>) -> Result<Self, String> {
         if let Some(p) = match_profile(name) {
-            let decks = pods
+            let decks: Vec<Seats<Decklist>> = pods
                 .iter()
                 .map(|path| {
                     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
                     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
                 })
                 .collect::<Result<_, _>>()?;
+            admit_players(p.decks.seating())?;
+            for pod in &decks {
+                admit_players(pod.seating())?;
+            }
             return Ok(Self {
                 observer: mtg_observe::catalog::ObservationCatalog::new(p.catalog_arc()),
                 decks: DeckSource::Profile(p, decks),
@@ -45,8 +49,12 @@ impl Source {
         }
         let decks = pods
             .iter()
-            .map(|p| bulk_input::read_pod_decks(Path::new(p)))
-            .collect::<Result<_, _>>()?;
+            .map(|p| {
+                let decks = bulk_input::read_pod_decks(Path::new(p))?;
+                admit_players(decks.seating())?;
+                Ok(decks)
+            })
+            .collect::<Result<_, String>>()?;
         Ok(Self {
             observer: mtg_observe::catalog::ObservationCatalog::new(
                 artifact.catalog().shared_catalog(),
@@ -59,7 +67,7 @@ impl Source {
     }
     fn prepare(&self, seed: u64, index: usize, episode: u64) -> Result<Prepared, String> {
         let seed = play::seed_for(&format!("mtg-env-v1/{seed}/{index}/{episode}"), 0);
-        let start = PlayerId(seed[0] % 4);
+        let start = Seating::of(mtg_observe::ROW_PLAYERS)?.nth(usize::from(seed[0]));
         match &self.decks {
             DeckSource::Profile(p, pods) => {
                 let mut config =
@@ -82,6 +90,18 @@ impl Source {
         }
     }
 }
+/// The row layout has a fixed number of players.
+fn admit_players(seating: Seating) -> Result<(), String> {
+    let (count, room) = (seating.len(), mtg_observe::ROW_PLAYERS);
+    if count == room {
+        Ok(())
+    } else {
+        Err(format!(
+            "the environment takes pods of {room} players, not {count}"
+        ))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Config {
     pub auto_pay: bool,
@@ -130,7 +150,7 @@ pub enum CensorClass {
 enum Boundary {
     Decision(Box<Row>),
     Terminal {
-        reward: [i32; 4],
+        reward: [i32; mtg_observe::ROW_PLAYERS],
         censor: CensorClass,
     },
 }
@@ -234,7 +254,7 @@ impl Lane {
                 let d = o.decision.as_ref().ok_or("missing decision")?;
                 if !mtg_observe::fits_layout(&o.view, d) {
                     return Ok(Boundary::Terminal {
-                        reward: [0; 4],
+                        reward: [0; mtg_observe::ROW_PLAYERS],
                         censor: CensorClass::TensorCapacity,
                     });
                 }
@@ -282,7 +302,7 @@ impl Lane {
             }
             self.work += 1;
             let next = self.game.advance(Budget::new(QUANTUM));
-            let mut reward = [0; 4];
+            let mut reward = [0; mtg_observe::ROW_PLAYERS];
             let censor = match next {
                 Advance::AwaitingDecision(ref d)
                     if self.work < play::WORK_LIMIT

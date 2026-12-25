@@ -111,9 +111,7 @@ pub(in crate::engine::kir::control) fn value_choice_request(
                     let kind = kind.kind().ok_or("missing value choice node")?;
                     (kind.into(), minimum, maximum)
                 }
-                // CR 701.38a: the ballots already cast are public in the
-                // vote record (CR 101.4b).
-                _ => (mtg_view::ChooseValueKind::Vote, 1, 1),
+                _ => (mtg_view::ChooseValueKind::Word, 1, 1),
             };
             (kind, candidates, minimum, maximum)
         }

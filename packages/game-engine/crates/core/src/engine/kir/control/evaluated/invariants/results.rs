@@ -558,12 +558,9 @@ fn validate_result(
             .all(|pair| (&pair[0].batch, &pair[0].path) < (&pair[1].batch, &pair[1].path))
         || result.amount.as_ref().is_none_or(Quantity::is_negative)
         || result.players.iter().collect::<BTreeSet<_>>().len() != result.players.len()
-        || result
-            .players
-            .iter()
-            .any(|p| !rules.original_seating.contains(p))
+        || result.players.iter().any(|p| !txn.seating().has(*p))
         || result.objects.iter().any(|object| {
-            !rules.original_seating.contains(&object.controller_before)
+            !txn.seating().has(object.controller_before)
                 || object.destination.is_some() != moved
                 || match (moved, object.successor) {
                     (true, Some(next)) => {

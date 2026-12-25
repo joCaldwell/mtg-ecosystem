@@ -111,7 +111,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const [attempt, setAttempt] = useState(0);
   const [ending, setEnding] = useState<{ busy: boolean; error?: string; rulesOff?: boolean; replayBack?: boolean } | null>(null);
   const [branching, setBranching] = useState(false);
-  const [keeping, setKeeping] = useState<{ round: () => number | null } | null>(null);
+  const [keeping, setKeeping] = useState(false);
   const [resuming, setResuming] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
@@ -256,7 +256,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const playtest = game && !practice && game.bots === null && deckId !== undefined ? () => host.navigatePlaytest(deckId) : undefined;
   const rulesOff = playtest && endable ? () => setEnding({ busy: false, rulesOff: true }) : undefined;
   const fault = game?.pause === "rule_fault";
-  const keepBoard = rulesOff && deckId !== undefined ? { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, deckId), ask: (round: () => number | null) => setKeeping({ round }) } : undefined;
+  const keepBoard = rulesOff && deckId !== undefined ? { notNow: () => host.keepBoard.notNow(gameId, fault), kept: () => host.keepBoard.kept(gameId, deckId), ask: () => setKeeping(true) } : undefined;
   const returnToReplay = practice && host.navigateReplay ? () => host.navigateReplay!(practice.game_id, practice.cursor) : undefined;
   const leavePractice = returnToReplay && endable ? () => setEnding({ busy: false, replayBack: true }) : returnToReplay;
   async function playFromHere(cursor: string, decisionToken: string) {
@@ -328,9 +328,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const reporting = useReport(gameId, REPORT_NOTE_MAX, api.reportGame);
   const report = game && !denied && reportable(game) ? reporting : undefined;
   function recap(winner: number | undefined, replay?: ReplayLink) {
-    if (winner === undefined) host.onRecap?.({ kind: "draw" }, replay);
-    else if (winner === 0 || winner === 1 || winner === 2 || winner === 3) host.onRecap?.({ kind: "win", winner }, replay);
-    else host.onRecap?.(null);
+    host.onRecap?.(winner === undefined ? { kind: "draw" } : { kind: "win", winner }, replay);
   }
   const canBranch = !!api.branchGame && game?.state === "completed" && reportable(game) && !denied;
   const finalBack = practice && leavePractice
@@ -355,7 +353,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
       {initialReplay !== undefined && stored?.status === "missing" && !final && <p className={styles.stateDetail}>A replay isn’t available for this game.</p>}
       {(game.state === "paused" || !current?.file && !final && (endable || playtest || report || host.onRecap)) && <div className={styles.actions}>
         {game.state === "paused" && game.pause !== "rule_fault" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
-        {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask(() => null)}>Switch rules off, keep this board</Button>}
+        {keepBoard && game.pause === "rule_fault" && <Button variant="primary" onClick={() => keepBoard.ask()}>Switch rules off, keep this board</Button>}
         {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
         {rulesOff ? <Button disabled={resuming?.busy === true} onClick={rulesOff}>Switch rules off, go back</Button>
           : playtest && <Button onClick={playtest}>Back to playtest</Button>}
@@ -381,7 +379,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         {denied ? <ErrorPanel title="This game is no longer available" onRetry={retry}>It may have been removed from your account.</ErrorPanel>
           : <ErrorPanel title={initialReplay !== undefined ? "Replay unavailable" : "Couldn't open this game"} onRetry={retry}>{current?.error}</ErrorPanel>}
       </div>}
-    {keeping && game && playtest && deckId !== undefined && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={deckId} fault={fault} round={keeping.round} end={endKept} onDone={playtest} onClose={() => setKeeping(null)} /></Suspense>}
+    {keeping && game && playtest && deckId !== undefined && <Suspense fallback={null}><host.keepBoard.Dialog gameId={gameId} deckId={deckId} fault={fault} end={endKept} onDone={playtest} onClose={() => setKeeping(false)} /></Suspense>}
     {ending && <ConfirmDialog title={ending.rulesOff ? "Switch the rules off?" : ending.replayBack ? "End this practice game?" : "End this game?"} tone="danger" confirmLabel={ending.rulesOff ? "End game, go back" : ending.replayBack ? "End practice, back to replay" : "End game"} busy={ending.busy} onClose={() => setEnding(null)} onConfirm={() => void end()}>
       {ending.rulesOff ? "This game ends and can't be resumed. Your playtest opens as you left it."
         : ending.replayBack ? "You’ll return to this decision in the original replay. Your practice moves won’t be saved."

@@ -176,6 +176,18 @@ function parseOpponentCount(c: Cursor, g: ConditionGrammar): Condition | null {
   });
 }
 
+/** "If each opponent chose silence": what the preceding choice got. */
+function parseChoseOption(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt((c): Condition | null => {
+    const who = g.parsePlayerRef(c);
+    if (!who || !c.word("chose")) return null;
+    const token = c.peek();
+    if (token?.kind !== "word" || token.possessive || !/^[a-z]+$/.test(token.raw)) return null;
+    c.pos++;
+    return c.isPunct(",") ? { condition: "chose-option", who, option: token.value } : null;
+  });
+}
+
 export function parsePlayerCondition(c: Cursor, g: ConditionGrammar): Condition | null {
-  return parsePlayerComparison(c, g) ?? parseOpponentsControl(c, g) ?? parseOpponentCount(c, g) ?? parsePlayerActionHistory(c, g);
+  return parseChoseOption(c, g) ?? parsePlayerComparison(c, g) ?? parseOpponentsControl(c, g) ?? parseOpponentCount(c, g) ?? parsePlayerActionHistory(c, g);
 }

@@ -6,9 +6,9 @@ use mtg_contracts::kir::PlayerResult;
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
-    step_ast: &ast::EffectVariant104,
+    step_ast: &ast::EffectVariant103,
 ) -> Result<Instruction, Failure> {
-    let ast::EffectVariant104 {
+    let ast::EffectVariant103 {
         optional,
         decided_by,
         starting_with,
@@ -30,8 +30,8 @@ pub(super) fn lower(
         return Err(step(effect.as_str(), "qualified"));
     }
     let result = match effect {
-        ast::EffectVariant104Effect::WinGame => PlayerResult::Wins,
-        ast::EffectVariant104Effect::LoseGame => PlayerResult::Loses,
+        ast::EffectVariant103Effect::WinGame => PlayerResult::Wins,
+        ast::EffectVariant103Effect::LoseGame => PlayerResult::Loses,
     };
     let player = pilot_player(cx, who)?;
     Ok(cx.act(Verb::GameResult { player, result }))

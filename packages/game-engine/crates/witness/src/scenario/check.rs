@@ -272,6 +272,15 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "then" => assert_eq!(context().then.as_deref().unwrap_or("-"), rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        "vote" => {
+            let vote = context().vote.map_or("-".into(), |id| id.to_string());
+            assert_eq!(vote, rhs, "{raw}");
+        }
+        "mode_chooser" => {
+            let view = g.observe_seat(0).view;
+            let chooser = view.stack.last().and_then(|entry| entry.mode_chooser);
+            assert_eq!(chooser, Some(PlayerId(parse_u8(rhs))), "{raw}");
+        }
         "progress" => assert_eq!(serde_json::to_string(&context().progress).unwrap(), rhs),
         "slot_modes" => {
             let slots = context().slots;
@@ -593,7 +602,7 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
         // Each rule that switches off its abilities, as another seat sees it.
         "bans" => {
             let id = resolve_obj(g, arg);
-            let viewer = PlayerId((g.current(id).unwrap().controller.0 + 1) % 4);
+            let viewer = g.seating().next(g.current(id).unwrap().controller);
             let handle = g.handle_for(viewer, id).unwrap();
             let seen = g.observe_seat(viewer.0).view.objects;
             let row = seen.iter().find(|row| row.handle == handle).unwrap();

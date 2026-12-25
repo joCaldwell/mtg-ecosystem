@@ -6,9 +6,48 @@ fn prepared() -> Prepared {
     Prepared::admit_pod(FixtureCatalog::Match.get().clone(), cfg).unwrap()
 }
 
+/// CR 103.5, 103.5c, 103.8a, 103.8c, 800.6: what a game's size changes about its opening. Three who
+/// began stay a multiplayer game when one leaves during the mulligans.
+#[test]
+fn two_players_pay_for_the_first_mulligan_and_skip_the_first_draw() {
+    for (players, bottom, hand) in [(2, 1, 6), (3, 0, 8)] {
+        let mut cfg = MatchConfig::for_profile("commander-foundations-v1", [0; 32], p(1)).unwrap();
+        cfg.decks = Seats::from_vec(cfg.decks[..players].to_vec()).unwrap();
+        let prepared = Prepared::admit_pod(FixtureCatalog::Match.get().clone(), cfg).unwrap();
+        let mut g = Game::new(prepared);
+        let offered = Reason::OpeningHand {
+            mulligans_taken: 0,
+            bottom_if_mulligan: bottom,
+        };
+        assert_eq!(g.req().reason, offered);
+        pick_flag(&mut g, Flag::Mulligan);
+        if players == 3 {
+            g.concede(p(2)).unwrap();
+        }
+        pick_flag(&mut g, Flag::Keep);
+        if bottom > 0 {
+            let r = g.req();
+            assert_eq!((r.player, r.required_count()), (p(1), 1));
+            let first = r.objects_offered()[0];
+            g.reply(&r, r.order_objects(vec![first]));
+        }
+        pick_flag(&mut g, Flag::Keep);
+        let main = |g: &mut Game, seat| {
+            g.pass_until(|g, _| {
+                g.state.rules.active == Some(p(seat))
+                    && g.state.rules.turn.step == TurnStep::PrecombatMain
+            });
+            g.hand_cards(seat).len()
+        };
+        assert_eq!(main(&mut g, 1), hand, "{players} players");
+        assert_eq!(main(&mut g, 0), 8, "{players} players");
+        g.checked_recoverable();
+    }
+}
+
 #[test]
 fn chacha_substreams_restart_at_zero_and_reject_legacy_or_overflow() {
-    let mut rng = MatchRandom::new([0; 32]);
+    let mut rng = MatchRandom::new([0; 32], Seating::of(4).unwrap());
     let s = 1 << 56;
     assert!(rng.word(0).is_err());
     let first = rng.word(s).unwrap();

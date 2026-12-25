@@ -2,6 +2,7 @@
 //! refuse one. The whole shape is here, including what no loader takes yet.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
+use mtg_contracts::card_names::CardNameFilter;
 use mtg_contracts::kir::{PlayerCounters, SplitHalf};
 use mtg_view::VisibleAnswer;
 use schemars::JsonSchema;
@@ -16,10 +17,13 @@ pub struct BoardHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardStart {
-    pub seats: [BoardSeat; 4],
+    /// The players still in the game, and nobody else.
+    pub seats: Seats<BoardPlayer>,
     pub active: PlayerId,
     /// One or more, from any count: rules only compare turn numbers.
     pub turn: u64,
+    /// The turns of the player who began this one, this turn included.
+    pub round: u64,
     pub step: TurnStep,
     /// By the active player, this turn.
     pub lands_played: u32,
@@ -32,15 +36,7 @@ pub struct BoardStart {
     pub unexplained: Vec<UnexplainedFact>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum BoardSeat {
-    Playing(Box<BoardPlayer>),
-    /// Starts as a player who has left the game (CR 800.4a).
-    Unused,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BoardPlayer {
     pub life: Quantity,
@@ -138,7 +134,7 @@ pub struct BoardPermanent {
     pub phased_out: bool,
     pub ring_bearer: bool,
     /// CR 614.12a: what was chosen as it entered: one answer to each choice,
-    /// in print order, from those [`BoardRefusalCode::RemembersChoice`] lists.
+    /// in print order, from those [`BoardRefusalCode::RemembersChoice`] asks for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remembered: Vec<VisibleAnswer>,
     /// CR 607.5a: it was never asked, as a card turned face up isn't, so an
@@ -263,6 +259,22 @@ pub enum BoardSubject {
     Board,
 }
 
+/// The answers one choice made as a permanent entered can have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BoardAsk {
+    /// One of these, in the order a game offers them.
+    Listed { answers: Vec<VisibleAnswer> },
+    /// CR 201.4: the name of any card that fits.
+    CardName { filter: CardNameFilter },
+    /// From `minimum` to `maximum`, or to any number without one.
+    Number {
+        minimum: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        maximum: Option<u32>,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum BoardRefusalCode {
@@ -289,10 +301,10 @@ pub enum BoardRefusalCode {
     ExileStatusUnknown,
     FaceDownKindUnknown,
     /// CR 607.2d: not every choice made as it entered was given. `asks` has
-    /// each one's legal answers, in print order; it is empty when some answer
+    /// what each one asks for, in print order; it is empty when some answer
     /// can't load, such as a chosen player.
     RemembersChoice {
-        asks: Vec<Vec<VisibleAnswer>>,
+        asks: Vec<BoardAsk>,
     },
     RemembersPaidCost,
     /// CR 607.2a, 610.3: `exiled_with` does not say what it exiled. `ask` is
@@ -301,7 +313,6 @@ pub enum BoardRefusalCode {
         ask: Option<Vec<BoardHandle>>,
     },
     RemembersX,
-    RemembersNamedCard,
     RemembersEffect,
     CopyNotLoaded,
     /// CR 702.140a: no game merges this card with the others it is with:
@@ -310,8 +321,6 @@ pub enum BoardRefusalCode {
     TokenNotLoaded,
     TokenSizeUnknown,
     TooManyTokens,
-    /// CR 104.2a: fewer than two seats play.
-    NoOpponent,
     /// A seat or handle that names nothing on this board.
     BadReference,
     /// A handle or list entry used twice, or an amount out of range.
@@ -338,6 +347,9 @@ pub enum BoardRefusalCode {
 #[serde(deny_unknown_fields)]
 pub struct BoardExport {
     pub board: BoardStart,
+    /// The game's own seat of each player on the board: who isn't here has
+    /// left the game.
+    pub seats: Vec<PlayerId>,
     pub dropped: Vec<BoardDrop>,
 }
 

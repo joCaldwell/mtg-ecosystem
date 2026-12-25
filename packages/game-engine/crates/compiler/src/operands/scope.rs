@@ -178,8 +178,8 @@ pub(crate) enum Named {
     Objects(ChosenObjects),
     /// CR 607.2d: one player.
     Player,
-    /// CR 608.2d: one of the named words, read by "each friend".
-    Word,
+    /// CR 608.2d: one of these words, read by "each friend".
+    Word(Vec<String>),
 }
 
 impl Named {
@@ -188,7 +188,7 @@ impl Named {
         match domain.answer()? {
             kir::RefKind::Value(kind) => Some(Self::Value(kind)),
             kir::RefKind::Player => Some(Self::Player),
-            kir::RefKind::Word => Some(Self::Word),
+            kir::RefKind::Word => Some(Self::Word(domain.words()?.to_vec())),
             _ => None,
         }
     }
@@ -336,7 +336,7 @@ pub(crate) fn kept_links() -> kir::Links {
                     Some(kir::RefKind::Value(*kind))
                 }
                 (kir::Answered::Kept { .. }, Named::Player) => Some(kir::RefKind::Player),
-                (kir::Answered::Kept { .. }, Named::Word) => Some(kir::RefKind::Word),
+                (kir::Answered::Kept { .. }, Named::Word(_)) => Some(kir::RefKind::Word),
                 _ => None,
             }),
         )
@@ -537,15 +537,19 @@ pub(crate) fn the_chosen_player(lasting: bool) -> Option<PlayerExpr> {
 
 /// CR 607.2d: that `word` is what the card's one choice of a word got.
 pub(crate) fn kept_word(word: &str) -> Option<kir::Cond> {
-    let (of, _) =
-        read_choice(|of, named| *named == Named::Word && matches!(of, kir::Answered::Kept { .. }))?;
+    let (of, _) = read_choice(|of, named| {
+        matches!(named, Named::Word(_)) && matches!(of, kir::Answered::Kept { .. })
+    })?;
     let word = word.to_owned();
     Some(kir::Cond::ChoseWord { of, word })
 }
 
 /// CR 608.2d: that the player bound to `member` was given `word`.
 pub(crate) fn given_word(member: u32, word: &str) -> Option<kir::Cond> {
-    let (of, _) = as_member(member, || read_choice(|_, named| *named == Named::Word))?;
+    // Only a word that was offered: another could never be true.
+    let offered =
+        |named: &Named| matches!(named, Named::Word(words) if words.iter().any(|w| w == word));
+    let (of, _) = as_member(member, || read_choice(|_, named| offered(named)))?;
     let word = word.to_owned();
     Some(kir::Cond::ChoseWord { of, word })
 }

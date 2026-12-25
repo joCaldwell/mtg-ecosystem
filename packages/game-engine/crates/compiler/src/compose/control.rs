@@ -91,8 +91,8 @@ macro_rules! may_fields {
             E::SwitchPt($effect) => $fields,
             E::Variant25($effect) => $fields,  // transform
             E::Variant52($effect) => $fields,  // keyword action
-            E::Variant105($effect) => $fields, // tap / untap
-            E::Variant111($effect) => $fields, // scry / surveil
+            E::Variant104($effect) => $fields, // tap / untap
+            E::Variant110($effect) => $fields, // scry / surveil
             _ => $other,
         }
     }};
@@ -126,6 +126,7 @@ use peel::Repeat;
 use peel::pays_x;
 pub(crate) use peel::peel_at;
 pub(crate) use peel::{announced_decider, may_decider, object_payment, reflexive_sacrifice};
+pub(super) use peel::{encloses, reads_choice};
 pub(super) use peel::{peel, peel_branch, peel_triggered, tests_chosen};
 
 fn reject<T>(detail: &str) -> Result<T, Failure> {

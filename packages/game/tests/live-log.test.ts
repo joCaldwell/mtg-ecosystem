@@ -91,7 +91,7 @@ test('public ballots are visible on resume and logged once as a vote progresses'
   const vote = { id: 0, turn: 3, source: { kind: 'spell' as const, oracle_id: 'bolt' }, options: ['death', 'torture'] };
   const first = { voter: 1, choice: 0 }, next = { voter: 0, choice: 1 };
   const a = view({ votes: [{ ...vote, ballots: [first] }] }), b = view({ votes: [{ ...vote, ballots: [first, next] }] });
-  assert.equal(voteProgress(b, new Map([[seatHandle(0), 'You']])), 'Seat 2 → death · You → torture');
+  assert.equal(voteProgress(b, b.votes![0]!.id, new Map([[seatHandle(0), 'You']])), 'Seat 2 → death · You → torture');
   assert.deepEqual(lines(read(view(), a, a, b)), ['Seat 2: Voted for death on [Zap]', 'You: Voted for torture on [Zap]']);
   // Ballots that arrive with what they decided still read first, and are counted.
   const cast = { stack: [spell('s', 0, { handle: 'k' })], objects: [card('s', 'bolt', stack)] }, [asked, voted, end] = steps(view(cast), view({ ...cast, votes: a.votes! }),
@@ -132,14 +132,17 @@ test('a look, an order and a card put from a hand into a library name only what 
 });
 
 test('the opening replays from its tally: mulligans, keeps and the kept hand', () => {
-  const setup = (players: [number, boolean, number][], phase: 'declare' | 'bottom' = 'declare') =>
-    view({ setup: { round: 0, phase, players: players.map(([player, kept, mulligans_taken]) => ({ player, kept, mulligans_taken })) } as NonNullable<View['setup']> });
+  const setup = (players: [number, boolean, number][], phase: 'declare' | 'bottom' = 'declare', at = [seat(0), seat(1), seat(2)]) =>
+    view({ players: at, setup: { round: 0, phase, players: players.map(([player, kept, mulligans_taken]) => ({ player, kept, mulligans_taken })) } as NonNullable<View['setup']> });
   const log = read(setup([[0, false, 1], [1, false, 0]]), setup([[0, false, 2], [1, true, 0]]), setup([[0, true, 2], [1, true, 0]], 'bottom'), view({ turn: 1 }));
   const [draw] = steps(view({ turn: 2, round: 2 }));
   const next = observeLog(log, log.scope, [{ ...draw!, events: [{ kind: 'drawn', player: 1, count: '2' }] }]);
   assert.deepEqual(next.rounds?.map(r => [r.round, r.seats[1]?.totals?.drawn]), [[0, 0], [1, 0], [2, 2]]);
   assert.equal(log.since, null);
   assert.deepEqual(lines(log), ['You: Mulliganed', 'You: Mulliganed', 'Seat 2: Kept 7', 'You: Kept 6']);
+  // CR 103.5c: between two players no mulligan is free.
+  const two = [seat(0), seat(1)];
+  assert.deepEqual(lines(read(setup([[0, false, 2], [1, true, 0]], 'declare', two), setup([[0, true, 2], [1, true, 0]], 'bottom', two))).at(-1), 'You: Kept 5');
   const panel = liveLogPanel(log, log.view!, metadata);
   assert.equal(panel.turns.length, 1);
   assert.equal(panel.turns[0]!.label, 'Opening');

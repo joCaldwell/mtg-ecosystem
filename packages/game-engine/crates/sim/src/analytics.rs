@@ -7,7 +7,9 @@ use mtg_core::{
     EventGroup, EvidenceRecord, Game, LandPlayChange, MoveOutcome, PlayerId, Prepared, QueryResult,
     QueryValue, ReplayJournal, SetupOutcome, TraceMode, TurnChange, TurnStep, Zone,
 };
-use mtg_core::{Answer, CardSetup, Observation, ScenarioConfig, StackId, TraceRecord};
+use mtg_core::{
+    Answer, CardSetup, Observation, ScenarioConfig, Seating, Seats, StackId, TraceRecord,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -23,10 +25,11 @@ pub struct AnalyticsProfile<'a> {
     pub name: &'a str,
     pub catalog: &'a Catalog,
     pub catalog_sha256: &'a str,
-    pub decks: [AnalyticsDeck; 4],
+    pub decks: Seats<AnalyticsDeck>,
 }
 
 /// Sorted commander designations and physical quantities, commanders included.
+#[derive(Default)]
 pub struct AnalyticsDeck {
     commanders: Vec<String>,
     cards: BTreeMap<String, u64>,
@@ -59,13 +62,13 @@ impl AnalyticsDeck {
 
 pub struct PodOutcome {
     pub index: usize,
-    pub slots: [usize; 4],
+    pub slots: Seats<usize>,
     pub starter: usize,
     pub terminal: bool,
     pub decision_capped: bool,
     pub budget_capped: bool,
     pub winner: Option<PlayerId>,
-    pub placements: [Option<usize>; 4],
+    pub placements: Seats<Option<usize>>,
     pub turns: u64,
     pub decisions: usize,
 }
@@ -78,7 +81,7 @@ pub(crate) fn verify_facts(
     boundary: u64,
     catalog: &Catalog,
     outcome: &PodOutcome,
-    expected: &[SeatFacts; 4],
+    expected: &Seats<SeatFacts>,
 ) -> Result<Game, String> {
     let mut game = Game::with_trace(prepared, TraceMode::Detailed);
     let mut sink = AnalyticsSink::new(catalog, game.config(), game.turn().number);
@@ -228,8 +231,8 @@ pub struct AnalyticsSink<'a> {
     catalog: &'a Catalog,
     cards: BTreeMap<CardId, CardSetup>,
     commanders: Vec<CardId>,
-    pub(crate) facts: [SeatFacts; 4],
-    probes: [BTreeMap<u64, ManaProbe>; 4],
+    pub(crate) facts: Seats<SeatFacts>,
+    probes: Seats<BTreeMap<u64, ManaProbe>>,
     casting: BTreeMap<StackId, (PlayerId, CardId)>,
     opening_complete: bool,
     turn: u64,
@@ -241,12 +244,12 @@ impl<'a> AnalyticsSink<'a> {
             catalog,
             cards: config.cards.iter().map(|c| (c.id, c.clone())).collect(),
             commanders: config.commanders.clone(),
-            facts: Default::default(),
-            probes: Default::default(),
+            facts: config.seating().seats(|_| SeatFacts::default()),
+            probes: config.seating().seats(|_| BTreeMap::new()),
             casting: Default::default(),
             opening_complete: false,
             turn: first_turn,
-            remaining: 4,
+            remaining: config.seating().len(),
         }
     }
 }
@@ -473,7 +476,7 @@ impl EventSink for AnalyticsSink<'_> {
     }
 }
 
-fn note_hand(facts: &mut [SeatFacts; 4], movement: &MoveOutcome, draw: DrawKind) {
+fn note_hand(facts: &mut Seats<SeatFacts>, movement: &MoveOutcome, draw: DrawKind) {
     for moved in movement.arrivals() {
         if let Zone::Hand { owner } = moved.destination {
             let row = &mut facts[seat(owner)];
@@ -517,17 +520,17 @@ impl CardStats {
     }
 }
 
-#[derive(Default)]
 struct DeckStats {
     attempts: u64,
     completed: u64,
     wins: u64,
     decision_capped: u64,
     budget_capped: u64,
-    placements: [u64; 5],
-    turn_order_attempts: [u64; 4],
-    turn_order_completed: [u64; 4],
-    turn_order_wins: [u64; 4],
+    /// Unplaced, then each rank.
+    placements: Vec<u64>,
+    turn_order_attempts: Seats<u64>,
+    turn_order_completed: Seats<u64>,
+    turn_order_wins: Seats<u64>,
     turns: u64,
     decisions: u64,
     completed_turns: u64,
@@ -539,6 +542,29 @@ struct DeckStats {
     unresolved_draws: u64,
 }
 impl DeckStats {
+    fn new(seating: Seating) -> Self {
+        let none = || seating.seats(|_| 0);
+        Self {
+            attempts: 0,
+            completed: 0,
+            wins: 0,
+            decision_capped: 0,
+            budget_capped: 0,
+            placements: vec![0; seating.len() + 1],
+            turn_order_attempts: none(),
+            turn_order_completed: none(),
+            turn_order_wins: none(),
+            turns: 0,
+            decisions: 0,
+            completed_turns: 0,
+            completed_decisions: 0,
+            first_commander_cast: BTreeMap::new(),
+            commander_never_cast: 0,
+            early: EarlyTurns::default(),
+            cards: BTreeMap::new(),
+            unresolved_draws: 0,
+        }
+    }
     fn add(
         &mut self,
         outcome: &PodOutcome,
@@ -621,15 +647,17 @@ pub(crate) fn write(
     seed_start: u32,
     rotation: bool,
     decision_limit: usize,
-    input: impl Iterator<Item = (PodOutcome, Option<[SeatFacts; 4]>)>,
+    input: impl Iterator<Item = (PodOutcome, Option<Seats<SeatFacts>>)>,
 ) -> Result<(), String> {
     let catalog = profile.catalog;
     require_headless_qualified(profile)?;
     let mut groups = BTreeMap::<String, (Vec<usize>, DeckStats)>::new();
-    let mut keys = Vec::with_capacity(4);
+    let seating = profile.decks.seating();
+    let mut keys = Vec::with_capacity(seating.len());
     for (slot, deck) in profile.decks.iter().enumerate() {
         let key = digest(&(&deck.commanders, &deck.cards))?;
-        let (slots, stats) = groups.entry(key.clone()).or_default();
+        let (slots, stats) =
+            (groups.entry(key.clone())).or_insert_with(|| (vec![], DeckStats::new(seating)));
         slots.push(slot);
         for id in deck.cards.keys() {
             stats.cards.entry(id.clone()).or_default();
@@ -647,13 +675,14 @@ pub(crate) fn write(
         }
         games += 1;
         completed += u64::from(outcome.terminal);
-        let facts = facts.map_or_else(|| std::array::from_fn(|_| None), |rows| rows.map(Some));
-        for (seat, facts) in facts.into_iter().enumerate() {
+        let facts = facts.map_or_else(|| seating.seats(|_| None), |rows| rows.map(Some));
+        for (player, facts) in seating.all().zip(facts) {
+            let seat = usize::from(player.0);
             let deck = &mut groups.get_mut(&keys[outcome.slots[seat]]).unwrap().1;
             deck.add(
                 &outcome,
-                (seat + 4 - outcome.starter) % 4,
-                outcome.winner == Some(PlayerId(seat as u8)),
+                seating.distance(seating.nth(outcome.starter), player),
+                outcome.winner == Some(player),
                 outcome.placements[seat],
                 facts,
             );
@@ -669,7 +698,7 @@ pub(crate) fn write(
         "pods": games, "terminal_pods": completed, "analytics_workers": workers,
         "definitions": {
             "win_rates": "Distinct completed pod seats. Rules draws count as nonwins. Unfinished seats contribute to cap/unfinished and observed length only.",
-            "placement": "Ranks 1–4 from committed loss waves. Simultaneous losses tie. Bucket 0 is unplaced.",
+            "placement": "Ranks from 1 from committed loss waves. Simultaneous losses tie. Bucket 0 is unplaced.",
             "opening": "Final kept opening cards after redraws and bottoming, including cards used for pregame actions.",
             "in_hand": "Opening cards and subsequent entries into that seat's hand, including draws, searches, and returns.",
             "drawn": "Post-setup draws into hand. Search, library selection, and look-top placement are not draws. Unclassified library entries are reported separately.",
@@ -697,8 +726,13 @@ fn reports(
         markdown_cell(profile.name)
     );
     summary.push_str("| Deck | Seats | Win | Mean rank | Unfinished | Decision cap | Mean turns | Mean decisions | Missed land | Mana blocked | Color blocked |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
-    let mut seats_md = String::from(
-        "\n| Deck | Seat 0 win | Seat 1 win | Seat 2 win | Seat 3 win | Mean first commander cast | Never cast commander |\n|---|---:|---:|---:|---:|---:|---:|\n",
+    let seating = profile.decks.seating();
+    let wins: String = (0..seating.len())
+        .map(|seat| format!(" Seat {seat} win |"))
+        .collect();
+    let mut seats_md = format!(
+        "\n| Deck |{wins} Mean first commander cast | Never cast commander |\n|---|{}\n",
+        "---:|".repeat(seating.len() + 2)
     );
     let mut cards_md = String::new();
     let mut decks = Vec::with_capacity(groups.len());
@@ -752,19 +786,12 @@ fn reports(
             .iter()
             .map(|(turn, count)| turn * count)
             .sum();
-        let seat_wr = std::array::from_fn::<_, 4, _>(|seat| {
-            percent(
-                stats.turn_order_wins[seat],
-                stats.turn_order_completed[seat],
-            )
-        });
+        let seat_wr: String = (stats.turn_order_wins.zip(&stats.turn_order_completed))
+            .map(|(wins, completed)| format!(" {} |", percent(*wins, *completed)))
+            .collect();
         writeln!(
             seats_md,
-            "| {label} | {} | {} | {} | {} | {} | {} |",
-            seat_wr[0],
-            seat_wr[1],
-            seat_wr[2],
-            seat_wr[3],
+            "| {label} |{seat_wr} {} | {} |",
             average(first_cast_turn_sum, first_casts),
             percent(stats.commander_never_cast, stats.completed)
         )
@@ -825,8 +852,8 @@ fn reports(
             "unfinished_rate": rate(unfinished, stats.attempts),
             "decision_cap_rate": rate(stats.decision_capped, stats.attempts),
             "budget_cap_rate": rate(stats.budget_capped, stats.attempts),
-            "placement_counts_0_to_4": stats.placements, "expected_placement": ratio(rank_sum, ranks),
-            "seat_order": (0..4).map(|position| json!({
+            "placement_counts": stats.placements, "expected_placement": ratio(rank_sum, ranks),
+            "seat_order": (0..seating.len()).map(|position| json!({
                 "seat": position, "attempts": stats.turn_order_attempts[position],
                 "win_rate": rate(stats.turn_order_wins[position], stats.turn_order_completed[position]),
             })).collect::<Vec<_>>(),

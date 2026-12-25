@@ -499,7 +499,6 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         }
         _ => return Err("invalid object collection mode".into()),
     };
-    let seating = &txn.state.rules.original_seating;
     let order = txn.apnap_seats().collect::<Vec<_>>();
     let position = |p: &PlayerId| order.iter().position(|q| q == p);
     let per_player = count.to_u32().unwrap_or(u32::MAX) as usize;
@@ -508,7 +507,7 @@ fn validate_collect(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Res
         || remaining
             .iter()
             .chain(chosen.iter().map(|(p, _)| p))
-            .any(|p| !seating.contains(p))
+            .any(|p| !txn.seating().has(*p))
         || remaining
             .windows(2)
             .any(|w| position(&w[0]) >= position(&w[1]))

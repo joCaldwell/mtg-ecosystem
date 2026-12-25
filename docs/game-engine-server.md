@@ -12,7 +12,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 `mtg-server admit-client` reads strict JSON from stdin, rejecting duplicate keys. [Request limits](../packages/game-server/src/start.rs) include the envelope.
 
-- `admit` checks four decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless.
+- `admit` checks two to six decks. Return each admitted deck or reject its seat. Dynamic inspections list deck issues and all card gaps. Dynamic precon `fill` replaces unplayable main-deck cards with basics in commander colours or Wastes if colourless.
 - Dynamic `check_board` returns all refusals. An empty checked list permits play. Request failures are separate. Never echo hidden cards.
 - `mtg-server playable` lists dynamic Oracle IDs with profile and catalog digest.
 
@@ -30,7 +30,7 @@ Limits pause play without deciding outcomes. At table capacity all seats receive
 
 ## Automated seats
 
-`mtg-server --worker DIR CATALOG ID MODES@PACE_MS [CONFIG]` takes four comma-separated modes (`person`, `bot`, `passive`). Deck opponents are bots. Boards choose bot or passive. `MULTIVERSE_BOT_PACE_MS` defaults to zero, maximum 10,000.
+`mtg-server --worker DIR CATALOG ID MODES@PACE_MS [CONFIG]` takes one comma-separated mode per seat (`person`, `bot`, `passive`). Deck opponents are bots. Boards choose bot or passive. `MULTIVERSE_BOT_PACE_MS` defaults to zero, maximum 10,000.
 
 [Policies](../packages/game-server/src/policy.rs) see only permitted observations and printed cards, never game state. Derive command ID and policy seed from the public decision token. Use the same decoder, revision and legality checks as humans. Replay durable answers without rerunning policies. Discard late answers. Try fallback and valid alternatives before pausing with `automation_failed`.
 

@@ -402,10 +402,18 @@ test('an offer, a choice as something resolves or a trigger\'s target shows what
   // Akroan Horse: a trigger that asks for a player in other words says what for.
   const horse = 'When this creature enters, an opponent gains control of it.';
   assert.equal(choiceNote(seats, { prompt: 'Choose an opponent', instruction: { source_block: 1, text: horse }, source: { kind: 'triggered', oracle_id: 'o', text: horse } }), horse);
-  const vote = { ...offer([]), reason: { reason: 'choose_value', kind: 'vote' } } as unknown as Decision, council = 'Each player votes for time or knowledge. If time gets more votes, take an extra turn.';
-  assert.equal(choiceNote(vote, { prompt: 'Vote for an outcome', instruction: { source_block: 0, text: council } }), council);
+  const vote = { ...offer([]), reason: { reason: 'choose_value', kind: 'word' } } as unknown as Decision, council = 'Each player votes for time or knowledge. If time gets more votes, take an extra turn.';
+  assert.equal(choiceNote(vote, { vote: 0, prompt: 'Vote for an outcome', instruction: { source_block: 0, text: council } }), council);
   const aim = { ...seats, reason: { reason: 'targets', specs: [] } } as unknown as Decision, line = 'When you do, target creature can\'t block this turn.';
   assert.deepEqual((['triggered', 'spell'] as const).map((kind) => choiceNote(aim, { prompt: 'Choose a target', source: { kind, oracle_id: 'o', text: line } })), [line, null]);
+  // Nasty End: the card a cost takes decides what the rest does.
+  const paid = (reason: string, kind: 'spell' | 'activated', text: string) => choiceNote({ ...seats, reason: { reason } } as unknown as Decision, { prompt: 'Sacrifice a creature', source: { kind, oracle_id: 'o', text } });
+  const end = 'Draw two cards. If the sacrificed creature was legendary, draw three cards instead.', extra = 'As an additional cost to cast this spell, sacrifice a creature.';
+  assert.deepEqual([paid('sacrifice_cost', 'spell', `${extra}\n${end}`), paid('sacrifice_cost', 'spell', `${extra}\nDraw two cards.`), paid('chosen_object_cost', 'activated', `Sacrifice a creature: ${end}`)], [end, null, end]);
+  // Library of Lat-Nam asks for a player, not a mode; a long question about another spell's targets is read whole.
+  const modes = 'Draw three cards at the beginning of the next end step · Search your library for a card', whole = 'Change the target of Asmoranomardicadaistinaculdacar';
+  assert.equal(choiceNote({ ...seats, reason: { reason: 'choose_modes' } } as unknown as Decision, { prompt: 'Choose an opponent, who chooses one', detail: modes }), modes);
+  assert.equal(choiceNote({ ...seats, reason: { reason: 'choose_value' } } as unknown as Decision, { prompt: 'Change the target', detail: whole, slots: [{ name: 'a', original: { text: 'Bear' } }] as never }), whole);
   assert.deepEqual([saysName(prompt, "Agent's Toolkit"), saysName('Choose an option', 'Opt')], [true, false]);
 });
 

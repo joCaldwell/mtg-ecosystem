@@ -265,9 +265,7 @@ fn asking_order(
     let [first] = txn.control_players(task, start)?[..] else {
         return Err("a choice in turn order starts with one player".into());
     };
-    Ok((0..4)
-        .map(|offset| PlayerId((first.0 + offset) % 4))
-        .collect())
+    Ok(txn.seating().from(first).collect())
 }
 
 fn progress(task: &mut Task) -> Result<(&mut Vec<Asked>, &mut Vec<ChoiceAnswer>), String> {
@@ -925,8 +923,7 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
         (Some(record), ChoiceDomain::Words { words })
             if choice.vote()
                 && txn.own_ballots(*record, Some(words))? == answers
-                && (0..4)
-                    .map(PlayerId)
+                && (txn.seating().all())
                     .filter(|seat| txn.is_live(*seat))
                     .all(|seat| {
                         remaining.iter().any(|asked| asked.for_ == seat)

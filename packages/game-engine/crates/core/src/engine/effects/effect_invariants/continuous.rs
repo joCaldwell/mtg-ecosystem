@@ -4,8 +4,8 @@ use super::replacement::valid_move_incarnation;
 use crate::engine::effects::characteristics;
 use crate::engine::kir::NamedStep;
 use crate::engine::{
-    Instruction, ObjectId, PlayerId, Quantity, ResolvedChange, ResolvedEffect, ResolvedEffectKind,
-    RulesTxn, SpellProgram, Zone, resolution_triggers, tokens,
+    Instruction, ObjectId, Quantity, ResolvedChange, ResolvedEffect, ResolvedEffectKind, RulesTxn,
+    SpellProgram, Zone, resolution_triggers, tokens,
 };
 use mtg_contracts::kir::{
     Amount, Change, ChoiceDomain, ColorsValue, Lasting, Lasts, Node, Past, PlayerExpr, Ref,
@@ -29,7 +29,7 @@ pub(super) fn validate_exchange_control(
         && matches!(
             saved,
             [ResolvedChange::Exchange { controllers }]
-                if matches!(controllers.as_slice(), [a, b] if a != b && a.0 < 4 && b.0 < 4)
+                if matches!(controllers.as_slice(), [a, b] if a != b && txn.seating().has(*a) && txn.seating().has(*b))
         )
 }
 
@@ -505,9 +505,9 @@ pub(super) fn valid_entry_effect(
                 o.id.incarnation > id.incarnation
                     || (o.id == *id
                         && o.zone == Zone::Battlefield
-                        && (0..4).all(|v| {
-                            txn.object_handle_id(PlayerId(v), *id)
-                                == Ok(&effect.target_handles[v as usize])
+                        && txn.seating().all().all(|viewer| {
+                            txn.object_handle_id(viewer, *id).ok()
+                                == effect.member_handle(txn.seating(), 0, viewer)
                         }))
             },
         )

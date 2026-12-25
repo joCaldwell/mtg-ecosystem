@@ -292,8 +292,7 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
             Some(mover) => entry_question(txn, task, *mover, objects, hosts, paid, revealed)?,
             None => return Err("missing entry controller".into()),
         };
-        let mut seats = txn.state.rules.original_seating.iter();
-        let departed = seats.any(|&seat| !txn.is_live(seat));
+        let departed = txn.seating().all().any(|seat| !txn.is_live(seat));
         let stale = |owner| Some(owner) != *controller && !departed;
         if !orders.is_empty() || asked.is_some_and(|(owner, _)| stale(owner)) {
             return Err("invalid owner return progress".into());

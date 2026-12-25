@@ -9,6 +9,8 @@ use mtg_contracts::kir::PlayerCounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{catalog, check, exec, record, reject_forged, setup};
 
+const PHYREXIAN_REVOKER: &str = record!(witness_only "786b3657-b595-4b38-83f2-d40915e51e2b");
+const SOL_RING: &str = record!("6ad8011d-3471-4369-9d68-b264cc027487");
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
 const SWIFTFOOT_BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
@@ -81,7 +83,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
             cards.map(row).collect::<Vec<_>>()
         };
         let command = list(Zone::Command { owner });
-        BoardSeat::Playing(Box::new(BoardPlayer {
+        BoardPlayer {
             life: 40.into(),
             starting_life: 40.into(),
             counters: Default::default(),
@@ -101,7 +103,7 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
             exile: list(Zone::Exile),
             command,
             unexplained: vec![],
-        }))
+        }
     };
     let on_battlefield = config.cards.iter().filter(|c| c.zone == Zone::Battlefield);
     let battlefield = on_battlefield.map(|card| BoardPermanent {
@@ -134,9 +136,10 @@ fn sent_as(config: &ScenarioConfig) -> BoardStart {
         unexplained: vec![],
     });
     BoardStart {
-        seats: [0, 1, 2, 3].map(|n| seat(PlayerId(n))),
+        seats: config.seating().seats(seat),
         active: PlayerId(2),
         turn: 6,
+        round: 2,
         step: config.initial.turn_step,
         lands_played: 0,
         monarch: None,
@@ -153,10 +156,7 @@ fn on_board(raws: &[&str], places: &str) -> (Catalog, BoardStart) {
 }
 
 fn player(board: &mut BoardStart, seat: usize) -> &mut BoardPlayer {
-    match &mut board.seats[seat] {
-        BoardSeat::Playing(player) => player,
-        BoardSeat::Unused => panic!("seat {seat} is unused"),
-    }
+    &mut board.seats[seat]
 }
 
 fn host(card: &str) -> Option<BoardHost> {
@@ -216,7 +216,7 @@ fn cover(board: &mut BoardStart, top: usize) {
 /// Admit `board` with the cards of `from` it needs.
 fn admit(from: &Catalog, board: &BoardStart) -> Result<Prepared, BoardAdmissionError> {
     let cards = board_catalog(from, board).unwrap();
-    Prepared::admit_board(cards, board.clone(), [7; 32])
+    Prepared::admit_board(cards, board.clone(), [7; 32], None)
 }
 
 #[track_caller]
@@ -622,37 +622,44 @@ fn tokens_load_with_what_their_facts_say_and_nothing_enters() {
     g.checked_recoverable();
 }
 
+/// CR 800.4a: who left the game is on no board kept from it, and the board
+/// names the others by their place on it.
 #[test]
-fn unused_seats_are_skipped_until_the_one_opponent_loses() {
-    let cards = catalog(&[TECTONIC_HAZARD]);
-    let mut built = Board::from_catalog(cards.clone(), "board").libraries("Island", 3);
-    built = built.battlefield(3, "Colossal Dreadmaw");
-    built = built.battlefield(3, "Mountain").hand(3, "Tectonic Hazard");
-    let mut board = sent(built);
-    [board.seats[1], board.seats[2]] = [BoardSeat::Unused, BoardSeat::Unused];
-    (board.active, board.turn) = (PlayerId(3), 24);
-    player(&mut board, 0).life = 13.into();
+fn a_board_kept_after_a_player_left_has_only_the_others() {
+    let places = "players=3; 0>2B Colossal Dreadmaw; 0B Grizzly Bears; 1B Sol Ring; 2B Mountain; \
+                  2H Tectonic Hazard; 2C Isamaru, Hound of Konda; libs Island*3";
+    let (cards, mut board) = on_board(&[TECTONIC_HAZARD], places);
+    player(&mut board, 1).life = 1.into();
+    board.monarch = Some(PlayerId(2));
+    let [dreadmaw, bears, ..] = &mut board.battlefield[..] else {
+        panic!()
+    };
+    dreadmaw.goaded_by = vec![PlayerId(0), PlayerId(1)];
+    bears.goaded_by = vec![PlayerId(2)];
+    let damage = [(PlayerId(0), 4.into()), (PlayerId(1), 3.into())];
+    player(&mut board, 2).commanders[0].damage = damage.into();
     let mut g = start(&cards, &board);
-    let [dreadmaw, hazard] =
-        ["Colossal Dreadmaw", "Tectonic Hazard"].map(|name| id(&g, &cards, 3, name));
-    // CR 800.4a: a seat that left is no opponent, defends nothing, is never asked.
-    exec(&mut g, &format!("play {hazard} check; to Attackers"));
-    check(&g, "life 0=12; life 1=40; life 2=40");
-    assert_eq!(g.turn().round, 6);
-    let offered = g.req().candidates;
-    let defenders = (offered.iter()).filter(|c| matches!(c, Candidate::Player { .. }));
-    assert_eq!(defenders.count(), 1);
-    exec(&mut g, &format!("atk {dreadmaw}->0"));
-    g.pass_until(|g, d| {
-        assert!([0, 3].contains(&d.player.0));
-        g.turn().number == 25
-    });
-    assert_eq!(g.turn().round, 7);
-    g.checked_recoverable();
-    // CR 104.2a.
-    exec(&mut g, &format!("to_turn 3; atk {dreadmaw}->0; to End"));
-    let (end, winner) = (Driver::settle(&mut g, u64::MAX), PlayerId(3));
-    assert_eq!(end, Advance::Finished { winner });
+    let hazard = id(&g, &cards, 2, "Tectonic Hazard");
+    exec(&mut g, &format!("play {hazard} check; settle_stack"));
+    let out = exported(&g);
+    assert_eq!(out.seats, [PlayerId(0), PlayerId(2)]);
+    let mut kept = out.board;
+    assert_eq!((kept.seats.len(), kept.active), (2, PlayerId(1)));
+    assert_eq!((kept.round, kept.monarch), (2, Some(PlayerId(1))));
+    let [dreadmaw, bears, mountain] = &kept.battlefield[..] else {
+        panic!("Sol Ring left with its owner");
+    };
+    let sides = [dreadmaw, bears, mountain].map(|p| (p.owner.0, p.controller.0));
+    assert_eq!(sides, [(0, 1), (0, 0), (1, 1)]);
+    let goads = [dreadmaw, bears].map(|p| p.goaded_by.clone());
+    assert_eq!(goads, [[PlayerId(0)], [PlayerId(1)]]);
+    let taken = player(&mut kept, 1).commanders[0].damage.clone();
+    assert_eq!(taken, [(PlayerId(0), 4.into())].into());
+    // The next turn is seat 0's, and starts a round.
+    let mut g = loaded_as_sent(&cards, &kept);
+    let dreadmaw = id(&g, &cards, 0, "Colossal Dreadmaw");
+    exec(&mut g, &format!("atk {dreadmaw}->0; to_turn 0"));
+    assert_eq!((g.turn().round, g.live_players().len()), (3, 2));
 }
 
 #[test]
@@ -700,12 +707,10 @@ fn every_fault_is_listed_then_what_the_first_check_would_do() {
     let rows = ["0", "2"].map(|at| (card(at), BadValue));
     assert_eq!(refused(&cards, &board), rows);
 
+    // Two players are left of the four its turn and its cards name.
     let mut board = sound.clone();
-    board.seats[..3].fill(BoardSeat::Unused);
-    let bad = |at| (at, BoardRefusalCode::BadReference);
-    let alone = (BoardSubject::Board, BoardRefusalCode::NoOpponent);
-    let [a, b, c] = ["0", "1", "2"].map(|n| bad(card(n)));
-    let rows = vec![bad(BoardSubject::Board), alone, a, b, c];
+    board.seats = Seats::from_vec(board.seats.as_slice()[..2].to_vec()).unwrap();
+    let rows = [BoardSubject::Board, card("3")].map(|at| (at, BadReference));
     assert_eq!(refused(&cards, &board), rows);
 
     for (back_face, face_down) in [(true, None), (false, Some(BoardFaceDown::Disguise))] {
@@ -757,16 +762,17 @@ fn a_remembered_choice_is_asked_for_then_works() {
     let mut board = sent(built.libraries("Island", 3));
     board.battlefield[4].face_down = Some(BoardFaceDown::Manifest);
     let asks = |at, ask| (card(at), RemembersChoice { asks: vec![ask] });
+    let listed = |answers| BoardAsk::Listed { answers };
     let color = |color| VisibleAnswer::Color { color };
     let creature = |kind: &str| VisibleAnswer::CreatureType { kind: kind.into() };
     let word = |word: &str| VisibleAnswer::Word { word: word.into() };
     let grove = asks(
         "1",
-        [Color::W, Color::U, Color::B, Color::R].map(color).into(),
+        listed([Color::W, Color::U, Color::B, Color::R].map(color).into()),
     );
     let types = kir::CreatureType::all().map(|kind| creature(kind.name()));
-    let banner = asks("2", types.collect());
-    let siege = asks("3", ["Khans", "Dragons"].map(word).into());
+    let banner = asks("2", listed(types.collect()));
+    let siege = asks("3", listed(["Khans", "Dragons"].map(word).into()));
     assert_eq!(refused(&cards, &board), [grove.clone(), banner, siege]);
 
     board.battlefield[0].remembered = vec![color(Color::G)];
@@ -788,6 +794,28 @@ fn a_remembered_choice_is_asked_for_then_works() {
     g.checked_recoverable();
 }
 
+/// CR 201.4, 607.2d: a name is asked for by its filter, and one given in a game
+/// is kept with the board.
+#[test]
+fn a_named_card_is_asked_for_and_kept() {
+    let raws = [PHYREXIAN_REVOKER, SOL_RING];
+    let (cards, mut board) = on_board(&raws, "2B Phyrexian Revoker; 2B Sol Ring; libs Mountain*3");
+    let named = |name: &str| vec![VisibleAnswer::CardName { name: name.into() }];
+    let filter = serde_json::from_str(r#"{"without":["land"]}"#).unwrap();
+    let asks = vec![BoardAsk::CardName { filter }];
+    let asked = [(card("0"), RemembersChoice { asks })];
+    for remembered in [vec![], named("Forest"), named("No Such Card")] {
+        board.battlefield[0].remembered = remembered;
+        assert_eq!(refused(&cards, &board), asked);
+    }
+    board.battlefield[0].remembered = named("Sol Ring");
+    let mut g = start(&cards, &board);
+    let ring = id(&g, &cards, 2, "Sol Ring");
+    exec(&mut g, &format!("chk can_mana {ring}=n"));
+    let out = exported(&g);
+    assert_eq!((out.dropped, out.board), (vec![], board));
+}
+
 #[test]
 fn a_loaded_board_exports_as_it_was_sent() {
     let raws = [
@@ -806,7 +834,6 @@ fn a_loaded_board_exports_as_it_was_sent() {
                   2H Lightning Bolt; 3H Forest; 3E Brazen Borrower; 2E Demon Bolt; 0E Sol Ring; \
                   2C Isamaru, Hound of Konda; 0G Realmwalker; 0G Forest; libs Mountain*3";
     let (cards, mut board) = on_board(&raws, places);
-    board.seats[1] = BoardSeat::Unused;
     board.lands_played = 1;
     board.monarch = Some(PlayerId(3));
     let maker = oracle_id(&cards, "Spiked Corridor");
@@ -1264,11 +1291,18 @@ fn a_phased_out_permanent_that_returns_otherwise_is_named() {
     for seat in [0, 2, 3] {
         player(&mut board, seat).mana = [(Color::U, 3.into()), (Color::R, 4.into())].into();
     }
-    let run = |game: &mut Game, script: &str| {
+    // `seats`: which of the first game's players each seat of `game` is.
+    let run = |game: &mut Game, seats: &[PlayerId], script: &str| {
+        let place = |seat| seats.iter().position(|kept| *kept == PlayerId(seat));
         let used = named.iter().filter(|(tag, ..)| script.contains(tag));
-        let script = used.fold(script.to_owned(), |script, (tag, seat, name)| {
-            script.replace(tag, &id(game, &cards, *seat, name).to_string())
-        });
+        let next = place(1).unwrap().to_string();
+        let script = used.fold(
+            script.replace("NEXT", &next),
+            |script, (tag, seat, name)| {
+                let seat = place(*seat).unwrap() as u8;
+                script.replace(tag, &id(game, &cards, seat, name).to_string())
+            },
+        );
         exec(game, &script);
     };
     let play = |spell, target| format!("cast {spell}; t {target}; finish; settle_stack; ");
@@ -1279,7 +1313,7 @@ fn a_phased_out_permanent_that_returns_otherwise_is_named() {
     let freed = "to_turn 3; to_turn 2; to Main; play NATURALIZE t=CONTROL check; chk ctrl ";
     let (given, own) = (&format!("{freed}GIVEN="), &format!("{freed}OWN="));
     let boots = "to_turn 3; chk phased BOOTS=";
-    let sooner = "to_turn 1; chk phased DREADMAW=";
+    let sooner = "to_turn NEXT; chk phased DREADMAW=";
     let theirs = "to_turn 0; chk phased DREADMAW=n; chk ctrl DREADMAW=";
     let (gone, ended) = ("concede 0; req", "to_turn 3; to Main");
     let phase_in = |at| vec![(card(at), DropKind::PhaseIn)];
@@ -1292,14 +1326,16 @@ fn a_phased_out_permanent_that_returns_otherwise_is_named() {
         (held("OWN"), vec![], own, "0", "0"),
     ] {
         let mut g = start(&cards, &board);
-        run(&mut g, &script);
+        let all: Vec<_> = g.seating().all().collect();
+        run(&mut g, &all, &script);
         let out = exported(&g);
         let rows = out.dropped.iter().map(|row| (row.at.clone(), row.kind));
         let kinds = [DropKind::LastingEffect, DropKind::PhaseIn];
         let rows: Vec<_> = rows.filter(|(_, kind)| kinds.contains(kind)).collect();
         assert_eq!(rows, named, "{script}");
-        run(&mut g, &format!("{then}{here}"));
-        run(&mut start(&cards, &out.board), &format!("{then}{loaded}"));
+        run(&mut g, &all, &format!("{then}{here}"));
+        let mut kept = start(&cards, &out.board);
+        run(&mut kept, &out.seats, &format!("{then}{loaded}"));
     }
 }
 

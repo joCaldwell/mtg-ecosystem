@@ -103,10 +103,7 @@ pub fn propose(
         world_index,
         attempt,
     ))?);
-    let mut seats = std::array::from_fn(|_| SeatHypothesis {
-        hidden_hand: vec![],
-        ordered_library: vec![],
-    });
+    let mut seats = view.seating().seats(|_| SeatHypothesis::default());
     for (seat, hypothesis) in seats.iter_mut().enumerate() {
         check()?;
         let player = view

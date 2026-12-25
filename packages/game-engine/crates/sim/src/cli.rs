@@ -243,11 +243,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("bench-pods") => pod_cli::bench(build, &args[1..])?,
         Some("match-game") if args.len() == 5 && args[3] == "--journal-dir" => {
             let index: u32 = args[2].parse()?;
-            let config = mtg_core::MatchConfig::for_profile(
+            let mut config = mtg_core::MatchConfig::for_profile(
                 &args[1],
                 play::seed_for(&args[1], index),
-                PlayerId((index % 4) as u8),
+                PlayerId(0),
             )?;
+            config.starting_player = config.decks.seating().nth(index as usize);
+            let mulligans = crate::pod_cli::planned_mulligans(config.decks.seating(), index);
             let profile = mtg_core::match_profile(&args[1]).ok_or("unknown match profile")?;
             recorded_game(Path::new(&args[4]), |record| {
                 play::run(
@@ -255,7 +257,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     profile.catalog(),
                     config,
                     Policy::Develop,
-                    std::array::from_fn(|p| ((index as usize + p) % 3) as u8),
+                    mulligans,
                     1024,
                     None,
                     record,

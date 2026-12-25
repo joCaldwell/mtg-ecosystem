@@ -6,7 +6,9 @@ use mtg_view::{Answer, Shape, VisibleAnswer, VisibleChoice};
 use serde::{Deserialize, Serialize};
 
 use super::PendingInput;
+use super::board::BoardAsk;
 use super::kir::{Asked, ChoiceAnswer, Picked};
+use super::naming::Nameable;
 use super::{
     AttachmentHost, Candidate, CardId, CopiedValues, Object, ObjectBefore, ObjectId, PlayerId,
     Rules, RulesTxn, Zone, publish,
@@ -495,34 +497,81 @@ pub(in crate::engine) fn picked_value(input: &PendingInput) -> Result<PickedValu
     })
 }
 
-/// Every answer to each choice made as a permanent with this face enters, in
-/// print order; `None` if a running game must list some.
-pub(in crate::engine) fn entry_asks(face: &Definition) -> Option<Vec<Vec<VisibleAnswer>>> {
-    let shown = |value| answer_shown(&Picked::Value(value));
+/// What each choice made as a permanent with this face enters asks, in print
+/// order; `None` if only a running game can offer one's answers.
+pub(in crate::engine) fn entry_asks(face: &Definition) -> Option<Vec<BoardAsk>> {
     (face.entry_choices())
-        .map(|choice| listed(&choice.domain)?.into_iter().map(shown).collect())
+        .map(|choice| {
+            Some(match &choice.domain {
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CardName { filter },
+                } => BoardAsk::CardName {
+                    filter: filter.clone(),
+                },
+                &ChoiceDomain::Value {
+                    kind: ValueDomain::Number { minimum, maximum },
+                } => BoardAsk::Number { minimum, maximum },
+                domain => BoardAsk::Listed {
+                    answers: (listed(domain)?.into_iter())
+                        .map(|value| answer_shown(&Picked::Value(value)))
+                        .collect::<Option<_>>()?,
+                },
+            })
+        })
         .collect()
 }
 
-/// Whether `given` answers each of `asks`.
-pub(in crate::engine) fn answers_all(asks: &[Vec<VisibleAnswer>], given: &[VisibleAnswer]) -> bool {
-    asks.len() == given.len()
-        && asks
-            .iter()
-            .zip(given)
-            .all(|(ask, answer)| ask.contains(answer))
+/// What `given` picks from the domain of an entry choice, whatever cards have
+/// a name it gives; `None` if it is no answer.
+fn entry_answer(domain: &ChoiceDomain, given: &VisibleAnswer) -> Option<Picked> {
+    let value = match given {
+        VisibleAnswer::CardName { name } => PickedValue::CardName { name: name.clone() },
+        VisibleAnswer::Number { number } => PickedValue::Number {
+            number: number.clone(),
+        },
+        _ => {
+            let mut listed = listed(domain)?.into_iter().map(Picked::Value);
+            return listed.find(|picked| answer_shown(picked).as_ref() == Some(given));
+        }
+    };
+    let fits = matches!(domain, ChoiceDomain::Value { kind } if value.within(kind));
+    fits.then_some(Picked::Value(value))
 }
 
-/// The answers `given` to the choices of `face`, by link.
+/// Whether `given` answers each choice made as a permanent with this face
+/// enters.
+pub(in crate::engine) fn answers_all(
+    face: &Definition,
+    given: &[VisibleAnswer],
+    names: &Nameable<'_>,
+) -> bool {
+    let answers = |(domain, answer): (&ChoiceDomain, &VisibleAnswer)| {
+        entry_answer(domain, answer).is_some()
+            && match (domain, answer) {
+                (
+                    ChoiceDomain::Value {
+                        kind: ValueDomain::CardName { filter },
+                    },
+                    VisibleAnswer::CardName { name },
+                ) => names.fits(name, filter),
+                _ => true,
+            }
+    };
+    face.entry_choices().count() == given.len()
+        && (face.entry_choices().map(|choice| &choice.domain))
+            .zip(given)
+            .all(answers)
+}
+
+/// The answers `given` to the choices of `face`, by link. Admission has
+/// judged the names.
 pub(in crate::engine) fn entry_given(
     face: &Definition,
     given: &[VisibleAnswer],
 ) -> Result<Vec<(u32, Picked)>, String> {
     (face.entry_choices().zip(given))
         .map(|(choice, answer)| {
-            (listed(&choice.domain).into_iter().flatten())
-                .map(Picked::Value)
-                .find(|picked| answer_shown(picked).as_ref() == Some(answer))
+            entry_answer(&choice.domain, answer)
                 .map(|picked| (choice.link, picked))
                 .ok_or_else(|| "no such answer to an entry choice".into())
         })

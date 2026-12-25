@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Gallery } from './Gallery.tsx';
 import type { GalleryDisplay } from './gallery-display.ts';
 import { PlayContext, usePlay } from './play-context.ts';
@@ -15,12 +15,21 @@ export interface NamesFound {
 }
 export type NameSearch = (text: string, signal: AbortSignal) => Promise<NamesFound | null>;
 
+/** What may be named (CR 201.4a): "nonland card", "card other than a basic land". */
+export function nameRule({ card_type, without = [], not_basic_land }: { readonly card_type?: string | null | undefined; readonly without?: readonly string[] | undefined; readonly not_basic_land?: boolean | undefined }): string {
+  const kinds = [...without.map((type) => `non${type}`), ...(card_type ? [card_type] : [])];
+  return `${kinds.length ? `${kinds.join(', ')} ` : ''}card${not_basic_land ? ' other than a basic land' : ''}`;
+}
+
 /** A pause in typing before the host is asked. */
 const TYPING_MS = 120;
+/** What answers Enter itself while a name is picked. */
+const KEEPS_ENTER = 'input, textarea, select, button, a[href], summary, [contenteditable], [role="button"], [role="combobox"], [role="option"], [role^="menuitem"], [role="menu"], [role="dialog"], dialog';
 
 /** "Name a card" (NAME-CARD-MOCK, option A): any card's name, found by the
  * host as it is typed. Before that, `quick` offers cards the viewer can see.
- * Space types a space, so Enter confirms the picked name. */
+ * Space types a space, so Enter confirms the picked name, wherever the focus
+ * is: a click leaves none on the card it picked. */
 export function NameCards({ rule, only, quick, captions, search, picked, onPick, onConfirm, display, onDisplay }: {
   /** What may be named, such as "Any nonland card, in this game or not". */
   readonly rule: string;
@@ -63,14 +72,27 @@ export function NameCards({ rule, only, quick, captions, search, picked, onPick,
     } };
   }, [play, cards, picked, onPick]);
 
-  const key = (e: KeyboardEvent) => {
-    if (e.key !== 'Enter' || e.repeat || e.nativeEvent.isComposing || picked === null) return;
-    const on = (e.target as HTMLElement).closest<HTMLElement>('input, [data-play-card]');
-    if (!on || (on.dataset.playCard !== undefined && on.dataset.candidate !== 'picked')) return;
-    e.preventDefault();
-    e.stopPropagation();
-    onConfirm();
-  };
+  const root = useRef<HTMLDivElement>(null);
+  const confirm = useRef<(() => void) | null>(null);
+  confirm.current = picked === null ? null : onConfirm;
+  useEffect(() => {
+    const owner = root.current?.ownerDocument;
+    if (!owner) return;
+    // Another button or field keeps its Enter; this panel's search field and
+    // picked card confirm.
+    function key(e: KeyboardEvent) {
+      if (e.key !== 'Enter' || e.repeat || e.isComposing || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !confirm.current) return;
+      const on = (e.target as Element).closest<HTMLElement>(KEEPS_ENTER);
+      if (on && !(root.current?.contains(on) && (on.matches('input') || on.dataset.candidate === 'picked'))) return;
+      // A menu opened by mouse takes no focus: its Enter is not this question's.
+      if (owner!.querySelector('dialog[open], [popover]:popover-open:not([data-play-peek], [data-play-landing])')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      confirm.current();
+    }
+    owner.addEventListener('keydown', key, true);
+    return () => owner.removeEventListener('keydown', key, true);
+  }, []);
   const count = !asked ? `${cards.length} ${cards.length === 1 ? 'card' : 'cards'} you can see`
     : !names ? '' : `${names.total > cards.length ? `${cards.length} of ` : ''}${names.total} ${names.total === 1 ? 'name' : 'names'}`;
   const none = !asked ? <p>Type the name of any card.</p>
@@ -79,7 +101,7 @@ export function NameCards({ rule, only, quick, captions, search, picked, onPick,
     : names.misfit ? <><p>{names.misfit}</p>{only && <p>{only}</p>}</>
     : <p>No card has “{found!.text}” in its name.</p>;
   return <PlayContext.Provider value={naming}>
-    <div style={{ display: 'contents' }} onKeyDownCapture={key}>
+    <div ref={root} style={{ display: 'contents' }}>
       <Gallery title="Name a card" detail={rule} cards={cards} zone="pick" search display={display} onDisplay={onDisplay}
         finder={{ text, onText: (next) => { setText(next); if (picked !== null) onPick(null); }, placeholder: 'Type a card name', count, none, captions: asked ? undefined : captions }} />
     </div>

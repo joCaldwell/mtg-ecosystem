@@ -20,7 +20,7 @@ pub enum Mode {
 #[serde(deny_unknown_fields)]
 pub struct ScenarioConfig {
     pub mode: Mode,
-    pub players: u8,
+    pub players: PlayerCount,
     pub profile: String,
     pub commanders: Vec<CardId>,
     pub cards: Vec<CardSetup>,
@@ -30,7 +30,7 @@ pub struct ScenarioConfig {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioInitial {
-    pub life: [Quantity; 4],
+    pub life: Seats<Quantity>,
     pub turn_step: TurnStep,
     /// Exact initial library membership and order for each seat.
     pub libraries: BTreeMap<PlayerId, Vec<CardId>>,
@@ -39,42 +39,54 @@ pub struct ScenarioInitial {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<[u8; 32]>,
 }
-impl Default for ScenarioInitial {
-    fn default() -> Self {
+impl ScenarioInitial {
+    /// CR 103.4, 903.7: every player at 40 life, with an empty library.
+    pub fn new(seating: Seating) -> Self {
         Self {
-            life: std::array::from_fn(|_| Quantity::from(40)),
+            life: seating.seats(|_| Quantity::from(40)),
             turn_step: TurnStep::PostcombatMain,
-            libraries: Self::library_orders([&[], &[], &[], &[]]),
+            libraries: seating.all().map(|seat| (seat, vec![])).collect(),
             seed: None,
         }
     }
-}
-impl ScenarioInitial {
-    pub(crate) fn library_orders(orders: [&[u32]; 4]) -> BTreeMap<PlayerId, Vec<CardId>> {
-        orders
-            .into_iter()
-            .enumerate()
-            .map(|(seat, cards)| {
-                (
-                    PlayerId(seat as u8),
-                    cards.iter().copied().map(CardId).collect(),
-                )
-            })
-            .collect()
+    /// One player for each library.
+    pub(crate) fn dealt<const N: usize>(libraries: [&[u32]; N]) -> Self {
+        let libraries = Seats::from(libraries);
+        let mut initial = Self::new(libraries.seating());
+        for (seat, cards) in libraries.by_seat() {
+            let cards = cards.iter().copied().map(CardId).collect();
+            initial.libraries.insert(seat, cards);
+        }
+        initial
     }
 }
 impl ScenarioConfig {
-    pub fn turns_permanents() -> Self {
+    pub fn of(
+        mode: Mode,
+        profile: String,
+        initial: ScenarioInitial,
+        commanders: Vec<CardId>,
+        cards: Vec<CardSetup>,
+    ) -> Self {
         Self {
-            initial: ScenarioInitial {
-                libraries: ScenarioInitial::library_orders([&[4], &[5], &[6], &[7]]),
-                ..ScenarioInitial::default()
-            },
-            mode: Mode::Scenario,
-            players: 4,
-            profile: "four-seat-turns-permanents-v1".into(),
-            commanders: vec![],
-            cards: (0..8)
+            mode,
+            players: initial.life.seating().count(),
+            profile,
+            commanders,
+            cards,
+            initial,
+        }
+    }
+    pub fn seating(&self) -> Seating {
+        self.players.into()
+    }
+    pub fn turns_permanents() -> Self {
+        Self::of(
+            Mode::Scenario,
+            "four-seat-turns-permanents-v1".into(),
+            ScenarioInitial::dealt([&[4], &[5], &[6], &[7]]),
+            vec![],
+            (0..8)
                 .map(|id| {
                     let owner = PlayerId(if id < 5 { 0 } else { (id - 4) as u8 });
                     CardSetup {
@@ -90,7 +102,7 @@ impl ScenarioConfig {
                     }
                 })
                 .collect(),
-        }
+        )
     }
 
     pub fn casting_reversal() -> Self {
@@ -146,13 +158,12 @@ impl ScenarioConfig {
         config
     }
     pub fn land_return() -> Self {
-        Self {
-            initial: ScenarioInitial::default(),
-            mode: Mode::Scenario,
-            players: 4,
-            profile: SCENARIO_PROFILE.into(),
-            commanders: vec![],
-            cards: vec![
+        Self::of(
+            Mode::Scenario,
+            SCENARIO_PROFILE.into(),
+            ScenarioInitial::dealt([&[], &[], &[], &[]]),
+            vec![],
+            vec![
                 CardSetup {
                     id: CardId(0),
                     oracle_id: ISLAND.into(),
@@ -175,7 +186,7 @@ impl ScenarioConfig {
                     zone: Zone::Battlefield,
                 },
             ],
-        }
+        )
     }
 }
 #[derive(Clone)]
@@ -203,7 +214,17 @@ testkit_fields! {
         pub(in crate::engine) stack_limit: Option<usize>,
     }
 }
+impl RulesTxn {
+    /// The seats this game began with, whoever has left (CR 800.1).
+    pub fn seating(&self) -> Seating {
+        self.prepared.seating()
+    }
+}
 impl Prepared {
+    /// The seats this game begins with, whoever leaves later (CR 800.1).
+    pub fn seating(&self) -> Seating {
+        self.config.seating()
+    }
     /// The copies of `oracle_id` that `owner` brought, in the order fixed at
     /// the start, whatever zones they begin in.
     pub fn copies_of(&self, owner: PlayerId, oracle_id: &str) -> impl Iterator<Item = CardId> {
@@ -348,7 +369,7 @@ impl Prepared {
                 .any(|candidate| candidate == &config)
                 .then_some(allowed)
         })
-        .ok_or("configuration is outside the reviewed four-seat scenario; no match admission")?;
+        .ok_or("configuration is outside the reviewed scenarios; no match admission")?;
         if catalog.definitions.len() != allowed.len() {
             return Err("definition pool is not the closed reviewed scenario pool".into());
         }

@@ -186,8 +186,8 @@ pub(crate) fn triggered_effects(
             },
         ] = effects
         && bindings.as_ref().is_none_or(Vec::is_empty)
-        && let [untap @ ast::Effect::Variant105(untapped)] = steps.as_slice()
-        && untapped.effect == ast::EffectVariant105Effect::Untap
+        && let [untap @ ast::Effect::Variant104(untapped)] = steps.as_slice()
+        && untapped.effect == ast::EffectVariant104Effect::Untap
         && untap.first_unread_field(&["what"]).is_none()
         && matches!(untapped.what.as_ref(), ast::ObjectRef::All(all)
             if present_fields(&all.filter) == ["types", "control"]

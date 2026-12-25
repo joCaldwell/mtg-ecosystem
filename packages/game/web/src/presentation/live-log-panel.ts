@@ -10,9 +10,9 @@ import { cardKey, type LogEntry, type LogPart, type Shows, type VisibleObject } 
 
 export const lineText = (parts: readonly PlayLogPart[]): string => parts.map((part) => (typeof part === 'string' ? part : 'word' in part ? part.word : 'more' in part ? lineText(part.more) : part.name)).join('');
 
-/** While a vote is open its record is last, even on a fresh resume. */
-export function voteProgress(view: View, names: ReadonlyMap<string, string>): string | null {
-  const vote = view.votes?.at(-1);
+/** The ballots cast so far in the vote a question names (`DecisionContext.vote`). */
+export function voteProgress(view: View, id: number, names: ReadonlyMap<string, string>): string | null {
+  const vote = view.votes?.find((v) => v.id === id);
   if (!vote?.ballots?.length) return null;
   return vote.ballots.flatMap(({ voter, choice }) => {
     const option = vote.options[choice];
@@ -108,8 +108,8 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
         for (const e of lines) {
           let run = runs.at(-1);
           // A player's lines read unnamed only as the first run of their own
-          // turn, under its label; any later run is named.
-          const own = !runs.length && (owner(turn) ?? view.viewer) === e.player;
+          // turn, under its label; any later run is named, as all of the opening are.
+          const own = !runs.length && !!turn && (owner(turn) ?? view.viewer) === e.player;
           const name = own ? '' : e.player !== view.viewer ? `Seat ${e.player + 1}` : 'You';
           if (!run || run.player !== e.player) runs.push(run = { player: e.player, seat: seat(e.player), name, lines: [], hidden: 0 });
           // Consecutive unnamed draws read as one line ("Drew 3 cards").

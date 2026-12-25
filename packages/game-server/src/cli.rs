@@ -104,7 +104,7 @@ async fn serve(
             directory: item.worker_directory.clone(),
             catalog: registry.match_path(&item.match_id)?.join("catalog.json"),
             config: None,
-            automation: crate::policy::Automation::default(),
+            automation: crate::policy::Automation::persons(item.config.decks().seating()),
         };
         match crate::process::WorkerProcess::spawn(config.clone(), Duration::from_secs(120)).await {
             Ok(process) => processes.push((process, config)),

@@ -130,7 +130,7 @@ const NON_OPTION_WORDS = new Set(["left", "right", "self", "others", "one", "bot
 
 /** "chooses war or peace.": exactly two bare option words ending the
  * instruction. Their only meaning is which one each chooser picked. */
-export function parseNamedOptions(c: Cursor): [string, string] | null {
+export function parseNamedOptions(c: Cursor, end = (c: Cursor) => c.isPunct(".")): [string, string] | null {
   return c.attempt((c): [string, string] | null => {
     const word = (c: Cursor) => {
       const token = c.peek();
@@ -142,7 +142,7 @@ export function parseNamedOptions(c: Cursor): [string, string] | null {
     const first = word(c);
     if (!first || c.word("or") === null) return null;
     const second = word(c);
-    return second && second !== first && c.isPunct(".") ? [first, second] : null;
+    return second && second !== first && end(c) ? [first, second] : null;
   });
 }
 

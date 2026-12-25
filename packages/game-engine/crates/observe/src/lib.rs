@@ -19,6 +19,10 @@ pub const MAX_ENTITIES: usize = 256;
 pub const PLAYER_WIDTH: usize = 23;
 
 /// A frame can only be exposed if every entity and every candidate has a row.
+/// How many players a row has room for. A learned model reads their columns by
+/// place, so a game of another size is refused rather than padded.
+pub const ROW_PLAYERS: usize = 4;
+
 pub fn fits_layout(view: &PermittedView, decision: &Decision<Viewer>) -> bool {
     view.objects.len()
         + view.stack.len()
@@ -26,7 +30,7 @@ pub fn fits_layout(view: &PermittedView, decision: &Decision<Viewer>) -> bool {
         + view.known_searched_hand.len()
         <= MAX_ENTITIES
         && (decision.candidates.len() <= action::STOP || action::paged_creature_types(decision))
-        && view.players.len() <= 4
+        && view.players.len() == ROW_PLAYERS
 }
 
 pub fn int(q: &Quantity) -> i32 {
@@ -89,7 +93,7 @@ pub fn number_bound(c: &catalog::ObservationCatalog, o: &Observation) -> Option<
 #[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     pub globals: [i32; 48],
-    pub players: [[i32; PLAYER_WIDTH]; 4],
+    pub players: [[i32; PLAYER_WIDTH]; ROW_PLAYERS],
     pub ent_int: [[i32; 10]; MAX_ENTITIES],
     pub ent_num: [[i32; 24]; MAX_ENTITIES],
     pub ent_mask: [u8; MAX_ENTITIES],
@@ -98,7 +102,7 @@ pub struct Row {
     pub num_mask: [u8; 64],
     pub head: u8,
     pub seat: u8,
-    pub reward: [i32; 4],
+    pub reward: [i32; ROW_PLAYERS],
     pub done: u8,
     pub info: [i32; 8],
 }
@@ -106,7 +110,7 @@ impl Default for Row {
     fn default() -> Self {
         Self {
             globals: [0; 48],
-            players: [[0; PLAYER_WIDTH]; 4],
+            players: [[0; PLAYER_WIDTH]; ROW_PLAYERS],
             ent_int: [[-1; 10]; MAX_ENTITIES],
             ent_num: [[0; 24]; MAX_ENTITIES],
             ent_mask: [0; MAX_ENTITIES],
@@ -115,7 +119,7 @@ impl Default for Row {
             num_mask: [0; 64],
             head: 0,
             seat: 0,
-            reward: [0; 4],
+            reward: [0; ROW_PLAYERS],
             done: 0,
             info: [0; 8],
         }
@@ -181,7 +185,7 @@ pub fn encode(
 ) -> Result<Row, String> {
     let v = &o.view;
     let d = o.decision.as_ref().ok_or("expected viewer decision")?;
-    let relative = |p: PlayerId| i32::from((p.0 + 4 - v.viewer.0) % 4);
+    let relative = |p: PlayerId| v.seating().distance(v.viewer, p) as i32;
     if !fits_layout(v, d) {
         return Err("permitted view exceeds tensor capacity".into());
     }

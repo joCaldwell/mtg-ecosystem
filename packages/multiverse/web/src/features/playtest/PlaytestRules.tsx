@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { PlayManaText } from "@multiverse/game-ui";
+import { PlayManaText, TableActionStepper } from "@multiverse/game-ui";
 import { ApiError, api, errorWords, type PlaytestAction, type PlaytestView, type RulesChoices, type TableObject, type TokenPrinting } from "../../api/client.ts";
 import { useGameServers } from "../../api/useGameServers.ts";
 import { gameBrowserHost, preloadLiveGameModule } from "../../app/game-host.ts";
@@ -8,6 +8,7 @@ import { Button, ErrorLine, Icon, IconButton, MultiSelect, Select } from "../../
 import { admissionMessage, OpenGame, opened, openGame } from "../play/index.ts";
 import { commanderless, faceDownSaid, fixAll, tableRow, settled, type Fix, type FixRow } from "./boardFixes.ts";
 import { boardStart, dealtCards, dealtHandle, liveSeats, opponentModes, seatMode, type BoardChoices, type Deal, type DealtCard } from "./boardStart.ts";
+import type { NameFilter } from "./cardNames.ts";
 import { ByOwner } from "./ByOwner.tsx";
 import { FixAllList } from "./FixAll.tsx";
 import { ownedIds, playerState, seatName } from "./playModel.ts";
@@ -49,22 +50,37 @@ function CardPick({ row, pick, disabled, onFix }: { row: FixRow; pick: NonNullab
     options={pick.cards.map(({ id, name }) => ({ value: id, label: name }))} value={ticked} onChange={setTicked}
     actions={row.fixes.map((fix) => ({ label: fix.label, onSelect: () => onFix(fix) }))} onClose={() => { if (ticked.length) onFix(pick.choose(ticked)); }} />;
 }
+/** The number once chosen, then what else settles the row. */
+function NumberPick({ row, number, disabled, onFix, children }: { row: FixRow; number: NonNullable<FixRow["number"]>; disabled: boolean; onFix: (fix: Fix) => void; children: ReactNode }) {
+  const [value, setValue] = useState(number.minimum);
+  return <div className={styles.typed}>
+    <TableActionStepper label={`${row.title}: ${row.reason}`} value={value} min={number.minimum} max={number.maximum} disabled={disabled} onChange={setValue} />
+    <Button size="sm" disabled={disabled} onClick={() => onFix(number.choose(value))}>Choose {value}</Button>
+    {children}
+  </div>;
+}
 /** One thing to settle, and what settles it. */
-function Row({ row, n, disabled, onShow, onFix }: { row: FixRow; n?: number; disabled: boolean; onShow?: () => void; onFix: (fix: Fix) => void }) {
+function Row({ row, n, disabled, onShow, onFix, onName }: { row: FixRow; n?: number; disabled: boolean; onShow?: () => void; onFix: (fix: Fix) => void; onName: () => void }) {
   const text = <>
     {n !== undefined && <span className={styles.number}>{n}</span>}
     <span className={styles.words}><b>{row.title}</b><span>{row.reason}</span></span>
   </>;
+  const list = (ask: string) => <Select fitLabel find={row.fixes.length > LONG_LIST} aria-label={`${row.title}: ${ask}`} placeholder={ask} value="" disabled={disabled}
+    options={[...row.name ? [{ value: "name", label: "Name a card…" }] : [], ...row.fixes.map((fix, i) => ({ value: String(i), label: fix.label }))]}
+    onChange={(i) => i === "name" ? onName() : onFix(row.fixes[Number(i)]!)} />;
   return <li className={styles.row}>
     {onShow ? <button type="button" className={styles.about} onClick={onShow}>{text}</button> : <div className={styles.about}>{text}</div>}
     {row.fixes.length > 0 && <div className={styles.fix}>
       {row.pick ? <CardPick row={row} pick={row.pick} disabled={disabled} onFix={onFix} />
-        : row.ask ? <Select fitLabel find={row.fixes.length > LONG_LIST} aria-label={`${row.title}: ${row.ask}`} placeholder={row.ask} value="" disabled={disabled}
-        options={row.fixes.map((fix, i) => ({ value: String(i), label: fix.label }))} onChange={(i) => onFix(row.fixes[Number(i)]!)} />
+        : row.number ? <NumberPick row={row} number={row.number} disabled={disabled} onFix={onFix}>{list("Or something else")}</NumberPick>
+        : row.ask ? list(row.ask)
         : <Button size="sm" disabled={disabled} onClick={() => onFix(row.fixes[0]!)}>{row.fixes[0]!.label}</Button>}
     </div>}
   </li>;
 }
+/** A card's name to find for a card of the table. */
+export interface NameAsked { row: string; of: string; filter: NameFilter; give: (name: string) => void }
+
 function Group({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   const id = useId();
   return <section className={styles.group} aria-labelledby={id}><div className={styles.title}><h3 id={id}>{title}</h3>{action}</div>{children}</section>;
@@ -73,7 +89,7 @@ function Group({ title, action, children }: { title: string; action?: ReactNode;
 /** "Play on with rules…": what keeps this table from a rules game, one fix a
  * row, who plays the opponents, and Start. Fixes are the playtest's own edits;
  * every other choice is kept beside the table until its next game. */
-export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMarks, onShow, onClose }: {
+export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMarks, onShow, naming, onName, onClose }: {
   view: PlaytestView;
   /** What was settled here before. */
   rules: RulesChoices | undefined;
@@ -86,6 +102,10 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   onMarks: (marks: ReadonlyMap<string, number>) => void;
   /** Shows a card, or a seat's side. */
   onShow: (at: { card: string } | { seat: number }) => void;
+  /** The row whose card's name is asked for on the table. */
+  naming: string | undefined;
+  /** Asks for a card's name on the table, or stops asking. */
+  onName: (asked: NameAsked | null) => void;
   onClose: () => void;
 }) {
   const s = view.session, f = s.frame;
@@ -116,7 +136,8 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   const undealt = liveSeats(f).slice(1).filter((seat) => seatMode(f, seat, held) === "bot" && !f.opponents[seat - 1]!.deck && !deals[seat]);
   const board = useMemo(() => facts.tokens && !unsettled && !undealt.length ? boardStart(s, facts.tokens, choices) : null, [f, s.cards, facts.tokens, choices, unsettled, undealt.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useBoardCheck(board, servers.data ? server : null, view, choices);
-  const rows = unsettled ? [unsettled] : check.rows;
+  // One list until it changes: the marks made from it redraw the table, which redraws this.
+  const rows = useMemo(() => unsettled ? [unsettled] : check.rows, [unsettled, check.rows]);
   const checking = !unsettled && (check.checking || !board && !facts.failed && !redealFailed || !servers.data && !servers.error);
 
   // Cards to fix are numbered in the list's order, those the table shows.
@@ -135,9 +156,20 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   useEffect(() => { if (!checking) setPressed(new Set()); }, [checking]);
   const fix = (row: FixRow, { act: edit, choose }: Fix) => {
     setPressed((keys) => new Set([...keys, row.key]));
+    if (row.key === naming) onName(null);
     if (choose) setHeld(choose);
     if (edit) act(edit);
   };
+  // The name asked for answers its row as it now stands, and is asked for no longer than that row and this panel are here.
+  const giving = useRef({ rows, fix, onName });
+  giving.current = { rows, fix, onName };
+  const askName = ({ key, title, name }: FixRow) => onName({ row: key, of: title, filter: name!.filter, give: (given) => {
+    const { rows: now, fix: settle } = giving.current, row = now.find((x) => x.key === key);
+    if (row?.name) settle(row, row.name.choose(given));
+  } });
+  const unasked = naming !== undefined && !checking && !rows.some((row) => row.key === naming && row.name);
+  useEffect(() => { if (unasked) giving.current.onName(null); }, [unasked]);
+  useEffect(() => () => giving.current.onName(null), []);
   // "Fix all": its changes are listed first, and one press of Apply makes them.
   const plan = useMemo(() => fixAll(view, rows), [view, rows]);
   const [listing, setListing] = useState(false), fixAllButton = useRef<HTMLButtonElement>(null), body = useRef<HTMLDivElement>(null);
@@ -148,6 +180,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
   const applyAll = () => {
     setPressed(new Set(rows.map((row) => row.key)));
     setListing(false);
+    onName(null);
     setHeld(plan.choose);
     if (plan.act) act(plan.act);
     body.current?.focus({ preventScroll: true });
@@ -184,7 +217,7 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
     setLaunching(true);
     setProblem(null);
     try {
-      const result = await api.launchBoard(board, modes, s.deck_id, request.current, server, selected), { admission, game } = result, started = opened(result);
+      const result = await api.launchBoard(board, modes, liveSeats(f), s.deck_id, request.current, server, selected), { admission, game } = result, started = opened(result);
       if (!mounted.current) return;
       // The rules game opens with the hand in the order it has here.
       const hand = ownedIds(view, "hand", 0).map((id) => s.cards[f.objects[id]!.oracle_id]!.name);
@@ -291,7 +324,8 @@ export function PlaytestRules({ view, rules, onRules, busy, act, printings, onMa
       </Group> : rows.length > 0 && <Group title="Fix first" action={planned &&
         <Button ref={fixAllButton} size="sm" disabled={busy || launching || checking} onClick={() => setListing(true)}>{fixAllLabel}</Button>}><ByOwner all={rows}>
         {(row) => <Row key={row.key} row={row} n={row.card ? marks.get(row.card) : undefined} disabled={busy || launching || checking && pressed.has(row.key)}
-          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)} />}
+          onShow={row.card ? () => onShow({ card: row.card! }) : row.seat !== undefined ? () => onShow({ seat: row.seat! }) : undefined} onFix={(chosen) => fix(row, chosen)}
+          onName={() => askName(row)} />}
       </ByOwner></Group>}
       {kept.length > 0 && <Group title="For this game only"><ByOwner all={kept}>
         {({ id, name, what, undo }) => <li key={`${what} ${id}`} className={styles.seat}>

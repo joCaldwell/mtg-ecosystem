@@ -1,6 +1,6 @@
 //! Local client fixtures. The launcher supplies frozen records from the same
 //! commit as this testkit binary. Only seat-permitted projections leave it.
-use mtg_core::{Advance, Budget};
+use mtg_core::{Advance, Budget, PlayerId};
 use mtg_witness::{exec, setup};
 use serde::{Deserialize, Serializer, ser::SerializeSeq};
 use serde_json::json;
@@ -27,13 +27,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if scenario.seats.is_empty() || scenario.steps.is_empty() {
         return Err("expected seats and named steps".into());
     }
-    for (i, seat) in scenario.seats.iter().enumerate() {
-        if *seat >= 4 || scenario.seats[..i].contains(seat) {
-            return Err("seats must be distinct and in 0..=3".into());
-        }
-    }
     let cards: Vec<_> = scenario.cards.iter().map(String::as_str).collect();
     let mut game = setup(&cards, &scenario.board);
+    for (i, seat) in scenario.seats.iter().enumerate() {
+        if !game.seating().has(PlayerId(*seat)) || scenario.seats[..i].contains(seat) {
+            return Err("seats must be distinct and in the game".into());
+        }
+    }
     let mut frames = serde_json::Serializer::new(io::stdout().lock());
     let mut frames = frames.serialize_seq(None)?;
     for (i, step) in scenario.steps.iter().enumerate() {

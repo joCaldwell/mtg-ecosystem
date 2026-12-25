@@ -85,6 +85,13 @@ pub(in crate::engine) fn optional_answered(
     Ok(())
 }
 
+/// Whom the answer a choice waits for is about, and the vote it is cast in.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Asking {
+    pub for_: PlayerId,
+    pub vote: Option<u64>,
+}
+
 /// CR 101.4b: picks or answers already announced in an open APNAP choice.
 pub(in crate::engine) struct PublicChoice {
     pub chooser: PlayerId,
@@ -870,16 +877,17 @@ impl Task {
     /// being performed shows `object` to.
     pub(in crate::engine) fn inspection_lookers(
         &self,
+        seating: Seating,
         object: ObjectId,
         owner: PlayerId,
     ) -> FaceDownExile {
-        let mut lookers = FaceDownExile::default();
+        let mut lookers = FaceDownExile::nobody(seating);
         for binding in self.bindings.values() {
             match binding {
                 Binding::Inspected {
                     cards, shown_to, ..
                 } if cards.contains(&object) => match shown_to {
-                    Shown::All => lookers = FaceDownExile::everyone(),
+                    Shown::All => lookers = FaceDownExile::everyone(seating),
                     Shown::Only(player) => lookers.allow(*player),
                     Shown::Own => lookers.allow(owner),
                     Shown::Nobody => {}
@@ -1057,6 +1065,23 @@ impl Task {
                 .then_some(current);
         }
         None
+    }
+
+    /// CR 608.2d: the answer a choice waits for, unless the controller is
+    /// still naming who gives it.
+    pub(in crate::engine) fn asking(&self) -> Option<Asking> {
+        match &self.stage {
+            Stage::Ask(AskKind::Choosing {
+                remaining,
+                vote,
+                naming: false,
+                ..
+            }) => remaining.first().map(|asked| Asking {
+                for_: asked.for_,
+                vote: *vote,
+            }),
+            _ => None,
+        }
     }
 
     fn chooser(&self) -> Option<PlayerId> {

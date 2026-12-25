@@ -1761,7 +1761,7 @@ fn possible_ability_loss<'a>(
                 .extend(effect.cards.iter().map(|handle| handle.0.as_str()));
         }
     }
-    let mut unknown_scanned_controllers = [false; 4];
+    let mut unknown_scanned_controllers = BTreeSet::new();
     // A permanent whose text is proved removes nothing, and its unknown
     // source must not bring in the match's other cards.
     for holder in board().filter(|object| !no_mana_text(object)) {
@@ -1775,10 +1775,8 @@ fn possible_ability_loss<'a>(
         {
             std::slice::from_ref(root)
         } else {
-            let seat = usize::from(holder.controller.0);
             if holder.attached_to.is_none()
-                && seat < 4
-                && std::mem::replace(&mut unknown_scanned_controllers[seat], true)
+                && !unknown_scanned_controllers.insert(holder.controller)
             {
                 // Same controller + no attachment: only Scope::Source could differ.
                 // Check if any catalog static has Scope::Source removal for this holder.

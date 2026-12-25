@@ -204,7 +204,7 @@ fn validate_cast_record<'a>(
     Ok(id.0 < rules.next_stack_id
         && cast.spell.zone == Zone::Stack
         && cast.spell.controller == record.player
-        && rules.original_seating.contains(&record.player)
+        && txn.seating().has(record.player)
         && valid_player(cast.active)
         && (cast.announcement_sha256.is_none() || txn.has_frozen_cast(id))
         && !cast.mana_value.is_negative()

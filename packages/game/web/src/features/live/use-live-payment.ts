@@ -313,8 +313,8 @@ export function useLivePayment({
       ...waits, ...offeredAs(probe.fill), ...heldPicks(probe.fill_reserve, shape?.pool ?? [])], chooser: null, before: edited?.picks ?? null }) : null;
   const payer = produce?.tap_payers[0];
   const verb = production ? undefined : payer ? explanation?.candidates?.[payer.candidate]?.verb : explanation?.submit;
-  // Delve has no step of its own to finish: its cards are picked, or left to Pay.
-  const alternative = payer && produce.tap_payers.every(p => p.pays.every(({ via }) => via === 'delve')) ? undefined : verb;
+  // Convoke, improvise and delve have no step of their own to finish: their cards are picked, or left to Pay.
+  const alternative = payer && !produce.tap_payers.some(p => p.pays.some(({ via }) => via === 'waterbend')) ? undefined : verb;
   // A payer under more than one keyword names the one core assigned it; any
   // other payer uses the spell's verb.
   const tapVerb = (id: string) => {
@@ -577,7 +577,7 @@ export function useLivePayment({
   // Pay, Auto and Space wait for core's answer on the staged plan.
   const payable = answered && !!paid?.covered && !chooser;
   // Keep the secondary route to an output prompt separate from paying a
-  // fully funded plan. An alternative cost (convoke, improvise, waterbend, delve) holds
+  // fully funded plan. An alternative cost (waterbend) holds
   // the same slot from open, never swallowed by a suggested plan: it finishes
   // mana now. Lands staged by hand turn it into that plan's Continue when one
   // is due, else hold it disabled.

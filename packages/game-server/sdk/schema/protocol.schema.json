@@ -1049,6 +1049,80 @@
         }
       ]
     },
+    "BoardAsk": {
+      "description": "The answers one choice made as a permanent entered can have.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One of these, in the order a game offers them.",
+          "properties": {
+            "answers": {
+              "items": {
+                "$ref": "#/$defs/ChoiceAnswer"
+              },
+              "type": "array"
+            },
+            "ask": {
+              "const": "listed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ask",
+            "answers"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 201.4: the name of any card that fits.",
+          "properties": {
+            "ask": {
+              "const": "card_name",
+              "type": "string"
+            },
+            "filter": {
+              "$ref": "#/$defs/CardNameFilter"
+            }
+          },
+          "required": [
+            "ask",
+            "filter"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "From `minimum` to `maximum`, or to any number without one.",
+          "properties": {
+            "ask": {
+              "const": "number",
+              "type": "string"
+            },
+            "maximum": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "minimum": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ask",
+            "minimum"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "BoardCard": {
       "additionalProperties": false,
       "description": "A card outside the battlefield, owned by the seat that lists it.",
@@ -1478,10 +1552,21 @@
             "$ref": "#/$defs/BoardDrop"
           },
           "type": "array"
+        },
+        "seats": {
+          "description": "The game's own seat of each player on the board: who isn't here has\nleft the game.",
+          "items": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         }
       },
       "required": [
         "board",
+        "seats",
         "dropped"
       ],
       "type": "object"
@@ -1661,7 +1746,7 @@
           "type": "boolean"
         },
         "remembered": {
-          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] lists.",
+          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] asks for.",
           "items": {
             "$ref": "#/$defs/ChoiceAnswer"
           },
@@ -1967,7 +2052,7 @@
           "type": "boolean"
         },
         "remembered": {
-          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] lists.",
+          "description": "CR 614.12a: what was chosen as it entered: one answer to each choice,\nin print order, from those [`BoardRefusalCode::RemembersChoice`] asks for.",
           "items": {
             "$ref": "#/$defs/ChoiceAnswer"
           },
@@ -2296,7 +2381,6 @@
             "face_down_kind_unknown",
             "remembers_paid_cost",
             "remembers_x",
-            "remembers_named_card",
             "remembers_effect",
             "copy_not_loaded",
             "token_not_loaded",
@@ -2390,17 +2474,14 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 607.2d: not every choice made as it entered was given. `asks` has\neach one's legal answers, in print order; it is empty when some answer\ncan't load, such as a chosen player.",
+          "description": "CR 607.2d: not every choice made as it entered was given. `asks` has\nwhat each one asks for, in print order; it is empty when some answer\ncan't load, such as a chosen player.",
           "properties": {
             "remembers_choice": {
               "additionalProperties": false,
               "properties": {
                 "asks": {
                   "items": {
-                    "items": {
-                      "$ref": "#/$defs/ChoiceAnswer"
-                    },
-                    "type": "array"
+                    "$ref": "#/$defs/BoardAsk"
                   },
                   "type": "array"
                 }
@@ -2447,11 +2528,6 @@
         {
           "const": "cannot_merge",
           "description": "CR 702.140a: no game merges this card with the others it is with:\nall but one were mutating spells with that one's owner.",
-          "type": "string"
-        },
-        {
-          "const": "no_opponent",
-          "description": "CR 104.2a: fewer than two seats play.",
           "type": "string"
         },
         {
@@ -2532,48 +2608,6 @@
         }
       ]
     },
-    "BoardSeat": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "playing": {
-              "$ref": "#/$defs/BoardPlayer"
-            }
-          },
-          "required": [
-            "playing"
-          ],
-          "type": "object"
-        },
-        {
-          "const": "unused",
-          "description": "Starts as a player who has left the game (CR 800.4a).",
-          "type": "string"
-        }
-      ]
-    },
-    "BoardSeatOutbound": {
-      "oneOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "playing": {
-              "$ref": "#/$defs/BoardPlayerOutbound"
-            }
-          },
-          "required": [
-            "playing"
-          ],
-          "type": "object"
-        },
-        {
-          "const": "unused",
-          "description": "Starts as a player who has left the game (CR 800.4a).",
-          "type": "string"
-        }
-      ]
-    },
     "BoardStart": {
       "additionalProperties": false,
       "properties": {
@@ -2616,12 +2650,17 @@
             "null"
           ]
         },
+        "round": {
+          "description": "The turns of the player who began this one, this turn included.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "seats": {
+          "description": "The players still in the game, and nobody else.",
           "items": {
-            "$ref": "#/$defs/BoardSeat"
+            "$ref": "#/$defs/BoardPlayer"
           },
-          "maxItems": 4,
-          "minItems": 4,
           "type": "array"
         },
         "step": {
@@ -2645,6 +2684,7 @@
         "seats",
         "active",
         "turn",
+        "round",
         "step",
         "lands_played",
         "battlefield",
@@ -2695,12 +2735,18 @@
             "null"
           ]
         },
+        "round": {
+          "description": "The turns of the player who began this one, this turn included.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "seats": {
+          "description": "The players still in the game, and nobody else.",
           "items": {
-            "$ref": "#/$defs/BoardSeatOutbound"
+            "$ref": "#/$defs/BoardPlayerOutbound"
           },
-          "maxItems": 4,
-          "minItems": 4,
           "type": "array"
         },
         "step": {
@@ -2725,6 +2771,7 @@
         "seats",
         "active",
         "turn",
+        "round",
         "step",
         "lands_played",
         "monarch",
@@ -4456,19 +4503,27 @@
     },
     "ChooseValueKind": {
       "description": "The kind of value a `Reason::ChooseValue` decision asks for.",
-      "enum": [
-        "counter_kind",
-        "creature_type",
-        "land_type",
-        "card_type",
-        "number",
-        "parity",
-        "colors",
-        "card_name",
-        "instruction",
-        "vote"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "counter_kind",
+            "creature_type",
+            "land_type",
+            "card_type",
+            "number",
+            "parity",
+            "colors",
+            "card_name",
+            "instruction"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "word",
+          "description": "One of several printed words: a vote when the question names one.",
+          "type": "string"
+        }
+      ]
     },
     "ClientConfig": {
       "additionalProperties": false,
@@ -5350,6 +5405,16 @@
           "description": "CR 601.2h, 602.2b: while the mana of a spell or ability is paid, the rest\nof its cost that takes objects not chosen yet: \"Sacrifice a creature\".",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "vote": {
+          "description": "CR 701.38a: the vote this answer is a ballot of, by its id in the view's\n`votes`. Absent for any other choice.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
             "null"
           ]
         },
@@ -9991,8 +10056,8 @@
           "items": {
             "$ref": "#/$defs/Decklist"
           },
-          "maxItems": 4,
-          "minItems": 4,
+          "maxItems": 6,
+          "minItems": 2,
           "type": "array"
         },
         "engine_build_id": {
@@ -16208,6 +16273,16 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "mode_chooser": {
+          "description": "CR 700.2e: the opponent who chose the modes; absent when the controller\nor chance did, and until modes are announced.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         },
         "mode_mask": {

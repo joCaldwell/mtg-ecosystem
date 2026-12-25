@@ -39,7 +39,7 @@ fn validate_finish_action(
         // CR 701.44a–b, 800.4a. A change of control cannot reassign
         // an action in progress. The child binding and any placement
         // record authenticate the actor independently of current control.
-        || !txn.state.rules.original_seating.contains(&binding.participant.controller)
+        || !txn.seating().has(binding.participant.controller)
     {
         return Err("invalid suspended action".into());
     }
@@ -358,7 +358,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     {
         return Err("snapshot kernel task after failed intervening condition".into());
     }
-    if task.chooser().is_some_and(|p| p.0 >= 4) {
+    if task.chooser().is_some_and(|p| !txn.seating().has(p)) {
         return Err("invalid kernel chooser".into());
     }
     if !matches!(task.stage, Stage::Complete { .. })

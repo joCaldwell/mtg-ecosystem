@@ -61,7 +61,7 @@ pub fn card_names() -> Result<&'static CardNames, String> {
 
 /// Each deck passes the dynamic inspection: every card executes, and the deck
 /// is Commander-legal.
-fn admissible(artifact: &BulkArtifact, decks: &[Decklist; 4]) -> Result<(), String> {
+fn admissible(artifact: &BulkArtifact, decks: &mtg_core::Seats<Decklist>) -> Result<(), String> {
     for (seat, deck) in decks.iter().enumerate() {
         let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
         if !inspection.admissible() {
@@ -170,7 +170,7 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .collect()
 }
 
-/// A new match's catalog: the definitions its four admissible decks hold, or
+/// A new match's catalog: the definitions its admissible decks hold, or
 /// `board_catalog`'s (`MatchStart::prepare` judges the board), with their
 /// pinned source text attached for the presentation.
 pub fn projection(

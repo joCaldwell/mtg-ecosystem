@@ -72,7 +72,7 @@ export function parseBootstrap(value: unknown): ConsumerBootstrap {
   if (Object.keys(row).some(key => !['baseURL', 'matchId', 'capability', 'viewer', 'outputPath'].includes(key))
     || typeof row.baseURL !== 'string' || typeof row.matchId !== 'string'
     || typeof row.capability !== 'string' || row.capability.length !== 64 || /[^0-9a-f]/.test(row.capability)
-    || typeof row.viewer !== 'number' || !Number.isInteger(row.viewer) || row.viewer < 0 || row.viewer > 3
+    || typeof row.viewer !== 'number' || !Number.isInteger(row.viewer) || row.viewer < 0 || row.viewer > 5
     || (row.outputPath !== undefined && (typeof row.outputPath !== 'string' || row.outputPath.length < 1 || row.outputPath.length > 4096 || row.outputPath.includes('\0')))) {
     throw new ConsumerFailure('bootstrap_invalid');
   }
@@ -174,7 +174,7 @@ async function checkManifest(value: PublicManifest, matchId: string, expectedPro
   const hex = (text: string): boolean => text.length === 64 && !/[^0-9a-f]/.test(text);
   if (value.match_id !== matchId || value.protocol_version !== PROTOCOL_VERSION
     || value.profile !== expectedProfile || !hex(value.engine_build_id) || !hex(value.server_build_id) || !hex(value.catalog_sha256)
-    || !Number.isInteger(value.starting_player) || value.starting_player < 0 || value.starting_player > 3) throw new ConsumerFailure('manifest_identity');
+    || !Number.isInteger(value.starting_player) || value.starting_player < 0 || value.starting_player >= value.decks.length) throw new ConsumerFailure('manifest_identity');
   return canonical(value);
 }
 function identifier(viewer: number, ordinal: number): string {
@@ -261,7 +261,7 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
               counts.replacement_views++;
               break;
             case 'outcome':
-              if (entry.publication.result.outcome === 'win' && (entry.publication.result.player < 0 || entry.publication.result.player > 3)) throw new ConsumerFailure('protocol_invalid');
+              if (entry.publication.result.outcome === 'win' && (entry.publication.result.player < 0 || entry.publication.result.player >= first.decks.length)) throw new ConsumerFailure('protocol_invalid');
               if (outcome !== undefined && canonical(outcome) !== canonical(entry.publication.result)) throw new ConsumerFailure('protocol_invalid');
               outcome = entry.publication.result;
               break;

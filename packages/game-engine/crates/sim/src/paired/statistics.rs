@@ -15,10 +15,10 @@ fn ratio(value: i64, n: usize) -> Option<f64> {
     (n != 0).then(|| value as f64 / n as f64)
 }
 impl Sums {
-    fn add(&mut self, b: Block) {
-        if b.complete_pairs == 4 {
+    fn add(&mut self, rotations: usize, b: Block) {
+        if b.complete_pairs == rotations {
             self.full += i64::from(b.difference);
-            self.full_count += 4;
+            self.full_count += rotations;
         }
         self.complete += i64::from(b.difference);
         self.complete_count += b.complete_pairs;
@@ -55,20 +55,22 @@ fn sign_test(pos: usize, neg: usize) -> f64 {
     tail / total
 }
 pub(super) fn report(
+    rotations: usize,
     data: &[Block],
     table: [[usize; 2]; 2],
     invalid: bool,
     seed: [u8; 32],
 ) -> Value {
     let n = data.len();
+    let pairs = rotations * n;
     let mut sum = Sums::default();
     let (mut pos, mut neg) = (0, 0);
     let (mut low, mut high) = (0i64, 0i64);
     for &b in data {
-        sum.add(b);
+        sum.add(rotations, b);
         low += i64::from(b.lower);
         high += i64::from(b.upper);
-        if b.complete_pairs == 4 {
+        if b.complete_pairs == rotations {
             pos += usize::from(b.difference > 0);
             neg += usize::from(b.difference < 0);
         }
@@ -88,11 +90,11 @@ pub(super) fn report(
                     break w;
                 }
             };
-            draw.add(data[(word % bound) as usize]);
+            draw.add(rotations, data[(word % bound) as usize]);
         }
         full.extend(ratio(draw.full, draw.full_count));
         complete.extend(ratio(draw.complete, draw.complete_count));
-        censor.push(draw.censor_difference as f64 / (4 * n) as f64);
+        censor.push(draw.censor_difference as f64 / pairs as f64);
     }
     let available = [full.len(), complete.len()];
     let full_ci = interval(full);
@@ -100,16 +102,16 @@ pub(super) fn report(
     let censor_ci = interval(censor).expect("nonempty block draws");
     let excludes_zero = |[l, h]: [f64; 2]| l > 0. || h < 0.;
     let rates = [
-        (table[1][0] + table[1][1]) as f64 / (4 * n) as f64,
-        (table[0][1] + table[1][1]) as f64 / (4 * n) as f64,
+        (table[1][0] + table[1][1]) as f64 / pairs as f64,
+        (table[0][1] + table[1][1]) as f64 / pairs as f64,
     ];
     let confounded = rates.iter().any(|&r| r > 0.02)
         || excludes_zero(censor_ci)
         || (low <= 0 && high >= 0 && cc_ci.is_some_and(excludes_zero));
-    json!({"estimate":ratio(sum.full,sum.full_count),"ci95":full_ci,"complete_blocks":sum.full_count/4,
+    json!({"estimate":ratio(sum.full,sum.full_count),"ci95":full_ci,"complete_blocks":sum.full_count/rotations,
         "complete_case_estimate":ratio(sum.complete,sum.complete_count),"complete_case_ci95":cc_ci,"complete_pairs":sum.complete_count,
-        "worst_case_bounds":[ratio(low,4*n),ratio(high,4*n)],"censoring_table":table,"censoring_rates":rates,
-        "censoring_difference":ratio(sum.censor_difference,4*n),"censoring_difference_ci95":censor_ci,
+        "worst_case_bounds":[ratio(low,pairs),ratio(high,pairs)],"censoring_table":table,"censoring_rates":rates,
+        "censoring_difference":ratio(sum.censor_difference,pairs),"censoring_difference_ci95":censor_ci,
         "sign_test":{"positive":pos,"negative":neg,"two_sided_p":sign_test(pos,neg)},
         "bootstrap_draws":10000,"defined_bootstrap_draws":available,"verdict":if invalid {"invalid"} else if confounded {"confounded"} else {"valid"}})
 }
@@ -135,7 +137,7 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let run = || report(&data, [[8, 0], [0, 0]], false, [17; 32]);
+        let run = || report(4, &data, [[8, 0], [0, 0]], false, [17; 32]);
         let r = run();
         assert_eq!(r, run());
         assert_eq!(r["ci95"], json!([-1., 1.]));

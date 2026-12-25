@@ -293,7 +293,7 @@ fn next_entry_question(
         if let Some((_, host)) = attached.next_if(|(aura, _)| aura == object) {
             let chosen = match *host {
                 AttachmentHost::Player { player } => {
-                    txn.state.rules.original_seating.contains(&player)
+                    txn.seating().has(player)
                         && RulesTxn::aura_enchants_player(txn.proposal_definition(aura, false)?)
                 }
                 AttachmentHost::Object(id) => match txn.state.rules.objects.get(&id.card) {

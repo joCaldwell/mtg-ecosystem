@@ -137,7 +137,7 @@ fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately(
             cause: VisibleBatchCause::Resolution { .. }
         }
     )));
-    let looks: [Vec<_>; 4] = g
+    let looks: Seats<Vec<_>> = g
         .advance_reveals()
         .map(|s| s.iter().map(|r| (r.0, r.2.len(), r.4)).collect());
     assert_eq!(

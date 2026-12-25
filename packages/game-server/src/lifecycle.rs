@@ -13,7 +13,7 @@ use crate::{
     },
     worker::ClockControl,
 };
-use mtg_core::{BoardStart, Decklist, MatchConfig, PlayerId, match_profile, validate_pod};
+use mtg_core::{BoardStart, Decklist, MatchConfig, PlayerId, Seats, match_profile, validate_pod};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -44,12 +44,12 @@ pub struct Binding {
     pub start: BindingStart,
     pub human_origin: String,
 }
-/// Seat 0 is the human's; the worker answers for seats 1-3.
+/// Seat 0 is the human's; the worker answers for every other seat.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingStart {
     Decks {
-        decks: [Decklist; 4],
+        decks: Seats<Decklist>,
         #[serde(default, skip_serializing_if = "no_looks")]
         looks: DeckLooks,
     },
@@ -57,8 +57,8 @@ pub enum BindingStart {
         board: Box<BoardStart>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         looks: BoardLooks,
-        /// Seats 1-3; an unused seat's mode says nothing.
-        opponents: [SeatMode; 3],
+        /// Every seat but 0.
+        opponents: Vec<SeatMode>,
     },
 }
 impl BindingStart {
@@ -69,12 +69,22 @@ impl BindingStart {
             Self::Board { .. } => MAX_BOARD_REQUEST_BYTES,
         }
     }
-    pub(crate) fn seats(&self) -> [SeatMode; 4] {
-        let [a, b, c] = match self {
-            Self::Decks { .. } => [SeatMode::Bot; 3],
-            Self::Board { opponents, .. } => *opponents,
+    /// Who answers for each seat, if the start names one mode for each.
+    pub(crate) fn seats(&self) -> Result<Seats<SeatMode>, String> {
+        let (seating, opponents) = match self {
+            Self::Decks { decks, .. } => {
+                let seating = decks.seating();
+                (seating, vec![SeatMode::Bot; seating.len() - 1])
+            }
+            Self::Board {
+                board, opponents, ..
+            } => (board.seats.seating(), opponents.clone()),
         };
-        [SeatMode::Person, a, b, c]
+        let modes = [vec![SeatMode::Person], opponents].concat();
+        if modes.len() != seating.len() {
+            return Err("each opponent needs one mode".into());
+        }
+        Seats::from_vec(modes)
     }
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -260,7 +270,11 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
             board,
             looks,
             opponents,
-        } if dynamic && bounded(board) && !opponents.contains(&SeatMode::Person) => {
+        } if dynamic
+            && bounded(board)
+            && !opponents.contains(&SeatMode::Person)
+            && binding.start.seats().is_ok() =>
+        {
             let (board, looks) = (board.clone(), looks.clone());
             let start = MatchStart::Board { board, looks, seed };
             return start.check_looks().map(|()| start);
@@ -278,12 +292,13 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         }
     }
     if dynamic {
-        let config = MatchConfig {
+        let mut config = MatchConfig {
             profile: binding.profile.clone(),
             decks: decks.clone(),
             starting_player: PlayerId(0),
             seed,
         };
+        config.starting_player = drawn_starter(&config);
         let start = MatchStart::Decks { config, looks };
         return start.check_looks().map(|()| start);
     }
@@ -295,9 +310,16 @@ pub fn check(binding: &Binding) -> Result<MatchStart, String> {
         .map_err(err)?;
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
     config.decks = decks.clone();
+    config.starting_player = drawn_starter(&config);
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
     let start = MatchStart::Decks { config, looks };
     start.check_looks().map(|()| start)
+}
+/// The seat that goes first in a game started from decks, drawn from its seed.
+fn drawn_starter(config: &MatchConfig) -> PlayerId {
+    let [a, b, c, d, e, f, g, h, ..] = config.seed;
+    let draw = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
+    config.decks.seating().nth(draw as usize)
 }
 /// The match's start, with the seed drawn when it was first saved. The saved
 /// binding and start never change; only the generation does.
@@ -655,7 +677,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
             .collect::<String>()
     ));
     private_dir(&epoch)?;
-    // Seats 1-3 are automated inside the worker; only the human seat is exported.
+    // Every other seat is automated inside the worker; only the human seat is exported.
     registry.export_seat(
         &binding.id,
         0,
@@ -679,7 +701,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
         config: Some(registry.match_path(&binding.id)?.join("config.json")),
         automation: crate::policy::Automation {
-            seats: binding.start.seats(),
+            seats: binding.start.seats()?,
             pace: std::time::Duration::from_millis(
                 std::env::var("MULTIVERSE_BOT_PACE_MS")
                     .ok()

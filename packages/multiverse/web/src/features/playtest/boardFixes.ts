@@ -1,8 +1,9 @@
-import { playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
+import { MAX_OPPONENTS, playedCard, predict } from "@mtg-ecosystem/deck-builder/playtest";
 import { MANA_NAMES } from "@multiverse/game-ui/badges";
 import type { BoardRefusal, PlaytestAction, PlaytestView, TableObject, Zone } from "../../api/client.ts";
-import { dealtCards, effectAsked, engineCounter, engineSeats, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type Chosen, type FaceDownKind, type Remembered } from "./boardStart.ts";
+import { dealtCards, effectAsked, engineCounter, exiledBy, hasType, leftOut, liveSeats, looseEffect, permanentOf, pileCards, rememberedBy, saidNoEffect, seatMode, shownBy, type BoardChoices, type Chosen, type FaceDownKind, type Remembered } from "./boardStart.ts";
 import { faceOf } from "../../domain/table.ts";
+import type { NameFilter } from "./cardNames.ts";
 import { resolvesInto } from "./playPicks.ts";
 import { commanderIn, counterLabel, playedName, playerState, publicNames, seatName } from "./playModel.ts";
 
@@ -31,6 +32,9 @@ interface Answer {
   question?: true;
   /** Cards to tick, any number of them, beside the fixes. */
   pick?: { cards: { id: string; name: string }[]; choose: (ids: string[]) => Fix };
+  /** Any card's name that fits, or a number in this range, beside the fixes. */
+  name?: { filter: NameFilter; choose: (name: string) => Fix };
+  number?: { minimum: string; maximum: string | null; choose: (number: string) => Fix };
 }
 /** Whose card it is, if not yours. */
 export interface Owner { seat: number; name: string }
@@ -141,8 +145,8 @@ const askFaceDown = (s: Subject, reason: string): Answer => s.obj?.token ? {
 const turnedDown = (id: string): Fix[] => FACE_DOWN_KINDS.map(({ kind, label }) => ({ label, act: { type: "face-down", ids: [id], face_down: true, kind } }));
 /** The engine's question about a remembered choice. A new kind of answer fails
  * the typecheck in these two. */
-function asked(answer: Chosen): { reason: string; ask: string } {
-  switch (answer.chosen) {
+function asked(kind: Chosen["chosen"]): { reason: string; ask: string } {
+  switch (kind) {
     case "color": return { reason: "Which color was chosen?", ask: "Choose a color" };
     case "creature_type": return { reason: "Which creature type was chosen?", ask: "Choose a type" };
     case "card_type": return { reason: "Which card type was chosen?", ask: "Choose a type" };
@@ -285,7 +289,6 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
       ...(free.length ? { pick: { cards: toTick(view, free), choose: exiled } } : {}) };
   },
   remembers_x: (s) => remove(s, "It depends on the X chosen for it."),
-  remembers_named_card: (s) => remove(s, "It depends on a card name chosen for it."),
   remembers_effect: (s) => {
     const { id, obj } = s;
     if (!id || !obj) return remove(s, "It depends on something that happened earlier.");
@@ -299,10 +302,12 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     const shown = shownBy(view.session.frame, id), kept = rememberedBy(view.session.frame, choices, id);
     // Answers that settled nothing are asked for again from the first.
     const given = kept && kept !== "nothing" && kept.length < asks.length ? kept : [];
-    const answers = (asks[given.length] ?? []) as Chosen[], question = answers[0] ? asked(answers[0]) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
+    const next = asks[given.length], answers = (next?.ask === "listed" ? next.answers : []) as Chosen[], kind = next?.ask === "listed" ? answers[0]?.chosen : next?.ask, question = kind ? asked(kind) : { reason: "It depends on a choice made as it entered.", ask: "Choose a fix" };
     const fix = (label: string, answer: Remembered): Fix => ({ label, choose: (c) => ({ ...c, remembered: { ...c.remembered, [id]: { answer, shown } } }) });
+    const typed = next?.ask === "card_name" ? { name: { filter: next.filter, choose: (name: string) => fix(name, [...given, { chosen: "card_name", name }]) } }
+      : next?.ask === "number" ? { number: { minimum: String(next.minimum), maximum: next.maximum == null ? null : String(next.maximum), choose: (number: string) => fix(number, [...given, { chosen: "number", number }]) } } : {};
     // `nothing_chosen` settles every such row, whatever the engine can list.
-    return { ...question, question: true, fixes: [...answers.map((answer) => fix(answerWords(answer).label, [...given, answer])), fix("Nothing was chosen", "nothing"), leaveOut(id)] };
+    return { ...question, ...typed, question: true, fixes: [...answers.map((answer) => fix(answerWords(answer).label, [...given, answer])), fix("Nothing was chosen", "nothing"), leaveOut(id)] };
   },
   copy_not_loaded: (s) => asCopy(s) ?? remove(s, "The game can't start with it as a copy."),
   cannot_merge: (s) => apart(s.id!, "The game can't merge these cards."),
@@ -348,7 +353,6 @@ const ANSWERS: { [K in Named]: (s: Subject) => Answer } & { [K in KeyOf<Detailed
     return { reason: "Is it on an adventure?", ask: "Choose", fixes: [true, false].map((on) => ({
       label: on ? "On an adventure" : "Not on an adventure", choose: (c) => ({ ...c, adventure: { ...c.adventure, [s.id!]: on } }) })) };
   },
-  no_opponent: (s) => ({ reason: "At least one opponent must be in the game.", fixes: [{ label: "Add an opponent", act: { type: "opponents", count: s.view.session.frame.opponents.length + 1 } }] }),
   bad_reference: (s) => s.id ? remove(s, "It points at a player or card that isn't in the game.") : { reason: "Something here points at a player who isn't in the game.", fixes: [] },
   bad_value: (s) => ringTrouble(s) ?? (s.id ? remove(s, "It has a number the rules don't allow.") : lost(s, "Something here has a number the rules don't allow.", null)),
   would_die: (s, { reason }) => reason === "zero_toughness" ? whatCopied(s) ?? { reason: "Its toughness is 0, so it would die at once.", fixes: [bury(s)] }
@@ -381,7 +385,7 @@ export function fixRow(view: PlaytestView, choices: BoardChoices, { at, code }: 
   const named = typeof at === "object" && "card" in at ? at.card : null, top = named && permanentOf(f, named);
   // Cards that can't merge are the pile's trouble, whichever the engine names.
   const id = code === "cannot_merge" ? top : named;
-  const seat = typeof at === "object" && "player" in at ? engineSeats(f)[at.player] ?? null : null;
+  const seat = typeof at === "object" && "player" in at ? liveSeats(f)[at.player] ?? null : null;
   const obj = id ? f.objects[id] ?? null : null;
   const s: Subject = { view, choices, id, obj, seat };
   const [name, detail] = typeof code === "string" ? [code, null] : Object.entries(code)[0]!;
@@ -460,7 +464,7 @@ function planFixes(view: PlaytestView, rows: readonly FixRow[], each: boolean): 
   return { rows: settles, lines: [...lines.values()].sort((a, b) => Number(b.loses) - Number(a.loses)), act: edits.length ? { type: "batch", actions: edits } : null,
     choose: (choices) => chosen.reduce((c, fix) => fix.choose!(c), choices) };
 }
-/** What no board can say, settled before it is checked: more than four players, or
+/** What no board can say, settled before it is checked: nobody to play against, or
  * the turn, monarchy or initiative of one who left. */
 export function tableRow(view: PlaytestView): FixRow | null {
   const { active, opponents } = view.session.frame, live = liveSeats(view.session.frame), others = live.slice(1);
@@ -472,8 +476,8 @@ export function tableRow(view: PlaytestView): FixRow | null {
     if (left) return { key: name, title: seatName(view, left), reason, ask: name === "monarch" ? "Who is it now?" : "Who has it now?",
       fixes: live.map((seat) => ({ label: seat ? seatName(view, seat) : "You", act: { type: "designation", name, value: true, ...(seat ? { seat } : {}) } })) };
   }
-  return others.length <= 3 ? null : { key: "crowded", title: "This table", reason: "A game has at most three opponents.", ask: "Remove one",
-    fixes: others.map((seat) => ({ label: seatName(view, seat), act: { type: "out", seat } })) };
+  return others.length ? null : { key: "alone", title: "This table", reason: "At least one opponent must be in the game.",
+    fixes: opponents.length < MAX_OPPONENTS ? [{ label: "Add an opponent", act: { type: "opponents", count: opponents.length + 1 } }] : [] };
 }
 /** Each card that says how it was turned face down: `now` is its place in `fixes`. */
 export function faceDownSaid(view: PlaytestView, choices: BoardChoices): { id: string; name: string; from?: Owner; now: number; fixes: Fix[] }[] {

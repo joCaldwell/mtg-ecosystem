@@ -423,7 +423,7 @@ impl RulesTxn {
     ) -> Result<bool, String> {
         for kind in &spec.things {
             if let Place::Players { who } = &kind.place
-                && per_player_rank(by.controller, who, player)?.is_some()
+                && per_player_rank(self.seating(), by.controller, who, player)?.is_some()
             {
                 return Ok(true);
             }
@@ -509,11 +509,12 @@ impl Binder<'_> {
 /// `controller`, or `None` for a player outside the pick's set. The
 /// admitted sets are each player and the controller's opponents.
 pub(in crate::engine) fn per_player_rank(
+    seating: Seating,
     controller: PlayerId,
     players: &PlayerExpr,
     player: PlayerId,
 ) -> Result<Option<u8>, String> {
-    let rank = (player.0 + 4 - controller.0 % 4) % 4;
+    let rank = seating.distance(controller, player) as u8;
     match players {
         PlayerExpr::EachPlayer => Ok(Some(rank)),
         PlayerExpr::OpponentsOf { player: of } if of.is_you() => Ok((rank != 0).then_some(rank)),

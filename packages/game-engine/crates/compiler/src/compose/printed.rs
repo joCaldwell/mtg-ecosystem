@@ -197,7 +197,7 @@ pub(super) fn bind_evaluated_choosers(
         };
         let (optional, chooser) = match step {
             ast::Effect::Draw(draw) => (draw.optional, &mut draw.decided_by),
-            ast::Effect::Variant99(life) => (life.optional, &mut life.decided_by),
+            ast::Effect::Variant98(life) => (life.optional, &mut life.decided_by),
             ast::Effect::Mill(mill) => (mill.optional, &mut mill.decided_by),
             _ => continue,
         };
@@ -475,6 +475,15 @@ impl Carriers {
         // CR 602.5, 605.1a: "can't be activated unless they're mana
         // abilities" is the prohibited abilities' `manaAbility: false`.
         ability.visit_operands(|path, node| {
+            // CR 608.2c: "Otherwise" after two choices' sentences prints no
+            // condition, so its sentence states one with no kind.
+            if let ast::AbilityNode::Sentence(sentence) = node
+                && sentence.condition_kind.is_none()
+                && (sentence.condition.as_deref()).is_some_and(super::control::reads_choice)
+            {
+                let condition = format!("{path}/condition");
+                clauses.retain(|(at, _)| *at != condition);
+            }
             // A paid cost's "choose both instead" or "choose any number
             // instead" has a condition and no permission. The modal lowerer
             // certifies its exact header.
@@ -704,12 +713,6 @@ impl Carriers {
                 && crate::rules::tied_operand(effect).is_some()
             {
                 clauses.push((path.to_string(), PrintedClause::Condition));
-            }
-            // "If each opponent chose silence, ... If each opponent chose
-            // snitch, ..."
-            if let ast::AbilityNode::Effect(ast::SecretChoice(_)) = node {
-                clauses.push((format!("{path}/outcomes/0"), PrintedClause::Condition));
-                clauses.push((format!("{path}/outcomes/1"), PrintedClause::Condition));
             }
             if let ast::AbilityNode::StaticEffect(ast::StaticEffect::CostModification(x)) = node
                 && let ast::CostModificationScope::Activate(scope) = &*x.scope

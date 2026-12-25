@@ -948,7 +948,7 @@ pub(crate) fn validate(txn: &RulesTxn, payment: &Paying) -> Result<(), String> {
             .ok_or_else(|| INVARIANT.into());
     }
     let (cost, step) = (payment.price(txn)?, payment.step(txn)?);
-    let everyone = (0..4).all(|seat| txn.is_live(PlayerId(seat)));
+    let everyone = txn.seating().all().all(|seat| txn.is_live(seat));
     let early = matches!(
         payment.stage,
         PayStage::Options | PayStage::Offer | PayStage::Hybrid | PayStage::AnnounceX

@@ -437,7 +437,7 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         txn.validate_fact_identity(fact)?;
     }
     if entry.kind.is_spell() {
-        if entry.effect_source_handles.len() != 4 {
+        if !txn.handles_fit(&entry.effect_source_handles, 1) {
             return Err("missing public spell source references".into());
         }
     } else if !entry.effect_source_handles.is_empty() {
@@ -456,8 +456,8 @@ fn validate_damage_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             .ok_or("snapshot unknown source")?;
         if fact.object != entry.source_id()?
             || fact.owner != card.owner
-            || fact.controller.0 >= 4
-            || fact.default_controller.0 >= 4
+            || !txn.seating().has(fact.controller)
+            || !txn.seating().has(fact.default_controller)
         {
             return Err("snapshot damage source facts invariant".into());
         }

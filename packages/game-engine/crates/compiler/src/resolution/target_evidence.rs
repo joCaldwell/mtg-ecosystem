@@ -339,8 +339,8 @@ impl<'a> Paths<'a> {
                 | ast::Effect::Pump(_)
                 | ast::Effect::PutCounters(_),
             ) => true,
-            Some(ast::Effect::Variant105(step)) => {
-                step.effect == ast::EffectVariant105Effect::Untap
+            Some(ast::Effect::Variant104(step)) => {
+                step.effect == ast::EffectVariant104Effect::Untap
             }
             _ => false,
         }

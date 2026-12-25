@@ -8,12 +8,12 @@ use subtle::ConstantTimeEq;
 #[serde(deny_unknown_fields)]
 pub struct CredentialHashes {
     pub match_id: String,
-    pub seats: [Option<[u8; 32]>; 4],
+    pub seats: mtg_core::Seats<Option<[u8; 32]>>,
     pub operator: [u8; 32],
 }
 #[derive(Serialize)]
 pub struct IssuedCapabilities {
-    pub seats: [String; 4],
+    pub seats: mtg_core::Seats<String>,
     pub operator: String,
 }
 fn valid_id(id: &str) -> bool {
@@ -45,13 +45,17 @@ fn secret() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 impl CredentialHashes {
-    pub fn issue(match_id: &str) -> Result<(Self, IssuedCapabilities), String> {
+    /// Capabilities for each seat of one match and for its operator.
+    pub fn issue(
+        match_id: &str,
+        seating: mtg_core::Seating,
+    ) -> Result<(Self, IssuedCapabilities), String> {
         if !valid_id(match_id) {
             return Err("invalid match identifier".into());
         }
         let mut seen = std::collections::BTreeSet::new();
         let mut issued = IssuedCapabilities {
-            seats: std::array::from_fn(|_| String::new()),
+            seats: seating.seats(|_| String::new()),
             operator: String::new(),
         };
         for slot in issued
@@ -72,7 +76,9 @@ impl CredentialHashes {
         }
         let hashes = Self {
             match_id: match_id.into(),
-            seats: std::array::from_fn(|i| Some(verifier(match_id, "seat", &issued.seats[i]))),
+            seats: issued
+                .seats
+                .map_ref(|seat| Some(verifier(match_id, "seat", seat))),
             operator: verifier(match_id, "operator", &issued.operator),
         };
         Ok((hashes, issued))
@@ -114,7 +120,7 @@ impl CredentialHashes {
         seat: u8,
         mut draw: impl FnMut() -> Result<String, String>,
     ) -> Result<(Self, String), String> {
-        if seat >= 4 {
+        if usize::from(seat) >= self.seats.len() {
             return Err("invalid seat".into());
         }
         for _ in 0..16 {

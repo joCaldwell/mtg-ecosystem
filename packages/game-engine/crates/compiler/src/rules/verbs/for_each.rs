@@ -286,7 +286,7 @@ pub(super) fn named_member<'s>(
                 .collect(),
             _ => vec![],
         },
-        ast::Effect::Variant99(life)
+        ast::Effect::Variant98(life)
             if life.effect == ast::ReplacementEventVariant4Event::LoseLife =>
         {
             vec![life.who.as_ref()]

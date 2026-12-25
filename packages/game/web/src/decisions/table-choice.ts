@@ -122,7 +122,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const slotLabel = context?.slots?.[i];
     // The tray names the prior target. Seat chips use the shorter action.
     const role = namedSlot(request, slot) && shape.slots.length > 1 && !slotLabel?.original ? slotLabel?.name : null;
-    const verb = role ?? label?.verb;
+    // A seat's chip names it already.
+    const verb = role ?? label?.verb ?? (request.candidates[index]?.candidate === 'player' ? 'Choose' : null);
     return { index, slot: i, verb: verb ?? option.label, label: option.label,
       ...(role && label?.verb ? { action: label.verb } : {}),
       handle: candidateHandle(request.candidates[index], context, index), detail: option.detail,
@@ -218,11 +219,23 @@ function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<
   return !/[.;] /.test(line) && [prompt, asked].some((q) => plain(line).endsWith(plain(q))) ? null : line;
 }
 
+/** What a cost's own card decides ("If the discarded card wasn't a land card, …"): the printed line that says so, without the cost. */
+function costNote({ reason: { reason } }: Decision, source: DecisionContext['source'] | undefined): string | null {
+  if (reason !== 'chosen_object_cost' && reason !== 'sacrifice_cost') return null;
+  const lines = (source?.text ?? '').split('\n').filter((line) => !/^As an additional cost\b/.test(line));
+  const said = source?.kind === 'spell' ? lines : lines.map((line) => line.slice(line.lastIndexOf(': ') + 1).trim());
+  return said.filter((line) => /\b(discarded|sacrificed|exiled|returned|revealed|tapped) /i.test(line)).join('\n') || null;
+}
+
+/** The whole question about another spell's targets (CR 115.7), where only a short one fits the bar. */
+export const keepsWords = (context: Pick<DecisionContext, 'prompt' | 'detail' | 'slots'> | null | undefined): string | null =>
+  context?.slots?.some((slot) => slot.original) ? detailNote(context) : null;
+
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
- * for a trigger's targets, its `targetNote`; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
-export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots'>, shown = false): string | null {
+ * for a trigger's targets, its `targetNote`; for a cost, what its card decides; for who chooses modes, the modes; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
+export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots' | 'vote'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
   const offer = request.reason.reason === 'optional_attack_costs' || flag('accept') || (flag('decline') && (!!over || plays || request.candidates.some((c) => c.candidate === 'object')));
@@ -231,8 +244,9 @@ export function choiceNote(request: Decision, context: Pick<DecisionContext, 'pr
   // Core lists every permanent a limit covers: like ones read once, with their number.
   if (request.reason.reason === 'untap_step') return detailNote({ prompt: context.prompt, detail: context.detail ?? null })
     ?.replace(/(among |, )([^,·]+)((?:, \2(?=,| ·|$))+)/g, (_, before: string, name: string, more: string) => `${before}${name} ×${more.split(`, ${name}`).length}`) ?? null;
-  if (request.reason.reason === 'choose_value' && request.reason.kind === 'vote') return shown ? null : context.instruction?.text || context.source?.text || null;
-  return targetNote(request, context) || (shown ? null : resolvingNote(request, context));
+  if (request.reason.reason === 'choose_value' && context.vote != null) return shown ? null : context.instruction?.text || context.source?.text || null;
+  const whole = request.reason.reason === 'choose_modes' ? detailNote(context) : keepsWords(context);
+  return targetNote(request, context) || (shown ? null : costNote(request, context.source) ?? whole ?? resolvingNote(request, context));
 }
 
 /** A number's commit at none: "Draw none", "Set X to 0". */

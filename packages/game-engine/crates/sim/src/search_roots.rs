@@ -4,7 +4,7 @@
 use mtg_contracts::{CardKind, Catalog, sha256};
 use mtg_core::{
     Action, Advance, Answer, Budget, Candidate, Decision, Flag, Game, MatchConfig, Observation,
-    PlayerId, Prepared, QueryResult, QueryValue, Reason, Shape, TraceMode, TurnStep, Zone,
+    PlayerId, Prepared, QueryResult, QueryValue, Reason, Seats, Shape, TraceMode, TurnStep, Zone,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,7 +25,7 @@ pub(super) struct RootCase {
     pub index: usize,
     pub config: MatchConfig,
     pub viewer: PlayerId,
-    pub mulligans: [u8; 4],
+    pub mulligans: Seats<u8>,
     pub departures_before_setup: Vec<PlayerId>,
     pub viewer_precombat_main: usize,
     pub capture_after_land_attempt: bool,
@@ -40,22 +40,27 @@ impl RootCase {
         let seed = std::array::from_fn(|i| {
             u8::from_str_radix(&digest[i * 2..i * 2 + 2], 16).expect("SHA256 hex")
         });
-        let viewer = PlayerId((index % 4) as u8);
-        let seat = viewer.0;
-        let departures_before_setup = match index / 4 {
+        let mut config =
+            MatchConfig::for_profile("commander-foundations-v1", seed, PlayerId(0)).unwrap();
+        let seating = config.decks.seating();
+        let viewer = seating.nth(index);
+        config.starting_player = viewer;
+        let group = index / seating.len();
+        let left = |places| seating.nth(index + places);
+        let departures_before_setup = match group {
             0 => vec![],
-            1 => vec![PlayerId((seat + 2) % 4)],
-            2 => vec![PlayerId((seat + 1) % 4), PlayerId((seat + 3) % 4)],
+            1 => vec![left(2)],
+            2 => vec![left(1), left(3)],
             _ => unreachable!(),
         };
         Ok(Self {
             index,
-            config: MatchConfig::for_profile("commander-foundations-v1", seed, viewer).unwrap(),
+            config,
             viewer,
-            mulligans: std::array::from_fn(|seat| ((index / 4 + seat) % 4) as u8),
+            mulligans: seating.seats(|seat| seating.nth(group + usize::from(seat.0)).0),
             departures_before_setup,
-            viewer_precombat_main: if index / 4 == 1 { 6 } else { 2 },
-            capture_after_land_attempt: index / 4 == 1,
+            viewer_precombat_main: if group == 1 { 6 } else { 2 },
+            capture_after_land_attempt: group == 1,
             generator: GENERATOR.into(),
         })
     }

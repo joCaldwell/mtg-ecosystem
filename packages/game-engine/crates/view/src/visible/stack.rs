@@ -520,6 +520,10 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// CR 700.2: each chosen mode's printed line, in `chosen_modes` order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen_mode_labels: Vec<String>,
+    /// CR 700.2e: the opponent who chose the modes; absent when the controller
+    /// or chance did, and until modes are announced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_chooser: Option<PlayerId>,
     /// CR 601.2c, 700.2c-d: each chosen mode's targets, in `chosen_modes`
     /// order, as positions in `targets`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -599,6 +603,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
             chosen_mode_labels: self.chosen_mode_labels,
+            mode_chooser: self.mode_chooser,
             mode_targets: self.mode_targets,
             declared: self.declared,
             terms: self.terms,

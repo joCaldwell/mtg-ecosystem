@@ -2,6 +2,7 @@
 use super::{MAX_BOOTSTRAP_BYTES, MatchStore, error, hash_valid};
 use crate::file_lock::FileLock;
 use mtg_contracts::canonical;
+use mtg_core::Seating;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 use std::{
@@ -13,6 +14,7 @@ use std::{
 impl MatchStore {
     pub fn open(
         directory: &Path,
+        seating: Seating,
         bootstrap: &Value,
         initial_boundary: u64,
         initial_sha256: &str,
@@ -98,20 +100,21 @@ impl MatchStore {
         // WAL with NORMAL: a commit is atomic and survives a process crash with
         // no fsync; `commit` syncs fully whenever the commit is observable.
         // https://www.sqlite.org/wal.html; https://www.sqlite.org/pragma.html#pragma_synchronous
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA max_page_count=262144; PRAGMA wal_autocheckpoint=1000;
+        let last = seating.len() - 1;
+        connection.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA max_page_count=262144; PRAGMA wal_autocheckpoint=1000;
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,boundary TEXT NOT NULL,state_sha TEXT);
 CREATE TABLE IF NOT EXISTS records(sequence INTEGER PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS snapshot(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,commands TEXT NOT NULL,body TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS commands(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,request TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(seat,command_id));
-CREATE TABLE IF NOT EXISTS execution(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(seat,command_id),FOREIGN KEY(seat,command_id) REFERENCES commands(seat,command_id));
-CREATE TABLE IF NOT EXISTS viewer_heads(seat INTEGER PRIMARY KEY CHECK(seat BETWEEN 0 AND 3),cursor INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),kind TEXT NOT NULL CHECK(kind IN ('view_replaced','lifecycle','outcome')),cursor INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(seat,kind));").map_err(error)?;
+CREATE TABLE IF NOT EXISTS commands(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND {last}),command_id TEXT NOT NULL,request TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(seat,command_id));
+CREATE TABLE IF NOT EXISTS execution(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND {last}),command_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(seat,command_id),FOREIGN KEY(seat,command_id) REFERENCES commands(seat,command_id));
+CREATE TABLE IF NOT EXISTS viewer_heads(seat INTEGER PRIMARY KEY CHECK(seat BETWEEN 0 AND {last}),cursor INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND {last}),kind TEXT NOT NULL CHECK(kind IN ('view_replaced','lifecycle','outcome')),cursor INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(seat,kind));")).map_err(error)?;
         // Existing stores may precede CHECK constraints or have been modified
         // externally. Validate the finite seat domain before generation changes.
         for table in ["commands", "execution", "viewer_heads", "latest"] {
             let invalid: bool = connection.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE typeof(seat) != 'integer' OR seat NOT BETWEEN 0 AND 3)"),
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE typeof(seat) != 'integer' OR seat NOT BETWEEN 0 AND {last})"),
                 [], |row| row.get(0),
             ).map_err(error)?;
             if invalid {
@@ -170,8 +173,8 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             params![initial_boundary.to_string(), initial_sha256],
         )
         .map_err(error)?;
-        for seat in 0..4 {
-            tx.execute("INSERT OR IGNORE INTO viewer_heads VALUES(?1,0)", [seat])
+        for seat in seating.all() {
+            tx.execute("INSERT OR IGNORE INTO viewer_heads VALUES(?1,0)", [seat.0])
                 .map_err(error)?;
         }
         tx.commit().map_err(error)?;
@@ -191,13 +194,14 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             .map_err(error)?;
         Ok(Self {
             connection,
+            seating,
             wal: directory.join("match.sqlite3-wal"),
             sync_full: false,
             batch: false,
             unsynced: false,
             batch_head: None,
-            batch_cursors: [0; 4],
-            batch_cursors_dirty: [false; 4],
+            batch_cursors: seating.seats(|_| 0),
+            batch_cursors_dirty: seating.seats(|_| false),
             batch_pending_commands: Vec::new(),
             deferred: None,
             latest: Default::default(),

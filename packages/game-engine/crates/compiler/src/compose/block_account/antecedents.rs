@@ -684,7 +684,7 @@ impl Walker<'_> {
             E::Sacrifice(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
             E::Draw(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
             E::Mill(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
-            E::Variant99(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
+            E::Variant98(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
             E::ShuffleIntoLibrary(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
             E::MoveZone(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
             E::ReturnToHand(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),

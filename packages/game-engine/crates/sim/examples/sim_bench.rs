@@ -33,9 +33,16 @@ impl<'a> Source<'a> {
         }
     }
 
+    fn seating(self) -> mtg_core::Seating {
+        match self {
+            Self::Embedded(profile) => profile.decks.seating(),
+            Self::Dynamic(template) => template.seating(),
+        }
+    }
+
     fn prepare(self, seed_index: u32) -> Result<Prepared, String> {
         let seed = seed_for("bench-pods-v1", seed_index);
-        let starting = PlayerId((seed_index % 4) as u8);
+        let starting = self.seating().nth(seed_index as usize);
         match self {
             Self::Embedded(profile) => {
                 let config = MatchConfig::for_profile(&profile.name, seed, starting)
@@ -70,7 +77,7 @@ struct GameStats {
     priority_enum_ns: u128,
     state_sha256: Option<String>,
     journal_sha256: Option<String>,
-    views_sha256: Option<[String; 4]>,
+    views_sha256: Option<mtg_core::Seats<String>>,
 }
 
 fn timed<T>(acc: &mut u128, f: impl FnOnce() -> T) -> T {
@@ -89,7 +96,7 @@ fn run_game(
     let mut stats = GameStats::default();
     let prepared = timed(&mut stats.admit_ns, || source.prepare(seed_index))?;
     let mut game = Game::with_trace(prepared, TraceMode::Off);
-    let mut strategy = Strategy::new(source.catalog(), Policy::Develop, [0; 4]);
+    let mut strategy = Strategy::new(source.catalog(), Policy::Develop);
     let mut view_cache = PublicViewCache::default();
     let mut work = 0usize;
     let mut query_calls = 0usize;

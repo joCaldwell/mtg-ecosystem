@@ -26,12 +26,12 @@ pub(super) fn printed((key, option): PrintedOption<'_>) -> KeyedOption<'_> {
 /// CR 702.174a: `option` as a cast by `caster` may name it: once, or once for
 /// each opponent. One who left is still an answer given before (CR 702.174k).
 pub(super) fn offers(
+    seating: Seating,
     (key, option): PrintedOption<'_>,
     caster: PlayerId,
 ) -> impl Iterator<Item = KeyedOption<'_>> {
-    let opponents = (option.opponent.then_some(0..4).into_iter().flatten())
-        .map(PlayerId)
-        .filter(move |player| *player != caster)
+    let opponents = (seating.all())
+        .filter(move |player| option.opponent && *player != caster)
         .map(move |opponent| OptionRef::Choosing { key, opponent });
     let one = !option.opponent && !option.choice();
     let plain = one.then_some(OptionRef::Printed(key));
@@ -581,7 +581,7 @@ fn own_options<'a>(
         // spell's one alternative cost.
         (definition.keyed_cast_options())
             .filter(|(_, option)| option.announced_extra())
-            .flat_map(|option| offers(option, entry.controller))
+            .flat_map(|option| offers(txn.seating(), option, entry.controller))
             .chain(choices_of_cost(definition))
             .collect()
     } else {
@@ -704,7 +704,7 @@ pub(super) fn validate_gifts(
 ) -> Result<(), String> {
     let valid = |row: &ChosenOption| match &row.option {
         OptionRef::Granted(given) => given.valid(txn, definition),
-        OptionRef::Choosing { opponent, .. } => opponent.0 < 4,
+        OptionRef::Choosing { opponent, .. } => txn.seating().has(*opponent),
         OptionRef::Printed(_) => true,
     };
     if !selected.iter().all(valid) {

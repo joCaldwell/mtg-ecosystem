@@ -31,7 +31,7 @@ export interface LiveBack {
   readonly go: () => void;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
-  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: (round: () => number | null) => void } | undefined;
+  readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: () => void } | undefined;
   readonly playtest?: (() => void) | undefined;
   /** Subtle practice mode label and return callback to the original game's replay. */
   readonly practice?: boolean | undefined;
@@ -273,9 +273,6 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   const [editing, setEditing] = useState(false);
   const combatLabel = combatNumber > 1 ? `Combat ${combatNumber}` : 'Combat';
   const settings = useTableMenu();
-  // The dialog stays open while the game goes on: it reads the round when it reads the board.
-  const roundNow = useRef(round);
-  roundNow.current = round;
   // The settings menu opening again takes the thanks away.
   const report = back?.report, thanked = report?.form?.state === 'sent' && settings.open;
   useEffect(() => { if (thanked) report!.close(); }, [thanked]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -423,7 +420,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
             ...(back?.end ? [{ kind: 'action', id: 'end', label: 'End without result…', onSelect: back.end } as const] : []),
             ...(back?.rulesOff ? [{ kind: 'disclosure', id: 'rules-off', label: 'Return to playtest', items: [
               ...(keepBoard ? [{ kind: 'action', id: 'keep-board', label: 'Keep this board…', disabled: refused !== null,
-                sub: refused ?? 'The game ends. You edit this board by hand.', onSelect: () => keepBoard.ask(() => roundNow.current) } as const] : []),
+                sub: refused ?? 'The game ends. You edit this board by hand.', onSelect: () => keepBoard.ask() } as const] : []),
               { kind: 'action', id: 'original', label: 'Restore original board…', sub: 'Ends the game and restores your playtest.', onSelect: back.rulesOff },
             ] } as const] : []),
           ]}

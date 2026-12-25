@@ -253,9 +253,9 @@ fn validate_combat_state(txn: &RulesTxn) -> Result<(), String> {
     if (!defenders.is_empty()
         && (!txn.state.rules.combat_declared || txn.state.rules.turn.step.phase() != Phase::Combat))
         || defenders.windows(2).any(|pair| pair[0] >= pair[1])
-        || defenders.iter().any(|p| {
-            !txn.state.rules.original_seating.contains(p) || Some(*p) == txn.state.rules.active
-        })
+        || defenders
+            .iter()
+            .any(|p| !txn.seating().has(*p) || Some(*p) == txn.state.rules.active)
     {
         return Err("declared combat defender invariant".into());
     }

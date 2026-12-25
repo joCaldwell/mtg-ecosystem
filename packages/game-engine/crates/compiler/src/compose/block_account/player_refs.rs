@@ -34,10 +34,9 @@ impl Walker<'_> {
             return Ok(true);
         }
         // "Each opponent secretly chooses ...": those who choose.
-        if path
-            .strip_suffix("/who")
-            .is_some_and(|step| matches!(self.paths.effect(step), Some(ast::SecretChoice(_))))
-        {
+        if path.strip_suffix("/who").is_some_and(|step| {
+            matches!(self.paths.effect(step), Some(ast::Effect::ChooseOption(_)))
+        }) {
             self.evaluated(path.to_owned());
             self.member_mention(path);
             return Ok(true);
@@ -327,7 +326,7 @@ impl Walker<'_> {
                 match fields.as_slice() {
                     [
                         "controls" | "friendOrFoe" | "handSize" | "counterConstraints"
-                        | "otherThan",
+                        | "choseOption" | "otherThan",
                     ] => {}
                     ["other"]
                         if matches!(group.base.as_ref(), P::EachOpponent(_))

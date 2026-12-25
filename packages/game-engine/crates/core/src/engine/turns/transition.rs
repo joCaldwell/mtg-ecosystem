@@ -114,7 +114,7 @@ fn begin_turn(txn: &mut RulesTxn, ended: PlayerId, began: &[PlayerId]) {
     txn.retire_votes(number);
     let casts = &txn.state.rules.cast_uses;
     if casts.iter().any(|uses| !uses.is_empty()) {
-        txn.rules_mut().cast_uses = std::array::from_fn(|_| vec![]);
+        let _ = txn.rules_mut().cast_uses.take();
     }
     let active = txn.state.rules.active;
     if active.is_some() {
@@ -164,7 +164,7 @@ fn expire_at_step_start(txn: &mut RulesTxn, began: &[PlayerId]) -> Vec<EffectId>
         return vec![];
     }
     let (turn, owner) = (txn.state.rules.turn.clone(), txn.state.rules.turn_owner);
-    let live: [bool; 4] = std::array::from_fn(|p| txn.is_live(PlayerId(p as u8)));
+    let live = txn.seating().seats(|player| txn.is_live(player));
     let expires = |lasts: Lasts<'_>| -> (bool, bool) {
         let controller = lasts.controller;
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.

@@ -69,7 +69,7 @@ struct IssuedFile<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InitialCapabilities {
-    seats: [String; 4],
+    seats: mtg_core::Seats<String>,
     operator: String,
 }
 #[mtg_de::via_value]
@@ -493,6 +493,9 @@ impl MatchRegistry {
                 return Err("unsupported registry credential version".into());
             }
             validate_credentials(&credentials.credentials, &id)?;
+            if credentials.credentials.seats.len() != config.decks().len() {
+                return Err("credentials name another number of seats".into());
+            }
             let worker_directory = directory.join("worker");
             private_directory(&worker_directory, Some(self.owner_uid))?;
             result.insert(
@@ -601,10 +604,10 @@ impl MatchRegistry {
         output: &Path,
     ) -> Result<(), String> {
         self.verify_current()?;
-        if seat >= 4 || !valid_bootstrap_origin(origin) {
+        let entry = self.entries.get(id).ok_or("unknown registry match")?;
+        if usize::from(seat) >= entry.credentials.seats.len() || !valid_bootstrap_origin(origin) {
             return Err("invalid bootstrap destination or seat".into());
         }
-        let entry = self.entries.get(id).ok_or("unknown registry match")?;
         let input = read_private(&absolute(issued)?, self.owner_uid)?;
         // Do not propagate deserialization diagnostics: unknown keys can contain secrets.
         let input: ExportInput =
@@ -618,7 +621,8 @@ impl MatchRegistry {
                 if !entry.credentials.authenticate_operator(&initial.operator) {
                     return Err("issued file authorization mismatch".into());
                 }
-                initial.seats[usize::from(seat)].clone()
+                let issued = initial.seats.get(usize::from(seat));
+                issued.ok_or("invalid issued capability file")?.clone()
             }
             ExportInput::Rotate {
                 registry_version,
@@ -757,7 +761,7 @@ impl MatchRegistry {
             commander_policy_sha256: config.policy_digest()?,
             profile_sha256: prepared.profile_digest().into(),
         };
-        let (credentials, issued) = CredentialHashes::issue(id)?;
+        let (credentials, issued) = CredentialHashes::issue(id, prepared.seating())?;
         validate_credentials(&credentials, id)?;
         let staging = self.root.join("matches").join(format!(".new-{id}"));
         let destination = self.directory(id)?;

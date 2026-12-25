@@ -23,7 +23,7 @@ fn announce(g: &mut Game, outcomes: usize, picks: &[HybridPayment]) {
 
 fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
     let prepared = g.prepared.clone();
-    let mut strat = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    let mut strat = Strategy::new(&prepared.catalog, Policy::Develop);
     let (mut hyb, mut x) = (vec![], None);
     for _ in 0..24 {
         let d = g.req();
@@ -216,7 +216,7 @@ fn computed_life_costs_lock_with_the_total() {
 fn acts<const N: usize>(cards: &[&str], board: &str) -> [bool; N] {
     let mut g = setup(cards, board);
     let prepared = g.prepared.clone();
-    let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    let mut bot = Strategy::new(&prepared.catalog, Policy::Develop);
     [(); N].map(|()| {
         let d = g.req();
         let answer = bot.choose_with_game(&g.observe_seat(0), &g).unwrap();
@@ -267,7 +267,7 @@ fn develop_tries_an_unpayable_life_cost_once() {
     ] {
         let mut g = setup(&cards, &format!("any; {board}; libs Island*8"));
         let prepared = g.prepared.clone();
-        let mut bot = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+        let mut bot = Strategy::new(&prepared.catalog, Policy::Develop);
         let passed = (0..24).any(|_| {
             let d = g.req();
             if d.player != PlayerId(0) {

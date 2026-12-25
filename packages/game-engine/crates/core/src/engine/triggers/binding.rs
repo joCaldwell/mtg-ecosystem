@@ -502,7 +502,7 @@ impl EventBinding {
             || self
                 .players
                 .values()
-                .any(|player| !game.state.rules.original_seating.contains(player))
+                .any(|player| !game.seating().has(*player))
         {
             return Err("invalid triggered event binding".into());
         }
@@ -531,16 +531,8 @@ impl EventBinding {
                     .cards
                     .get(&facts.object.card)
                     .is_none_or(|card| card.owner != facts.owner)
-                || !game
-                    .state
-                    .rules
-                    .original_seating
-                    .contains(&facts.controller)
-                || !game
-                    .state
-                    .rules
-                    .original_seating
-                    .contains(&facts.default_controller)
+                || !game.seating().has(facts.controller)
+                || !game.seating().has(facts.default_controller)
             {
                 return Err("invalid triggered event object facts".into());
             }
@@ -554,7 +546,7 @@ impl EventBinding {
                 game.validate_fact_identity(last)?;
             }
             if !row.handles.is_empty()
-                && (row.handles.len() != 4
+                && (!game.handles_fit(&row.handles, 1)
                     || facts.zone != Zone::Battlefield
                     || row
                         .handles

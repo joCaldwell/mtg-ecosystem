@@ -46,9 +46,7 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
                     && member.is_some_and(|ordinal| {
                         txn.apnap_seats()
                             .nth(ordinal as usize)
-                            .is_none_or(|player| {
-                                !txn.state.rules.original_seating.contains(&player)
-                            })
+                            .is_none_or(|player| !txn.seating().has(player))
                     })
                 {
                     return Err("invalid distributed player ordinal".into());
@@ -58,7 +56,7 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
             Node::ForEach { over, .. } => {
                 let ordinal = iterations.next().ok_or("missing step iteration")?;
                 let limit = match over {
-                    Domain::Players { .. } => txn.state.rules.original_seating.len(),
+                    Domain::Players { .. } => txn.seating().len(),
                     Domain::Objects { .. } => txn.state.rules.cards.len(),
                 };
                 if ordinal as usize >= limit {
@@ -127,10 +125,9 @@ fn validate_distributed_address(
                 if let Some(chosen) = task.players(*var)
                     && task.bindings.len() == 1
                     && chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len()
-                    && chosen.iter().all(|p| {
-                        offered.contains(p)
-                            || (!txn.is_live(*p) && txn.state.rules.original_seating.contains(p))
-                    })
+                    && chosen
+                        .iter()
+                        .all(|p| offered.contains(p) || (!txn.is_live(*p) && txn.seating().has(*p)))
                 {
                     return Ok(());
                 }
@@ -485,7 +482,7 @@ fn validate_ancestor_binding(
 /// player asked, all of the kind its readers read.
 fn valid_answers(txn: &RulesTxn, answers: &[ChoiceAnswer], kind: kir::RefKind) -> bool {
     use kir::RefKind;
-    let seated = |player: &PlayerId| txn.state.rules.original_seating.contains(player);
+    let seated = |player: &PlayerId| txn.seating().has(*player);
     let members: BTreeSet<_> = answers.iter().map(|answer| answer.for_).collect();
     members.len() == answers.len()
         && answers.iter().all(|answer| {
@@ -518,9 +515,7 @@ fn validate_scope_values(
                 (kind == kir::RefKind::Players
                     || kind == kir::RefKind::Player && players.len() == 1)
                     && players.iter().collect::<BTreeSet<_>>().len() == players.len()
-                    && players
-                        .iter()
-                        .all(|player| txn.state.rules.original_seating.contains(player))
+                    && players.iter().all(|player| txn.seating().has(*player))
             }
             Some(Binding::Objects(objects)) => {
                 (kind == kir::RefKind::Pool || kind == kir::RefKind::Object && objects.len() == 1)

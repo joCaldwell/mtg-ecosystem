@@ -293,6 +293,26 @@ pub(super) fn originals(
         };
         ctx.name = name.map_or_else(|| "Your copy".into(), |name| format!("Your copy · {name}"));
     }
+    // CR 115.7: the spell or ability whose targets change.
+    if let ResolutionChoice::Retarget { affected } = choice
+        && let Ok(changed) = txn.viewer_candidate(d.player, Candidate::Stack { stack: *affected })
+    {
+        let name = txn.candidate_label(d.player, &changed, None).text;
+        let (whole, short) = match &*ctx.prompt {
+            "Change the target" => ("Change the target of", "Change target of"),
+            "Choose a new target" => ("Choose a new target for", "New target for"),
+            _ => ("Choose new targets for", "New targets for"),
+        };
+        let whole = format!("{whole} {name}");
+        let fits = |words: &String| words.chars().count() <= PROMPT_LIMIT;
+        match [whole.clone(), format!("{short} {name}")]
+            .into_iter()
+            .find(fits)
+        {
+            Some(prompt) => ctx.prompt = prompt,
+            None => ctx.detail = Some(whole),
+        }
+    }
     for ((slot, label), (old, mode)) in slots.iter().zip(&mut ctx.slots).zip(originals) {
         label.mode = mode;
         if slot.min == 0 {

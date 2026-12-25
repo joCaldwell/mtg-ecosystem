@@ -7,7 +7,7 @@ import type { CommandJournal, JournalRecord } from '../web/src/session/contracts
 import { JournalFailure } from '../web/src/session/journal.ts';
 
 const codec = { prepare: prepareCommand, parse: parsePreparedCommand };
-const binding = { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '0', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), catalog: '3'.repeat(64), protocol: '4'.repeat(64) };
+const binding = { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '5', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), catalog: '3'.repeat(64), protocol: '4'.repeat(64) };
 const context: CommandContext = { binding, incarnation: 1, revision: '1', token: 'v0-d0' };
 const intent: DecisionIntent = { kind: 'decision', source: 'human', context, response: { answer: 'pick', picks: [[0]] } };
 // Ends the later status checks of accepted commands.

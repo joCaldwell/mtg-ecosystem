@@ -69,7 +69,10 @@ impl Worker {
         let pending = matches!(self.host.phase, WorkerPhase::Waiting)
             && (bounded
                 || self.automation.as_ref().is_some_and(|seats| {
-                    (0..4u8).any(|s| seats.automated(s) && self.host.ready[usize::from(s)])
+                    self.game
+                        .seating()
+                        .all()
+                        .any(|s| seats.automated(s.0) && self.host.ready[s])
                 }));
         Ok(if pending {
             ExecutionStatus::Running
@@ -85,10 +88,10 @@ impl Worker {
     /// True when the step bound ended it with work possibly left.
     #[doc(hidden)]
     pub fn automate(&mut self) -> Result<bool, String> {
-        let mut seats = self
-            .automation
-            .take()
-            .unwrap_or_else(|| crate::policy::Seats::scripted(Default::default()));
+        let mut seats = self.automation.take().unwrap_or_else(|| {
+            let persons = crate::policy::Automation::persons(self.game.seating());
+            crate::policy::Seats::scripted(persons)
+        });
         let result = self.automate_with(&mut seats);
         self.automation = Some(seats);
         result
@@ -146,8 +149,9 @@ impl Worker {
             if spent {
                 return Ok(true);
             }
-            let Some(seat) =
-                (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
+            let Some(seat) = (self.game.seating().all())
+                .find(|&s| seats.automated(s.0) && self.host.ready[s])
+                .map(|s| s.0)
             else {
                 break;
             };
@@ -182,7 +186,7 @@ impl Worker {
 
     /// The first non-automated ready seat whose autopilot answers its decision.
     fn piloted(&mut self, seats: &crate::policy::Seats) -> Result<Option<PilotedAnswer>, String> {
-        for seat in 0..4u8 {
+        for PlayerId(seat) in self.game.seating().all() {
             let index = usize::from(seat);
             let pilot = &self.autopilot[index];
             if seats.automated(seat)
@@ -254,7 +258,7 @@ impl Worker {
         seat: u8,
         request: crate::protocol::AutopilotRequest,
     ) -> Result<bool, String> {
-        if seat >= 4 || self.halted {
+        if !self.game.seating().has(PlayerId(seat)) || self.halted {
             return Err("invalid autopilot seat".into());
         }
         // Setup has no observation yet: the stops wait for the first decision.

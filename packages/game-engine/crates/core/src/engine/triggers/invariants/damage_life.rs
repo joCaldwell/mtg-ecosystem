@@ -29,8 +29,8 @@ pub(super) fn validate_damage_dealt(
             || appearance.zone != fact.zone
             || appearance.owner != fact.owner
             || appearance.default_controller != fact.default_controller
-            || appearance.controller.0 >= 4
-            || appearance.default_controller.0 >= 4
+            || !txn.seating().has(appearance.controller)
+            || !txn.seating().has(appearance.default_controller)
             || appearance.marked_damage.is_negative()
         {
             return Err("snapshot damage match appearance invariant".into());
@@ -61,10 +61,10 @@ pub(super) fn validate_damage_dealt(
         // CR 510.1: only creatures deal combat damage.
         && (kind != DamageKind::Combat || fact.characteristics.has_type(CardKind::Creature))
         && (kind != DamageKind::Combat || fact.controller == damage.controller)
-        && fact.controller.0 < 4
-        && damage.controller.0 < 4
-        && controller.0 < 4
-        && fact.default_controller.0 < 4
+        && txn.seating().has(fact.controller)
+        && txn.seating().has(damage.controller)
+        && txn.seating().has(controller)
+        && txn.seating().has(fact.default_controller)
         && txn
             .state
             .rules
@@ -73,7 +73,7 @@ pub(super) fn validate_damage_dealt(
             .is_some_and(|c| c.owner == fact.owner)
         && match damage.recipient {
             DamageRecipient::Player { player } => {
-                txn.state.rules.original_seating.contains(&player)
+                txn.seating().has(player)
             }
             DamageRecipient::Permanent { object } => {
                 txn.state.rules.cards.contains_key(&object.card)
@@ -124,7 +124,7 @@ pub(super) fn validate_life_changed(
     let controller = players.you;
     controller_at_match == controller
         && *amount > Quantity::zero()
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && grouping::life_holds(pattern, player, gain, players)
         && death_controller.is_none()
 }
@@ -142,7 +142,7 @@ pub(super) fn validate_damage_prevented(
     let controller = players.you;
     controller_at_match == controller
         && *amount > Quantity::zero()
-        && txn.state.rules.original_seating.contains(&player)
+        && txn.seating().has(player)
         && matches!(pattern, EventPattern::DamagePrevented { recipient: Some(who), .. }
             if player_in(who, Some(player), players))
         && death_controller.is_none()
@@ -181,7 +181,7 @@ pub(super) fn validate_permanent_damaged(
     Ok(matched
         && controller_at_match == controller
         && facts.zone == Zone::Battlefield
-        && txn.state.rules.original_seating.contains(&facts.controller)
+        && txn.seating().has(facts.controller)
         && txn
             .state
             .rules

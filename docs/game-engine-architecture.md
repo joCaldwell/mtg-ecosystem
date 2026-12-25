@@ -22,7 +22,7 @@ Take one step per rule unit. Reject forged answers. Offer `Decline` for hidden-z
 
 ## Derived capability tiers
 
-Support requires deterministic, witnessed `Executes`. Preserve independent [reviews](../packages/game-engine/crates/contracts/src/kir/tiers.rs) for `HeadlessQualified`, `Search` and `Hosting`. Four-seat pod legality is separate (CR 903.3–903.5).
+Support requires deterministic, witnessed `Executes`. Preserve independent [reviews](../packages/game-engine/crates/contracts/src/kir/tiers.rs) for `HeadlessQualified`, `Search` and `Hosting`. Pod legality is separate (CR 903.3–903.5). A pod has two to six players: [`Seating`](../packages/game-engine/crates/view/src/visible/seating.rs) alone says who is a seat and who comes next, and `Seats` holds one value for each. The learning environment takes four only.
 
 ## Runtime invariants
 

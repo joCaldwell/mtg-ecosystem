@@ -765,7 +765,8 @@ fn commit_moves(
             .iter()
             .map(|object| {
                 let owner = rules_txn.state.rules.cards[&object.card].owner;
-                (*object, task.inspection_lookers(*object, owner))
+                let seating = rules_txn.seating();
+                (*object, task.inspection_lookers(seating, *object, owner))
             })
             .collect(),
         _ => BTreeMap::new(),

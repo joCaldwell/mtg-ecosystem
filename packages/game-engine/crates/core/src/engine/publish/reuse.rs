@@ -10,7 +10,7 @@ use crate::engine::*;
 pub struct Published {
     pub(super) rules: RulesState,
     pub(super) cache: visibility::ProjectionCache,
-    knowledge: ViewerSlots,
+    knowledge: Seats<Shared<visibility::Knowledge>>,
 }
 #[cfg(debug_assertions)]
 impl Published {
@@ -239,7 +239,6 @@ impl Published {
             // Read by the untap step only.
             previous_turn_owner: _,
             citys_blessing,
-            original_seating,
             cast_uses,
             commanders,
             commander_returns,
@@ -286,7 +285,6 @@ impl Published {
             && *cleanup_repeat == was.cleanup_repeat
             && *simultaneous_losses == was.simultaneous_losses
             && *losing_players == was.losing_players
-            && *original_seating == was.original_seating
             && *cast_uses == was.cast_uses
             && *detached == was.detached
             && *interrupted == was.interrupted
@@ -295,11 +293,8 @@ impl Published {
             && *next_trigger_id == was.next_trigger_id
     }
 
-    pub(super) fn same_viewer(&self, viewer: usize, state: &State) -> bool {
-        self.knowledge
-            .get(viewer)
-            .zip(state.knowledge.visibility.get(viewer))
-            .is_some_and(|(old, current)| Shared::same(old, current))
+    pub(super) fn same_viewer(&self, viewer: PlayerId, state: &State) -> bool {
+        Shared::same(&self.knowledge[viewer], &state.knowledge.visibility[viewer])
     }
 
     /// True when no viewer's knowledge was written since this publication.
@@ -354,14 +349,7 @@ fn republish_rows(txn: &mut RulesTxn, decider: Option<&Decider>) -> Result<bool,
             || last.passed != txn.state.rules.passes
             || last.turn != turn
             || last.choosing != choosing)
-            .then(|| {
-                last.with_header(
-                    priority,
-                    txn.state.rules.passes.clone(),
-                    turn.clone(),
-                    choosing,
-                )
-            });
+            .then(|| last.with_header(priority, txn.state.rules.passes, turn.clone(), choosing));
         if view.is_none() && knowledge.decision_key() == key {
             // Nothing to write: this viewer's knowledge stays shared.
             continue;

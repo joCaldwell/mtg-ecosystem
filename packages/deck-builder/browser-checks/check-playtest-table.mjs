@@ -293,10 +293,10 @@ try {
     await start.and(page.locator(":enabled")).click();
     await page.waitForURL(`**/play/games/${game}`);
     const { board, opponents, deck_id } = sent.launch;
-    assert.deepEqual([deck_id, opponents, board.seats[2], board.lands_played], [DECK, ["bot", "passive", "passive"], "unused", 0]);
-    assert.equal(board.seats[1].playing.hand.length, 7);
-    assert.ok(board.seats[1].playing.library.length > 0);
-    assert.deepEqual([board.seats[0].playing.hand.map((c) => c.handle).sort(), board.seats[0].playing.graveyard.map((c) => c.handle)], [[...hand].sort(), [stray]]);
+    assert.deepEqual([deck_id, opponents, board.seats.length, board.lands_played], [DECK, ["bot"], 2, 0]);
+    assert.equal(board.seats[1].hand.length, 7);
+    assert.ok(board.seats[1].library.length > 0);
+    assert.deepEqual([board.seats[0].hand.map((c) => c.handle).sort(), board.seats[0].graveyard.map((c) => c.handle)], [[...hand].sort(), [stray]]);
     assert.deepEqual((await api("GET")).session.frame.zones.graveyard, [stray], "the playtest stays as it was");
   }
 

@@ -8,8 +8,8 @@ use crate::engine::effects::{
 };
 use crate::engine::kir::{Task, exchanged, exchanged_control};
 use crate::engine::{
-    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, PlayerId, ProposedEvent,
-    Quantity, Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, replacement,
+    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, ProposedEvent, Quantity,
+    Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, replacement,
 };
 
 impl RulesTxn {
@@ -157,8 +157,8 @@ fn create_effect_event(
     if effect.id != EffectId(txn.state.rules.next_effect_id)
         || effect.timestamp != timestamp
         || effect.duration.turn != txn.state.rules.turn.number
-        || effect.origin.controller.0 >= 4
-        || effect.origin.source_handles.len() != 4
+        || !txn.seating().has(effect.origin.controller)
+        || !txn.handles_fit(&effect.origin.source_handles, 1)
     {
         return Err("invalid effect creation identity".into());
     }
@@ -220,11 +220,11 @@ fn create_effect_event(
     };
     let targets = effect.kind.bound_objects();
     let valid_target_handles = targets.len() <= txn.event_group_limit()
-        && effect.target_handles.len() == targets.len() * 4
+        && txn.handles_fit(&effect.target_handles, targets.len())
         && targets.iter().enumerate().all(|(i, o)| {
-            (0..4).all(|v| {
-                txn.object_handle_id(PlayerId(v), *o)
-                    == Ok(&effect.target_handles[i * 4 + v as usize])
+            txn.seating().all().all(|viewer| {
+                let handle = txn.object_handle_id(viewer, *o).ok();
+                handle.is_some() && handle == effect.member_handle(txn.seating(), i, viewer)
             })
         });
     if !produced || !valid || !valid_handles || !valid_target_handles {

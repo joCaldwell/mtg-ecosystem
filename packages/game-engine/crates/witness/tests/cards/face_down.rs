@@ -150,7 +150,7 @@ fn morph_megamorph_privacy_reveal_and_reversal() {
 
 type Move = (Zone, Zone, bool, bool, Option<String>);
 
-fn capture_moves(g: &mut Game, script: impl FnOnce(&mut Game)) -> [Vec<Move>; 4] {
+fn capture_moves(g: &mut Game, script: impl FnOnce(&mut Game)) -> Seats<Vec<Move>> {
     g.capture_table_events(script).map(|seat| {
         seat.into_iter()
             .filter_map(|event| match event {

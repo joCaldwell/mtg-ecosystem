@@ -346,9 +346,10 @@ pub(super) fn compute_player_clean(
     previous: Option<&Arc<Published>>,
     projection: &ProjectionIndex,
     summary: &state::StaticSummary,
-) -> [bool; 4] {
+) -> Seats<bool> {
+    let none = rules.graveyards.map_ref(|_| false);
     let Some(old) = previous else {
-        return [false; 4];
+        return none;
     };
     let players_base_clean = rules.monarch == old.rules.monarch
         && rules.citys_blessing == old.rules.citys_blessing
@@ -361,11 +362,12 @@ pub(super) fn compute_player_clean(
         && !old.cache.static_summary.player_restrictions
         && !old.cache.static_summary.player_keywords;
     if !players_base_clean {
-        return [false; 4];
+        return none;
     }
     let same_players = Shared::same(&rules.players, &old.rules.players);
     let same_graveyards = Shared::same(&rules.graveyards, &old.rules.graveyards);
-    std::array::from_fn(|seat| {
+    rules.graveyards.seating().seats(|player| {
+        let seat = usize::from(player.0);
         (same_players || rules.players.get(seat) == old.rules.players.get(seat))
             && (same_graveyards || rules.graveyards[seat] == old.rules.graveyards[seat])
             && projection.hand_counts[seat] == old.cache.index.hand_counts[seat]

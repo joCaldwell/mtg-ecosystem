@@ -32,6 +32,6 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 
 ## Game launch
 
-- One human vs three automated opponents (bots for deck matches; bots or passive for boards).
+- One human vs one to five automated opponents (bots for deck matches; bots or passive for boards).
 - Coordinator hashes and freezes deck capture before provisioning.
 - Proxy serves `/api/games/:id/native/{client-config.json,presentation/<sha256>.json,v1/...}`.

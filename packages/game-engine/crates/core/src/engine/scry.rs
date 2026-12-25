@@ -373,8 +373,9 @@ fn randomize_library_remainder(
     if random.open.is_some() {
         return Err("random library ordering with an open stream".into());
     }
-    let ordinal = &mut random.seat_random[player.0 as usize];
-    let stream = setup::stream_id(setup::SEAT_RANDOM, player, *ordinal)?;
+    let seating = random.seat_random.seating();
+    let ordinal = &mut random.seat_random[player];
+    let stream = setup::stream_id(seating, setup::SEAT_RANDOM, player, *ordinal)?;
     *ordinal += 1;
     for index in (1..cards.len()).rev() {
         let upper = u32::try_from(index + 1).map_err(|_| "library ordering range")?;
@@ -420,8 +421,9 @@ fn apply_library_shuffle(
     if state.random.open.is_some() {
         return Err("library shuffle with an open random stream".into());
     }
-    let ordinal = &mut state.library_shuffles[player.0 as usize];
-    let stream = setup::stream_id(setup::LIBRARY_SHUFFLE, player, *ordinal)?;
+    let seating = state.library_shuffles.seating();
+    let ordinal = &mut state.library_shuffles[player];
+    let stream = setup::stream_id(seating, setup::LIBRARY_SHUFFLE, player, *ordinal)?;
     for index in (1..positions.len()).rev() {
         let upper = u32::try_from(index + 1).map_err(|_| "shuffle range")?;
         let selected = loop {

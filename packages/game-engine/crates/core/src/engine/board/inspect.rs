@@ -68,7 +68,11 @@ fn distinct<T: Ord>(mut values: impl Iterator<Item = T>) -> bool {
 }
 
 /// Every fact refused by itself, whatever the rest of the board holds.
-pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<BoardRefusal> {
+pub(super) fn single_facts(
+    board: &BoardStart,
+    lookup: &Lookup<'_>,
+    names: &Nameable<'_>,
+) -> Vec<BoardRefusal> {
     let mut out = Refusals::default();
     let playing = |seat: PlayerId| board.player(seat).is_some();
     out.unless(
@@ -77,7 +81,7 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         Code::NotMainPhase,
     );
     out.unless(
-        (1..TURN_LIMIT).contains(&board.turn),
+        (1..TURN_LIMIT).contains(&board.turn) && (1..=board.turn).contains(&board.round),
         &At::Board,
         Code::OutOfTurnRange,
     );
@@ -86,7 +90,6 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         &At::Board,
         Code::BadReference,
     );
-    out.unless(board.players().count() > 1, &At::Board, Code::NoOpponent);
     // CR 723.3c: a prepared permanent's copy takes a token's place too.
     let slots = board.battlefield.iter().map(|p| {
         let tokens = p.parts().filter(|part| part.kind.card().is_none());
@@ -114,7 +117,7 @@ pub(super) fn single_facts(board: &BoardStart, lookup: &Lookup<'_>) -> Vec<Board
         player_facts(&mut out, board, seat, player, lookup);
     }
     for permanent in &board.battlefield {
-        permanent_facts(&mut out, board, permanent, lookup);
+        permanent_facts(&mut out, board, permanent, lookup, names);
     }
     out.0
 }
@@ -235,6 +238,7 @@ fn permanent_facts(
     board: &BoardStart,
     permanent: &BoardPermanent,
     lookup: &Lookup<'_>,
+    names: &Nameable<'_>,
 ) {
     let at = &At::Card(permanent.handle.clone());
     let host_exists = match &permanent.attached_to {
@@ -316,7 +320,7 @@ fn permanent_facts(
         .collect();
     // What the permanent may have is judged by all of its cards.
     if shown.len() == parts.len() {
-        status_facts(out, at, permanent, &shown, &shown[first]);
+        status_facts(out, at, permanent, &shown, &shown[first], names);
         exiled_facts(out, at, board, permanent, &shown, lookup);
     }
 }
@@ -662,6 +666,7 @@ fn status_facts(
     permanent: &BoardPermanent,
     shown: &[Shown<'_>],
     first: &Shown<'_>,
+    names: &Nameable<'_>,
 ) {
     let allowed = allowed(shown, permanent.class_level);
     let attaches = shown[0].face.attaches();
@@ -689,9 +694,8 @@ fn status_facts(
         );
     } else {
         let asks = kept::entry_asks(first.entered).unwrap_or_default();
-        let answered = kept::answers_all(&asks, &permanent.remembered);
         out.unless(
-            answered && !asks.is_empty(),
+            kept::answers_all(first.entered, &permanent.remembered, names),
             at,
             Code::RemembersChoice { asks },
         );

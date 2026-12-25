@@ -1,8 +1,8 @@
 //! The transaction every change to a game commits through.
 //!
 //! A change runs on a staged copy that shares the game's tables and copies
-//! only what it writes. `transact` then publishes the staged state to all
-//! four viewers, checks the retained-history capacity and, only if all of
+//! only what it writes. `transact` then publishes the staged state to every
+//! viewer, checks the retained-history capacity and, only if all of
 //! that succeeded, replaces the game's state and issues a new state token.
 //! A failed change leaves the game exactly as it was. With
 //! `debug_assertions`, a transaction that starts from a valid state must
@@ -106,7 +106,7 @@ impl Game {
     pub fn advance_with_table_events(
         &mut self,
         budget: Budget,
-    ) -> (AdvanceReport, [Vec<VisibleTableEvent>; 4]) {
+    ) -> (AdvanceReport, Seats<Vec<VisibleTableEvent>>) {
         self.collect_table_events(|game| game.advance_with_report(budget))
     }
 
@@ -115,18 +115,24 @@ impl Game {
     pub fn capture_table_events(
         &mut self,
         script: impl FnOnce(&mut Self),
-    ) -> [Vec<VisibleTableEvent>; 4] {
+    ) -> Seats<Vec<VisibleTableEvent>> {
         self.collect_table_events(script).1
     }
 
     fn collect_table_events<T>(
         &mut self,
         run: impl FnOnce(&mut Self) -> T,
-    ) -> (T, [Vec<VisibleTableEvent>; 4]) {
-        self.committed.table_events = Some(Box::default());
+    ) -> (T, Seats<Vec<VisibleTableEvent>>) {
+        self.committed.table_events = Some(Box::new(publish::table_events::TableEvents::new(
+            self.seating(),
+        )));
         let result = run(self);
-        let events = self.committed.table_events.take().unwrap_or_default();
-        (result, events.published)
+        let events = self.committed.table_events.take();
+        let published = events.map(|events| events.published);
+        (
+            result,
+            published.unwrap_or_else(|| self.seating().seats(|_| vec![])),
+        )
     }
 
     pub fn fork(&self) -> Self {
@@ -339,8 +345,9 @@ impl Game {
                 if let Some(mut suffix) = staged.table_events.take() {
                     suffix.project(&self.committed, &staged);
                     if let Some(out) = &mut self.committed.table_events {
-                        for (seat, events) in out.published.iter_mut().zip(suffix.published) {
-                            seat.extend(events);
+                        let seating = suffix.published.seating();
+                        for seat in seating.all() {
+                            out.published[seat].append(&mut suffix.published[seat]);
                         }
                     }
                 }

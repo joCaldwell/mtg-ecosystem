@@ -626,65 +626,39 @@ pub(super) fn faced(
     })
 }
 
-/// "Each opponent secretly chooses silence or snitch, then the choices are
-/// revealed": the damage each way of choosing deals, to those who all chose
-/// alike, or to those who chose the first word.
-pub(super) fn secret(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
-    let refused = |detail| step("secret-choice", detail);
-    let ast::SecretChoice(choice) = s else {
-        return Err(refused("unlowered"));
-    };
-    reads_only(s, &["who", "choices", "outcomes"])?;
-    let words = [&choice.choices.0, &choice.choices.1].map(String::clone);
-    let (alike, other, mixed) = &choice.outcomes;
-    if [&alike.choice, &other.choice, &mixed.recipients.chose] != [&words[0], &words[1], &words[0]]
-    {
-        return Err(refused("words"));
+/// CR 101.4: "each opponent secretly chooses silence or snitch", and `rest`,
+/// the block's later sentences, which act by what was revealed.
+pub(super) fn secret(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectChooseOption,
+    rest: &[ast::Sentence],
+    mut branch: impl FnMut(
+        &mut SpellProgram,
+        &mut BTreeMap<String, u32>,
+        &[ast::Sentence],
+    ) -> Result<(), Failure>,
+) -> Result<Instruction, Failure> {
+    let players = pilot_player(cx, &e.who)?;
+    let (answers, member) = (cx.vars.bind(), cx.vars.bind());
+    let words: Vec<String> = [&e.options.0, &e.options.1].map(String::clone).into();
+    let scope = crate::operands::open_choice(answers.id(), Named::Word(words.clone()), true);
+    let reject = |detail: &str| step("secret-choice", detail);
+    let body = super::vote::guarded(cx, &mut branch, rest, reject, |cx, clause, kind| {
+        // Printed "if", or the kindless "Otherwise" (CR 608.2c).
+        if kind == Some(ast::SentenceConditionKind::Unless) {
+            return Err(reject("condition_kind"));
+        }
+        crate::compose::condition::of_choice(clause, cx.context, cx.vars)
+    })?;
+    if !scope.read() {
+        return Err(reject("unread"));
     }
-    let players = PlayerExpr::opponents_of(PlayerExpr::you(cx.context));
-    let (answers, member, one) = (cx.vars.bind(), cx.vars.bind(), cx.vars.bind());
-    let _scope = crate::operands::open_choice(answers.id(), Named::Word, true);
-    let chose = |word: &str| {
-        let chose = crate::operands::given_word(one.id(), word);
-        chose.map(Box::new).ok_or_else(|| refused("unread"))
-    };
-    let hit = |condition: Box<kir::Cond>, amount: i64| {
-        let players = PlayerExpr::Where {
-            players: Box::new(players.clone()),
-            var: one.id(),
-            condition,
-        };
-        kir::Node::Do(Verb::damage(
-            Ref::Source,
-            kir::DamageTo::Players { players },
-            Amount::fixed(amount),
-        ))
-    };
-    let nobody = |condition: Box<kir::Cond>| kir::Cond::Not {
-        condition: Box::new(kir::Cond::some_player(
-            one.id(),
-            players.clone(),
-            *condition,
-        )),
-    };
-    let (first, second) = (chose(&words[0])?, chose(&words[1])?);
-    let body = kir::Node::If {
-        condition: nobody(second.clone()),
-        then: Box::new(hit(first.clone(), alike.amount.value)),
-        otherwise: Some(Box::new(kir::Node::If {
-            condition: nobody(first.clone()),
-            then: Box::new(hit(second, other.amount.value)),
-            otherwise: Some(Box::new(hit(first, mixed.amount.value))),
-        })),
-    };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
         node: kir::Node::Choose {
             var: answers.id(),
-            chooser: kir::ChoiceBy::each(member.id(), players.clone()).secretly(),
-            domain: kir::ChoiceDomain::Words {
-                words: words.into(),
-            },
+            chooser: kir::ChoiceBy::each(member.id(), players).secretly(),
+            domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),
             keep: None,
         },
@@ -707,7 +681,8 @@ pub(super) fn friend_or_foe(
     let decider = pilot_player(cx, &e.who)?;
     let players = pilot_player(cx, &e.players)?;
     let (answers, member) = (cx.vars.bind(), cx.vars.bind());
-    let scope = crate::operands::open_choice(answers.id(), Named::Word, true);
+    let words: Vec<String> = [Friend, Foe].map(|word| word.as_str().to_owned()).into();
+    let scope = crate::operands::open_choice(answers.id(), Named::Word(words.clone()), true);
     let body = coin::outcome(cx, &mut branch, rest, |detail| {
         step("choose-friend-or-foe", detail)
     })?;
@@ -726,9 +701,7 @@ pub(super) fn friend_or_foe(
                 vote: false,
                 secret: false,
             },
-            domain: kir::ChoiceDomain::Words {
-                words: [Friend, Foe].map(|word| word.as_str().to_owned()).into(),
-            },
+            domain: kir::ChoiceDomain::Words { words },
             body: Box::new(body),
             keep: None,
         },

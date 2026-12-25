@@ -15,8 +15,7 @@ pub(super) fn reference<'a>(paths: &AbilityPaths<'a>, path: &str) -> Option<Refe
         AbilityNode::Object(ObjectRef::This(_) | ObjectRef::SelfObject(_))
         | AbilityNode::CastRestrictionObject(_)
         | AbilityNode::PregameChoiceObject(_)
-        | AbilityNode::PaymentRestrictionObject(_)
-        | AbilityNode::UnanimousChoiceSource(_) => Some(Reference::Source),
+        | AbilityNode::PaymentRestrictionObject(_) => Some(Reference::Source),
         AbilityNode::Object(object) => Some(Reference::Object(object)),
         AbilityNode::EntryObject(_) => Some(Reference::EntryObject),
         AbilityNode::AbilityRecipient(_) | AbilityNode::CastKeywordRecipient(_) => {

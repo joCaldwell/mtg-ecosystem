@@ -143,10 +143,8 @@ fn offer_commander_sba(txn: &mut RulesTxn, resume: Frame) -> Result<bool, String
             })
             .collect::<Vec<_>>();
         objects.sort_by_key(|id| {
-            (
-                (txn.state.rules.cards[&id.card].owner.0 + 4 - txn.state.rules.turn_owner.0) % 4,
-                *id,
-            )
+            let owner = txn.state.rules.cards[&id.card].owner;
+            (txn.apnap_rank(owner), *id)
         });
         txn.rules_mut().commander_returns.clear();
         if !objects.is_empty() {
@@ -353,7 +351,7 @@ fn validate_commander_state(txn: &RulesTxn) -> Result<(), String> {
                     {
                         return Err("snapshot commander group incarnation".into());
                     }
-                    keys.push(((owner.0 + 4 - txn.state.rules.turn_owner.0) % 4, id));
+                    keys.push((txn.apnap_rank(owner), id));
                 }
                 if !keys.windows(2).all(|w| w[0] < w[1]) {
                     return Err("snapshot commander group APNAP order".into());
