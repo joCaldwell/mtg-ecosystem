@@ -869,14 +869,14 @@ pub(in crate::engine) fn cancel(
     mut nested: Vec<ManaActivationReceipt>,
 ) -> Result<(), String> {
     if payment.step(txn)?.is_some_and(|step| step.must) && !nested.is_empty() {
-        txn.undo_mana_receipts(payment.payer, &nested)?;
-        nested.clear();
+        nested = txn.undo_mana_receipts(payment.payer, &nested)?;
     }
+    // One that stays still owes the mana earlier ones made for it.
+    payment.receipts.append(&mut nested);
     if payment.must(txn)? {
         install(txn, payment);
         return Ok(());
     }
-    payment.receipts.append(&mut nested);
     abandon(txn, &payment, true, true)
 }
 
@@ -889,13 +889,14 @@ pub(in crate::engine) fn abandon(
     undo: bool,
     declined: bool,
 ) -> Result<(), String> {
+    let mut kept = vec![];
     if undo && txn.is_live(payment.payer) {
-        txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
+        kept = txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
     }
     // CR 118.3c: the pool it goes back to may already hold what is due.
     if undo && payment.cost.mana.is_some() && txn.is_live(payment.payer) {
         let mut again = payment.clone();
-        (again.receipts, again.spending) = (vec![], None);
+        (again.receipts, again.spending) = (kept, None);
         if again.must(txn)? {
             return advance(txn, again);
         }
