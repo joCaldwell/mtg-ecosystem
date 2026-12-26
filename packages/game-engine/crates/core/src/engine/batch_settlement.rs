@@ -637,7 +637,7 @@ fn settle_pending_batch(txn: &mut RulesTxn, mut batch: PendingBatch) -> Result<(
                 return Err("offered damage effect no longer applies".into());
             }
             for application in hits {
-                damage.apply_hit(application)?;
+                damage.apply_hit(txn, application)?;
             }
         }
         txn.rules_mut().frame = Frame::SettleBatch {

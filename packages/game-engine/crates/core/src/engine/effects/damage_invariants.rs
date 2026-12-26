@@ -445,7 +445,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             if txn.damage_application(&prefix, &pair)?.as_ref() != Some(a) {
                 return Err("invalid damage application".into());
             }
-            prefix.apply_hit(a.clone())?;
+            prefix.apply_hit(txn, a.clone())?;
             continue;
         }
         if let Some(role) = a.relative.as_deref() {
@@ -460,6 +460,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
             }
         }
         let mut redirected = None;
+        let mut change = None;
         if a.qualification
             .as_ref()
             .is_some_and(|q| q.quality.is_some())
@@ -603,6 +604,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                         if !damage_rules::may_watch(event, bound, &d.recipient) {
                             return Err("resolved damage effect names another recipient".into());
                         }
+                        change = Some(&replacement.change);
                         if let EventChange::Redirect { to } = &replacement.change {
                             let to = damage_rules::project(to, a.relative.as_deref(), |name| {
                                 damage_rules::captured_recipient(name, bound)
@@ -688,6 +690,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                     else {
                         return Err("static damage prefix names no rule".into());
                     };
+                    change = Some(&replacement.change);
                     if !matches!(
                         replacement.event,
                         mtg_contracts::kir::ReplacedEvent::Damage(_)
@@ -741,7 +744,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         if a.after != after || a.prevented != prevented || a.recipient_after != redirected {
             return Err("invalid transformed damage prefix".into());
         }
-        prefix.apply_hit(a.clone())?;
+        prefix.apply_recorded_hit(a.clone(), change)?;
     }
     if prefix.entries != tx.entries {
         return Err("damage ledger/prefix mismatch".into());

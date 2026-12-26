@@ -306,6 +306,17 @@ fn redirects_before_spending_a_shield() {
 fn redirected_damage_from_one_source() {
     const CONE: &str = record!("62879f3d-ed6d-4004-8196-f3fd7f614695");
     const PARIAH: &str = record!("2c5c8250-1860-42a1-a335-071f54830d37");
+    const FURNACE: &str = record!("68715465-6cf9-4006-87e9-31f227fe9ed3");
+    let doublers = [
+        CONE,
+        PARIAH,
+        FURNACE,
+        record!("3d960d33-623a-4415-ae00-f8cffbc15f5a"),
+        record!("1b09d0cf-403c-4a15-aeee-602a1bdaf0c1"),
+    ];
+    let board = "any; 0B Darksteel Colossus; 0H Pariah; 0B Plains*3; 0H Cone of Flame; 0B Mountain*5; 0B Furnace of Rath; 0B Dictate of the Twin Gods; libs Forest*8";
+    let cast = "play 1 t=0 pay=2..=4 check; cast 5; t p0,0,p1; pay 6..=10; to_choice";
+    let joined = format!("{cast}; pickc 11; to_choice; pickc 1; to_choice; restore");
     run_cases(&[
         (
             "CR 615.10: four simultaneous damage from one source loses one point",
@@ -324,11 +335,25 @@ fn redirected_damage_from_one_source() {
                 CONE,
                 PARIAH,
                 record!("711eea87-0fa3-46e0-a42b-fa5a86455f04"),
-                record!("68715465-6cf9-4006-87e9-31f227fe9ed3"),
+                FURNACE,
             ],
             "any; 0B Shivan Dragon; 0H Pariah; 0B Plains*3; 0H Cone of Flame; 0B Mountain*5; 0B Furnace of Rath; libs Forest*8",
-            "play 1 t=0 pay=2..=4 check; cast 5; t p0,0,p1; pay 6..=10; to_choice; restore; pick 1; settle; recover",
+            &format!("{cast}; restore; pick 1; settle; recover"),
             "zone 0=G0; life 0=40; life 1=34",
+        ),
+        (
+            "CR 614.5, 616.1: Dictate doubles both shares before Furnace doubles the Colossus's share",
+            &doublers,
+            board,
+            &format!("{joined}; pickc 12; to_choice; restore; pickc 11; settle; recover"),
+            "life 1=28; dmg 0=12",
+        ),
+        (
+            "or Furnace doubles the Colossus's share before Dictate doubles both",
+            &doublers,
+            board,
+            &format!("{joined}; pickc 11; to_choice; restore; pickc 11; settle; recover"),
+            "life 1=28; dmg 0=12",
         ),
     ]);
 }

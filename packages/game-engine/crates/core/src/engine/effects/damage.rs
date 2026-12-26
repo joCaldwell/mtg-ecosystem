@@ -564,7 +564,17 @@ impl DamageGroup {
 
     pub(in crate::engine) fn apply_hit(
         &mut self,
+        txn: &RulesTxn,
         application: DamageApplication,
+    ) -> Result<(), String> {
+        let change = live_replacement(txn, &application.effect)?.map(|rule| &rule.change);
+        self.apply_recorded_hit(application, change)
+    }
+
+    pub(super) fn apply_recorded_hit(
+        &mut self,
+        application: DamageApplication,
+        change: Option<&EventChange>,
     ) -> Result<(), String> {
         let index = application.damage.0 as usize;
         let hit = self.entries.get(index).ok_or("missing damage occurrence")?;
@@ -585,23 +595,56 @@ impl DamageGroup {
             update(hit);
             hit.amount = application.after.clone();
         } else {
-            // Preserve each part's history through later choices. Consume
-            // reductions in original assignment order, charging the delta
-            // once, even for a per-source cap on prevention.
+            // CR 614.5, 615.10, 616.1: each share keeps its own history.
+            // Transform running totals, so every share scales and rounding
+            // or a fixed adjustment is charged only once across the event.
             let belongs = hit.same_event(Some(application.effect));
-            let mut reduction = application.before.clone();
-            reduction.subtract(&application.after);
-            for part in &mut self.entries[index..] {
-                if belongs(part) {
-                    update(part);
-                    let used = (&part.amount).min(&reduction).clone();
-                    part.amount.subtract(&used);
-                    reduction.subtract(&used);
-                }
+            let mut before = Quantity::zero();
+            let mut after = Quantity::zero();
+            for part in self.entries[index..].iter_mut().filter(|p| belongs(p)) {
+                update(part);
+                before.add(&part.amount);
+                let next = application.changed_prefix(change, &before)?;
+                part.amount = next.clone();
+                part.amount.subtract(&after);
+                after = next;
+            }
+            if after != application.after {
+                return Err("inconsistent joined damage".into());
             }
         }
         self.applications.push(application);
         Ok(())
+    }
+}
+
+impl DamageApplication {
+    fn changed_prefix(
+        &self,
+        change: Option<&EventChange>,
+        before: &Quantity,
+    ) -> Result<Quantity, String> {
+        match change {
+            // A fixed result changes the joined amount once. Apply its
+            // difference in assignment order, as for a limited shield.
+            Some(EventChange::Amount {
+                change: mtg_contracts::QuantityModification::Set { .. },
+            })
+            | Some(EventChange::Redirect { .. })
+            | None => {
+                let mut result = before.clone();
+                result.add(&self.after);
+                result.subtract(&self.before);
+                Ok(result.max(Quantity::zero()))
+            }
+            Some(change) => Ok(damage_rules::changed_amounts(
+                change,
+                before,
+                Some(self.prevented.clone()),
+                self.limit.as_ref(),
+            )?
+            .map_or_else(|| before.clone(), |(after, _)| after)),
+        }
     }
 }
 
@@ -684,10 +727,11 @@ pub(in crate::engine) fn chosen_hits(
     Ok(hits)
 }
 
-/// Whether the effect takes all the damage dealt at once to a recipient as
-/// one event and changes all of it alike.
-fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
-    let replacement = match effect {
+fn live_replacement<'a>(
+    txn: &'a RulesTxn,
+    effect: &EffectKey,
+) -> Result<Option<&'a mtg_contracts::kir::Replacement>, String> {
+    Ok(match effect {
         EffectKey::StaticAbility { ability } => {
             txn.live_damage_rule(*ability)?.map(|(_, rule)| rule)
         }
@@ -698,8 +742,13 @@ fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
                 _ => None,
             }),
         _ => None,
-    };
-    let Some(replacement) = replacement else {
+    })
+}
+
+/// Whether the effect takes all the damage dealt at once to a recipient as
+/// one event and changes all of it alike.
+fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
+    let Some(replacement) = live_replacement(txn, effect)? else {
         return whole_protection(txn, effect);
     };
     let one = matches!(&replacement.event, ReplacedEvent::Damage(event) if !event.each_source);
