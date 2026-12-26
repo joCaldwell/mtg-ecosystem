@@ -849,13 +849,16 @@ impl<'a> Walker<'a> {
         }
         let scope = (self.bound_x.clone(), self.payer.clone());
         self.apply_bindings_and_amounts(index, path, field, &mut you)?;
+        // CR 701.20a: the relation names the public reveal, including
+        // subsets of a hand and the remainder after a stopped scan.
         if self
             .paths
             .filter(path)
-            .is_some_and(super::related::revealed_this_way)
-            && self.reveals_library(path)
+            .and_then(|f| f.relation.as_deref())
+            .is_some_and(super::related::reveal_result)
+            && let [(at, _)] = self.reveals(path).as_slice()
         {
-            let reveal = self.library_reveal(path)?;
+            let reveal = (*at).to_owned();
             self.refer(
                 format!("{path}/relation"),
                 ResolvedRef::Past(Past::Step(reveal)),

@@ -4,10 +4,7 @@ use super::*;
 
 /// CR 608.2h: repeat each fixed quantity once per group member.
 fn scale(count: &mut Amount, size: &Amount) -> Option<()> {
-    *count = Amount::Times {
-        factor: count.as_fixed()?.clone(),
-        of: Box::new(size.clone()),
-    };
+    *count = size.scaled_change(count.as_fixed()?);
     Some(())
 }
 

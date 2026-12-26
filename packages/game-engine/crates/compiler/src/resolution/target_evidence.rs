@@ -299,7 +299,18 @@ pub(super) fn verify(
             )
         });
         let key = (owner, target.slot);
-        let mode = mode_split(path).0;
+        // CR 700.2, 608.2d: several branches of a resolving choice may
+        // repeat the same printed target. Only an announced mode owns it.
+        let mode = path
+            .rmatch_indices("/options/")
+            .find_map(|(at, _)| {
+                matches!(paths.effect(&path[..at]), Some(ast::Effect::Modal(_))).then(|| {
+                    let start = at + "/options/".len();
+                    let end = path[start..].find('/').map_or(path.len(), |n| start + n);
+                    &path[..end]
+                })
+            })
+            .unwrap_or_default();
         if let Some(id) = paths.selection_id(path) {
             let player = paths.player(path).is_some();
             if id.is_empty()
@@ -366,12 +377,11 @@ pub(super) fn verify(
             .strip_suffix("/filter/other")
             .or_else(|| path.strip_suffix("/other"))
             && let Some(excluding) = paths.selection_id(parent)
-        {
-            if !program.iter().any(|target| {
+            && !program.iter().any(|target| {
                 target.selection_id == excluding && target.distinct_from.contains(&spec.slot)
-            }) {
-                return Err(reject(path));
-            }
+            })
+        {
+            return Err(reject(path));
         }
         if matches!(
             paths.node(path),

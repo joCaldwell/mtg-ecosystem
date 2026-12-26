@@ -51,6 +51,7 @@ impl Walk<'_, '_> {
                 if player.is_group() {
                     if !(*player == PlayerExpr::EachPlayer || player.is_opponents_of_you())
                         || !viewer.is_you()
+                        || visibility == InspectVisibility::Unshown
                         || visibility == InspectVisibility::Private
                             && (*player != PlayerExpr::EachPlayer || fixed_count(count).is_none())
                     {

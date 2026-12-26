@@ -781,7 +781,7 @@ impl Walker<'_> {
                 .as_deref()
                 .and_then(super::super::control::decision_read)
                 == Some((None, ast::ConditionPrecedingActionOutcome::Performed)))
-        .then(|| read_sentence(&self.paths, at))?
+        .then(|| read_sentence(self.paths, at))?
     }
 
     /// CR 608.2e: a discard's actual belongs to the same member in the

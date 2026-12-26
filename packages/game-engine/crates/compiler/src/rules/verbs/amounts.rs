@@ -300,9 +300,15 @@ pub(crate) fn shown_card<'n>(
     steps: impl DoubleEndedIterator<Item = &'n kir::Node>,
     of: &ast::ObjectRef,
 ) -> Result<Option<SetExpr>, Failure> {
-    let Some(references::Shown { var: shown, .. }) = references::shown(of) else {
+    let Some(pool) = references::shown(of) else {
         return Ok(None);
     };
+    // CR 608.2e: one card per player is a plural collection. A singular
+    // attribute cannot be replaced with the sum across all owners.
+    if pool.owner.is_group() {
+        return Err(operand("amount", "shown_card:per_owner"));
+    }
+    let shown = pool.var;
     let shows = |node: &&kir::Node| {
         matches!(node.unnamed(),
             kir::Node::Inspect { var, .. } | kir::Node::Choose { var, .. } if *var == shown)

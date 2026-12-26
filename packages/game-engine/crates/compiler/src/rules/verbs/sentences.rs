@@ -12,7 +12,15 @@ fn calculation<'a>(
     let mut conflict = false;
     let mut occurrences = 0;
     for (step, used) in sentence.steps.iter().zip(uses) {
-        if !used || matches!(step, ast::Effect::CreateReflexiveTrigger(_)) {
+        // Payments and created programs bind their own definitions. The
+        // surrounding instruction does not consume those occurrences.
+        if !used
+            || references::printed_x(step).is_some()
+            || matches!(
+                step,
+                ast::Effect::CreateReflexiveTrigger(_) | ast::Effect::CreateDelayedTrigger(_)
+            )
+        {
             continue;
         }
         step.visit_operands(|_, node| {
