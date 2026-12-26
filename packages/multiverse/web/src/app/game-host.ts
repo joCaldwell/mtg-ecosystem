@@ -20,6 +20,7 @@ export function clearPendingLaunches(): void {
 }
 export function clearSessionGameState(): void {
   sessionGen++;
+  liveGameModule?.forgetRecording();
   clearPendingLaunches();
   cancelStartingLaunch();
 }
@@ -101,6 +102,7 @@ export function useMatchToContinue(): string | null {
 // the live table synchronously instead of triggering Suspense's 300 ms fallback
 // throttle on a chunk that is already cached or prefetched.
 export interface LiveGameModule {
+  forgetRecording(): void;
   LiveGamePage: ComponentType<{ gameId: string; replay?: string | number }>;
   LiveGameStarting: ComponentType<{ launch: StartingLaunch }>;
 }

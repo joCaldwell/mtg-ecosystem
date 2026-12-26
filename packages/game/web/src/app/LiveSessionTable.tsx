@@ -26,7 +26,7 @@ import { connectionLabel, waitingMessage } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
-import { keepChoices, keepHand, keepLog, keepPasses, takeCards, takeChoices, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
+import { keepChoices, keepHand, keepLog, keepPasses, resumeRecording, takeCards, takeHand, takeLog, takePasses, type HeldPasses } from '../session/effects/kept-table.ts';
 import { loadManaWarning, saveManaWarning, loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadMats, saveMats, loadRows, loadTextCards, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows, saveTextCards, loadResolutionSpeed, saveResolutionSpeed, loadGallery, saveGallery } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { turnOf, ZONE_NAMES } from '../presentation/live-log-drafts.ts';
@@ -120,11 +120,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // Every tab keeps the order its hand was dragged into.
   const keptHand = useRef<{ readonly scope: string; readonly order: readonly string[] | null } | null>(null);
   if (!savedRecording && coinScope && keptHand.current?.scope !== coinScope) keptHand.current = { scope: coinScope, order: takeHand(coinScope) };
-  const live = useRef<{ scope: string; recording: Recording } | null>(null);
-  if (!savedRecording && coinScope && way?.recap && live.current?.scope !== coinScope) {
-    live.current = { scope: coinScope, recording: account ? takeChoices(coinScope) : new Recording() };
-  }
-  const recording = savedRecording ?? (way?.recap && live.current?.scope === coinScope ? live.current.recording : null);
+  const recording = useMemo(() => savedRecording ?? (coinScope && way?.recap
+    ? account ? resumeRecording(coinScope) : new Recording()
+    : null), [savedRecording, coinScope, account, !!way?.recap]);
   useLayoutEffect(() => {
     if (savedRecording || !account || !coinScope || !recording) return;
     const save = () => keepChoices(coinScope, recording);
