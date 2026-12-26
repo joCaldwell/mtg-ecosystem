@@ -51,6 +51,19 @@ fn combat_damage_goes_on() {
             "to_main 2; cast 1; pay 2..=4; to_choice; t 5; to_choice; t 0; settle; to_main 0; atk 0->1; blk 7->0; to_choice; div 7,7,7,7,p1,p1; to_choice; pick 0; to_choice; leaves; concede 2; restore; pickc 6; to Main2",
             "life 1=40; zone 7=G1",
         ),
+        (
+            "a redirection stands once its attacker is out of combat",
+            &[
+                MAW,
+                FURNACE,
+                DICTATE,
+                record!("9d08af23-9f4a-4097-9abc-3b17475ab744"),
+                record!("d29078c0-1fb8-437a-81d1-bb319f646941"),
+            ],
+            "any; 2B Colossal Dreadmaw; 0H Act of Treason; 0B Mountain*3; 1B Veteran Bodyguard; 3B Furnace of Rath; 3B Dictate of the Twin Gods; libs Forest*8",
+            "play 1 t=0 pay=2..=4 check; atk 0->1; blk -; to_choice; pickc 5; to_choice; leaves; concede 0; restore; pickc 6; to Main2",
+            "ctrl 0=2; life 1=40; zone 5=G1",
+        ),
     ]);
 }
 
@@ -93,7 +106,7 @@ fn noncombat_damage_goes_on() {
             "life 1=38",
         ),
         (
-            "a stolen creature goes home out of the damaged group",
+            "a stolen creature goes home to another opponent in the damaged group",
             &[
                 MAW,
                 CONTROL,
@@ -101,9 +114,9 @@ fn noncombat_damage_goes_on() {
                 URZAS_ARMOR,
                 record!("09618da4-6e2d-4047-96d7-0576c0754e7d"),
             ],
-            "any; 0B Colossal Dreadmaw; 1H Control Magic; 1B Island*4; 0H End the Festivities; 0B Mountain; 0B Furnace of Rath; 3B Urza's Armor; libs Forest*12",
+            "any; 2B Colossal Dreadmaw; 1H Control Magic; 1B Island*4; 0H End the Festivities; 0B Mountain; 0B Furnace of Rath; 3B Urza's Armor; libs Forest*12",
             "to_main 1; play 1 t=0 pay=2..=5 check; to_main 0; cast 6; pay 7; to_choice; leaves; concede 1; restore; pickc 9; settle",
-            "ctrl 0=0; dmg 0=2; life 2=38; life 3=40",
+            "ctrl 0=2; dmg 0=2; life 2=38; life 3=40",
         ),
         (
             "CR 701.14: a fighter changes hands",
@@ -118,6 +131,20 @@ fn noncombat_damage_goes_on() {
             "any; 0B Yoked Ox; 1H Control Magic; 1B Island*4; 0H Prey Upon; 0B Forest; 2B Furnace of Rath; 2B Dictate of the Twin Gods; 0B Colossal Dreadmaw; libs Forest*12",
             "to_main 1; play 1 t=0 pay=2..=5 check; to_main 0; cast 6; t 10|0; pay 7; to_choice; leaves; concede 1; restore; pickc 8; settle",
             "zone 0=G0; dmg 10=0",
+        ),
+        (
+            "CR 608.2h: \"its controller\" is who that was",
+            &[
+                MAW,
+                CONTROL,
+                FURNACE,
+                DICTATE,
+                URZAS_ARMOR,
+                record!("5e62b51d-faec-4aa0-9504-cf2c282d08ea"),
+            ],
+            "any; 2B Colossal Dreadmaw; 1H Control Magic; 1B Island*4; 0H Rakdos Charm; 0B Swamp; 0B Mountain; 3B Furnace of Rath; 0B Urza's Armor; 0B Colossal Dreadmaw; libs Forest*12",
+            "to_main 1; play 1 t=0 pay=2..=5 check; to_main 0; cast 6; mode 2; pay 7,8; to_choice; leaves; concede 1; restore; pickc 9; settle",
+            "ctrl 0=2; life 0=39; life 2=40",
         ),
     ]);
 }

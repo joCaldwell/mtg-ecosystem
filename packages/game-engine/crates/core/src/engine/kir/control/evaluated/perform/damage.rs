@@ -712,7 +712,7 @@ fn validate_damage_entries(
     source_id: Option<ObjectId>,
     controller: Option<PlayerId>,
     hits: &[DamageHit],
-    merged: Vec<MergedDamage>,
+    merged: Option<Vec<MergedDamage>>,
 ) -> Result<(), String> {
     let picks = &txn.entry(txn.kernel_root()?.stack_id)?.targets;
     let row_source = |row: &DamageRow| match row.hits.first() {
@@ -737,8 +737,7 @@ fn validate_damage_entries(
             let share = target_share(picks, part, row.recipient)?;
             sum.add(share.as_ref().unwrap_or(amount));
         }
-        let live = merged
-            .iter()
+        let live = (merged.iter().flatten())
             .find(|each| each.recipient == row.recipient && each.source == row_source(row));
         if entry.id != DamageId(n as u32)
             || Some(entry.source.object) != source_id
@@ -751,8 +750,9 @@ fn validate_damage_entries(
             return Err("kernel damage entry differs from its step".into());
         }
     }
-    // CR 800.4a: removed seats and incarnations may still occur in the
-    // proposal. The live portion must still agree with the step's scope.
+    let Some(merged) = merged else {
+        return Ok(());
+    };
     let mut surviving = vec![];
     for row in recipients {
         if match row.recipient {
@@ -762,20 +762,10 @@ fn validate_damage_entries(
             surviving.push((row_source(row), row.recipient));
         }
     }
-    let mut named: Vec<_> = (merged.into_iter())
-        .map(|each| (each.source, each.recipient))
-        .collect();
-    // CR 800.4a: control a player's leaving ended can also move a permanent
-    // into or out of the step's scope. Its damage was already proposed.
-    if txn.someone_left() {
-        let kept = |others: &[(usize, TargetEntity)], row: &(usize, TargetEntity)| {
-            matches!(row.1, TargetEntity::Player { .. }) || others.contains(row)
-        };
-        let before = surviving.clone();
-        surviving.retain(|row| kept(&named, row));
-        named.retain(|row| kept(&before, row));
-    }
-    if surviving != named {
+    if !surviving
+        .into_iter()
+        .eq(merged.into_iter().map(|each| (each.source, each.recipient)))
+    {
         return Err("kernel damage recipient differs from its step".into());
     }
     Ok(())
@@ -897,11 +887,16 @@ fn validate_evaluated_damage(
         ),
     };
     // CR 120.4: each entry's original amount is the sum of the saved hits
-    // naming its original recipient, whether that recipient is still in the
-    // game or not (CR 800.4a), and compared with the original recipient so
-    // it holds after a redirect moved the entry (CR 615). A live recipient's
-    // hits are read again from the saved per-hit amounts.
-    let merged = txn.merged_damage(task, hits, amounts, (members, sources))?;
+    // naming its original recipient, compared with the original recipient so
+    // it holds after a redirect moved the entry (CR 615). Whom the step names
+    // is read again from the saved per-hit amounts, until a player leaves:
+    // that can end control of a permanent, and so change whom a scope or "its
+    // controller" names, in what order. The proposed rows stand (CR 608.2h,
+    // 800.4a).
+    let merged = match txn.someone_left() {
+        true => None,
+        false => Some(txn.merged_damage(task, hits, amounts, (members, sources))?),
+    };
     validate_damage_entries(
         txn,
         tx,

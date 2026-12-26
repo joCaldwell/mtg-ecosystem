@@ -762,9 +762,9 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                             return Err("redirect prefix leaves recipient unchanged".into());
                         }
                         // CR 800.4a can remove a participant or object
-                        // mid-choice, or end the control the rule reads.
-                        // Otherwise the current rule must authenticate the receipt,
-                        // including when the claimed destination is not damageable.
+                        // mid-choice, or end what the rule reads, so that it
+                        // no longer applies. One that still does must name the
+                        // same destination.
                         let whose = a.relative.as_deref().unwrap_or(holder).controller;
                         let recipient = match d.recipient {
                             DamageRecipient::Permanent { .. } => Some(whose),
@@ -779,7 +779,8 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                             })
                         {
                             let applied = txn.static_damage_application(tx.kind, &d, *ability)?;
-                            if applied.and_then(|read| read.recipient) != Some(destination) {
+                            let now = applied.and_then(|read| read.recipient);
+                            if now.is_some_and(|now| now != destination) {
                                 return Err(
                                     "redirect prefix destination differs from static rule".into()
                                 );
