@@ -398,6 +398,12 @@ impl CombatBefore {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectBefore {
+    /// CR 603.10a: a leaves trigger reads the link group before departure.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::engine::linked_returns::LinkOrigin::printed"
+    )]
+    pub(in crate::engine) link_origin: linked_returns::LinkOrigin,
     /// CR 506.4, 509.1h: its part in combat at that moment.
     #[serde(default, skip_serializing_if = "CombatBefore::is_out")]
     pub combat: CombatBefore,
@@ -566,6 +572,7 @@ impl ObjectBefore {
     pub(crate) fn restored_object(&self) -> Object {
         let ObjectBefore {
             // Read off the rest of the game.
+            link_origin: _,
             combat: _,
             bearing: _,
             base: _,

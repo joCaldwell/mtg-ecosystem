@@ -369,25 +369,31 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
         .into_iter()
         .map(|held| (held.maker, held.rule))
         .collect();
-    // CR 502.3: every permanent here is the active player's, so this is its
-    // controller's untap step.
+    // CR 101.2, 502.3: an explicit step owner applies even to a
+    // permanent joining that step. Otherwise it means its controller.
     let stays = txn.things_cant(None, |deed| matches!(deed, Deed::UntapInStep { .. }))?;
-    let mut set = Vec::new();
-    'base: for object in tapped().filter(|o| o.controller == active) {
-        // CR 701.43a: "your next untap step" is the exerting player's.
-        if (object.marks).contains(&Mark::by(MarkName::Exerted, active)) {
-            continue;
-        }
+    let allowed = |object: &Object| -> Result<bool, String> {
         let asked = &mut AskedObject::now(object, None);
         for now in &stays {
-            let theirs = matches!(now.rule, Rule::Cant {
-                deed: Deed::UntapInStep { of: Some(_), .. }, ..
-            } if !now.is_about(txn, active));
-            if !theirs && now.reaches(txn, asked)? {
-                continue 'base;
+            let in_step = match now.rule {
+                Rule::Cant {
+                    deed: Deed::UntapInStep { of: Some(_), .. },
+                    ..
+                } => now.is_about(txn, active),
+                _ => object.controller == active,
+            };
+            if in_step && now.reaches(txn, asked)? {
+                return Ok(false);
             }
         }
-        set.push(object.id);
+        Ok(true)
+    };
+    let mut set = Vec::new();
+    for object in tapped().filter(|o| o.controller == active) {
+        // CR 701.43a: "your next untap step" is the exerting player's.
+        if !object.marks.contains(&Mark::by(MarkName::Exerted, active)) && allowed(object)? {
+            set.push(object.id);
+        }
     }
     // CR 502.3: "your untap step" is the active player's, and `set` holds
     // only what they control.
@@ -427,9 +433,6 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
             limits.push((source.id(), UntapLimit { members, maximum }));
         }
     }
-    // CR 502.3: a Join untaps its permanents in the active player's step
-    // too, whoever controls them; that step is not their controller's, so
-    // no such rule stops it.
     let joins = rules
         .iter()
         .filter_map(|(source, rule)| match rule {
@@ -442,7 +445,9 @@ fn untap_step_set(txn: &RulesTxn) -> Result<Option<UntapStepSet>, String> {
     for object in tapped().filter(|o| o.controller != active) {
         for (source, affects) in &joins {
             if txn.declaration_scope(affects, *source, object.id)? {
-                set.push(object.id);
+                if allowed(object)? {
+                    set.push(object.id);
+                }
                 break;
             }
         }

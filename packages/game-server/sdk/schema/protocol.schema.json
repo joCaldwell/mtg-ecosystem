@@ -3046,6 +3046,45 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "description": "CR 707.9a: index into the live lender's copy-gained abilities.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "gained",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The fixed place of a copied quote after announcement.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/ClauseAt"
+            },
+            "kind": {
+              "const": "exception",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 113.10a: a grant is addressed on the last face that supplied\nthe words. A chain of borrowers never nests grant identities.",
           "properties": {
             "change": {

@@ -1,8 +1,8 @@
 //! Move origin classification, presence checks, stack/linked/manifest sources, and surviving members.
 
 use mtg_contracts::kir::{
-    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Place, Ref, Resolved, SetExpr,
-    TargetKind, Verb, ZoneExpr,
+    self, ChoiceDomain, Destination, Domain, EntryFace, Node, Past, Ref, Resolved, SetExpr, Verb,
+    ZoneExpr,
 };
 
 use super::super::super::{Binding, Task};
@@ -102,8 +102,10 @@ fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone,
 pub(super) enum MoveOrigin {
     Battlefield,
     Graveyard,
-    /// CR 601.2c: one target group names permanents and graveyard cards.
-    BattlefieldOrGraveyard,
+    /// CR 601.2c: the exact set of zones in the target declaration.
+    Target(mtg_contracts::TargetZones),
+    /// CR 400.7: the source of the exact targeted stack instance, if live.
+    Spell(Option<ObjectId>),
     Hand,
     Library,
     /// CR 400.7j, 608.2c: what an earlier step acted on, wherever that step
@@ -119,8 +121,14 @@ fn move_member_present(txn: &RulesTxn, object: ObjectId, origin: MoveOrigin) -> 
             && match origin {
                 MoveOrigin::Battlefield => o.present_on_battlefield(),
                 MoveOrigin::Graveyard => matches!(o.zone, Zone::Graveyard { .. }),
-                MoveOrigin::BattlefieldOrGraveyard => {
-                    o.present_on_battlefield() || matches!(o.zone, Zone::Graveyard { .. })
+                MoveOrigin::Spell(spell) => spell == Some(object),
+                MoveOrigin::Target(zones) => {
+                    zones.battlefield && o.present_on_battlefield()
+                        || !txn.state.rules.tokens.contains_key(&object.card)
+                            && (zones.graveyard && matches!(o.zone, Zone::Graveyard { .. })
+                                || zones.exile
+                                    && o.zone == Zone::Exile
+                                    && o.exiled_face_down.is_none())
                 }
                 MoveOrigin::Hand => matches!(o.zone, Zone::Hand { .. }),
                 MoveOrigin::Library => matches!(o.zone, Zone::Library { .. }),
@@ -252,26 +260,41 @@ pub(super) fn picked_in_order(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Re
 
 /// The public zone the members of `what` are in.
 fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrigin, String> {
-    let announced = |slot: usize| -> Result<MoveOrigin, String> {
+    let announced = |slot: usize| {
         let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-        let target = txn
-            .program_for(entry)?
+        txn.program_for(entry)?
             .targets
             .get(slot)
-            .ok_or("missing move target")?;
-        let cards = |kind: &TargetKind| matches!(kind.place, Place::Cards { .. });
-        Ok(
-            match target.things.iter().filter(|kind| cards(kind)).count() {
-                0 => MoveOrigin::Battlefield,
-                all if all == target.things.len() => MoveOrigin::Graveyard,
-                _ => MoveOrigin::BattlefieldOrGraveyard,
-            },
-        )
+            .and_then(mtg_contracts::TargetSpec::object_zones)
+            .ok_or_else(|| String::from("missing object target"))
     };
     let graveyard = match what {
         SetExpr::One {
-            object: Ref::Target { slot, .. },
-        } => return announced(*slot as usize),
+            object: Ref::Target { slot, member },
+        } => {
+            use mtg_contracts::TargetRoute;
+            let frame = txn.kernel_root()?;
+            let entry = txn.entry(frame.stack_id)?;
+            let target = txn
+                .program_for(entry)?
+                .targets
+                .get(*slot as usize)
+                .ok_or("missing move target")?;
+            match target.route() {
+                Some(TargetRoute::StackOrBattlefield)
+                    if entry.targets.stack(TargetUse::of(slot, member)).is_none() =>
+                {
+                    return Ok(MoveOrigin::Battlefield);
+                }
+                Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield) => {
+                    let spell = stack_spell_target(txn, frame, what)?;
+                    return Ok(MoveOrigin::Spell(
+                        spell.map(StackInstance::source_id).transpose()?,
+                    ));
+                }
+                _ => return announced(*slot as usize).map(MoveOrigin::Target),
+            }
+        }
         // CR 113.6m, 400.7: an ability that functions from its card's
         // graveyard moves that card only while it is the same object there.
         SetExpr::One {
@@ -287,14 +310,16 @@ fn public_origin(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<MoveOrig
         } => true,
         SetExpr::Targets { slots } => {
             let mut origins = slots.iter().map(|slot| announced(*slot as usize));
-            let first = origins.next().unwrap_or(Ok(MoveOrigin::Battlefield))?;
-            return origins.try_fold(first, |all, one| {
-                Ok(if one? == all {
-                    all
-                } else {
-                    MoveOrigin::BattlefieldOrGraveyard
+            let first = origins.next().ok_or("empty move target group")??;
+            return origins
+                .try_fold(first, |mut all, one| {
+                    let one = one?;
+                    all.battlefield |= one.battlefield;
+                    all.graveyard |= one.graveyard;
+                    all.exile |= one.exile;
+                    Ok(all)
                 })
-            });
+                .map(MoveOrigin::Target);
         }
         SetExpr::Matching { zone, .. } => {
             matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
@@ -449,7 +474,8 @@ pub(super) fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
 
 /// CR 607.2a, 400.7: the cards linked to the resolving object's source.
 pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
-    Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    Ok(txn.linked_cards(entry.source_id()?, Some(entry)))
 }
 
 /// How a battlefield move brings its cards in under `under`: the face they
@@ -564,7 +590,6 @@ fn survivors(
             .collect());
     }
     let origin = txn.move_origin(task, what)?;
-    let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
     let manifested = manifest_member(txn, task, what)?;
     let exiled_source = exiled_source_move(txn, task, what)?;
     let taken = match what {
@@ -606,9 +631,6 @@ fn survivors(
                             role: kir::EventObjectRole::ZoneChangeSuccessor,
                         },
                 } => txn.move_event_successor_present(*o),
-                SetExpr::One {
-                    object: Ref::Target { .. },
-                } if spell.is_some() => spell == Some(*o),
                 // CR 400.7, 702.35a: an exile ability's card while it is
                 // still that exiled object.
                 _ if exiled_source => exiled_present(txn, *o),

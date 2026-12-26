@@ -268,7 +268,7 @@ pub(super) fn lower(
         // give this entry its protector choice. Until then a "permanent
         // card" filter's battle type (`CardTypeName::PERMANENT`) matches no
         // admitted card, so no battle is announced here.
-        let slot = graveyard_target(cx, what, false)?;
+        let slot = card_slot(cx, what, Cards::Public, false, None)?;
         if controller.is_none() && !cx.program.targets[slot as usize].is_own_graveyard() {
             return Err(step("move-zone", "battlefield_entry_controller"));
         }
@@ -375,7 +375,17 @@ pub(super) fn lower(
         if !matches!(destination, Destination::Library { .. }) {
             return Err(step("move-zone", "graveyard_target_destination"));
         }
-        let slot = graveyard_group(cx, what, own_library)?;
+        let slot = card_slot(
+            cx,
+            what,
+            if own_library {
+                Cards::YourGraveyard
+            } else {
+                Cards::Graveyard
+            },
+            true,
+            None,
+        )?;
         return Ok(cx.act(Verb::Move {
             what: announced_set(cx, slot),
             to: destination,

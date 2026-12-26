@@ -21,7 +21,7 @@ impl Walker<'_> {
     /// `path` is not in. The alternatives of a choice made on resolution are
     /// one sentence (CR 608.2d), so what one of them only `names` is named
     /// for the others and for what follows ("tap or untap target creature").
-    pub(super) fn untaken(&self, at: &str, path: &str, names: bool) -> bool {
+    pub(in super::super) fn untaken(&self, at: &str, path: &str, names: bool) -> bool {
         let (mut option, _) = instruction_scope(at);
         while names
             && let Some((step, _)) = option.rsplit_once("/options/")

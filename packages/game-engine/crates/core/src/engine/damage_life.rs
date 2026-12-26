@@ -192,6 +192,7 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
     let (characteristics, base) = txn.characteristics_and_base(object, None)?;
     let attack = (txn.state.rules.combat.iter()).find(|row| row.attacker == object);
     Ok(ObjectBefore {
+        link_origin: linked_returns::origin(txn, o.id),
         combat: CombatBefore {
             attacked: attack.map(Attacker::attacked),
             unblocked: txn.unblocked_attacker(|attacker| attacker == object),

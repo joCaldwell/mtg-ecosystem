@@ -51,7 +51,7 @@ function containsStaticTarget(value: unknown): boolean {
   if ("kind" in value && typeof value.kind === "string" && ["spell", "static", "activated", "triggered", "loyalty", "keywords", "saga", "max-speed", "infinity"].includes(value.kind)) return false;
   // A reflexive ability's targets are chosen as it is put on the stack (603.12, 603.3d).
   if ("effect" in value && value.effect === "create-reflexive-trigger") return false;
-  if (("ref" in value && (value.ref === "target" || value.ref === "any-target")) || ("to" in value && value.to === "any-target") ||
+  if (("ref" in value && (value.ref === "target" || value.ref === "any-target")) ||
       ("player" in value && ["target-player", "target-opponent"].includes(String(value.player)))) return true;
   return Object.values(value).some(containsStaticTarget);
 }

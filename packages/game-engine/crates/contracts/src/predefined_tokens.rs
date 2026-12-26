@@ -309,19 +309,35 @@ impl TokenRecipe {
     /// - A back face with fixed characteristics and no ability.
     pub fn validate(&self) -> Result<(), String> {
         let creature = self.is_creature();
-        let types_ok = match self.kind {
-            CardKind::Creature => matches!(
-                self.additional_types.as_slice(),
-                [] | [CardKind::Artifact] | [CardKind::Enchantment]
-            ),
-            CardKind::Artifact | CardKind::Enchantment => self.additional_types.is_empty(),
-            _ => false,
-        };
+        // CR 110.4, 205.2, 308.1. Keep the creature primary. Kindred
+        // requires another type, and cannot describe a creature.
+        let mut kinds = std::collections::BTreeSet::new();
+        let types_ok = std::iter::once(&self.kind)
+            .chain(&self.additional_types)
+            .all(|&kind| {
+                matches!(
+                    kind,
+                    CardKind::Land
+                        | CardKind::Creature
+                        | CardKind::Artifact
+                        | CardKind::Enchantment
+                        | CardKind::Kindred
+                ) && kinds.insert(kind)
+            })
+            && (!creature || self.kind == CardKind::Creature)
+            && self.kind != CardKind::Kindred
+            && (!kinds.contains(&CardKind::Kindred)
+                || kinds
+                    .iter()
+                    .copied()
+                    .filter(|k| *k != CardKind::Kindred)
+                    .all(CardKind::accepts_kindred));
         let keywords = &self.abilities.keywords;
         // CR 208.3, 301.7a: a Vehicle has a power and toughness too.
         let aura = self.subtypes.iter().any(|s| s == "Aura");
         let sized = creature || self.subtypes.iter().any(|s| s == "Vehicle");
         if !types_ok
+            || self.subtypes.iter().any(|s| s.trim().is_empty())
             || sized != (self.power.is_some() && self.toughness.is_some())
             || self.power.is_some() != self.toughness.is_some()
             || [&self.power, &self.toughness]

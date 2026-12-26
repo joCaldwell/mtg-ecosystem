@@ -357,6 +357,16 @@ impl Walk<'_, '_> {
             if self.filter_members.last() == Some(id));
         let known_exclusion = member
             && match players {
+                // CR 608.2b,h: the same proof covers the last controller
+                // of a required target even after this effect moved it.
+                PlayerExpr::ControllerOf {
+                    object:
+                        Ref::Target {
+                            slot: 0,
+                            member: None,
+                        },
+                } => matches!(self.env.targets, [target] if target.number.is_one()
+                    && target.records_controller()),
                 PlayerExpr::Is {
                     who: Ref::Target { slot: 0, .. },
                 } => matches!(self.env.targets, [target] if target.number.is_one()

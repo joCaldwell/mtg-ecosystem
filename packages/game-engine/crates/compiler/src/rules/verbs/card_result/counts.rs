@@ -77,7 +77,7 @@ pub(crate) fn revealed_count(
     else {
         return Ok(None);
     };
-    let Some(shown) = references::revealed_this_way() else {
+    let Some(shown) = references::revealed_this_way(filter) else {
         return Ok(None);
     };
     let mut plain = filter.clone();
@@ -190,6 +190,49 @@ pub(in super::super) fn linked_count(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
 ) -> Result<Option<Amount>, Failure> {
+    // CR 701.20a, 400.7: keep the public count while the inspected
+    // incarnations still exist. Reads immediately following the reveal
+    // need no extra name. No later board facts can enter the snapshot.
+    if let Some(amount) = revealed_count(filter, &mut Printed::of(cx.context).lasting_if(false))? {
+        let Amount::Count { set } = &amount else {
+            return Err(operand("reveal", "count"));
+        };
+        let shown = set.shown_cards().ok_or_else(|| operand("reveal", "pool"))?;
+        let at = cx.program.instructions.iter().rposition(
+            |Instruction::Kernel { node, source_block }| {
+                *source_block == cx.source_block
+                    && matches!(node.unnamed(), kir::Node::Inspect {
+                var, visibility: kir::InspectVisibility::Public, ..
+            } if *var == shown.var)
+            },
+        );
+        let Some(at) = at else {
+            return Ok(Some(amount));
+        };
+        if at + 1 == cx.program.instructions.len() {
+            return Ok(Some(amount));
+        }
+        if !crate::operands::present_fields(filter).iter().all(|field| {
+            matches!(
+                *field,
+                "relation" | "cls" | "types" | "nonTypes" | "non_types" | "subtypes" | "colors"
+            )
+        }) {
+            return Err(operand("reveal", "historical_filter"));
+        }
+        let id = cx.free_name();
+        cx.program.instructions.insert(
+            at + 1,
+            Instruction::Kernel {
+                node: kir::Node::Read { amount }.keep(id),
+                source_block: cx.source_block,
+            },
+        );
+        references::shifted(at + 1);
+        return Ok(Some(Amount::Var {
+            of: Ref::kept(id, kir::StepRole::Amount),
+        }));
+    }
     let who = match this_way(filter)?.and_then(|way| way.who) {
         Some(who) => Some(cx.doer(who)?),
         None => None,
@@ -541,54 +584,44 @@ fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRo
     if measure.is_none() && step.repeats || !step.verb.row().tells(role) {
         return Err(unproved());
     }
-    let several = match step.verb {
-        Verb::Sacrifice { player, .. }
-        | Verb::Draw { player, .. }
-        | Verb::GainLife { player, .. }
-        | Verb::LoseLife { player, .. } => player.is_group(),
-        _ => false,
-    };
+    let several = matches!(step.verb.row().who, kir::Doer::Players(player) if player.is_group());
     if several && measure.is_none() {
         return Err(operand("amount", "quantity_per_member"));
     }
     Ok(role)
 }
 
-/// CR 608.2c, 608.2h: "for each [kind] counter removed this way" is the
-/// number the block's one removal took off its one permanent.
+/// CR 122.2, 608.2h: the receipt counts the entire actual removal.
+/// It cannot answer a request for only part of a mixed removal.
 pub(in super::super) fn counters_removed(
     cx: &mut StepCx<'_>,
     removed: &ast::AmountVariantCounterRemoval,
 ) -> Result<Amount, Failure> {
-    let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
-        removed.counter.as_ref()
-    else {
-        return Err(operand("result", "removed_counter_kind"));
+    use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
+    let refuse = || operand("result", "counter removal evidence");
+    if removed.scope != ast::ObjectRelationEventResultScope::ThisWay {
+        return Err(refuse());
+    }
+    let of = if let Err(none) = producer(cx.nodes(), Did::Counters { put: false }) {
+        references::removed_as_cost(&removed.counter).ok_or(none)?
+    } else {
+        let (index, id) = link(cx, Did::Counters { put: false })?;
+        let Some(Verb::RemoveCounters { counter, .. }) = cx.program.instructions[index].verb()
+        else {
+            return Err(refuse());
+        };
+        if let Counter::CounterSpec(spec) = removed.counter.as_ref()
+            && counter.named() != Some(&crate::operands::object_counter_kind(&spec.r#type)?)
+        {
+            return Err(refuse());
+        }
+        kir::Past::Step { id }
     };
-    let kind = crate::operands::object_counter_kind(&counter.r#type)?;
-    let number = |of| Amount::Var {
+    Ok(Amount::Var {
         of: Ref::Past {
             of,
             role: kir::StepRole::Amount,
             side: None,
         },
-    };
-    if let Err(none) = producer(cx.nodes(), Did::Counters { put: false }) {
-        return references::removed_as_cost(&removed.counter)
-            .map(number)
-            .ok_or(none);
-    }
-    let (index, id) = link(cx, Did::Counters { put: false })?;
-    match cx.program.instructions[index].verb() {
-        Some(Verb::RemoveCounters {
-            from: SetExpr::One { .. },
-            counter: kir::CounterPick::Named(taken),
-            ..
-        }) if *taken == kind && removed.scope == ast::ObjectRelationEventResultScope::ThisWay => {
-            Ok(Amount::Var {
-                of: Ref::kept(id, kir::StepRole::Amount),
-            })
-        }
-        _ => Err(operand("result", "removed_counters")),
-    }
+    })
 }

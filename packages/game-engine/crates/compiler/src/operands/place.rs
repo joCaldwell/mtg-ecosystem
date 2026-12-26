@@ -11,6 +11,13 @@ pub(crate) trait Place {
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure>;
     /// CR 608.2c: the one player a reference names, where a word alone
     /// doesn't say ([`players`]).
+    fn target_player(
+        &mut self,
+        _who: &ast::PlayerRef,
+        _among: PlayerExpr,
+    ) -> Result<PlayerExpr, Failure> {
+        Err(operand("player", "target outside announcement"))
+    }
     fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
         Err(operand("player", format!("base:{}", variant(who))))
     }

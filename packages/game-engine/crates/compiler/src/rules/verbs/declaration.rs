@@ -7,12 +7,12 @@ use super::*;
 pub(super) fn announce<'a>(
     cx: &mut StepCx<'_>,
     sentences: &mut std::iter::Peekable<std::slice::Iter<'a, ast::Sentence>>,
-) -> Result<Option<&'a ast::ObjectRef>, Failure> {
+) -> Result<(), Failure> {
     let Some(&sentence) = sentences.peek() else {
-        return Ok(None);
+        return Ok(());
     };
     let [action @ ast::Effect::DeclareTarget(declaration)] = sentence.steps.as_slice() else {
-        return Ok(None);
+        return Ok(());
     };
     reads_only(action, &["what"])?;
     let reject = || step("declare-target", "mandatory_permanent");
@@ -27,10 +27,7 @@ pub(super) fn announce<'a>(
         return Err(reject());
     }
     use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
-    let group = match declaration.what.as_ref() {
-        // The later instruction acting on “the chosen cards” announces a
-        // mandatory counted group.
-        ObjectRef(object) if target_group::counted(object) => Some(object.as_ref()),
+    match declaration.what.as_ref() {
         // CR 601.2b-c: a count the payments fix is read as the targets are
         // announced.
         ObjectRef(object) if let Some(count) = target_group::paid_count(object) => {
@@ -38,34 +35,26 @@ pub(super) fn announce<'a>(
             if count.per_payment().is_none_or(|count| count.base == 0) {
                 return Err(reject());
             }
-            let ast::ObjectRef::AnyTarget(target) = &**object else {
-                return Err(reject());
-            };
-            let selection = target.selection_id.as_deref().unwrap_or("");
-            let slot = crate::operands::bind_target(
-                cx.program,
-                cx.slots,
-                selection,
-                kir::TargetKind::any_target(),
-            )?;
-            cx.program.targets[slot as usize].number = TargetNumber::computed(count, false);
-            Some(object.as_ref())
+            let occurrence = crate::operands::target_occurrence(object)?;
+            let things = targets::aimed_at(cx, object, None)?;
+            let previous = cx
+                .group
+                .replace((occurrence.id.into(), TargetNumber::computed(count, false)));
+            let bound = targets::bind(cx, object, things, None);
+            cx.group = previous;
+            bound?;
         }
         ObjectRef(object) if matches!(**object, ast::ObjectRef::Target(_)) => {
             zoned_target(cx, object, TargetRequirement::Permanent)?;
-            None
         }
         ObjectRef(_) => return Err(reject()),
-        PlayerRef(player) => {
-            match &**player {
-                ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::TargetPlayer(_) => {
-                    cx.doer(player)?;
-                }
-                other => return Err(operand("declare_target_player", variant(other))),
+        PlayerRef(player) => match &**player {
+            ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::TargetPlayer(_) => {
+                cx.doer(player)?;
             }
-            None
-        }
+            other => return Err(operand("declare_target_player", variant(other))),
+        },
     };
     sentences.next();
-    Ok(group)
+    Ok(())
 }

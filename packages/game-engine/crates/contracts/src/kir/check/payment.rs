@@ -72,7 +72,7 @@ impl Walk<'_, '_> {
         if self.scan {
             return Ok(());
         }
-        self.counts(Read::Step, amount)
+        self.counts(Read::QUANTITY, amount)
     }
 
     /// CR 608.2h: a number a price asks for, never below zero.

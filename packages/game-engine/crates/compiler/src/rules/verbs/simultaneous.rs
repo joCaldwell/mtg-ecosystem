@@ -4,71 +4,26 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-/// The action of a lowered member without its object operand.
-#[derive(PartialEq)]
-enum Action {
-    Destroy { regeneration_forbidden: bool },
-    Tap,
-    Untap,
-    Move { to: Destination },
-}
-
-impl Action {
-    fn split(verb: Verb) -> Option<(Self, SetExpr)> {
-        Some(match verb {
-            Verb::Destroy {
-                what,
-                regeneration_forbidden,
-            } => (
-                Self::Destroy {
-                    regeneration_forbidden,
-                },
-                what,
-            ),
-            Verb::Tap { what } => (Self::Tap, what),
-            Verb::Untap { what } => (Self::Untap, what),
-            Verb::Move { what, to } => (Self::Move { to }, what),
-            _ => return None,
-        })
-    }
-
-    fn verb(self, what: SetExpr) -> Verb {
-        match self {
-            Self::Destroy {
-                regeneration_forbidden,
-            } => Verb::Destroy {
-                what,
-                regeneration_forbidden,
-            },
-            Self::Tap => Verb::Tap { what },
-            Self::Untap => Verb::Untap { what },
-            Self::Move { to } => Verb::Move { what, to },
-        }
-    }
-}
-
 /// One canonical set for the members' operands: announced objects are one
 /// `Targets`, filters of one zone are one `Matching` with `AnyOf`, and
 /// only parts of different shapes form a `Union`. `None` when the parts
 /// have no canonical union (a nested union or repeated announced slots).
 pub(super) fn combine(operands: Vec<SetExpr>) -> Option<SetExpr> {
-    combine_sets(operands, false)
-}
-
-fn combine_sets(operands: Vec<SetExpr>, status: bool) -> Option<SetExpr> {
-    let mergeable = |filter: &Pred| !status || !filter.needs_controller_binding();
+    let mergeable = |filter: &Pred| !filter.needs_controller_binding();
+    let mut group = false;
     let mut slots = Vec::new();
     let mut announced = None;
     let mut parts: Vec<SetExpr> = Vec::new();
     for operand in operands {
         match operand {
             SetExpr::One {
-                object: Ref::Target { slot, .. },
+                object: Ref::Target { slot, member: None },
             } => {
                 slots.push(slot);
                 announced.get_or_insert(parts.len());
             }
             SetExpr::Targets { slots: each } => {
+                group = true;
                 slots.extend(each);
                 announced.get_or_insert(parts.len());
             }
@@ -101,7 +56,7 @@ fn combine_sets(operands: Vec<SetExpr>, status: bool) -> Option<SetExpr> {
     }
     if let Some(at) = announced {
         let set = match slots.as_slice() {
-            [slot] => SetExpr::One {
+            [slot] if !group => SetExpr::One {
                 object: Ref::Target {
                     slot: *slot,
                     member: None,
@@ -159,6 +114,32 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             node: kir::Node::Seq(nodes),
             source_block: cx.source_block,
         });
+    }
+    // CR 611.2c: “get … and gain …” is one ordered list of changes
+    // only if both predicates name exactly the same recipients in order.
+    let mut nodes = nodes;
+    let grant_at = nodes.iter().position(|node| {
+        matches!(node, kir::Node::Do(Verb::Continuous(effect))
+        if effect.changes.iter().all(kir::Change::grants_unquoted))
+    });
+    if let Some(n) = grant_at.filter(|&n| n > 0 && n * 2 == nodes.len()) {
+        let (stats, grants) = nodes.split_at_mut(n);
+        let matching = stats.iter().zip(grants.iter()).all(|(stat, grant)| {
+            matches!((stat, grant),
+                (kir::Node::Do(Verb::Continuous(a)), kir::Node::Do(Verb::Continuous(b)))
+                if a.hold == b.hold && matches!(a.changes.as_slice(), [kir::Change::PowerToughness { .. }])
+                    && b.changes.iter().all(kir::Change::grants_unquoted))
+        });
+        if matching {
+            for (stat, grant) in stats.iter_mut().zip(grants) {
+                if let (kir::Node::Do(Verb::Continuous(a)), kir::Node::Do(Verb::Continuous(b))) =
+                    (stat, grant)
+                {
+                    a.changes.append(&mut b.changes);
+                }
+            }
+            nodes.truncate(n);
+        }
     }
     let mut action = None;
     let mut operands = Vec::with_capacity(members.len());
@@ -258,7 +239,13 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
         if damage.is_some() {
             return Err(step("simultaneous", "mixed_verbs"));
         }
-        let (each, what) = Action::split(verb).ok_or_else(|| step("simultaneous", "unlowered"))?;
+        // Compare the complete instruction after replacing only the field
+        // that its semantic row identifies as the joint recipient.
+        let mut each = verb;
+        let set = each
+            .joint_set()
+            .ok_or_else(|| step("simultaneous", "unlowered"))?;
+        let what = std::mem::replace(set, SetExpr::source());
         match &action {
             None => action = Some(each),
             Some(first) if *first == each => {}
@@ -286,7 +273,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
     if let Some(parts) = counters {
         return Ok(cx.act(Verb::PutCounters { parts }));
     }
-    let action = action.expect("two members");
+    let mut action = action.expect("two members");
     // CR 303.4b, 608.2c: in "all A and B attached to ...", the archive
     // can split the shared restriction onto B alone. Don't act on all A.
     for pair in operands.windows(2) {
@@ -302,7 +289,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, members: &[ast::Effect]) -> Result<Inst
             return Err(step("simultaneous", "attachment_scope"));
         }
     }
-    let what = combine_sets(operands, matches!(action, Action::Tap | Action::Untap))
-        .ok_or_else(|| step("simultaneous", "unlowered"))?;
-    Ok(cx.act(action.verb(what)))
+    let what = combine(operands).ok_or_else(|| step("simultaneous", "unlowered"))?;
+    *action
+        .joint_set()
+        .ok_or_else(|| step("simultaneous", "recipient"))? = what;
+    Ok(cx.act(action))
 }

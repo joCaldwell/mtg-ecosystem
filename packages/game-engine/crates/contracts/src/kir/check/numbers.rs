@@ -4,18 +4,28 @@ use super::*;
 /// Who reads the number, as a spell or ability resolves.
 #[derive(Clone, Copy)]
 pub(super) enum Read {
-    /// An instruction of a program, with what its other steps left.
-    Step,
-    /// CR 611.2c, 613.4: a change to power or toughness, as it begins.
-    Size,
-    /// CR 107.1b, 613.4b: a base power or toughness, sign kept.
-    Base,
+    Step(NumberUse),
     /// CR 608.2c: an "if", with the players bound around it.
     Question(Members),
     /// CR 707.10: how many times a spell is copied.
     Copies,
     /// CR 118.3: a generic price for a player who isn't bound.
     Price,
+}
+
+/// CR 107.1b: preserve signs for assignments, and apply the sign of a
+/// printed change outside the computed magnitude.
+#[derive(Clone, Copy)]
+pub(super) enum NumberUse {
+    Quantity,
+    Signed,
+    Magnitude,
+}
+
+impl Read {
+    pub(super) const QUANTITY: Self = Self::Step(NumberUse::Quantity);
+    pub(super) const SIGNED: Self = Self::Step(NumberUse::Signed);
+    pub(super) const MAGNITUDE: Self = Self::Step(NumberUse::Magnitude);
 }
 
 #[derive(Clone, Copy)]
@@ -26,14 +36,14 @@ pub(super) struct Counting<'w, 'a, 'e> {
 
 impl Counting<'_, '_, '_> {
     /// CR 402.3, 119.1, 608.2h: a player bound by a choice or a quantifier.
-    fn member(&self, player: &PlayerExpr) -> bool {
+    pub(super) fn member(&self, player: &PlayerExpr) -> bool {
         let named = matches!(self.read, Read::Question(members) if members.names(player));
         named
             || matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
             if self.walk.bound_player(*id))
     }
 
-    fn one(&self, player: &PlayerExpr) -> Result<(), KirError> {
+    pub(super) fn one(&self, player: &PlayerExpr) -> Result<(), KirError> {
         if self.member(player) {
             return Ok(());
         }
@@ -44,87 +54,24 @@ impl Counting<'_, '_, '_> {
     }
 
     /// Nothing here supplies it.
-    fn closed(&self) -> Result<(), KirError> {
+    pub(super) fn closed(&self) -> Result<(), KirError> {
         unaudited(match self.read {
-            Read::Step | Read::Size | Read::Base => "resolution count",
+            Read::Step(_) => "resolution count",
             Read::Question(_) => "control amount",
             Read::Copies => "spell copy count",
             Read::Price => "resolution mana price",
         })
     }
 
-    fn sized(&self) -> bool {
-        matches!(self.read, Read::Size | Read::Base)
-    }
-
     fn open(&self, supplied: bool) -> Result<(), KirError> {
         if supplied { Ok(()) } else { self.closed() }
-    }
-
-    /// CR 608.2h, 109.5: how many things a set has.
-    fn size(&self, set: &SetExpr) -> Result<(), KirError> {
-        let walk = self.walk;
-        if let SetExpr::Union { parts } = set {
-            return parts.iter().try_for_each(|set| self.size(set));
-        }
-        match (self.read, set) {
-            (
-                Read::Step | Read::Question(_),
-                SetExpr::Past {
-                    of: Past::Step { .. } | Past::Cost { .. },
-                    ..
-                },
-            ) => Ok(()),
-            // CR 601.2h: what was paid no longer changes.
-            (
-                Read::Size,
-                SetExpr::Past {
-                    of: Past::Cost { .. },
-                    ..
-                },
-            ) => Ok(()),
-            // CR 701.20a: every player sees them.
-            (
-                Read::Size | Read::Base | Read::Price,
-                SetExpr::Past {
-                    of: Past::Shown { var },
-                    ..
-                },
-            ) if walk.shown_vars.contains(var) => Ok(()),
-            // CR 401.3, 402.3: a hand's or library's size is public, its
-            // cards are not.
-            (
-                Read::Step | Read::Question(_),
-                SetExpr::Matching {
-                    zone: ZoneExpr::Hand { of } | ZoneExpr::Library { of },
-                    filter,
-                },
-            ) if filter.is_empty() && (self.member(of) || of.names_one()) => self.one(of),
-            (
-                Read::Step | Read::Question(_),
-                SetExpr::Matching {
-                    zone: ZoneExpr::Graveyard { of },
-                    filter,
-                },
-            ) if self.member(of) || of.names_one() => {
-                self.one(of)?;
-                walk.reads(&ZoneExpr::Graveyards, filter)
-            }
-            (Read::Question(_), set) => walk.audit_control_set(set),
-            (Read::Step, set) if walk.audit_control_set(set).is_ok() => Ok(()),
-            (Read::Price | Read::Copies, set) if !matches!(set, SetExpr::Matching { .. }) => {
-                self.closed()
-            }
-            (Read::Step | Read::Size | Read::Base | Read::Price | Read::Copies, set) => {
-                walk.audit_verb_count(set)
-            }
-        }
     }
 
     /// CR 208.1, 202.3, 105.2, 205.2a: one number over the things of a set.
     /// Which sets show it at all is the operand's own check (`Walk::amount`).
     fn over(&self, set: &SetExpr, fact: OfThings) -> Result<(), KirError> {
         if let SetExpr::Union { parts } = set {
+            super::sets::count_parts(parts)?;
             return parts.iter().try_for_each(|set| self.over(set, fact));
         }
         let board = matches!(
@@ -138,8 +85,17 @@ impl Counting<'_, '_, '_> {
         if matches!(self.read, Read::Price | Read::Copies) && !board {
             return self.closed();
         }
-        let step = matches!(self.read, Read::Step | Read::Question(_));
+        let step = matches!(self.read, Read::Step(_) | Read::Question(_));
         match (set, fact) {
+            // CR 608.2b,h: measure only public object targets that
+            // survived the single check at the start of resolution.
+            (SetExpr::Targets { slots }, OfThings::Total(_)) if step => {
+                self.open(slots.iter().all(|&slot| {
+                    self.walk
+                        .target(slot)
+                        .is_ok_and(|target| target.object_zones().is_some())
+                }))
+            }
             // CR 404.2: every graveyard is public.
             (
                 SetExpr::Matching {
@@ -166,7 +122,7 @@ impl Counting<'_, '_, '_> {
                     ..
                 },
                 OfThings::Total(_),
-            ) => self.open(step || self.sized()),
+            ) => self.open(step),
             // CR 701.20a, 701.30d: cards every player sees.
             (
                 SetExpr::Past {
@@ -188,7 +144,7 @@ impl Counting<'_, '_, '_> {
                     | DistinctCharacteristic::Power,
                 )
                 | OfThings::Greatest(_),
-            ) => self.open(step || self.sized() && set.kept_id().is_some()),
+            ) => self.open(step),
             // CR 105.2: of one thing whose facts are kept.
             (SetExpr::One { object }, OfThings::Distinct(DistinctCharacteristic::Color)) => {
                 self.of_thing(object, OfThing::Stat(Stat::ManaValue))
@@ -203,7 +159,7 @@ impl Counting<'_, '_, '_> {
         if matches!(self.read, Read::Copies) {
             return self.closed();
         }
-        let step = matches!(self.read, Read::Step | Read::Question(_));
+        let step = matches!(self.read, Read::Step(_) | Read::Question(_));
         match (fact, object) {
             (OfThing::Merged, _) | (OfThing::Stat(_), Ref::Source | Ref::Recipient) => Ok(()),
             (OfThing::Counters(kind), object) => {
@@ -224,8 +180,11 @@ impl Counting<'_, '_, '_> {
             }
             // The event object's or the paid object's facts are recorded.
             (OfThing::Stat(_), Ref::EventObject { .. }) => Ok(()),
+            (OfThing::Stat(_), Ref::AttachedTo) => self.open(step),
             (OfThing::Stat(_), Ref::Target { slot, .. }) => self.open(match self.read {
-                Read::Size | Read::Base => walk.target_has_facts(*slot),
+                Read::Step(NumberUse::Magnitude | NumberUse::Signed) => {
+                    walk.target_has_facts(*slot)
+                }
                 _ => step,
             }),
             (
@@ -242,7 +201,7 @@ impl Counting<'_, '_, '_> {
                     of: Past::Step { .. },
                     ..
                 },
-            ) => self.open(step || self.sized()),
+            ) => self.open(step),
             (OfThing::Stat(_), Ref::BoundVar { .. }) => self.open(step),
             // CR 702.23a: creatures blocking the ability's own source.
             (OfThing::Blockers, Ref::Source) => Ok(()),
@@ -251,7 +210,7 @@ impl Counting<'_, '_, '_> {
     }
 
     fn of_player(&self, who: &PlayerExpr, fact: OfPlayer<'_>) -> Result<(), KirError> {
-        let step = matches!(self.read, Read::Step | Read::Question(_));
+        let step = matches!(self.read, Read::Step(_) | Read::Question(_));
         if matches!(self.read, Read::Copies) {
             return self.closed();
         }
@@ -307,25 +266,8 @@ impl Counting<'_, '_, '_> {
             }
             (_, Held::Uses(_)) => false,
             // CR 701.38b.
-            (read, Held::Votes) => matches!(read, Read::Step | Read::Question(_)),
-            (Read::Step | Read::Question(_), Held::Number(_)) => true,
-            (Read::Size | Read::Base, Held::Number(of)) => match of {
-                // CR 603.2, 608.2h: what the event did no longer changes.
-                Ref::EventAmount => matches!(self.read, Read::Size),
-                // CR 107.3a, 602.2b: the number the activation cost paid.
-                Ref::Past {
-                    of: Past::Cost { .. },
-                    role: StepRole::Amount,
-                    ..
-                } => true,
-                Ref::Past {
-                    of: Past::Step { .. },
-                    role: StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed,
-                    ..
-                } => self.sized(),
-                Ref::AnnouncedX => matches!(self.read, Read::Base),
-                _ => false,
-            },
+            (read, Held::Votes) => matches!(read, Read::Step(_) | Read::Question(_)),
+            (Read::Step(_) | Read::Question(_), Held::Number(_)) => true,
         })
     }
 }
@@ -336,10 +278,9 @@ impl Knows for Counting<'_, '_, '_> {
     }
     fn fixed(&self, value: &Quantity) -> Result<(), KirError> {
         match self.read {
-            Read::Step if value.is_negative() => kind("negative quantity"),
+            Read::Step(NumberUse::Quantity) if value.is_negative() => kind("negative quantity"),
             Read::Price => self.open(!value.is_negative()),
-            Read::Step | Read::Base | Read::Question(_) | Read::Copies => Ok(()),
-            Read::Size => self.closed(),
+            Read::Step(_) | Read::Question(_) | Read::Copies => Ok(()),
         }
     }
     fn measures(&self, ask: Ask<'_>) -> Result<(), KirError> {
@@ -394,15 +335,13 @@ impl Knows for Counting<'_, '_, '_> {
     fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
         let one = Quantity::from(1);
         match (self.read, math) {
-            (Read::Step | Read::Question(_), Math::Among(players)) => self.walk.names(players),
-            (Read::Step | Read::Question(_), Math::Times(factor)) => self.open(*factor >= one),
+            (Read::Step(_) | Read::Question(_), Math::Among(players)) => self.walk.names(players),
+            (Read::Step(_) | Read::Question(_), Math::Times(factor)) => self.open(*factor >= one),
             (Read::Price, Math::Times(factor)) => self.open(!factor.is_negative()),
-            (Read::Size | Read::Base, Math::Times(factor)) => self.open(*factor > one),
-            (Read::Step | Read::Question(_), Math::Fraction | Math::Difference)
-            | (Read::Copies, Math::Difference)
-            | (Read::Base, Math::Sum(_)) => Ok(()),
-            (Read::Step | Read::Question(_) | Read::Price, Math::Sum(terms))
-            | (Read::Step | Read::Question(_), Math::GreaterOf(terms)) => self.open(terms >= 2),
+            (Read::Step(_) | Read::Question(_), Math::Fraction | Math::Difference)
+            | (Read::Copies, Math::Difference) => Ok(()),
+            (Read::Step(_) | Read::Question(_) | Read::Price, Math::Sum(terms))
+            | (Read::Step(_) | Read::Question(_), Math::GreaterOf(terms)) => self.open(terms >= 2),
             _ => self.closed(),
         }
     }

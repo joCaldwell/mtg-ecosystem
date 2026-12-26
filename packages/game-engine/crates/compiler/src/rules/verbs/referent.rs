@@ -356,6 +356,12 @@ pub(super) fn live(
             Ref::Grantor
         }
         ResolvedRef::EventObject(row) => {
+            // CR 608.2c: a single event object cannot stand for "them".
+            // A group needs Past::Event or the full set of named objects,
+            // even when one of them was already tapped.
+            if named::plural(object) == Some(true) {
+                return Err(operand("object", "plural_event_object"));
+            }
             let role = accounted_event_object(cx, row)?;
             if cx.event.departs(role) {
                 return became(cx, card).map(|card| Some(Referent::One(card)));
@@ -388,12 +394,16 @@ pub(super) fn live(
     };
     if let Ref::Target { slot, .. } = one
         && several
-        && !matches!(object, O::It(_))
+        && (named::plural(object) == Some(true)
+            || matches!(object, O::ChoiceResult(choice) if card_result::bare_card_filter(&choice.filter)))
     {
         if named::mover(cx, one, cx.program.instructions.len())?.is_some() {
             return Err(operand("object", "CR 400.7:moved"));
         }
         return Ok(Some(Referent::Group(SetExpr::group(slot))));
+    }
+    if several {
+        return Err(operand("object", "singular_group"));
     }
     found_now(cx, object, one).map(Some)
 }
@@ -633,10 +643,24 @@ pub(in crate::rules) fn answer(
 ) -> Result<PlayerExpr, Failure> {
     match &resolved.entry {
         RefEntry::Ref(entry) => match &*entry.r#ref {
-            ResolvedRef::Target(target) => match references::target_player(target.slot) {
-                Some(who) if !cx.vars.takes.created() && !references::in_quoted() => cx.doer(&who),
-                _ => Ok(PlayerExpr::target(slot(cx, target.slot)?)),
-            },
+            ResolvedRef::Target(target) => {
+                if let Ok(at) = slot(cx, target.slot) {
+                    let declared = &cx.program.targets[at as usize];
+                    if !declared.is_player() {
+                        return Err(operand("player", "object_slot"));
+                    }
+                    return Ok(if declared.number.is_several() {
+                        PlayerExpr::Targets { slot: at }
+                    } else {
+                        PlayerExpr::target(at)
+                    });
+                }
+                // A nested declaration may first be consumed by its qualifier.
+                let who = references::target_player(target.slot)
+                    .filter(|_| !cx.vars.takes.created() && !references::in_quoted())
+                    .ok_or_else(|| operand("player", "undeclared"))?;
+                cx.doer(&who)
+            }
             ResolvedRef::EventPlayer(_) => resolved
                 .event_role()
                 .filter(|&role| cx.event.supplies(role))

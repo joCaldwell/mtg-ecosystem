@@ -205,7 +205,9 @@ pub(super) fn settle_moves(
         let to = Zone::Battlefield;
         let mut entrant =
             move_draft::move_draft(txn, &current, owner, to, (intended, false), &modifiers)?;
-        if !may_ask(battlefield_entry::entry_definition(txn, &entrant, None)?) {
+        if !may_ask(battlefield_entry::entry_definition(txn, &entrant, None)?)
+            || txn.entry_forbidden(current.zone, &entrant)?
+        {
             continue;
         }
         let entered = txn.enter_as_copy(object, &mut entrant, None);

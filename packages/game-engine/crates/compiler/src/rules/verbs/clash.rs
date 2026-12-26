@@ -21,16 +21,7 @@ pub(super) fn lower(
     if !matches!(*clash.who, ast::PlayerRef::You(_)) {
         return Err(step("clash", "who"));
     }
-    let node = match &*clash.with {
-        with @ ast::PlayerRef::AnOpponent(_) => {
-            choose_object::decide(cx, with, None, |cx, other| Ok(contest(cx, other)))?
-        }
-        with @ ast::PlayerRef::DefendingPlayer(_) => {
-            let other = cx.doer(with)?;
-            contest(cx, other)
-        }
-        _ => return Err(step("clash", "with")),
-    };
+    let node = cx.acting(&clash.with, None, |cx, other| Ok(contest(cx, other)))?;
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
         node,

@@ -1,8 +1,8 @@
 //! Steps whose operand announces several targets, and acting on a whole group.
 
 use super::super::targets::target_number;
-use super::super::{Failure, StepCx, lower_step, operand, reads_only};
-use super::{divided_total, field, one_member, paid_count, printed_count};
+use super::super::{Failure, StepCx, operand, reads_only, sentences::lower_leaf};
+use super::{divided_total, field, paid_count, printed_count};
 use crate::ast;
 use mtg_contracts::{
     Instruction, TargetNumber, TargetRoute,
@@ -35,11 +35,6 @@ pub(in super::super) fn lower(
     if !number.is_several() {
         return Ok(None);
     }
-    let code = if number.is_optional() {
-        "up_to"
-    } else {
-        "count"
-    };
     // CR 601.2d: each target receives at least one, so there are at most as
     // many as the total, which is known as the division is announced.
     let divided = match divided_total(step) {
@@ -50,27 +45,46 @@ pub(in super::super) fn lower(
         }
         None => None,
     };
-    if let Some(slot) = announced {
-        let target = &mut cx.program.targets[slot as usize];
-        if target.number != number {
-            return Err(operand("target", format!("{code}:shared_announcement")));
-        }
-        target.number = TargetNumber::default();
-    }
-    let member = one_member(step);
-    // CR 701.35a: a detained permanent is under two effects.
-    let leaves = match &*member {
+    // Lower the original operand under the complete announced quantity.
+    // Never rewrite the AST count or temporarily narrow a shared slot.
+    let outer = cx.group.replace((selection.clone(), number.clone()));
+    let bare = step
+        .modifiers()
+        .optional
+        .then(|| crate::references::copied(step, step.take_offer().1));
+    let action = bare.as_deref().unwrap_or(step);
+    let leaves = match action {
         ast::Effect::Detain(detain) => {
-            reads_only(&member, &["what"])?;
-            super::super::combat::detain(cx, &detain.what)?
+            reads_only(action, &["what"])?;
+            super::super::combat::detain(cx, &detain.what)
         }
-        _ => vec![lower_step(cx, &member)?],
+        _ => lower_leaf(cx, action).map(|leaf| vec![leaf]),
     };
-    let slot =
-        *(cx.slots.get(selection)).ok_or_else(|| operand("target", format!("{code}:shape")))?;
-    let target = &mut cx.program.targets[slot as usize];
-    target.number = number.clone();
-    crate::operands::share_graveyard(target, &printed)?;
+    cx.group = outer;
+    let leaves = leaves?;
+    let slot = *cx
+        .slots
+        .get(selection)
+        .ok_or_else(|| operand("target", "missing group"))?;
+    if cx.program.targets[slot as usize].number != number {
+        return Err(operand("target", "shared_announcement"));
+    }
+    apply(cx, step, slot, leaves, divided)
+}
+
+fn apply(
+    cx: &mut StepCx<'_>,
+    step: &ast::Effect,
+    slot: u32,
+    leaves: Vec<Instruction>,
+    divided: Option<Amount>,
+) -> Result<Option<Vec<Instruction>>, Failure> {
+    let number = &cx.program.targets[slot as usize].number;
+    let code = if number.is_optional() {
+        "up_to"
+    } else {
+        "count"
+    };
     // CR 608.2f, 603.2c, 120.3, 613.7b: one instruction over several targets
     // affects every legal one at once, as one event or one effect with one
     // timestamp.
@@ -184,7 +198,7 @@ pub(super) fn over_group(cx: &StepCx<'_>, leaf: &Instruction, slot: u32) -> Opti
     if let kir::Node::Do(Verb::Play { permit }) = &mut node {
         permit.uses = None;
     }
-    (cx.program.whole_target_set(&node)).then_some(Instruction::Kernel {
+    (kir::group_action(cx.program, &node)).then_some(Instruction::Kernel {
         node,
         source_block: *source_block,
     })

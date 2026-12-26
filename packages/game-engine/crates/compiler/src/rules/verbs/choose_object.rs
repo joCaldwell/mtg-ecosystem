@@ -7,7 +7,7 @@
 //! minimum of zero, carried by the choice itself (CR 608.2d), so no
 //! `Optional` records a decision. Objects chosen for each player, or once by
 //! you, for the next instruction or "the rest" are [`keep`]'s. "Choose an opponent" binds one player the same way
-//! ([`decide`]). Any other chooser, pool or quantity rejects under
+//! ([`StepCx::acting`]). Any other chooser, pool or quantity rejects under
 //! `verb:choose-object:<detail>`.
 //!
 //! Pinned Comprehensive Rules 2026-11-06:
@@ -23,20 +23,18 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         return Err(reject("unlowered"));
     };
     reads_besides_offer(s, &["who", "what"])?;
-    if !matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) {
-        return Err(reject("chooser"));
-    }
+    let yours = matches!(choice.who.as_ref(), ast::PlayerRef::You(_));
     let what = match choice.what.as_ref() {
         ast::ConditionTargetsTarget::ObjectRef(what) => what,
         // "Choose an opponent.": one public choice of a player, read by the
         // following instructions as "that player".
         ast::ConditionTargetsTarget::PlayerRef(who)
-            if matches!(**who, ast::PlayerRef::AnOpponent(_)) =>
+            if yours && matches!(**who, ast::PlayerRef::AnOpponent(_)) =>
         {
             reads_only(s, &["who", "what"])?;
             let path = crate::references::player_path(who).ok_or_else(|| reject("player"))?;
             return Ok(Instruction::Kernel {
-                node: decide(cx, who, Some(&path), |_, _| Ok(kir::Node::Seq(vec![])))?,
+                node: cx.acting(who, Some(&path), |_, _| Ok(kir::Node::Seq(vec![])))?,
                 source_block: cx.source_block,
             });
         }
@@ -46,11 +44,18 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let Some(selected) = selection::selection(cx, what, optional)? else {
         return Err(reject("pool"));
     };
-    // CR 608.2d: you choose among cards you see.
-    if (selected.pool.looker.as_ref()).is_some_and(|looker| !looker.is_you()) {
+    let chooser = cx.doer(&choice.who)?;
+    if !chooser.names_one()
+        || selected
+            .pool
+            .looker
+            .as_ref()
+            .is_some_and(|viewer| *viewer != chooser)
+        || !yours && (!chooser.is_target() || selected.pool.looker.is_some() || selected.pool.hand)
+    {
         return Err(reject("chooser"));
     }
-    let (node, pick) = selection::choose(cx, what, selected, None)?;
+    let (node, pick) = selection::choose(cx, what, selected, None, Some(chooser))?;
     crate::references::shows(s, "", pick);
     Ok(node)
 }
@@ -111,7 +116,7 @@ impl ObjectChoice<'_> {
 /// ..." (the choice's own `for`, or a loop whose body is only the choice)
 /// and "choose ...". CR 122.6: "[players] put [counters] on a creature they
 /// control" chooses too. `None` for a secret choice, one among cards an
-/// inspection showed ([`lower`]) and one of a player ([`decide`]).
+/// inspection showed ([`lower`]) and one of a player ([`StepCx::acting`]).
 pub(crate) fn object_choice(effect: &ast::Effect) -> Option<ObjectChoice<'_>> {
     if let ast::Effect::PutCounters(put) = effect {
         return counters::member_placement(put).map(|_| ObjectChoice {
@@ -586,45 +591,5 @@ impl Slots {
             maximum: Amount::fixed(self.of.len() as i64),
             together: Some(Together::Each { of: self.of }),
         }
-    }
-}
-
-/// CR 608.2d: you, or an opponent you choose as the effect is applied, for
-/// the instructions of `body`. With `block`, the account's path of `who`,
-/// the body is the rest of the block: its later instructions name the
-/// chosen player by that path, and the inspection fold moves them in
-/// (`compose::inspection`).
-pub(super) fn decide(
-    cx: &mut StepCx<'_>,
-    who: &ast::PlayerRef,
-    block: Option<&str>,
-    body: impl FnOnce(&mut StepCx<'_>, PlayerExpr) -> Result<kir::Node, Failure>,
-) -> Result<kir::Node, Failure> {
-    let you = PlayerExpr::you(cx.context);
-    match who {
-        ast::PlayerRef::You(_) => body(cx, you),
-        ast::PlayerRef::AnOpponent(_) => {
-            let chosen = cx.vars.bind();
-            let named = PlayerExpr::Is {
-                who: Ref::BoundVar { id: chosen.id() },
-            };
-            let node = kir::Node::Choose {
-                var: chosen.id(),
-                chooser: kir::ChoiceBy::decision(you),
-                domain: kir::ChoiceDomain::Players {
-                    players: PlayerExpr::opponents(cx.context),
-                    minimum: kir::Amount::fixed(1),
-                    maximum: kir::Amount::fixed(1),
-                },
-                body: Box::new(body(cx, named)?),
-                keep: None,
-            };
-            if let Some(path) = block {
-                chosen.name_opponent(path);
-                chosen.hold();
-            }
-            Ok(node)
-        }
-        _ => Err(reject("player")),
     }
 }

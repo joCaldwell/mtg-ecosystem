@@ -141,17 +141,14 @@ impl RulesTxn {
         {
             return Err("this mana ability is being activated".into());
         }
-        self.validate_permanent_mana_costs(player, source, slot)
+        validate_permanent_mana_costs(self, player, source, slot, None)
     }
 
-    /// Whether the open activation, if it is this one, can still be paid for.
-    pub(in crate::engine) fn validate_permanent_mana_costs(
-        &self,
-        player: PlayerId,
-        source: ObjectId,
-        slot: ManaSlot,
-    ) -> Result<(), String> {
-        validate_permanent_mana_costs(self, player, source, slot)
+    /// CR 113.7a, 601.2h: recheck the cost of the announced ability
+    /// even if paying it removed the permanent that lent it.
+    #[inline]
+    pub(super) fn validate_open_mana_costs(&self, a: &ManaActivation) -> Result<(), String> {
+        validate_permanent_mana_costs(self, a.player, a.source, a.slot(), Some(a))
     }
 
     #[inline]
@@ -459,9 +456,24 @@ fn validate_permanent_mana_costs(
     player: PlayerId,
     source: ObjectId,
     slot: ManaSlot,
+    open: Option<&ManaActivation>,
 ) -> Result<(), String> {
     let o = txn.current(source)?;
-    let a = &txn.mana_ability_at(source, slot)?;
+    let current;
+    let (a, exhausted) = match open.and_then(|a| a.loan.as_ref().map(|loan| (&a.ability, loan))) {
+        Some((a, loan)) => (
+            a,
+            a.limit
+                .is_some_and(|limit| txn.activation_use_count((**loan).clone()) >= limit.uses()),
+        ),
+        None => {
+            current = txn.mana_ability_at(source, slot)?;
+            (
+                &current,
+                txn.mana_uses_left(source, slot, &current) == Some(0),
+            )
+        }
+    };
     // CR 602.5, 605.1a: a ban that covers mana abilities forbids printed
     // and granted slots alike (CR 101.2a).
     if txn.activation_forbidden(player, source, true)? {
@@ -475,7 +487,7 @@ fn validate_permanent_mana_costs(
         || txn
             .check_activation_source_terms(player, source, None, &a.cost().terms)
             .is_err()
-        || txn.mana_uses_left(source, slot, a) == Some(0)
+        || exhausted
         || (a.window.as_ref()).is_some_and(|window| !play_window::open(txn, player, window))
         || a.condition
             .as_ref()
@@ -929,6 +941,12 @@ fn start_mana_ability(
     let ability = txn.mana_ability_at(source, slot)?;
     let cost_lock = txn.mana_ability_lock(input.player, source, &ability)?;
     let activation = ManaActivation {
+        loan: match slot {
+            ManaSlot::Granted(grant @ ability_layers::GrantKey::Borrowed { .. }) => {
+                Some(Box::new(txn.first_granted_use(source, grant)?))
+            }
+            _ => None,
+        },
         player: input.player,
         source,
         slot,
@@ -1018,7 +1036,7 @@ fn permanent_mana_request(
             if !txn.activation_matches(a)? {
                 return Err("counter removal mana ability changed".into());
             }
-            txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
+            txn.validate_open_mana_costs(a)?;
             let cost = a
                 .ability
                 .cost()
@@ -1148,7 +1166,7 @@ fn permanent_mana_step(txn: &mut RulesTxn, mut a: ManaActivation) -> Result<(), 
             // activation is cancelled and its legal nested ones remain.
             if txn.can_pay_for(a.player, &cost, txn.activation_mana_use(a.player, a.source)?)?
                 && txn
-                    .validate_permanent_mana_costs(a.player, a.source, a.slot())
+                    .validate_open_mana_costs(&a)
                     .is_ok()
                 // CR 601.2h: the announced counters are still there to remove.
                 && payment::bind_counter_removal_terms(
@@ -1221,7 +1239,7 @@ fn bound_mana_payment(
     a: &ManaActivation,
     selection: &ManaOrder,
 ) -> Result<BoundPayment, String> {
-    txn.validate_permanent_mana_costs(a.player, a.source, a.slot())?;
+    txn.validate_open_mana_costs(a)?;
     let locked = a.ability.cost().terms.locked(None, None)?;
     let terms =
         payment::bind_counter_removal_terms(txn, a.source, &locked, a.counter_count.as_ref())?;
@@ -1320,7 +1338,10 @@ fn settle_mana_ability(
         ability_use: a
             .ability
             .limit
-            .map(|_| rules_txn.first_mana_use(a.source, a.slot))
+            .map(|_| match &a.loan {
+                Some(first) => Ok((**first).clone()),
+                None => rules_txn.first_mana_use(a.source, a.slot),
+            })
             .transpose()?
             .map(|first| rules_txn.next_activation_use(first)),
         condition: a
@@ -1344,6 +1365,7 @@ fn settle_mana_ability(
         energy_payment: None,
         ability: a.slot.identity(),
         quoted: match a.slot {
+            _ if a.loan.is_some() => a.loan_origin(),
             ManaSlot::Granted(grant) => Some(ability_layers::grant_origin(rules_txn, grant)?),
             ManaSlot::Printed(_) => None,
         },

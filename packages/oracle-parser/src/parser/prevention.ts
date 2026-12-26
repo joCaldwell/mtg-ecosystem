@@ -291,8 +291,7 @@ function bindBody(body: Sentence[], prevention: DamagePrevention, reflexive = fa
             const ref = bind.object(step.to.ref);
             if (!ref) return null;
             steps.push({ ...step, source, amount, to: { ...step.to, ref } });
-          } else if (step.to.to === "any-target") steps.push({ ...step, source, amount });
-          else return null;
+          } else return null;
           break;
         }
         default: return null;
@@ -545,7 +544,7 @@ function hasTarget(value: unknown): boolean {
   const object = value as Record<string, unknown>;
   // A reflexive ability announces its own targets (CR 603.12, 603.3d).
   if (object.effect === "create-reflexive-trigger") return false;
-  if (object.to === "any-target" || object.ref === "target" || object.ref === "any-target" || object.player === "target-player" || object.player === "target-opponent") return true;
+  if (object.ref === "target" || object.ref === "any-target" || object.player === "target-player" || object.player === "target-opponent") return true;
   return Object.values(object).some(hasTarget);
 }
 

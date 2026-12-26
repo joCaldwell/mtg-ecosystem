@@ -302,6 +302,54 @@ fn player_hexproof_blocks_only_opponents() {
 fn what_a_rule_says_cant_be_done() {
     run_cases(&[
         (
+            "CR 614.17d: check the prohibition again after copying the creature",
+            &[
+                CAGE,
+                record!(witness_only "1e9c473e-bd65-4e1f-b2ab-cac58dc581c9"),
+                record!("6c85271c-c711-49b0-a72e-9e576c33714d"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+            ],
+            "any; 0B Grafdigger's Cage; 0G Sculpting Steel; 0B Ornithopter; 0H Open the Vaults; 0B Plains*6; libs Forest*8",
+            "cast 3; pay 4..=9; choice; pickc 2; settle; recover",
+            "zone 1=G0",
+        ),
+        (
+            "CR 614.17c: no payment or reveal for an impossible entry",
+            &[
+                record!(witness_only "7866ab01-22f3-4d87-bdb0-c0ae0e91ffc9"),
+                record!(witness_only "08cb8a30-9cb4-4517-bee5-8848aa60d1a2"),
+                record!("2fbb6703-3517-4117-9ca4-45e90a6216ce"),
+                record!("20283c4a-f1f0-42f0-bc08-6da87474426b"),
+                record!("458d2b12-f578-4392-98d3-c3bc83f316c4"),
+            ],
+            "any; 0B Soulless Jailer; 0B Zuran Orb; 0B Breeding Pool; 0B Port Town; 0H Faith's Reward; 0H Island; 0B Plains*4; libs Forest*8",
+            "act 1; pickc 2; act 1; pickc 3; settle; play 4 pay=6..=9; recover",
+            "zone 2=G0; zone 3=G0; life 0=44; seen 1,0=0",
+        ),
+        (
+            "CR 502.3: the named step excludes creatures even when they join another player’s untap",
+            &[
+                record!(witness_only "0766cf02-ea55-4271-8c73-213c93b0baac"),
+                record!("463865bc-087e-477b-9e86-84e77f1ad931"),
+                record!(witness_only "5e961d15-5972-4e4b-9385-1cd7cd7c6bbe"),
+            ],
+            "any; 0B Seedborn Muse; 0B Prodigal Sorcerer; 0H Blinding Beam; 0B Plains*3; libs Forest*12",
+            "use 1 t=p2; cast 2; mode 1; t p1; pay 3..=5; settle; to_main 1",
+            "tap 1=y; tap 3=n",
+        ),
+        (
+            "CR 608.2b: the departed source last belonged to an opponent",
+            &[
+                record!(witness_only "789b7af5-ac15-40b6-b5b7-f3fcdcfb52e1"),
+                record!(witness_only "5e961d15-5972-4e4b-9385-1cd7cd7c6bbe"),
+                record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c"),
+                record!("edad60c6-80de-4033-af1b-a703ac332983"),
+            ],
+            "any; players=2; 0B Thrun, Breaker of Silence; 0B Prodigal Sorcerer; 1H Act of Aggression; 1B Mountain*5; 1B Goblin Bombardment; libs Forest*12",
+            "use 1 t=0 prio; pass; cast 2; hyb R,R; t 1; pay 3..=7; pass 2; pass; act 8; t p0; pickc 1; settle",
+            "zone 1=G0; dmg 0=0",
+        ),
+        (
             "a black spell can't target what a red one can",
             &[STRIDER],
             "1B Karplusan Strider; 1B Grizzly Bears; 0H Murder; 0H Lightning Bolt; 0B Swamp*3; 0B Mountain; libs Forest*8",

@@ -134,7 +134,7 @@ impl Walk<'_, '_> {
         }
         (production.outputs()).try_for_each(|output| match output.amount.as_fixed() {
             Some(_) => Ok(()),
-            None => self.counts(Read::Step, &output.amount),
+            None => self.counts(Read::QUANTITY, &output.amount),
         })
     }
 }

@@ -108,7 +108,7 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn trigger_ctx<'a>(
+    pub(super) fn trigger_ctx<'a>(
         &'a self,
         instance: &TriggerInstance<'a>,
         stage: TriggerStage,
@@ -299,6 +299,13 @@ fn origin_programs<'a>(
         let key = source_key;
         let program = permission_riders::gains(txn, &ability_layers::StaticOrigin { key, at });
         return Ok(vec![program.ok_or("missing permission effect origin")?]);
+    }
+    if let Some(ActivatedAbilityIdentity::Exception { at }) = origin.activated_ability {
+        return Ok(
+            crate::engine::copiable_identity::exception_activation(txn, source_key, at)?
+                .programs()
+                .collect(),
+        );
     }
     let d = txn.face_definition(source_key)?;
     if let Some(ActivatedAbilityIdentity::Printed { index }) = origin.activated_ability {

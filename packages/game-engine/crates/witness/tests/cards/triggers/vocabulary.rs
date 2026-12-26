@@ -31,6 +31,17 @@ const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 fn trigger_vocabulary_monarch_linked_exile_amass_and_gy_permissions() {
     run_cases(&[
         (
+            "CR 603.10a: a copied leaves trigger keeps its links",
+            &[
+                record!("87bc0b1f-49ef-4c06-9049-2c148b467882"),
+                OBLIVION_RING,
+                NATURALIZE,
+            ],
+            "any; 0B Oblivion Ring; 0H Copy Enchantment; 0B Grizzly Bears; 0H Naturalize; 0B Island*3; 0B Forest*2; libs Island*8",
+            "cast 1; pay 4..=6; choice; pickc 0; choice; pickc 2; settle; chk zone 2=E; play 3 t=1 pay=7,8; recover",
+            "zone 2=B",
+        ),
+        (
             "military intelligence triggers once when two creatures attack across defenders",
             &[INTELLIGENCE],
             "step=BeginCombat; 0B Military Intelligence; 0B Grizzly Bears*3; libs Island*6",

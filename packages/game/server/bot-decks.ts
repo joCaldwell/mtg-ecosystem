@@ -29,12 +29,25 @@ function whole({ cards, sideboard = [] }: Pick<BotDeck, "cards" | "sideboard">) 
   return Array.from(copies, ([oracle_id, quantity]) => ({ oracle_id, quantity }));
 }
 
+/** Main-deck copies that need basics, also used for the lobby's agreed substitutions. */
+export function preconReplacements(cards: GameCards, rules: ReturnType<ApplicationPorts["cardRules"]>, playable: ReadonlySet<string>) {
+  const remaining = new Map<string, number>();
+  const ordered = [...cards].sort((a, b) => Number(b.role === "commander") - Number(a.role === "commander"));
+  return ordered.flatMap(card => {
+    const rule = rules.get(card.oracle_id), name = rule?.name ?? card.oracle_id;
+    if (!rule || !isLegal(rule.legality) || !playable.has(card.oracle_id)) return [{ ...card, name }];
+    const left = remaining.get(name) ?? rule.limit;
+    remaining.set(name, Math.max(0, left - card.quantity));
+    return card.quantity > left ? [{ ...card, name, quantity: card.quantity - left }] : [];
+  });
+}
+
 /** The decks a bot can play in the format: every card legal there today. A
  * commander's deck was sold for its format, so only its commanders must be. */
 export function precons(ports: ApplicationPorts, format: Format, playable?: ReadonlySet<string>): PreconSummary[] {
   const decks = [...load().values()].filter(deck => shaped(deck, format));
-  const statuses = ports.legalities(format, [...new Set(decks.flatMap(deck => whole(deck).map(card => card.oracle_id)))]);
-  const legal = (id: string, quantity = 1) => isLegal(statuses.get(id) ?? null) && (statuses.get(id) !== "restricted" || quantity === 1);
+  const rules = ports.cardRules(format, [...new Set(decks.flatMap(deck => whole(deck).map(card => card.oracle_id)))]);
+  const legal = (id: string, quantity = 1) => isLegal(rules.get(id)?.legality ?? null) && (rules.get(id)?.legality !== "restricted" || quantity === 1);
   const fits = decks.filter(({ ids, cards, sideboard }) => ids.length ? ids.every(id => legal(id)) : whole({ cards, sideboard }).every(card => legal(card.oracle_id, card.quantity)));
   const catalog = ports.commanderDisplay(fits.flatMap(({ ids, cover }) => cover ? [cover] : ids));
   return fits.map(({ id, name, kind, strong, cover, colors, commanders, ids, cards }) => {
@@ -43,8 +56,8 @@ export function precons(ports: ApplicationPorts, format: Format, playable?: Read
     return {
       id, name, commanders, ...(kind && { kind }), ...(strong && { strong }),
       commanders_playable: playable ? ids.every(id => playable.has(id)) : null,
-      replacements: playable ? cards.reduce((total, { role, oracle_id, quantity }) =>
-        total + (role === "card" && !(playable.has(oracle_id) && legal(oracle_id, quantity)) ? quantity : 0), 0) : null,
+      replacements: playable ? preconReplacements(cards, rules, playable).reduce((total, card) =>
+        total + (card.role === "card" ? card.quantity : 0), 0) : null,
       color_identity: identity === null ? null : [..."WUBRG"].filter(c => identity.includes(c)).join(""),
       commander_art: shown.flatMap(card => card?.art ? [card.art] : []),
     };

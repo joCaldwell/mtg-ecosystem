@@ -101,7 +101,9 @@ fn apply_move(
             battlefield_entry::EntryCopy::Hostless if o.zone == Zone::Stack => {
                 proposed = Zone::Graveyard { owner };
             }
-            battlefield_entry::EntryCopy::Hostless => return Ok(None),
+            battlefield_entry::EntryCopy::Hostless | battlefield_entry::EntryCopy::Forbidden => {
+                return Ok(None);
+            }
         }
     }
     // CR 614.12: what a card would be on the battlefield, should an effect

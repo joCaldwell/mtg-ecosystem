@@ -107,6 +107,17 @@ fn graveyard_grants() {
 fn ability_loss_layers_dependencies_and_land_types() {
     run_cases(&[
         (
+            "CR 406.3: losing the permission prevents new viewers but does not revoke existing ones",
+            &[
+                record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
+                HUMILITY,
+                record!(witness_only "67cf6ba1-55ad-4008-ba1f-96c363a96b16"),
+            ],
+            "any; 0B Bane Alley Broker; 0H Island; 0H Humility; 0B Plains*4; 1H Kefnet's Last Word; 1B Island*4; libs Forest*12",
+            "act 0; choice; pickc 1; settle; play 2 pay=3..=6; to_main 1; play 7 t=0 pay=8..=11; recover",
+            "ctrl 0=1; seen 0,E=1; seen 1,E=0",
+        ),
+        (
             "grant before loss loses flying, counter still adds over 3/3 Elk",
             &[KENRITHS_TRANSFORMATION, LIGHTFOOT_TECHNIQUE],
             "any; 0B Grizzly Bears; 0H Kenrith's Transformation; 0H Lightfoot Technique; 0B Forest*2; 0B Plains*2; libs Forest*6",

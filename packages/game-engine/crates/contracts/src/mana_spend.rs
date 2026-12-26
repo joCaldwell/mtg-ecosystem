@@ -260,6 +260,9 @@ pub enum ManaSpendEffect {
 )]
 #[serde(deny_unknown_fields)]
 pub struct ManaOrigin {
+    /// CR 113.7a, 603.7e: the face defining the delayed trigger when
+    /// the unit was created, independent of its producer.
+    pub definition: (u32, CardFace),
     pub card: u32,
     pub incarnation: u32,
     #[serde(default, skip_serializing_if = "CardFace::is_front")]

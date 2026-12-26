@@ -87,21 +87,20 @@ mod transform;
 mod vote;
 
 pub(crate) use amounts::shown_card;
-use amounts::{SentenceX, Step, board_for_each, contains_x, pilot_each_filter};
+use amounts::{Calculation, Step, contains_x, pilot_each_filter};
 pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};
 pub(crate) use choose_object::{ObjectChoice, object_choice};
 pub(crate) use counters::member_placement;
 use dispatch::lower_action;
 pub(super) use filters::attached_host;
-use filters::{cards_elsewhere, measured_object, pilot_board_set, pilot_object, than};
+use filters::{cards_elsewhere, measured_object, pilot_board_set, pilot_object};
 pub(crate) use sentences::append_spell_effects;
 use sentences::lower_step;
 use tap::choose_permanents;
 pub(crate) use tap::tap_x;
 use targets::{
-    announced_set, graveyard_group, graveyard_target, owned_graveyard_target, printed_set,
-    printed_target, printed_target_zone, zoned_target,
+    Cards, announced_set, card_slot, printed_set, printed_target, printed_target_zone, zoned_target,
 };
 
 /// What every verb lowerer reads besides its own step.
@@ -123,7 +122,7 @@ pub(crate) struct StepCx<'a> {
     /// CR 107.3, 608.2h: the sentence's bound X ("where X is ..."), offered
     /// only to a step that reads X. Its lowerer must consume it, and every
     /// announced-X site must take `x.is_none()` (one flag covers the step).
-    pub x: Option<&'a SentenceX<'a>>,
+    pub x: Option<&'a Calculation<'a>>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
@@ -134,6 +133,8 @@ pub(crate) struct StepCx<'a> {
     /// CR 601.2c: the member variable a per-player target's "that player"
     /// names; such a filter reads [`Ref::PickPlayer`] instead.
     pub pick_player: Option<u32>,
+    /// The complete quantity of the occurrence whose action is being lowered.
+    group: Option<(String, TargetNumber)>,
     /// Lexical binding for a permanent operand chosen during this step.
     choice: Option<(u32, PlayerExpr, kir::ChoiceDomain)>,
 }
@@ -162,6 +163,7 @@ impl<'a> StepCx<'a> {
             own_zone_source: scope.own_zone_source,
             vars,
             pick_player: None,
+            group: None,
             choice: None,
         }
     }

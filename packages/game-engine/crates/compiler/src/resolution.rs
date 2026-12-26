@@ -295,9 +295,7 @@ impl Resolution {
     }
 
     /// CR 601.2c, 608.2b: each printed target of block `index` is the slot
-    /// the resolution assigns it, and a pronoun resolved to a target names
-    /// the block's sole announced target, the only one the lowerer binds a
-    /// pronoun to. `targets` are the block's lowered announcements.
+    /// the resolution assigns it. A pronoun reads the same occurrence.
     pub(super) fn target_slots(
         &self,
         index: usize,

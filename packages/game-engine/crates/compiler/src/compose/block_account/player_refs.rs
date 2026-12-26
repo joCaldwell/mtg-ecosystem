@@ -8,9 +8,10 @@ impl Walker<'_> {
             RefEntry::Ref(row) => match row.r#ref.as_ref() {
                 ResolvedRef::Target(target)
                     if matches!(
-                        entry_path(entry).strip_suffix("/to").and_then(|at| self.paths.effect(at)),
+                        entry_path(entry).strip_suffix("/to/ref").and_then(|at| self.paths.effect(at)),
                         Some(ast::Effect::Damage(damage))
-                            if matches!(*damage.to, ast::DamageTarget::AnyTarget(_))
+                            if matches!(damage.to.as_ref(), ast::DamageTarget::Object(to)
+                                if matches!(to.r#ref.as_ref(), ast::ObjectRef::AnyTarget(t) if t.count.is_none()))
                     ) =>
                 {
                     Some(target.slot)
@@ -113,7 +114,11 @@ impl Walker<'_> {
             // CR 608.2c: a player chosen or evaluated as the
             // instruction resolves needs a bound variable; a trigger's
             // player other than its event's has no accounted role.
-            P::APlayer(_) | P::AnOpponent(_) | P::Controller(_) | P::Owner(_) => {
+            P::PlayerOfChoice(_)
+            | P::APlayer(_)
+            | P::AnOpponent(_)
+            | P::Controller(_)
+            | P::Owner(_) => {
                 self.evaluated(path.to_owned());
                 if path.ends_with("/base") {
                     return Ok(false);
@@ -246,7 +251,7 @@ impl Walker<'_> {
                 }
             }
             // CR 607.2d: the lowerers name it by the choice that is open.
-            P::ChosenPlayer(_) => match self.declared_player(path) {
+            P::ChosenPlayer(_) => match self.declaration(path, true)? {
                 Some(target) => self.refer(path.to_owned(), target),
                 None => self.evaluated(path.to_owned()),
             },
@@ -297,7 +302,6 @@ impl Walker<'_> {
             // Nothing says yet who these are.
             P::ThosePlayers(_)
             | P::AnyOneOf(_)
-            | P::PlayerOfChoice(_)
             | P::ReplacementEventPlayer(_)
             | P::PreventionEventPlayer(_)
             | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
@@ -310,22 +314,29 @@ impl Walker<'_> {
         Ok(false)
     }
 
-    /// CR 115.1, 608.2c: whom "the chosen player" names after "choose target
-    /// opponent": the one player an earlier step declared.
-    fn declared_player(&self, path: &str) -> Option<ResolvedRef> {
-        let mut declared = self.players().filter_map(|(player, at)| {
-            let step = at.strip_suffix("/what")?;
+    /// CR 115.1, 608.2c: resolve “chosen” against a unique earlier
+    /// declaration of the correct kind in the same instruction sequence.
+    pub(super) fn declaration(&self, path: &str, player: bool) -> Proof<Option<ResolvedRef>> {
+        let mut declarations = self.out.iter().filter_map(|entry| {
+            let RefEntry::Ref(row) = entry else {
+                return None;
+            };
+            let step = row.path.strip_suffix("/what")?;
             if !matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
-                || self.before(at, path) != Some(true)
+                || self.paths.player(&row.path).is_some() != player
+                || self.untaken(&row.path, path, player)
+                || self.before(&row.path, path) != Some(true)
+                || !matches!(*row.r#ref, ResolvedRef::Target(_))
             {
                 return None;
             }
-            match &player.who {
-                Ok(Candidate::Named(player)) => Some(player.clone()),
-                _ => None,
-            }
+            Some((*row.r#ref).clone())
         });
-        declared.next().filter(|_| declared.next().is_none())
+        let first = declarations.next();
+        if declarations.next().is_some() {
+            return Err(no("ref:declaration-ambiguous"));
+        }
+        Ok(first)
     }
 }
 

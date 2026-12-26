@@ -144,18 +144,20 @@ pub(crate) fn players(who: &ast::PlayerRef, at: &mut dyn Place) -> Result<Who, F
 /// CR 608.2c, 608.2h: the players a printed filter leaves of its group, each
 /// tested alone.
 fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Who, Failure> {
-    // CR 601.2c, 602.2b, 608.2b: a target must satisfy its description
-    // both when announced and on resolution. Where only filters the effect.
-    if matches!(
-        filtered.base.as_ref(),
-        ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-    ) {
-        return Err(operand("player", "target_player:qualified"));
-    }
     if filtered.random.is_some() {
         return Err(operand("player", "random"));
     }
-    let base = players(&filtered.base, at)?;
+    // CR 601.2c, 608.2b: qualify the candidates before binding the
+    // occurrence. Filtering an already chosen player is too late.
+    let target = match filtered.base.as_ref() {
+        ast::PlayerRef::TargetPlayer(_) => Some(PlayerExpr::EachPlayer),
+        ast::PlayerRef::TargetOpponent(_) => Some(PlayerExpr::opponents_of(at.you())),
+        _ => None,
+    };
+    let base = match &target {
+        Some(players) => Who::Each(players.clone()),
+        None => players(&filtered.base, at)?,
+    };
     let filter = &*filtered.filter;
     let but = match (&filter.other, filter.other_than.as_deref()) {
         (None, None) => None,
@@ -191,11 +193,16 @@ fn qualified(filtered: &ast::PlayerRefFiltered, at: &mut dyn Place) -> Result<Wh
     let member = vars.bind();
     let who = crate::compose::condition::Whom { but, attackers };
     let condition = crate::compose::condition::of_member(filter, who, at.you(), vars, member.id())?;
-    Ok(base.of(|players| PlayerExpr::Where {
+    let domain = base.of(|players| PlayerExpr::Where {
         players: Box::new(players),
         var: member.id(),
         condition: Box::new(condition),
-    }))
+    });
+    drop(member);
+    if target.is_some() {
+        return at.target_player(&filtered.base, domain.all()).map(Who::One);
+    }
+    Ok(domain)
 }
 
 /// [`players`], all together.

@@ -325,6 +325,7 @@ fn ability_copy(original: &StackInstance, copier: PlayerId) -> StackInstance {
         source_facts: original.source_facts.clone(),
         source_key: original.source_key,
         source_transforms: original.source_transforms,
+        link_origin: original.link_origin,
         copy_of: Some(original.copy_of.unwrap_or(original.controller)),
         ..StackInstance::ability(StackId(0), copier, original.source, original.kind.clone())
     }

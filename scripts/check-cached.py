@@ -96,8 +96,8 @@ def format_check():
 
 def generated_ast_inputs():
     # The generator type-checks ast.ts (with every visible @types package),
-    # reads parser sources, its legacy pin and compares three committed outputs.
-    files = [ROOT / 'scripts/generate-rust-ast.ts', ROOT / 'scripts/generate-rust-ast.legacy-decoder.sha256',
+    # reads parser sources and compares three committed outputs.
+    files = [ROOT / 'scripts/generate-rust-ast.ts',
              ROOT / 'node_modules/typescript/package.json']
     files += walk('packages/oracle-parser/src', lambda name: True)
     files += walk('node_modules/@types', lambda name: name == 'package.json')

@@ -1544,7 +1544,6 @@ export interface ModalOption {
 }
 
 export type DamageTarget =
-  | ({ to: "any-target"; random?: true } & TargetSelection)
   | { to: "object"; ref: ObjectRef }
   | { to: "player"; ref: PlayerRef }
   /** Printed "to them" alone. The pronoun does not establish whether the

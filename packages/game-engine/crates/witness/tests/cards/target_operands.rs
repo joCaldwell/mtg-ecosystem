@@ -164,3 +164,39 @@ fn target_operands_and_independent_domains() {
         ),
     ]);
 }
+
+/// CR 115.3–4, 608.2b. An illegal pick removes only its own hit
+/// or action. The other occurrences still use the original choices.
+#[test]
+fn surviving_target_operands() {
+    run_cases(&[
+        (
+            "the first damage recipient leaves before the trigger resolves",
+            &[record!("060deaff-44d6-4f03-9568-bcb7add80255")],
+            "any; 0B Drakuseth, Maw of Flames; 1B Grizzly Bears; 0H Unsummon; 0B Island; libs Island*4",
+            "atk 0->1; choice; t 1|p2,p3; req; recover; play 2 t=1 pay=3 prio; settle_stack",
+            "zone 1=H1; life 2=37; life 3=37",
+        ),
+        (
+            "an excluded creature subtype leaves player recipients legal",
+            &[record!("1ba92b64-d821-4c24-aed6-fc90d0c63c10")],
+            "any; 0B Wrathful Raptors; 0H Lightning Bolt; 0B Mountain; libs Island*4",
+            "play 1 t=0 pay=2 prio; choice; chk no_offer=0; t p1; settle",
+            "life 1=37",
+        ),
+        (
+            "the return to hand survives loss of the counter recipient",
+            &[record!("c8c5cd28-4f27-424d-92bc-e7d6f15a5f9f")],
+            "any; 0B Forcemage Advocate; 1G Island; 1B Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*4",
+            "use 0 t=1,2 prio; play 3 t=2 pay=4 check",
+            "zone 1=H1; zone 2=H1",
+        ),
+        (
+            "the same legal group supplies the total and the move",
+            &[record!("198d31e4-1ae1-4bf9-a05a-7fa45c0aeddb")],
+            "any; 0H Command the Dreadhorde; 0B Swamp*6; 1G Grizzly Bears; 2G Llanowar Elves; libs Island*4",
+            "cast 0; t 7,8; pay 1..=6; concede 1; req; recover; settle",
+            "life 0=39; zone 8=B; ctrl 8=0",
+        ),
+    ]);
+}

@@ -205,15 +205,9 @@ pub(super) fn valid_resolved_changes(
         }) => Some((*minimum, *maximum)),
         _ => None,
     };
-    let delta = |amount: &Amount, value: &Quantity| match derived_amount(amount, announced_x) {
-        Some(expected) => expected == *value,
-        None => {
-            if amount.sign_split().0 {
-                *value <= Quantity::zero()
-            } else {
-                !value.is_negative()
-            }
-        }
+    let delta = |amount: &Amount, value: &Quantity| {
+        let raw = derived_amount(amount, announced_x).unwrap_or_else(|| value.clone());
+        amount.as_change(raw) == *value
     };
     let ResolvedEffectKind::Continuous { targets, .. } = &effect.kind else {
         return false;
@@ -505,6 +499,10 @@ pub(super) fn valid_entry_effect(
         return false;
     };
     effect.duration.until == Until::Indefinite
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(i, id)| !targets[..i].contains(id))
         && txn.valid_set_effect_targets(effect, targets)
         && confirmed_arrival(txn, effect, verb, targets)
         && characteristics::entry_kind(changes, *id).as_ref() == Ok(&effect.kind)
@@ -561,6 +559,10 @@ pub(super) fn valid_continuous_capture(
         }
     );
     !targets.is_empty()
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(i, id)| !targets[..i].contains(id))
         && txn.valid_set_effect_targets(effect, targets)
         && targets.iter().all(|id| {
             txn.state.rules.objects.get(&id.card).map_or_else(
@@ -640,6 +642,24 @@ pub(super) fn valid_continuous_capture(
                         .iter()
                         .enumerate()
                         .all(|(i, t)| !targets[..i].contains(t))
+            }
+            // CR 611.2c: replay establishes the historical membership.
+            // Do not test a captured filter against today's board.
+            SetExpr::Union { parts } => {
+                let limit = parts.iter().try_fold(0usize, |sum, part| {
+                    let n = match part {
+                        SetExpr::One { .. } => 1,
+                        SetExpr::Targets { slots } if !names_several(txn, effect, slots) => {
+                            slots.len()
+                        }
+                        _ => return None,
+                    };
+                    sum.checked_add(n)
+                });
+                limit.is_none_or(|max| targets.len() <= max)
+                    && targets.iter().all(|id| {
+                        txn.current(*id).is_err() || txn.zone(*id) == Some(Zone::Battlefield)
+                    })
             }
             SetExpr::Targets { slots } => {
                 (targets.len() <= slots.len() || names_several(txn, effect, slots))

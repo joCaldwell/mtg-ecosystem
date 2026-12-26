@@ -84,12 +84,6 @@ pub(super) fn measured_object(
     }
 }
 
-/// What "with lesser power" is less than: the trigger event's own object.
-pub(super) fn than(cx: &StepCx<'_>) -> Option<Ref> {
-    let role = kir::EventObjectRole::Subject;
-    (cx.event.supplies_object(role)).then_some(Ref::EventObject { role })
-}
-
 impl StepCx<'_> {
     /// What `filter` names, read as the step is performed.
     pub(crate) fn describe(

@@ -243,8 +243,11 @@ pub(super) fn every(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option
         if of.event == ast::ObjectRelationEventResultEvent::Reveal
             && of.scope == ast::ObjectRelationEventResultScope::ThisWay
             && of.who.is_none());
-    let pool =
-        references::shown(named).or_else(|| this_way.then(references::revealed_this_way).flatten());
+    let pool = references::shown(named).or_else(|| {
+        this_way
+            .then(|| references::revealed_this_way(printed))
+            .flatten()
+    });
     let Some(pool) = pool else {
         return Ok(None);
     };
@@ -280,6 +283,7 @@ pub(super) fn choose(
     what: &ast::ObjectRef,
     selection: Selection,
     to: Option<&Destination>,
+    chooser: Option<PlayerExpr>,
 ) -> Result<(Instruction, Shown), Failure> {
     let set = left(&selection.pool, selection.filter)?;
     let var = cx.vars.bind().hold();
@@ -291,7 +295,7 @@ pub(super) fn choose(
     references::picks(what, pick.clone());
     let node = kir::Node::Choose {
         var,
-        chooser: kir::ChoiceBy::decision(actor(cx, &selection.pool)),
+        chooser: kir::ChoiceBy::decision(chooser.unwrap_or_else(|| actor(cx, &selection.pool))),
         domain: kir::ChoiceDomain::Objects {
             set,
             minimum: selection.minimum,
@@ -312,7 +316,7 @@ fn choose_and_move(
     selection: Selection,
     to: Destination,
 ) -> Result<Vec<Instruction>, Failure> {
-    let (choice, pick) = choose(cx, what, selection, Some(&to))?;
+    let (choice, pick) = choose(cx, what, selection, Some(&to), None)?;
     let what = pick.set();
     Ok(vec![choice, cx.act(Verb::Move { what, to })])
 }
@@ -409,7 +413,7 @@ fn lower_at(
             let viewer = mover(cx, Some(&shown.who), &selection.pool)
                 .map_err(|_| step("reveal", "revealer"))?;
             // CR 701.20b: revealing a card leaves it where it is.
-            let (choice, pick) = choose(cx, &shown.what, selection, None)?;
+            let (choice, pick) = choose(cx, &shown.what, selection, None, None)?;
             references::shows(s, "", pick.clone());
             let public = kir::Node::Inspect {
                 var: cx.vars.bind().hold(),

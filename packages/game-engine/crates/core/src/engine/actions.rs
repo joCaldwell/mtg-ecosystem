@@ -74,6 +74,8 @@ pub enum BodyCause {
     /// `index` is its place on the face the entry's source key names.
     ManaAbility {
         index: u32,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        borrowed: Vec<ability_layers::GrantKey>,
         source_handles: Vec<publish::StoredObjectHandle>,
     },
     /// CR 605.4a, 608.2c: what a triggered mana ability does after adding
@@ -109,7 +111,11 @@ impl StackKind {
     /// CR 602.5c: the grants that passed this ability to its source.
     pub(super) fn lenders(&self) -> &[ability_layers::GrantKey] {
         match self {
-            Self::Activated { borrowed, .. } => borrowed,
+            Self::Activated { borrowed, .. }
+            | Self::Body {
+                by: BodyCause::ManaAbility { borrowed, .. },
+                ..
+            } => borrowed,
             _ => &[],
         }
     }
@@ -540,7 +546,23 @@ fn validate_activation(
     let source = txn.color_layer(object)?;
     if !match &ability.modal {
         // CR 700.2a: a modal ability needs one selection with legal targets.
-        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[], None)?,
+        Some(modal) => {
+            let lenders = match identity.granted() {
+                Some(&grant) if modal.unchosen.is_some() => {
+                    txn.first_granted_use(object, grant)?.chain()
+                }
+                _ => vec![],
+            };
+            modal::modal_has_selection(
+                txn,
+                modal,
+                player,
+                &source,
+                (Some(object), &lenders),
+                &[],
+                None,
+            )?
+        }
         None => txn.has_required_targets(
             &ability.program,
             &targets::Targeting::proposed(player, false, &source, Some(object), None),

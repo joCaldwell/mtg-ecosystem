@@ -1304,7 +1304,7 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let option = options.get(usize::from(index))?.verb();
     if let Some(verb @ Verb::Continuous(_)) = option
         && let Some(ResolvedEffectKind::Continuous { changes, .. }) =
-            txn.nested_continuous_kind(task, verb).ok()?
+            txn.capture_effect(task, verb).ok()?
     {
         let viewer = txn.entry(txn.kernel_root().ok()?.stack_id).ok()?.controller;
         if let Some(text) = crate::engine::effects::display::option_text(viewer, &changes) {

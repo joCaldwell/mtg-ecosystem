@@ -928,10 +928,8 @@ fn record_cast_history(
                 incarnation: origin.incarnation,
                 face: origin.face,
             };
-            let facts = txn.mana_producer_facts(source)?;
-            let (key, ability) = txn
-                .copiable_values(facts.view())?
-                .origin(copiable_identity::AbilityList::Triggered, ability)?;
+            let (card, face) = origin.definition;
+            let key = copiable_identity::ValuesKey::printed(CardId(card), face);
             spend_triggers.push(SpendTriggerUnits {
                 end,
                 source,

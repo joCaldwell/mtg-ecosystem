@@ -1,6 +1,7 @@
 //! CR 113.7a, 113.10a: the ability a grant names, read from the face that
 //! defines it.
-use mtg_contracts::kir::{Change, GrantedAbility, Lasting, StaticEffect, Verb};
+use mtg_contracts::ClauseAt;
+use mtg_contracts::kir::{Change, CopyChange, GrantedAbility, Lasting, StaticEffect, Verb};
 use mtg_contracts::{
     ActivatedAbility, Color, Definition, ManaAbility, StaticAbility, TriggeredAbility,
 };
@@ -41,6 +42,10 @@ pub(crate) fn ability_at(
     position: BorrowedPosition,
 ) -> Result<GrantedRef<'_>, String> {
     match position {
+        BorrowedPosition::Gained { .. } => return Err("unresolved copy grant".into()),
+        BorrowedPosition::Exception { at } => {
+            exception(definition, at).map(|(a, _)| GrantedRef::from(a))
+        }
         BorrowedPosition::Given {
             place,
             change,
@@ -134,4 +139,31 @@ fn changes_of(ability: &StaticAbility) -> impl Iterator<Item = &Change> {
         _ => &[],
     }
     .iter()
+}
+
+/// CR 707.9a: the ability written out at `at` in a list of `face`'s copy
+/// exceptions, and its text: those of a permanent that enters as a copy, or
+/// of a step that makes one a copy.
+pub(crate) fn exception(face: &Definition, at: ClauseAt) -> Option<(&GrantedAbility, &str)> {
+    let (exceptions, change): (&[CopyChange], _) = match at {
+        ClauseAt::Static {
+            static_ability,
+            change,
+        } => match &face.static_abilities.get(static_ability as usize)?.effect {
+            StaticEffect::EnterAsCopy { exceptions, .. } => (exceptions, change),
+            _ => return None,
+        },
+        ClauseAt::Step { step, change } => match face.grant_steps().get(step as usize)?.1 {
+            Verb::Continuous(Lasting { changes, .. }) => (
+                changes.iter().find_map(|change| match change {
+                    Change::Copy { exceptions, .. } => Some(exceptions),
+                    _ => None,
+                })?,
+                change,
+            ),
+            _ => return None,
+        },
+        ClauseAt::Followup { .. } => return None,
+    };
+    exceptions.get(change as usize)?.ability()
 }

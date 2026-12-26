@@ -10,6 +10,7 @@ use mtg_contracts::{TokenRecipe, kir::TokenSpec};
 
 mod copies;
 mod create;
+pub(super) use create::TokenPayments;
 mod validate;
 
 pub(super) use copies::{

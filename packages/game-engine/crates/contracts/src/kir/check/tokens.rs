@@ -99,10 +99,10 @@ impl VerbDesc for Tokens {
                     if !entry.counter.valid() || walk.player_group.is_some() {
                         return unaudited("token entry counters");
                     }
-                    walk.counts(Read::Step, &entry.amount)?;
+                    walk.counts(Read::QUANTITY, &entry.amount)?;
                 }
                 parts.iter().try_fold(Tiers::ALL, |tiers, part| {
-                    walk.counts(Read::Step, &part.count)?;
+                    walk.counts(Read::QUANTITY, &part.count)?;
                     Ok(tiers.meet(walk.audit_evaluated_tokens(
                         controller,
                         &part.count,
@@ -249,34 +249,9 @@ impl Walk<'_, '_> {
                 who: Ref::Controller { .. },
             }
         );
-        match controller {
-            _ if you => {}
-            PlayerExpr::Is {
-                who: Ref::BoundVar { id },
-            } if self.player_group == Some(*id) => {}
-
-            player if self.linked_owners(player) => {}
-            player if self.supplies_event_player(player) => {}
-            // The type check has proved the slot a player target.
-            PlayerExpr::Is {
-                who: Ref::Target { .. } | Ref::ChosenOpponent,
-            } => {}
-            PlayerExpr::ControllerOf {
-                object: Ref::Target { slot, .. },
-            } if self.target_records_controller(*slot) => {}
-            PlayerExpr::ControllerOf {
-                object: Ref::EventObject { .. },
-            } => {}
-            player if player.is_group() || player.target_or_controller_slot().is_some() => {
-                self.names(player)?
-            }
-            _ => return unaudited("token controller"),
-        }
+        self.names(controller)?;
         if let TokenSpec::Copy { original, .. } = token {
             self.copied_original(original)?;
-            if !you {
-                return unaudited("token copy controller");
-            }
         }
         let plain = match token {
             TokenSpec::Recipe(recipe) => {
@@ -288,7 +263,7 @@ impl Walk<'_, '_> {
                         if self.player_group.is_some() {
                             return unaudited("token stat read per member");
                         }
-                        self.counts(Read::Step, stat)?;
+                        self.counts(Read::QUANTITY, stat)?;
                     }
                 }
                 let abilities = &recipe.abilities;

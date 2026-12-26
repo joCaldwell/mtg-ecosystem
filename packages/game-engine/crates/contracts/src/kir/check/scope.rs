@@ -110,7 +110,9 @@ impl<'a, 'e> Walk<'a, 'e> {
         role: &'static str,
     ) -> Result<(), KirError> {
         if self.scan {
-            return self.reference(&Ref::target(slot)).map(drop);
+            // Group reads are not a reference to an individual member.
+            self.names_target(slot, None);
+            return Ok(());
         }
         self.names_target(slot, None);
         if !kinds.contains(&target_kind(self.target(slot)?)) {

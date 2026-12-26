@@ -178,6 +178,7 @@ pub(in crate::engine) fn of_mana_ability(
     (values, index): (ValuesKey, u32),
     then: &SpellProgram,
     last: &ObjectBefore,
+    borrowed: Vec<crate::engine::ability_layers::GrantKey>,
 ) -> Result<StackInstance, String> {
     let facts = (txn.current_source_facts(source).ok())
         .or_else(|| last_known::departed(txn, source).cloned())
@@ -187,6 +188,7 @@ pub(in crate::engine) fn of_mana_ability(
         binding: triggers::EventBinding::replaced(None, vec![], None),
         by: BodyCause::ManaAbility {
             index,
+            borrowed,
             source_handles: txn.capture_trigger_source_handles(source)?,
         },
     };

@@ -358,3 +358,32 @@ fn each_player_picks_their_own_cards() {
         "zone 4=B; ctrl 4=0; zone 5=H1; zone 6=B; ctrl 6=1; zone 7=H2; zone 8=H3",
     );
 }
+
+/// CR 111.2, 302.6, 305.6, 608.2d,h. Resolve the creator and chooser
+/// at the instruction, including the controller before exile.
+#[test]
+fn resolving_creators_and_draws() {
+    mtg_witness::run_cases(&[
+        (
+            "land creatures tap for green only after summoning sickness",
+            &[record!("3cc79d36-1a24-4395-8ad1-915a65db8a60")],
+            "any; 0H Awaken the Woods; 0B Forest*3; libs Forest*5",
+            "play 0 x=1 pay=1,2,3 check; chk can_mana T0=n; to_main 1; to_main 0; mana T0; req",
+            "has_type T0=Land; pt T0=1/1; mana 0=G:1",
+        ),
+        (
+            "the caster chooses one opponent on resolution of the alternative price",
+            &[record!("adfcdadd-ddda-477b-8e72-0cae2430fb63")],
+            "any; 0H Baleful Mastery; 1B Grizzly Bears; 0B Swamp*2; libs Island*4",
+            "cast 0; add_cost 0; t 1; pay 2,3; to_choice; recover; pickp 2; settle",
+            "hand 1=0; hand 2=1; zone 1=E",
+        ),
+        (
+            "all except the last controller copy the exiled permanent",
+            &[record!("1515b0c2-1b55-4cd4-ad81-fb6b1f3e8188")],
+            "any; 0H Fractured Identity; 1>2B Grizzly Bears; 0B Island*4; 0B Plains; libs Island*4",
+            "play 0 t=1 pay=2..=6 check",
+            "zone 1=E; tok 0=1; tok 1=1; tok 2=0; tok 3=1",
+        ),
+    ]);
+}

@@ -75,6 +75,11 @@ pub fn is_zero(value: &u64) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
+    #[serde(
+        default,
+        skip_serializing_if = "crate::engine::linked_returns::LinkOrigin::printed"
+    )]
+    pub(super) link_origin: linked_returns::LinkOrigin,
     /// CR 113.7a, 712.15: the values whose ability triggered; `None` for a
     /// sourceless trigger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -387,15 +392,6 @@ pub struct ActivationOccurrence {
     pub keyword: Option<mtg_contracts::KeywordAbility>,
 }
 
-/// CR 603.7e: the producer a unit's delayed trigger names.
-pub(crate) fn mana_origin(object: ObjectId) -> mtg_contracts::ManaOrigin {
-    mtg_contracts::ManaOrigin {
-        card: object.card.0,
-        incarnation: object.incarnation,
-        face: object.face,
-    }
-}
-
 impl RulesTxn {
     /// CR 603.7e, 608.2h: a mana producer as it is, or as it last existed
     /// while its trigger mana is still in a pool.
@@ -413,11 +409,12 @@ fn mana_producer_facts(txn: &RulesTxn, source: ObjectId) -> Result<ObjectBefore,
 
 /// Whether some pool holds a unit whose delayed trigger names `object`.
 pub(crate) fn pools_mana_from(rules: &state::RulesTables, object: ObjectId) -> bool {
-    let origin = mana_origin(object);
     rules.players.iter().any(|p| {
         (p.mana.iter())
             .filter_map(|unit| unit.kind.rule.as_ref()?.spend_trigger())
-            .any(|(_, o)| o == origin)
+            .any(|(_, o)| {
+                (o.card, o.incarnation, o.face) == (object.card.0, object.incarnation, object.face)
+            })
     })
 }
 

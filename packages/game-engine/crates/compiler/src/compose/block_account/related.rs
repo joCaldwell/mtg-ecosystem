@@ -207,7 +207,7 @@ impl Walker<'_> {
 
     /// The instructions of `path`'s mode, printed before it, that reveal
     /// cards, however deep they lie.
-    fn reveals(&self, path: &str) -> Vec<(&str, &ast::Effect)> {
+    pub(super) fn reveals(&self, path: &str) -> Vec<(&str, &ast::Effect)> {
         let (mode, _) = mode_split(path);
         self.paths
             .nodes()
@@ -271,7 +271,7 @@ fn reveals_library(effect: &ast::Effect) -> bool {
 }
 
 /// "Revealed this way" or "the revealed", by any player, with no period.
-fn reveal_result(relation: &ast::ObjectRelation) -> bool {
+pub(super) fn reveal_result(relation: &ast::ObjectRelation) -> bool {
     matches!(relation, ast::ObjectRelation::EventResult(result)
         if result.event == ast::ObjectRelationEventResultEvent::Reveal
             && result.period.is_none()

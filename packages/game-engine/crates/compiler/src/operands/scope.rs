@@ -169,6 +169,13 @@ impl EventRoles {
         }
     }
 
+    /// The one object the event is about, for "with lesser power". What deals
+    /// damage is evidence for explicit references only.
+    pub(crate) fn subject(self) -> Option<kir::EventObjectRole> {
+        let role = kir::EventObjectRole::Subject;
+        (self.supplies_object(role) && !self.is(EventAct::DealsDamage)).then_some(role)
+    }
+
     pub(crate) fn supplies_members(self, role: kir::EventObjectRole) -> bool {
         self.members & (1 << role as u32) != 0
     }

@@ -231,6 +231,18 @@ fn printed_mana_abilities(txn: &RulesTxn, object: ObjectId) -> Result<&[ManaAbil
     }
 }
 
+/// CR 607.5a: a grant includes no as-enters choice. Bind the missing
+/// answer before either the payment preview or the activation reads it.
+fn granted_mana(mut ability: ManaAbility) -> ManaAbility {
+    if ability.production.reads_chosen_color() {
+        ability.production = ability.production.bind_color(|_| None);
+    }
+    ability.spend_restriction = ability
+        .spend_restriction
+        .map(|rule| rule.bind_answers(|_| None));
+    ability
+}
+
 fn current_mana_abilities(
     txn: &RulesTxn,
     object: ObjectId,
@@ -244,7 +256,7 @@ fn current_mana_abilities(
         ));
     }
     for (grant, a) in txn.granted_mana_abilities(object)? {
-        out.push((ManaSlot::Granted(grant), a.clone()));
+        out.push((ManaSlot::Granted(grant), granted_mana(a.clone())));
     }
     Ok(out)
 }
@@ -263,7 +275,7 @@ fn mana_ability_at(
             .granted_mana_abilities(source)?
             .into_iter()
             .find(|(key, _)| *key == grant)
-            .map(|(_, a)| a.clone()),
+            .map(|(_, a)| granted_mana(a.clone())),
     }
     .ok_or("missing mana ability")?;
     txn.bind_mana_production(source, ability)
@@ -291,6 +303,35 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
         .paid
         .as_ref()
         .filter(|paid| paid.source.object == a.source && paid.ability == a.slot.identity());
+    if let Some(loan) = &a.loan {
+        let Some((key, grant)) = a.loan_origin() else {
+            return Ok(false);
+        };
+        let ManaSlot::Granted(mut offered) = a.slot() else {
+            return Ok(false);
+        };
+        let ability_layers::GrantKey::Borrowed {
+            parent, position, ..
+        } = &mut offered
+        else {
+            return Ok(false);
+        };
+        let ability_layers::GrantKey::Borrowed { position: at, .. } = grant else {
+            return Ok(false);
+        };
+        *parent = None;
+        *position = at;
+        let ability_layers::GrantedRef::Mana(ability) =
+            crate::query::granted_ability(txn.face_definition(key)?, &grant)?
+        else {
+            return Ok(false);
+        };
+        return Ok(loan.source == a.source
+            && offered == grant
+            && loan.nth == 0
+            && paid.is_none_or(|p| p.quoted == Some((key, grant)))
+            && granted_mana(ability.clone()) == a.ability);
+    }
     let ability = match (a.slot(), paid) {
         (ManaSlot::Granted(grant), Some(_))
             if txn.current(a.source).is_err()

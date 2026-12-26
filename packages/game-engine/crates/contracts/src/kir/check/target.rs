@@ -1,66 +1,6 @@
 //! What a target's printed description may test (CR 601.2c, 608.2b).
 use super::*;
 
-/// Whose stats a target comparison may read besides X and fixed offsets.
-#[derive(Clone, Copy, Default)]
-struct BoundReads<'e> {
-    /// The source's stat, current or last known (CR 113.7a).
-    source: bool,
-    /// The trigger's event, whose objects keep their facts.
-    event: Option<&'e EventPattern>,
-    /// The triggering spell's mana value, its X included (CR 202.3e).
-    cast_spell: bool,
-    /// Public numbers of the table: a count, a life total, the source's
-    /// counters.
-    table: bool,
-}
-
-/// CR 107.3a, 601.2c, 608.2b, 701.23a: whether a comparison reads only X,
-/// fixed offsets and what `reads` allows.
-fn target_bound(value: &Amount, reads: BoundReads<'_>) -> bool {
-    match value {
-        Amount::Fixed { .. } => true,
-        Amount::StatOf {
-            object: Ref::Source,
-            ..
-        } => reads.source,
-        Amount::StatOf {
-            object: Ref::EventObject {
-                role: EventObjectRole::Subject,
-            },
-            stat: Stat::ManaValue,
-        } if reads.cast_spell => true,
-        // The other events that name a spell keep no X of it.
-        Amount::StatOf {
-            object: Ref::EventObject { role },
-            stat: Stat::ManaValue,
-        } if reads.event.is_some_and(|event| event.names_spell(*role)) => false,
-        // CR 603.3d, 608.2h: "with lesser power" than what the event names, as
-        // it is or last was.
-        Amount::StatOf {
-            object: Ref::EventObject { role },
-            ..
-        } => reads
-            .event
-            .is_some_and(|event| event.supplies_object(*role)),
-        Amount::Sum { terms } => terms.iter().all(|term| target_bound(term, reads)),
-        Amount::Difference {
-            minuend,
-            subtrahend,
-        } => target_bound(minuend, reads) && target_bound(subtrahend, reads),
-        Amount::CountersOn {
-            object: Ref::Source,
-            counter,
-        } => reads.table && counter.as_ref().is_none_or(CounterKind::valid),
-        value if value.is_announced_x() => true,
-        // CR 603.3d, 608.2h: what the event did is settled before any target.
-        Amount::Var {
-            of: Ref::EventAmount,
-        } => (reads.event).is_some_and(|event| event.supplies_amount(EventAmountRole::Occurrence)),
-        value => reads.table && crate::kir::Asker::GAME.reads(value).is_ok(),
-    }
-}
-
 /// What the ability that announces a target supplies to its description. The
 /// thing described is read as it is when it is chosen and again as the
 /// ability starts to resolve.
@@ -78,7 +18,21 @@ impl TargetSite<'_> {
     pub(in crate::kir) fn admits(&self, kind: &TargetKind) -> Result<(), KirError> {
         match &kind.place {
             Place::Players { who } => {
-                if !(*who == PlayerExpr::EachPlayer || who.is_opponents_of_you()) {
+                let domain = match who {
+                    PlayerExpr::Where {
+                        players,
+                        var,
+                        condition,
+                    } => {
+                        let Some(member) = Asker::GAME.binding(*var) else {
+                            return unaudited("target candidate");
+                        };
+                        asked(&member, condition)?;
+                        players.as_ref()
+                    }
+                    _ => who,
+                };
+                if !(*domain == PlayerExpr::EachPlayer || domain.is_opponents_of_you()) {
                     return unaudited("target player set");
                 }
                 if !kind.is.is_empty() {
@@ -90,12 +44,12 @@ impl TargetSite<'_> {
             Place::Battlefield => described(&Aimed(self, FoundOn::PERMANENT), &kind.is),
             Place::Cards { zone } => {
                 let named = match zone {
-                    ZoneExpr::Graveyards => true,
+                    ZoneExpr::Graveyards | ZoneExpr::Exile => true,
                     ZoneExpr::Graveyard { of } => of.is_you() || of.is_opponents_of_you(),
                     _ => false,
                 };
                 if !named {
-                    return unaudited("target card zone");
+                    return unaudited("nonpublic target domain");
                 }
                 described(&Aimed(self, FoundOn::CARD), &kind.is)
             }
@@ -136,19 +90,63 @@ impl TargetSite<'_> {
             player => everyone(player) || player.answer_link().is_some(),
         }
     }
+}
 
-    fn stats(&self) -> BoundReads<'_> {
-        // CR 202.3e, 707.10: each cast or copy records the spell's mana
-        // value; the other events that name a spell do not.
-        let cast_spell = self
-            .event
-            .is_some_and(|event| event.all(|one| one.act.of_spell()));
-        BoundReads {
-            event: self.event,
-            source: true,
-            cast_spell,
-            table: true,
+/// CR 601.2c, 603.3d, 608.2b: target bounds are read twice. The
+/// declaration supplies X, the trigger supplies frozen event facts and
+/// the public board is queried anew at each check.
+impl Knows for TargetSite<'_> {
+    fn here(&self) -> FoundOn {
+        FoundOn::PERMANENT
+    }
+    fn measures(&self, ask: Ask<'_>) -> Result<(), KirError> {
+        match ask {
+            Ask::Held(Held::Number(Ref::AnnouncedX))
+            | Ask::Thing {
+                object: Ref::Source,
+                fact: OfThing::Stat(_),
+            } => Ok(()),
+            Ask::Thing {
+                object: Ref::Source,
+                fact: OfThing::Counters(kind),
+            } if kind.is_none_or(CounterKind::valid) => Ok(()),
+            Ask::Thing {
+                object: Ref::EventObject { role },
+                fact: OfThing::Stat(stat),
+            } => {
+                if self.event.is_some_and(|event| match role {
+                    // CR 202.3e, 707.10: each cast or copy records the
+                    // spell's mana value; the other events that name one don't.
+                    EventObjectRole::Subject if event.names_spell(*role) => {
+                        stat == Stat::ManaValue && event.all(|one| one.act.of_spell())
+                    }
+                    _ => event.supplies_object(*role),
+                }) {
+                    Ok(())
+                } else {
+                    unaudited("target comparison event object")
+                }
+            }
+            Ask::Held(Held::Number(Ref::EventAmount)) => match self.event {
+                Some(event) if event.supplies_amount(EventAmountRole::Occurrence) => Ok(()),
+                _ => unaudited("target comparison event amount"),
+            },
+            Ask::Past { query } if query.window == HistoryWindow::CommittedCast => match self.event
+            {
+                Some(event)
+                    if event.enters()
+                        && (query.entry_cast()
+                            || *event == EventPattern::self_enters() && query.cast_number()) =>
+                {
+                    Asker::trigger(event).measures(ask)
+                }
+                _ => unaudited("target comparison cast evidence"),
+            },
+            _ => Asker::GAME.measures(ask),
         }
+    }
+    fn works_out(&self, math: Math<'_>) -> Result<(), KirError> {
+        Asker::GAME.works_out(math)
     }
 }
 
@@ -163,7 +161,7 @@ impl Knows for Aimed<'_> {
         self.0.names(player)
     }
     fn number(&self, value: &Amount) -> bool {
-        target_bound(value, self.0.stats())
+        numbered(self.0, value).is_ok()
     }
     fn object(&self, object: &Ref, names: Compared) -> bool {
         let card = self.1.card;
@@ -227,7 +225,7 @@ impl Knows for OnStack<'_> {
         self.0.names(player)
     }
     fn number(&self, value: &Amount) -> bool {
-        target_bound(value, self.0.stats())
+        numbered(self.0, value).is_ok()
     }
     fn targets(&self, things: &[TargetKind]) -> Result<(), KirError> {
         self.0.targeted(things)

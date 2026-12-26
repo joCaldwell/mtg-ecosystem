@@ -30,22 +30,22 @@ impl RulesTxn {
     /// of an enclosing `ForEach`, captures the objects present as the step
     /// is performed. With no recipient it creates nothing.
     #[inline]
-    pub(in crate::engine) fn nested_continuous_kind(
+    pub(in crate::engine) fn capture_effect(
         &self,
         task: &Task,
         verb: &Verb,
     ) -> Result<Option<ResolvedEffectKind>, String> {
-        nested_continuous_kind(self, task, verb)
+        capture_effect(self, task, verb)
     }
 
     #[inline]
-    pub(in crate::engine) fn nested_continuous(
+    pub(in crate::engine) fn apply_continuous(
         &mut self,
         task: Task,
         verb: &Verb,
         block: u32,
     ) -> Result<(), String> {
-        nested_continuous(self, task, verb, block)
+        apply_continuous(self, task, verb, block)
     }
 
     #[inline]
@@ -195,11 +195,7 @@ fn grant_play(
     )
 }
 
-fn nested_continuous_targets(
-    txn: &RulesTxn,
-    task: &Task,
-    what: &SetExpr,
-) -> Result<Vec<ObjectId>, String> {
+fn capture_members(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<Vec<ObjectId>, String> {
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
     let mut targets = match what {
         // CR 109.2b: the spell arm of a checked target.
@@ -228,8 +224,20 @@ fn nested_continuous_targets(
             }
         })
     });
-    targets.sort_unstable();
-    targets.dedup();
+    // CR 611.2c: preserve the order of direct picks. Result sets and
+    // pools use canonical handle order for the capture's delta vector.
+    if matches!(
+        what,
+        SetExpr::Pool { .. }
+            | SetExpr::Past {
+                of: Past::Step { .. },
+                ..
+            }
+    ) {
+        targets.sort_unstable();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    targets.retain(|target| seen.insert(*target));
     Ok(targets)
 }
 
@@ -265,7 +273,7 @@ pub(in crate::engine::kir::control::evaluated) fn added_subtypes(
         .map(|lists| lists.into_iter().flatten().collect())
 }
 
-fn resolve_nested_change(
+fn capture_change(
     txn: &RulesTxn,
     task: &Task,
     verb: &Verb,
@@ -382,7 +390,7 @@ fn resolve_nested_change(
     }))
 }
 
-fn nested_continuous_kind(
+fn capture_effect(
     txn: &RulesTxn,
     task: &Task,
     verb: &Verb,
@@ -394,7 +402,7 @@ fn nested_continuous_kind(
     else {
         return Err("unexpected nested continuous effect".into());
     };
-    let targets = affected(txn, nested_continuous_targets(txn, task, what)?, changes);
+    let targets = affected(txn, capture_members(txn, task, what)?, changes);
     if targets.is_empty() {
         return Ok(None);
     }
@@ -406,7 +414,7 @@ fn nested_continuous_kind(
     }
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {
-        let Some(change) = resolve_nested_change(txn, task, verb, change, &targets)? else {
+        let Some(change) = capture_change(txn, task, verb, change, &targets)? else {
             return Ok(None);
         };
         resolved.push(change);
@@ -422,12 +430,7 @@ fn nested_continuous_kind(
     }))
 }
 
-fn nested_continuous(
-    txn: &mut RulesTxn,
-    task: Task,
-    verb: &Verb,
-    block: u32,
-) -> Result<(), String> {
+fn apply_continuous(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
     let Verb::Continuous(Lasting {
         hold: Fixed { what, until },
         changes,
@@ -435,10 +438,10 @@ fn nested_continuous(
     else {
         return Err("unexpected nested continuous effect".into());
     };
-    let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
+    let Some(kind) = txn.capture_effect(&task, verb)? else {
         // CR 701.47c: what already is what it would become is still the one
         // the step was about.
-        let named = nested_continuous_targets(txn, &task, what)?;
+        let named = capture_members(txn, &task, what)?;
         let already = !named.is_empty() && affected(txn, named.clone(), changes).is_empty();
         let result = (already.then(|| battlefield_result(txn, &named))).transpose()?;
         return txn.complete_evaluated(

@@ -40,6 +40,61 @@ pub(super) fn prefix_count(
     cx.number(amount)
 }
 
+/// CR 401.1, 701.20a,e: each library supplies its own prefix. A
+/// possessive must refer to the actor of this reveal or an accounted player.
+pub(super) fn top(
+    cx: &mut StepCx<'_>,
+    zone: &ast::ZoneRef,
+    count: &ast::Amount,
+    reveal: Option<&ast::EffectReveal>,
+) -> Result<kir::InspectSource, Failure> {
+    let ast::ZoneRef {
+        zone: ast::Zone::Library,
+        position: None,
+        depth: None,
+        owner,
+    } = zone
+    else {
+        return Err(reject("library_zone"));
+    };
+    let actor = reveal.map(|r| &*r.who);
+    let player = match (actor, owner.as_deref()) {
+        (None | Some(ast::PlayerRef::You(_)), Some(Owner::Your)) => PlayerExpr::you(cx.context),
+        (None | Some(ast::PlayerRef::You(_)), Some(Owner::PlayerRef(player))) => cx.doer(player)?,
+        (None, Some(Owner::EachPlayer | Owner::AllPlayers)) => PlayerExpr::EachPlayer,
+        (None, Some(Owner::ThatPlayer | Owner::Their)) => {
+            let answer =
+                references::possessive(owner.as_deref()).ok_or_else(|| reject("library_owner"))?;
+            referent::answer(cx, &answer)?
+        }
+        (Some(who), Some(Owner::Their)) => {
+            use crate::resolution::{Past, RefEntry, ResolvedRef};
+            let what = &reveal.expect("a reveal actor").what;
+            let same = references::library_owner(what)
+                .zip(references::player_path(who))
+                .is_some_and(|(owner, path)| {
+                    matches!(owner.entry, RefEntry::Ref(row)
+                    if match row.r#ref.as_ref() {
+                        ResolvedRef::Past(Past::Picked(at)) => *at == path,
+                        ResolvedRef::BoundVar(bound) => bound.id == path,
+                        _ => false,
+                    })
+                });
+            let player = cx.doer(who)?;
+            if !same && (player.is_group() || !referent::mover_matches(cx, who, &player, what)?) {
+                return Err(reject("library_owner"));
+            }
+            player
+        }
+        _ => return Err(reject("library_owner")),
+    };
+    Ok(kir::InspectSource::LibraryTop {
+        player,
+        count: prefix_count(cx, count)?,
+        until: None,
+    })
+}
+
 /// CR 701.20e, 401.2, 402.3: one player looks at the top cards of a library
 /// or at a player's hand. The cards are shown to them alone while the
 /// instructions that read them resolve; the block folds those into the
@@ -54,35 +109,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("viewer"));
     }
     let source = match looked.what.as_ref() {
-        ast::EffectLookAtWhat::LookTop(top) => {
-            let ast::ZoneRef {
-                zone: ast::Zone::Library,
-                position: None,
-                depth: None,
-                owner,
-            } = top.of.as_ref()
-            else {
-                return Err(reject("library_zone"));
-            };
-            let player = match owner.as_deref() {
-                Some(Owner::Your) => PlayerExpr::you(cx.context),
-                Some(Owner::PlayerRef(player)) => cx.doer(player)?,
-                Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
-                Some(Owner::ThatPlayer | Owner::Their)
-                    if let Some(player) =
-                        crate::references::possessive(top.of.owner.as_deref()) =>
-                {
-                    referent::answer(cx, &player)?
-                }
-                _ => return Err(reject("library_owner")),
-            };
-            let count = prefix_count(cx, &top.top)?;
-            kir::InspectSource::LibraryTop {
-                player,
-                count,
-                until: None,
-            }
-        }
+        ast::EffectLookAtWhat::LookTop(prefix) => top(cx, &prefix.of, &prefix.top, None)?,
         ast::EffectLookAtWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::ZoneCards(cards) if cards.zone == ast::ObjectRefZoneCardsZone::Hand => {
                 let player = cx.doer(&cards.owner)?;

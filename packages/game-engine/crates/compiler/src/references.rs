@@ -38,19 +38,19 @@ pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
     acted_group, amount, announced_x, describes, distinct_target, effects_read_cast_source,
     event_was_cast, filter_control, library_owner, measures_own_cast, names_attached_host,
-    names_objects_of, names_result, names_source, names_target_of, object, other, paid, paid_as,
-    path, payment_at, player, player_path, possessive, recipient, removed_as_cost, step_result,
-    unread_exclusion, zone_owner,
+    names_objects_of, names_result, names_source, names_target_of, object, other,
+    other_damage_recipient, paid, paid_as, path, payment_at, player, player_path, possessive,
+    recipient, removed_as_cost, step_result, unread_exclusion, zone_owner,
 };
 pub(crate) use shown::{
-    Shown, lowered_again, picked_from, picks, reads_again, rest_of, revealed_this_way, shown,
-    shown_as, shown_hand, shown_past, shown_rest, shows,
+    Shown, lowered_again, picked_from, picks, rest_of, revealed_this_way, shown, shown_as,
+    shown_hand, shown_past, shown_rest, shows,
 };
 pub(crate) use tracking::{
     each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
     lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
-    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shares_subject,
-    shifted, slot_of_selection, step_path, target_player,
+    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shared_number,
+    shares_subject, shifted, slot_of_selection, step_path, target_player,
 };
 
 /// The account's entry for one node.
@@ -162,6 +162,8 @@ struct Table {
     /// The cards each step showed or picked, by where the text names them
     /// (CR 701.20a, 701.20e): a later "it" or "that card" reads them.
     shown: HashMap<String, Shown>,
+    /// CR 701.20a: each description of cards revealed this way and its producer.
+    revealed_by: HashMap<String, String>,
     /// CR 603.12: each "When you do" step (an archive path) that reads the
     /// action of the one-step sentence before it, and that action's step
     /// path ([`performed_reflexive`]).
@@ -185,9 +187,9 @@ struct Table {
     casts: Vec<(String, bool)>,
     /// CR 707.10: the operand of each "copy [spell]" step, by archive path.
     copied: HashSet<String>,
-    /// CR 107.3i: the first step of each sentence whose X several steps read
-    /// ([`reads_again`]).
-    rereads: HashSet<String>,
+    /// The original users of a printed definition, before prefixes are
+    /// copied or control steps are peeled. Placements live in `lowered`.
+    number_uses: HashMap<String, HashSet<String>>,
 }
 
 /// CR 107.3: what a payment prints about its X, or about how often it is
@@ -386,6 +388,26 @@ pub(crate) fn install<'a>(
         ),
         ..Table::default()
     };
+    for entry in refs {
+        if let RefEntry::Ref(row) = entry
+            && let Some(filter) = row.path.strip_suffix("/relation")
+            && let ResolvedRef::Past(Past::Step(at)) = &*row.r#ref
+        {
+            table.revealed_by.insert(filter.to_owned(), at.clone());
+        }
+        if let RefEntry::Ref(row) = entry
+            && let ResolvedRef::BoundVar(definition) = &*row.r#ref
+            && definition.id.ends_with("/bindings/0")
+            && let Some((sentence, tail)) = row.path.rsplit_once("/steps/")
+        {
+            let step = tail.split('/').next().unwrap_or_default();
+            table
+                .number_uses
+                .entry(definition.id.clone())
+                .or_default()
+                .insert(format!("{sentence}/steps/{step}"));
+        }
+    }
     let mut selections = HashMap::new();
     ability.visit_operands(|path, node| {
         if let ast::AbilityNode::Trigger(event) = node
@@ -439,6 +461,7 @@ pub(crate) fn install<'a>(
         };
         let (zone_owner, other) = match node {
             Node::Filter(_) => (child("zone/owner"), child("other")),
+            Node::Object(ast::ObjectRef::AnyTarget(_)) => (None, child("other")),
             Node::Object(ast::ObjectRef::LibraryCards(_)) => (child("of/owner"), None),
             _ => (None, None),
         };
@@ -603,15 +626,12 @@ fn typed_node<'a>(node: &ast::AbilityNode<'a>) -> Option<Node<'a>> {
 
 /// The selection id a target mention announces.
 pub(crate) fn selection<'a>(node: &ast::AbilityNode<'a>) -> Option<&'a str> {
-    use ast::{AbilityNode, DamageTarget, ObjectRef, PlayerRef};
+    use ast::{AbilityNode, ObjectRef, PlayerRef};
     match *node {
         AbilityNode::Object(ObjectRef::Target(target)) => target.selection_id.as_deref(),
         AbilityNode::Object(ObjectRef::AnyTarget(target)) => target.selection_id.as_deref(),
         AbilityNode::Player(PlayerRef::TargetPlayer(target)) => target.selection_id.as_deref(),
         AbilityNode::Player(PlayerRef::TargetOpponent(target)) => target.selection_id.as_deref(),
-        AbilityNode::DamageTarget(DamageTarget::AnyTarget(target)) => {
-            target.selection_id.as_deref()
-        }
         _ => None,
     }
 }

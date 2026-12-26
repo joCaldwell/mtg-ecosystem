@@ -232,9 +232,7 @@ impl RulesState {
     /// CR 613.2a, 613.7b: each incarnation's latest resolved copy effect,
     /// derived once from these tables; of one timestamp, the later created.
     #[inline]
-    pub(in crate::engine) fn copy_effects(
-        &self,
-    ) -> &std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues> {
+    pub(in crate::engine) fn copy_effects(&self) -> &CopyEffects {
         self.layers
             .get()
             .copies
@@ -249,23 +247,23 @@ impl RulesState {
                                 .entry(*target)
                                 .and_modify(|(at, kept)| {
                                     if effect.timestamp >= *at {
-                                        (*at, *kept) = (effect.timestamp, values);
+                                        (*at, *kept) = (effect.timestamp, (effect.id, values));
                                     }
                                 })
-                                .or_insert((effect.timestamp, values));
+                                .or_insert((effect.timestamp, (effect.id, values)));
                         }
                     }
                 }
                 Arc::new(
                     latest
                         .into_iter()
-                        .map(|(target, (at, values))| {
+                        .map(|(target, (at, (id, values)))| {
                             let entered = (self.tables.objects.get(&target.card))
                                 .filter(|object| object.id == target)
                                 .and_then(|object| object.copy.as_ref());
                             let values =
                                 crate::engine::CopiedValues::under_effect(entered, values, at);
-                            (target, values)
+                            (target, (id, values))
                         })
                         .collect(),
                 )
@@ -348,9 +346,10 @@ struct LayerCacheData {
     tap_damage_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     min_token_id: std::sync::OnceLock<u32>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
-    copies:
-        std::sync::OnceLock<Arc<std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues>>>,
+    copies: std::sync::OnceLock<Arc<CopyEffects>>,
 }
+pub(super) type CopyEffects =
+    std::collections::BTreeMap<ObjectId, (crate::engine::EffectId, crate::engine::CopiedValues)>;
 impl LayerCache {
     #[inline]
     fn get(&self) -> &LayerCacheData {

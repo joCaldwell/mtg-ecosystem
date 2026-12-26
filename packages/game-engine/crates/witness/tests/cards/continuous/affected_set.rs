@@ -9,6 +9,29 @@ const WAKE_THE_PAST: &str = r7!("34143cfa-aa48-481c-af42-1240af174b80");
 
 #[test]
 fn continuous_affected_sets_partial_targets_and_sibling_provenance() {
+    run_cases(&[
+        (
+            "CR 611.2c: the target and its namesakes are fixed before a later entrant",
+            &[r7!(witness_only "0dd95516-893d-477e-a38c-3cc37c6e7ae0")],
+            "any; 0H Bile Blight; 0B Swamp*2; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; 0H Colossal Dreadmaw; 0B Forest*6; libs Forest*4",
+            "play 0 t=3 pay=1,2; recover; play 5 pay=6..=11; settle",
+            "pt 3=3/3; pt 4=3/3; pt 5=6/6",
+        ),
+        (
+            "CR 303.4m, 608.2h: a departed host still supplies its creature types",
+            &[r7!(witness_only "0b5f94be-7e56-44ee-9af2-d664d9f91193")],
+            "any; 0H Crown of Vigor; 0B Forest*2; 0B Grizzly Bears; 1B Grizzly Bears; 0H Unsummon; 0B Island; libs Forest*4",
+            "play 0 t=3 pay=1,2; act 0; pay; cast 5; t 3; pay 6; settle; recover",
+            "zone 3=H0; pt 4=3/3",
+        ),
+        (
+            "CR 701.8: one no-regeneration batch destroys both permanents",
+            &[r7!(witness_only "f79f5cb7-d238-41ab-85f0-eb21cc6bf561")],
+            "any; 0H Plague Spores; 0B Mountain*5; 0B Swamp; 1B Grizzly Bears; 2B Forest; libs Forest*4",
+            "cast 0; t 7,8; pay 1..=6; settle",
+            "zone 7=G1; zone 8=G2",
+        ),
+    ]);
     // Rallying Roar: captures own Bears (tapped + home), untaps both, leaves opponent's Bears alone.
     let mut g = setup(
         &[RALLYING_ROAR],

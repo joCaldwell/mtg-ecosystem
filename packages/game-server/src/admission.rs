@@ -23,7 +23,7 @@ pub struct AdmissionRequest {
     /// The pod's decks, seat 0 (the human's) first.
     pub decks: mtg_core::Seats<SeatDeck>,
 }
-/// `fill`: a bot's deck, whose unplayable cards become basic lands
+/// `fill`: a bot's deck, whose unplayable cards and excess copies become basics
 /// (`bulk::fill`); the dynamic profile only. `sideboard` is checked with the
 /// deck and handed back; nothing else on this host is told of it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

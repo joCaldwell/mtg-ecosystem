@@ -54,8 +54,8 @@ export interface PreconSummary {
  * of one commander, companions, cards, cards its format does not allow or
  * unplayable cards that counts. */
 export interface BlockedDeck { deck_id: number; reason: "commanders" | "copies" | "companion" | "size" | "sideboard" | "legality" | "cards"; count: number }
-/** A seat's deck for admission; `fill`: a precon, whose unplayable cards
- * the host replaces with basic lands (game-server `bulk::fill`). */
+/** A seat's deck for admission; `fill`: a precon whose unplayable
+ * cards and excess copies the host replaces with basics (game-server `bulk::fill`). */
 export interface AdmissionDeck extends AdmittedDeck { fill: boolean }
 export interface AdmittedDeck { cards: GameCards; sideboard?: Sideboard }
 /** An adapter's answer: supported carries each seat's deck as admitted. */

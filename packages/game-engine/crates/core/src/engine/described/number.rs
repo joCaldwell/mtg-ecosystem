@@ -367,22 +367,27 @@ impl<'a> Binder<'a> {
     /// CR 107.3: the X announced for what is asking, or for the spell its
     /// source or event was.
     pub(super) fn announced_x(&self, txn: &RulesTxn) -> Result<Option<Quantity>, String> {
+        if let Some(read) = self.trigger {
+            return kir::entry_x(txn, read.source, read.deed);
+        }
         if let Some((x, _)) = self.x {
             return Ok(match x {
                 XBound::Entry(x) => x.cloned(),
                 XBound::Unannounced => None,
             });
         }
-        match (self.trigger, self.entry) {
-            (Some(read), _) => kir::entry_x(txn, read.source, read.deed),
-            (None, Some(entry)) => txn.announced_x(entry),
-            (None, None) => Ok(None),
+        match self.entry {
+            Some(entry) => txn.announced_x(entry),
+            None => Ok(None),
         }
     }
 
     /// Whether `amount` waits for an X nobody has announced yet (CR 601.2b).
     pub(super) fn waits_for_x(&self, amount: &Amount) -> bool {
-        matches!(self.x, Some((XBound::Unannounced, _)))
+        // CR 107.3m, 603.3d: a trigger reads the entrant's X even
+        // while checking that a mandatory target exists before placement.
+        self.trigger.is_none()
+            && matches!(self.x, Some((XBound::Unannounced, _)))
             && (amount.is_announced_x() || amount.parts().any(|part| self.waits_for_x(part)))
     }
 

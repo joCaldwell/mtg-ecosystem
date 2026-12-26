@@ -76,15 +76,21 @@ export function createSharedGames(ctx: SharedContext) {
     const cards = (admission.unplayable ?? []).map(({ oracle_id, name }) => ({ oracle_id, name: name ?? oracle_id }));
     return new Refused({ kind: "deck", seat: admission.seat }, { state: "blocked", reason: cards.length ? "cards" : "refused", cards });
   }
+  /** Recheck a personal deck even when its owner has given it to a bot. */
+  function checked(user: number, choice: FrozenPerson["deck"], seat: number) {
+    const check = options.lobbyDeck?.(user, choice)?.check;
+    if (!check || check.state === "checking") throw new Refused({ kind: "failed" });
+    if (check.state === "blocked") throw new Refused({ kind: "deck", seat });
+    if (check.state === "changed") throw new Refused({ kind: "changed", seat });
+    return check;
+  }
   /** What a person agreed to play, read as theirs and never by the host's right:
    * their own deck at its revision, with exactly the lands they agreed to in it. */
   function dealt({ seat, user_id, deck: choice, replacements }: FrozenPerson): Dealt {
     const found = "precon" in choice ? precon(choice.precon, DEFAULT_FORMAT) : ownDeck(user_id, choice.deck_id, choice.revision);
     if (!found) throw new Refused({ kind: "precon" in choice ? "deck" : "changed", seat });
-    const check = options.lobbyDeck?.(user_id, choice)?.check;
-    if (!check || check.state === "checking") throw new Refused({ kind: "failed" });
-    if (check.state === "blocked") throw new Refused({ kind: "deck", seat });
-    if (check.state === "changed" || (check.state === "lands" ? check.key : replacementKey([])) !== replacementKey(replacements ?? [])) throw new Refused({ kind: "changed", seat });
+    const check = checked(user_id, choice, seat);
+    if ((check.state === "lands" ? check.key : replacementKey([])) !== replacementKey(replacements ?? [])) throw new Refused({ kind: "changed", seat });
     if (!replacements?.length) return { deck: found, fill: false };
     const deck = withLands(found, replacements);
     return { deck: { ...deck, sha256: hash(deck.cards) }, fill: false };
@@ -94,6 +100,7 @@ export function createSharedGames(ctx: SharedContext) {
     if (!seat.bot) return dealt(seat);
     const own = "deck_id" in seat.deck, deck = "deck_id" in seat.deck ? ownDeck(host.user_id, seat.deck.deck_id, seat.deck.revision) : precon(seat.deck.precon, DEFAULT_FORMAT);
     if (!deck) throw new Refused({ kind: own ? "changed" : "deck", seat: seat.seat });
+    if (own) checked(host.user_id, seat.deck, seat.seat);
     return { deck, fill: true };
   });
 

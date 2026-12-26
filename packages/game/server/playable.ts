@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { ServiceError, type Actor, type ApplicationPorts, type BasicLand, type DeckCheck, type DeckChoice, type LobbyDeck, type Replacement } from "@mtg-ecosystem/deck-builder/application";
-import { commandersFit, DEFAULT_FORMAT, deckProblems, formatOf, isLegal, sizeFits } from "@mtg-ecosystem/deck-builder/formats";
+import { commandersFit, DEFAULT_FORMAT, deckProblems, formatOf, sizeFits } from "@mtg-ecosystem/deck-builder/formats";
 import type { BlockedDeck, GameCards } from "../shared/contracts.ts";
-import { precon } from "./bot-decks.ts";
+import { precon, preconReplacements } from "./bot-decks.ts";
 import { commanderFacts, openPrecon } from "./game-view.ts";
 import { hash } from "./games-admission.ts";
 
@@ -144,8 +144,8 @@ export function lobbyDeck(ports: ApplicationPorts, list: PlayableList | null, us
     if (shown?.kind !== "precon" || !cards) return undefined;
     if (!list) return answer(shown, shown.name, { state: "checking" });
     // A card since banned is replaced like one the game can't play.
-    const legal = ports.legalities(DEFAULT_FORMAT, cards.map(card => card.oracle_id));
-    const out = cards.filter(({ oracle_id }) => !list.ids.has(oracle_id) || !isLegal(legal.get(oracle_id) ?? null)).map(card => ({ ...card, name: ports.cardName(card.oracle_id) ?? card.oracle_id }));
+    const rules = ports.cardRules(DEFAULT_FORMAT, cards.map(card => card.oracle_id));
+    const out = preconReplacements(cards, rules, list.ids);
     const commanders = out.filter(card => card.role === "commander");
     if (commanders.length) return answer(shown, shown.name, { state: "blocked", reason: "cards", cards: blank(commanders) });
     const identity = new Set([...ports.commanderDisplay(cards.filter(card => card.role === "commander").map(card => card.oracle_id)).values()].flatMap(({ colors }) => [...colors]));

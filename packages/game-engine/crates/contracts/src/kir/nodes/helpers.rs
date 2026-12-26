@@ -833,6 +833,17 @@ impl Node {
             SetExpr::Targets { slots } => target.member.is_none() && *slots == [target.slot],
             set => *set == target.set(),
         };
+        // CR 608.2b: remove only direct recipients. A use in a predicate,
+        // amount or duration still requires that target's facts.
+        if let Some(verb) = self.verb()
+            && matches!(verb.row().on(), Some(SetExpr::Union { .. }))
+        {
+            let mut rest = verb.clone();
+            if let Some(SetExpr::Union { parts }) = rest.joint_set() {
+                parts.retain(|part| !on(part));
+                return !reads(rest);
+            }
+        }
         match self.verb() {
             Some(Verb::PutCounters { parts }) => {
                 parts.len() > 1

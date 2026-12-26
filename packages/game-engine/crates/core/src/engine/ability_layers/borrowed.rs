@@ -5,7 +5,7 @@ use super::*;
 use crate::engine::effects::ReadAt;
 use mtg_contracts::kir::{Past, SetExpr};
 use mtg_view::{BorrowedPosition, GivenPlace};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Grants<'a> = Vec<(GrantKey, GrantedRef<'a>)>;
 
@@ -23,15 +23,103 @@ struct Borrow {
 pub(super) fn grants<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
-    rows: Vec<AbilityRow<'a>>,
+    sources: Option<&'a [CardId]>,
 ) -> Result<Grants<'a>, String> {
+    // Many offers and visibility queries read the same dependency loop.
+    // Every member's upstream closure was evaluated in that pass.
+    let cache = &txn.state.rules.given_cache().loans;
+    if let Some(keys) = cache.get().and_then(|loans| loans.get(&object)) {
+        return keys
+            .iter()
+            .map(|&key| {
+                let (face, origin) = grant_origin(txn, key)?;
+                Ok((
+                    key,
+                    crate::query::granted_ability(txn.face_definition(face)?, &origin)?,
+                ))
+            })
+            .collect();
+    }
+    let rows = txn.ability_rows(object, sources)?.0;
     let mut pending = Vec::new();
     let own = collect(txn, object, rows, &mut pending)?;
     if pending.is_empty() {
         return Ok(own);
     }
     let mut held = apply(txn, object, own, pending)?;
+    cache.get_or_init(|| {
+        held.iter()
+            .filter(|(_, rows)| {
+                rows.iter()
+                    .any(|(k, _)| matches!(k, GrantKey::Borrowed { .. }))
+            })
+            .map(|(&id, rows)| (id, rows.iter().map(|r| r.0).collect()))
+            .collect()
+    });
     Ok(held.remove(&object).unwrap_or_default())
+}
+
+// CR 602.5c, 607.5: keep every path distinguished by a recorded use
+// or a link, including its suffixes on intermediate lenders. Other paths
+// between the same lenders supply identical fresh activations. Using one
+// distinguishes it and exposes the next fresh path on the next read.
+type Hop = (ObjectId, u32, u32, ObjectId);
+
+fn hop(key: GrantKey) -> Option<Hop> {
+    match key {
+        GrantKey::Borrowed {
+            grantor,
+            static_ability,
+            change,
+            via,
+            ..
+        } => Some((grantor, static_ability, change, via)),
+        _ => None,
+    }
+}
+
+fn distinguished(txn: &RulesTxn) -> BTreeSet<Vec<Hop>> {
+    let rules = &txn.state.rules;
+    let mut paths = BTreeSet::new();
+    let mut remember = |path: Vec<Hop>| {
+        for start in 0..path.len() {
+            paths.insert(path[start..].to_vec());
+        }
+    };
+    for row in rules.activation_uses.iter() {
+        if let stack_costs::UsedAbility::Given { grant } = row.ability {
+            remember(
+                std::iter::once(grant)
+                    .chain(row.lenders.iter().copied())
+                    .filter_map(hop)
+                    .collect(),
+            );
+        }
+    }
+    for chain in rules
+        .ability_uses
+        .iter()
+        .map(|row| row.lenders.as_slice())
+        .chain(
+            rules
+                .battlefield_cards()
+                .iter()
+                .filter_map(|card| rules.objects.get(card))
+                .flat_map(|o| &o.choices)
+                .map(|row| row.lenders.as_slice()),
+        )
+        .chain(rules.linked_exile.iter().map(|row| row.lenders.as_slice()))
+        .chain(
+            rules
+                .stack
+                .iter()
+                .chain(rules.detached.values())
+                .map(|entry| entry.kind.lenders()),
+        )
+    {
+        remember(chain.iter().copied().filter_map(hop).collect());
+    }
+    paths
 }
 
 fn apply<'a>(
@@ -52,20 +140,35 @@ fn apply<'a>(
         next += 1;
     }
     pending.sort_by_key(|b| (b.time, b.grantor, b.static_ability, b.change));
-    // CR 613.8b-c: only ignore dependencies inside a loop, and
-    // reconsider them each time a member gains abilities.
-    layers::apply_in_dependency_order(
-        pending,
-        &mut held,
-        |borrow, held| borrowed(txn, borrow, held),
-        Vec::is_empty,
-        |borrow, lent, held| {
-            held.entry(borrow.recipient)
-                .or_default()
-                .extend_from_slice(lent);
-            Ok(())
-        },
-    )?;
+    // CR 613.8: membership is fixed below this layer. A nonempty grant
+    // changes exactly the effects reading its recipient, even if the new
+    // instance later shares an activation offer with another one.
+    let paths = distinguished(txn);
+    let mut live = pending
+        .iter()
+        .map(|b| borrowed(txn, b, &held, &paths).map(|a| !a.is_empty()))
+        .collect::<Result<Vec<_>, _>>()?;
+    while !pending.is_empty() {
+        let edges = pending
+            .iter()
+            .map(|b| {
+                pending
+                    .iter()
+                    .zip(&live)
+                    .map(|(other, &adds)| adds && b.members.contains(&other.recipient))
+                    .collect()
+            })
+            .collect();
+        let pick = layers::next_effect(edges)?;
+        let b = pending.remove(pick);
+        if live.remove(pick) {
+            let lent = borrowed(txn, &b, &held, &paths)?;
+            held.entry(b.recipient).or_default().extend(lent);
+            for (other, adds) in pending.iter().zip(&mut live) {
+                *adds |= other.members.contains(&b.recipient);
+            }
+        }
+    }
     Ok(held)
 }
 
@@ -75,7 +178,6 @@ fn apply<'a>(
 /// so even a dependency loop has a finite chain of earlier grants.
 pub(in crate::engine) fn lending_chain(
     txn: &RulesTxn,
-    object: ObjectId,
     grant: &mut GrantKey,
 ) -> Result<Vec<GrantKey>, String> {
     let GrantKey::Borrowed { via, parent, .. } = grant else {
@@ -85,16 +187,20 @@ pub(in crate::engine) fn lending_chain(
         return Ok(vec![]);
     };
     let mut lender = *via;
-    let mut pending = Vec::new();
-    let own = collect(txn, object, txn.ability_rows(object, None)?.0, &mut pending)?;
-    let held = apply(txn, object, own, pending)?;
     let mut chain = vec![];
     loop {
-        let mut prior = held
-            .get(&lender)
-            .and_then(|rows| rows.get(index as usize))
-            .ok_or("missing lending ability")?
-            .0;
+        let mut prior = match txn
+            .state
+            .rules
+            .given_cache()
+            .loans
+            .get()
+            .and_then(|cache| cache.get(&lender))
+        {
+            Some(keys) => keys.get(index as usize).copied(),
+            None => grants(txn, lender, None)?.get(index as usize).map(|r| r.0),
+        }
+        .ok_or("missing lending ability")?;
         let GrantKey::Borrowed { via, parent, .. } = &mut prior else {
             return Err("invalid lending ability".into());
         };
@@ -112,11 +218,27 @@ fn borrowed<'a>(
     txn: &'a RulesTxn,
     b: &Borrow,
     held: &BTreeMap<ObjectId, Grants<'a>>,
+    paths: &BTreeSet<Vec<Hop>>,
 ) -> Result<Grants<'a>, String> {
     let mut lent = vec![];
+    let mut shared = BTreeSet::new();
     for &member in &b.members {
         let via = member;
-        let mut lend = |member, effect, parent, position, ability| {
+        let mut lend = |member, effect, parent, position, ability: GrantedRef<'a>| {
+            // CR 113.2c, 602.5c: repeated paths to the very same text
+            // offer one action only when no use can distinguish them.
+            let separate = match ability {
+                GrantedRef::Activated(a) => {
+                    a.limit().is_some()
+                        || a.modal.as_ref().is_some_and(|m| m.unchosen.is_some())
+                        || mtg_contracts::kir::activated_apart(a).is_err()
+                        || a.programs().any(|p| p.counts_its_uses())
+                }
+                GrantedRef::Mana(a) => {
+                    a.limit.is_some() || a.then.as_ref().is_some_and(|p| p.counts_its_uses())
+                }
+                _ => false,
+            };
             let grant = GrantKey::Borrowed {
                 grantor: b.grantor,
                 static_ability: b.static_ability,
@@ -127,7 +249,28 @@ fn borrowed<'a>(
                 effect,
                 position,
             };
-            lent.push((grant, ability));
+            let (known, endpoints) = if separate {
+                let mut path = vec![];
+                let mut key = grant;
+                while let Some(step) = hop(key) {
+                    path.push(step);
+                    let GrantKey::Borrowed {
+                        via,
+                        parent: Some(parent),
+                        ..
+                    } = key
+                    else {
+                        break;
+                    };
+                    key = held[&via][parent as usize].0;
+                }
+                (paths.contains(&path), Some((via, path.last().copied())))
+            } else {
+                (false, None)
+            };
+            if known || shared.insert((member, effect, position, endpoints)) {
+                lent.push((grant, ability));
+            }
         };
         let object = txn.current(member)?;
         if object.exiled_face_down.is_some() {
@@ -141,7 +284,7 @@ fn borrowed<'a>(
         };
         if !permanent || !txn.printed_abilities_lost(member)? {
             for (index, a) in (0..).zip(&face.activated) {
-                if mtg_contracts::kir::activated_apart(a).is_ok() {
+                if a.functioning_zone == FunctioningZone::Battlefield {
                     lend(
                         member,
                         None,
@@ -151,16 +294,29 @@ fn borrowed<'a>(
                     );
                 }
             }
-            for (index, a) in (0..).zip(&face.mana_abilities) {
-                if mtg_contracts::kir::mana_apart(a).is_ok() {
-                    lend(
-                        member,
-                        None,
-                        None,
-                        BorrowedPosition::Mana { index },
-                        GrantedRef::Mana(a),
-                    );
+            if permanent {
+                for (index, gained) in (0..).zip(txn.gained_abilities(object)) {
+                    if let copiable_identity::Gained::Activated(a) = gained.resolve(txn)?
+                        && a.functioning_zone == FunctioningZone::Battlefield
+                    {
+                        lend(
+                            member,
+                            None,
+                            None,
+                            BorrowedPosition::Gained { index },
+                            GrantedRef::Activated(a),
+                        );
+                    }
                 }
+            }
+            for (index, a) in (0..).zip(&face.mana_abilities) {
+                lend(
+                    member,
+                    None,
+                    None,
+                    BorrowedPosition::Mana { index },
+                    GrantedRef::Mana(a),
+                );
             }
         }
         // CR 305.6: land types, not the text printed on that card.
@@ -187,8 +343,8 @@ fn borrowed<'a>(
         }
         for (index, &(key, ability)) in (0u32..).zip(&held[&member]) {
             if !match ability {
-                GrantedRef::Activated(a) => mtg_contracts::kir::activated_apart(a).is_ok(),
-                GrantedRef::Mana(a) => mtg_contracts::kir::mana_apart(a).is_ok(),
+                GrantedRef::Activated(a) => a.functioning_zone == FunctioningZone::Battlefield,
+                GrantedRef::Mana(_) => true,
                 _ => false,
             } {
                 continue;
@@ -263,7 +419,7 @@ fn collect<'a>(
                         ..
                     } => {
                         let mut members = Vec::new();
-                        for member in txn.linked_cards(grantor) {
+                        for member in txn.linked_cards(grantor, None) {
                             let row = txn.current(member)?;
                             if row.exiled_face_down.is_some() {
                                 continue;
