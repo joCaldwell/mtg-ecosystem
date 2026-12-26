@@ -112,9 +112,9 @@ export function createAdmissionChecker(ctx: AdmissionContext) {
     }
   }
 
-  /** `fill`: precons are a launch's raw lists, whose unplayable cards the
-   * host replaces; a game's recorded decks are already filled. In a shared
-   * game each seat says for itself. */
+  /** `fill`: the host replaces unplayable cards and excess copies in raw
+   * precons. Recorded decks are already filled. In a shared game each
+   * seat says for itself. */
   async function check(format: Format, decks: readonly SeatDeck[], server: string | undefined, fill: boolean | readonly boolean[], useCache = false, caller?: AbortSignal): Promise<{ admission: GameAdmission; decks?: AdmittedDeck[] }> {
     const native = adapterFor({ server });
     if (!native) return { admission: unavailable(server ? "server_offline" : "native_unconfigured") };

@@ -106,6 +106,36 @@ mod bulk {
     use std::fs;
 
     #[test]
+    fn bot_fill_replaces_only_excess_copies_with_basics() {
+        use mtg_contracts::{Color, DeckLimit};
+        let pod = crate::support::pod_config();
+        let mut cat = crate::support::fixture_catalog();
+        let mut legal = pod.decks[0].clone();
+        legal.cards.sort_by_key(|r| r.oracle_id.clone());
+        let mut extra = legal.clone();
+        let defs = &cat.definitions;
+        let ox = defs.iter().position(|d| d.name == "Yoked Ox").unwrap();
+        for row in &mut extra.cards {
+            let card = cat.definition_by_oracle_id(&row.oracle_id).unwrap();
+            match card.name.as_str() {
+                "Yoked Ox" => row.count += 1,
+                "Plains" => row.count -= 1,
+                _ => (),
+            }
+        }
+        let two = DeckLimit {
+            block: 0,
+            maximum: std::num::NonZeroU32::new(2),
+        };
+        for (limit, expected) in [(None, &legal), (Some(two), &extra)] {
+            cat.definitions[ox].deck_limit = limit;
+            let mut deck = extra.clone();
+            fill_inspected(&cat, pod.format, &mut deck, &mut vec![], &[Color::W], &[]).unwrap();
+            assert_eq!(&deck, expected);
+        }
+    }
+
+    #[test]
     fn streaming_provenance_index_matches_bulk_attach() {
         let full = crate::support::fixture_catalog();
         let mut detached = full.clone();
