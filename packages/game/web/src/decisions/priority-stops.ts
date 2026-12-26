@@ -40,7 +40,6 @@ export interface PriorityStops {
 
 export type StopPreset = 'minimal' | 'standard' | 'full';
 export const STOP_PRESETS: Readonly<Record<StopPreset, PriorityStops>> = {
-  // Declare blockers (If I attacked) keeps a combat stop, so Minimal still asks for attackers.
   minimal: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: [], stack: 'others', attacked: true, idle: true },
   standard: { own: ['precombat_main', 'declare_blockers', 'postcombat_main'], others: ['declare_attackers', 'declare_blockers', 'end'], stack: 'others', attacked: true, idle: true },
   full: { own: STOP_STEPS, others: STOP_STEPS, stack: 'always', attacked: false, idle: false },
@@ -179,8 +178,8 @@ export function autoPassStep(token: string, sent: ReadonlySet<string>, command: 
 }
 
 /** Why the host declared no attackers or blockers (autopilot.rs `DeclareWhy`). */
-export type DeclareWhy = 'none' | 'stops' | 'yield';
-export const DECLARE_LABELS: Readonly<Record<DeclareWhy, string>> = { none: 'Nothing can attack', stops: 'No combat stops', yield: 'Passing this turn' };
+export type DeclareWhy = 'none' | 'yield';
+export const DECLARE_LABELS: Readonly<Record<DeclareWhy, string>> = { none: 'Nothing can attack', yield: 'Passing this turn' };
 
 /** Adds a yield, replacing one of the same kind and object. The caller
  * passes the decision it was chosen at. */
