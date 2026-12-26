@@ -12,6 +12,32 @@ enum Kept {
     Player(PlayerId),
 }
 
+fn running(txn: &RulesTxn) -> Option<&StackInstance> {
+    txn.entry(txn.kernel_root().ok()?.stack_id).ok()
+}
+
+/// CR 607.5: two activations acquired together share a link. The
+/// granting path identifies the pair, not either ability's position.
+fn borrowed_group(
+    entry: Option<&StackInstance>,
+    source: ObjectId,
+) -> Vec<ability_layers::GrantKey> {
+    let Some(entry) = entry.filter(|entry| entry.source == Some(source)) else {
+        return Vec::new();
+    };
+    let mut group = entry.kind.lenders().to_vec();
+    for key in &mut group {
+        if let ability_layers::GrantKey::Borrowed {
+            position: mtg_view::BorrowedPosition::Activated { index },
+            ..
+        } = key
+        {
+            *index = 0;
+        }
+    }
+    group
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkRow {
@@ -25,6 +51,8 @@ pub struct LinkRow {
     /// Only the source as that copy reads it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     copied: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lenders: Vec<ability_layers::GrantKey>,
     /// CR 610.3: the card returns when the source leaves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     until_leaves: bool,
@@ -55,6 +83,7 @@ impl RulesTxn {
             source,
             kept: Kept::Player(player),
             copied,
+            lenders: borrowed_group(running(self), source),
             movement: None,
             until_leaves: false,
         };
@@ -68,6 +97,7 @@ impl RulesTxn {
         let copied = self
             .running_as_copy(source)
             .or_else(|| self.current(source).ok().map(|o| self.as_copy(o)));
+        let lenders = borrowed_group(running(self), source);
         self.state
             .rules
             .linked_exile
@@ -76,7 +106,7 @@ impl RulesTxn {
                 let Kept::Player(player) = row.kept else {
                     return None;
                 };
-                (row.link == link && row.read_by(source, copied) && self.is_live(player))
+                (row.link == link && row.read_by(source, copied, &lenders) && self.is_live(player))
                     .then_some(player)
             })
             .collect()
@@ -175,11 +205,8 @@ impl RulesTxn {
 
     /// CR 406.3, 607.2a: see [`Rule::LinkedExileLook`].
     #[inline]
-    pub(super) fn grant_linked_looks(
-        &mut self,
-        controllers: &BTreeMap<ObjectId, PlayerId>,
-    ) -> Result<(), String> {
-        grant_linked_looks(self, controllers)
+    pub(super) fn grant_linked_looks(&mut self) {
+        grant_linked_looks(self)
     }
 
     #[inline]
@@ -301,19 +328,22 @@ fn link_exile_return(
     if !txn.linked_card_present(exiled) {
         return;
     }
+    let lenders = borrowed_group(running(txn), source);
     let link = LinkRow {
         link,
         source,
         kept: Kept::Exiled(exiled),
         movement,
-        copied: (txn.current(source)).is_ok_and(|object| txn.as_copy(object)),
+        copied: lenders.is_empty() && (txn.current(source)).is_ok_and(|object| txn.as_copy(object)),
+        lenders,
         until_leaves,
     };
     if !until_leaves || txn.link_source_on_battlefield(source) {
+        let looker = linked_looker(txn, &link);
         txn.rules_mut().linked_exile.push(link);
         // CR 406.3: the source's controller as the card is exiled, though
         // control changed after the ability triggered.
-        if let Some(player) = linked_looker(txn, source) {
+        if let Some(player) = looker {
             allow_look(txn, exiled, player);
         }
     } else {
@@ -324,20 +354,18 @@ fn link_exile_return(
 /// CR 406.3, 607.2a: the live controller of `source` on the battlefield,
 /// when a [`Rule::LinkedExileLook`] of it lets them look at the cards
 /// exiled face down with it.
-fn linked_looker(txn: &RulesTxn, source: ObjectId) -> Option<PlayerId> {
+fn linked_looker(txn: &RulesTxn, link: &LinkRow) -> Option<PlayerId> {
+    let source = link.source;
+    txn.current(link.exiled()?).ok()?.exiled_face_down?;
     let object = txn.current(source).ok()?;
+    if !link.read_by(source, Some(txn.as_copy(object)), &[]) {
+        return None;
+    }
     (object.zone == Zone::Battlefield && txn.is_live(object.controller)).then_some(object)?;
-    txn.statics_in(object, FunctioningZone::Battlefield)
+    txn.static_rules(None, |r| matches!(r, Rule::LinkedExileLook))
         .ok()?
-        .any(|effect| {
-            matches!(
-                effect,
-                StaticEffect::Rule {
-                    rule: Rule::LinkedExileLook,
-                    condition: None,
-                }
-            )
-        })
+        .iter()
+        .any(|held| held.maker.id() == Some(source))
         .then_some(object.controller)
 }
 /// CR 406.3: `player` may look at this card while it stays exiled face down.
@@ -354,33 +382,22 @@ pub(in crate::engine) fn allow_look(txn: &mut RulesTxn, exiled: ObjectId, player
 }
 /// CR 406.3: a player who gains control of a linked-look source may look at
 /// its face-down linked cards from then on, and keeps that permission.
-fn grant_linked_looks(
-    txn: &mut RulesTxn,
-    controllers: &BTreeMap<ObjectId, PlayerId>,
-) -> Result<(), String> {
-    let face_down: Vec<_> = txn
+fn grant_linked_looks(txn: &mut RulesTxn) {
+    let grants: Vec<_> = txn
         .state
         .rules
         .linked_exile
         .iter()
         .filter_map(|link| {
             let exiled = link.exiled()?;
-            (!link.until_leaves
-                && txn
-                    .current(exiled)
-                    .is_ok_and(|o| o.exiled_face_down.is_some()))
-            .then_some((link.source, exiled))
+            let face = txn.current(exiled).ok()?.exiled_face_down?;
+            let player = linked_looker(txn, link)?;
+            (!face.may_look(player)).then_some((exiled, player))
         })
         .collect();
-    for (source, exiled) in face_down {
-        if linked_looker(txn, source).is_some()
-            && let Some(&player) = controllers.get(&source)
-            && txn.is_live(player)
-        {
-            allow_look(txn, exiled, player);
-        }
+    for (card, player) in grants {
+        allow_look(txn, card, player);
     }
-    Ok(())
 }
 /// CR 607.2a, 400.7, 113.7a: only the linked abilities of the source's own
 /// incarnation read its links: on the battlefield, or already on the stack
@@ -550,10 +567,10 @@ pub(super) fn relink(txn: &mut RulesTxn, links: Vec<LinkRow>) {
         let Some(exiled) = link.exiled() else {
             continue;
         };
-        let source = link.source;
+        let looker = linked_looker(txn, &link);
         txn.rules_mut().linked_exile.push(link);
         // CR 406.3: the source may have changed control meanwhile.
-        if let Some(player) = linked_looker(txn, source) {
+        if let Some(player) = looker {
             allow_look(txn, exiled, player);
         }
     }
@@ -605,8 +622,15 @@ impl LinkRow {
     }
 
     /// CR 607.2a, 607.5, 400.7: a linked ability of this incarnation reads it.
-    fn read_by(&self, source: ObjectId, copied: Option<bool>) -> bool {
-        self.belongs_to(source) && copied.is_none_or(|copied| copied == self.copied)
+    fn read_by(
+        &self,
+        source: ObjectId,
+        copied: Option<bool>,
+        lenders: &[ability_layers::GrantKey],
+    ) -> bool {
+        self.belongs_to(source)
+            && lenders == self.lenders
+            && (!lenders.is_empty() || copied.is_none_or(|copied| copied == self.copied))
     }
 }
 
@@ -616,13 +640,17 @@ impl RulesTxn {
     /// (CR 400.7), so an object reads none of an earlier object's cards
     /// whether or not the store was pruned.
     #[inline]
-    pub(in crate::engine) fn linked_cards(&self, source: ObjectId) -> Vec<ObjectId> {
-        linked_cards(self, source)
+    pub(in crate::engine) fn linked_cards(
+        &self,
+        source: ObjectId,
+        entry: Option<&StackInstance>,
+    ) -> Vec<ObjectId> {
+        linked_cards(self, source, entry)
     }
 
     /// Whether `card` is one of [`Self::linked_cards`] of `source`.
     pub(in crate::engine) fn linked_to(&self, source: ObjectId, card: ObjectId) -> bool {
-        linked_cards(self, source)
+        linked_cards(self, source, None)
             .iter()
             .any(|exiled| exiled.card == card.card && exiled.incarnation == card.incarnation)
     }
@@ -660,18 +688,19 @@ impl RulesTxn {
     }
 }
 
-fn linked_cards(txn: &RulesTxn, source: ObjectId) -> Vec<ObjectId> {
+fn linked_cards(txn: &RulesTxn, source: ObjectId, entry: Option<&StackInstance>) -> Vec<ObjectId> {
     // CR 113.7a, 607.5: a waiting ability reads as the object it is from did,
     // whatever its source has become a copy of since.
-    let copied = txn.running_as_copy(source).or_else(|| {
+    let copied = entry.and_then(|_| txn.running_as_copy(source)).or_else(|| {
         let object = txn.current(source).ok()?;
         Some(txn.as_copy(object))
     });
+    let lenders = borrowed_group(entry, source);
     txn.state
         .rules
         .linked_exile
         .iter()
-        .filter(|link| link.link == 0 && link.read_by(source, copied))
+        .filter(|link| link.link == 0 && link.read_by(source, copied, &lenders))
         .filter_map(LinkRow::exiled)
         .filter(|card| txn.linked_card_present(*card))
         .collect()
@@ -847,7 +876,7 @@ fn validate_linked_returns(txn: &RulesTxn) -> Result<(), String> {
                         && txn.link_source_on_battlefield(link.source))
                     || (!waiting && !txn.linked_card_present(card))
                     || (!waiting
-                        && linked_looker(txn, link.source).is_some_and(|player| {
+                        && linked_looker(txn, link).is_some_and(|player| {
                             txn.current(card)
                                 .ok()
                                 .and_then(|o| o.exiled_face_down)

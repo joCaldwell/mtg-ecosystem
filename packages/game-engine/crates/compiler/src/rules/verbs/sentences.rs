@@ -148,18 +148,26 @@ fn lower_amass(
 
 fn push_step_instruction(
     program: &mut SpellProgram,
-    s: &ast::Effect,
+    sentence: &ast::Sentence,
+    at: usize,
     instruction: Instruction,
 ) -> Result<(), Failure> {
+    let s = &sentence.steps[at];
     let Instruction::Kernel { node, .. } = &instruction;
     if kir::reads_past(node)
         && match s {
             ast::Effect::ModifyCharacteristics(m) => m.stated_as.is_some(),
             ast::Effect::SetPt(m) => m.duration.is_none(),
+            // CR 611.2e: coordinated statements of the same entrant's
+            // abilities and types share the printed characteristic statement.
+            ast::Effect::GainAbilities(g) if g.duration.is_none() => sentence.steps.iter().any(|other| {
+                matches!(other, ast::Effect::ModifyCharacteristics(m) if m.stated_as.is_some()
+                    && matches!(&*g.what, ast::EffectGainAbilitiesWhat::ObjectRef(what) if what == &m.what))
+            }),
             _ => false,
         }
     {
-        continuous::on_entry(program, instruction)?;
+        continuous::on_entry(program, instruction, at + 1 == sentence.steps.len())?;
     } else {
         program.instructions.push(instruction);
         crate::references::lowered(s, program.instructions.len() - 1);
@@ -522,7 +530,7 @@ fn lower_sentence_steps<'a>(
             first.changes.append(&mut next.changes);
             references::lowered(s, index);
         } else {
-            push_step_instruction(program, s, instruction)?;
+            push_step_instruction(program, sentence, at, instruction)?;
         }
         at += 1;
     }

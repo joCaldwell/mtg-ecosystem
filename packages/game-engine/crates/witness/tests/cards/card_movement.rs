@@ -38,6 +38,16 @@ fn card_movement_eternal_witness_self_exile_and_ponder_scenarios() {
     let exile_board = "any; profile=r4-card-movement; seed=29; empty; 0H Treasured Find; 0B Swamp; 0B Forest; 0H Calamity's Wake; 0B Plains*2; 0H Flood of Recollection; 0B Island*2; 0G Lightning Bolt; 1G Grizzly Bears";
     run_cases(&[
         (
+            "CR 611.2e: the returned creature has flying at the entry event",
+            &[
+                record!(witness_only "27400927-9aba-4fb3-90c4-490d01969e60"),
+                record!(witness_only "64e0c580-0e55-4f42-8594-11ccb584d633"),
+            ],
+            "any; 0B Valkyrie's Call; 0B Waterkin Shaman; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Forest*12",
+            "play 3 t=2 pay=4..=6",
+            "pt 2=3/3; kw 2=flying; pt 1=3/2",
+        ),
+        (
             "CR 701.48a: the first draw is available to discard after recovery",
             &[record!("dda9ac6c-1ab2-4f77-b499-f03d587163d8")],
             "any; empty; 0H Pop Quiz; 0B Island*3; 0L Forest; 0L Mountain",

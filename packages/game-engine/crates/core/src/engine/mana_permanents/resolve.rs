@@ -227,13 +227,11 @@ fn produce_mana_units(
         .ability
         .spend_restriction
         .clone()
-        // CR 603.7e: the activated object is the delayed trigger's source.
         .map(|rule| {
-            Arc::new(
-                rule.bind_answers(|link| kept.value(link).cloned())
-                    .bind_origin(triggers::mana_origin(a.source)),
-            )
-        });
+            let rule = rule.bind_answers(|link| kept.value(link).cloned());
+            options::bind_producer(txn, source, a.slot, Some(receipt), rule).map(Arc::new)
+        })
+        .transpose()?;
     let units = units_made(
         txn,
         source,

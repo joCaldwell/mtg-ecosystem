@@ -3,10 +3,7 @@
 use super::*;
 use crate::engine::effects::display::mana_key;
 use crate::engine::payments::ManaUse;
-use crate::engine::triggers::{
-    mana_origin,
-    witness::{TapEffects, tap_effects},
-};
+use crate::engine::triggers::witness::{TapEffects, tap_effects};
 use mtg_contracts::kir::PlayerCounterKind;
 use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption, ManaSteps};
@@ -273,7 +270,7 @@ fn mana_option(
     let eligible = spend_eligible(txn, source, &ability, use_on)?;
     Ok(ManaOption {
         kinds: match &ability.spend_restriction {
-            Some(rule) if eligible => mana_keys(txn, source, Some(rule), from, &outputs)?,
+            Some(rule) if eligible => mana_keys(txn, source, Some((slot, rule)), from, &outputs)?,
             None if !from.is_empty() => mana_keys(txn, source, None, from, &outputs)?,
             _ => Default::default(),
         },
@@ -348,7 +345,7 @@ fn mana_outputs(
 fn mana_keys(
     txn: &RulesTxn,
     source: ObjectId,
-    rule: Option<&ManaUnitRule>,
+    rule: Option<(ManaSlot, &ManaUnitRule)>,
     from: SourceMarks,
     outputs: &[Vec<Color>],
 ) -> Result<BTreeMap<Color, String>, String> {
@@ -356,8 +353,12 @@ fn mana_keys(
     if colors.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let bound = rule.map(|rule| bound_spend_rule(txn, source, rule));
-    let bound = (bound.transpose()?).map(|rule| Arc::new(rule.bind_origin(mana_origin(source))));
+    let bound = rule
+        .map(|(slot, rule)| {
+            let rule = bound_spend_rule(txn, source, rule)?;
+            bind_producer(txn, source, slot, None, rule).map(Arc::new)
+        })
+        .transpose()?;
     let mut kind = ManaKind {
         rule: bound,
         from,
@@ -476,4 +477,39 @@ pub(in crate::engine) fn bound_spend_rule(
 ) -> Result<ManaUnitRule, String> {
     let kept = txn.kept(txn.current(source)?);
     Ok((rule.clone()).bind_answers(|link| kept.value(link).cloned()))
+}
+
+/// CR 106.6, 603.7e: fix both the producing object and the ability's
+/// defining face at production. The payment preview uses the same key.
+pub(super) fn bind_producer(
+    txn: &RulesTxn,
+    source: ObjectId,
+    slot: ManaSlot,
+    paid: Option<&ManaActivationReceipt>,
+    mut rule: ManaUnitRule,
+) -> Result<ManaUnitRule, String> {
+    use copiable_identity::{AbilityList, CopiableView};
+    let Some(mtg_contracts::ManaSpendEffect::Trigger { ability, .. }) = &mut rule.on_spend else {
+        return Ok(rule);
+    };
+    let key = match slot {
+        ManaSlot::Printed(_) => {
+            let view = paid.map_or(CopiableView::Live(source), |r| r.source.view());
+            let (key, index) = txn
+                .copiable_values(view)?
+                .origin(AbilityList::Triggered, *ability)?;
+            *ability = index;
+            key
+        }
+        ManaSlot::Granted(grant) => match paid.and_then(|p| p.quoted) {
+            Some((key, _)) => key,
+            None => ability_layers::grant_origin(txn, grant)?.0,
+        },
+    };
+    Ok(rule.bind_origin(mtg_contracts::ManaOrigin {
+        card: source.card.0,
+        incarnation: source.incarnation,
+        face: source.face,
+        definition: (key.card().0, key.face()),
+    }))
 }

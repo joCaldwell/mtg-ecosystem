@@ -231,6 +231,18 @@ fn printed_mana_abilities(txn: &RulesTxn, object: ObjectId) -> Result<&[ManaAbil
     }
 }
 
+/// CR 607.5a: a grant includes no as-enters choice. Bind the missing
+/// answer before either the payment preview or the activation reads it.
+fn granted_mana(mut ability: ManaAbility) -> ManaAbility {
+    if ability.production.reads_chosen_color() {
+        ability.production = ability.production.bind_color(|_| None);
+    }
+    ability.spend_restriction = ability
+        .spend_restriction
+        .map(|rule| rule.bind_answers(|_| None));
+    ability
+}
+
 fn current_mana_abilities(
     txn: &RulesTxn,
     object: ObjectId,
@@ -244,7 +256,7 @@ fn current_mana_abilities(
         ));
     }
     for (grant, a) in txn.granted_mana_abilities(object)? {
-        out.push((ManaSlot::Granted(grant), a.clone()));
+        out.push((ManaSlot::Granted(grant), granted_mana(a.clone())));
     }
     Ok(out)
 }
@@ -263,7 +275,7 @@ fn mana_ability_at(
             .granted_mana_abilities(source)?
             .into_iter()
             .find(|(key, _)| *key == grant)
-            .map(|(_, a)| a.clone()),
+            .map(|(_, a)| granted_mana(a.clone())),
     }
     .ok_or("missing mana ability")?;
     txn.bind_mana_production(source, ability)

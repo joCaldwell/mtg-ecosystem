@@ -449,7 +449,8 @@ pub(super) fn exiled_present(txn: &RulesTxn, object: ObjectId) -> bool {
 
 /// CR 607.2a, 400.7: the cards linked to the resolving object's source.
 pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
-    Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    Ok(txn.linked_cards(entry.source_id()?, Some(entry)))
 }
 
 /// How a battlefield move brings its cards in under `under`: the face they

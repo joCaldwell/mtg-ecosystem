@@ -516,7 +516,7 @@ impl TriggeredAbility {
     pub fn decayed(block: u32) -> Self {
         let sacrifice = Instruction::act(
             kir::Verb::Sacrifice {
-                player: kir::PlayerExpr::EachPlayer,
+                player: kir::PlayerExpr::you(Context::Triggered),
                 count: None,
                 up_to: false,
                 what: kir::SetExpr::kept(0),

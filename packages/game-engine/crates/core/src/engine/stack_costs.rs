@@ -157,7 +157,7 @@ impl RulesTxn {
         grant: ability_layers::GrantKey,
     ) -> Result<ActivationUse, String> {
         let (key, mut grant) = ability_layers::grant_origin(self, grant)?;
-        let lenders = ability_layers::lending_chain(self, source, &mut grant)?;
+        let lenders = ability_layers::lending_chain(self, &mut grant)?;
         Ok(ActivationUse {
             source,
             key,
@@ -702,7 +702,7 @@ fn announce_ability(
             grant: grant @ ability_layers::GrantKey::Borrowed { .. },
         } => {
             let mut grant = grant;
-            let mut chain = ability_layers::lending_chain(txn, object, &mut grant)?;
+            let mut chain = ability_layers::lending_chain(txn, &mut grant)?;
             chain.insert(0, grant);
             (borrowed_program(grant)?, chain)
         }

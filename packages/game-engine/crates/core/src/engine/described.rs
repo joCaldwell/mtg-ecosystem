@@ -432,9 +432,21 @@ impl RulesTxn {
             spell: by.spell,
             controller: by.controller,
             source,
-            source_controller: (by.source.and_then(|source| self.current(source).ok()))
-                .filter(|source| source.present_on_battlefield())
-                .map(|source| source.controller),
+            // CR 608.2b: an ability's controller need not be the
+            // controller of its source at the last moment it existed.
+            source_controller: by.source.and_then(|id| {
+                self.current(id)
+                    .ok()
+                    .filter(|o| o.present_on_battlefield())
+                    .map(|o| o.controller)
+                    .or_else(|| {
+                        by.entry?
+                            .source_facts
+                            .as_ref()
+                            .filter(|f| f.object == id && f.zone == Zone::Battlefield)
+                            .map(|f| f.controller)
+                    })
+            }),
         };
         for kind in &spec.things {
             // CR 702.11b,d, 702.16b, 702.18a: read only of what fits.
@@ -496,6 +508,14 @@ impl Binder<'_> {
     /// CR 113.7a, 607.2d: the answers the source of these words keeps, or
     /// last kept; `None` when nothing is known of it.
     fn source_kept(&self, txn: &RulesTxn) -> Option<Vec<KeptChoice>> {
+        // CR 607.5a: a borrowed activation did not acquire the lender's
+        // as-enters choice, nor can it use an unrelated choice on the holder.
+        if self
+            .entry
+            .is_some_and(|entry| !entry.kind.lenders().is_empty())
+        {
+            return Some(vec![]);
+        }
         if let Some(holder) = self.holder {
             return Some(txn.kept(holder).rows());
         }

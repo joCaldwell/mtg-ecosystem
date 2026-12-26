@@ -71,13 +71,16 @@ fn settle_stack(g: &mut Game, quantum: u64, order: bool) {
     });
 }
 
-/// First granted activation offered on this permanent.
+/// Granted activation by offer order (first by default).
 pub(super) fn granted_action(g: &Game, card: &str) -> Option<Action<Rules>> {
+    let (card, at) = card
+        .split_once('.')
+        .map_or((card, 0), |(c, i)| (c, parse_u32(i)));
     let id = resolve_obj(g, card);
     g.next_test_decision()
         .candidates
         .into_iter()
-        .find_map(|candidate| match candidate {
+        .filter_map(|candidate| match candidate {
             Candidate::Action {
                 action:
                     a @ Action::ActivateAbility {
@@ -87,6 +90,7 @@ pub(super) fn granted_action(g: &Game, card: &str) -> Option<Action<Rules>> {
             } if object == id => Some(a),
             _ => None,
         })
+        .nth(at as usize)
 }
 
 #[track_caller]

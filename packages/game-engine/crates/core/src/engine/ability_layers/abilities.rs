@@ -253,7 +253,7 @@ pub(super) fn granted_abilities<'a>(
     }
     // CR 613.7: a later removal of every ability, static or resolved,
     // takes an earlier grant (the order is `ability_rows`'s).
-    borrowed::grants(txn, object, txn.ability_rows(object, sources)?.0)
+    borrowed::grants(txn, object, sources)
 }
 
 /// (timestamp, static before resolved, APNAP rank, static source, its

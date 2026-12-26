@@ -41,24 +41,29 @@ pub(in crate::engine) fn apply_in_dependency_order<E, S: Clone, A: PartialEq>(
                 depends[i][j] = application(&effects[i], &after)? != apps[i];
             }
         }
-        // Transitive closure; i is ready when everything it reaches
-        // reaches it back (its loop is a sink).
-        let mut reach = depends.clone();
-        for k in 0..n {
-            let via = reach[k].clone();
-            for row in &mut reach {
-                if row[k] {
-                    for (cell, through) in row.iter_mut().zip(&via) {
-                        *cell |= *through;
-                    }
-                }
-            }
-        }
-        let pick = (0..n)
-            .find(|&i| (0..n).all(|j| !reach[i][j] || reach[j][i]))
-            .ok_or("dependency order is empty")?;
+        let pick = next_effect(depends)?;
         let effect = effects.remove(pick);
         apply(&effect, &apps[pick], state)?;
     }
     Ok(())
+}
+
+/// CR 613.8b: first ready effect in timestamp order, ignoring dependencies within a loop.
+pub(in crate::engine) fn next_effect(mut reach: Vec<Vec<bool>>) -> Result<usize, String> {
+    // Transitive closure; i is ready when everything it reaches
+    // reaches it back (its loop is a sink).
+    let n = reach.len();
+    for k in 0..n {
+        let via = reach[k].clone();
+        for row in &mut reach {
+            if row[k] {
+                for (cell, through) in row.iter_mut().zip(&via) {
+                    *cell |= *through;
+                }
+            }
+        }
+    }
+    (0..n)
+        .find(|&i| (0..n).all(|j| !reach[i][j] || reach[j][i]))
+        .ok_or("dependency order is empty".into())
 }

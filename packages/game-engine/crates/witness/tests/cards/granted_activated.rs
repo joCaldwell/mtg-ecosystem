@@ -208,6 +208,56 @@ fn abilities_of_public_objects() {
     const OOZE: &str = record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04");
     run_cases(&[
         (
+            "CR 607.5: borrowed activations share exiles but grant no static permission to look",
+            &[
+                record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
+                OOZE,
+            ],
+            "any; 0B Necrotic Ooze; 1G Bane Alley Broker; 0H Island; 0B Island; 0B Swamp; libs Forest*12",
+            "act_grant 0; choice; pickc 2; settle; to_main 0; recover; chk seen 0,E=0; act_grant 0.1; pay 3,4; recover; settle",
+            "zone 2=H0",
+        ),
+        (
+            "CR 606.3: a borrowed loyalty activation uses the permanent’s turn allowance",
+            &[
+                record!(witness_only "813c19f5-3580-488d-9eee-c7a563def532"),
+                MERCENARIES,
+            ],
+            "any; 0B Robaran Mercenaries; 0B Gideon Blackblade; libs Forest*12",
+            "act_grant 0; t -; settle; recover",
+            "ctr 0:loyalty=1; can_act_grant 0=n",
+        ),
+        (
+            "CR 607.5: pay the cost even without the ability that exiles cards",
+            &[
+                record!(witness_only "a88f3881-4f43-4473-965f-f5c24ae5752f"),
+                OOZE,
+            ],
+            "any; 0B Necrotic Ooze; 1G Bomat Courier; 0H Island; 0B Mountain; libs Forest*12",
+            "act_grant 0; pay 3; settle; recover",
+            "zone 0=G0; zone 2=G0",
+        ),
+        (
+            "CR 607.5a: the borrowed tap ability has no chosen color",
+            &[
+                record!(witness_only "3b4b6af2-f929-4082-a5ae-61a4e074bf14"),
+                OOZE,
+            ],
+            "any; 0B Necrotic Ooze; 1G Silhana Starfletcher; libs Forest*12",
+            "mana 0; req; recover",
+            "tap 0=y",
+        ),
+        (
+            "CR 607.5a: produce restricted mana even without a chosen type",
+            &[
+                record!(witness_only "ae3517db-bb96-4c29-91dc-5bd68683dced"),
+                record!("89ca686a-7c72-4d8f-9290-e89635624a83"),
+            ],
+            "any; 0B Manascape Refractor; 1B Cavern of Souls; libs Forest*12",
+            "mana 0; pick 1; cols U; req; recover",
+            "tap 0=y",
+        ),
+        (
             "CR 613.8b: Kraj applies first in the loop, then the Mercenaries copy its borrowed mana ability",
             &[KRAJ, MERCENARIES, ELVES],
             "any; 0B Experiment Kraj; 0B Robaran Mercenaries; 0B Llanowar Elves; libs Forest*8",
