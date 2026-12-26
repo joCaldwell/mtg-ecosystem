@@ -198,7 +198,9 @@ fn shared_requirements(
     });
     let limits = (0..).zip(&problem.limits).filter(|(_, limit)| {
         let named = |at: &Vec<u32>| at.iter().any(|c| row.allowed.contains(c));
-        limit.wants > 0 && limit.candidates.as_ref().is_none_or(named)
+        (limit.subjects.is_empty() || limit.subjects.contains(&row.subject))
+            && limit.wants > 0
+            && limit.candidates.as_ref().is_none_or(named)
     });
     ends.chain(limits.map(|(at, _)| Requirement::Limit(at)))
         .filter_map(|shared| shared_requirement(problem, shared, labels))
@@ -224,6 +226,15 @@ fn shared_requirement(
             )
         }
         Requirement::Limit(at) => {
+            let limit = problem.limits.get(at as usize)?;
+            if !limit.subjects.is_empty() {
+                let names: Option<Vec<_>> = limit.subjects.iter().map(name).collect();
+                let attacker = name(limit.candidates.as_ref()?.first()?)?;
+                return Some((
+                    attacker,
+                    format!(" must be blocked by {}", names?.join(" or ")),
+                ));
+            }
             let act = match problem.act {
                 Declaration::Attack => "At least one creature must attack",
                 Declaration::Block => "At least one creature must block",

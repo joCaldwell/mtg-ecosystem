@@ -100,6 +100,29 @@ impl<'r, 'a> Ruled<'r, 'a> {
         })
     }
 
+    /// CR 609.4: only the stated evasion ability is disregarded for this pair.
+    pub(crate) fn can_ignore(
+        &self,
+        txn: &RulesTxn,
+        obstacle: CombatObstacle,
+        attacker: ObjectId,
+    ) -> Result<bool, String> {
+        for (live, _, other, says) in self.said(CombatAct::Block) {
+            if *says == (CombatSays::Despite { obstacle })
+                && involves(txn, live, (self.object, CombatAct::Block), other, attacker)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn ignores_walk(&self, walk: KeywordAbility) -> bool {
+        self.said(CombatAct::BeBlocked).any(|(_,_,_,says)| {
+            matches!(says, CombatSays::Despite {obstacle:CombatObstacle::Landwalk{keyword}} if walk.counts_as(*keyword))
+        })
+    }
+
     fn banned(&self, act: CombatAct) -> bool {
         let rules = self.rules.iter().flat_map(|live| &live.rules);
         rules.into_iter().any(|rule| rule.banned() == Some(act))
@@ -124,7 +147,7 @@ fn eligible<'r, 'a>(
         };
         // CR 508.1a, 509.1a: only untapped creatures can be declared as attackers or blockers.
         if object.controller != player
-            || object.tapped
+            || attacking && object.tapped
             || !object.present_on_battlefield()
             || !txn
                 .structural_characteristics(object.id)?
@@ -133,7 +156,9 @@ fn eligible<'r, 'a>(
             continue;
         }
         let mut creature = Ruled::read(txn, live, object.id)?;
-        if creature.banned(act) {
+        if creature.banned(act)
+            || object.tapped && !creature.can_ignore(txn, CombatObstacle::Tapped, object.id)?
+        {
             continue;
         }
         if attacking {
@@ -291,6 +316,7 @@ fn limits<'r, 'a: 'r>(
     let limits = limits.into_iter();
     Ok(limits
         .map(|(candidates, (most, wants))| DeclareLimit {
+            subjects: vec![],
             candidates,
             most,
             wants,
@@ -574,11 +600,44 @@ fn blocks(
         // CR 509.1c: "must be blocked if able", and by exactly so many.
         let mut wants = 0;
         let mut exactly = BTreeMap::<u32, u32>::new();
-        for (.., says) in attacker.said(CombatAct::BeBlocked) {
+        for (live, _, other, says) in attacker.said(CombatAct::BeBlocked) {
             match says {
                 CombatSays::Must {
                     wanted: CombatWanted::One,
-                } => wants += 1,
+                } if *other == CombatOther::Any => wants += 1,
+                CombatSays::Must {
+                    wanted: CombatWanted::One,
+                } => {
+                    let mut subjects = vec![];
+                    for (row, blocker) in problem.rows.iter().zip(&blockers) {
+                        if row.allowed.contains(&(candidate as u32))
+                            && involves(
+                                txn,
+                                live,
+                                (attacker.object, CombatAct::BeBlocked),
+                                other,
+                                blocker.object,
+                            )?
+                        {
+                            subjects.push(row.subject);
+                        }
+                    }
+                    if !subjects.is_empty() {
+                        problem.limits.push(DeclareLimit {
+                            subjects,
+                            candidates: Some(vec![candidate as u32]),
+                            most: None,
+                            wants: 1,
+                        });
+                    }
+                }
+                CombatSays::Must {
+                    wanted: CombatWanted::AtLeast { creatures },
+                } => {
+                    for count in *creatures..=blockers.len() as u32 {
+                        *exactly.entry(count).or_default() += 1;
+                    }
+                }
                 CombatSays::Must {
                     wanted: CombatWanted::Exactly { creatures },
                 } => *exactly.entry(*creatures).or_default() += 1,

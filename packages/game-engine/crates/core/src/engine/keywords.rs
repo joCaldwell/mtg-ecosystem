@@ -100,7 +100,7 @@ impl RulesTxn {
     #[inline]
     fn evasion_prevents_block(
         &self,
-        blocker: ObjectId,
+        blocker: &combat::Ruled,
         attacker: ObjectId,
         keywords: &[KeywordAbility],
     ) -> Result<bool, String> {
@@ -111,7 +111,11 @@ impl RulesTxn {
     // types are current subtypes, independently of the Basic supertype.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn landwalk_prevents_block(&self, attacker: ObjectId, keywords: &[KeywordAbility]) -> bool {
+    fn landwalk_prevents_block(
+        &self,
+        attacker: &combat::Ruled,
+        keywords: &[KeywordAbility],
+    ) -> bool {
         landwalk_prevents_block(self, attacker, keywords)
     }
 }
@@ -249,21 +253,33 @@ fn can_block(
     Ok(!txn.protected_from_object(attacker, blocker)?
         && (!keywords.contains(&KeywordAbility::Flying)
             || txn.has_keyword(blocker, KeywordAbility::Flying)?
-            || txn.has_keyword(blocker, KeywordAbility::Reach)?)
-        && !txn.landwalk_prevents_block(attacker, &keywords)
-        && !txn.evasion_prevents_block(blocker, attacker, &keywords)?
+            || txn.has_keyword(blocker, KeywordAbility::Reach)?
+            || blocker_rules.can_ignore(
+                txn,
+                mtg_contracts::kir::CombatObstacle::Reach,
+                attacker,
+            )?)
+        && !txn.landwalk_prevents_block(attacker_rules, &keywords)
+        && !txn.evasion_prevents_block(blocker_rules, attacker, &keywords)?
         && txn.block_rules_permit(blocker_rules, attacker_rules)?)
 }
 fn evasion_prevents_block(
     txn: &RulesTxn,
-    blocker: ObjectId,
+    blocker_rules: &combat::Ruled,
     attacker: ObjectId,
     keywords: &[KeywordAbility],
 ) -> Result<bool, String> {
     use KeywordAbility as K;
+    let blocker = blocker_rules.object;
     let blocker_keywords = txn.current_keywords(blocker)?;
     let has = |k| keywords.contains(&k);
     if has(K::Shadow) != blocker_keywords.contains(&K::Shadow)
+        && !(has(K::Shadow)
+            && blocker_rules.can_ignore(
+                txn,
+                mtg_contracts::kir::CombatObstacle::Shadow,
+                attacker,
+            )?)
         || (has(K::Horsemanship) && !blocker_keywords.contains(&K::Horsemanship))
     {
         return Ok(true);
@@ -294,15 +310,22 @@ fn evasion_prevents_block(
 }
 fn landwalk_prevents_block(
     txn: &RulesTxn,
-    attacker: ObjectId,
+    attacker_rules: &combat::Ruled,
     keywords: &[KeywordAbility],
 ) -> bool {
+    let attacker = attacker_rules.object;
     let land_types: Vec<_> = keywords
         .iter()
-        .filter_map(|keyword| keyword.basic_landwalk_type())
+        .filter_map(|keyword| {
+            keyword
+                .basic_landwalk_type()
+                .filter(|_| !attacker_rules.ignores_walk(*keyword))
+        })
         .collect();
     let mut walked = vec![];
-    if keywords.contains(&KeywordAbility::Landwalk) {
+    if keywords.contains(&KeywordAbility::Landwalk)
+        && !attacker_rules.ignores_walk(KeywordAbility::Landwalk)
+    {
         let Ok(values) = txn.current_keyword_values(attacker) else {
             return false;
         };

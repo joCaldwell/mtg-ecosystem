@@ -127,7 +127,12 @@ pub enum CombatWanted {
     /// for each of them.
     Every,
     /// CR 509.1c: exactly this many creatures block it.
-    Exactly { creatures: u32 },
+    Exactly {
+        creatures: u32,
+    },
+    AtLeast {
+        creatures: u32,
+    },
 }
 
 #[mtg_de::via_value(crate)]
@@ -190,6 +195,13 @@ pub enum CombatObstacle {
     /// CR 302.6: it hasn't been under its controller's control since their
     /// turn began.
     SummoningSickness,
+    /// CR 509.1a, 609.4, 702.14, 702.17, 702.28.
+    Tapped,
+    Reach,
+    Shadow,
+    Landwalk {
+        keyword: crate::KeywordAbility,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -428,13 +440,14 @@ impl CombatRule {
                 } => match act {
                     Attack => to_player,
                     Block => matches!(other, Any | Creature { .. }),
-                    BeBlocked => *other == Any,
+                    BeBlocked => matches!(other, Any | Creatures { except: false, .. }),
                 },
                 CombatSays::Must {
                     wanted: CombatWanted::Every,
                 } => *act == BeBlocked && matches!(other, Any | Creatures { .. }),
                 CombatSays::Must {
-                    wanted: CombatWanted::Exactly { creatures },
+                    wanted:
+                        CombatWanted::Exactly { creatures } | CombatWanted::AtLeast { creatures },
                 } => *act == BeBlocked && *other == Any && *creatures >= 1,
                 CombatSays::Company { others } => {
                     *act != BeBlocked && *other == Any && *others >= 1
@@ -452,6 +465,15 @@ impl CombatRule {
                 CombatSays::Despite { obstacle } => match obstacle {
                     CombatObstacle::Defender => *act == Attack && *other == Any,
                     CombatObstacle::SummoningSickness => *act == Attack,
+                    CombatObstacle::Tapped => *act == Block && *other == Any,
+                    CombatObstacle::Reach | CombatObstacle::Shadow => {
+                        *act == Block && matches!(other, Any | Creatures { except: false, .. })
+                    }
+                    CombatObstacle::Landwalk { keyword } => {
+                        *act == BeBlocked
+                            && *other == Any
+                            && keyword.counts_as(crate::KeywordAbility::Landwalk)
+                    }
                 },
                 CombatSays::Together { most, wanted } => {
                     *act != BeBlocked
