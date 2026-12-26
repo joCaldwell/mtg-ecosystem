@@ -534,6 +534,7 @@ impl Strategy<'_> {
                     (t.condition.event().and_then(kir::EventPattern::happening)).is_some_and(
                         |one| {
                             one.act == kir::EventAct::Dies
+                                && one.together.is_none()
                                 && !one.thing().is_ref(kir::Ref::AttachedTo)
                         },
                     )
