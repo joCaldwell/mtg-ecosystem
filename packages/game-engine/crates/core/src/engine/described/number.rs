@@ -384,7 +384,10 @@ impl<'a> Binder<'a> {
 
     /// Whether `amount` waits for an X nobody has announced yet (CR 601.2b).
     pub(super) fn waits_for_x(&self, amount: &Amount) -> bool {
-        matches!(self.x, Some((XBound::Unannounced, _)))
+        // CR 107.3m, 603.3d: a trigger reads the entrant's X even
+        // while checking that a mandatory target exists before placement.
+        self.trigger.is_none()
+            && matches!(self.x, Some((XBound::Unannounced, _)))
             && (amount.is_announced_x() || amount.parts().any(|part| self.waits_for_x(part)))
     }
 

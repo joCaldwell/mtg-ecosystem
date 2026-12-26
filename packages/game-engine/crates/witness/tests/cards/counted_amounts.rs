@@ -327,6 +327,13 @@ fn measured_descriptions() {
             "zone 5=H0; zone 6=L0; life 0=37",
         ),
         (
+            "an entry trigger with no target within its cast X leaves no choice",
+            &[record!("b32649cb-bf5c-45fa-86f0-8bf4e8555f06")],
+            "any; 0H Dune Drifter; 0B Plains*2; 0B Swamp; 0G Grizzly Bears; libs Island*4",
+            "cast 0; x 1; pay 1,2,3; settle_stack; recover",
+            "zone 0=B; zone 4=G0",
+        ),
+        (
             "the entry trigger uses mana spent on this permanent",
             &[reclaimer],
             "any; 0H Astelli Reclaimer; 0B Plains*5; 0G Sol Ring; 0G Grizzly Bears",
