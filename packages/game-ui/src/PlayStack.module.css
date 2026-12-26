@@ -122,8 +122,11 @@
 .rows[data-compact] .thumb:not(.round) { display: none; }
 .rows[data-compact] .thumb.round { inline-size: 1.25rem; block-size: 1.25rem; margin-inline: .25rem; }
 .rowText { display: grid; flex: 1; gap: 2px; min-inline-size: 0; line-height: 1.2; }
-.rowName, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rowName { font-size: var(--game-text-body); padding-block-end: 3px; margin-block-end: -3px; }
+.rowName, .counted, .rowSub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rowName, .counted { font-size: var(--game-text-body); padding-block-end: 3px; margin-block-end: -3px; }
+/* A long name gives way, its count never. */
+.rowName:has(.times) { display: flex; }
+.times { flex: none; white-space: pre; }
 .rowSub { color: var(--game-muted); font-size: var(--game-text-small); line-height: 1.45; }
 /* A cost's mana symbols sit inside the line's own height. */
 .rowSub, .facts { --game-mana-size: 1em; }
@@ -170,10 +173,11 @@
 .orderRow:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
 .orderRow[data-dragging] { z-index: 1; cursor: grabbing; background: var(--game-raised); box-shadow: 0 .375rem 1rem rgb(0 0 0 / .5); }
 .orderRow > .row, .stageRow > .row { position: relative; padding-block: .25rem; }
-.orderRow .rowName, .orderRow .rowSub { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.orderRow .rowName, .orderRow .counted, .orderRow .rowSub { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+:is(.orderRow, .stageRow) .rowName:has(.times) { display: block; }
 /* The centred stage's list of triggers to order: the same row, no word broken. */
 .stageRow { display: grid; align-content: center; min-block-size: 2.75rem; }
-.stageRow .rowName, .stageRow .rowSub { overflow: visible; white-space: normal; overflow-wrap: break-word; }
+.stageRow .rowName, .stageRow .counted, .stageRow .rowSub { overflow: visible; white-space: normal; overflow-wrap: break-word; }
 .stageRow .rowSub { --game-mana-size: 1em; color: var(--game-soft); }
 
 /* A target's share of a divided amount: beside its name, and on its ring. */

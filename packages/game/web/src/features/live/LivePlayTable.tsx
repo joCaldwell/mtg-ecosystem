@@ -562,7 +562,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
     phrases: signals.canSpeak ? { ready: signals.phraseReady, speak: signals.speak } : undefined,
   });
 
+  const tableStage = stage.buildStage(stackDecision.stage);
   const { band, deciding, passIdle } = useLiveDecisionBand({
+    stageOpen: !!tableStage?.open,
     scope, own, model, ordered, view, request, asked, draft, binding, explanation, labels,
     current, catching, identity, requestKey, command, status, limit: limit?.(autopilot.flushStops), over, inFlight, answeredFor, pressed, company, nudge: signals.nudge, cursor,
     cardAt, chipNames, opponentCards, seatName, printed, departed, reachable, pick, pairing, declaring,
@@ -643,7 +645,7 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
         : band)} stackSlot={drawers.stackSlot} stackOrder={stackDecision.order} stackDots={over === null ? beat.dots : null} stackFlight={stackFlight} answering={answering} turn={view.turn.number} casts={casts && (replay || over === null || limit) ? { ...casts, log: drawers.logBar, fold: { folded: castsFolded, onToggle: () => onCastsFoldedChange?.(!castsFolded) } } : null}
         selected={NONE} onSelectionChange={() => {}} drawer={drawers.drawer} highlight={drawers.highlight}
         panorama={panorama} focus={focus} onFocusChange={setFocus} keepFocus={pickedHere} rollNotice={rollNotice} revealNotice={revealNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={drawers.alternate}
-        stage={stage.buildStage(stackDecision.stage)}
+        stage={tableStage}
         {...form.overlay} />
       {outs && over === null && <div key={outs.key} className={styles.feedback} role="status"><span>{outs.text}</span></div>}
       {company && <div className={styles.hidden} role="status" aria-live="polite" aria-atomic="true">

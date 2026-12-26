@@ -122,8 +122,6 @@ export interface Row {
   readonly content?: ReactNode;
   /** The options open in the tray from the start. */
   readonly trayed?: boolean;
-  /** The tray waits for a click on its toggle. */
-  readonly shut?: boolean;
   /** The tray's toggle, such as the slot's name: "Modes". */
   readonly trayLabel?: string;
   /** A find field before the options, filtering a long list of them; `start` puts the cursor in it. */
@@ -466,8 +464,12 @@ export function useDecisionRow({
     const barPass = pick.pass !== null && pick.pass === offeredPass(asked);
     // At priority the bar lists nothing (Josh, 2026-12-24): a card is played where
     // it lies, its pile included, and Pass ▾ holds what lies nowhere.
-    const listed = asked.reason.reason === 'priority' ? [] : promptTableOptions(pick, (handle) => reachable.has(handle))
-      .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit) && !(stackDecision.stage?.open && !option.handle));
+    // An open stage of cards holds every choice with its own button. On the table a
+    // lit card is choice enough, unless it is a replacement (CR 616.1): its card
+    // alone doesn't say what happens, so the bar names it too.
+    const listed = asked.reason.reason === 'priority' || stackDecision.stage?.open ? []
+      : promptTableOptions(pick, (handle, { index }) => reachable.has(handle) && asked.candidates[index]?.candidate !== 'replacement')
+      .filter((option) => option.index !== pick.pass && !(stage.galleryOn && option.handle && stage.galleryIds.includes(option.handle)) && !(stackDecision.view && option.hit));
     const slots = pick.single || pick.ordered ? null : namedSlots(asked, explanation);
     const active = slots ? state.armed ?? tableSlotOrder(asked, state.picks)[0] ?? null : null;
     const slotButtons: RowOption[] = (slots ?? []).map(({ slot, name }, i) => ({ id: `slot:${slot}`, label: name, disabled: !current || (asked.shape.shape === 'pick' && takenSlot(asked, asked.shape.slots[slot]!)),
