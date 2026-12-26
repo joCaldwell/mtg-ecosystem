@@ -483,6 +483,12 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 strict,
             )?
         }
+        C::CompletedDungeon(done) => {
+            let who = players::one_of(site, &format!("{path}/who"), &done.who)?;
+            players::those(site, who, &|player| {
+                Ok(Cond::CompletedDungeon { player, name: None })
+            })?
+        }
         C::Designation(held) => players::designation(site, path, held)?,
         C::MaxSpeed(max) => players::max_speed(site, path, max)?,
         C::Status(status) => board::status_clause(site, path, status)?,

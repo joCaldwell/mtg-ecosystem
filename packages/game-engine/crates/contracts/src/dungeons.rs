@@ -17,6 +17,8 @@ use std::sync::LazyLock;
 #[serde(rename_all = "snake_case")]
 pub enum DungeonName {
     LostMineOfPhandelver,
+    DungeonOfTheMadMage,
+    TombOfAnnihilation,
     Undercity,
 }
 
@@ -43,10 +45,16 @@ impl Dungeon {
 
 impl DungeonName {
     /// CR 309.2a, 701.49d. Undercity forbids ordinary entry.
-    pub const OPEN: &'static [Self] = &[Self::LostMineOfPhandelver];
+    pub const OPEN: &'static [Self] = &[
+        Self::LostMineOfPhandelver,
+        Self::DungeonOfTheMadMage,
+        Self::TombOfAnnihilation,
+    ];
     pub fn title(self) -> &'static str {
         match self {
             Self::LostMineOfPhandelver => "Lost Mine of Phandelver",
+            Self::DungeonOfTheMadMage => "Dungeon of the Mad Mage",
+            Self::TombOfAnnihilation => "Tomb of Annihilation",
             Self::Undercity => "Undercity",
         }
     }
@@ -54,6 +62,8 @@ impl DungeonName {
     pub fn rooms(self) -> &'static [Room] {
         match self {
             Self::LostMineOfPhandelver => &MINE,
+            Self::DungeonOfTheMadMage => &MAGE,
+            Self::TombOfAnnihilation => &TOMB,
             Self::Undercity => &UNDERCITY,
         }
     }
@@ -392,6 +402,225 @@ static UNDERCITY: LazyLock<Vec<Room>> = LazyLock::new(|| {
             &[],
             None,
             vec![throne(), shuffle()],
+        ),
+    ]
+});
+
+// CR 118.12a, 101.4. Each player may pay. Only the nonpayers lose life.
+fn unless(act: Act, filter: Pred) -> Vec<Node> {
+    let pay = Pay::may(
+        PlayerExpr::EachPlayer,
+        CostTerm::Things(Things::new(act, filter, 1)),
+    );
+    let others = pay.payers(0, 0, false);
+    vec![
+        Node::Pay(pay).keep(0),
+        Node::If {
+            condition: Cond::Compare {
+                left: Amount::CountPlayers {
+                    players: others.clone(),
+                },
+                cmp: Cmp::AtLeast,
+                right: Amount::fixed(1),
+            },
+            then: Box::new(lose(others, 2)),
+            otherwise: None,
+        },
+    ]
+}
+
+const OFFERINGS: [CardKind; 3] = [CardKind::Creature, CardKind::Artifact, CardKind::Land];
+fn offerings() -> Atom {
+    Atom::AnyType {
+        kinds: OFFERINGS.to_vec(),
+    }
+}
+
+// CR 608.2f, 609.3. Choose distinct permanents filling as many of the
+// three roles as possible, then sacrifice them simultaneously.
+fn oubliette() -> Vec<Node> {
+    let of = OFFERINGS
+        .map(|kind| Pred(vec![Atom::Type { kind }]))
+        .to_vec();
+    vec![
+        Node::Do(Verb::Discard {
+            player: you(),
+            amount: Some(Amount::fixed(1)),
+            up_to: false,
+            random: false,
+            what: None,
+        }),
+        Node::Choose {
+            var: 0,
+            chooser: ChoiceBy::Decision {
+                player: you(),
+                secret: false,
+            },
+            keep: None,
+            domain: ChoiceDomain::Objects {
+                set: SetExpr::battlefield(Pred(vec![
+                    offerings(),
+                    Atom::ControlledBy { player: you() },
+                ])),
+                minimum: Amount::fixed(3),
+                maximum: Amount::fixed(3),
+                together: Some(crate::Together::Each { of }),
+            },
+            body: Box::new(Node::Do(Verb::Sacrifice {
+                player: you(),
+                count: None,
+                up_to: false,
+                what: SetExpr::Pool {
+                    pool: Ref::BoundVar { id: 0 },
+                },
+            })),
+        },
+    ]
+}
+fn atropal() -> Node {
+    let mut token = TokenRecipe::creature(
+        vec![Color::B],
+        vec!["God".into(), "Horror".into()],
+        4.into(),
+        4.into(),
+    );
+    token.name = Some("The Atropal".into());
+    token.legendary = true;
+    token.abilities = PrintedAbilities::of_keywords([KeywordAbility::Deathtouch]);
+    tokens(token, 1)
+}
+
+// CR 608.2g. Both permissions are used during resolution. Only the
+// Lair gives an alternative cost, and its reveal names actual draws.
+fn runestone() -> Vec<Node> {
+    let cards = SetExpr::Past {
+        of: Past::Step { id: 0 },
+        reached: Some(ZoneExpr::Exile),
+        filter: Pred::default(),
+    };
+    vec![
+        Node::Do(Verb::ExileLibraryTop {
+            player: you(),
+            amount: Amount::fixed(2),
+            until: None,
+            linked: false,
+        })
+        .keep(0),
+        Node::Do(Verb::Play {
+            permit: Permit::new(cards, you(), PlayAction::Play),
+        }),
+    ]
+}
+fn lair() -> Vec<Node> {
+    let cards = SetExpr::Past {
+        of: Past::Step { id: 0 },
+        reached: Some(ZoneExpr::Hand { of: you() }),
+        filter: Pred::default(),
+    };
+    vec![
+        draw(3).keep(0),
+        Node::Inspect {
+            var: 1,
+            viewer: you(),
+            source: InspectSource::Objects { set: cards },
+            visibility: InspectVisibility::Public,
+            body: Box::new(Node::Do(Verb::Play {
+                permit: Permit::cast_one(shown(1), you(), PlayPrice::free()),
+            })),
+        },
+    ]
+}
+static TOMB: LazyLock<Vec<Room>> = LazyLock::new(|| {
+    vec![
+        room(
+            "Trapped Entry",
+            "Each player loses 1 life.",
+            &[1, 3],
+            None,
+            vec![lose(PlayerExpr::EachPlayer, 1)],
+        ),
+        room(
+            "Veils of Fear",
+            "Each player loses 2 life unless they discard a card.",
+            &[2],
+            None,
+            unless(Act::Discard, Pred::default()),
+        ),
+        room(
+            "Sandfall Cell",
+            "Each player loses 2 life unless they sacrifice a creature, artifact, or land of their choice.",
+            &[4],
+            None,
+            unless(Act::Sacrifice, Pred(vec![offerings()])),
+        ),
+        room(
+            "Oubliette",
+            "Discard a card and sacrifice a creature, an artifact, and a land.",
+            &[4],
+            None,
+            oubliette(),
+        ),
+        room(
+            "Cradle of the Death God",
+            "Create The Atropal, a legendary 4/4 black God Horror creature token with deathtouch.",
+            &[],
+            None,
+            vec![atropal()],
+        ),
+    ]
+});
+static MAGE: LazyLock<Vec<Room>> = LazyLock::new(|| {
+    vec![
+        room(
+            "Yawning Portal",
+            "You gain 1 life.",
+            &[1],
+            None,
+            vec![gain()],
+        ),
+        room("Dungeon Level", "Scry 1.", &[2, 3], None, vec![scry(1)]),
+        room(
+            "Goblin Bazaar",
+            "Create a Treasure token.",
+            &[4],
+            None,
+            vec![treasure()],
+        ),
+        room(
+            "Twisted Caverns",
+            "Target creature can't attack until your next turn.",
+            &[4],
+            creature(),
+            vec![Node::Do(Verb::SetCombatRules {
+                affects: CombatScope::Target {
+                    target: SetExpr::target(0),
+                },
+                rules: vec![CombatRule::cant(CombatAct::Attack)],
+                until: Until::ControllerNextTurn,
+            })],
+        ),
+        room("Lost Level", "Scry 2.", &[5, 6], None, vec![scry(2)]),
+        room(
+            "Runestone Caverns",
+            "Exile the top two cards of your library. You may play them.",
+            &[7],
+            None,
+            runestone(),
+        ),
+        room(
+            "Muiral's Graveyard",
+            "Create two 1/1 black Skeleton creature tokens.",
+            &[7],
+            None,
+            vec![tokens(skeleton(1, vec![]), 2)],
+        ),
+        room("Deep Mines", "Scry 3.", &[8], None, vec![scry(3)]),
+        room(
+            "Mad Wizard's Lair",
+            "Draw three cards and reveal them. You may cast one of them without paying its mana cost.",
+            &[],
+            None,
+            lair(),
         ),
     ]
 });

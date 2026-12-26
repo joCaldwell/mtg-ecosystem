@@ -12,7 +12,7 @@ fn bottom_room() {
         record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"),
     ];
     let board = "any; 0B Goblin Bombardment; 0B Clattering Skeletons*5; 1H Stifle; 1B Island; libs Forest*6";
-    let walk = "act 0; t p1; pickc 1; choice; pickc -; settle; act 0; t p1; pickc 2; choice; recover; inst 0; settle; act 0; t p1; pickc 3; choice; inst 1; settle; act 0; t p1; pickc 4; pass 4; req; chk room 0=Temple of Dumathoin; recover";
+    let walk = "act 0; t p1; pickc 1; choice; recover; inst 0; choice; pickc -; settle; act 0; t p1; pickc 2; choice; recover; inst 0; settle; act 0; t p1; pickc 3; choice; inst 1; settle; act 0; t p1; pickc 4; pass 4; req; chk room 0=Temple of Dumathoin; recover";
     run_cases(&[
         (
             "walk through Goblin Lair and Dark Pool",
@@ -32,7 +32,9 @@ fn bottom_room() {
             "an earlier visit's final room still resolves",
             cards,
             board,
-            &format!("{walk}; act 0; t p1; pickc 5; choice; recover; pickc -; settle"),
+            &format!(
+                "{walk}; act 0; t p1; pickc 5; choice; recover; inst 0; choice; pickc -; settle"
+            ),
             "hand 0=1; completed 0=1; room 0=Cave Entrance",
         ),
     ]);
@@ -46,16 +48,20 @@ fn taking_initiative() {
     run_cases(&[
         (
             "CR 727.2 three creatures of one player, one transfer",
-            cards,
-            board,
-            &format!("{enter}; to_main 1; atk 10->0,11->0,12->0; blk -; choice; pick 0; settle"),
-            "life 0=34; room 1=Secret Entrance; marks 1=initiative; marks 0=-",
+            &[cards[0], record!("7c885698-69f2-44b5-abfe-9a2833822794")],
+            &format!("{board}; 1B Loot Dispute"),
+            &format!(
+                "{enter}; to_main 1; atk 10->0,11->0,12->0; recover; blk -; choice; pick 0; settle"
+            ),
+            "life 0=34; tok 1=1; room 1=Secret Entrance; marks 1=initiative; marks 0=-",
         ),
         (
             "CR 727.5 the holder ventures again",
             cards,
             board,
-            &format!("{enter}; play 1 pay=6..=9 prio; choice; recover; inst 0; choice; t 1; settle"),
+            &format!(
+                "{enter}; play 1 pay=6..=9 prio; choice; recover; inst 0; choice; t 1; settle"
+            ),
             "room 0=Forge; ctr 1:+1=2; marks 0=initiative",
         ),
         (
@@ -64,6 +70,32 @@ fn taking_initiative() {
             board,
             &format!("{enter}; concede 0; choice; pick 0; settle"),
             "marks 1=initiative; room 1=Secret Entrance; room 0=-",
+        ),
+    ])
+}
+
+#[test]
+fn complete_dungeons() {
+    let cards = &[
+        BONES,
+        BOMBARDMENT,
+        record!("26b53524-9ec5-4ec9-a1e2-73e78959481b"),
+        record!("e1e84b14-c521-4eb7-92ed-bde1131e8662"),
+    ];
+    run_cases(&[
+        (
+            "CR 309.7 the completed Tomb triggers in the graveyard and enables an ability",
+            cards,
+            "any; 0B Goblin Bombardment; 0B Clattering Skeletons*3; 0B Grizzly Bears; 0G Dungeon Crawler; 0B Cloister Gargoyle*2; libs Forest*6",
+            "act 0; t p1; pickc 1; choice; inst 2; settle; act 0; t p1; pickc 2; choice; inst 1; choice; pickc 4; choice; pickc 7; settle; act 0; t p1; pickc 3; choice; opt y; settle; recover",
+            "completed 0=1; zone 5=H0; has_kw 6=Flying; tok 0=1; zone 4=G0",
+        ),
+        (
+            "CR 608.2g decline Runestone Caverns and cast a drawn card free in the Lair",
+            &[BONES, BOMBARDMENT],
+            "any; 0B Goblin Bombardment; 0B Clattering Skeletons*7; 0L Forest*2; 0L Grizzly Bears; 0L Forest*3; libs Forest*3",
+            "act 0; t p1; pickc 1; choice; inst 1; settle; act 0; t p1; pickc 2; choice; pickc -; settle; act 0; t p1; pickc 3; choice; inst 0; settle; act 0; t p1; pickc 4; choice; pickc -; choice; order 0,1; settle; act 0; t p1; pickc 5; choice; inst 0; choice; recover; flag decline; settle; act 0; t p1; pickc 6; choice; pickc -; choice; order 0,1,2; settle; act 0; t p1; pickc 7; choice; recover; pick 1; settle",
+            "completed 0=1; exile=2; hand 0=2; zone 10=B",
         ),
     ])
 }

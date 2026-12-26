@@ -137,6 +137,7 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
             Fact::Is { object, is: filter }
         }
         Cond::Among { player, players } => Fact::Among { player, players },
+        Cond::CompletedDungeon { player, .. } => Fact::Marked { players: player },
         Cond::Marked { players, name, is } => {
             require(
                 name.of_player() && MarkIs::fits(is.as_ref(), *name),
@@ -218,7 +219,7 @@ impl Cond {
     /// life, to activate an ability this gates cannot change the answer.
     pub(super) fn holds_while_paid(&self) -> bool {
         match self {
-            Self::Marked { .. } => true,
+            Self::CompletedDungeon { .. } | Self::Marked { .. } => true,
             Self::Compare { left, right, .. } => {
                 matches!(
                     left,
