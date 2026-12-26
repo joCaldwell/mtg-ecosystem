@@ -89,7 +89,9 @@ function parseCapacity(c: Cursor): CombatRule | null {
     }
     const additional = c.attempt((c): Amount | null => {
       // "an additional creature", "an additional seven creatures", and
-      // "one additional creature" all add to the existing blocking capacity.
+      // "one additional creature" all add to the existing blocking capacity;
+      // blocking fewer is allowed anyway, so "up to" changes nothing.
+      c.words("up", "to");
       c.word("a", "an");
       if (c.word("additional") !== null) return parseCount(c) ?? { amount: "fixed", value: 1 };
       const count = parseCount(c);

@@ -324,7 +324,10 @@ function parseDelayedTrigger(c: Cursor): DelayedHeader | null {
     let trigger: Trigger | null;
     if (nextIndex < 0) trigger = parseTrigger(c);
     else {
-      const withoutNext = tokens.filter((_, index) => index !== nextIndex);
+      // "... and you skip your next draw step" is another instruction.
+      const joined = tokens.findIndex((_, index) => word(index, "and") && word(index + 1, "you"));
+      const header = joined < 0 ? tokens : tokens.slice(0, joined);
+      const withoutNext = header.filter((_, index) => index !== nextIndex);
       const eventCursor = new Cursor(withoutNext);
       trigger = parseTrigger(eventCursor);
       if (!trigger || eventCursor.pos <= nextIndex || (word(0, "at") && trigger.trigger !== "phase"))
@@ -475,7 +478,11 @@ export function parseDelayedSuffix(c: Cursor, effects: Effect[]): Effect[] | nul
     // next-occurrence trigger.
     if (c.isWord("if", "unless", "this", "during", "until"))
       return c.fail("unqualified delayed trigger");
-    if (!c.done() && !c.isPunct(".")) return c.fail("end of delayed instruction");
+    // "... at the beginning of the next end step and you skip your next draw
+    // step": a clause with a subject of its own, done now.
+    const next = c.peek(1);
+    const joined = c.isWord("and") && next?.kind === "word" && !next.possessive && next.value === "you";
+    if (!c.done() && !c.isPunct(".") && !joined) return c.fail("end of delayed instruction");
     const following = c.peek(1);
     // "If X would …, … instead." is a replacement effect of its own (CR
     // 614.1a); it cannot be a condition or continuation of this instruction.

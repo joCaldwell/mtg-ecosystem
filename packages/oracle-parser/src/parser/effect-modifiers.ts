@@ -159,7 +159,7 @@ export const parsePlayerGainAbilities: StepParser = transactionalStep((c, ctx, o
 /** A coordinated subject list has no single subject for a later elided
  * verb, so it leaves none behind. */
 export const parseSubjectList: StepParser = transactionalStep((c, ctx) => {
-  const effects = parseCoordinatedSubjects(c, { parseObjectRef, parsePlayerRef, parsePtModifier, parseGainedAbilities });
+  const effects = parseCoordinatedSubjects(c, { parseObjectRef, parsePlayerRef, parsePtModifier, parseGainedAbilities, parseCantAction });
   if (!effects) return null;
   delete ctx.lastSubject;
   delete ctx.lastPlayer;
@@ -356,7 +356,7 @@ export const parseFight: StepParser = transactionalStep((c) => {
   return [{ effect: "fight", a, b }];
 });
 
-export const parseCant: StepParser = transactionalStep((c) => {
+export const parseCant: StepParser = transactionalStep((c, ctx) => {
   const indefinite = c.isWord("a", "an");
   let what = parseObjectRef(c);
   if (!what) return null;
@@ -373,6 +373,7 @@ export const parseCant: StepParser = transactionalStep((c) => {
   // Explicit targets and definite event references retain their cardinality.
   if (indefinite && what.ref === "filter" && what.count.amount === "fixed" && what.count.value === 1)
     what = { ref: "each", filter: what.filter };
+  ctx.lastSubject = what;
   return [{ effect: "cant", what, action }];
 });
 

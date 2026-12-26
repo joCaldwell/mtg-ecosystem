@@ -19,7 +19,7 @@ import { withinEmblem } from "./emblem-scope.ts";
 import { deferredHalf, parseHalfOwnLife, parseThirdOwnLife, resolveRoundingHere } from "./half-amounts.ts";
 import { parseAmount, parseAmountAdjustment, parseCount, parseCounterSpec, parseEqualTo, parseFilter, parseObjectRef, parseObjectSelection, parsePlayerRef, isTargetedPlayerRef, isPluralPlayerRef, targetSelectionProvenance } from "./refs.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
-import { type EffectContext, type StepParser, skipAlso, parseActor, parseAnnouncementTime, parseObjectRefList, transactionalStep } from "./effect-core.ts";
+import { type EffectContext, type StepParser, skipAlso, parseActor, parseAnnouncementTime, parseObjectRefList, beginsNextInstruction, transactionalStep } from "./effect-core.ts";
 import { parseGainedAbilities } from "./effect-modifiers.ts";
 
 export const parseDraw: StepParser = transactionalStep((c, ctx) => {
@@ -224,6 +224,7 @@ export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   // coordinated verb keeps the stated subject as its damage source.
   const source = parseObjectRef(c) ?? (c.isWord("deals", "deal") ? ctx.lastSubject ?? null : null);
   if (!source) return null;
+  ctx.lastSubject = source;
   // "~ also deals …": one more instruction in sequence (CR 608.2c), as in parseActor.
   skipAlso(c);
   if (c.word("deal", "deals") === null) return null;
@@ -257,8 +258,8 @@ export const parseDamage: StepParser = transactionalStep((c, ctx) => {
   // simultaneous damage instruction, distinct from two sequential deals.
   for (;;) {
     const additional = c.attempt(c => {
-      c.punct(",");
-      return c.word("and") === null ? null : parseFurtherHit(c, source);
+      const listed = c.punct(",");
+      return c.word("and") === null && !listed ? null : parseFurtherHit(c, source);
     });
     if (!additional) break;
     effects.push(additional);
@@ -297,7 +298,9 @@ function parseDamageTarget(c: Cursor): DamageTarget | null {
       // An explicitly stated actor starts the following instruction, not
       // another damage recipient: "...to a creature and you gain 2 life."
       if (previous && player && c.isWord("may", "gain", "gains", "lose", "loses", "draw", "draws", "discard", "discards", "sacrifice", "sacrifices", "create", "creates", "put", "puts", "exile", "exiles", "return", "returns", "tap", "taps", "untap", "untaps", "reveal", "reveals", "shuffle", "shuffles", "scry", "scries", "surveil", "surveils")) return null;
-      return player ?? parseObjectRef(c);
+      if (player) return player;
+      const ref = parseObjectRef(c);
+      return previous && ref && beginsNextInstruction(c, ref) ? null : ref;
     });
     if (!list) return null;
     const refs = list.phrases, first = refs[0];

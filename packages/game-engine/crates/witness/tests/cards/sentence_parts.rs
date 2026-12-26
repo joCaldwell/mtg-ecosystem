@@ -141,3 +141,32 @@ fn an_instead_replaces_only_what_it_names() {
         ),
     ]);
 }
+
+#[test]
+fn a_list_reads_its_verb_once() {
+    run_cases(&[
+        (
+            "CR 115.3: a third target is neither of the other two",
+            &[
+                record!(witness_only "802ff367-e52e-4f79-aa0f-96c45fe477a0"),
+                BEARS,
+                ORNITHOPTER,
+            ],
+            "any; 0H Incremental Growth; 0B Grizzly Bears; 0B Ornithopter*2; 0B Forest*5; libs Forest*8",
+            "cast 0; t 1,2,3; pay 4..=8; settle; recover",
+            "ctr 1:+1=1; ctr 2:+1=2; ctr 3:+1=3",
+        ),
+        (
+            "CR 701.20e: each card looked at goes to a place of its own",
+            &[
+                record!(witness_only "192f3c8a-1120-4f7f-ae0f-fe9bde59cd08"),
+                BEARS,
+                ORNITHOPTER,
+                BOLT,
+            ],
+            "any; 0H Telling Time; 0B Island*2; 0L Grizzly Bears; 0L Ornithopter; 0L Lightning Bolt; libs Forest*8",
+            "cast 0; pay 1,2; to_choice; pickc 4; restore; pickc 5; pickc 3; settle; recover",
+            "zone 4=H0; lib_order 0=5,6,7,8,9,10,11,12,13,3",
+        ),
+    ]);
+}
