@@ -187,6 +187,7 @@ fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
     const SQUIRE: &str = record!("7d079c78-b2a9-444f-ab54-c61c041baa6d");
     const SWANS: &str = record!("b187aeeb-5cf5-4b73-a3ef-f39188d2ba33");
     const INKSHIELD: &str = record!("da93264e-4e04-401a-9809-e4e1056cf604");
+    const SORCERER: &str = record!(witness_only "5e961d15-5972-4e4b-9385-1cd7cd7c6bbe");
     const PALM: &str = record!("dc5dffc8-fac5-4956-bac4-1ad2cc16f6be");
     const CHAINWHIRLER: &str = record!("0342b085-be20-475a-bc38-59b9cb6012e8");
     run_cases(&[
@@ -238,6 +239,28 @@ fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
             "0B Grizzly Bears; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
             "atk 0->1; pass; play 1 pay=2,3 prio; to_choice; pickc 0; settle; blk -; to Main2",
             "life 1=40; life 0=38",
+        ),
+        (
+            "the pending ability still names its source after a return to hand",
+            &[
+                SORCERER,
+                PALM,
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0B Prodigal Sorcerer; 0H Unsummon; 0B Island; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "act 0; t p1; pass; play 3 pay=4,5 prio; pass 3; play 1 t=0 pay=2 prio; to_choice; chk seen 1,0=0; recover; pick 0; settle_stack",
+            "life 1=40; life 0=39",
+        ),
+        (
+            "choosing the returned permanent leaves the old ability's damage alone",
+            &[
+                SORCERER,
+                PALM,
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+            ],
+            "any; 0B Prodigal Sorcerer; 0H Cloudshift; 0B Plains; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "act 0; t p1; pass; play 3 pay=4,5 prio; pass 3; play 1 t=0 pay=2 prio; to_choice; chk offer_count=6; pickc 0; settle_stack",
+            "life 1=39; life 0=40",
         ),
         (
             "beside Inkshield it is a choice only for the hit both can stop",

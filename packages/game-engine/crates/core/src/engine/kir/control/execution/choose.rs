@@ -406,6 +406,30 @@ pub(super) fn step_object_choice(
     if objects.is_empty() && choosing_for_action(txn, &task)? {
         return txn.return_kernel(task.resume);
     }
+    // CR 113.7a, 609.7a: reuse the aliases of a pending ability's source.
+    // A successor in a new zone has no part in this question.
+    if matches!(from, SetExpr::DamageSources { .. }) {
+        for &id in &objects {
+            if txn.current(id).is_ok() {
+                continue;
+            }
+            let handles = txn
+                .state
+                .rules
+                .stack
+                .iter()
+                .filter(|entry| entry.source == Some(id))
+                .find_map(|entry| entry.kind.ability_source_handles());
+            if let Some(handles) = handles {
+                let seats = txn
+                    .seating()
+                    .seats(|seat| handles.get(usize::from(seat.0)).cloned());
+                txn.restore_issued_object_handles(id, &seats)?;
+            } else {
+                txn.capture_trigger_source_handles(id)?;
+            }
+        }
+    }
     if from.shown_cards().is_none() {
         objects = ordered(txn, player, objects);
     }
