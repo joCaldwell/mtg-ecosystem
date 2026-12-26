@@ -208,9 +208,12 @@ fn intrinsic_protection_keys(
             color,
         })
         .collect();
-    if !held.qualities.is_empty() {
-        keys.push(EffectKey::IntrinsicProtectionFromQuality { source: object });
-    }
+    keys.extend((0..).zip(&held.qualities).map(|(quality, _)| {
+        EffectKey::IntrinsicProtectionFromQuality {
+            source: object,
+            quality,
+        }
+    }));
     let from = |player| EffectKey::IntrinsicProtectionFromPlayer {
         source: object,
         player,
@@ -285,7 +288,7 @@ fn damage_application(
             }));
             (Quantity::zero(), d.amount.clone())
         }
-        EffectKey::IntrinsicProtectionFromQuality { source } => {
+        EffectKey::IntrinsicProtectionFromQuality { source, quality } => {
             if d.recipient != (DamageRecipient::Permanent { object: *source })
                 || !txn
                     .current(*source)
@@ -293,13 +296,13 @@ fn damage_application(
             {
                 return Ok(None);
             }
-            // CR 702.16e,g: multiple matching qualities prevent the same damage.
             let damage_source = txn.damage_source_appearance(d)?;
             let Some(quality) =
                 attachments::current_abilities::<KeywordAbility>(txn, *source, None)?
                     .qualities
                     .into_iter()
-                    .find(|q| {
+                    .nth(*quality as usize)
+                    .filter(|q| {
                         q.matches_characteristics(&damage_source.characteristics) == Some(true)
                     })
             else {
@@ -592,9 +595,8 @@ fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
             }),
         _ => None,
     };
-    // CR 122.1c, 702.16e: a shield counter or protection prevents it all.
     let Some(replacement) = replacement else {
-        return Ok(true);
+        return whole_protection(txn, effect);
     };
     let one = matches!(&replacement.event, ReplacedEvent::Damage(event) if !event.each_source);
     let all = matches!(
@@ -606,6 +608,39 @@ fn whole_event(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
             }
     );
     Ok(one && all && !used_up(txn, effect))
+}
+
+/// CR 122.1c, 702.16e: a shield counter or one protection prevents it all.
+/// A player's protection from several qualities or players is several
+/// effects under one key (CR 702.16g-i), so it applies hit by hit.
+fn whole_protection(txn: &RulesTxn, effect: &EffectKey) -> Result<bool, String> {
+    use mtg_contracts::kir::ProtectionFrom;
+    if !matches!(
+        effect,
+        EffectKey::StaticAbility { .. } | EffectKey::Resolved { .. }
+    ) {
+        return Ok(true);
+    }
+    let wanted = |rule: &Rule| matches!(rule, Rule::PlayerKeywords { .. });
+    let rules = txn.rules_now(None, |s| s.player_keywords, wanted)?;
+    let Some(now) = rules.iter().find(|now| now.effect() == *effect) else {
+        return Ok(false);
+    };
+    Ok(match now.rule {
+        Rule::PlayerKeywords {
+            protection: Some(from),
+            ..
+        } => match from {
+            ProtectionFrom::Everything => true,
+            ProtectionFrom::Qualities(qualities) => qualities.len() == 1,
+            ProtectionFrom::Player(who) => {
+                let named = (txn.seating().all()).filter(|player| now.names(txn, who, *player));
+                named.count() == 1
+            }
+            _ => false,
+        },
+        _ => false,
+    })
 }
 
 /// CR 615.7-8: whether applying the effect to one hit can leave less of it

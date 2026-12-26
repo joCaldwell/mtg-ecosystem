@@ -317,7 +317,7 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
     let (source, controller, announced, printed, own) = match key {
         EffectKey::IntrinsicProtectionFromEverything { source }
         | EffectKey::IntrinsicProtectionFromColor { source, .. }
-        | EffectKey::IntrinsicProtectionFromQuality { source }
+        | EffectKey::IntrinsicProtectionFromQuality { source, .. }
         | EffectKey::IntrinsicProtectionFromPlayer { source, .. }
         | EffectKey::ShieldCounter { object: source }
         | EffectKey::StaticAbility {

@@ -268,5 +268,19 @@ fn one_effect_applies_to_the_whole_damage_event() {
             &format!("{blocked}; pick 1; settle; recover"),
             "ctr 0:+1=0; ctr 0:shield=0; zone 0=B",
         ),
+        (
+            "CR 616.1, 702.16g: protections from two qualities are two effects, so one hit can still be redirected",
+            &[
+                record!("2c5c8250-1860-42a1-a335-071f54830d37"),
+                record!("50ddbea3-7ef4-4f6a-83c9-0c3ea1dfa3c9"),
+                record!("0e11792b-7fe5-4208-aa0b-e5d09b2b65fe"),
+                record!("2572add6-c0b1-44bd-8713-1e94e3fe69d6"),
+                record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+                BEARS,
+            ],
+            "any; 0H Pariah; 0H Saving Grace; 0B Baneslayer Angel; 0B Grizzly Bears; 0B Plains*5; 1B Pestilence Demon; 1B Rapacious Dragon; libs Forest*8",
+            "play 0 t=2 pay=4,5,6; to_main 1; pass 3; play 1 t=3 pay=7,8; settle; atk 9->0,10->0; to_choice; pick 1; chk offer_count=3; pick 1; chk offer_count=2; pick 0; settle; recover",
+            "life 0=40; dmg 2=0; dmg 3=3",
+        ),
     ]);
 }
