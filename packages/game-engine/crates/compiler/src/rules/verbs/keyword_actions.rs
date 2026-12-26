@@ -406,6 +406,36 @@ pub(super) fn fight(
     Ok(cx.act(Verb::Fight { first, second }))
 }
 
+/// CR 701.14a, 701.14d: "those creatures fight each other": two targets, or
+/// the two of one group.
+pub(super) fn fight_each_other(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Instruction, Failure> {
+    let set = match what {
+        ast::ObjectRef::Target(_) => printed_set(cx, what, TargetRequirement::Permanent)?,
+        _ => named::name(cx, what, named::Want::Act)?
+            .ok_or_else(|| step("fight-each-other", "participants"))?
+            .set(),
+    };
+    let one = |slot: u32, member| Ref::Target { slot, member };
+    let number = |slot: u32| &cx.program.targets[slot as usize].number;
+    let fighters = match &set {
+        SetExpr::Targets { slots } => match slots.as_slice() {
+            &[slot] if number(slot).fixed() == Some((2, 2)) => {
+                Some((one(slot, Some(0)), one(slot, Some(1))))
+            }
+            &[first, second] if number(first).is_one() && number(second).is_one() => {
+                Some((one(first, None), one(second, None)))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let (first, second) = fighters.ok_or_else(|| step("fight-each-other", "participants"))?;
+    Ok(cx.act(Verb::Fight { first, second }))
+}
+
 /// CR 701.14b: a fighter that is not a creature on the battlefield at
 /// resolution deals and is dealt no damage; the runtime checks both.
 fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Failure> {

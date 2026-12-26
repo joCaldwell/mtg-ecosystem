@@ -134,6 +134,14 @@ pub(super) fn on_battlefield(cx: &StepCx<'_>, named: &named::Referent) -> Result
     Err(operand("object", refused))
 }
 
+/// The target an earlier instruction announced that `object` names.
+pub(super) fn earlier_target(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<u32> {
+    match referent(&references::object(object)?).ok()? {
+        ResolvedRef::Target(target) => slot(cx, target.slot).ok(),
+        _ => None,
+    }
+}
+
 /// The one permanent `object` names when a step acts on it.
 pub(super) fn permanent(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     if references::names_source(object) && cx.context != Context::Spell {

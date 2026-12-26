@@ -84,6 +84,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::TimeTravel(_)
         | E::Attach(_)
         | E::Fight(_)
+        | E::FightEachOther(_)
         | E::GetCounters(_)
         | E::DoubleCounters(_)
         | E::PutCountersOf(_)
@@ -184,7 +185,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::ExchangeLifeTotals(_)
         | E::ExchangeZones(_)
         | E::LookTopMayRevealForMana(_)
-        | E::FightEachOther(_)
         | E::Modal(_)
         | E::ChangeText(_)
         | E::CastLimit(_)
@@ -756,6 +756,10 @@ fn dispatch_combat_and_counters(
         E::Fight(e) => {
             reads_only(s, &["a", "b"])?;
             keyword_actions::fight(cx, &e.a, &e.b)
+        }
+        E::FightEachOther(e) => {
+            reads_only(s, &["what"])?;
+            keyword_actions::fight_each_other(cx, &e.what)
         }
         E::GetCounters(e) => {
             reads_only(s, &["who", "counter", "count", "forEach"])?;

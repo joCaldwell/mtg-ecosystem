@@ -399,7 +399,14 @@ pub(super) fn lower(
     // "you own".
     let owned = matches!(what, ast::ObjectRef::This(this) if this.noun == "card")
         || matches!(what, ast::ObjectRef::Target(target)
-            if target.filter.own == Some(ast::ObjectFilterOwn::You));
+            if target.filter.own == Some(ast::ObjectFilterOwn::You))
+        || referent::earlier_target(cx, what).is_some_and(|slot| {
+            let graveyard = |kind: &kir::TargetKind| {
+                matches!(&kind.place, kir::Place::Cards { zone: kir::ZoneExpr::Graveyard { of } }
+                    if of.is_you())
+            };
+            (cx.program.targets[slot as usize].things.iter()).all(graveyard)
+        });
     let theirs = mover.is_some() && to.owner.as_deref() == Some(&Owner::Their);
     if theirs || yours && (owned || cx.event.your_dead()) {
         place.owner = Some(Box::new(Owner::ItsOwner));

@@ -252,10 +252,6 @@ pub(crate) fn append_spell_effects(
     let _inspections = vars.scope();
     let base = program.instructions.len();
     let mut sentences = effects.iter().peekable();
-    declaration::announce(
-        &mut StepCx::new(program, slots, scope, context, source_block, vars),
-        &mut sentences,
-    )?;
     while let Some(sentence) = sentences.next() {
         if sentence.condition.is_some() || sentence.condition_kind.is_some() {
             return Err(unsupported(
@@ -330,6 +326,13 @@ fn lower_sentence_steps<'a>(
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
         if reads(at..at + 1) {
             cx.x = bound.as_ref();
+        }
+        if declaration::declare(&mut cx, s)? {
+            if cx.x.is_some() && !cx.x_consumed {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            at += 1;
+            continue;
         }
         let taken = piles::lower(
             &mut cx,

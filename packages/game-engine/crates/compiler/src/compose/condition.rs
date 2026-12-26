@@ -229,15 +229,16 @@ fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond
             of.and_then(|of| turn_facts::was_cast(said, of))
                 .ok_or_else(|| refuse("shape"))
         }
-        // CR 400.7: "if this land entered this turn", the source itself.
+        // CR 400.7: "if this land entered this turn".
         Act::Enter => {
             turn_facts::happened::only(said, &["what"]).map_err(refuse)?;
-            let own = turn_facts::happened::named(said.what.as_deref())
-                .is_some_and(crate::references::names_source);
-            let turn = turn_facts::happened::window(said) == Ok(kir::HistoryWindow::Turn);
-            (own && turn)
-                .then(Cond::source_entered)
-                .ok_or_else(|| refuse("subject"))
+            let what = turn_facts::happened::named(said.what.as_deref())
+                .filter(|_| turn_facts::happened::window(said) == Ok(kir::HistoryWindow::Turn))
+                .ok_or_else(|| refuse("subject"))?;
+            Ok(Cond::Satisfies {
+                object: board::named(site, &format!("{path}/what/what"), what, Read::Now)?,
+                filter: kir::Pred(vec![Atom::entered_this_turn(true)]),
+            })
         }
         // CR 500.7, 508.1b: "if that player attacked you during their last turn".
         Act::Attack

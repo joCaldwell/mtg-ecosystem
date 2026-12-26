@@ -204,40 +204,11 @@ impl Walker<'_> {
             Reference::Object(ObjectRef::That(_)) if let Some(role) = self.host_opponent(path) => {
                 self.refer(path.to_owned(), event_object(role));
             }
-            Reference::Object(ObjectRef::It(_) | ObjectRef::That(_) | ObjectRef::Them(_)) => {
-                let (it, one, description) = match reference {
-                    Reference::Object(ObjectRef::That(that)) => {
-                        (false, that.plural.is_none(), Some(that.filter.as_ref()))
-                    }
-                    Reference::Object(ObjectRef::Them(_)) => (false, false, None),
-                    _ => (true, true, None),
-                };
-                let cls = description.and_then(|filter| filter.cls);
-                let types = description
-                    .and_then(|filter| filter.types.as_deref())
-                    .unwrap_or_default();
+            Reference::Object(object) if let Some(anaphor) = Anaphor::printed(path, object) => {
                 let named = match self.cast_spell(path) {
                     Some(cast) => ResolvedRef::Past(Past::Step(cast)),
                     None => {
-                        let found = self.antecedent_at(&Anaphor {
-                            path,
-                            it,
-                            one,
-                            cls,
-                            types,
-                            described: description.is_some_and(|filter| {
-                                cls.is_some()
-                                    || !types.is_empty()
-                                    || filter
-                                        .all_of
-                                        .as_ref()
-                                        .is_some_and(|group| !group.is_empty())
-                                    || filter
-                                        .any_of
-                                        .as_ref()
-                                        .is_some_and(|group| !group.is_empty())
-                            }),
-                        });
+                        let found = self.antecedent_at(&anaphor);
                         let (named, at) = match found {
                             Ok(found) => found,
                             // CR 608.2c: nothing but the choice just made.
@@ -339,12 +310,12 @@ impl Walker<'_> {
                 self.refer(path.to_owned(), ResolvedRef::Past(Past::Picked(vote)));
             }
             // CR 115.1d, 608.2c: "Choose two target creature cards ...
-            // return the chosen cards": the one target group the block
-            // declared, which the target proof ties to its occurrence.
+            // return the chosen cards": what the block declared, which the
+            // target proof ties to its occurrence.
             Reference::Object(ObjectRef::ChoiceResult(choice))
                 if choice.which == ast::ObjectFilterChosenColorWhich::Chosen =>
             {
-                let declared = self.declaration(path, false)?.ok_or_else(|| no("ref:choice-result"))?;
+                let declared = self.chosen_target(path, false)?.ok_or_else(|| no("ref:choice-result"))?;
                 self.refer(path.to_owned(), declared);
             }
             // "They gain haste": a recipient pronoun is "them".

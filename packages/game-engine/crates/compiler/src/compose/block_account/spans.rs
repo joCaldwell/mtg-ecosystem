@@ -335,8 +335,8 @@ pub(super) fn spans(
     {
         // CR 706.3a: one printed "<results> | <instruction>" line per row;
         // the results are the roll's table, checked here, and the
-        // instruction the row's one sentence.
-        if options.len() != rows.len() || rows.iter().any(|row| row.effects.len() != 1) {
+        // instruction all of the row's sentences.
+        if options.len() != rows.len() || rows.iter().any(|row| row.effects.is_empty()) {
             return Err(no("spans:table"));
         }
         let mut base = header.len() + 1;
@@ -354,7 +354,11 @@ pub(super) fn spans(
             add(
                 start,
                 start + body.trim_end().len(),
-                Owner::Fields(vec![format!("{pointer}/{index}/effects/0")]),
+                Owner::Fields(
+                    (0..row.effects.len())
+                        .map(|sentence| format!("{pointer}/{index}/effects/{sentence}"))
+                        .collect(),
+                ),
             );
             base += line.len() + 1;
         }

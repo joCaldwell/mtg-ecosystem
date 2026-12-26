@@ -244,7 +244,7 @@ impl Walker<'_> {
                 }
             }
             // CR 607.2d: the lowerers name it by the choice that is open.
-            P::ChosenPlayer(_) => match self.declaration(path, true)? {
+            P::ChosenPlayer(_) => match self.chosen_target(path, true)? {
                 Some(target) => self.refer(path.to_owned(), target),
                 None => self.evaluated(path.to_owned()),
             },
@@ -307,29 +307,46 @@ impl Walker<'_> {
         Ok(false)
     }
 
-    /// CR 115.1, 608.2c: resolve “chosen” against a unique earlier
-    /// declaration of the correct kind in the same instruction sequence.
-    pub(super) fn declaration(&self, path: &str, player: bool) -> Proof<Option<ResolvedRef>> {
-        let mut declarations = self.out.iter().filter_map(|entry| {
-            let RefEntry::Ref(row) = entry else {
-                return None;
-            };
-            let step = row.path.strip_suffix("/what")?;
-            if !matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
-                || self.paths.player(&row.path).is_some() != player
-                || self.untaken(&row.path, path, player)
-                || self.before(&row.path, path) != Some(true)
-                || !matches!(*row.r#ref, ResolvedRef::Target(_))
-            {
-                return None;
+    /// CR 115.1, 608.2c: the target "the chosen" thing at `path` is, of
+    /// those declared before it. Its noun tells several apart, and a plural
+    /// names them all.
+    pub(super) fn chosen_target(&self, path: &str, player: bool) -> Proof<Option<ResolvedRef>> {
+        let mut declared: Vec<(&str, &ResolvedRef)> = (self.out.iter())
+            .filter_map(|entry| {
+                let RefEntry::Ref(row) = entry else {
+                    return None;
+                };
+                (self.declares(&row.path)
+                    && self.paths.player(&row.path).is_some() == player
+                    && !self.untaken(&row.path, path, player)
+                    && self.before(&row.path, path) == Some(true)
+                    && matches!(*row.r#ref, ResolvedRef::Target(_)))
+                .then_some((&*row.path, &*row.r#ref))
+            })
+            .collect();
+        if declared.len() > 1 {
+            let all = matches!(self.paths.object(path), Some(ast::ObjectRef::ChoiceResult(all))
+                if all.number == ast::ObjectRefCopyResultNumber::Plural);
+            declared.retain(|(at, _)| self.restates(path, at) == Some(true));
+            if all && declared.len() > 1 {
+                let parts = declared.into_iter().map(|(_, of)| of.clone()).collect();
+                return Ok(Some(ResolvedRef::Together(Box::new(ResolvedRefTogether {
+                    parts,
+                }))));
             }
-            Some((*row.r#ref).clone())
-        });
-        let first = declarations.next();
-        if declarations.next().is_some() {
-            return Err(no("ref:declaration-ambiguous"));
         }
-        Ok(first)
+        match declared.as_slice() {
+            [] => Ok(None),
+            [(_, one)] => Ok(Some((*one).clone())),
+            _ => Err(no("ref:ambiguous")),
+        }
+    }
+
+    /// Whether a "choose target ..." prints the target at `at`.
+    pub(super) fn declares(&self, at: &str) -> bool {
+        at.strip_suffix("/what").is_some_and(|step| {
+            matches!(self.paths.effect(step), Some(ast::Effect::DeclareTarget(_)))
+        })
     }
 }
 

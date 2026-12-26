@@ -169,6 +169,34 @@ pub(super) struct Anaphor<'p> {
     pub(super) described: bool,
 }
 
+impl<'p> Anaphor<'p> {
+    /// The anaphor `object`, printed at `path`, is; `None` for a phrase that
+    /// refers back to nothing.
+    pub(super) fn printed(path: &'p str, object: &'p ast::ObjectRef) -> Option<Self> {
+        let (it, one, noun) = match object {
+            ast::ObjectRef::It(_) => (true, true, None),
+            ast::ObjectRef::Them(_) => (false, false, None),
+            ast::ObjectRef::That(that) => (false, that.plural.is_none(), Some(&*that.filter)),
+            _ => return None,
+        };
+        let cls = noun.and_then(|noun| noun.cls);
+        let types = noun
+            .and_then(|noun| noun.types.as_deref())
+            .unwrap_or_default();
+        let any = |group: &Option<Vec<_>>| group.as_ref().is_some_and(|group| !group.is_empty());
+        Some(Self {
+            path,
+            it,
+            one,
+            cls,
+            types,
+            described: noun.is_some_and(|noun| {
+                cls.is_some() || !types.is_empty() || any(&noun.all_of) || any(&noun.any_of)
+            }),
+        })
+    }
+}
+
 /// How prominent a mention is as an antecedent, most prominent first.
 /// CR 608.2c fixes no order; these tiers rank what the printed text acts on
 /// over what it only names, and the source last: an object an earlier

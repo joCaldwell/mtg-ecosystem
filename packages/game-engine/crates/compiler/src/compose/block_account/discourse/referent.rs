@@ -328,6 +328,14 @@ impl Walker<'_> {
         {
             return false;
         }
+        // CR 115.4: "that permanent or player" is nothing an instruction acted
+        // on, which was one or the other.
+        if matches!(named, Named::Produced { .. } | Named::Selection)
+            && matches!(self.paths.object(anaphor.path), Some(ast::ObjectRef::That(that))
+                if that.filter.or_player.is_some())
+        {
+            return false;
+        }
         let types = anaphor.types;
         if anaphor.cls == Some(ast::ObjectFilterCls::Card) && !self.agrees_card(named, at, trigger)
         {
