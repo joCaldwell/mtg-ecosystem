@@ -562,7 +562,7 @@ struct SetAside {
 
 impl SetAside {
     /// Before `step`, or the end of the sentence, lowers.
-    fn at(&mut self, instructions: &mut Vec<Instruction>, step: Option<&ast::Effect>) {
+    fn at(&mut self, instructions: &mut [Instruction], step: Option<&ast::Effect>) {
         let path = step.and_then(crate::references::step_path);
         let half = |whole: &str, half: &str| {
             (path.as_deref())

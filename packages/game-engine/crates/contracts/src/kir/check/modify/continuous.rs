@@ -82,7 +82,7 @@ impl Walk<'_, '_> {
                     && !self.nested_trigger;
                 for exception in exceptions {
                     if let Err(refused) = exception.admitted(printed) {
-                        return kind(&format!("copy exception: {refused}"));
+                        return kind(format!("copy exception: {refused}"));
                     }
                 }
                 Ok(())

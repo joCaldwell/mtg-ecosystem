@@ -227,9 +227,9 @@ impl<'a> Binder<'a> {
         Ok(Resolved::Present(is))
     }
 
-    fn terms<'t>(
+    fn terms(
         &self,
-        txn: &'t RulesTxn,
+        txn: &RulesTxn,
         is: &Pred,
         known: &mut Vec<(Atom, Known)>,
     ) -> Result<Resolved<()>, String> {
