@@ -26,17 +26,19 @@ export function PlayPanel({ children }: { children: ReactNode }) {
 
 /** The panel's scrolling part. It fades out while more lies below, and with
  * `follow` it opens at the end and keeps to it whenever `follow` changes. */
-export function PlayPanelFeed({ label, follow, children, ...rest }: {
+export function PlayPanelFeed({ label, follow, toTop, children, ...rest }: {
   label: string;
   follow?: unknown;
+  toTop?: boolean;
   children: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
   const feed = useRef<HTMLDivElement>(null);
   const following = follow !== undefined;
   useLayoutEffect(() => {
     const el = feed.current;
-    if (el && following) el.scrollTop = el.scrollHeight;
-  }, [follow, following]);
+    if (el && toTop) el.scrollTop = 0;
+    else if (el && following) el.scrollTop = el.scrollHeight;
+  }, [follow, following, toTop]);
   const [below, setBelow] = useState(false);
   const measure = () => {
     const el = feed.current;

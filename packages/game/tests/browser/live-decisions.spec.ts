@@ -11,6 +11,10 @@ test('a room in the Effects panel is selected before Enter submits it', async ({
   const { commands } = await host(page, 'room');
   const panel = page.getByRole('region', { name: 'Dungeons' });
   await panel.getByRole('button', { name: /^Dark Pool/ }).click();
+  await page.getByRole('button', { name: 'Log', exact: true }).click();
+  await expect(panel).toBeHidden();
+  await page.getByRole('button', { name: /^Effects:/ }).click();
+  await expect(panel.getByRole('button', { name: /^Dark Pool/ })).toHaveAttribute('aria-pressed', 'true');
   expect(commands).toHaveLength(0);
   await page.getByRole('button', { name: /^Enter Dark Pool/ }).click();
   await expect.poll(() => commands).toEqual([{ answer: 'pick', picks: [[1]] }]);

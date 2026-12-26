@@ -39,14 +39,28 @@ export function useLiveDrawers({
   // Log and Effects share the side panel: opening one closes the other, and
   // effects beginning never take it from a log the player opened.
   const [logWanted, setLogOpen] = useState(false);
-  const logOpen = logWanted && !choosing;
+  // The player can still consult the log without changing the panel to
+  // restore once their choice is answered.
+  const [consulting, setConsulting] = useState(false);
+  if (!choosing && consulting) setConsulting(false);
+  const logOpen = choosing ? consulting : logWanted;
   // A log line pointed at lights its objects.
   const [logLit, setLogLit] = useState<PlayEffect | null>(null);
   const [panel, setPanel] = useState(() => effectsPanel(effectsAuto, anyEffects));
   const nextPanel = effectsPanelAfter(panel, effectsAuto && !logWanted, anyEffects);
   if (nextPanel !== panel) setPanel(nextPanel);
-  const effectsOpen = choosing || (nextPanel.open && !logOpen);
-  const setEffectsOpen = (open: boolean) => { if (choosing) return; setPanel({ open, any: anyEffects }); if (open) setLogOpen(false); };
+  const effectsOpen = (choosing || nextPanel.open) && !logOpen;
+  const setEffectsOpen = (open: boolean) => {
+    if (choosing) { if (open) setConsulting(false); return; }
+    setPanel({ open, any: anyEffects });
+    if (open) setLogOpen(false);
+  };
+  const toggleLog = () => {
+    setHot(null);
+    if (choosing) return setConsulting(!consulting);
+    if (!logOpen) setEffectsOpen(false);
+    setLogOpen(!logOpen);
+  };
   const logId = useId();
   const logNames = useMemo(() => panelNames(log.seats), [JSON.stringify(log.seats)]);
   const effectsId = useId();
@@ -134,7 +148,7 @@ export function useLiveDrawers({
   // The pointed-at row lights the table, its alike effects joined, as core now states them.
   const lit = useMemo(() => hot ? effectLine(effects, hot) : null, [effects, hot]);
   // The playtester's side panel: bare, filled by its feed; the bar's Effects closes it.
-  const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: () => setLogOpen(false),
+  const drawer = logOpen ? { open: true, id: logId, title: 'Log', bare: true, fill: true, onClose: toggleLog,
     content: <PlayLog turns={log.turns} names={logNames} follow={log.follow} empty={log.empty} since={log.since}
       onLight={(line) => setLogLit(line?.lights ? { id: `log:${line.key}`, text: '', source: { name: '' }, ends: 'ongoing', endsLabel: '', duration: '', cards: line.lights.cards ?? [], seats: line.lights.seats ?? [] } : null)} /> }
     : { open: effectsOpen, id: effectsId, title: 'Effects', bare: true, fill: true, onClose: () => { setEffectsOpen(false); setHot(null); },
@@ -145,7 +159,7 @@ export function useLiveDrawers({
     anyEffects: anyEffects || !!dungeons,
     drawer,
     highlight: effectsOpen ? lit : logOpen ? logLit : null,
-    logBar: { open: logOpen, id: logId, onToggle: () => { if (choosing) return; if (!logOpen) { setEffectsOpen(false); setHot(null); } setLogOpen(!logOpen); } },
+    logBar: { open: logOpen, id: logId, onToggle: toggleLog },
     effectsBar: { count: effects.length + (dungeons?.players.length ?? 0), open: effectsOpen, id: effectsId, onToggle: () => { setEffectsOpen(!effectsOpen); setHot(null); } },
     openEffects: () => setEffectsOpen(true),
     keysOpen, setKeysOpen, alternate, stackSlot, setStackRoom,

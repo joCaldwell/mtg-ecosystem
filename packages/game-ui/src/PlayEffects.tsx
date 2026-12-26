@@ -52,7 +52,7 @@ export function PlayEffects({ dungeons, effects, active, seats, onHover, onShow,
   // With none the open panel says so; a bare box reads as broken.
   if (!dungeons && effects.length === 0) return <p className={styles.empty}>No ongoing effects</p>;
   return <PlayPanel>
-    <PlayPanelFeed key={dungeons?.choosing ? 'choosing' : 'reading'} label="Effects" onPointerLeave={() => onHover?.(null)}>
+    <PlayPanelFeed toTop={!!dungeons?.choosing} label="Effects" onPointerLeave={() => onHover?.(null)}>
       {dungeons && <PlayDungeons panel={dungeons} />}
       {groupEffects(effects).map((group) => {
         const open = !folded[group.label];

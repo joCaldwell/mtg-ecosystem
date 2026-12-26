@@ -62,7 +62,7 @@ export function PlayDungeons({ panel }: { panel: PlayDungeonPanel }) {
     <div className={styles.players}>{panel.players.map(({ id, name, tone, current, completed }) => {
       const open = current?.choosing || expanded === id;
       const total = completed.reduce((n, d) => n + d.count, 0);
-      const heading = <span className={styles.heading}>{current?.plan.name ?? `${total} completed`}<span>{name}</span></span>;
+      const heading = <span className={styles.heading}>{current ? <strong>{current.plan.name}</strong> : `${total} completed`}<span>{name}</span></span>;
       return <div key={id} style={seatTone(tone)}>
         {current && !current.choosing ? <button className={styles.row} type="button" aria-expanded={open}
           onClick={() => setExpanded(open ? null : id)}>{heading}<span className={styles.sub}>{current.plan.rooms[current.room]?.name}</span></button> : heading}
