@@ -388,10 +388,13 @@ impl Walker<'_> {
                 .partition(|(named, at)| {
                     // "Cards equal to the mana value of target permanent"
                     // moves the cards, not the permanent it measures.
+                    // CR 303.4i: creating an attached token likewise
+                    // leaves its host in place, distinct from the token.
                     !matches!(named, Named::Player(_) | Named::Paid(_))
                         && at.starts_with(&inside)
                         && !(matches!(named, Named::Target(_))
-                            && at[inside.len()..].starts_with("amount/"))
+                            && (at[inside.len()..].starts_with("amount/")
+                                || &at[inside.len()..] == "attachedTo"))
                 });
             self.mentions = kept;
             // CR 608.2c: the group a loop runs over is still there after it.
