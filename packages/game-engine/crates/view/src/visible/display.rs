@@ -291,6 +291,8 @@ pub enum ViewFaceLayout {
     ModalDoubleFaced,
     Transforming,
     Adventurer,
+    Omen,
+    Prototype,
     Preparation,
     Split,
 }
@@ -301,8 +303,12 @@ impl From<mtg_contracts::FaceLayout> for ViewFaceLayout {
             mtg_contracts::FaceLayout::Single => Self::Single,
             mtg_contracts::FaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
             mtg_contracts::FaceLayout::Transforming => Self::Transforming,
-            mtg_contracts::FaceLayout::Adventurer => Self::Adventurer,
-            mtg_contracts::FaceLayout::Preparation => Self::Preparation,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Adventure) => Self::Adventurer,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Preparation) => {
+                Self::Preparation
+            }
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Prototype) => Self::Prototype,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Omen) => Self::Omen,
             mtg_contracts::FaceLayout::Split => Self::Split,
         }
     }
@@ -314,8 +320,10 @@ impl From<ViewFaceLayout> for mtg_contracts::FaceLayout {
             ViewFaceLayout::Single => Self::Single,
             ViewFaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
             ViewFaceLayout::Transforming => Self::Transforming,
-            ViewFaceLayout::Adventurer => Self::Adventurer,
-            ViewFaceLayout::Preparation => Self::Preparation,
+            ViewFaceLayout::Adventurer => Self::Inset(mtg_contracts::Inset::Adventure),
+            ViewFaceLayout::Preparation => Self::Inset(mtg_contracts::Inset::Preparation),
+            ViewFaceLayout::Prototype => Self::Inset(mtg_contracts::Inset::Prototype),
+            ViewFaceLayout::Omen => Self::Inset(mtg_contracts::Inset::Omen),
             ViewFaceLayout::Split => Self::Split,
         }
     }
@@ -424,6 +432,8 @@ pub struct VisibleCharacteristics {
     pub snow: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mana_cost: bool,
     pub mana_cost: ManaCost,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub mana_cost_x: u8,
@@ -504,6 +514,7 @@ impl VisibleCharacteristics {
             legendary: self.legendary,
             snow: self.snow,
             hybrid_mana: self.hybrid_mana.clone(),
+            no_mana_cost: self.no_mana_cost,
             mana_cost: self.mana_cost.clone(),
             mana_cost_x: self.mana_cost_x,
             colors: self.colors.clone(),
@@ -531,6 +542,7 @@ impl From<&Characteristics> for VisibleCharacteristics {
             legendary: c.legendary,
             snow: c.snow,
             hybrid_mana: c.hybrid_mana.clone(),
+            no_mana_cost: c.no_mana_cost,
             mana_cost: c.mana_cost.clone(),
             mana_cost_x: c.mana_cost_x,
             colors: c.colors.clone(),

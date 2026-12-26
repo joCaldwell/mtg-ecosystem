@@ -259,6 +259,17 @@ impl Walk<'_, '_> {
 
     /// Whether `what` may be moved `to` a place, and the tiers that do it.
     pub(super) fn admits(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        if let Some(shown) = what.shown_cards()
+            && self
+                .inspected_zone(shown.var)
+                .is_some_and(|zone| zone.outside)
+        {
+            return if *to == Destination::OwnerHand && self.single_vars.contains(&shown.var) {
+                Ok(Tiers::ALL)
+            } else {
+                unaudited("outside card destination")
+            };
+        }
         // A link the source itself carries into exile has no reader.
         if self.links(to) && what.parts().contains(&SetExpr::source()) {
             return unaudited("source exile linked to itself");

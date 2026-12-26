@@ -163,8 +163,7 @@ pub(super) enum ConstructionFault<'a> {
 }
 
 /// `cards` holds every card of the deck with its commanders. Copies are counted
-/// over the deck and `sideboard` together (CR 100.4a), for the cards that compiled, the ones `definition` knows; no card with a
-/// printed exception (CR 100.2a "a deck can have any number of") compiles.
+/// over the deck and `sideboard` together (CR 100.4a), for the cards that compiled.
 pub(super) fn construction_faults<'a>(
     format: FormatId,
     commanders: &[&str],
@@ -195,21 +194,34 @@ pub(super) fn construction_faults<'a>(
         let count = u32::try_from(copies(id)).unwrap_or(u32::MAX);
         faults.push(ConstructionFault::Commanders { count });
     }
-    let mut named = BTreeMap::<&str, u64>::new();
-    let limited = || {
-        cards.iter().chain(sideboard).filter_map(|(id, count)| {
-            let d = definition(id).filter(|d| !d.characteristics.basic)?;
-            Some((*id, d.name.as_str(), *count))
-        })
-    };
-    for (_, name, count) in limited() {
-        *named.entry(name).or_default() += count;
+    // CR 100.2a, 113.6n: all printings of an English name share one
+    // limit. A missing maximum is unlimited, a missing rule uses the format.
+    let mut named = BTreeMap::new();
+    for (id, count) in cards.iter().chain(sideboard) {
+        let Some(d) = definition(id).filter(|d| !d.characteristics.basic) else {
+            continue;
+        };
+        let cap = d
+            .deck_limit
+            .map_or(Some(format.copies), |limit| limit.maximum.map(|n| n.get()));
+        let (total, limit, ids) =
+            named
+                .entry(d.name.as_str())
+                .or_insert((0u64, cap, BTreeSet::new()));
+        *total += count;
+        if *limit != cap {
+            *limit = Some(0);
+        }
+        ids.insert(*id);
     }
-    faults.extend(
-        limited()
-            .filter(|(_, name, _)| named[name] > u64::from(format.copies))
-            .map(|(oracle_id, name, _)| ConstructionFault::Copies { oracle_id, name }),
-    );
+    for (name, (total, limit, ids)) in named {
+        if limit.is_some_and(|cap| total > u64::from(cap)) {
+            faults.extend(
+                ids.into_iter()
+                    .map(|oracle_id| ConstructionFault::Copies { oracle_id, name }),
+            );
+        }
+    }
     faults
 }
 

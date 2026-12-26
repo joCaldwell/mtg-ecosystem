@@ -285,7 +285,7 @@ pub(super) fn terms(
     }
     if adventure.is_some() {
         is.push(Atom::Layout {
-            layout: FaceLayout::Adventurer,
+            layout: FaceLayout::Inset(Inset::Adventure),
         });
     }
     match non_token {

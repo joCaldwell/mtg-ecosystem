@@ -84,6 +84,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   // Only the tree walk observes them, so the other walks keep their streams.
   const treeNodes = new Map([
     ["KeywordInstance", "Keyword"],
+    ["CounterSpec", "Counter"],
     ["Duration", "Duration"],
     ["EffectGrantPlayPermissionDuration", "PermissionDuration"],
     ["CardPlayInstructionAlternativeCost", "PlayCost"],

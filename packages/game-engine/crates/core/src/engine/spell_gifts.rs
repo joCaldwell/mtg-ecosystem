@@ -300,7 +300,10 @@ impl GivenOption {
     /// The save check: the option is what its card gives a spell with this
     /// `definition`. It reads no permanent, which may be gone.
     pub(super) fn valid(&self, txn: &RulesTxn, definition: &Definition) -> bool {
-        (self.printed(txn)).is_some_and(|given| self.option == priced(given, definition))
+        self.printed(txn)
+            .and_then(|given| priced(given, definition))
+            .as_ref()
+            == Some(&self.option)
     }
 }
 
@@ -350,10 +353,10 @@ pub(super) fn any_timed(txn: &RulesTxn) -> Result<bool, String> {
 }
 
 /// The option a gift is for a spell with this `definition`.
-fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
+fn priced(given: &SpellOptionGift, definition: &Definition) -> Option<CastOption> {
     let mut option = (*given.option).clone();
     if option.cost().own_mana() {
-        let own = definition.characteristics.mana_cost.clone();
+        let own = definition.characteristics.payable_cost()?;
         (option.price.0.iter_mut()).for_each(|cost| cost.mana = Some(own.clone().into()));
     }
     // CR 118.9, 202.3: "life equal to its mana value".
@@ -363,7 +366,7 @@ fn priced(given: &SpellOptionGift, definition: &Definition) -> CastOption {
             *term = CostTerm::Life(CostN::Is(Amount::Fixed { value }));
         }
     }
-    option
+    Some(option)
 }
 
 /// CR 702.103b: the spells a cast can still be.
@@ -446,12 +449,9 @@ pub(super) fn given_options(
     instead: bool,
 ) -> Result<Vec<KeyedOption<'static>>, String> {
     let mut options: Vec<KeyedOption<'static>> = vec![];
-    let no_mana_cost = definition.characteristics.front_face_mana_value.is_some();
     let wanted = |gift: &SpellRuleGift| {
         matches!(gift, SpellRuleGift::Option(given)
-            if (instead || !given.option.alternative())
-                // CR 118.6: a spell without a mana cost can't repeat it.
-                && !(given.option.cost().own_mana() && no_mana_cost))
+            if instead || !given.option.alternative())
     };
     let mut gifts = vec![];
     for (key, grant) in cast.grants(txn, wanted)? {
@@ -478,7 +478,10 @@ pub(super) fn given_options(
         }
     }
     for ((key, grant), gift) in gifts {
-        let option = priced(gift, definition);
+        // CR 118.6: printed and installed gifts alike may repeat only an existing price.
+        let Some(option) = priced(gift, definition) else {
+            continue;
+        };
         let given = GivenOption {
             grant,
             key,

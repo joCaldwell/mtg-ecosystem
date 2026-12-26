@@ -332,9 +332,9 @@ pub(crate) fn change_definition(definition: &mut Definition, changes: &[CopyExce
         change_face(&mut room.locked, changes);
         change_face(&mut room.unlocked, changes);
     }
-    if (definition.room.is_some() || definition.transforms())
-        && let Some(back) = definition.back_face.as_deref_mut()
-    {
+    // The copy basis already selected which parts survive (CR 707.8a,
+    // 719.3d). Exceptions must reach every retained part, including a prototype.
+    if let Some(back) = definition.back_face.as_deref_mut() {
         change_face(back, changes);
     }
 }
@@ -433,6 +433,7 @@ pub(super) fn change_characteristics(
             }
             CopyException::Colors { colors } => characteristics.colors = colors.clone(),
             CopyException::NoManaCost {} => {
+                characteristics.no_mana_cost = true;
                 characteristics.mana_cost = ManaCost::default();
                 characteristics.hybrid_mana.clear();
                 characteristics.mana_cost_x = 0;

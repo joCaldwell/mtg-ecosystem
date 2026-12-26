@@ -248,7 +248,7 @@ impl FaceDown {
     pub(super) fn mana_turn_up(self, front: &Characteristics) -> bool {
         match self {
             Self::Cloaked | Self::Manifested => {
-                front.has_type(CardKind::Creature) && !front.has_type(CardKind::Land)
+                front.has_type(CardKind::Creature) && front.payable_cost().is_some()
             }
             Self::Cast | Self::Disguised | Self::Turned | Self::Listed(_) => false,
         }

@@ -37,7 +37,7 @@ impl PhasingSchedule {
     /// indirectly (702.26h). Every selected object must be a present
     /// battlefield incarnation.
     fn phase_out(
-        &mut self,
+        &self,
         game: &RulesTxn,
         objects: &[ObjectId],
     ) -> Result<Vec<(ObjectId, PhaseReturn)>, String> {
@@ -92,25 +92,24 @@ impl PhasingSchedule {
                 current = *attached_to;
             }
         }
-        self.members
-            .extend(changes.iter().map(|(&id, &status)| (id, status)));
         Ok(changes.into_iter().collect())
     }
 
     /// CR 502.1, 702.26a: what `active` controlled as it phased out phases in
     /// during their untap step. CR 702.26n: so does what is due, or becomes so
     /// as the turn begins (`TurnAdvance::began`).
-    pub fn phase_in_at_untap(
-        &mut self,
+    fn returning(
+        &self,
         game: &RulesTxn,
         active: Option<PlayerId>,
         began: &[PlayerId],
     ) -> Vec<ObjectId> {
-        self.members
-            .retain(|id, _| game.zone(*id) == Some(Zone::Battlefield));
         let mut attachments = BTreeMap::<ObjectId, Vec<ObjectId>>::new();
         let mut ready = BTreeSet::new();
         for (&id, &status) in &self.members {
+            if game.zone(id) != Some(Zone::Battlefield) {
+                continue;
+            }
             match status {
                 PhaseReturn::Direct {
                     controller_at_phase_out: player,
@@ -133,9 +132,6 @@ impl PhasingSchedule {
                     }
                 }
             }
-        }
-        for id in &ready {
-            self.members.remove(id);
         }
         ready.into_iter().collect()
     }
@@ -181,7 +177,12 @@ impl RulesTxn {
 
     #[inline]
     pub(super) fn apply_phase_out(&mut self, objects: &[ObjectId]) -> Result<EventFacts, String> {
-        apply_phase_out(self, objects)
+        let phased = self.phase_out_members(objects)?;
+        apply_members(self, &phased, &[])?;
+        Ok(EventFacts {
+            phased,
+            ..Default::default()
+        })
     }
 
     /// Test boards phase permanents out through the same event, committed
@@ -194,14 +195,35 @@ impl RulesTxn {
     ) -> Result<CommittedBatch, String> {
         phase_out_permanents(self, objects)
     }
+}
 
-    #[inline]
-    pub(super) fn phase_in_for_next_untap(
-        &mut self,
-        began: &[PlayerId],
-    ) -> Result<Vec<ObjectId>, String> {
-        phase_in_for_next_untap(self, began)
+/// CR 502.1, 702.26a, g–h: both directions use the same snapshot.
+/// Returning grantors cannot change which permanents phase out this step.
+pub(super) fn at_untap(
+    txn: &mut RulesTxn,
+    began: &[PlayerId],
+    facts: &mut EventFacts,
+) -> Result<Vec<ObjectId>, String> {
+    let rules = &txn.state.rules;
+    let schedule = txn.installed_phasing();
+    let returning = schedule.returning(txn, rules.active, began);
+    let mut direct = vec![];
+    for card in rules.battlefield_cards() {
+        let object = &rules.objects[card];
+        if Some(object.controller) == rules.active
+            && object.present_on_battlefield()
+            && txn.has_keyword(object.id, KeywordAbility::Phasing)?
+        {
+            direct.push(object.id);
+        }
     }
+    if !direct.is_empty() {
+        facts.phased = schedule.phase_out(txn, &direct)?;
+    }
+    if !facts.phased.is_empty() || !returning.is_empty() {
+        apply_members(txn, &facts.phased, &returning)?;
+    }
+    Ok(returning)
 }
 
 /// CR 702.26n: a turn of each player in `began` would have begun, but no untap
@@ -353,12 +375,15 @@ fn validate_phasing_state(txn: &RulesTxn) -> Result<(), String> {
 /// CR 702.26b, d, g, h: the closure phases out at once. Every holder of a
 /// member's last-known facts is refreshed first (CR 608.2h), so an ability
 /// whose source phased out reads it as it last existed.
-fn apply_phase_out(txn: &mut RulesTxn, objects: &[ObjectId]) -> Result<EventFacts, String> {
-    let members = txn.phase_out_members(objects)?;
-    for &(id, _) in &members {
+fn apply_members(
+    txn: &mut RulesTxn,
+    members: &[(ObjectId, PhaseReturn)],
+    ids: &[ObjectId],
+) -> Result<(), String> {
+    for &(id, _) in members {
         txn.retain_source_lki(id, false)?;
     }
-    for &(id, status) in &members {
+    for &(id, status) in members {
         txn.rules_mut()
             .objects
             .get_mut(&id.card)
@@ -366,24 +391,7 @@ fn apply_phase_out(txn: &mut RulesTxn, objects: &[ObjectId]) -> Result<EventFact
             .phased_out = Some(status);
         txn.remove_from_combat(id);
     }
-    // CR 702.26d, 611.2b: a phased-out source no longer satisfies an
-    // "as long as" duration, which ends and stays ended.
-    txn.reconcile_controllers()?;
-    Ok(EventFacts {
-        phased: members,
-        ..Default::default()
-    })
-}
-fn phase_in_for_next_untap(
-    txn: &mut RulesTxn,
-    began: &[PlayerId],
-) -> Result<Vec<ObjectId>, String> {
-    let mut schedule = txn.installed_phasing();
-    if schedule.members.is_empty() {
-        return Ok(vec![]);
-    }
-    let ids = schedule.phase_in_at_untap(txn, txn.state.rules.active, began);
-    for id in &ids {
+    for id in ids {
         let lost_host = txn.lost_host(txn.current(*id)?);
         let returning = txn.rules_mut().objects.get_mut(&id.card).unwrap();
         returning.phased_out = None;
@@ -396,9 +404,9 @@ fn phase_in_for_next_untap(
         }
     }
     txn.reconcile_controllers()?;
-    for &id in &ids {
+    for &id in ids {
         last_known::forget_undone(txn.rules_mut(), id);
         tokens::settle_entry(txn, id, tokens::Entry::PhasedIn)?;
     }
-    Ok(ids)
+    Ok(())
 }

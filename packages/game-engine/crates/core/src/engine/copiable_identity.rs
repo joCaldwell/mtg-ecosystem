@@ -294,7 +294,7 @@ pub(in crate::engine) fn definition(txn: &RulesTxn, card: CardId) -> Result<&Def
                 .prepared
                 .catalog
                 .definition_by_oracle_id(prepare_oracle_id)
-                .filter(|d| d.layout == FaceLayout::Preparation)
+                .filter(|d| d.layout == FaceLayout::Inset(mtg_contracts::Inset::Preparation))
                 .and_then(|d| d.back_face.as_deref())
                 .ok_or_else(|| "missing prepare spell".into());
         }

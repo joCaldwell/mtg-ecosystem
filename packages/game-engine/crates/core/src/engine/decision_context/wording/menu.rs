@@ -789,7 +789,9 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                     },
                 },
                 InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
-                InspectSource::Objects { .. } | InspectSource::Search { .. } => return None,
+                InspectSource::Outside { .. }
+                | InspectSource::Objects { .. }
+                | InspectSource::Search { .. } => return None,
             }
         }
         Node::Perform { action, body, .. } => match action {

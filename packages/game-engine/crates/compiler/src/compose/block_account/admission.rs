@@ -370,7 +370,10 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
             "paired-with",
             paired_with.is_some() && keyword.keyword != "partner with",
         ),
-        ("prototype", prototype.is_some()),
+        (
+            "prototype",
+            prototype.is_some() && keyword.keyword != "prototype",
+        ),
         ("variable-constraints", variable_constraints.is_some()),
     ] {
         if printed {

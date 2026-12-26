@@ -1,6 +1,7 @@
 import type { Observation, PrintedFace } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
+import { costText } from '../mana/cost.ts';
 import { protectionText } from './live-effects.ts';
 import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
@@ -225,14 +226,18 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   // CR 707.9b: colours a copy exception sets (eternalize, embalm) are not
   // the printing's: the face carries them as an indicator, as they are now.
   const set = object.copy_exceptions?.recolored?.length ? object.copy_exceptions.recolored : undefined;
-  const recolored = set ? c?.colors ?? set : [];
+  // CR 719.3: a prototype has one printing, with the selected mana
+  // cost and colours in its current characteristics, including copies.
+  const selected = faces?.layout === 'prototype'
+    || (copied && card?.faces.length === 1 && face?.mana_cost && !c?.hybrid_mana?.length && !c?.mana_cost_x) ? c : null;
+  const recolored = selected ? selected.colors : set ? c?.colors ?? set : [];
   const shown = (f: PrintedFace, own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
     name: f.name,
     ...printingImage(printed, object, f, images),
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
-    manaCost: object.copy_exceptions?.no_mana_cost ? null : f.mana_cost ?? null,
+    manaCost: object.copy_exceptions?.no_mana_cost || (own && c?.no_mana_cost) ? null : selected ? costText(selected.mana_cost) : f.mana_cost ?? null,
     typeLine: own && typeLine && object.copy_exceptions ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,

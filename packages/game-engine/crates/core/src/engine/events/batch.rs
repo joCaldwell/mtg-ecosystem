@@ -20,6 +20,33 @@ mod apply;
 mod commit;
 mod facts;
 
+impl EventGroup {
+    /// CR 701.24c: the shuffle follows the move even if a replacement
+    /// diverts the card. The spell's controller need not own the library.
+    pub(in crate::engine) fn move_and_shuffle(
+        object: ObjectId,
+        destination: Zone,
+        player: PlayerId,
+    ) -> Self {
+        Self::Ordered {
+            children: vec![
+                Self::Occurrence {
+                    proposed: ProposedEvent::Move {
+                        object,
+                        destination,
+                    },
+                },
+                Self::Occurrence {
+                    proposed: ProposedEvent::ShuffleLibrary {
+                        player,
+                        except: vec![],
+                    },
+                },
+            ],
+        }
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(crate) fn commit(
@@ -154,19 +181,21 @@ fn move_object_for(
     destination: Zone,
     cause: BatchCause,
 ) -> Result<MoveOutcome, String> {
-    match txn.commit(
-        ProposedEvent::Move {
+    let group = EventGroup::Occurrence {
+        proposed: ProposedEvent::Move {
             object,
             destination,
         },
-        cause,
-    )? {
-        EventFacts {
-            movement: Some(movement),
-            ..
-        } => Ok(movement),
-        _ => Err("movement outcome invariant".into()),
-    }
+    };
+    let batch = txn.commit_batch(cause, group)?;
+    let path: &[u32] = match batch.group {
+        EventGroup::Ordered { .. } => &[0],
+        _ => &[],
+    };
+    batch
+        .result(path)
+        .and_then(|facts| facts.movement.clone())
+        .ok_or_else(|| "movement outcome invariant".into())
 }
 
 #[cfg(any(test, feature = "testkit"))]

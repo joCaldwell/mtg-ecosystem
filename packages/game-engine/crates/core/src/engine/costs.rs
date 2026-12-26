@@ -81,12 +81,14 @@ impl LockedChange {
         }
         if change.own_mana_cost {
             // CR 202.1b, 118.6: an object can have no mana cost.
-            if let Some(object) = maker.id()
-                && let values = &txn.copiable_definition(object)?.characteristics
-                && values.front_face_mana_value.is_none()
-            {
-                *by.mana_mut() = values.mana_cost.clone();
-            }
+            let Some(object) = maker.id() else {
+                return Ok(None);
+            };
+            let values = &txn.copiable_definition(object)?.characteristics;
+            let Some(cost) = values.payable_cost() else {
+                return Ok(None);
+            };
+            by.mana_mut().clone_from(cost);
         }
         if let Some(amount) = &change.for_each {
             // Before the targets it changes nothing yet.

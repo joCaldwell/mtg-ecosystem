@@ -30,12 +30,12 @@ import { stageCatalog } from "../src/printings.ts";
 const fixtures = new URL("../../game-engine/tests/fixtures/", import.meta.url);
 const read = (file: string) => JSON.parse(readFileSync(new URL(file, fixtures), "utf8"));
 const table = read("format-decks.json") as {
-  cards: Record<string, string>; unplayable: Omit<ScryfallCard, "layout">[];
+  cards: Record<string, string>;
   decks: { name: string; format: string; cards: Record<string, number>; sideboard?: Record<string, number>; commander: string | null; problems: [string, string | null][] }[];
 };
 function cardDb(path = ":memory:", extra: ScryfallCard[] = []) {
   const db = openDb(path);
-  ingestCards(db, [...Object.values(table.cards).map(id => read(`cards/${id}.json`).source), ...table.unplayable.map(card => ({ layout: "normal", ...card })), ...extra]);
+  ingestCards(db, [...Object.values(table.cards).map(id => read(`cards/${id}.json`).source), ...extra]);
   return db;
 }
 
@@ -55,7 +55,7 @@ test("each format refuses what its row says, the deck page and the engine alike"
 
   const names = (query: string) => search(db, OWNER, query).cards.map(c => c.name);
   assert.deepEqual([names("banned:modern"), names("restricted:vintage"), names("f:vintage t:sorcery")], Array(3).fill(["Treasure Cruise"]));
-  assert.deepEqual(names("f:pioneer t:creature"), ["Llanowar Elves"]);
+  assert.deepEqual(names("f:pioneer t:creature").sort(), ["Llanowar Elves", "Rat Colony", "Seven Dwarves"]);
   db.close();
 });
 

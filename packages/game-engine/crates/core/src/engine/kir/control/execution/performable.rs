@@ -260,7 +260,12 @@ fn performable(
             body,
             ..
         } => match (source, visibility) {
-            (InspectSource::LibraryTop { .. } | InspectSource::Hand { .. }, _) => txn
+            (
+                InspectSource::LibraryTop { .. }
+                | InspectSource::Hand { .. }
+                | InspectSource::Outside { .. },
+                _,
+            ) => txn
                 .inspected_cards(task, viewer, source)?
                 .is_some_and(|(_, cards, _, _)| !cards.is_empty()),
             // CR 701.23a, 701.23g: a player may search an empty library.

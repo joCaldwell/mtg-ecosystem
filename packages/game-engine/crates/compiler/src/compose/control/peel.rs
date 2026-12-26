@@ -875,6 +875,14 @@ fn peel_step<'e>(
 ) -> Result<(), Failure> {
     let start = steps.len();
     match step {
+        // CR 400.11: the optional reveal and its import are one selection.
+        ast::Effect::OptionalGroup(group)
+            if matches!(group.steps.first(), Some(ast::Effect::Reveal(reveal))
+                if matches!(&*reveal.what, ast::ObjectRef::Filter(pick)
+                    if pick.filter.outside_game.is_some())) =>
+        {
+            steps.push((step.clone(), step));
+        }
         // CR 608.2d, 701.20a: "you may reveal a [filter] card from among
         // them and put it into your hand" is one choice among a library
         // prefix's cards with a minimum of zero, revealed, then the moves of

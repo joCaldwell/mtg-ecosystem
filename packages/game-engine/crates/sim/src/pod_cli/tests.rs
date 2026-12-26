@@ -180,25 +180,24 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
         .values()
         .map(|id| read(format!("cards/{}.json", id.as_str().unwrap())))
         .collect();
-    let raws: Vec<_> = raws.iter().map(String::as_str).collect();
+    let mut raws: Vec<_> = raws.iter().map(String::as_str).collect();
+    raws.push(include_str!(
+        "../../../../tests/fixtures/cards/dda9ac6c-1ab2-4f77-b499-f03d587163d8.json"
+    ));
     let (art, _) = bulk_artifact(witness_catalog(&raws), [&[]; 4]);
-    let unplayable = &table["unplayable"][0];
     let mut played = None;
     for deck in table["decks"].as_array().unwrap() {
         let format = FormatId::parse(deck["format"].as_str().unwrap()).unwrap();
         let name_of = |id: &str| match compiled.iter().find(|(_, known)| *known == id) {
             Some((name, _)) => name.as_str(),
-            None => unplayable["name"].as_str().unwrap(),
+            None => panic!("unknown format fixture"),
         };
         let cards = deck["cards"].as_object().unwrap();
         let beside = deck["sideboard"].as_object().into_iter().flatten();
         let rows: Vec<_> = (cards.iter().map(|card| (card, DeckRole::Main)))
             .chain(beside.map(|card| (card, DeckRole::Sideboard)))
             .map(|((name, quantity), pile)| DynamicDeckEntry {
-                oracle_id: (compiled.get(name).unwrap_or(&unplayable["oracle_id"]))
-                    .as_str()
-                    .unwrap()
-                    .into(),
+                oracle_id: compiled[name].as_str().unwrap().into(),
                 quantity: quantity.as_u64().unwrap() as u32,
                 role: if deck["commander"] == **name {
                     DeckRole::Commander
@@ -218,7 +217,6 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
                 other => panic!("{other:?}"),
             })
             .collect();
-        let mut missing = vec![];
         for gap in &report.card_gaps {
             for issue in &gap.issues {
                 let code = match issue.code {
@@ -227,10 +225,6 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
                     Card::Restricted => "restricted",
                     Card::NotLegal => "not_legal",
                     Card::ColorIdentity => "color_identity",
-                    Card::ArchiveMissing => {
-                        missing.push(gap.oracle_id.as_str());
-                        continue;
-                    }
                     other => panic!("{other:?}"),
                 };
                 problems.push(serde_json::json!([code, name_of(&gap.oracle_id)]));
@@ -238,14 +232,34 @@ fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
         }
         problems.sort_by_key(|problem| problem.to_string());
         assert_eq!(serde_json::json!(problems), deck["problems"], "{deck}");
-        let unplayed = cards.contains_key(unplayable["name"].as_str().unwrap());
-        assert_eq!(!missing.is_empty(), unplayed, "{deck}");
         played.get_or_insert((format, rows));
     }
     let (format, rows) = played.unwrap();
     let pod = |players| Seating::of(players).unwrap().seats(|_| rows.clone());
     assert!(DynamicPodTemplate::admit(&art, format, &pod(3)).is_err());
-    let tpl = DynamicPodTemplate::admit(&art, format, &pod(2)).unwrap();
+    let mut registered = pod(2);
+    let island = compiled["Island"].as_str().unwrap();
+    registered[0].push(DynamicDeckEntry {
+        oracle_id: island.into(),
+        quantity: 1,
+        role: DeckRole::Sideboard,
+    });
+    let tpl = DynamicPodTemplate::admit(&art, format, &registered).unwrap();
+    assert!(
+        tpl.catalog()
+            .catalog()
+            .definition_by_oracle_id(island)
+            .is_none()
+    );
+    registered[1].push(DynamicDeckEntry {
+        oracle_id: "dda9ac6c-1ab2-4f77-b499-f03d587163d8".into(),
+        quantity: 1,
+        role: DeckRole::Main,
+    });
+    assert!(
+        matches!(DynamicPodTemplate::admit(&art, format, &registered),
+        Err(mtg_core::DynamicAdmissionError::DeckGaps { decks }) if decks.iter().all(|d| d.deck_issues.contains(&Deck::OutsideWithSideboard)))
+    );
     let opened = tpl.prepare(PlayerId(0), [5; 32], 0).unwrap().prepared;
     let game = mtg_core::Game::new(opened);
     assert!(

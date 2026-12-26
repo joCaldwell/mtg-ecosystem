@@ -186,7 +186,7 @@ impl RulesTxn {
         &'a self,
         sources: Option<&'a [CardId]>,
     ) -> Result<Vec<HeldStatic<'a>>, String> {
-        held_where(self, sources, |_| true)
+        held_where(self, sources, false, |_| true)
     }
 
     /// Those of [`Self::held_statics`] that are `wanted`.
@@ -195,7 +195,7 @@ impl RulesTxn {
         sources: Option<&'a [CardId]>,
         wanted: impl Fn(&HeldStatic<'a>) -> bool,
     ) -> Result<Vec<HeldStatic<'a>>, String> {
-        held_where(self, sources, wanted)
+        held_where(self, sources, false, wanted)
     }
 
     /// The line that says the static ability `key`, by its place on the face
@@ -218,13 +218,14 @@ impl RulesTxn {
     }
 
     /// CR 604.1, 611.3a: the rules `wanted` takes of the static abilities
-    /// that work now and whose conditions hold.
+    /// that work now and whose conditions hold, including those that
+    /// function in the graveyard (CR 113.6, 702.52a).
     pub(in crate::engine) fn static_rules<'a>(
         &'a self,
         sources: Option<&'a [CardId]>,
         wanted: impl Fn(&Rule) -> bool,
     ) -> Result<Vec<HeldRule<'a>>, String> {
-        let held = held_where(self, sources, |held| {
+        let held = held_where(self, sources, true, |held| {
             held.rule().is_some_and(|(rule, _)| wanted(rule))
         })?;
         let mut rules = vec![];
@@ -255,7 +256,7 @@ impl RulesTxn {
         &self,
         key: StaticKey,
     ) -> Result<Option<HeldStatic<'_>>, String> {
-        Ok(held_where(self, None, |held| held.key == key)?.pop())
+        Ok(held_where(self, None, true, |held| held.key == key)?.pop())
     }
 
     /// The static abilities the values of `source` print that work in
@@ -422,11 +423,12 @@ impl<'a> Screen<'a> {
 fn held_where<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
+    graveyard: bool,
     wanted: impl Fn(&HeldStatic<'a>) -> bool,
 ) -> Result<Vec<HeldStatic<'a>>, String> {
     let mut statics = vec![];
     let mut screen = None;
-    for held in printed_statics(txn, sources, false).filter(&wanted) {
+    for held in printed_statics(txn, sources, graveyard).filter(&wanted) {
         let screen = match &mut screen {
             Some(screen) => screen,
             None => screen.insert(Screen::read(txn, sources)?),

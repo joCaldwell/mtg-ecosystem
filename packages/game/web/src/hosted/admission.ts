@@ -22,6 +22,9 @@ function cardReason(code: string, format: string): string {
 /** Show a single refusal inline. Keep the list for decks with several issues. */
 export function admissionNotice(admission: GameAdmission) {
   if (admission.state !== "unsupported") return { message: statusMessage(admission), cards: [] };
+  if (admission.deck_issues?.includes("outside_with_sideboard")) {
+    return { message: "Learn and outside-game cards require empty sideboards at this table.", cards: [] };
+  }
   const prefix = admission.seat ? `Bot ${admission.seat}'s deck: ` : "";
   const format = formatOf(admission.format).name;
   const cards = (admission.unplayable ?? []).map(card => {

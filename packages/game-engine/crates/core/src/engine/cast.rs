@@ -327,7 +327,8 @@ impl BasePrice {
             Self::Permission => permission
                 .and_then(|id| txn.permission_cost(id))
                 .is_some_and(PlayPrice::own_mana),
-            Self::Option { .. } | Self::Effect(_) | Self::FaceDown => false,
+            Self::Effect(price) => price.own_mana(),
+            Self::Option { .. } | Self::FaceDown => false,
         }
     }
 }

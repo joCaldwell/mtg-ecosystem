@@ -103,6 +103,52 @@ impl CardFace {
     }
 }
 
+/// CR 716, 719, 721, 723: a second set of characteristics on one face.
+#[mtg_de::via_value(crate)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Inset {
+    Adventure,
+    Omen,
+    Prototype,
+    Preparation,
+}
+
+/// CR 716.3d, 721.3d: the replacement a resolving inset spell supplies.
+#[mtg_de::via_value(crate)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Finish {
+    ExileAndPlayFront,
+    ShuffleOwner,
+}
+
+/// CR 719.2: the only values a printed prototype box supplies.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrototypeBox {
+    pub block: u32,
+    pub cost: ManaCost,
+    pub power: i64,
+    pub toughness: i64,
+}
+
+impl PrototypeBox {
+    pub fn line(&self) -> String {
+        format!(
+            "Prototype {} — {}/{}",
+            self.cost.symbols(),
+            self.power,
+            self.toughness
+        )
+    }
+}
+
 /// How the two printed parts of one physical card relate (CR 712, 716).
 /// <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
 #[mtg_de::via_value(crate)]
@@ -119,15 +165,74 @@ pub enum FaceLayout {
     /// CR 712.2, 712.8, 712.11: cast and enters front face up; the
     /// permanent turns over only when it transforms (CR 701.27).
     Transforming,
-    /// CR 716.3: cast normally or as its Adventure (the back part).
-    Adventurer,
-    /// CR 723.3: the inset is never a castable face.
-    Preparation,
+    Inset(Inset),
     /// CR 709.3–4: two spell halves on one card.
     Split,
 }
 
 impl FaceLayout {
+    /// Scryfall groups Omens with Adventures. The inset type line
+    /// distinguishes them (https://scryfall.com/docs/api/layouts).
+    pub fn printed(source: &serde_json::Value) -> Option<Self> {
+        Some(match source["layout"].as_str()? {
+            "normal" | "saga" | "class" | "case" | "leveler" | "mutate" => Self::Single,
+            "modal_dfc" => Self::ModalDoubleFaced,
+            "transform" => Self::Transforming,
+            "adventure" => Self::Inset(
+                match source["card_faces"][1]["type_line"]
+                    .as_str()?
+                    .split_once(" — ")?
+                    .1
+                {
+                    "Adventure" => Inset::Adventure,
+                    "Omen" => Inset::Omen,
+                    _ => return None,
+                },
+            ),
+            "prototype" => Self::Inset(Inset::Prototype),
+            "prepare" => Self::Inset(Inset::Preparation),
+            "split" => Self::Split,
+            _ => return None,
+        })
+    }
+
+    pub fn raw_parts(self) -> usize {
+        match self {
+            Self::Single | Self::Inset(Inset::Prototype) => 1,
+            _ => 2,
+        }
+    }
+
+    pub fn spell_subtype(self) -> Option<&'static str> {
+        match self {
+            Self::Inset(Inset::Adventure) => Some("Adventure"),
+            Self::Inset(Inset::Omen) => Some("Omen"),
+            _ => None,
+        }
+    }
+
+    pub fn finish(self) -> Option<Finish> {
+        match self {
+            Self::Inset(Inset::Adventure) => Some(Finish::ExileAndPlayFront),
+            Self::Inset(Inset::Omen) => Some(Finish::ShuffleOwner),
+            _ => None,
+        }
+    }
+
+    /// CR 723.3: preparation permits only a copy of the inset.
+    pub fn selectable_back(self) -> bool {
+        matches!(
+            self,
+            Self::ModalDoubleFaced
+                | Self::Split
+                | Self::Inset(Inset::Adventure | Inset::Omen | Inset::Prototype)
+        )
+    }
+
+    pub fn prototype(self) -> bool {
+        self == Self::Inset(Inset::Prototype)
+    }
+
     pub fn is_single(&self) -> bool {
         *self == Self::Single
     }

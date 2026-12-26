@@ -41,6 +41,7 @@ pub enum AbilityNode<'a> {
     StaticEffect(&'a StaticEffect),
     TriggerSpell(&'a ConditionProposedSpellMatchesTriggerManaValueTriggerSpell),
     Keyword(&'a KeywordInstance),
+    Counter(&'a CounterSpec),
     Duration(&'a Duration),
     PermissionDuration(&'a EffectGrantPlayPermissionDuration),
     PlayCost(&'a CardPlayInstructionAlternativeCost),
@@ -5990,6 +5991,7 @@ impl Visit for AmountStartingLifeTotal {
 impl Visit for CounterSpec {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
+        if walk.tree { walk.node(path, AbilityNode::Counter(self)); }
         visit_counter_numbers(&self.r#type, path, walk);
     }
 }

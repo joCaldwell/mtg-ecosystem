@@ -184,7 +184,7 @@ pub(in crate::engine) fn live_rule(
     }
 }
 
-/// The functioning battlefield replacements of events of these `kinds`, in
+/// The functioning replacements of events of these `kinds`, in
 /// instance order.
 pub(in crate::engine) fn live_replacements<'t>(
     txn: &'t RulesTxn,

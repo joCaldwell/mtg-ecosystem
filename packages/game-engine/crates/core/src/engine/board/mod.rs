@@ -361,6 +361,7 @@ impl BoardPermanentKind {
 /// own text returns it transformed.
 fn enters_back_up(card: &Definition) -> bool {
     card.layout == FaceLayout::ModalDoubleFaced
+        || card.layout.prototype()
         || (card.keywords).has(mtg_contracts::KeywordAbility::Daybound)
         || card.transformed_cast().is_some()
         || inspect::lasting_faces(card, card, false)

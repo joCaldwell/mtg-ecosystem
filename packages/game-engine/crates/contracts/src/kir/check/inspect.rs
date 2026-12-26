@@ -31,6 +31,16 @@ impl Walk<'_, '_> {
             self.inspected_player(viewer)?;
         }
         let until = match source {
+            InspectSource::Outside { owner } => {
+                if owner != viewer
+                    || !owner.is_you()
+                    || visibility != InspectVisibility::Private
+                    || !outside_import(var, owner, body)
+                {
+                    return unaudited("outside inspection");
+                }
+                None
+            }
             InspectSource::LibraryTop {
                 player,
                 count,
@@ -155,6 +165,7 @@ impl Walk<'_, '_> {
         }
         let outer = self.inspected_zones.len();
         let zone = match source {
+            InspectSource::Outside { owner } => Some((owner.clone(), false)),
             InspectSource::LibraryTop { player, .. } => Some((player.clone(), false)),
             InspectSource::Hand { player } => Some((player.clone(), true)),
             InspectSource::Search { of, zones } => {
@@ -188,6 +199,7 @@ impl Walk<'_, '_> {
                     player: player.clone(),
                     hand,
                     searched,
+                    outside: matches!(source, InspectSource::Outside { .. }),
                     viewer: (visibility == InspectVisibility::Private).then(|| viewer.clone()),
                 });
             }
@@ -345,4 +357,48 @@ impl Walk<'_, '_> {
         self.bound.pop();
         result
     }
+}
+
+/// CR 400.11: an outside pool has a single reader. Only the picked card
+/// can be revealed and imported, with no further use of either binding.
+fn outside_import(pool: u32, owner: &PlayerExpr, body: &Node) -> bool {
+    let Node::Choose {
+        var,
+        chooser,
+        keep: None,
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Past {
+                        of: Past::Shown { var: from },
+                        reached: None,
+                        ..
+                    },
+                minimum,
+                maximum,
+                together: None,
+            },
+        body,
+    } = body
+    else {
+        return false;
+    };
+    let Node::Inspect {
+        viewer,
+        source: InspectSource::Objects { set },
+        visibility: InspectVisibility::Public,
+        body,
+        ..
+    } = &**body
+    else {
+        return false;
+    };
+    *from == pool
+        && *var != pool
+        && *chooser == ChoiceBy::decision(owner.clone())
+        && *minimum == Amount::fixed(0)
+        && *maximum == Amount::fixed(1)
+        && viewer == owner
+        && *set == SetExpr::shown(*var, Pred::default())
+        && matches!(&**body, Node::Do(Verb::Move { what, to: Destination::OwnerHand }) if what == set)
 }
