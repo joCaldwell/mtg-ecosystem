@@ -307,7 +307,7 @@ pub(super) fn begin_spell_announcement(
             cast_from,
             permission,
             asked.as_ref(),
-            (&announced, 0),
+            &announced,
         )
     };
     let printed_cost = if face_down {

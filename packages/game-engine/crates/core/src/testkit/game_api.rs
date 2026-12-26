@@ -411,7 +411,7 @@ impl GameTestkit for Game {
     fn casting_cost(&self, card: CardId, caster: PlayerId, from: Zone) -> Result<ManaCost, String> {
         let source = self.object_id(card).ok_or("missing spell object")?;
         let declared = Default::default();
-        Ok(costs::price_cast(self, source, caster, from, None, None, (&declared, 0))?.1)
+        Ok(costs::price_cast(self, source, caster, from, None, None, &declared)?.1)
     }
     fn check_history_capacity(&mut self) -> Result<(), String> {
         Ok(RulesTxn::check_history_capacity(self)?)

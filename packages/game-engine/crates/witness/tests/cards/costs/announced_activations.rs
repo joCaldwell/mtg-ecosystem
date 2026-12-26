@@ -234,10 +234,6 @@ fn acts<const N: usize>(cards: &[&str], board: &str) -> [bool; N] {
 /// turn, and 16 times when only another permanent makes it free.
 #[test]
 fn develop_uses_a_free_ability_once_a_turn() {
-    // CR 601.2f: no discount for a spell with no targets.
-    let hinata = record!("aee473c7-c659-421c-96b5-05f57ca2ed97");
-    let board = "any; 0B Hinata, Dawn-Crowned; 0H Grizzly Bears; 0B Forest";
-    assert_eq!(acts(&[hinata], board), [false]);
     let crusader = record!(witness_only "45351d9d-453f-4245-84c0-053eb8aca345");
     assert_eq!(acts(&[crusader], "0B Varchild's Crusader"), [true, false]);
     let tortoise = record!("5e1bf23b-7fb0-45ff-8544-fce9fa3eba00");

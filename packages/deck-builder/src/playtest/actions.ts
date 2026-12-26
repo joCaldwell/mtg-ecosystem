@@ -73,6 +73,20 @@ function performKept(session: PlaytestSession, action: SingleAction, tokenCard: 
   if (passing) keep();
 }
 function perform(session: PlaytestSession, action: SingleAction, tokenCard: TableCard | undefined, log: LogDraft[], deck?: SeatDeck, next?: NextGame): void {
+  // An imported pair may depend on continuous effects the table cannot
+  // see. Only reconsider a printed type when this action changes the face.
+  const before = session.frame.objects;
+  const changed = new Set<string>();
+  if (action.type === "face-down") {
+    for (const id of action.ids) if (before[id]?.face_down !== action.face_down) changed.add(id);
+  } else if (action.type === "copied") {
+    const was = before[action.id];
+    if (was?.copied !== (action.oracle_id ?? undefined) || was?.face !== (action.face ?? 0)) changed.add(action.id);
+  } else if (action.type === "edit" && action.face !== undefined && action.face !== before[action.id]?.face) {
+    changed.add(action.id);
+  } else if (action.type === "merge" && action.over) {
+    changed.add(action.id);
+  }
   switch (action.type) {
     case "move":
     case "board":
@@ -152,14 +166,15 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
   const f = session.frame;
   // CR 702.95e, 708.2a. A face-down permanent is a creature whatever
   // its underlying face or copy. A later change back cannot restore a pair.
-  const creature = (obj: TableObject) => obj.face_down || /\bCreature\b/.test(playedFace(session, obj).type_line ?? "");
+  const stillCreature = (obj: TableObject) =>
+    !changed.has(obj.id) || obj.face_down || /\bCreature\b/.test(playedFace(session, obj).type_line ?? "");
   for (const id of f.zones.battlefield) {
     const obj = f.objects[id]!, links = obj.links;
     if (!links) continue;
     links.rows = links.rows.filter(({ kind, other }) => {
       const partner = f.objects[other];
       return kind !== "paired" || (partner && f.zones.battlefield.includes(other)
-        && !partner.phased_out && !obj.phased_out && creature(obj) && creature(partner)
+        && !partner.phased_out && !obj.phased_out && stillCreature(obj) && stillCreature(partner)
         && partner.controller === links.controller && obj.controller === links.controller);
     });
     if (!links.known && !links.rows.length) delete obj.links;

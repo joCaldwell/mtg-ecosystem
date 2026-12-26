@@ -507,13 +507,15 @@ test("a seat is marked out by hand in one undoable step: its tokens go, your per
 });
 
 test("a partner follows a new top card but not a change into a noncreature", () => {
-  const t = table(["id-squadron-hawk", "id-llanowar", "id-ball"]);
-  const [land, elf, ball] = field(t, "id-forest", "id-llanowar", "id-ball");
+  const t = table(["id-squadron-hawk", "id-ball"]);
+  const [land, forest, ball] = field(t, "id-forest", "id-forest", "id-ball");
   t.act({ type: "copied", id: land, oracle_id: "id-squadron-hawk" });
   const { step: _, fired: _f, revealed: _r, opening: _o, stats: _s, ...frame } = structuredClone(t.view.session.frame);
-  frame.objects[elf]!.links = { rows: [{ kind: "paired", other: ball }], controller: 0, known: false, shown: "" };
+  // The imported Forest is animated by an effect outside the manual table.
+  frame.objects[forest]!.links = { rows: [{ kind: "paired", other: ball }], controller: 0, known: false, shown: "" };
   t.act({ type: "board", frame, made: [] });
-  const partner = () => t.view.session.frame.objects[elf]!.links?.rows[0]?.other;
+  const partner = () => t.view.session.frame.objects[forest]!.links?.rows[0]?.other;
+  assert.equal(partner(), ball);
   t.act({ type: "merge", id: land, into: ball, over: true });
   assert.equal(partner(), land);
   t.act({ type: "face-down", ids: [land], face_down: true });

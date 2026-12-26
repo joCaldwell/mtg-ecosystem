@@ -412,8 +412,8 @@ fn spell_price(
     Ok(price)
 }
 
-/// CR 601.2f: price a declaration with a known number of target
-/// occurrences, before the identities of the targets are chosen.
+/// CR 601.2f: the base price and the total of a cast as `declared`, before
+/// any target is chosen.
 pub(crate) fn price_cast(
     txn: &RulesTxn,
     source: ObjectId,
@@ -421,7 +421,7 @@ pub(crate) fn price_cast(
     from: Zone,
     permission: Option<&casting::PlayPermissionId>,
     effect: Option<&PlayPrice>,
-    (declared, targets): (&cast::Declaration, u32),
+    declared: &cast::Declaration,
 ) -> Result<(BasePrice, ManaCost), String> {
     let base = base_price(txn, source, from, permission, effect, declared.chosen())?;
     let cast = cast::CastFacts::new(from, permission.cloned(), base);
@@ -429,7 +429,7 @@ pub(crate) fn price_cast(
         source,
         caster,
         (from, permission),
-        targets,
+        0,
         &[],
         (declared.x.as_ref(), declared.chosen()),
     )?;

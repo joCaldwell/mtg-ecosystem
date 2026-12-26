@@ -131,7 +131,7 @@ impl SpellPayer {
                 from,
                 permission,
                 cast.price.as_ref(),
-                (none, 0),
+                none,
             )?
             .1
         } else {
