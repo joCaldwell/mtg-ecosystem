@@ -166,7 +166,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
         // A finished practice game is deleted once its host is let go: what the page shows of it stays.
         if ((over || loadFinalGame(gameId, host.account)) && error instanceof ApiError && error.status === 404) {
           grantAllowed = false; again = 0;
-          setSaved(was => { if (!was?.game) return was; const { readable: _, ...game } = was.game; return { gameId, attempt, game }; });
+          setSaved(was => { if (!was?.game) return was; const { readable: _, ...game } = was.game; return { gameId, attempt, game: { ...game, state: game.state === "interrupted" ? game.state : "completed" } }; });
           return;
         }
         const denied = error instanceof ApiError && [401, 403, 404].includes(error.status);
