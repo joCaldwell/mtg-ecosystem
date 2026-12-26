@@ -213,6 +213,21 @@ test('at a limit an added stop goes to the host at once, and one taken away befo
   expect(proof.sentStops.at(-1)).toMatchObject({ own: expect.not.arrayContaining(['precombat_main']), after: 0 });
 });
 
+test('asked for a target, a click on a player shows their board and only the button picks them', async ({ page }) => {
+  const proof = await host(page, 'target');
+  const card = page.getByRole('region', { name: 'Seat 2', exact: true }), name = page.getByRole('button', { name: "Show Seat 2's board", exact: true });
+  await expect(card.getByRole('button', { name: 'Choose: Seat 2', exact: true })).toBeVisible();
+  // Twice: a board already shown stays.
+  for (let i = 0; i < 2; i++) {
+    await card.locator('[data-play-life]').click();
+    await expect(name).toHaveAttribute('aria-pressed', 'true');
+  }
+  await settled(page);
+  expect(proof.commands).toEqual([]);
+  await card.getByRole('button', { name: 'Choose: Seat 2', exact: true }).press('Enter');
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[0]] }]);
+});
+
 test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {
   const proof = await host(page, 'attack');
   const attackers = page.getByRole('button', { name: /^Choosable: Attack\b/ });

@@ -297,7 +297,8 @@ export function createPlayContext(view: PlaytestView, act: (action: PlaytestActi
     const t = picking ? targetOf(handle) : null;
     if (!t) return null;
     const picked = (f.objects[picking!].targets ?? []).some((x) => same(x, t));
-    return { label: picked ? "Untarget" : "Target", picked };
+    // A second click takes it back, so a player's whole card takes it.
+    return { label: picked ? "Untarget" : "Target", picked, surface: true };
   }
   function choose(handle: string) {
     if (pick && pick.kind !== "targets") {

@@ -15,7 +15,7 @@
   border-radius: .625rem;
   transition: background-color var(--game-fast), box-shadow var(--game-fast);
 }
-.seat:is([data-show], [data-candidate]) { cursor: pointer; }
+.seat[data-show] { cursor: pointer; }
 .seat:hover:not([data-target], [data-lit]) { background-color: rgb(255 255 255 / .045); }
 /* The turn's player: a soft amber glow rising from the band's edge. */
 .seat[aria-current] { background-image: radial-gradient(ellipse at 50% 106%, #dc651c47, transparent 69%); }
@@ -141,7 +141,7 @@ button.lifeValue:disabled { opacity: 1; color: var(--game-life, var(--game-text)
 /* The name over the seat's counters. */
 /* Nothing paints outside the chip: the name gives way to the choice's
    verb. The clip reaches back over the gap before it for the turn dot. */
-.id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-2px -2px -2px -.75rem); }
+.id { flex: 1 1 0; display: grid; align-content: center; gap: .1875rem; min-inline-size: 0; clip-path: inset(-.5rem -2px -2px -.75rem); }
 /* As tall as an offer's pill, so none coming or going moves the name. */
 .top { display: flex; align-items: center; gap: .25rem; min-inline-size: 0; min-block-size: 1.25rem; }
 .name {
@@ -280,12 +280,19 @@ button.designation:disabled { cursor: default; }
   cursor: pointer;
 }
 /* A verb, whole and clear of the name, which shrinks for it. */
-.choose { margin-inline-start: .375rem; white-space: nowrap; }
+.choose { position: relative; margin-inline-start: .375rem; white-space: nowrap; }
+/* The only way to pick the player, so its reach is 2rem tall: over the chip's free
+   room above it and the gaps round it, never over a neighbour. */
+.choose::after { content: ''; position: absolute; inset: -.5625rem -.25rem -.25rem -.375rem; }
+.choose:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--game-good) 45%, transparent); }
+.choose:focus-visible { outline: 2px solid var(--game-text); outline-offset: 0; }
 /* A target's price (PlayCandidate.price); dim where it can't be paid. */
 .choose [data-play-price] { display: inline-flex; gap: .125rem; --game-mana-size: .875rem; }
 .choose[data-dear] { border-color: transparent; background: rgb(255 255 255 / .063); color: var(--game-muted); }
+.choose[data-dear]:is(:hover, :focus-visible) { background: rgb(255 255 255 / .16); }
 .choose[data-dear] [data-play-price] { filter: brightness(.72); }
 .choose[aria-pressed='true'] { background: var(--game-good); color: var(--game-ink); }
+.choose[aria-pressed='true']:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--game-good) 82%, #fff); }
 /* The count is a button: a stronger fill than the tag, brighter on hover. */
 .choices { background: color-mix(in srgb, var(--game-good) 28%, transparent); }
 .choices:hover, .choices:focus-visible { background: color-mix(in srgb, var(--game-good) 45%, transparent); }
@@ -373,6 +380,11 @@ button.designation:disabled { cursor: default; }
 .seat[data-form='stack'] .commander { display: none; }
 .seat[data-form='stack'] .keywords { inset: 0 auto auto -.125rem; }
 .seat[data-form='stack'] .line { justify-self: stretch; }
+/* Its lines touch, so the choice reaches a little into the free room of both, under what they hold. */
+.seat[data-form='stack'] .choose::after { inset: -.375rem -.125rem; }
+.seat[data-form='stack'] :is(.line, .keywords, button.lifeValue:not(:disabled)) { z-index: 1; }
+.seat[data-form='stack'] .line { position: relative; pointer-events: none; }
+.seat[data-form='stack'] .line :is([data-seat-tag], button) { pointer-events: auto; }
 .seat[data-form='stack'] .line > .choices { align-self: start; block-size: 1.125rem; margin-inline-start: 0; }
 .seat[data-form='stack'] .more { position: absolute; inset-block-start: 0; inset-inline-end: .125rem; inline-size: 1.25rem; block-size: 1.25rem; margin: 0; }
 /* A compact cell has room for the total to come; a stacked one says it in words only. */

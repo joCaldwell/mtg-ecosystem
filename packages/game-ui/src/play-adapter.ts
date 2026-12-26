@@ -47,6 +47,9 @@ export interface PlayCandidate {
   readonly label: string;
   /** The word on a seat's chip, such as "Attack"; `label` stays its title. */
   readonly short?: string;
+  /** On a player: a click anywhere on their card chooses it, such as a player
+   * to attack; otherwise only the card's button does, and the card shows their board. */
+  readonly surface?: boolean;
   /** Already chosen in the answer being built. */
   readonly picked?: boolean;
   /** How many of the host's choices this handle holds, such as two triggers
