@@ -1710,8 +1710,8 @@ $.state.frame.task.stage {choices,remaining,stage}
 $.state.frame.task.stage {chooser,maximum,minimum,picked,remaining,stage}
 $.state.frame.task.stage {chooser,maximum,minimum,remaining,stage}
 $.state.frame.task.stage {chooser,stage}
-$.state.frame.task.stage {chosen,count,progress,remaining,shown,stage}
-$.state.frame.task.stage {chosen,count,progress,remaining,stage}
+$.state.frame.task.stage {chosen,counts,progress,remaining,shown,stage}
+$.state.frame.task.stage {chosen,counts,progress,remaining,stage}
 $.state.frame.task.stage {controller,hosts,objects,orders,paid,progress,revealed,stage}
 $.state.frame.task.stage {player,pool,progress,sampling,stage}
 $.state.frame.task.stage {question,recipient,stage}
@@ -1744,7 +1744,8 @@ $.state.frame.task.stage.choices[][]: string
 $.state.frame.task.stage.chooser: number
 $.state.frame.task.stage.chosen: []
 $.state.frame.task.stage.controller: number
-$.state.frame.task.stage.count: string
+$.state.frame.task.stage.counts[][]: number
+$.state.frame.task.stage.counts[][]: string
 $.state.frame.task.stage.hosts[][] {card,incarnation}
 $.state.frame.task.stage.hosts[][].card: number
 $.state.frame.task.stage.hosts[][].incarnation: number

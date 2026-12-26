@@ -23,11 +23,11 @@ fn revalidate_transfer_departure(txn: &mut RulesTxn) -> Result<(), String> {
                 txn.node_at(task)?.0,
                 Node::Choose {
                     domain: ChoiceDomain::Value {
-                        kind: ValueDomain::CounterKind
+                        kind: ValueDomain::CounterKind { on }
                     },
                     ..
-                }
-            ) && task.movable_kinds(txn)?.is_empty()
+                } if task.offered_kinds(txn, on)?.is_empty()
+            )
         }
         Stage::Run => {
             matches!(
@@ -137,15 +137,18 @@ impl Task {
             .collect())
     }
 
-    /// CR 122.5, 609.3: the kinds the enclosed transfer can move, or the
-    /// enclosed removal can take.
-    pub(super) fn movable_kinds(&self, txn: &RulesTxn) -> Result<Vec<CounterKind>, String> {
-        if let Node::Do(Verb::RemoveCounters {
-            from: SetExpr::One { object },
-            ..
-        }) = txn.node_at(&self.child(0))?.0
-        {
-            return Ok(match txn.evaluated_object(self, object)? {
+    /// CR 122.1, 122.5, 609.3: the kinds of counter on the permanent `on`;
+    /// of them, what an enclosed transfer can move.
+    pub(super) fn offered_kinds(
+        &self,
+        txn: &RulesTxn,
+        on: &Ref,
+    ) -> Result<Vec<CounterKind>, String> {
+        if !matches!(
+            txn.node_at(&self.child(0))?.0,
+            Node::Do(Verb::TransferCounters { .. })
+        ) {
+            return Ok(match txn.evaluated_object(self, on)? {
                 Resolved::Present(id) if txn.counter_recipient(id) => {
                     txn.current(id)?.counter_kinds().collect()
                 }

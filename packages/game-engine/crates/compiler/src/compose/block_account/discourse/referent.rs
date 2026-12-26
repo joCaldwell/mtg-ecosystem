@@ -121,7 +121,7 @@ impl Walker<'_> {
         // card's (CR 109.2).
         let (_, path_local) = mode_split(path);
         if let Named::Target(slot) = named
-            && (direct(path_local) || self.tests_card(path))
+            && (direct(path_local) || self.tests_as(path, ast::ObjectFilterCls::Card))
             && self
                 .hidden
                 .iter()
@@ -132,6 +132,12 @@ impl Walker<'_> {
         // CR 608.2c: under "if you don't put the card [there]", the card is
         // still the one the earlier instruction named, not one it moved.
         if matches!(named, Named::Produced { .. }) && self.undone(at, path) {
+            return Ok(false);
+        }
+        // CR 112.1: a card just drawn is no spell.
+        if matches!(self.paths.effect(at), Some(ast::Effect::Draw(_)))
+            && self.tests_as(path, ast::ObjectFilterCls::Spell)
+        {
             return Ok(false);
         }
         // CR 608.2c: an instruction's objects exist only for the

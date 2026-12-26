@@ -436,8 +436,9 @@ pub(super) fn member_loop(
 /// and each creature they control", "each player draws a card for each
 /// creature card in their graveyard". Without the binding such a mention
 /// has no member to read and rejects (`referent::bound_ref`). The verbs
-/// whose amounts or recipients may read the member are damage, life loss,
-/// a set life total, draw and the creation of tokens; any other instruction, and a group whose member is already bound
+/// whose amounts or recipients may read the member are damage, life changes,
+/// a set life total, draw, mill, discard, sacrifice and the creation of
+/// tokens; any other instruction, and a group whose member is already bound
 /// (an enclosing "for each player"), lowers as before.
 pub(super) fn named_member<'s>(
     cx: &StepCx<'_>,
@@ -457,13 +458,12 @@ pub(super) fn named_member<'s>(
                 .collect(),
             _ => vec![],
         },
-        ast::Effect::Variant98(life)
-            if life.effect == ast::ReplacementEventVariant4Event::LoseLife =>
-        {
-            vec![life.who.as_ref()]
-        }
+        ast::Effect::Variant98(life) => vec![life.who.as_ref()],
         ast::Effect::SetLifeTotal(set) => vec![set.who.as_ref()],
         ast::Effect::Draw(draw) => vec![draw.who.as_ref()],
+        ast::Effect::Mill(mill) => vec![mill.who.as_ref()],
+        ast::Effect::Discard(discard) => vec![discard.who.as_ref()],
+        ast::Effect::Sacrifice(sacrifice) => vec![sacrifice.who.as_ref()],
         ast::Effect::CreateToken(token) => token.who.as_deref().into_iter().collect(),
         _ => vec![],
     };
@@ -483,7 +483,7 @@ fn names_member(cx: &StepCx<'_>, step: &ast::Effect, path: &str) -> bool {
         resolved.is_some_and(|resolved| resolved.names_member(path))
     };
     let mut named = false;
-    step.visit_operands(|_, node| {
+    let mut see = |_: &str, node: N<'_>| {
         named |= match node {
             N::Player(player) => member(crate::references::player(player)),
             N::Filter(filter) => {
@@ -493,7 +493,31 @@ fn names_member(cx: &StepCx<'_>, step: &ast::Effect, path: &str) -> bool {
             N::Amount(amount) => card_result::reads_part(cx, amount),
             _ => false,
         };
-    });
+    };
+    // A player discards and sacrifices only what is theirs, so "their hand"
+    // and "they control" say that much of the whole group. Only the number,
+    // or "the greatest" among what each has, differs.
+    let (what, for_each) = match step {
+        ast::Effect::Sacrifice(e) => (Some(e.what.as_ref()), &e.for_each),
+        ast::Effect::Discard(e) => match e.what.as_ref() {
+            ast::CostDiscardWhat::ObjectRef(what) => (Some(what.as_ref()), &e.for_each),
+            _ => (None, &e.for_each),
+        },
+        _ => {
+            step.visit_operands(see);
+            return named;
+        }
+    };
+    if let Some(ast::ObjectRef::Filter(chosen)) = what {
+        chosen.count.visit_operands(&mut see);
+        if crate::operands::names_extreme(&chosen.filter) {
+            chosen.filter.visit_operands(&mut see);
+        }
+    }
+    if let Some(each) = for_each {
+        see("", N::Filter(each));
+        each.visit_operands(&mut see);
+    }
     named
 }
 

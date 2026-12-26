@@ -114,7 +114,7 @@ impl Knows for TargetSite<'_> {
             Ask::Thing {
                 object: Ref::Source,
                 fact: OfThing::Counters(kind),
-            } if kind.is_none_or(CounterKind::valid) => Ok(()),
+            } if kind.counts() => Ok(()),
             Ask::Thing {
                 object: Ref::EventObject { role },
                 fact: OfThing::Stat(stat),

@@ -43,7 +43,9 @@ impl Declaring for Static<'_> {
                     ast::ConditionTargetsTarget::ObjectRef(on)
                         if matches!(**on, ast::ObjectRef::It(_)) || names_itself(on) =>
                     {
-                        Ok(crate::operands::CounterHolder::Object(kir::Ref::Source))
+                        Ok(crate::operands::CounterHolder::Objects(
+                            kir::SetExpr::source(),
+                        ))
                     }
                     _ => Err(self.gap("declaration-cost:counters")),
                 })

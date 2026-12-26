@@ -515,8 +515,13 @@ fn passes_one(
             against(kir::Amount::LifeOf { player }, comparison)
         }
         "counterConstraints" if let Some([held]) = filter.counter_constraints.as_deref() => {
-            let counter = crate::operands::named_player_counter(&held.counter)
-                .ok_or_else(|| (site.reject)("counter_constraints:kind"))?;
+            let counter = match &*held.counter {
+                ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
+                    kir::PlayerCounterKind::named(&spec.r#type)
+                }
+                _ => None,
+            };
+            let counter = counter.ok_or_else(|| (site.reject)("counter_constraints:kind"))?;
             let counter = Some(counter);
             against(
                 kir::Amount::PlayerCounters { player, counter },

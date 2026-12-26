@@ -139,6 +139,19 @@ impl Walker<'_> {
             self.refer(path.to_owned(), source());
             return Ok(());
         }
+        // CR 608.2c: "choose a kind of counter on a creature you control. Put
+        // a counter of that kind on each other creature": other than it.
+        if let Some(step) = parent.strip_suffix("/on/filter")
+            && let Some(ast::Effect::PutCountersOf(put)) = self.paths.effect(step)
+            && let ast::EffectPutCountersOfCounters::Select(existing) = put.counters.as_ref()
+            && matches!(*existing.of, ast::ObjectRef::Filter(_))
+        {
+            self.refer(
+                path.to_owned(),
+                ResolvedRef::Past(resolution::Past::Picked(step.into())),
+            );
+            return Ok(());
+        }
         if self.kind == "spell"
             || !self.permanent
             || self.context_mentioned(path)

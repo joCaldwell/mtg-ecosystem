@@ -53,6 +53,17 @@ impl Walk<'_, '_> {
         ) {
             self.partial_operand(|part| part.amount(amount))?;
         }
+        if let Amount::CountersOn {
+            counter: CounterPick::Chosen { of },
+            ..
+        } = amount
+        {
+            self.expect(
+                of,
+                &[RefKind::Value(ValueKind::CounterKind)],
+                "counted counter kind",
+            )?;
+        }
         match amount {
             Amount::Fixed { .. } => Ok(()),
             Amount::CostPayments { options } => {
@@ -156,7 +167,11 @@ impl Walk<'_, '_> {
                 self.expect(object, &[RefKind::StackObject], "measured spell")
                     .map(drop)
             }
-            Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => {
+            Amount::StatOf { object, .. }
+            | Amount::CountersOn {
+                on: SetExpr::One { object },
+                ..
+            } => {
                 self.sided(object, true)?;
                 self.expect(object, &[RefKind::Object], "measured object")
                     .map(drop)
@@ -240,6 +255,7 @@ impl Walk<'_, '_> {
             // [`Counting`]'s to say.
             Amount::Distinct { set, .. }
             | Amount::MostAlike { set, .. }
+            | Amount::CountersOn { on: set, .. }
             | Amount::Total { set, .. } => self.measured_set(set),
             Amount::UpkeepsInControl { .. } => kind("control history outside a trigger predicate"),
         }

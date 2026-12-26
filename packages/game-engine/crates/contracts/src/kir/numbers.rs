@@ -7,7 +7,10 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask<'a> {
     /// The things a set names.
-    Things { set: &'a SetExpr, fact: OfThings },
+    Things {
+        set: &'a SetExpr,
+        fact: OfThings<'a>,
+    },
     /// CR 608.2h: one thing, as it is or as it last was.
     Thing { object: &'a Ref, fact: OfThing<'a> },
     Player {
@@ -21,13 +24,15 @@ pub enum Ask<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OfThings {
+pub enum OfThings<'a> {
     Number,
     Greatest(Stat),
     Least(Stat),
     Total(Stat),
     Distinct(DistinctCharacteristic),
     Alike(SharedCharacteristic),
+    /// CR 122.1: the counters on them all.
+    Counters(&'a CounterPick),
     /// The greatest or least of a number no one stat gives.
     Other,
 }
@@ -35,7 +40,7 @@ pub enum OfThings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OfThing<'a> {
     Stat(Stat),
-    Counters(Option<&'a CounterKind>),
+    Counters(&'a CounterPick),
     Blockers,
     /// CR 702.140d.
     Merged,
@@ -113,9 +118,10 @@ impl Amount {
                 ),
             },
             Self::StatOf { object, stat } => thing(object, OfThing::Stat(*stat)),
-            Self::CountersOn { object, counter } => {
-                thing(object, OfThing::Counters(counter.as_ref()))
-            }
+            Self::CountersOn { on, counter } => match on {
+                SetExpr::One { object } => thing(object, OfThing::Counters(counter)),
+                set => things(set, OfThings::Counters(counter)),
+            },
             Self::BlockersOf { object, .. } => thing(object, OfThing::Blockers),
             Self::Mutations {} => thing(&Ref::Source, OfThing::Merged),
             Self::UpkeepsInControl { object, player } => thing(object, OfThing::Upkeeps(player)),
@@ -195,7 +201,7 @@ impl Ask<'_> {
                     _ => Needs::ALL,
                 });
                 let fact = match fact {
-                    OfThings::Number => Needs::default(),
+                    OfThings::Number | OfThings::Counters(_) => Needs::default(),
                     OfThings::Greatest(stat) | OfThings::Least(stat) | OfThings::Total(stat) => {
                         stat.needs()
                     }
@@ -318,7 +324,8 @@ impl Knows for Announcing<'_> {
                         ZoneExpr::Graveyard { of } => of.is_you(),
                         _ => false,
                     },
-                    OfThings::Distinct(DistinctCharacteristic::Color)
+                    OfThings::Counters(_)
+                    | OfThings::Distinct(DistinctCharacteristic::Color)
                     | OfThings::Total(Stat::Power | Stat::Toughness) => {
                         *zone == ZoneExpr::Battlefield
                     }

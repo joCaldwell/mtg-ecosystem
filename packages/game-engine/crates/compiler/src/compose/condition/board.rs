@@ -222,7 +222,10 @@ pub(super) fn is_filter(
                 crate::operands::lower_counter_comparison(constraint, "condition")
                     .map_err(|_| (site.reject)("counter_comparison"))?;
             return Ok(fixed_compare(
-                kir::Amount::CountersOn { object, counter },
+                kir::Amount::CountersOn {
+                    on: kir::SetExpr::One { object },
+                    counter: counter.into(),
+                },
                 cmp,
                 value,
             ));

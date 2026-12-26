@@ -10765,7 +10765,8 @@
         "sorcerer",
         "virtuous",
         "wicked",
-        "young_hero"
+        "young_hero",
+        "jace"
       ],
       "type": "string"
     },

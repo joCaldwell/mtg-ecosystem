@@ -281,8 +281,8 @@ function parseLifePaymentAndPropertyCondition(c: Cursor): Condition | null {
       // kind on a bare plural pronoun stays unsupported instead of guessing.
       if (what.ref === "them") {
         const constraint = filter.counterConstraints?.[0];
-        const playerOnly = constraint && constraint.counter !== "any" && ["rad", "poison", "energy", "experience", "ticket"].includes(constraint.counter.type);
-        if (!constraint || !playerOnly) return c.fail("subject of a counter test");
+        const playerOnly = constraint && typeof constraint.counter !== "string" && ["rad", "poison", "energy", "experience", "ticket"].includes(constraint.counter.type);
+        if (!constraint || typeof constraint.counter === "string" || !playerOnly) return c.fail("subject of a counter test");
         return { condition: "not", of: { condition: "player-counters", who: { player: "they" }, counter: constraint.counter, comparison: constraint.comparison } };
       }
       return { condition: "not", of: { condition: "is-filter", what, filter } };

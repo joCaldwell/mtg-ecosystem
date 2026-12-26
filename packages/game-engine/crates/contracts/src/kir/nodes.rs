@@ -288,9 +288,9 @@ pub enum Divided {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
-    /// CR 122.5: existing kinds that the enclosed transfer can move, or
-    /// the enclosed removal can take.
-    CounterKind,
+    /// CR 122.1, 122.5: a kind of counter on this permanent; under a
+    /// transfer, one it can move.
+    CounterKind { on: Ref },
     /// CR 205.3m: one creature type: any, or one of the types the card lists,
     /// and none of `except` ("other than Wall").
     CreatureType {

@@ -77,7 +77,7 @@ pub(super) fn paid_counter_production(
             let ast::AmountVariant::CounterRemoval(removed) = event.as_ref() else {
                 return Err(operand("amount", "chosen_counter_removal_reference"));
             };
-            let ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(counter) =
+            let ast::ObjectRelationCountersPutCounter::CounterSpec(counter) =
                 removed.counter.as_ref()
             else {
                 return Err(operand("amount", "chosen_counter_removal_reference"));

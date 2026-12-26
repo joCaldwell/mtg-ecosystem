@@ -102,11 +102,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["SignedAmountSign", [["N1", 1], ["Minus1", -1]]],
     ["AbilityLoyaltyCostSign", [["N0", 0], ["N1", 1], ["Minus1", -1]]],
   ]);
-  const counterSpecs = new Set([
-    "CounterSpec",
-    "ObjectFilterCounterConstraintsItemCounterCounterSpec",
-    "EffectDoubleCountersCounterCounterSpec",
-  ]);
+  // Every spelling of `CounterSpec`: the decoder names one inside a union after the first field that holds it.
+  const counterSpecs = new Set([...structs.keys()].filter(name => name.endsWith("CounterSpec")));
   // Literal discriminants are stripped from the payload by the decoder.
   // Emit their clause at the discriminant's archive path.
   // A play permission's "may" is carried once, by its `permission` field.
