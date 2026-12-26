@@ -354,7 +354,7 @@ impl Walk<'_, '_> {
         // CR 107.3a, 601.3e, 608.2h: the spell each would be, asked with
         // numbers read once as the instruction is performed.
         let asked = given.spell.measured(&mut |bound| {
-            self.counts(Read::Step, bound)?;
+            self.counts(Read::QUANTITY, bound)?;
             Ok(Some(Resolved::Present(Quantity::zero())))
         })?;
         match asked {

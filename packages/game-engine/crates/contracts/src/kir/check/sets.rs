@@ -1,5 +1,70 @@
 //! Object-set operand scoping and auditing for KIR nodes.
+use super::numbers::Counting;
 use super::*;
+
+pub(super) fn count_parts(parts: &[SetExpr]) -> Result<(), KirError> {
+    if !parts
+        .iter()
+        .all(|part| matches!(part, SetExpr::Matching { .. }))
+    {
+        return unaudited("potentially overlapping count");
+    }
+    super::union::union_shape(parts)
+}
+
+impl Counting<'_, '_, '_> {
+    /// CR 608.2h, 109.5: how many things a set has.
+    pub(super) fn size(&self, set: &SetExpr) -> Result<(), KirError> {
+        let walk = self.walk;
+        if let SetExpr::Union { parts } = set {
+            // The count reader adds parts. Prove they occupy disjoint zones.
+            count_parts(parts)?;
+            return parts.iter().try_for_each(|set| self.size(set));
+        }
+        match (self.read, set) {
+            (
+                Read::Step(_) | Read::Question(_),
+                SetExpr::Past {
+                    of: Past::Step { .. } | Past::Cost { .. },
+                    ..
+                },
+            ) => Ok(()),
+            // CR 701.20a: every player sees them.
+            (
+                Read::Step(_) | Read::Price,
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                },
+            ) if walk.shown_vars.contains(var) => Ok(()),
+            // CR 401.3, 402.3: a hand's or library's size is public, its
+            // cards are not.
+            (
+                Read::Step(_) | Read::Question(_),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Hand { of } | ZoneExpr::Library { of },
+                    filter,
+                },
+            ) if filter.is_empty() && (self.member(of) || of.names_one()) => self.one(of),
+            (
+                Read::Step(_) | Read::Question(_),
+                SetExpr::Matching {
+                    zone: ZoneExpr::Graveyard { of },
+                    filter,
+                },
+            ) if self.member(of) || of.names_one() => {
+                self.one(of)?;
+                walk.reads(&ZoneExpr::Graveyards, filter)
+            }
+            (Read::Question(_), set) => walk.audit_control_set(set),
+            (Read::Step(_), set) if walk.audit_control_set(set).is_ok() => Ok(()),
+            (Read::Price | Read::Copies, set) if !matches!(set, SetExpr::Matching { .. }) => {
+                self.closed()
+            }
+            (Read::Step(_) | Read::Price | Read::Copies, set) => walk.count_members(set),
+        }
+    }
+}
 
 impl Walk<'_, '_> {
     /// CR 400.7j, 608.2c: only this direct operand may read a search
@@ -377,7 +442,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Graveyard { of },
                 ..
-            } if of.is_you() => self.audit_verb_count(set),
+            } if of.is_you() => self.count_members(set),
             // CR 608.2b: the core resolves an announced player's or the
             // event player's permanents before the ordinary predicate.
             // Its computed comparisons are measured before the set is read
@@ -424,10 +489,11 @@ impl Walk<'_, '_> {
         }
     }
 
-    pub(super) fn audit_verb_count(&self, set: &SetExpr) -> Result<(), KirError> {
+    pub(super) fn count_members(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
             SetExpr::Union { parts } => {
-                (parts.iter()).try_for_each(|set| self.audit_verb_count(set))
+                count_parts(parts)?;
+                parts.iter().try_for_each(|set| self.count_members(set))
             }
             SetExpr::Pool {
                 pool: Ref::BoundVar { id },

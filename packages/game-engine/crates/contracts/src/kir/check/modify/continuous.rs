@@ -307,7 +307,7 @@ impl Walk<'_, '_> {
         // A copy effect's shape is checked with its verb (CR 707.2, 613.2a).
         if let Change::SetPowerToughness { power, toughness } = change {
             for value in power.iter().chain(toughness) {
-                self.counts(Read::Base, value)?;
+                self.counts(Read::SIGNED, value)?;
             }
         }
         if self.spell_target(what)? {

@@ -63,45 +63,12 @@ impl Walk<'_, '_> {
                 _ => unaudited("pump set"),
             };
         }
-        // Each delta is fixed, or the magnitude of a value read as the
-        // effect begins: the announced X or one resolution count.
-        let read = [power, toughness]
-            .into_iter()
-            .map(|delta| delta.sign_split().1)
-            .filter(|magnitude| magnitude.as_fixed().is_none())
-            .collect::<Vec<_>>();
-        if read.iter().any(|magnitude| magnitude.is_announced_x()) {
-            // CR 107.3: announced X is never mixed with a count.
-            if !read.iter().all(|magnitude| magnitude.is_announced_x()) {
-                return unaudited("mixed pump counts");
+        // CR 107.1b, 608.2h: the axes have independent magnitudes.
+        for delta in [power, toughness] {
+            if delta.as_fixed().is_none() {
+                self.counts(Read::MAGNITUDE, delta.sign_split().1)?;
             }
-            let valid = match what {
-                SetExpr::One {
-                    object: Ref::Source,
-                } => self.env.context == Context::Activated,
-                SetExpr::One {
-                    object: Ref::Target { slot, .. },
-                } => self.permanent_target(*slot)?,
-                // CR 107.3a, 611.2c: a board-wide set reads the announced
-                // X as the effect begins, like a resolution count.
-                SetExpr::Matching { .. } => return self.counted_pump_recipient(what),
-                _ => false,
-            };
-            return if valid {
-                Ok(Tiers::EXECUTES)
-            } else {
-                unaudited("announced X pump recipient")
-            };
         }
-        // CR 608.2h, 611.2c, 613.4c: a P/T change by a resolution count,
-        // read once as the effect begins, of the exact source of an
-        // ability, one announced permanent or a board-wide set.
-        // Both counted deltas read the same count.
-        let x = read[0];
-        if read.iter().any(|magnitude| *magnitude != x) {
-            return unaudited("mixed pump counts");
-        }
-        self.counts(Read::Size, x)?;
         self.counted_pump_recipient(what)
     }
 

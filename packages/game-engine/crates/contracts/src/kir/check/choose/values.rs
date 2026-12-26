@@ -173,7 +173,7 @@ impl Walk<'_, '_> {
             if total.as_fixed().is_some_and(Quantity::is_negative) {
                 return kind("negative division total");
             }
-            self.counts(Read::Step, total)?;
+            self.counts(Read::QUANTITY, total)?;
         }
         self.bind(var, RefKind::Pool)?;
         if let Divided::Objects(among) = among {

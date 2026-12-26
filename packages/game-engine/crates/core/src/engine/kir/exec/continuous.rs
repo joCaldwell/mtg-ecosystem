@@ -416,8 +416,8 @@ pub(in crate::engine::kir) fn pump(
             return Ok(None);
         };
         Ok(Some(VisiblePtDelta {
-            power: signed(power, by_power),
-            toughness: signed(toughness, by_toughness),
+            power: power.as_change(by_power),
+            toughness: toughness.as_change(by_toughness),
         }))
     };
     // CR 608.2h: each member's own number, all read before any changes.
@@ -428,14 +428,6 @@ pub(in crate::engine::kir) fn pump(
         false => delta(&[])?.map(|delta| vec![delta; members.len()]),
     };
     Ok(deltas.map(|deltas| ResolvedChange::PowerToughness { deltas }))
-}
-
-/// A printed change keeps its sign; a count never crosses 0 (CR 107.1b).
-fn signed(amount: &Amount, value: Quantity) -> Quantity {
-    match amount.as_fixed() {
-        Some(_) => value,
-        None => amount.as_change(value),
-    }
 }
 
 /// CR 107.1b, 701.10b-c, 701.11: each member gets more of its own power and

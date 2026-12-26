@@ -205,15 +205,9 @@ pub(super) fn valid_resolved_changes(
         }) => Some((*minimum, *maximum)),
         _ => None,
     };
-    let delta = |amount: &Amount, value: &Quantity| match derived_amount(amount, announced_x) {
-        Some(expected) => expected == *value,
-        None => {
-            if amount.sign_split().0 {
-                *value <= Quantity::zero()
-            } else {
-                !value.is_negative()
-            }
-        }
+    let delta = |amount: &Amount, value: &Quantity| {
+        let raw = derived_amount(amount, announced_x).unwrap_or_else(|| value.clone());
+        amount.as_change(raw) == *value
     };
     let ResolvedEffectKind::Continuous { targets, .. } = &effect.kind else {
         return false;

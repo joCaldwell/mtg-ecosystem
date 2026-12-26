@@ -547,13 +547,7 @@ fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRo
     if measure.is_none() && step.repeats || !step.verb.row().tells(role) {
         return Err(unproved());
     }
-    let several = match step.verb {
-        Verb::Sacrifice { player, .. }
-        | Verb::Draw { player, .. }
-        | Verb::GainLife { player, .. }
-        | Verb::LoseLife { player, .. } => player.is_group(),
-        _ => false,
-    };
+    let several = matches!(step.verb.row().who, kir::Doer::Players(player) if player.is_group());
     if several && measure.is_none() {
         return Err(operand("amount", "quantity_per_member"));
     }

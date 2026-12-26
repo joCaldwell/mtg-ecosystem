@@ -61,6 +61,17 @@ pub(crate) fn step_path(step: &ast::Effect) -> Option<String> {
     BLOCK.with(|block| placed(block.borrow().as_ref()?, step))
 }
 
+/// CR 608.2h: whether this calculation feeds distinct instructions.
+pub(crate) fn shared_number(definition: &str) -> bool {
+    BLOCK.with(|block| {
+        block
+            .borrow()
+            .as_ref()
+            .and_then(|table| table.number_uses.get(definition).map(|uses| uses.len() > 1))
+            .unwrap_or(false)
+    })
+}
+
 fn placed(table: &Table, step: &ast::Effect) -> Option<String> {
     let mut at: Option<Option<String>> = None;
     step.visit_operands(|relative, node| {

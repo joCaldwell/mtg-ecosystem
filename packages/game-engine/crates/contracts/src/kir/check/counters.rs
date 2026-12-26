@@ -301,7 +301,7 @@ impl VerbDesc for Counters {
                 } in parts
                 {
                     if !amount.reads_per_recipient() || amount.reads_recipient() {
-                        walk.counts(Read::Step, amount)?;
+                        walk.counts(Read::QUANTITY, amount)?;
                     }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
                 }
@@ -315,7 +315,7 @@ impl VerbDesc for Counters {
                     // CR 122.8, 608.2h: the counters on an object as it last was.
                     Some(Ref::Source | Ref::EventObject { .. }) => {
                         walk.audit_counter_holder(on)?;
-                        walk.counts(Read::Step, amount)?;
+                        walk.counts(Read::QUANTITY, amount)?;
                     }
                     Some(_) => return unaudited("whose counters"),
                     None => {
@@ -334,7 +334,7 @@ impl VerbDesc for Counters {
             }
             (Verb::GiveCounters { player, amount, .. }, None) => {
                 walk.names(player)?;
-                walk.counts(Read::Step, amount)?;
+                walk.counts(Read::QUANTITY, amount)?;
                 Ok(Tiers::EXECUTES)
             }
             (Verb::RemovePlayerCounters { .. }, _) => unaudited("player counter removal"),
@@ -408,7 +408,7 @@ impl VerbDesc for Counters {
                 }
                 match amount {
                     None | Some(Amount::Share { .. }) => {}
-                    Some(amount) => walk.counts(Read::Step, amount)?,
+                    Some(amount) => walk.counts(Read::QUANTITY, amount)?,
                 }
                 Ok(Tiers::EXECUTES)
             }

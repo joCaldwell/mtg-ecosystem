@@ -1,54 +1,103 @@
 use super::*;
 
-/// The X the steps of `sentence` read: the number it says X is, or the one the
-/// account says an earlier step left (CR 107.3f, 608.2h). None when no step
-/// reads it, or it was announced.
-fn sentence_x<'a>(
+/// CR 107.3, 608.2h: resolve every X to its accounted origin. A fused
+/// instruction must not silently exchange one producer for another.
+fn calculation<'a>(
     cx: &mut StepCx<'_>,
     sentence: &'a ast::Sentence,
-    readers: usize,
-) -> Result<Option<SentenceX<'a>>, Failure> {
-    let bindings = sentence.bindings.as_deref().unwrap_or_default();
-    match (crate::operands::printed_x(bindings)?, readers) {
-        (_, 0) => Ok(None),
-        (Some(printed), readers) => {
-            let several = references::reads_again(&sentence.steps[0], readers);
-            Ok(Some(SentenceX::printed(printed, several)))
-        }
-        (None, _) => Ok(earlier_x(cx, sentence)?.map(SentenceX::is)),
-    }
-}
-
-/// The number of the earlier step the account says is the X of `sentence`.
-fn earlier_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
+    uses: &[bool],
+) -> Result<Option<Calculation<'a>>, Failure> {
     use crate::resolution::{Past, RefEntry, ResolvedRef};
-    let mut from = None;
-    for step in &sentence.steps {
-        // CR 603.12: "When you do" is an ability of its own, which has that X
-        // as a spell has its announced one.
-        if matches!(step, ast::Effect::CreateReflexiveTrigger(_)) {
+    let mut origin = None;
+    let mut conflict = false;
+    let mut occurrences = 0;
+    for (step, used) in sentence.steps.iter().zip(uses) {
+        if !used || matches!(step, ast::Effect::CreateReflexiveTrigger(_)) {
             continue;
         }
         step.visit_operands(|_, node| {
-            if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
-                && let Some(crate::references::Resolved {
+            if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node {
+                occurrences += 1;
+                if let Some(references::Resolved {
                     entry: RefEntry::Ref(row),
-                }) = crate::references::amount(x)
-                && let ResolvedRef::Past(Past::Number(step)) = *row.r#ref
-            {
-                from = Some(step);
+                }) = references::amount(x)
+                {
+                    conflict |= origin.as_ref().is_some_and(|prior| prior != &row.r#ref);
+                    origin = Some(row.r#ref);
+                }
             }
         });
     }
-    let own = (sentence.steps.iter())
-        .any(|step| from.is_some() && crate::references::step_path(step) == from);
-    let Some(from) = from.filter(|_| !own) else {
-        return Ok(None);
+    if conflict {
+        return Err(operand("amount", "ambiguous_x"));
+    }
+    let bindings = sentence.bindings.as_deref().unwrap_or_default();
+    if let [binding] = bindings
+        && let Some(time) = binding.as_of
+    {
+        // CR 601.2c–d, 602.2b: only a target bound or a division consumes
+        // this snapshot. Announcing::knows audits the emitted expression.
+        let matches_site = matches!(
+            (time, cx.context),
+            (ast::AnnouncementTime::Casting, Context::Spell)
+                | (ast::AnnouncementTime::Activation, Context::Activated)
+        );
+        let announces = sentence.steps.iter().any(|step| {
+            matches!(target_group::divided_total(step), Some(ast::Amount::X(_)))
+                || target_group::field(&mut step.clone()).is_some_and(|object| {
+                    matches!(
+                        target_group::printed_count(object),
+                        Some((ast::Amount::X(_), _, _))
+                    )
+                })
+        });
+        if !matches_site || occurrences != 1 || !announces {
+            return Err(operand("bindings", "unavailable_snapshot"));
+        }
+        return Ok(Some(Calculation::printed(&binding.value, None)));
+    }
+    if let Some(printed) = crate::operands::printed_x(bindings)? {
+        if !uses.contains(&true) {
+            return Err(unsupported("bindings", "unused X"));
+        }
+        let path = sentence
+            .steps
+            .iter()
+            .find_map(references::step_path)
+            .and_then(|path| Some(format!("{}/bindings/0", path.rsplit_once("/steps/")?.0)));
+        let shared = uses.iter().filter(|used| **used).count() > 1
+            || path.as_deref().is_some_and(references::shared_number);
+        return Ok(Some(Calculation::printed(
+            printed,
+            if shared {
+                Some(path.ok_or_else(|| operand("bindings", "definition_path"))?)
+            } else {
+                None
+            },
+        )));
+    }
+    let (from, calculation) = match origin.as_deref() {
+        Some(ResolvedRef::Past(Past::Number(path))) => (path, false),
+        Some(ResolvedRef::BoundVar(var)) if var.id.ends_with("/bindings/0") => (&var.id, true),
+        _ => return Ok(None),
     };
-    let index = named::instruction(cx, &from).ok_or_else(|| operand("amount", "x_scope"))?;
-    Ok(Some(Amount::Var {
+    if sentence
+        .steps
+        .iter()
+        .any(|step| references::step_path(step).as_ref() == Some(from))
+    {
+        return Ok(None);
+    }
+    let index = named::instruction(cx, from).ok_or_else(|| operand("amount", "x_scope"))?;
+    let Instruction::Kernel { node, .. } = &cx.program.instructions[index];
+    if calculation
+        && !matches!(node, kir::Node::Keep { node, .. } if matches!(**node, kir::Node::Read { .. }))
+    {
+        return Err(operand("amount", "x_scope"));
+    }
+    Ok(Some(Calculation::is(Amount::Var {
         of: Ref::kept(card_result::keep(cx, index), kir::StepRole::Amount),
-    }))
+    })))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change
@@ -249,18 +298,14 @@ fn lower_sentence_steps<'a>(
     context: Context,
     vars: &VarIds,
 ) -> Result<(), Failure> {
-    let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
-    let readers = x_readers.iter().filter(|reads| **reads).count();
-    let bound = sentence_x(
+    let uses: Vec<_> = sentence.steps.iter().map(reads_x).collect();
+    let bound = calculation(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
         sentence,
-        readers,
+        &uses,
     )?;
-    let reads = |range| {
-        bound.is_some()
-            && x_readers
-                .get(range)
-                .is_some_and(|r: &[bool]| r.contains(&true))
+    let reads = |range: std::ops::Range<usize>| {
+        bound.is_some() && uses[range.start..range.end.min(uses.len())].contains(&true)
     };
     let mut at = 0;
     let mut start = program.instructions.len();
@@ -525,9 +570,6 @@ fn lower_sentence_steps<'a>(
             push_step_instruction(program, s, instruction)?;
         }
         at += 1;
-    }
-    if readers == 0 && !sentence.bindings.as_deref().unwrap_or_default().is_empty() {
-        return Err(unsupported("bindings", "unused X"));
     }
     Ok(())
 }

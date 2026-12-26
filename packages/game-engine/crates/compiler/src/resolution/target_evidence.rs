@@ -172,16 +172,6 @@ impl<'a> Paths<'a> {
         }
     }
 
-    /// CR 608.2c, 700.2: the previous direct instruction of this sequence.
-    /// A new sentence follows an unconditional one and can read it
-    /// unconditionally or under "if you do" (CR 118.12).
-    pub(crate) fn prior_quantity_step(
-        &self,
-        path: &str,
-    ) -> Result<Option<(String, &'a ast::Effect)>, &'static str> {
-        self.prior_step(path, "amount:quantity:unproved", true)
-    }
-
     /// A reported player group reads the immediately preceding mandatory
     /// action in the same mode (CR 608.2c, 700.2).
     pub(crate) fn prior_player_step(
@@ -214,7 +204,7 @@ impl<'a> Paths<'a> {
         Some((&path[..choice.len() + "/options/".len() + option.len()], at))
     }
 
-    fn prior_step(
+    pub(crate) fn prior_step(
         &self,
         path: &str,
         unproved: &'static str,

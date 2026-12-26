@@ -106,37 +106,21 @@ pub(super) fn lower(
             Ok(instruction)
         });
     }
-    let filter = Some(each.filter.clone());
-    let counted = match body {
-        ast::Effect::CreateToken(e) if e.for_each.is_none() => {
-            ast::Effect::CreateToken(Box::new(ast::EffectCreateToken {
-                for_each: filter,
-                ..(**e).clone()
-            }))
-        }
-        ast::Effect::Draw(_) => {
-            let size = pilot_each_filter(
-                cx,
-                &each.filter,
-                &ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 })),
-                None,
-            )?;
-            let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
-            return Ok(Instruction::Kernel {
-                node: times(node, size),
-                source_block,
-            });
-        }
-        _ => return Err(operand("for_each_body", body.tag())),
-    };
-    // The account answers for the body's and the filter's printed nodes.
-    let mut copy = crate::references::Copied::new(counted);
-    copy.register_where(body, |copy| copy, |path| !path.starts_with("/forEach"));
-    copy.register(&*each.filter, |copy| match copy {
-        ast::Effect::CreateToken(e) => e.for_each.as_deref().expect("the counted filter"),
-        _ => unreachable!("a counted token step"),
-    });
-    lower_step(cx, &copy)
+    if !matches!(
+        body,
+        ast::Effect::CreateToken(_)
+            | ast::Effect::Draw(_)
+            | ast::Effect::Pump(_)
+            | ast::Effect::PutCounters(_)
+    ) {
+        return Err(operand("for_each_body", body.tag()));
+    }
+    let size = amounts::pilot_count(cx, &each.filter, None)?;
+    let Instruction::Kernel { node, source_block } = lower_step(cx, body)?;
+    Ok(Instruction::Kernel {
+        node: times(node, size),
+        source_block,
+    })
 }
 
 /// CR 608.2c, 608.2f, 608.2h: a body that never names the member, performed
@@ -148,6 +132,23 @@ fn times(node: kir::Node, size: Amount) -> kir::Node {
         node => node,
     };
     let mut scaled = node.clone();
+    if let kir::Node::Do(Verb::Continuous(effect)) = &mut scaled
+        && let [kir::Change::PowerToughness { power, toughness }] = effect.changes.as_mut_slice()
+        && let (Some(p), Some(t)) = (power.as_fixed(), toughness.as_fixed())
+    {
+        *power = size.scaled_change(p);
+        *toughness = size.scaled_change(t);
+        // CR 611.2c: an empty domain creates no lasting effect.
+        return kir::Node::If {
+            condition: kir::Cond::Compare {
+                left: size,
+                cmp: kir::Cmp::AtLeast,
+                right: Amount::fixed(1),
+            },
+            then: Box::new(scaled),
+            otherwise: None,
+        };
+    }
     let counts: Vec<_> = match &mut scaled {
         // CR 608.2f, 614.5: one placement of them all, replaced once.
         kir::Node::Do(Verb::PutCounters { parts }) => {
@@ -305,7 +306,13 @@ pub(super) fn members(
             kir::Node::Do(Verb::Permit { permit, until })
         }
         // CR 608.2f: the same counters on the same thing for each of them.
-        body if puts_the_same(&body, var) => times(body, Amount::Count { set }),
+        body if puts_the_same(&body, var)
+            || matches!(effects, [sentence]
+            if matches!(sentence.steps.as_slice(), [one] if member_free(one))
+            && matches!(&body, kir::Node::Do(Verb::CreateTokens { .. } | Verb::Continuous(_)))) =>
+        {
+            times(body, Amount::Count { set })
+        }
         body => kir::Node::ForEach {
             var,
             over: kir::Domain::Objects { set },

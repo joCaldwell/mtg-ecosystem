@@ -424,6 +424,31 @@ fn later_words_name_what_an_earlier_step_did() {
 fn a_group_is_measured_one_by_one() {
     run_cases(&[
         (
+            "CR 107.3i, 614.6: replacing one draw does not reduce the defined X",
+            &[
+                record!(witness_only "59a405d7-2f28-41b8-a5bb-011f45a5fdf2"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+                record!("f1fad5ab-d087-4912-b1b9-42733fa34707"),
+            ],
+            "any; 0B Bebop, Skull & Crossbones; 0H Battlegrowth*3; 0B Forest*4; 0B Words of Worship; libs Forest*6",
+            "play 1 t=0 pay=4; play 2 t=0 pay=5; play 3 t=0 pay=6; use 8 pay=7; settle; atk 0->1; blk -; choice; recover; opt y; to Main2",
+            "life 0=42; hand 0=2",
+        ),
+        (
+            "CR 608.2c: both instructions read the actual discard count",
+            &[record!(witness_only "b8dab16c-681c-4abe-b164-fcfb5dc66678")],
+            "any; 0H Nantuko Cultivator; 0B Forest*4; 0H Island*3; libs Forest*6",
+            "cast 0; pay 1..=4; choice; pickc 5,6; settle",
+            "ctr 0:+1=2; hand 0=3; gy 0=2",
+        ),
+        (
+            "CR 107.1b: a negative magnitude gives no bonus",
+            &[record!(witness_only "5cd99378-e8e2-43fe-80fc-13d680746a4a")],
+            "any; 0H Flunk; 0B Swamp*2; 1B Grizzly Bears; 1H Forest*9; libs Forest*4",
+            "cast 0; t 3; pay 1,2; settle; recover",
+            "pt 3=2/2",
+        ),
+        (
             "CR 115.3: Amy Rose isn't an \"other\" creature, though an Equipment is named before",
             &[record!(witness_only "b2d597b4-f9ba-44b0-a947-0c2ecda2d308")],
             "any; 0B Amy Rose; libs Forest*4",

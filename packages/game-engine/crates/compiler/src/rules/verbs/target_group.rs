@@ -96,7 +96,7 @@ pub(super) fn printed_count(
 
 /// CR 601.2d: the total a "divided as you choose" damage step or a counter
 /// distribution divides.
-fn divided_total(step: &ast::Effect) -> Option<&ast::Amount> {
+pub(super) fn divided_total(step: &ast::Effect) -> Option<&ast::Amount> {
     match step {
         ast::Effect::Damage(damage) if matches!(&*damage.to, ast::DamageTarget::Divided(to) if to.evenly.is_none()) => {
             Some(&damage.amount)

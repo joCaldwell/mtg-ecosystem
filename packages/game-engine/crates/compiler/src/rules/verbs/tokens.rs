@@ -327,7 +327,7 @@ pub(super) fn amount(
         if cx.x.is_some() && matches!(count, ast::Amount::X(_)) {
             return Err(operand("forEach", "per_object_amount"));
         }
-        return board_for_each(cx, for_each, count);
+        return pilot_each_filter(cx, for_each, count, None);
     }
     match count {
         ast::Amount::Fixed(_) => Ok(Amount::Fixed {

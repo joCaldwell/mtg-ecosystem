@@ -72,6 +72,15 @@ fn unlike_targets_stand_alone() {
 #[test]
 fn an_announced_x_is_divided_and_a_lost_share_stays_lost() {
     run(
+        &[
+            record!(witness_only "af6a8149-a849-4e6a-bf9d-e6b4bb9b1a04"),
+            record!("77637eff-2963-4402-88f3-ca346f762fc8"),
+        ],
+        "any; empty; 0H Jaws of Stone; 0H Capsize; 0B Mountain*4; 0B Island*5",
+        "cast 0; t p1,p2; recover; div p1,p1,p1,p2; pay 2..=7; cast 1; add_cost -; t 2; pay 8..=10; settle",
+        "zone 2=H0; life 1=37; life 2=39",
+    );
+    run(
         &[ROLLING_THUNDER],
         "empty; 0H Rolling Thunder; 0H Unsummon; 0B Mountain*5; 0B Island; 1B Grizzly Bears",
         "cast 0; x 3; t 8,p1; div 8,8,p1; pay 2..=6; restore; cast 1; t 8; pay 7; settle",

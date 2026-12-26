@@ -615,7 +615,7 @@ impl Walker<'_> {
     /// that consumes "that many" carries its antecedent forward. The step's
     /// own actual could differ (for example, when a replacement doubles
     /// the counters placed).
-    pub(super) fn quantity_antecedent(&self, path: &str) -> Proof<String> {
+    pub(super) fn settled_number(&self, path: &str) -> Proof<String> {
         // This proves the lexical producer. The lowered event pattern must
         // supply its amount before the body can read it. CR 603.7: a delayed
         // trigger's text reads its own event.
@@ -635,7 +635,11 @@ impl Walker<'_> {
         {
             return Ok(format!("{body}/trigger"));
         }
-        let Some((prior, effect)) = self.paths.prior_quantity_step(path).map_err(no)? else {
+        let Some((prior, effect)) = self
+            .paths
+            .prior_step(path, "amount:quantity:unproved", true)
+            .map_err(no)?
+        else {
             // CR 601.2h, 602.2b: a chosen removal in the activation's
             // printed costs has already paid its quantity when this first
             // instruction reads it. The cost lowerer checks the bounds,
@@ -697,57 +701,12 @@ impl Walker<'_> {
             return Ok(producer.to_owned());
         }
 
-        // CR 608.2c: the quantity is what the step actually did: the objects
-        // it acted on, the cards drawn, the life lost or the counters
-        // removed. An optional one is read only under its own "if you do".
-        // A printed number could be the one the word repeats, so its step is
-        // refused.
-        macro_rules! head {
-            ($e:ident, $who:expr, $stated:expr) => {
-                (
-                    $who,
-                    $stated
-                        || $e.starting_with.is_some()
-                        || $e.for_each_beyond.is_some()
-                        || $e.for_each_vote.is_some(),
-                    $e.decided_by.is_some()
-                        || $e.duration.is_some()
-                        || $e.optional.is_some() && !self.under_if_you_do(&prior, path),
-                )
-            };
-        }
-        use ast::{Effect as E, PlayerRef as P};
-        let stated = |amount: &ast::Amount, each: &Option<Box<ast::ObjectFilter>>| {
-            each.is_none() && matches!(amount, ast::Amount::Fixed(_))
-        };
-        let (who, iterated, conditional) = match effect {
-            E::Discard(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
-            E::Sacrifice(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
-            E::Draw(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
-            E::Mill(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
-            E::Variant98(e) => head!(e, Some(&*e.who), stated(&e.amount, &e.for_each)),
-            E::ShuffleIntoLibrary(e) => head!(e, Some(&*e.who), e.for_each.is_some()),
-            E::MoveZone(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
-            E::ReturnToHand(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
-            E::Exile(e) => head!(e, e.who.as_deref(), e.for_each.is_some()),
-            E::Destroy(e) => head!(e, None, e.for_each.is_some()),
-            E::RemoveCounters(e) => head!(e, None, e.for_each.is_some()),
-            // CR 107.3f: the amount of mana its payer chose and paid.
-            E::PayCost(e) => head!(
-                e,
-                Some(&*e.who),
-                !matches!(e.costs.as_slice(), [ast::Cost::ManaAmount(_)])
-            ),
-            // CR 608.2c-d: the number a player chose.
-            E::Number(e) => head!(e, Some(&*e.who), false),
-            _ => return Err(no("amount:quantity:unsupported-producer")),
-        };
-        if iterated {
-            return Err(no("amount:quantity:unsupported-producer"));
-        }
-        self.quantity_member_scope(&prior, path)?;
-        if !(matches!(
-            who,
+        let supply = steps::effect(effect)
+            .quantity
+            .ok_or_else(|| no("amount:quantity:unsupported-producer"))?;
+        use ast::PlayerRef as P;
+        if !matches!(
+            supply.actor,
             None | Some(
                 P::You(_)
                     | P::TargetPlayer(_)
@@ -757,10 +716,18 @@ impl Walker<'_> {
                     | P::EachPlayer(_)
                     | P::EachOpponent(_)
             )
-        )) || conditional
+        ) {
+            return Err(no("amount:quantity:unproved"));
+        }
+        // CR 118.12: only the matching decision licenses a conditional fact.
+        // A choice of any number including zero supplies a total even on decline.
+        if supply.conditional
+            && self.accepted_sentence(path).as_deref()
+                != prior.rsplit_once("/steps/").map(|(at, _)| at)
         {
             return Err(no("amount:quantity:unproved"));
         }
+        self.quantity_member_scope(&prior, path)?;
         Ok(prior)
     }
 
@@ -780,21 +747,17 @@ impl Walker<'_> {
         Some(format!("{list}/{sentence}/steps/{step}"))
     }
 
-    /// CR 118.12, 608.2c: whether `reader` stands under "if you do" of the
-    /// sentence that holds `producer`.
-    fn under_if_you_do(&self, producer: &str, reader: &str) -> bool {
-        let Some((own, _)) = reader.split_once("/steps/") else {
-            return false;
-        };
-        prior_sentence(own).as_deref() == producer.rsplit_once("/steps/").map(|(list, _)| list)
-            && self.paths.sentence(own).is_some_and(|sentence| {
-                sentence.condition_kind == Some(ast::SentenceConditionKind::If)
-                    && sentence
-                        .condition
-                        .as_deref()
-                        .and_then(super::super::control::decision_read)
-                        == Some((None, ast::ConditionPrecedingActionOutcome::Performed))
-            })
+    /// CR 118.12: the printed decision governing this use, in its own sequence.
+    pub(super) fn accepted_sentence(&self, path: &str) -> Option<String> {
+        let (at, _) = path.rsplit_once("/steps/")?;
+        let reader = self.paths.sentence(at)?;
+        (reader.condition_kind == Some(ast::SentenceConditionKind::If)
+            && reader
+                .condition
+                .as_deref()
+                .and_then(super::super::control::decision_read)
+                == Some((None, ast::ConditionPrecedingActionOutcome::Performed)))
+        .then(|| read_sentence(&self.paths, at))?
     }
 
     /// CR 608.2e: a discard's actual belongs to the same member in the
