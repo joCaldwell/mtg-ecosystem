@@ -368,7 +368,7 @@ impl Strategy<'_> {
                 matches!(
                     &a.effect,
                     StaticEffect::Rule {
-                        rule: kir::StaticRule::CostChange {
+                        rule: kir::Rule::CostChange {
                             of: kir::Priced::Spells { .. },
                             change: kir::CostChange {
                                 for_each: Some(kir::Amount::CountPlayers { .. }),
@@ -609,6 +609,7 @@ impl Strategy<'_> {
         let v = &observation.view;
         for o in v.objects.iter().filter(|o| in_viewers_hand(v, o)) {
             let action = Action::CastFaceDown {
+                under: None,
                 card: o.handle.clone(),
             };
             let failed = PaymentAction::CastFaceDown(o.handle.clone());

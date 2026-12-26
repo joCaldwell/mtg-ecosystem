@@ -98,7 +98,7 @@ impl Definition {
             // The delayed node announces no targets of its own.
             kir::copy_capabilities(&[], delayed, set);
         }
-        if let Some(node) = &self.rebound {
+        if let Some(node) = self.rebound() {
             set.extend(kir::node_capabilities(node));
             kir::copy_capabilities(&[], node, set);
         }
@@ -129,7 +129,7 @@ impl Definition {
             .count();
         let may_order = |mode: usize| {
             let count = self.required_terms().count() + announced + mode;
-            let route = (self.play_permission_costs())
+            let route = (self.permit_prices())
                 .map(|cost| cost.cost().terms.len())
                 .fold(graveyard, usize::max);
             count + route > 1 || phyrexian && (count != 0 || graveyard != 0)
@@ -274,15 +274,19 @@ impl Definition {
         for keyword in &self.keywords {
             set.extend(keyword.name.facts().capability);
         }
-        for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
-            set.insert(ability.effect.capability(self.characteristics.kind));
+        for ability in self.every_static() {
+            set.insert(
+                ability
+                    .effect
+                    .capability(self.characteristics.kind, ability.functioning_zone),
+            );
             if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
-                if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. } | kir::Change::PlayerProtection { .. })))
+                if changes.iter().any(|c| matches!(c, kir::Change::Protection { .. } if !c.grants_keywords())))
             {
                 set.insert(Capability::QualityProtectionV1);
             }
         }
-        for program in self.permission_gains() {
+        for program in self.permit_gains() {
             add_program_requirements(set, program);
         }
         for ability in self.granted_activated() {
@@ -319,8 +323,8 @@ impl Definition {
         if let Some(back) = &self.back_face {
             set.insert(match self.layout {
                 FaceLayout::Transforming => Capability::TransformingDoubleFacedV1,
-                FaceLayout::Adventurer => Capability::AdventurerV1,
-                FaceLayout::Preparation => Capability::PreparationV1,
+                FaceLayout::Inset(crate::Inset::Preparation) => Capability::PreparationV1,
+                FaceLayout::Inset(_) => Capability::SelectableInset,
                 FaceLayout::Split => Capability::SplitV1,
                 FaceLayout::Single | FaceLayout::ModalDoubleFaced => Capability::ModalDoubleFacedV1,
             });
@@ -391,13 +395,13 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             };
             take(&creature, true)
                 && take(
-                    &Atom::NotSubtype {
+                    &Atom::isnt(Atom::Subtype {
                         subtype: "Spirit".into(),
-                    },
+                    }),
                     false,
                 )
                 && take(&Atom::ControlledBy { player: you() }, true)
-                && take(&Atom::NotToken, false)
+                && take(&Atom::isnt(Atom::Token), false)
                 && take(
                     &Atom::IsNot {
                         object: kir::Ref::Source,
@@ -439,7 +443,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         _ => None,
     };
     let event = match pattern {
-        E::CounterThreshold { .. } if ability.chapter.is_some() => Capability::SagaV1,
+        E::CountersChanged { .. } if ability.chapter.is_some() => Capability::SagaV1,
         E::Enters { .. } if *pattern == E::self_enters() => Capability::SelfEntersBattlefieldV1,
         E::Enters { .. } if *pattern == E::other_creature_enters() => {
             Capability::OtherCreatureEntersBattlefieldV1
@@ -570,7 +574,7 @@ fn add_target_kinds(set: &mut BTreeSet<Capability>, target: &TargetSpec) {
             is.0.iter().any(|atom| !plain(atom) || *atom == Atom::permanent_card())
                 // "Colorless".
                 || (is.0.iter())
-                    .filter(|atom| matches!(atom, Atom::NotColor { .. }))
+                    .filter(|atom| matches!(atom.denied(), Some(Atom::Color { .. })))
                     .count()
                     == 5
                 || (is.0.iter())
@@ -598,11 +602,10 @@ fn add_target_kinds(set: &mut BTreeSet<Capability>, target: &TargetSpec) {
                     set.insert(Capability::TappedPermanentTargetV1);
                 }
                 let described = described(|atom| match atom {
-                    Atom::Type { .. }
-                    | Atom::AnyType { .. }
-                    | Atom::NotType { .. }
-                    | Atom::NotColor { .. }
-                    | Atom::Tapped => true,
+                    Atom::Type { .. } | Atom::AnyType { .. } | Atom::Tapped => true,
+                    Atom::Not { .. } => {
+                        matches!(atom.denied(), Some(Atom::Type { .. } | Atom::Color { .. }))
+                    }
                     Atom::ControlledBy { player } => {
                         player.is_you() || player.is_opponents_of_you()
                     }

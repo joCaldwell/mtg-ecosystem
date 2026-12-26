@@ -1,4 +1,4 @@
-import type { Observation, PassStops } from '@multiverse/game-server-sdk';
+import type { Decision, DecisionContext, Observation, PassStops, PilotStatus } from '@multiverse/game-server-sdk';
 
 export type TurnStep = Observation['view']['turn']['step'];
 
@@ -63,7 +63,7 @@ export function presetName(stops: PriorityStops): string {
 
 /** A trigger rule's key: what identifies one triggered ability across its
  * appearances (CR 603), from the stack entry's public `triggered` origin.
- * Follow-up and emblem triggers carry no index, so they get no key. */
+ * Follow-up, room and emblem triggers carry no index, so they get no key. */
 export type TriggerKey =
   | { readonly origin: 'intrinsic'; readonly oracle: string; readonly index: number }
   | { readonly origin: 'granted'; readonly oracle: string; readonly static: number; readonly change: number }
@@ -81,6 +81,33 @@ export interface PassRule {
   readonly whose: RuleWhose;
   /** Off, a copy aimed at the viewer still passes (the safety valve skips it). */
   readonly stopIfTargeted: boolean;
+}
+
+/** Always answer this trigger's yes-or-no question the same way. The host tells
+ * two questions of one trigger apart by core's words (`TriggerQuestion`). */
+export interface AnswerRule {
+  readonly key: TriggerKey;
+  readonly name: string;
+  readonly prompt: string;
+  readonly yes: string;
+  readonly no: string;
+  readonly accept: boolean;
+}
+/** A rule in one of the two lists: how long it holds is the list it is in. */
+export type TriggerRule = PassRule | AnswerRule;
+export const answers = (rule: TriggerRule): rule is AnswerRule => 'accept' in rule;
+export const passes = (rule: TriggerRule): rule is PassRule => !('accept' in rule);
+
+type Question = NonNullable<PilotStatus['questions']>[number];
+/** The question the open decision asks, once another trigger has asked it before. Read from what the host noted
+ * earlier, so the bar offers "Always" from its first frame; a trigger the card doesn't print itself is only in the Stops window. */
+export function askedBefore(questions: readonly Question[] | undefined, topId: string | null, context: DecisionContext | null | undefined, decision: Decision | null | undefined): Question['question'] | null {
+  if (decision?.reason.reason !== 'optional_effect' || decision.candidates.length !== 2 || context?.source?.kind !== 'triggered') return null;
+  const { source, prompt } = context, label = (flag: 'accept' | 'decline') => context.candidates?.[decision.candidates.findIndex((c) => c.candidate === 'flag' && c.flag === flag)];
+  const yes = label('accept');
+  if (!yes || yes.priced) return null;
+  return questions?.find(({ question: q, by, again }) => (again || (by ?? null) !== topId) && q.key.origin === 'intrinsic' && q.key.oracle === source.oracle_id && q.key.index === source.ability
+    && q.prompt === prompt && q.yes === yes.text && q.no === label('decline')?.text)?.question ?? null;
 }
 
 export function sameKey(a: TriggerKey, b: TriggerKey): boolean {
@@ -174,11 +201,12 @@ export function hostYield({ at, seen: _, ...y }: PriorityYield): NonNullable<Pas
 
 /** What the host's autopilot gets: the stops with the yields, rules and
  * mutes (protocol.rs `PassStops`); `full` (Full control) passes nothing. */
-export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly PassRule[], full: boolean,
+export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly TriggerRule[], full: boolean,
   mutes: readonly AbilityMute[] = []): PassStops {
   return {
     ...stops, own: [...stops.own], others: [...stops.others], full, yields: yields.map(hostYield),
-    rules: rules.map((r) => ({ key: r.key, whose: r.whose, stop_if_targeted: r.stopIfTargeted })),
+    rules: rules.filter(passes).map((r) => ({ key: r.key, whose: r.whose, stop_if_targeted: r.stopIfTargeted })),
+    ...(rules.some(answers) ? { answers: rules.filter(answers).map(({ key, prompt, yes, no, accept }) => ({ question: { key, prompt, yes, no }, accept })) } : {}),
     ...(mutes.length ? { mutes: mutes.map((m) => m.key) } : {}),
   };
 }
@@ -309,19 +337,24 @@ function parseKey(value: unknown): TriggerKey | null {
   return null;
 }
 /** Reads saved rules: a bad entry drops only that rule. */
-export function parseRules(value: unknown): PassRule[] {
+export function parseRules(value: unknown): TriggerRule[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
+  return value.flatMap((item): TriggerRule[] => {
     const r = record(item), key = r && parseKey(r.key);
+    if (r && key && typeof r.name === 'string' && typeof r.accept === 'boolean')
+      return typeof r.prompt === 'string' && typeof r.yes === 'string' && typeof r.no === 'string' ? [{ key, name: r.name, prompt: r.prompt, yes: r.yes, no: r.no, accept: r.accept }] : [];
     if (!r || !key || typeof r.name !== 'string' || !isWhose(r.whose) || typeof r.stopIfTargeted !== 'boolean') return [];
     return [{ key, name: r.name, whose: r.whose, stopIfTargeted: r.stopIfTargeted }];
   });
 }
 
-/** Adds or replaces the rule for its key. */
-export function putRule(rules: readonly PassRule[], rule: PassRule): PassRule[] {
-  return [...rules.filter((r) => !sameKey(r.key, rule.key)), rule];
+type RuleOf = Pick<TriggerRule, 'key'> & Partial<Pick<AnswerRule, 'prompt' | 'yes' | 'no'>>;
+/** Whether two rules are for the same thing: a trigger's passes, or one question it asks. */
+export const sameRule = (a: RuleOf, b: RuleOf) => sameKey(a.key, b.key) && a.prompt === b.prompt && a.yes === b.yes && a.no === b.no;
+/** Adds or replaces the rule for the same thing. */
+export function putRule(rules: readonly TriggerRule[], rule: TriggerRule): TriggerRule[] {
+  return [...dropRule(rules, rule), rule];
 }
-export function dropRule(rules: readonly PassRule[], key: TriggerKey): PassRule[] {
-  return rules.filter((r) => !sameKey(r.key, key));
+export function dropRule(rules: readonly TriggerRule[], rule: RuleOf): TriggerRule[] {
+  return rules.filter((r) => !sameRule(r, rule));
 }

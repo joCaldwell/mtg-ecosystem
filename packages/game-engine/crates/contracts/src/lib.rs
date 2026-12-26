@@ -20,14 +20,17 @@ mod characteristics;
 mod color_hybrid_cost;
 mod controller_library;
 mod definition;
+pub mod dungeons;
 pub mod equipped_trigger;
 pub mod fixed_color_protection;
+pub mod format;
 mod instruction;
 mod keywords;
 pub mod kir;
 mod mana_production;
 pub mod mana_spend;
 mod mana_units;
+pub mod marks;
 mod play_window;
 pub mod predefined_tokens;
 mod quantity;
@@ -47,12 +50,15 @@ pub use abilities::{
 pub use activated_artifact_draw::activated_artifact_draw_ability;
 pub use archives::*;
 pub use build_input::engine_build_input;
-pub use canonical::{canonical_into, canonical_write};
+pub use canonical::{
+    JsonSink, SerError, SinkFrame, canonical_into, canonical_write, compact_json_into,
+    compact_json_vec, compact_json_write, serialize_erased,
+};
 pub use capability::Capability;
 pub use card_layout::{
-    CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, HandExileAction,
-    HandExileTiming, HandExiled, OpeningHandAction, RoomStates, SourceClause, SourceLabels,
-    SourceProvenance,
+    CardFace, ClauseAt, ExileDesignation, FaceDownCast, FaceDownKind, FaceLayout, Finish,
+    HandExileAction, HandExileTiming, HandExiled, Inset, OpeningHandAction, PrototypeBox,
+    RoomStates, SourceClause, SourceLabels, SourceProvenance,
 };
 pub use cast_option::{
     CastDeparture, CastForm, CastKeyword, CastOption, CastOptionKey, CastRole, CastTiming,
@@ -80,7 +86,7 @@ pub use kir::{
     Things,
 };
 
-pub use definition::Definition;
+pub use definition::{DeckLimit, Definition};
 pub(crate) use instruction::is_grant_step;
 pub use instruction::{Instruction, StaticAbility, StepAbility, grant_step_abilities, step_grants};
 pub(crate) use keywords::keywords_fit;
@@ -96,7 +102,7 @@ pub use mana_units::{
 pub use play_window::{CastRestriction, PlayWindow, WindowStep};
 pub use predefined_tokens::{PredefinedToken, PrintedAbilities, TokenRecipe};
 pub use quantity::Quantity;
-pub use remembered::{RememberedFact, spent_mana_read};
+pub use remembered::{RememberedFact, names_spent_mana_of_casts, spent_mana_read};
 pub(crate) use spell::modal_programs;
 pub use spell::{
     ConditionalModeCount, ModalCountCondition, ModalSpell, ModeChooser, ModeCost, SpellProgram,

@@ -166,6 +166,13 @@ fn x_in_any_cost() {
             "ctr 0:charge=0; zone 7=G1",
         ),
         (
+            "an X with no matching target reverses the activation before costs",
+            &[record!("2496424b-2312-40d9-acbf-e22272d90bad")],
+            "any; 0B Hearth Kami; 0B Mountain*2; 1B Sol Ring; libs Forest*9",
+            "act 0; x 2; req",
+            "reason=0:Priority; stack=0; zone 0=B; tap 1=n; tap 2=n; zone 3=B; can_act 0=y",
+        ),
+        (
             "a target with mana value X, as announced",
             &[
                 record!("2496424b-2312-40d9-acbf-e22272d90bad"),
@@ -241,6 +248,16 @@ fn changed_prices() {
             "zone 3=E; zone 5=E; dmg 7=4",
         ),
         (
+            "a timing restriction prevents a discard during payment",
+            &[
+                record!("ee6099b0-fb1f-42f1-b862-7708c6e36d05"),
+                record!("22a33139-a730-4792-9dd5-2c0f99f96855"),
+            ],
+            "any; 0B Lion's Eye Diamond; 0H Vitu-Ghazi Inspector; 0H Forest; 0B Forest*2",
+            "cast 1; req; chk reason=Mana; pay 3,4; settle_stack",
+            "zone 1=B; hand 0=1",
+        ),
+        (
             "whether evidence is asked for tells nothing of a hand that could be discarded",
             &[
                 record!("ba95f24d-42da-48ce-bcf1-1b7c4b3c45b5"),
@@ -261,4 +278,32 @@ fn changed_prices() {
             "zone 0=H1; tap 4=y",
         ),
     ]);
+}
+
+#[test]
+fn evidence_leaves_escape_payable() {
+    use mtg_core::testkit::{PlayerId, Zone};
+    use mtg_witness::{board_defs, exec, lower};
+    // Combine the Inspector's optional cost with Sentinel's Eyes' escape route.
+    let mut spell = lower(record!("22a33139-a730-4792-9dd5-2c0f99f96855"));
+    spell
+        .cast_options
+        .extend(lower(record!("0a7d6489-b239-4ce8-aea3-7b5d0e436f70")).cast_options);
+    spell.capabilities = spell.requirements();
+    let yard = Zone::Graveyard { owner: PlayerId(0) };
+    let mut g = board_defs([
+        spell,
+        lower(record!("08c7db90-c0cf-4482-b7ee-bb033e5996d2")),
+    ])
+    .card("Vitu-Ghazi Inspector", 0, 0, yard)
+    .card("Colossal Dreadmaw", 0, 0, yard)
+    .card("Forest", 0, 0, yard)
+    .card("Forest", 0, 0, yard)
+    .battlefield(0, "Plains")
+    .libraries("Forest", 4)
+    .start();
+    exec(
+        &mut g,
+        "cast 0; add_cost 0; pay 4; chk offer_slot 0=1..1; pickc 1; pickc 2,3; req; chk zone 3=E; chk zone 1=E",
+    );
 }

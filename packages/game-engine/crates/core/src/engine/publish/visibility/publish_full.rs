@@ -48,12 +48,11 @@ fn sync_viewer_full(
     cores: &ObjectCores,
     tops: &[LibraryTop],
     abilities: &[StackId],
-    departed: &[PaidPermanent],
+    departed: &DepartedOffers,
     effects: &[EffectKey],
     key: Option<(u64, u8)>,
     reference: bool,
 ) -> Result<Option<(usize, bool)>, String> {
-    let searches = txn.search_library_viewer() == Some(viewer);
     let inspects = txn.inspection_viewer(viewer);
     let looked_prefix = txn
         .active_private_library_prefix()
@@ -66,7 +65,6 @@ fn sync_viewer_full(
     let base_vis_only = !reference
         && !has_tops
         && looked_prefix.is_none()
-        && !searches
         && !inspects
         && frame_clean(&txn.state.rules.frame)
         && stack_clean(&txn.state.rules);
@@ -84,7 +82,6 @@ fn sync_viewer_full(
     } else if reference
         || has_tops
         || looked_prefix.is_some()
-        || searches
         || inspects
         || matches!(
             txn.state.rules.frame,
@@ -112,11 +109,10 @@ fn sync_viewer_full(
             .binary_search_by_key(&id.card, |object| object.id.card)
             .is_ok_and(|pos| current[pos].id == id)
     };
-    let kept = |id: ObjectId| in_current(id) || departed.iter().any(|row| row.object == id);
+    let kept = |id: ObjectId| in_current(id) || departed.contains_key(&id);
     let previous_handles = &txn.state.knowledge.visibility[v as usize].handles;
     let has_extra_order = has_tops
         || looked_prefix.is_some()
-        || searches
         || inspects
         || txn.visible_inspected_cards(viewer).next().is_some();
     let (looked, looked_set, disclosed, disclosed_set) = if has_extra_order {
@@ -143,12 +139,9 @@ fn sync_viewer_full(
         // cards have identities but no disclosed order. A looked-at prefix
         // and a player-chosen order are separate from these groups.
         let unordered = current.iter().copied().filter(|object| {
-            (inspects
-                && matches!(object.zone, Zone::Hand { .. })
+            inspects
+                && matches!(object.zone, Zone::Hand { .. } | Zone::Library { .. })
                 && txn.inspection_visible(viewer, object.id)
-                || searches
-                    && matches!(object.zone, Zone::Library { .. })
-                    && txn.search_library_visible(viewer, object.id))
                 && previous_handles.handle_for(object.id).is_none()
                 && !looked_set.contains(&object.id)
         });
@@ -168,8 +161,8 @@ fn sync_viewer_full(
         let need_handle_retain = !k_ro.handles.entries.values().all(|&id| kept(id));
         let need_handle_insert = has_extra_order
             || departed
-                .iter()
-                .any(|row| k_ro.handles.handle_for(row.object).is_none())
+                .keys()
+                .any(|id| k_ro.handles.handle_for(*id).is_none())
             || current
                 .iter()
                 .any(|object| k_ro.handles.handle_for(object.id).is_none());
@@ -200,11 +193,11 @@ fn sync_viewer_full(
             // consume viewer counters. Equal permitted histories retain equal
             // counters even when hidden cards/IDs differ.
             if need_handle_insert {
-                for row in departed {
-                    let handle = row.handles[v as usize]
+                for (&object, handles) in departed {
+                    let handle = handles[v as usize]
                         .clone()
                         .ok_or("missing handle of a departed permanent")?;
-                    k.handles.insert(handle, row.object);
+                    k.handles.insert(handle, object);
                 }
                 if !has_extra_order {
                     for object in &current {
@@ -292,7 +285,7 @@ fn publish_full(
             .static_source_cache()
             .set(Arc::from(projection.static_sources.as_slice()));
     }
-    let summary = _txn.static_summary();
+    let summary = *_txn.static_summary();
     let tops = visible_tops(_txn)?;
     let has_visible_tops = !tops.is_empty();
     let rules = &_txn.state.rules;
@@ -324,6 +317,8 @@ fn publish_full(
                 }
             }
         }
+        extra.extend(projection.conditional_sources.iter().copied());
+        extra.extend(old.cache.index.conditional_sources.iter().copied());
         if !pt_dependent_others {
             extra.extend(projection.self_dynamic_sources.iter().copied());
             extra.extend(old.cache.index.self_dynamic_sources.iter().copied());
@@ -388,10 +383,8 @@ fn publish_full(
     });
     let player_clean_global =
         compute_player_clean(&_txn.state.rules, previous.as_ref(), &projection, &summary);
-    // CR 701.44c, 701.50b: members of an open order question that have left
-    // keep the handles their cost recorded until it closes. Those name the
-    // old permanents, never the cards' new objects.
-    let departed: Vec<_> = _txn.departed_offers()?.into_iter().cloned().collect();
+    // Keep the old objects' handles only until the choice closes.
+    let departed = _txn.departed_offers()?;
     let fast_visibility_base = !reference
         && !has_visible_tops
         && frame_clean(&_txn.state.rules.frame)

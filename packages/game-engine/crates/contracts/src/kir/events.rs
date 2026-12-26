@@ -173,6 +173,9 @@ pub enum KeywordAction {
     Connive,
     /// CR 701.54d: completed even if no selection was possible.
     Tempt,
+    /// CR 701.49 and 309.7.
+    Venture,
+    CompleteDungeon,
     /// CR 701.62a-b: completed even if no card could be manifested.
     ManifestDread,
     /// CR 701.43a: done as a cost (701.43c-d), never by an instruction.
@@ -191,6 +194,9 @@ pub enum KeywordAction {
     CommitCrime,
     /// CR 701.30d.
     WinClash,
+    /// CR 702.110b: a creature with exploit, as its controller sacrifices
+    /// a creature. Only [`ActionBy`] watches it: the event is the sacrifice.
+    Exploit,
 }
 
 impl KeywordAction {
@@ -203,7 +209,7 @@ impl KeywordAction {
     pub fn has_participant(self) -> bool {
         matches!(
             self,
-            Self::Explore | Self::Connive | Self::Exert | Self::Behold
+            Self::Explore | Self::Connive | Self::Exert | Self::Behold | Self::Exploit
         )
     }
 
@@ -211,7 +217,9 @@ impl KeywordAction {
     pub fn stands_alone(self) -> bool {
         matches!(
             self,
-            Self::Surveil
+            Self::Venture
+                | Self::CompleteDungeon
+                | Self::Surveil
                 | Self::Scry
                 | Self::Shuffle
                 | Self::Search
@@ -219,6 +227,15 @@ impl KeywordAction {
                 | Self::CommitCrime
         )
     }
+}
+
+/// The permanent whose keyword action an event was part of. It is matched on
+/// the battlefield immediately before the event.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ActionBy {
+    pub action: KeywordAction,
+    pub by: Pred,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -234,9 +251,6 @@ pub enum ObjectStatus {
     FaceUp,
     /// CR 701.27f, 712.7: it turned its other printed face up.
     Transformed,
-    Designated(ObjectDesignation),
-    /// CR 717.2a: the source became this level.
-    ClassLevel(u8),
     /// CR 702.140d: a mutating creature spell merged with the source.
     Mutated,
 }
@@ -249,29 +263,52 @@ impl ObjectStatus {
     }
 }
 
+/// CR 606.1, 702: which activated abilities an effect means, by their cost or
+/// by the keyword they come with ("a boast ability").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AbilitySort {
+    Loyalty,
+    Keyword(crate::KeywordAbility),
+}
+
+/// CR 122.7, 603.2c: how often one change of a holder's counters triggers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum CounterOccurrence {
+    /// "One or more".
+    #[default]
+    Together,
+    /// "A counter": once for each.
+    Each,
+    /// As the count comes to this many, or, being removed, falls below it.
+    Reaching(u32),
+}
+
+impl CounterOccurrence {
+    fn is_together(&self) -> bool {
+        *self == Self::Together
+    }
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EventPattern {
-    /// CR 122.1, 122.6–7: one actual change crosses a specified count on a
-    /// permanent, including counters the permanent was given as it entered.
-    CounterThreshold {
+    /// CR 122.1, 122.6-7, 603.2c: counters are put on a permanent, also as
+    /// it enters, or removed from one.
+    CountersChanged {
         object: Pred,
-        counter: CounterKind,
-        threshold: u32,
-        increasing: bool,
-    },
-    /// CR 122.6, 603.2c: placement on a permanent, including on entry.
-    /// A placement supplies one occurrence, or one per counter placed.
-    CountersPlaced {
-        object: Pred,
-        /// None groups all kinds placed on the same holder in one occurrence.
-        counter: Option<CounterKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        placer: Option<PlayerExpr>,
+        /// Any kind: all that change on one holder at once are one occurrence.
+        counter: CounterPick,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        per_counter: bool,
+        removed: bool,
+        /// Who puts them there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "CounterOccurrence::is_together")]
+        occurs: CounterOccurrence,
     },
     /// CR 603.6a: a permanent enters the battlefield. Its object is matched
     /// on the battlefield the event results in.
@@ -315,6 +352,17 @@ pub enum EventPattern {
     /// CR 701.27f, 702.37e, 708.8: a permanent is turned face up, turns
     /// over or gets a status. It is matched on what it is right after.
     BecomesStatus { object: Pred, status: ObjectStatus },
+    /// CR 701.37b, 709.5h, 717.2a, 726.1: a permanent or a player gains a
+    /// mark it didn't have, given by a player in `by`. A permanent is matched
+    /// on what it is right after.
+    MarkGained {
+        subject: ActionSubject,
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<PlayerExpr>,
+    },
     /// CR 508.3a: a creature is declared as an attacker. It is matched on its
     /// facts immediately before the declaration.
     Attacks {
@@ -336,6 +384,10 @@ pub enum EventPattern {
         defender: Option<AttackDefenderTest>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         per_defender: bool,
+        /// CR 509.1h: only those no blocker was declared for count, once the
+        /// attacked player has declared blockers.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unblocked: bool,
     },
     /// CR 506.5, 508.3a: a creature is the only creature declared as an
     /// attacker in its declaration. Matched like [`Self::Attacks`]. With a
@@ -350,7 +402,11 @@ pub enum EventPattern {
     /// before the declaration.
     AttacksWithGreaterPower { attacker: Pred },
     /// CR 509.1h, 509.3g: no blockers were declared for this attacker.
-    AttacksUnblocked { attacker: Pred },
+    AttacksUnblocked {
+        attacker: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<AttackDefenderTest>,
+    },
     /// CR 601.2i: a player casts a spell. The spell is matched on its frozen
     /// characteristics on the stack and on its targets as it becomes cast.
     Cast {
@@ -382,6 +438,8 @@ pub enum EventPattern {
         source: Pred,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<HistoryZone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<AbilitySort>,
     },
     /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
     /// unit, "when that mana is spent to cast [spell]". Only spending a unit
@@ -424,7 +482,13 @@ pub enum EventPattern {
     LosesLife { player: PlayerExpr },
     /// CR 701.21a: a player sacrifices a permanent, matched on the
     /// battlefield immediately before the event (CR 603.10a).
-    Sacrifices { player: PlayerExpr, object: Pred },
+    Sacrifices {
+        player: PlayerExpr,
+        object: Pred,
+        /// CR 702.110b: only as that permanent performs that action.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        during: Option<Box<ActionBy>>,
+    },
     /// CR 116.2a, 305.4: a player plays a land; a land put onto the
     /// battlefield by an effect isn't played. `land` is matched on the
     /// permanent the land became (CR 603.6a); `from` and `not_from` read the
@@ -655,8 +719,7 @@ impl EventPattern {
 
     fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
         match self {
-            Self::CounterThreshold { object, .. }
-            | Self::CountersPlaced { object, .. }
+            Self::CountersChanged { object, .. }
             | Self::Enters { object, .. }
             | Self::Dies { object }
             | Self::BecomesTapped { object, .. }
@@ -665,6 +728,10 @@ impl EventPattern {
                 ..
             }
             | Self::BecomesStatus { object, .. }
+            | Self::MarkGained {
+                subject: ActionSubject::Object(object),
+                ..
+            }
             | Self::Attacks {
                 attacker: object, ..
             }
@@ -672,10 +739,11 @@ impl EventPattern {
                 attacker: object, ..
             }
             | Self::AttacksWithGreaterPower { attacker: object }
-            | Self::AttacksUnblocked { attacker: object }
+            | Self::AttacksUnblocked {
+                attacker: object, ..
+            }
             | Self::Copy { spell: object, .. }
             | Self::ManaSpent { spell: object }
-            | Self::Sacrifices { object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
             | Self::Mills { card: object, .. }
@@ -708,6 +776,12 @@ impl EventPattern {
                 }
             }
             Self::Cast { spell, .. } => f(spell),
+            Self::Sacrifices { object, during, .. } => {
+                f(object);
+                if let Some(during) = during {
+                    f(&mut during.by);
+                }
+            }
             Self::BlockingPair {
                 attacker, blocker, ..
             } => {
@@ -744,6 +818,10 @@ impl EventPattern {
             | Self::Expends { .. }
             | Self::CoinFlip { .. }
             | Self::LinkedStaticApplied { .. }
+            | Self::MarkGained {
+                subject: ActionSubject::Player(_),
+                ..
+            }
             | Self::KeywordAction {
                 subject: ActionSubject::Player(_),
                 ..
@@ -787,9 +865,7 @@ impl EventPattern {
         match self {
             AnyOf { first, second } => first.players_any(named) || second.players_any(named),
             Grouped { pattern, .. } => pattern.players_any(named),
-            CountersPlaced { object, placer, .. } => {
-                filter(object) || placer.as_ref().is_some_and(named)
-            }
+            CountersChanged { object, by, .. } => filter(object) || by.as_ref().is_some_and(named),
             BecomesTapped {
                 object,
                 activator,
@@ -800,7 +876,9 @@ impl EventPattern {
                     || activator.as_ref().is_some_and(named)
                     || payment.as_ref().is_some_and(|p| filter(&p.source))
             }
-            Attacks { attacker, defender } | AttacksAlone { attacker, defender } => {
+            Attacks { attacker, defender }
+            | AttacksAlone { attacker, defender }
+            | AttacksUnblocked { attacker, defender } => {
                 filter(attacker) || defender.as_ref().is_some_and(destination)
             }
             AttackDeclaration {
@@ -815,6 +893,13 @@ impl EventPattern {
                     || including.as_ref().is_some_and(filter)
                     || defender.as_ref().is_some_and(destination)
             }
+            MarkGained { subject, by, .. } => {
+                by.as_ref().is_some_and(named)
+                    || match subject {
+                        ActionSubject::Player(player) => named(player),
+                        ActionSubject::Object(object) => filter(object),
+                    }
+            }
             Cast { caster, spell, .. } => named(caster) || filter(spell),
             Copy {
                 copier: player,
@@ -825,7 +910,7 @@ impl EventPattern {
                 source: object,
                 ..
             }
-            | Sacrifices { player, object }
+            | Sacrifices { player, object, .. }
             | LandPlayed {
                 player,
                 land: object,
@@ -882,12 +967,10 @@ impl EventPattern {
                 recipient.as_ref().is_some_and(named)
                     || source.iter().chain(permanent_recipient).any(filter)
             }
-            CounterThreshold { object, .. }
-            | Enters { object, .. }
+            Enters { object, .. }
             | Dies { object }
             | BecomesStatus { object, .. }
             | AttacksWithGreaterPower { attacker: object }
-            | AttacksUnblocked { attacker: object }
             | ManaSpent { spell: object }
             | KeywordAction {
                 subject: ActionSubject::Object(object),
@@ -986,14 +1069,15 @@ impl EventPattern {
             })
     }
 
-    /// CR 110.1, 603.2c: each leaf of a real group supplies a battlefield
-    /// appearance in this role.
-    pub(super) fn supplies_battlefield_members(&self, role: EventObjectRole) -> bool {
+    /// CR 110.1, 400.7e, 603.2c: each leaf of a real group supplies a
+    /// battlefield appearance in this role, or the cards its members became.
+    pub fn supplies_members(&self, role: EventObjectRole) -> bool {
         self.alternatives().all(|event| match event {
-            Self::Grouped { pattern, .. } => pattern.supplies_battlefield_object(role),
-            Self::AttackDeclaration { .. } => {
-                role == EventObjectRole::Attacked && event.is_whole_declaration()
+            Self::Grouped { pattern, .. } => {
+                pattern.supplies_battlefield_object(role)
+                    || role == EventObjectRole::ZoneChangeSuccessor && pattern.supplies_object(role)
             }
+            Self::AttackDeclaration { .. } => role == EventObjectRole::Attacked,
             _ => false,
         })
     }
@@ -1002,17 +1086,25 @@ impl EventPattern {
     /// partitioning or filtering the attackers by controller or destination.
     pub(super) fn is_whole_declaration(&self) -> bool {
         self.alternatives().all(|event| {
-            matches!(event, Self::AttackDeclaration {
+            let Self::AttackDeclaration {
+                player,
                 attackers,
                 defender: None,
                 per_defender: false,
+                unblocked: false,
                 ..
-            } if matches!(
-                attackers.0.as_slice(),
-                [] | [Atom::Type {
-                    kind: CardKind::Creature
-                }]
-            ))
+            } = event
+            else {
+                return false;
+            };
+            // CR 508.1a: every attacker is a creature its player controls.
+            attackers.0.iter().all(|atom| match atom {
+                Atom::Type {
+                    kind: CardKind::Creature,
+                } => true,
+                Atom::ControlledBy { player: theirs } => theirs.is_you() || theirs == player,
+                _ => false,
+            })
         })
     }
 
@@ -1020,16 +1112,29 @@ impl EventPattern {
         match self {
             Self::Attacks { defender, .. }
             | Self::AttacksAlone { defender, .. }
+            | Self::AttacksUnblocked { defender, .. }
             | Self::AttackDeclaration { defender, .. } => defender.as_ref(),
             _ => None,
+        }
+    }
+
+    /// CR 122.7: the source's `kind` counters come to `count`, or `removed`,
+    /// fall below it.
+    pub fn own_counters_reach(kind: CounterKind, count: u32, removed: bool) -> Self {
+        Self::CountersChanged {
+            object: Pred::source(),
+            counter: CounterPick::Named(kind),
+            removed,
+            by: None,
+            occurs: CounterOccurrence::Reaching(count),
         }
     }
 
     pub fn matches_each_counter_placed(&self) -> bool {
         matches!(
             self,
-            Self::CountersPlaced {
-                per_counter: true,
+            Self::CountersChanged {
+                occurs: CounterOccurrence::Each,
                 ..
             }
         )
@@ -1165,7 +1270,7 @@ impl Pred {
     fn identity_only(&self) -> bool {
         self.0.iter().all(|atom| match atom {
             Atom::Is { .. } | Atom::IsNot { .. } => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().all(Self::identity_only),
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().all(Self::identity_only),
             _ => false,
         })
     }

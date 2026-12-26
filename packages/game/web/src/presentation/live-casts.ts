@@ -1,3 +1,4 @@
+import { seatName } from './seat-names.ts';
 import type { PlayCard, PlayCast, PlayCasts } from '@multiverse/game-ui';
 import { seatTones, type View } from './live-printings.ts';
 import type { LogStep } from './live-log.ts';
@@ -18,6 +19,9 @@ export function newCasts(before: View, view: View): Entry[] {
   return view.stack.filter((e, at) => e.cast_complete && e.controller !== view.viewer && !e.triggered && !e.copy
     && !known.has(stackId(e)) && !answersViewer(view, at));
 }
+
+/** Whether what the viewer does now puts the list away: their own turn, once past its upkeep and draw step, where others' cards ask too. */
+export const putsCastsAway = ({ turn_owner, viewer, turn }: View) => turn_owner === viewer && !['untap', 'upkeep', 'draw'].includes(turn.step);
 
 interface Cast {
   readonly id: string;
@@ -88,7 +92,7 @@ export function castsAt({ end, ...feed }: CastFeed, at: string | null, row: Cast
   const by = (cursor: string, to: string | null) => to === null || BigInt(cursor) <= BigInt(to);
   if (end !== null && by(end, at)) feed = { ...feed, casts: feed.casts.filter((c) => by(end, c.step.cursor)) };
   const inRow = (cursor: string) => row !== null && BigInt(cursor) >= BigInt(row.from);
-  const tones = seatTones(view), seat = (player: number) => ({ name: `Seat ${player + 1}`, tone: tones.get(player) ?? 1 });
+  const tones = seatTones(view), seat = (player: number) => ({ name: seatName(player), tone: tones.get(player) ?? 1 });
   const cardOf = ({ id, step }: Cast | Trigger) => cardsAt(step)?.find((card) => card.id === id);
   const nameOf = (card: PlayCard) => card.onStack?.name ?? card.face.name;
   const happened = feed.triggers.filter((t) => by(t.step.cursor, at));
@@ -134,7 +138,7 @@ export function replayCasts(steps: readonly LogStep[], index: number, decisions:
   const step = steps[index]!, { cursor } = step;
   const { turn: { round }, players, viewer } = step.observation.view, viewAt = (i: number) => steps[i]!.observation.view;
   const out = players.some((p) => p.player === viewer && p.status === 'left');
-  let start = Math.max(decisions.findLast((i) => i < index && viewAt(i).turn_owner === viewer) ?? 0, dismissed <= index ? dismissed : 0);
+  let start = Math.max(decisions.findLast((i) => i < index && putsCastsAway(viewAt(i))) ?? 0, dismissed <= index ? dismissed : 0);
   for (let i = index; i > start; i--) {
     if (!steps[i]!.events || endsTurn(viewAt(i - 1), viewAt(i)) || (out && viewAt(i - 1).turn.round !== round)) {
       // The prior view establishes which spells are new.

@@ -9,7 +9,6 @@ pub(super) fn chapters(
     effects: &[ast::Sentence],
     text: &str,
     site: &control::Site<'_>,
-    producer: bool,
 ) -> Result<Vec<TriggeredAbility>, Failure> {
     if !card.has_type(CardKind::Enchantment) || !card.subtypes.iter().any(|s| s == "Saga") {
         return Err(unsupported("compose.block", "chapter:source"));
@@ -72,23 +71,16 @@ pub(super) fn chapters(
             None,
         ),
     )?;
-    // CR 607.2a, 715.2c: every chapter this block prints is the one linked
-    // exiling ability.
-    if producer {
-        linked_exile::mark_producer(&mut program.instructions)?;
-    }
-
     Ok(numbers
         .into_iter()
         .map(|number| TriggeredAbility {
             chapter: Some(number as u32),
             functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::on(EventPattern::CounterThreshold {
-                object: kir::Pred::source(),
-                counter: kir::CounterKind::Lore,
-                threshold: number as u32,
-                increasing: true,
-            }),
+            condition: TriggerCondition::on(EventPattern::own_counters_reach(
+                kir::CounterKind::Lore,
+                number as u32,
+                false,
+            )),
             program: program.clone(),
             modal: None,
         })

@@ -86,6 +86,7 @@ impl Instruction {
                 tapped: false,
                 attacking: None,
                 counters: vec![],
+                attached: None,
             },
             source_block,
         )
@@ -234,26 +235,26 @@ pub struct StaticAbility {
 }
 
 impl StaticAbility {
-    /// CR 611.3a: "During your turn, this creature has first strike": the
-    /// keywords it gives its own holder, and while what is so.
-    pub fn held_keywords(&self) -> Option<(&[crate::Keyword], &kir::Cond)> {
+    /// The abilities it gives in quotes, those inside a quote after it.
+    pub fn quotes(&self) -> Vec<&kir::GrantedAbility> {
         match &self.effect {
-            StaticEffect::Continuous(kir::Lasting {
-                hold:
-                    kir::Open {
-                        scope: kir::Scope::Source,
-                        condition: Some(condition),
-                    },
-                changes,
-            }) if self.functioning_zone == FunctioningZone::Battlefield => {
-                match changes.as_slice() {
-                    [kir::Change::AddKeywords { keywords }] => Some((keywords, condition)),
-                    _ => None,
-                }
-            }
-            _ => None,
+            StaticEffect::Continuous(kir::Lasting { changes, .. }) => quotes_of(changes),
+            _ => vec![],
         }
     }
+}
+
+fn quotes_of(changes: &[kir::Change]) -> Vec<&kir::GrantedAbility> {
+    let mut quotes = vec![];
+    for change in changes {
+        if let kir::Change::GrantAbility { ability } = change {
+            quotes.push(ability);
+            if let kir::GrantedAbility::Static(given) = ability {
+                quotes.extend(given.quotes());
+            }
+        }
+    }
+    quotes
 }
 
 /// CR 113.10a, 611.2a: an ability a resolving instruction grants: a quoted
@@ -271,7 +272,7 @@ pub enum StepAbility<'a> {
 pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
     let triggers = match verb {
         kir::Verb::InstallRule {
-            rule: kir::InstallableRule::SpellRule(kir::SpellRule { gives, .. }),
+            rule: kir::Rule::SpellAbility(kir::SpellRule { gives, .. }),
             ..
         } => (gives.trigger().map(StepAbility::SpellTrigger).into_iter()).collect(),
         kir::Verb::CreateEmblem { triggered, .. } => {
@@ -283,20 +284,34 @@ pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbilit
 }
 
 /// Whether `verb` is a grant step (`Definition::grant_steps`): it grants
-/// an ability or makes an emblem, whose abilities a step index names.
+/// an ability, gives a spell a cast option or makes an emblem, whose abilities a
+/// step index names.
 pub(crate) fn is_grant_step(verb: &kir::Verb) -> bool {
-    grant_step_abilities(verb).next().is_some() || matches!(verb, kir::Verb::CreateEmblem { .. })
+    let option = |rule: &kir::Rule| {
+        matches!(
+            rule,
+            kir::Rule::SpellAbility(kir::SpellRule {
+                gives: kir::SpellRuleGift::Option(_),
+                ..
+            })
+        )
+    };
+    match verb {
+        kir::Verb::CreateEmblem { .. } => true,
+        kir::Verb::InstallRule { rule, .. } if option(rule) => true,
+        _ => grant_step_abilities(verb).next().is_some(),
+    }
 }
 
-/// CR 113.10a: the quoted abilities one resolving grant step gives, in
-/// change order.
+/// CR 113.10a: the quoted abilities one resolving grant step gives, or an
+/// emblem it makes, in change order; those inside a quote after it.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
-    let changes = match verb {
-        kir::Verb::Continuous(kir::Lasting { changes, .. }) => changes.as_slice(),
-        _ => &[],
-    };
-    changes.iter().filter_map(|change| match change {
-        kir::Change::GrantAbility { ability } => Some(ability),
-        _ => None,
-    })
+    match verb {
+        kir::Verb::Continuous(kir::Lasting { changes, .. }) => quotes_of(changes),
+        kir::Verb::CreateEmblem { statics, .. } => {
+            statics.iter().flat_map(StaticAbility::quotes).collect()
+        }
+        _ => vec![],
+    }
+    .into_iter()
 }

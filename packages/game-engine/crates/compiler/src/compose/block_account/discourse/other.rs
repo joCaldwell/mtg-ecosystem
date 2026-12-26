@@ -5,9 +5,24 @@ use super::{Anaphor, Named};
 use crate::ast;
 use crate::compose::block_account::{
     EventObjectRole, Proof, RefEntry, ResolvedRef, ResolvedRefAttachedTo, Walker, after,
-    alternative, event_mention, event_object, in_scope, no, object_evidence, source, target_ref,
+    alternative, event_mention, event_object, in_scope, no, source, steps, target_ref,
 };
 use crate::resolution;
+
+/// Whether the two describe things of different card types, as "target
+/// Equipment" and "other target creature": "other" can't mean that one.
+fn kinds_apart(prior: &ast::ObjectFilter, later: &ast::ObjectFilter) -> bool {
+    let kinds = |filter: &ast::ObjectFilter| {
+        let subtypes = filter.subtypes.iter().flatten();
+        let implied = subtypes.filter_map(|subtype| mtg_contracts::kir::subtype_card_type(subtype));
+        let printed = filter.types.iter().flatten();
+        (printed.map(|word| format!("{word:?}")))
+            .chain(implied.map(|kind| format!("{kind:?}")))
+            .collect::<Vec<_>>()
+    };
+    let (prior, later) = (kinds(prior), kinds(later));
+    !prior.is_empty() && !later.is_empty() && !prior.iter().any(|kind| later.contains(kind))
+}
 
 impl Walker<'_> {
     /// CR 603.2: an object mentioned before `path`. A trigger alternative's
@@ -57,7 +72,7 @@ impl Walker<'_> {
             if self
                 .paths
                 .filter(parent)
-                .is_some_and(|f| f.characteristic_relations.is_some())
+                .is_some_and(|f| f.compared.is_some())
                 || self.context_mentioned(path)
             {
                 return Err(no("other:context"));
@@ -74,7 +89,7 @@ impl Walker<'_> {
             && parent
                 .strip_suffix("/filter")
                 .and_then(|object| self.paths.object(object))
-                .and_then(recipient_filter)
+                .and_then(crate::operands::group_filter)
                 .is_some()
         {
             self.refer(path.to_owned(), event_object(EventObjectRole::Attacked));
@@ -102,9 +117,12 @@ impl Walker<'_> {
         {
             return Ok(());
         }
-        let set = parent
-            .strip_suffix("/filter")
-            .and_then(|object| Some((object, recipient_filter(self.paths.object(object)?)?)));
+        let set = parent.strip_suffix("/filter").and_then(|object| {
+            Some((
+                object,
+                crate::operands::group_filter(self.paths.object(object)?)?,
+            ))
+        });
         if let Some((object, filter)) = set
             && self.source_is_only_set_antecedent(object, filter)
         {
@@ -140,9 +158,9 @@ impl Walker<'_> {
                 })
                 && match &named {
                     ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) => true,
-                    ResolvedRef::StepResult(result) => {
-                        self.paths.object(&format!("{}/what", result.step))
-                            != self.paths.object(object)
+                    ResolvedRef::Past(past) if past.own() => {
+                        let what = format!("{}/what", past.path().unwrap_or_default());
+                        self.paths.object(&what) != self.paths.object(object)
                     }
                     _ => false,
                 }
@@ -190,6 +208,7 @@ impl Walker<'_> {
         own: &str,
         path: &str,
     ) -> Proof<bool> {
+        let later = target;
         let mut prior: Vec<_> = self
             .out
             .iter()
@@ -201,7 +220,8 @@ impl Walker<'_> {
                 match row.r#ref.as_ref() {
                     ResolvedRef::Target(target)
                         if self.permanent_targets.contains(&target.slot)
-                            && matches!(self.paths.object(at), Some(ast::ObjectRef::Target(_)))
+                            && matches!(self.paths.object(at), Some(ast::ObjectRef::Target(earlier))
+                                if !kinds_apart(&earlier.filter, &later.filter))
                             && self.paths.selection_id(at).is_some_and(|id| id != own)
                             && in_scope(at, path)
                             && mode_step(at).is_some_and(|step| {
@@ -271,7 +291,7 @@ impl Walker<'_> {
             || !self.introduced.is_empty()
             || !self.moves.is_empty()
             || self
-                .named
+                .mentions
                 .iter()
                 .any(|(named, _)| matches!(named, Named::Produced { .. }))
             || object.strip_prefix(step) != Some("/what")
@@ -298,7 +318,11 @@ impl Walker<'_> {
             if prior == step || at.strip_prefix(prior) != Some("/what") {
                 return false;
             }
-            let Some(earlier) = self.paths.object(at).and_then(recipient_filter) else {
+            let Some(earlier) = self
+                .paths
+                .object(at)
+                .and_then(crate::operands::group_filter)
+            else {
                 return false;
             };
             let exclusion = format!("{at}/filter/other");
@@ -344,7 +368,7 @@ impl Walker<'_> {
             })
             && (self.unordered > 0
                 || !self.moves.is_empty()
-                || self.named.iter().any(|(named, at)| {
+                || self.mentions.iter().any(|(named, at)| {
                     matches!(named, Named::Produced { .. } | Named::Selection)
                         && at != step
                         && in_scope(at, object)
@@ -368,23 +392,14 @@ impl Walker<'_> {
             if mode_step(at).is_some_and(|other| !after(other, object)) {
                 return true;
             }
-            match object_evidence::reference(self.paths, at) {
-                None | Some(object_evidence::Reference::Source) => true,
-                Some(object_evidence::Reference::Object(_)) if recipient(at) => true,
+            match steps::reference(self.paths, at) {
+                None | Some(steps::Reference::Source) => true,
+                Some(steps::Reference::Object(_)) if recipient(at) => true,
                 _ => self.out.iter().any(|entry| {
                     matches!(entry, RefEntry::Ref(row) if row.path == at
                         && matches!(*row.r#ref, ResolvedRef::Source(_)))
                 }),
             }
         })
-    }
-}
-
-/// The membership test of an "all" or "each" recipient set.
-fn recipient_filter(object: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
-    match object {
-        ast::ObjectRef::All(set) => Some(&set.filter),
-        ast::ObjectRef::Each(set) => Some(&set.filter),
-        _ => None,
     }
 }

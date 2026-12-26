@@ -663,6 +663,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtg-catalog"
+version = "0.1.0"
+dependencies = [
+ "mtg-build-id",
+ "mtg-compiler",
+ "mtg-contracts",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mtg-compiler"
 version = "0.1.0"
 dependencies = [
@@ -756,10 +767,10 @@ dependencies = [
 name = "mtg-oracle-ast"
 version = "0.1.0"
 dependencies = [
+ "mtg-de",
  "serde",
  "serde_core",
  "serde_json",
- "syn 3.0.9",
 ]
 
 [[package]]
@@ -789,6 +800,7 @@ version = "0.1.0"
 dependencies = [
  "core_affinity",
  "mtg-build-id",
+ "mtg-catalog",
  "mtg-compiler",
  "mtg-contracts",
  "mtg-core",

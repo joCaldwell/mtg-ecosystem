@@ -43,8 +43,9 @@ pub struct AutoPay {
 /// stack on its own and others' turns, the stack rule, whether others'
 /// blocks and damage stop only when it is attacked, whether an idle stop
 /// passes, and Full control (nothing passes but an empty declaration with
-/// nothing to declare). With its yields, Always pass rules and this game's
-/// muted abilities (an idle stop treats their activations as nothing to play).
+/// nothing to declare). With its yields, Always pass rules, the answers it
+/// always gives and this game's muted abilities (an idle stop treats their
+/// activations as nothing to play).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassStops {
@@ -58,6 +59,8 @@ pub struct PassStops {
     pub yields: Vec<PassYield>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<PassRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<AnswerRule>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mutes: Vec<AbilityKey>,
 }
@@ -104,6 +107,24 @@ pub struct PassRule {
     pub key: TriggerKey,
     pub whose: RuleWhose,
     pub stop_if_targeted: bool,
+}
+/// Always answer a trigger's yes-or-no question the same way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerRule {
+    pub question: TriggerQuestion,
+    pub accept: bool,
+}
+/// A "you may" (CR 608.2d) a trigger asks as it resolves: the trigger, and the
+/// question with both answers as core words them, which tell apart two
+/// questions of one trigger.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TriggerQuestion {
+    pub key: TriggerKey,
+    pub prompt: String,
+    pub yes: String,
+    pub no: String,
 }
 /// What identifies one triggered ability across its appearances (CR 603):
 /// an intrinsic ability by card and index, a static's grant by grantor card,
@@ -194,6 +215,9 @@ pub struct AutopilotResult {
     pub paying: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<PilotStatus>,
+    /// The cards this answer names (`printed.rs`), added as it leaves the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<super::PrintedCard>,
 }
 /// What the host's autopilot holds and decided for the seat, from the
 /// seat's own view only.
@@ -215,6 +239,10 @@ pub struct PilotStatus {
     /// candidate index: what the seat may mute.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub abilities: Vec<PilotAbility>,
+    /// The questions triggers asked the seat this game: from the second time,
+    /// what it may always answer the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<PilotQuestion>,
     /// The host's answers for the seat this turn, oldest first, one per
     /// stack object or step.
     pub passed: Vec<PilotPass>,
@@ -232,6 +260,15 @@ pub struct PilotStackEntry {
 pub struct PilotAbility {
     pub candidate: u32,
     pub key: AbilityKey,
+}
+/// `by`: the first stack entry that asked it; `again`: another has since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PilotQuestion {
+    pub question: TriggerQuestion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    pub again: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -256,21 +293,35 @@ pub enum Verdict {
 /// Others stack rule, no stop at the step, the stop's condition unmet,
 /// nothing but mana offered, an empty declaration, or the cost outcome core
 /// names (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one
-/// of several that differ in nothing but color; or the refusal of an optional
-/// payment the seat has no mana for.
+/// of several that differ in nothing but color; the refusal of an optional
+/// payment the seat has no mana for; or the seat's standing answer.
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PilotWhy {
-    Yield { until: YieldUntil },
-    Rule { key: TriggerKey, whose: RuleWhose },
+    Yield {
+        until: YieldUntil,
+    },
+    Rule {
+        key: TriggerKey,
+        whose: RuleWhose,
+    },
     Own,
     Step,
     Condition,
     Idle,
-    Declare { why: DeclareWhy, attack: bool },
-    Announce { only: bool },
+    Declare {
+        why: DeclareWhy,
+        attack: bool,
+    },
+    Announce {
+        only: bool,
+    },
     Unpaid,
+    Answer {
+        question: TriggerQuestion,
+        accept: bool,
+    },
 }
 /// Why a priority stops: Full control, a step that always stops, the safety
 /// valve (another player's top object targets the seat or its objects;
@@ -321,7 +372,7 @@ pub struct PilotNamed {
     pub names: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
-    /// A rule trigger's label, or an anonymous trigger's line (CR 708.2).
+    /// A room or rule trigger's name, or an anonymous trigger's line (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// An emblem trigger's label.

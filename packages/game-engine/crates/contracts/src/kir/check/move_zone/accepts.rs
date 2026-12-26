@@ -3,8 +3,8 @@
 use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
-    Context, Destination, EntryFace, EventObjectRole, EventPattern, FaceDownEntry, LibraryOrder,
-    LibraryPlace, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Change, Context, Destination, EntryFace, EventObjectRole, EventPattern, LibraryOrder,
+    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -14,7 +14,7 @@ enum Place {
     /// CR 610.3: until the source leaves.
     ExileUntil,
     /// CR 607.2a, 406.3: linked and face down, or linked by a spell.
-    ExileLinked,
+    FaceDownExile,
     Hand,
     Graveyard,
     Command,
@@ -24,8 +24,6 @@ enum Place {
     BottomRandom,
     Shuffled,
     Battlefield,
-    /// CR 611.2e: with changes to what enters.
-    SearchSplit,
 }
 
 const LIBRARY: &[Place] = &[
@@ -53,12 +51,7 @@ const CLOSED: &[Closed] = {
         (
             &[Spell],
             &[Stack],
-            &[&[P::ExileUntil, P::Graveyard, P::Battlefield]],
-        ),
-        (
-            &[Spell],
-            &[Stack],
-            &[&[P::Top, P::Bottom, P::Nth, P::BottomRandom]],
+            &[&[P::ExileUntil, P::Graveyard, P::Battlefield, P::BottomRandom]],
         ),
         (
             &[Source],
@@ -67,7 +60,12 @@ const CLOSED: &[Closed] = {
         ),
         (
             &[Source],
-            &[Graveyard, Hand],
+            &[Graveyard],
+            &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
+        ),
+        (
+            &[Source],
+            &[Hand],
             &[EXILES, &[P::Graveyard, P::BottomRandom]],
         ),
         (
@@ -115,7 +113,14 @@ const CLOSED: &[Closed] = {
             &[Battlefield],
             &[&[P::ExileUntil, P::Graveyard, P::BottomRandom]],
         ),
-        (&[Target], &[Stack], &[EXILES, LIBRARY, &[P::Graveyard]]),
+        (
+            &[Target],
+            &[Stack],
+            &[
+                EXILES,
+                &[P::Nth, P::BottomRandom, P::Shuffled, P::Graveyard],
+            ],
+        ),
         (
             &[Target],
             &[StackObject],
@@ -187,8 +192,12 @@ const CLOSED: &[Closed] = {
         (
             &[Filter],
             &[Hidden, Exile, Stack, Unproven],
-            &[EXILES, LIBRARY, &[P::Hand, P::Graveyard, P::Battlefield]],
+            &[
+                LIBRARY,
+                &[P::ExileUntil, P::Hand, P::Graveyard, P::Battlefield],
+            ],
         ),
+        (&[Filter], &[Exile, Stack, Unproven], &[&[P::Exile]]),
     ]
 };
 
@@ -200,7 +209,7 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
             Whose::You | Whose::Everyone => false,
             Whose::AnyTarget | Whose::Player | Whose::Unsaid => true,
         },
-        (Named::Filter, At::Graveyard | At::Hand, P::Exile | P::Shuffled) => {
+        (Named::Filter, At::Graveyard | At::Hand | At::Hidden, P::Exile | P::Shuffled) => {
             from.whose == Whose::Unsaid
         }
         _ => false,
@@ -218,19 +227,22 @@ fn closed(from: &Origin<'_>, place: Place) -> bool {
 }
 
 impl Walk<'_, '_> {
-    /// CR 607.2a: a triggered or activated ability's face-up linked exile
-    /// moves the same cards as its plain exile; the link only records them.
+    /// CR 607.2a, 610.3: an exile until the source leaves moves the same cards as its
+    /// plain exile; the link only records them.
     pub(in super::super) fn links(&self, to: &Destination) -> bool {
-        *to == Destination::ExileLinkedToSource { face_down: false }
+        matches!(to, Destination::ExileUntilSourceLeaves)
             && matches!(self.env.context, Context::Triggered | Context::Activated)
     }
 
     fn place(&self, to: &Destination) -> Place {
         match to {
             to if self.links(to) => Place::Exile,
+            Destination::Exile {
+                face_down: true, ..
+            } => Place::FaceDownExile,
             Destination::Exile { .. } => Place::Exile,
             Destination::ExileUntilSourceLeaves => Place::ExileUntil,
-            Destination::ExileLinkedToSource { .. } => Place::ExileLinked,
+
             Destination::OwnerHand => Place::Hand,
             Destination::OwnerGraveyard => Place::Graveyard,
             Destination::Command => Place::Command,
@@ -242,12 +254,22 @@ impl Walk<'_, '_> {
                 LibraryPlace::Shuffled { .. } => Place::Shuffled,
             },
             Destination::Battlefield { .. } => Place::Battlefield,
-            Destination::OneTappedRestOwnerHand => Place::SearchSplit,
         }
     }
 
     /// Whether `what` may be moved `to` a place, and the tiers that do it.
     pub(super) fn admits(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        if let Some(shown) = what.shown_cards()
+            && self
+                .inspected_zone(shown.var)
+                .is_some_and(|zone| zone.outside)
+        {
+            return if *to == Destination::OwnerHand && self.single_vars.contains(&shown.var) {
+                Ok(Tiers::ALL)
+            } else {
+                unaudited("outside card destination")
+            };
+        }
         // A link the source itself carries into exile has no reader.
         if self.links(to) && what.parts().contains(&SetExpr::source()) {
             return unaudited("source exile linked to itself");
@@ -276,11 +298,15 @@ impl Walk<'_, '_> {
                 })
             }
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
-            // hands", "exile A and B": each battlefield part admitted
-            // alone, moved in one event.
-            Place::Exile | Place::Hand => {
-                self.union_audit(parts, |part| self.accepts(to, &self.origin(part)?))
-            }
+            // hands", "exile all creatures and graveyards": each part
+            // admitted alone, moved in one event.
+            Place::Exile | Place::Hand => Self::union_audit(parts, |part| {
+                let from = self.origin(part)?;
+                if !matches!(from.at, At::Battlefield | At::Graveyard | At::Hand) {
+                    return unaudited("union part of a move");
+                }
+                self.accepts(to, &from)
+            }),
             _ => unaudited("verb"),
         }
     }
@@ -319,9 +345,12 @@ impl Walk<'_, '_> {
                 zone: ZoneExpr::Graveyard { of } | ZoneExpr::Hand { of },
                 ..
             } => names(&|player| player == of),
-            SetExpr::Pool { .. } | SetExpr::Revealed { .. } => {
-                (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner))
-            }
+            SetExpr::Pool { .. }
+            | SetExpr::Without { .. }
+            | SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            } => (from.owner.as_ref()).is_some_and(|owner| names(&|player| player == owner)),
             _ => names(&|_| false),
         };
         if covered {
@@ -346,12 +375,14 @@ impl Walk<'_, '_> {
                 face_down: true,
                 ..
             }
-        ) || matches!(to, Destination::Battlefield { face, .. } if unlisted(face))
+        ) || matches!(to, Destination::Battlefield { face, .. } if manifests(face))
         {
             return Ok(Tiers::EXECUTES);
         }
         self.lawful(to, place, from, refused)?;
-        if closed(from, place) {
+        // CR 607.2a: a card picked from the linked ones is in exile.
+        let linked = from.named == Named::Pick && self.linked_pool.is_some();
+        if closed(from, place) && !(linked && place == Place::Graveyard) {
             return unaudited(refused);
         }
         if let Some(refusal) = &from.refusal {
@@ -372,15 +403,23 @@ impl Walk<'_, '_> {
     /// How the cards arrive: face down, attacking, or with counters. `None`
     /// is a union, whose parts are read after it.
     fn arrives(&self, to: &Destination, from: Option<&Origin<'_>>) -> Result<(), KirError> {
-        // CR 406.3: only cards the controller alone looked at in a library
-        // are exiled face down, so exactly that player may look at them.
+        // CR 406.3: cards the controller alone looked at in a library are
+        // exiled face down, so exactly that player may look at them; nobody
+        // may look at cards exiled that way from a hand.
         if let Destination::Exile {
             face_down: true,
             counters,
         } = to
         {
             return match from {
-                Some(from) if from.looked && counters.is_empty() => Ok(()),
+                Some(from)
+                    if counters.is_empty()
+                        && (from.looked
+                            || from.at == At::Hand
+                                && matches!(from.named, Named::Filter | Named::Pick)) =>
+                {
+                    Ok(())
+                }
                 _ => unaudited("face-down exile"),
             };
         }
@@ -399,20 +438,37 @@ impl Walk<'_, '_> {
                     return unaudited("attached entry face");
                 }
             }
-            // CR 611.2e: a stated power and toughness needs a creature card.
-            // What a permanent became is the card the text describes.
-            if !changes.is_empty()
-                && !from.is_some_and(|from| from.creature || from.named == Named::Became)
+            // CR 708.5: the order several unseen cards arrive in would tell
+            // something of them.
+            if face.face_down().is_some_and(|entry| !entry.mana_turn_up)
+                && !from
+                    .is_some_and(|from| !matches!(from.at, At::Hand | At::Hidden | At::Unproven))
+            {
+                return unaudited("face-down entry of unseen cards");
+            }
+            // CR 611.2e, 205.3d: color, keywords and added creature types
+            // apply on entry. Types apply only with a matching card type.
+            if changes.iter().any(|change| {
+                !matches!(
+                    change,
+                    Change::Colors { .. }
+                        | Change::AddKeywords { .. }
+                        | Change::Subtypes {
+                            op: crate::kir::ChangeOp::Add,
+                            ..
+                        }
+                )
+            }) && !from.is_some_and(|from| from.creature || from.named == Named::Became)
             {
                 return unaudited("entry characteristics on this move");
             }
         }
-        // CR 701.40a: a member with no listing must belong to the
-        // manifesting player's audited prefix.
+        // CR 701.40a: a manifested card must belong to the manifesting
+        // player's audited prefix.
         if let Destination::Battlefield {
             face, controller, ..
         } = to
-            && unlisted(face)
+            && manifests(face)
         {
             // CR 701.40a: so may one card its player chose from their hand.
             if from.is_some_and(|from| {
@@ -441,6 +497,12 @@ impl Walk<'_, '_> {
         }
         let exiled = matches!(to, Destination::Exile { .. });
         let entered = matches!(to, Destination::Battlefield { .. });
+        let only = to.counted_entrants();
+        if counters.iter().any(|entry| entry.only.as_ref() != only)
+            || only.is_some_and(|only| !entered || !only.characteristics_only())
+        {
+            return unaudited("entry counters for some entrants");
+        }
         if !from.is_some_and(|from| match from.named {
             Named::Target | Named::Targets | Named::Became => true,
             Named::Spell => exiled,
@@ -450,7 +512,7 @@ impl Walk<'_, '_> {
         }
         for entry in counters {
             // CR 122.1, 306.5b: loyalty comes from the printed value.
-            if !entry.counter.admitted() {
+            if !entry.counter.valid() {
                 return unaudited("entry counter kind");
             }
             Self::fixed_at_least(&entry.amount, 1, "entry counter amount")?;
@@ -460,7 +522,7 @@ impl Walk<'_, '_> {
 
     /// CR 301.5e, 303.4i: the host an entry names is one permanent, possibly
     /// gone when the cards enter.
-    fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
+    pub(in crate::kir::check) fn named_host(&self, host: &SetExpr) -> Result<(), KirError> {
         let host = self.origin(host)?;
         let one = host.one && (host.at == At::Battlefield || named_alive(host.named));
         match host.refusal {
@@ -480,18 +542,17 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         let triggered = self.env.context == Context::Triggered;
         let lawful = match place {
-            // CR 120.1, 400.7: of an event's objects, the damaged permanent.
+            // CR 120.1, 400.7: of an event's objects, those on the battlefield.
             Place::Exile => match from.named {
                 Named::Event => {
                     triggered
-                        && matches!(
-                            from.object,
-                            Some(Ref::EventObject {
-                                role: EventObjectRole::Damaged,
-                            })
-                        )
+                        && matches!(from.object, Some(Ref::EventObject { role })
+                        if *role == EventObjectRole::Damaged
+                            || self.env.event.is_some_and(|event| {
+                                event.supplies_battlefield_object(*role)
+                            }))
                 }
-                Named::Filter if from.at == At::Hand => from.whole,
+                Named::Filter if matches!(from.at, At::Hand | At::Hidden) => from.whole,
                 Named::Other | Named::Manifested => false,
                 Named::Target => !matches!(from.at, At::StackOrBattlefield | At::Unproven),
                 _ => true,
@@ -507,10 +568,10 @@ impl Walk<'_, '_> {
                 }
                 self.watches_source() && from.at == At::Battlefield
             }
-            // CR 607.2a, 406.3: an ability exiles cards an enclosing
-            // inspection shows face down, linked to its source.
-            Place::ExileLinked => {
-                from.named == Named::Shown
+            // CR 607.2a, 406.3: an ability exiles cards of a hand or that an
+            // enclosing inspection shows face down, linked to its source.
+            Place::FaceDownExile => {
+                (from.named == Named::Shown || from.at == At::Hand)
                     && matches!(self.env.context, Context::Triggered | Context::Activated)
             }
             Place::Hand => match from.named {
@@ -571,6 +632,10 @@ impl Walk<'_, '_> {
                 }
                 _ => from.at != At::StackOrBattlefield && from.at != At::Unproven,
             },
+            // CR 401.7: a spell or permanent goes to its owner's library.
+            Place::Top | Place::Bottom if from.at == At::StackOrBattlefield => {
+                from.named == Named::Target && self.env.context != Context::Activated
+            }
             Place::Top | Place::Bottom | Place::Nth | Place::BottomRandom => {
                 from.at != At::StackOrBattlefield && from.at != At::Unproven
             }
@@ -578,7 +643,6 @@ impl Walk<'_, '_> {
                 self.enters_under(to, from)
                     && (from.named != Named::Filter || from.at != At::Battlefield)
             }
-            Place::SearchSplit => false,
         };
         if lawful { Ok(()) } else { unaudited(refused) }
     }
@@ -626,8 +690,10 @@ impl Walk<'_, '_> {
                 true
             }
             Named::Shown | Named::Taken | Named::Earlier => {
-                matches!(from.at, At::Hidden | At::Public)
+                matches!(from.at, At::Hidden | At::Hand | At::Public)
                     && (you
+                        || from.viewer.as_ref() == Some(controller)
+                        || from.named == Named::Shown && from.owner.as_ref() == Some(controller)
                         || matches!(
                             controller,
                             PlayerExpr::OwnerOf {
@@ -658,7 +724,7 @@ impl Walk<'_, '_> {
         self.env.context == Context::Triggered
             && self.env.event.is_some_and(|event| {
                 *event == EventPattern::self_enters()
-                    || matches!(event, EventPattern::CounterThreshold { object, .. }
+                    || matches!(event, EventPattern::CountersChanged { object, occurs: crate::kir::CounterOccurrence::Reaching(_), .. }
                         if *object == Pred::source())
             })
     }
@@ -669,10 +735,7 @@ fn named_alive(named: Named) -> bool {
     matches!(named, Named::Taken | Named::Pick)
 }
 
-/// CR 708.2a: a face-down entrant with no listing of its own.
-fn unlisted(face: &EntryFace) -> bool {
-    matches!(
-        face,
-        EntryFace::FaceDown(FaceDownEntry { listing: None, .. })
-    )
+/// CR 701.40a, 701.58a: a card nobody has to have seen enters face down.
+fn manifests(face: &EntryFace) -> bool {
+    face.face_down().is_some_and(|entry| entry.mana_turn_up)
 }

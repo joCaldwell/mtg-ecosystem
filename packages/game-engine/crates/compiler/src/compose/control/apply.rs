@@ -4,15 +4,12 @@ use super::*;
 pub(in super::super) fn counted_operand(
     refs: &[crate::resolution::RefEntry],
 ) -> Result<Option<&str>, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let mut path = None;
     for entry in refs {
         if let RefEntry::Ref(row) = entry
-            && let ResolvedRef::StepResult(result) = &*row.r#ref
-            && result.role == StepResultRole::Group
-            && path
-                .replace(result.step.as_str())
-                .is_some_and(|old| old != result.step)
+            && let ResolvedRef::Past(Past::Group(at)) = &*row.r#ref
+            && path.replace(at.as_str()).is_some_and(|old| old != at)
         {
             return reject("multiple_counted_sets");
         }
@@ -20,9 +17,9 @@ pub(in super::super) fn counted_operand(
     Ok(path)
 }
 
-/// CR 608.2h: place the snapshot immediately before the count. The
-/// original count and every dependent action now read the same pool.
-pub(in super::super) fn bind_counted(
+/// CR 608.2c, 608.2h: the original action and every dependent action
+/// read the same pool, captured before the first instruction.
+pub(crate) fn bind_snapshot(
     instructions: &mut Vec<Instruction>,
     base: usize,
     path: &str,
@@ -39,14 +36,20 @@ pub(in super::super) fn bind_counted(
         Node::Keep { node, .. } => &mut **node,
         node => node,
     };
-    let amount = match action {
-        Node::Do(Verb::Draw { amount, .. }) if path.ends_with("/forEach") => amount,
+    let set = match action {
+        Node::Do(Verb::Draw {
+            amount: kir::Amount::Count { set },
+            ..
+        }) if path.ends_with("/forEach") => set,
+        Node::Do(verb @ Verb::PutCounters { .. }) if path.ends_with("/on") => {
+            match verb.acted_set_mut() {
+                Some(set) => set,
+                None => return reject("placement_group"),
+            }
+        }
         // A roll encloses its whole table, so it binds locally.
         Node::BindObjects { var: id, .. } if *id == var => return Ok(()),
         _ => return reject("counted_producer"),
-    };
-    let kir::Amount::Count { set } = amount else {
-        return reject("counted_number");
     };
     let set = std::mem::replace(
         set,
@@ -81,10 +84,10 @@ pub(in super::super) fn capture_scope(
     instructions: &[Instruction],
     base: usize,
 ) -> Result<(), Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let captures = refs.iter().any(|entry| {
         matches!(entry, RefEntry::Ref(row)
-            if matches!(&*row.r#ref, ResolvedRef::LinkedResult(link) if link.role == StepResultRole::Group))
+            if matches!(&*row.r#ref, ResolvedRef::Past(Past::Linked { of, .. }) if matches!(**of, Past::Group(_))))
     });
     let guarded = matches!(
         instructions,
@@ -227,7 +230,7 @@ fn repeat(
                 .iter()
                 .any(|Instruction::Kernel { node, .. }| may_move(node))
                 || members.iter().any(may_move);
-            let siblings = Siblings::new(&members, site.vars);
+            let siblings = Siblings::new(&members, &[], site.vars);
             let condition = site.condition(path, printed, Some(&siblings), (moved, moved))?;
             let named = siblings.named();
             give(&mut members, named);
@@ -255,6 +258,8 @@ fn repeat(
 
 #[derive(Clone, Copy)]
 struct Moves {
+    /// The block's first instruction in the program.
+    base: usize,
     first: usize,
     source: usize,
     repeated: bool,
@@ -306,7 +311,7 @@ pub(super) fn give(nodes: &mut [Node], named: Vec<(usize, u32)>) {
 fn push_wrap(
     child: &Tree<'_>,
     mut body: Vec<Node>,
-    nodes: &mut Vec<Node>,
+    (nodes, starts): (&mut Vec<Node>, &mut Vec<usize>),
     (site, moves): (&Site<'_>, Moves),
 ) -> Result<(), Failure> {
     let later = match child.kind {
@@ -316,8 +321,15 @@ fn push_wrap(
         | Some(Kind::Optional { .. }) => created_after(&mut body),
         _ => vec![],
     };
+    // What shows cards has its readers here, or alone is read after.
+    crate::compose::inspection::fold_members(&mut body)?;
     let (body, name) = match (body.pop(), body.is_empty()) {
-        (Some(Node::Keep { id, node }), true) => (*node, Some(id)),
+        (
+            Some(Node::Keep {
+                id: Some(id), node, ..
+            }),
+            true,
+        ) => (*node, Some(id)),
         (Some(node), true) => (node, None),
         (last, _) => {
             body.extend(last);
@@ -325,7 +337,7 @@ fn push_wrap(
         }
     };
     let moved_before = moves.first <= child.start;
-    let siblings = Siblings::new(nodes, site.vars);
+    let siblings = Siblings::new(nodes, starts, site.vars);
     let node = site.node(
         child.kind.expect("wrap"),
         body,
@@ -343,6 +355,7 @@ fn push_wrap(
     nodes.extend(steps);
     nodes_after(nodes, last.expect("a wrap"), name, !later.is_empty());
     nodes.extend(later);
+    starts.resize(nodes.len(), moves.base + child.start);
     Ok(())
 }
 
@@ -393,7 +406,7 @@ fn nodes_after(nodes: &mut Vec<Node>, node: Node, name: Option<u32>, split: bool
 /// CR 603.7a, 603.12: whether `node` only creates a trigger, or changes
 /// objects, that `steps` made: without them it does nothing.
 fn about_steps(node: &Node, steps: &[kir::Past]) -> bool {
-    let of = |id: Option<u32>| id.is_some_and(|id| steps.contains(&kir::Past::Kept { id }));
+    let of = |id: Option<u32>| id.is_some_and(|id| steps.contains(&kir::Past::Step { id }));
     match node.unnamed() {
         Node::Delayed { take, .. } => {
             !take.is_empty() && take.iter().all(|take| of(take.kept().map(|(_, of)| of)))
@@ -421,7 +434,7 @@ fn created_after(body: &mut Vec<Node>) -> Vec<Node> {
         return vec![];
     }
     let made: Vec<_> = (body.iter())
-        .filter_map(|node| node.kept().map(|id| kir::Past::Kept { id }))
+        .filter_map(|node| node.kept().map(|id| kir::Past::Step { id }))
         .collect();
     let about = (body.iter().rev())
         .take_while(|node| about_steps(node, &made))
@@ -439,16 +452,22 @@ fn render(
     block: &[Instruction],
     site: (&Site<'_>, Moves),
 ) -> Result<Vec<Node>, Failure> {
-    let mut nodes = vec![];
+    let (mut nodes, mut starts) = (vec![], vec![]);
     let mut at = tree.start;
     let mut children = tree.children.iter().peekable();
     while at < tree.end {
         if let Some(child) = children.next_if(|c| c.start == at) {
-            push_wrap(child, render(child, block, site)?, &mut nodes, site)?;
+            push_wrap(
+                child,
+                render(child, block, site)?,
+                (&mut nodes, &mut starts),
+                site,
+            )?;
             at = child.end;
         } else {
             let Instruction::Kernel { node, .. } = &block[at];
             nodes.push(node.clone());
+            starts.push(site.1.base + at);
             at += 1;
         }
     }
@@ -565,6 +584,7 @@ fn wrap(
     // CR 400.7, 608.2c: in a repeated block a later member of one pass
     // runs before the next pass's reads.
     let moves = Moves {
+        base,
         first: first_move(may_move),
         // CR 121.1, 608.2h: a draw moves a library card, never the
         // battlefield source whose power or counters this condition reads.

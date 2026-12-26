@@ -35,7 +35,7 @@ function guard(port: number, production: boolean): Connect.NextHandleFunction {
       res.writeHead(200, { ...headers, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ client_config_version: 1, server_origin: upstream } satisfies ClientConfig)); return;
     }
-    if (req.url?.startsWith('/v1/') || req.url?.startsWith('/presentation/')) {
+    if (req.url?.startsWith('/v1/')) {
       if (!upstream || !apiRouteAllowed(req.method, req.url)) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); return; }
       next(); return;
     }
@@ -59,7 +59,7 @@ const delivery: Plugin = {
 };
 function proxy(): Record<string, ProxyOptions> {
   if (!upstream) return {};
-  return { '^/(v1/|presentation/)': {
+  return { '^/v1/': {
     target: upstream, changeOrigin: true, timeout: 30_000, proxyTimeout: 30_000,
     configure(server) {
       server.on('proxyReq', request => {
@@ -86,8 +86,9 @@ export default defineConfig({
         const local = relative(root, id).replaceAll('\\', '/');
         if (!(local === 'index.html' || local.startsWith('web/src/') || allowedRuntime.test(local)
           || local === '../game-server/sdk/dist/browser.js'
+          || local === '../game-server/sdk/generated/dungeons.ts'
           || local.startsWith('../game-ui/src/')
-          || /^fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(local))) {
+          || /^fixtures\/foundations-opening\/opening-seat0\.json$/.test(local))) {
           throw new Error(`Unreviewed browser runtime module: ${local}`);
         }
         report.push(local);

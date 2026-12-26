@@ -173,9 +173,20 @@ impl Broker {
         after: u64,
         deadline: tokio::time::Instant,
     ) -> Result<bool, BrokerError> {
+        self.wait_beyond_any(&[(seat, after)], deadline).await
+    }
+    /// `wait_beyond` for the first of several seats' streams to move.
+    pub(crate) async fn wait_beyond_any(
+        &self,
+        seen: &[(u8, u64)],
+        deadline: tokio::time::Instant,
+    ) -> Result<bool, BrokerError> {
         let mut heads = self.heads.subscribe();
-        let passed =
-            |value: &Option<Heads>| value.is_none_or(|heads| heads[usize::from(seat)] > after);
+        let passed = |value: &Option<Heads>| {
+            value.is_none_or(|heads| {
+                (seen.iter()).any(|&(seat, after)| heads[usize::from(seat)] > after)
+            })
+        };
         match tokio::time::timeout_at(deadline, heads.wait_for(passed)).await {
             Ok(Ok(value)) if value.is_some() => Ok(true),
             Ok(_) => Err(BrokerError::Unavailable),
@@ -353,13 +364,18 @@ impl Broker {
     }
     /// None means the submission has already left this queue (or never existed).
     /// The caller may inspect its durable execution status, but cannot undo it.
-    pub async fn cancel(&self, seat: u8, id: &str) -> Result<Option<WorkerReply>, BrokerError> {
+    pub async fn cancel(
+        &self,
+        seat: u8,
+        grant: u32,
+        id: &str,
+    ) -> Result<Option<WorkerReply>, BrokerError> {
         let receiver = {
             let mut queue = self.queue.lock().map_err(|_| BrokerError::Unavailable)?;
             if queue.dead || queue.stopping {
                 return Err(BrokerError::Unavailable);
             }
-            let index = queue.requests.iter().position(|item| matches!(&item.command, WorkerCommand::Submit {seat: owner, request} if *owner==seat && request.command_id==id));
+            let index = queue.requests.iter().position(|item| matches!(&item.command, WorkerCommand::Submit {seat: owner, grant: sent, request} if *owner==seat && *sent==grant && request.command_id==id));
             let Some(index) = index else {
                 return Ok(None);
             };
@@ -367,10 +383,19 @@ impl Broker {
                 .requests
                 .remove(index)
                 .expect("position exists under same lock");
-            let WorkerCommand::Submit { seat, request } = item.command else {
+            let WorkerCommand::Submit {
+                seat,
+                grant,
+                request,
+            } = item.command
+            else {
                 unreachable!()
             };
-            item.command = WorkerCommand::CancelQueued { seat, request };
+            item.command = WorkerCommand::CancelQueued {
+                seat,
+                grant,
+                request,
+            };
             let (sender, receiver) = oneshot::channel();
             item.replies.push(sender);
             // The tombstone precedes every later queued command. The original

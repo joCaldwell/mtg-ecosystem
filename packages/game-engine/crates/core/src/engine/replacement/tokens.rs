@@ -33,13 +33,14 @@ struct TokenRule<'a> {
 struct Row {
     proposal: Option<usize>,
     controller: PlayerId,
-    source: ObjectId,
+    source: Option<ObjectId>,
     spec: TokenCreationSpec,
     original: Quantity,
     count: Quantity,
     tapped: bool,
     attacking: Option<EntryAttack>,
     counters: Vec<CounterAmount>,
+    attached: Option<ObjectId>,
     replaced_by: Option<copiable_identity::ValuesKey>,
 }
 
@@ -163,6 +164,7 @@ pub(in crate::engine) fn token_quantities(
             tapped,
             attacking,
             counters,
+            attached,
         } = event
         else {
             return Err("mixed token creation group".into());
@@ -178,6 +180,7 @@ pub(in crate::engine) fn token_quantities(
             tapped: *tapped,
             attacking: *attacking,
             counters: counters.clone(),
+            attached: *attached,
             replaced_by: None,
         });
     }
@@ -212,6 +215,7 @@ pub(in crate::engine) fn token_quantities(
                     tapped: row.tapped,
                     attacking: row.attacking,
                     counters: row.counters,
+                    attached: row.attached,
                 },
             })
         })
@@ -294,7 +298,7 @@ fn settle_creator(
         let key = chosen.live.key;
         // CR 614.6: whose instructions the new tokens' recipe comes from.
         let printed = || match (applied_replacement(txn, &key)?, key.as_static()) {
-            (_, Some((source, ability))) => Ok(Some(txn.static_origin(source, ability)?.0)),
+            (_, Some(ability)) => Ok(Some(txn.static_origin(ability)?.key)),
             (Some(applied), None) => Ok(applied.values),
             (None, None) => Err(String::from("a token replacement is an effect")),
         };
@@ -309,6 +313,7 @@ fn settle_creator(
                 let (first, others) = recipes.split_first().ok_or("no substitute recipe")?;
                 for &index in &matching {
                     rows[index].spec = recipe_spec(first);
+                    rows[index].attached = None;
                     rows[index].replaced_by = replaced_by;
                     for recipe in others {
                         rows.push(Row {
@@ -344,6 +349,7 @@ fn settle_creator(
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                     replaced_by: printed()?,
                 });
             }

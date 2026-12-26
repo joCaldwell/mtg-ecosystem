@@ -12,6 +12,7 @@ import { requireDeckOwner } from "../actor.ts";
 
 import type { Database } from "../sqlite.ts";
 import { ServiceError } from "../errors.ts";
+import { formatOf, inDeck } from "../formats.ts";
 import { withTransaction } from "../db.ts";
 import type { Actor } from "../actor.ts";
 import { copyPowerTarget } from "./power.ts";
@@ -31,7 +32,11 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
     // Forking one's own deck by its link is the ordinary fork.
     const foreign = parent.user_id !== actor.user_id;
     return withTransaction(db, () => {
-      const forkId = createDeck(db, actor, name, foreign ? {} : { parentId: deckId });
+      const forkId = createDeck(db, actor, name, { format: parent.format, ...(foreign ? {} : { parentId: deckId }) });
+      // A choice the shared deck doesn't show, its card since cut or its format
+      // since led by a commander, stays its owner's (§18.4).
+      db.prepare("UPDATE decks SET cover_oracle_id = (SELECT oracle_id FROM deck_cards WHERE deck_id = ? AND oracle_id = ? AND maybe = 0 AND quantity > 0) WHERE id = ?")
+        .run(deckId, foreign && formatOf(parent.format).commanders ? null : parent.cover_oracle_id, forkId);
       if (foreign) {
         const handle = (db.prepare("SELECT handle FROM users WHERE id = ?").get(parent.user_id) as { handle: string }).handle;
         // Lineage by snapshot only: the other user's numeric id is theirs (§18.3)
@@ -69,12 +74,12 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
         tagMap.set(t.id, Number(insTag.run(forkId, t.name).lastInsertRowid));
 
       const insCard = db.prepare(
-        `INSERT INTO deck_cards (deck_id, oracle_id, slot_id, role, maybe, maybe_note, quantity, printings)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO deck_cards (deck_id, oracle_id, slot_id, role, maybe, maybe_note, quantity, printings, side, side_printings)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const c of db
         .prepare(
-          "SELECT oracle_id, slot_id, role, maybe, maybe_note, quantity, printings FROM deck_cards WHERE deck_id = ?",
+          "SELECT oracle_id, slot_id, role, maybe, maybe_note, quantity, printings, side, side_printings FROM deck_cards WHERE deck_id = ?",
         )
         .all(deckId) as unknown as Array<{
         oracle_id: string;
@@ -84,8 +89,10 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
         maybe_note: string;
         quantity: number;
         printings: string;
+        side: number;
+        side_printings: string;
       }>) {
-        checkCopies(c.quantity);
+        checkCopies(c.quantity + c.side);
         insCard.run(
           forkId,
           c.oracle_id,
@@ -93,7 +100,7 @@ export function forkDeck(db: Database, actor: Actor, source: DeckSource, name: s
           c.role,
           c.maybe,
           foreign ? "" : c.maybe_note,
-          c.quantity, c.printings,
+          c.quantity, c.printings, c.side, c.side_printings,
         );
       }
 
@@ -206,7 +213,7 @@ export function compareDecks(db: Database, actor: Actor, aId: number, other?: De
     bSide = shared;
   }
 
-  const main = (view: CompareSide) => new Map(view.cards.filter((c) => !c.maybe).map((c) => [c.oracle_id, c]));
+  const main = (view: CompareSide) => new Map(view.cards.filter(inDeck).map((c) => [c.oracle_id, c]));
   const inA = main(a);
   const inB = main(bSide);
   const brief = (c: CompareCard): CompareCard => ({

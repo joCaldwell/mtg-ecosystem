@@ -5,6 +5,7 @@
 // decision at once. Pure, so the review screen, the Inbox and History word
 // the same changes the same way.
 
+import type { Format } from "@mtg-ecosystem/deck-builder/formats";
 import type { DeckState, Proposal, ProposalItem } from "../api/client.ts";
 import { pendingItems } from "./inbox.ts";
 
@@ -20,9 +21,6 @@ export interface Change {
   cuts: ProposalItem[];
   /** Every pending item, cuts first. */
   items: ProposalItem[];
-  /** The proposer's reason, once even when every item repeats it. */
-  /** Each distinct reason, cut's first. */
-  why: string[];
 }
 
 /** Proposals with something still waiting, oldest first. */
@@ -46,14 +44,15 @@ export function changesOf(proposal: Proposal): Change[] {
     const cuts = items.filter((i) => i.action === "cut");
     const ordered = [...cuts, ...adds, ...items.filter(i => i.action === "printing")];
     const kind = items.length === 1 ? items[0].action : adds.length === 1 && cuts.length === 1 ? "swap" : "group";
-    return { key, proposalId: proposal.id, kind, adds, cuts, items: ordered, why: [...new Set(ordered.map((i) => i.reason.trim()).filter(Boolean))] };
+    return { key, proposalId: proposal.id, kind, adds, cuts, items: ordered };
   });
 }
 
 /** How many cards the change moves into (+) or out of (−) the deck: an add is
  *  one copy, a cut one copy, a cut to Maybe every copy (the server's rule). */
 export function changeDelta(change: Change, copies: (oracleId: string) => number): number {
-  return change.adds.length - change.cuts.reduce((n, cut) => n + (cut.to_maybe ? Math.max(1, copies(cut.oracle_id)) : 1), 0);
+  return change.adds.filter((add) => !add.side).length
+    - change.cuts.reduce((n, cut) => n + (cut.side ? 0 : cut.to_maybe ? Math.max(1, copies(cut.oracle_id)) : 1), 0);
 }
 
 export interface Tally {
@@ -74,19 +73,18 @@ export function tally(changes: readonly Change[], verdicts: ReadonlyMap<string, 
   return { kept, skipped, open: changes.length - kept - skipped, after };
 }
 
-const DECK_SIZE = 100;
 const words = (n: number) => (n === 1 ? "One" : String(n));
 
-/** What the count after applying means against 100. Amber (`warn`) when the
- *  kept changes push the deck over 100 or pull it under; a deck still being
+/** What the count after applying means against the format's size. Amber (`warn`) when the
+ *  kept changes push the deck over it or pull it under; a deck still being
  *  built that stays under is only told how far it has to go. */
-export function countNote(before: number, after: number): { text: string; warn: boolean } | null {
-  if (after === DECK_SIZE) return null;
-  if (after > DECK_SIZE) {
-    const n = after - DECK_SIZE;
+export function countNote({ deck: { min, max = Infinity } }: Format, before: number, after: number): { text: string; warn: boolean } | null {
+  if (after >= min && after <= max) return null;
+  if (after > max) {
+    const n = after - max;
     return { text: `${words(n)} over. Skip ${n === 1 ? "a card" : "cards"} or cut ${n === 1 ? "one" : n} more.`, warn: true };
   }
-  const n = DECK_SIZE - after;
+  const n = min - after;
   return after < before
     ? { text: `${words(n)} under. Keep an add or skip a cut.`, warn: true }
     : { text: `${n} to go.`, warn: false };

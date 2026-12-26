@@ -87,6 +87,8 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
     both.capabilities = both.requirements();
     let shared = &root.characteristics;
     let mut locked = Definition {
+        deck_limit: None,
+        prototype: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,
@@ -96,8 +98,8 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
         only_from_graveyard: false,
         cast_restriction: None,
         face_down: None,
-        rebound: None,
         delve: false,
+        payment_link: None,
         spend_only: None,
         convoke: false,
         improvise: false,
@@ -110,6 +112,7 @@ pub(super) fn states(root: &Definition, mut both: Definition) -> RoomStates {
             mana_cost: ManaCost::default(),
             mana_cost_x: 0,
             colors: vec![],
+            no_mana_cost: true,
             front_face_mana_value: None,
             ..shared.clone()
         },

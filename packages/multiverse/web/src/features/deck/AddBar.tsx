@@ -2,6 +2,7 @@
 // named as typed leads the results, and anything else is a query. The
 // highlighted result is shown in full beside the list, with where to put it.
 
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api, type SearchSort } from "../../api/client.ts";
 import { useCardSearch } from "../../api/useCardSearch.ts";
@@ -9,7 +10,7 @@ import { creditedArt } from "../../domain/art.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
 import { annotateResults, type AnnotatedResult } from "../../domain/search.ts";
 import { Button, Checkbox, ErrorLine, Icon, Kbd, placeNear, Select, Text, tokenPx, useHotkeys, useToast } from "../../ui/index.ts";
-import { AddBarPreview } from "./AddBarPreview.tsx";
+import { AddBarPreview, type AddTo } from "./AddBarPreview.tsx";
 import { AddBarResult } from "./AddBarResult.tsx";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUiActions } from "./DeckUi.tsx";
@@ -66,7 +67,7 @@ export function AddBar() {
   // scope invalidates the previous options at render time, so Enter cannot
   // pick a stale card.
   const { results, total, closest, error, loading, previous, answers, stalled, retry } = useCardSearch(query, {
-    deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: identityScope ?? "",
+    deckId, filterIdentity: !everyColour, sort, limit, minLength: MIN_QUERY, debounceMs: DEBOUNCE_MS, scope: `${state.deck.format}:${identityScope ?? ""}`,
   });
   // Each search starts at its first result; a longer list keeps the place.
   const [picked, setPicked] = useState({ answers, index: 0 });
@@ -124,9 +125,10 @@ export function AddBar() {
   // While a search runs, the last one's rows stay in view but cannot be picked.
   const ready = !loading && !error && rows.length > 0;
   // The highlighted card is already here: Enter views it instead of adding.
-  const viewing = !!rows[highlighted] && (rows[highlighted].inDeck || rows[highlighted].onMaybe);
+  const viewing = !!rows[highlighted] && (rows[highlighted].inDeck || rows[highlighted].onSide || rows[highlighted].onMaybe);
   // With no commander yet, a card that can legally lead the deck is added as its commander.
-  const leads = !viewing && !hasCommander && !!rows[highlighted] && canLeadDeck(rows[highlighted].card);
+  const led = !!formatOf(state.deck.format).commanders;
+  const leads = led && !viewing && !hasCommander && !!rows[highlighted] && canLeadDeck(rows[highlighted].card);
   // No match inside the commander's colours: the empty state offers the
   // wider search as a button, in place of the footer's checkbox.
   const offerEveryColour = limited && !loading && !error && results !== null && rows.length === 0;
@@ -176,11 +178,11 @@ export function AddBar() {
     else if (r.bottom > c.bottom) list.scrollTop += r.bottom - c.bottom;
   }, [shown, highlighted, answers]);
 
-  async function add(r: AnnotatedResult, how: { maybe?: boolean; role?: "commander" } = {}) {
+  async function add(r: AnnotatedResult, how: AddTo = {}) {
     const { card } = r;
     const into = how.role ? null : slot;
     // Already here: the useful thing is to look at it, not to add a copy.
-    if (r.inDeck || r.onMaybe) {
+    if (r.inDeck || r.onSide || r.onMaybe) {
       ui.openCardPanel({ oracleId: card.oracle_id, name: card.name });
       close();
       return;
@@ -200,11 +202,13 @@ export function AddBar() {
     const entry = result.state.log.reduce<{ id: number } | null>((a, b) => (!a || b.id > a.id ? b : a), null);
     const message = how.maybe
       ? `Added ${card.name} to the maybe list.`
+      : how.side
+        ? `Added ${card.name} to the sideboard.`
       : how.role === "commander"
         ? `Added ${card.name} as the commander.`
         : `Added ${card.name}${into ? ` to ${into.name}` : ""}. The deck is at ${result.state.computed.card_count} cards.`;
     const undo = how.maybe
-      ? () => api.removeCard(deckId, card.oracle_id)
+      ? () => api.removeCard(deckId, card.oracle_id, { quantity: 0, side: 0, maybe: true })
       : entry && deckId > 0 ? () => api.undo(deckId, entry.id) : undefined;
     toast(message, {
       art: creditedArt(result.state.cards.filter((c) => c.oracle_id === card.oracle_id))[0],
@@ -372,7 +376,7 @@ export function AddBar() {
               {rows.length > 0 && !error && !closest && <Select fitLabel aria-label="Sort results" options={SORT_OPTIONS} value={sort}
                 onChange={(value) => { interaction.current++; setSort(value as SearchSort); setLimit(PAGE); }} />}
               {/* The empty state's button does the same; one offer at a time. */}
-              {!hasCommander ? "No commander yet, so every colour"
+              {!led ? null : !hasCommander ? "No commander yet, so every colour"
                 : !offerEveryColour && <Checkbox checked={everyColour} onChange={setColourScope} label="Search every colour" />}
             </span>
           </div>

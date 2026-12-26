@@ -1,6 +1,7 @@
 //! Finite legal-deck construction, separate from injected scenario admission.
-//! CR903.3–.7: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 100.2, 903.3–.7: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::format::FormatId;
 use std::fmt;
 include!(concat!(env!("OUT_DIR"), "/catalog_sizes.rs"));
 
@@ -16,7 +17,10 @@ pub fn match_profile(name: &str) -> Option<&'static MatchProfile> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatchConfig {
+    /// Which cards: a reviewed pool, or every card that executes.
     pub profile: String,
+    /// Which rules of deck construction, starting life and commanders.
+    pub format: FormatId,
     pub decks: Seats<Decklist>,
     pub starting_player: PlayerId,
     /// Trusted host input. Never include actual seed/order in player views.
@@ -31,6 +35,7 @@ impl MatchConfig {
         let p = match_profile(name).ok_or(MatchAdmissionError::UnsupportedProfile)?;
         Ok(Self {
             profile: p.name.clone(),
+            format: FormatId::of_fixed_profiles(),
             decks: p.decks.clone(),
             starting_player,
             seed,
@@ -43,6 +48,9 @@ impl MatchConfig {
 pub enum MatchAdmissionError {
     UnsupportedProfile,
     InvalidStartingPlayer,
+    InvalidPlayerCount {
+        players: usize,
+    },
     InvalidCatalog {
         detail: String,
     },
@@ -72,7 +80,7 @@ pub enum MatchAdmissionError {
         player: PlayerId,
         count: u32,
     },
-    SingletonName {
+    TooManyCopies {
         player: PlayerId,
         name: String,
     },
@@ -111,11 +119,10 @@ impl ValidatedPod {
     /// profile's pinned pool, or a dynamic pod's projection.
     pub fn identity_digest(&self, catalog_sha256: &str) -> Result<String, String> {
         if self.match_config.profile == super::dynamic_admission::HOSTED_DYNAMIC_PROFILE {
-            let policy = super::dynamic_admission::policy()?;
             return digest(&(
                 &self.match_config.profile,
                 catalog_sha256,
-                &policy.digest,
+                super::dynamic_admission::dynamic_policy_digest(self.match_config.format)?,
                 &self.match_config,
             ));
         }
@@ -131,12 +138,91 @@ impl ValidatedPod {
 }
 /// CR 903.3: a commander is a legendary creature card, Vehicle card, or
 /// Spacecraft card with a power/toughness box.
-pub(super) fn commander_eligible(c: &Characteristics) -> bool {
+pub(super) fn commander_eligible(card: &Definition) -> bool {
+    let c = &card.characteristics;
     let subtype = |name: &str| c.subtypes.iter().any(|s| s == name);
     c.legendary
         && (c.kind == CardKind::Creature
             || subtype("Vehicle")
-            || subtype("Spacecraft") && c.power.is_some() && c.toughness.is_some())
+            || subtype("Spacecraft") && card.has_station_box())
+}
+
+/// What a deck breaks of its format's construction rules, whatever its cards do.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ConstructionFault<'a> {
+    /// CR 100.2a, 903.5a: too few or too many cards for the format.
+    Size,
+    /// CR 100.4a: more cards in the sideboard than the format allows.
+    Sideboard,
+    /// More cards than one player can own in a hosted game.
+    TooManyCards,
+    /// CR 903.3, 903.5: not the format's number of commanders, each one card.
+    Commanders { count: u32 },
+    /// CR 100.2a, 201.3b, 903.5b: more copies of one English name than allowed.
+    Copies { oracle_id: &'a str, name: &'a str },
+}
+
+/// `cards` holds every card of the deck with its commanders. Copies are counted
+/// over the deck and `sideboard` together (CR 100.4a), for the cards that compiled.
+pub(super) fn construction_faults<'a>(
+    format: FormatId,
+    commanders: &[&str],
+    cards: &BTreeMap<&'a str, u64>,
+    sideboard: &BTreeMap<&'a str, u64>,
+    definition: impl Fn(&str) -> Option<&'a Definition>,
+) -> Vec<ConstructionFault<'a>> {
+    let mut faults = vec![];
+    let total: u64 = cards.values().sum();
+    if !format.deck.holds(total) {
+        faults.push(ConstructionFault::Size);
+    } else if total > capacities::OWNED_LIMIT as u64 {
+        faults.push(ConstructionFault::TooManyCards);
+    }
+    if sideboard.values().sum::<u64>() > u64::from(format.sideboard) {
+        faults.push(ConstructionFault::Sideboard);
+    }
+    let copies = |id: &str| cards.get(id).copied().unwrap_or(0);
+    let counted = match &format.commanders {
+        Some(rule) => (1..=rule.max).contains(&commanders.len()),
+        None => commanders.is_empty(),
+    };
+    let distinct = commanders.iter().collect::<BTreeSet<_>>().len() == commanders.len();
+    if !counted || !distinct {
+        let count = commanders.len() as u32;
+        faults.push(ConstructionFault::Commanders { count });
+    } else if let Some(id) = commanders.iter().find(|id| copies(id) != 1) {
+        let count = u32::try_from(copies(id)).unwrap_or(u32::MAX);
+        faults.push(ConstructionFault::Commanders { count });
+    }
+    // CR 100.2a, 113.6n: all printings of an English name share one
+    // limit. A missing maximum is unlimited, a missing rule uses the format.
+    let mut named = BTreeMap::new();
+    for (id, count) in cards.iter().chain(sideboard) {
+        let Some(d) = definition(id).filter(|d| !d.characteristics.basic) else {
+            continue;
+        };
+        let cap = d
+            .deck_limit
+            .map_or(Some(format.copies), |limit| limit.maximum.map(|n| n.get()));
+        let (total, limit, ids) =
+            named
+                .entry(d.name.as_str())
+                .or_insert((0u64, cap, BTreeSet::new()));
+        *total += count;
+        if *limit != cap {
+            *limit = Some(0);
+        }
+        ids.insert(*id);
+    }
+    for (name, (total, limit, ids)) in named {
+        if limit.is_some_and(|cap| total > u64::from(cap)) {
+            faults.extend(
+                ids.into_iter()
+                    .map(|oracle_id| ConstructionFault::Copies { oracle_id, name }),
+            );
+        }
+    }
+    faults
 }
 
 pub(super) fn deck_color_violations(
@@ -177,19 +263,17 @@ fn validate_deck_colors(
     }
     Ok(())
 }
-/// The rules a pod is admitted under: a reviewed profile with its fixed pool,
+/// The cards a pod is admitted with: a reviewed profile with its fixed pool,
 /// or the hosted dynamic profile whose catalog is exactly its decks' projection
 /// of the bulk catalog, every definition of which executes.
 enum PodRules {
     Profile(&'static MatchProfile),
-    Dynamic(&'static super::dynamic_admission::DynamicPolicy),
+    Dynamic,
 }
 impl PodRules {
     fn of(profile: &str) -> Result<Self, MatchAdmissionError> {
         if profile == super::dynamic_admission::HOSTED_DYNAMIC_PROFILE {
-            return super::dynamic_admission::policy()
-                .map(Self::Dynamic)
-                .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail });
+            return Ok(Self::Dynamic);
         }
         match_profile(profile)
             .map(Self::Profile)
@@ -198,7 +282,8 @@ impl PodRules {
     fn ban(&self, player: PlayerId, id: &str) -> Result<(), MatchAdmissionError> {
         let name = match self {
             Self::Profile(p) => p.banned_commander_card(id),
-            Self::Dynamic(policy) => policy.banned.get(id).map(String::as_str),
+            // The bulk catalog's legalities refused it when the match was made.
+            Self::Dynamic => None,
         };
         match name {
             Some(name) => Err(MatchAdmissionError::BannedCard {
@@ -229,7 +314,7 @@ impl PodRules {
                 }
                 Ok(Some(catalog_digest))
             }
-            Self::Dynamic(_) => {
+            Self::Dynamic => {
                 // Attached: the presentation reads each card's pinned source.
                 catalog.validate()?;
                 let decks = config
@@ -293,6 +378,14 @@ fn validate_pod_decks(
     catalog: &Catalog,
     config: &MatchConfig,
 ) -> Result<ValidatedPod, MatchAdmissionError> {
+    let format = config.format;
+    if matches!(rules, PodRules::Profile(_)) && format != FormatId::of_fixed_profiles() {
+        return Err(MatchAdmissionError::UnsupportedProfile);
+    }
+    let players = config.decks.len();
+    if !format.players.seats(players) {
+        return Err(MatchAdmissionError::InvalidPlayerCount { players });
+    }
     let definitions = catalog
         .definitions
         .iter()
@@ -302,34 +395,65 @@ fn validate_pod_decks(
     for (seat, deck) in config.decks.iter().enumerate() {
         let player = PlayerId(seat as u8);
         let designated = &deck.commanders;
-        // CR 903.3, 702.124: a reviewed profile designates one commander; a
-        // dynamic deck one, or two joined by a partner ability.
-        let most = match rules {
-            PodRules::Profile(_) => 1,
-            PodRules::Dynamic(_) => 2,
-        };
-        if designated.is_empty()
-            || designated.len() > most
-            || designated.len() == 2 && designated[0] == designated[1]
-        {
-            return Err(MatchAdmissionError::CommanderCount {
-                player,
-                count: designated.len() as u32,
-            });
-        }
-        let mut identity = BTreeSet::new();
-        let mut cards = Vec::with_capacity(designated.len());
-        for id in designated {
-            rules.ban(player, id)?;
-            if let PodRules::Profile(profile) = rules
-                && !profile.commanders.contains(id)
-            {
-                // A commander outside the profile is unsupported here, not illegal.
+        // A reviewed profile's decks have one commander each, from its pool.
+        if let PodRules::Profile(profile) = rules {
+            let [id] = designated.as_slice() else {
+                return Err(MatchAdmissionError::CommanderCount {
+                    player,
+                    count: designated.len() as u32,
+                });
+            };
+            if !profile.commanders.contains(id) {
                 return Err(MatchAdmissionError::UnsupportedCommander {
                     player,
                     oracle_id: id.clone(),
                 });
             }
+        }
+        let mut counts = BTreeMap::<&str, u64>::new();
+        for row in &deck.cards {
+            if row.count == 0 {
+                return Err(MatchAdmissionError::InvalidCount {
+                    player,
+                    oracle_id: row.oracle_id.clone(),
+                    count: row.count,
+                });
+            }
+            rules.ban(player, &row.oracle_id)?;
+            if !definitions.contains_key(row.oracle_id.as_str()) {
+                return Err(MatchAdmissionError::UnsupportedCard {
+                    player,
+                    oracle_id: row.oracle_id.clone(),
+                });
+            }
+            *counts.entry(&row.oracle_id).or_default() += u64::from(row.count);
+        }
+        let commanders: Vec<_> = designated.iter().map(String::as_str).collect();
+        let definition = |id: &str| definitions.get(id).copied();
+        if let Some(fault) =
+            construction_faults(format, &commanders, &counts, &BTreeMap::new(), definition).first()
+        {
+            return Err(match fault {
+                // A match knows no sideboard, so none is ever too large here.
+                ConstructionFault::Size
+                | ConstructionFault::TooManyCards
+                | ConstructionFault::Sideboard => MatchAdmissionError::InvalidDeckSize {
+                    player,
+                    total: counts.values().sum(),
+                },
+                ConstructionFault::Commanders { count } => MatchAdmissionError::CommanderCount {
+                    player,
+                    count: *count,
+                },
+                ConstructionFault::Copies { name, .. } => MatchAdmissionError::TooManyCopies {
+                    player,
+                    name: (*name).into(),
+                },
+            });
+        }
+        let mut identity = BTreeSet::new();
+        let mut cards = Vec::with_capacity(designated.len());
+        for id in designated {
             let d = definitions.get(id.as_str()).ok_or_else(|| {
                 MatchAdmissionError::UnsupportedCommander {
                     player,
@@ -341,8 +465,10 @@ fn validate_pod_decks(
             cards.push(*d);
         }
         let eligible = match rules {
-            PodRules::Profile(_) => commander_eligible(&cards[0].characteristics),
-            PodRules::Dynamic(_) => super::dynamic_admission::designation_admitted(&cards),
+            PodRules::Profile(_) => commander_eligible(cards[0]),
+            PodRules::Dynamic => {
+                cards.is_empty() || super::dynamic_admission::designation_admitted(&cards)
+            }
         };
         if !eligible {
             return Err(MatchAdmissionError::UnsupportedCommander {
@@ -350,74 +476,38 @@ fn validate_pod_decks(
                 oracle_id: designated[0].clone(),
             });
         }
-        let identity = identity.into_iter().collect::<Vec<_>>();
-        let mut total = 0u64;
-        let mut counts = BTreeMap::<String, u32>::new();
-        for row in &deck.cards {
-            if row.count == 0 {
-                return Err(MatchAdmissionError::InvalidCount {
-                    player,
-                    oracle_id: row.oracle_id.clone(),
-                    count: row.count,
-                });
+        // CR 903.4: colour identity binds a deck with a commander. Both profile
+        // kinds apply it (`ColorIdentityPolicy::CommanderSubset`).
+        if format.commanders.is_some() {
+            let identity = identity.into_iter().collect::<Vec<_>>();
+            for id in counts.keys() {
+                validate_deck_colors(player, id, &definitions[id].characteristics, &identity)?;
             }
-            total = total.checked_add(u64::from(row.count)).ok_or(
-                MatchAdmissionError::InvalidDeckSize {
-                    player,
-                    total: u64::MAX,
-                },
-            )?;
-            if total > 100 {
-                return Err(MatchAdmissionError::InvalidDeckSize { player, total });
-            }
-            rules.ban(player, &row.oracle_id)?;
-            let count = counts.entry(row.oracle_id.clone()).or_default();
-            *count = count
-                .checked_add(row.count)
-                .ok_or(MatchAdmissionError::InvalidDeckSize { player, total })?;
-        }
-        if total != 100 {
-            return Err(MatchAdmissionError::InvalidDeckSize { player, total });
-        }
-        for id in designated {
-            let count = counts.get(id).copied().unwrap_or(0);
-            if count != 1 {
-                return Err(MatchAdmissionError::CommanderCount { player, count });
-            }
-        }
-        let mut names = BTreeSet::new();
-        for (id, count) in &counts {
-            let d = definitions.get(id.as_str()).ok_or_else(|| {
-                MatchAdmissionError::UnsupportedCard {
-                    player,
-                    oracle_id: id.clone(),
-                }
-            })?;
-            if !d.characteristics.basic && (*count != 1 || !names.insert(&d.name)) {
-                return Err(MatchAdmissionError::SingletonName {
-                    player,
-                    name: d.name.clone(),
-                });
-            }
-            // Both profile kinds apply CR 903.4 (`ColorIdentityPolicy::CommanderSubset`).
-            validate_deck_colors(player, id, &d.characteristics, &identity)?;
         }
         normalized.decks[seat].cards = counts
             .into_iter()
-            .map(|(oracle_id, count)| DeckEntry { oracle_id, count })
+            .map(|(oracle_id, count)| DeckEntry {
+                oracle_id: oracle_id.into(),
+                count: count as u32,
+            })
             .collect();
     }
     Ok(ValidatedPod {
-        config: physical_match_config(&config.profile, &normalized.decks),
+        config: physical_match_config(&config.profile, format, &normalized.decks),
         match_config: normalized,
     })
 }
 
-pub(super) fn physical_match_config(profile: &str, decks: &Seats<Decklist>) -> ScenarioConfig {
+pub(super) fn physical_match_config(
+    profile: &str,
+    format: FormatId,
+    decks: &Seats<Decklist>,
+) -> ScenarioConfig {
     let physical = decks.map_ref(|deck| physical_order(&deck.commanders, &deck.cards));
     let seating = decks.seating();
     physical_match_rosters(
         profile,
+        format,
         &seating.seats(|seat| (decks[seat].commanders.as_slice(), physical[seat].as_slice())),
     )
 }
@@ -437,6 +527,7 @@ pub(super) fn physical_order(commanders: &[String], cards: &[DeckEntry]) -> Vec<
 
 pub(super) fn physical_match_rosters(
     profile: &str,
+    format: FormatId,
     decks: &Seats<(&[String], &[String])>,
 ) -> ScenarioConfig {
     let count = decks.iter().map(|(_, physical)| physical.len()).sum();
@@ -447,7 +538,7 @@ pub(super) fn physical_match_rosters(
         let seat = usize::from(owner.0);
         let mut library = Vec::with_capacity(physical.len());
         for (offset, oracle_id) in physical.iter().enumerate() {
-            let id = CardId((seat * 100 + offset) as u32);
+            let id = CardId((seat * capacities::OWNED_LIMIT + offset) as u32);
             let zone = if designations.contains(oracle_id) {
                 commanders.push(id);
                 Zone::Command { owner }
@@ -466,9 +557,13 @@ pub(super) fn physical_match_rosters(
         libraries.insert(owner, library);
     }
     ScenarioConfig::of(
-        Mode::CommanderMatch,
+        Mode::Match,
         profile.into(),
         ScenarioInitial {
+            // CR 103.4, 903.7.
+            life: decks
+                .seating()
+                .seats(|_| Quantity::from(i64::from(format.life))),
             turn_step: TurnStep::Untap,
             libraries,
             ..ScenarioInitial::new(decks.seating())

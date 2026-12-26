@@ -1,6 +1,8 @@
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import { playerCount } from "../shared/contracts.ts";
-import type { GameHistoryItem, GameRecap, GameRecord, GameRound, RoundSeat } from "../shared/contracts.ts";
+import type { GameHistoryItem, GameRecap, GameRound, RoundSeat } from "../shared/contracts.ts";
+import { matchSummary } from "./match-score.ts";
+import { seatFacts } from "./game-view.ts";
+import { ownHistory, ownRecord, ownResult, parseRecord, recordView, seatOutcome, type GameRecord } from "./game-records.ts";
 import { REPLAY_SCHEMA_VERSION } from "../web/src/presentation/replay-format.ts";
 import { isNonLossyReplayUpdate, readVerifiedReplay, validateUploadedReplay, type ExistingReplayMeta } from "./replay.ts";
 
@@ -30,117 +32,102 @@ function checked(value: unknown, players: number): GameRound {
   }) };
 }
 
-export function gameHistory(ports: ApplicationPorts, read: (actor: Actor, id: string) => GameRecord, options: { reconcile?: (game: GameRecord) => Promise<GameRecord>; now?: () => number } = {}) {
+/** Everybody's own games once their part in them is over, from their own records alone (`game-records.ts`).
+ * `reconcile` asks the host of a running game whether it is over; callers hold `sql` until it answers. */
+export function gameHistory(ports: ApplicationPorts, options: { rematch: (actor: Actor, id: string) => boolean; reconcile: (id: string) => (() => Promise<unknown>) | undefined; now: () => number }) {
   const db = ports.database;
-  const now = options.now ?? Date.now;
-  function item(game: GameRecord, title: string | null, round: number | null, known = new Map<string, GameHistoryItem["seats"][number]>()): GameHistoryItem {
-    const decks = game.bots ? [game.deck, ...game.bots] : [];
-    const seats = decks.map(deck => {
-      const ids = deck.cards.filter(c => c.role === "commander").map(c => c.oracle_id);
-      const key = ids.join(",");
-      let facts = known.get(key);
-      if (!facts) {
-        const display = ports.commanderDisplay(ids);
-        facts = {
-          commanders: ids.flatMap(id => display.get(id)?.art?.name ?? ports.cardName(id) ?? []),
-          art: ids.flatMap(id => display.get(id)?.art ?? []),
-        };
-        known.set(key, facts);
-      }
-      return "deck_id" in deck ? { ...facts, deckId: deck.deck_id } : facts;
-    });
-    const player = "deck_id" in game.deck ? { deckId: game.deck.deck_id } : { preconName: game.deck.name };
-    return { id: game.id, title, round, ...player, ended: game.completed_at ?? game.updated_at,
-      outcome: game.state === "completed" ? game.outcome : null, seats };
+  const own = (actor: Actor, id: string) => ownRecord(ports, actor, id);
+  function views(record: GameRecord, round: number | null, facts = seatFacts(ports)) {
+    const { game_id: id, seat: viewer, title, facts: { deck }, match_id } = record;
+    const game = recordView(ports, record, facts, match_id === null ? undefined : matchSummary(db, match_id)), { outcome, match } = game;
+    const item: GameHistoryItem = { id, viewer, format: game.format, title, round, ...("deck_id" in deck ? { deckId: deck.deck_id } : { preconName: deck.name }), ended: game.updated_at,
+      outcome, result: ownResult(record), seats: game.from_board ? [] : game.seats.map(({ handle, commanders, deck_name, art, played_by }) => ({ handle, commanders, deck_name, art, ...(played_by && { played_by }) })), ...(match && { match }) };
+    return { game, item };
   }
-  /** Only original games may be archived or reopened. */
-  function replayGame(actor: Actor, id: string) {
-    const game = read(actor, id);
-    if (game.practice) throw new ServiceError("Replay is not available for this game.", 404);
-    return game;
-  }
+  /** A match's one line, under its last game. */
+  const whole = (last: GameHistoryItem): GameHistoryItem => {
+    const { closed, wins } = last.match!, outcome = closed === "decided" ? { kind: "win" as const, winner: wins.indexOf(Math.max(...wins)) } : null;
+    return { ...last, outcome, result: seatOutcome(last.viewer, { outcome }) };
+  };
   return {
     history: (actor: Actor) => ports.sql(() => {
       ports.authorizeHuman(actor);
-      const known = new Map<string, GameHistoryItem["seats"][number]>();
-      const rows = db.prepare(`SELECT record_json, title, (SELECT max(round) FROM game_rounds WHERE game_id=g.id) AS round
-        FROM game_launches g WHERE user_id=? AND json_extract(record_json,'$.state') IN ('completed','interrupted') AND json_extract(record_json,'$.practice') IS NULL ORDER BY rowid DESC`)
-        .iterate(actor.user_id) as Iterable<{ record_json: string; title: string | null; round: number | null }>;
-      return Array.from(rows, r => item(JSON.parse(r.record_json), r.title, r.round, known));
+      const facts = seatFacts(ports);
+      return Array.from(ownHistory(db, actor.user_id), row => views(parseRecord(row), row.round, facts).item).map(line => line.match ? whole(line) : line);
     }),
     recap: (actor: Actor, id: string) => ports.sql((): GameRecap => {
-      const game = read(actor, id);
-      if (game.practice) throw new ServiceError("Practice games don't have a recap.", 404);
-      const { title } = db.prepare("SELECT title FROM game_launches WHERE id=?").get(id) as { title: string | null };
-      const rows = db.prepare("SELECT round,cursor,seats,final FROM game_rounds WHERE game_id=? ORDER BY round").all(id) as { round: number; cursor: string; final: number; seats: string }[];
-      const replayRow = game.state === "completed"
-        ? db.prepare("SELECT schema_version,rounds,partial FROM game_replays WHERE game_id=?").get(id) as { schema_version: number; rounds: string; partial: number } | undefined
+      const record = own(actor, id), { facts, runs } = record;
+      const rows = db.prepare("SELECT round,cursor,seats,final FROM game_rounds WHERE user_id=? AND game_id=? ORDER BY round").all(actor.user_id, id) as { round: number; cursor: string; final: number; seats: string }[];
+      const replay = record.done_at !== null
+        ? db.prepare("SELECT rounds,partial FROM game_replays WHERE user_id=? AND game_id=? AND schema_version=?").get(actor.user_id, id, REPLAY_SCHEMA_VERSION) as { rounds: string; partial: number } | undefined
         : undefined;
-      const replay = replayRow?.schema_version === REPLAY_SCHEMA_VERSION
-        ? { rounds: JSON.parse(replayRow.rounds) as number[], partial: replayRow.partial === 1 }
-        : undefined;
-      return { game, item: item(game, title, rows.at(-1)?.round ?? null), rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
-        cards: game.bots ? game.deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role })) : [],
-        ...(replay ? { replay } : {}) };
+      return { ...views(record, rows.at(-1)?.round ?? null), rematch: runs && !facts.shared && options.rematch(actor, id),
+        rounds: rows.map(({ final, round, cursor, seats }) => ({ round, cursor, ...(final && { final: true as const }), seats: JSON.parse(seats) })),
+        cards: facts.board ? [] : facts.deck.cards.map(({ oracle_id, quantity, role }) => ({ name: ports.cardName(oracle_id) ?? oracle_id, quantity, role })),
+        ...(replay && { replay: { rounds: JSON.parse(replay.rounds) as number[], partial: replay.partial === 1 } }) };
     }),
     renameGame: (actor: Actor, id: string, title: unknown) => ports.sql(() => {
-      const game = read(actor, id);
-      if (game.practice) throw new ServiceError("Practice games can't be renamed.", 409);
-      const name = gameTitle(title);
-      db.prepare("UPDATE game_launches SET title=? WHERE id=?").run(name, id);
+      const { match_id } = own(actor, id), name = gameTitle(title);
+      ports.transaction(() => {
+        db.prepare("UPDATE game_records SET title=? WHERE user_id=? AND (game_id=? OR game_id IN (SELECT id FROM game_launches WHERE match_id=?))").run(name, actor.user_id, id, match_id);
+        if (match_id !== null) db.prepare("UPDATE game_matches SET title=? WHERE id=?").run(name, match_id);
+      });
       return { title: name };
     }),
     recordRounds: (actor: Actor, id: string, input: unknown) => ports.sql(() => {
-      const game = read(actor, id);
-      if (game.practice) throw new ServiceError("Practice games don't save round history.", 409);
+      const players = own(actor, id).facts.seats.length;
       if (!Array.isArray(input) || !input.length || input.length > 32 || Buffer.byteLength(JSON.stringify(input)) > 65536) invalid();
-      const players = playerCount(game);
       const rounds = input.map(row => checked(row, players));
       // Native cursors are unsigned decimal strings, potentially beyond JS precision.
-      const put = db.prepare(`INSERT INTO game_rounds(game_id,round,cursor,seats,final) VALUES(?,?,?,?,?)
-        ON CONFLICT(game_id,round) DO UPDATE SET cursor=excluded.cursor,seats=excluded.seats,final=excluded.final
+      const put = db.prepare(`INSERT INTO game_rounds(user_id,game_id,round,cursor,seats,final) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(user_id,game_id,round) DO UPDATE SET cursor=excluded.cursor,seats=excluded.seats,final=excluded.final
         WHERE (length(excluded.cursor),excluded.cursor) > (length(cursor),cursor)`);
       ports.transaction(() => {
-        for (const r of rounds) put.run(id, r.round, r.cursor, JSON.stringify(r.seats), r.final ? 1 : 0);
+        for (const r of rounds) put.run(actor.user_id, id, r.round, r.cursor, JSON.stringify(r.seats), r.final ? 1 : 0);
       });
       return { saved: true };
     }),
+    /** Kept during play (as an in-progress checkpoint, hidden from recap/history/export until done),
+     * once one's own part is over, and again whenever a later upload holds more of it. */
     saveReplay: async (actor: Actor, id: string, raw: Buffer, compressed: boolean) => {
-      let game = await ports.sql(() => replayGame(actor, id));
-      // The viewer's event stream can see the outcome before the supervision
-      // loop polls status; refresh from the native host rather than trusting the upload.
-      if (game.state === "active" && options.reconcile) {
-        await options.reconcile(game).catch(() => {});
-        game = await ports.sql(() => replayGame(actor, id));
+      let record = await ports.sql(() => own(actor, id));
+      let validated;
+      try {
+        // Validate and re-compress synchronously outside the SQL reservation.
+        validated = validateUploadedReplay(raw, compressed, record);
+      } catch (error) {
+        // The viewer's event stream can see the outcome before the supervision
+        // loop polls status; refresh from the native host only when an upload claims an outcome.
+        if (!(error instanceof ServiceError && error.status === 409) || record.result || record.fate === "left") throw error;
+        const refresh = await ports.sql(() => options.reconcile(id));
+        if (!refresh) throw error;
+        await refresh().catch(() => {});
+        record = await ports.sql(() => own(actor, id));
+        validated = validateUploadedReplay(raw, compressed, record);
       }
-      if (game.state !== "completed" || !game.outcome) throw new ServiceError("Only finished games can save a replay.", 409);
-      // Validate and re-compress outside the SQL reservation.
-      const validated = validateUploadedReplay(raw, compressed, game);
       return ports.sql(() => {
-        const current = replayGame(actor, id);
-        if (current.state !== "completed" || !current.outcome) throw new ServiceError("Only finished games can save a replay.", 409);
-        const existing = db.prepare("SELECT schema_version,partial,step_count,last_cursor,choices_count FROM game_replays WHERE game_id=?").get(id) as ExistingReplayMeta | undefined;
-        if (!isNonLossyReplayUpdate(existing, validated)) return { saved: false, kept: true };
-        db.prepare(`INSERT INTO game_replays(game_id,schema_version,rounds,partial,step_count,last_cursor,choices_count,byte_length,payload,updated_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(game_id) DO UPDATE SET
+        const latest = own(actor, id);
+        // A checkpoint saved while the game is still running — or without a result after a
+        // completed game the viewer stayed in — stops before the end, so recap must mark it partial.
+        const storedPartial = validated.partial || latest.done_at === null || (latest.result?.outcome != null && latest.fate === null && !validated.finished);
+        const existing = db.prepare("SELECT schema_version,rounds,partial,step_count,last_cursor,choices_count,payload FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as ExistingReplayMeta | undefined;
+        if (!isNonLossyReplayUpdate(existing, validated, storedPartial)) return { saved: false, kept: true };
+        db.prepare(`INSERT INTO game_replays(user_id,game_id,schema_version,rounds,partial,step_count,last_cursor,choices_count,byte_length,payload,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(user_id,game_id) DO UPDATE SET
             schema_version=excluded.schema_version, rounds=excluded.rounds, partial=excluded.partial,
             step_count=excluded.step_count, last_cursor=excluded.last_cursor, choices_count=excluded.choices_count,
             byte_length=excluded.byte_length, payload=excluded.payload, updated_at=excluded.updated_at`)
-          .run(id, validated.schemaVersion, JSON.stringify(validated.rounds), validated.partial ? 1 : 0,
-            validated.stepCount, validated.lastCursor, validated.choicesCount, validated.payload.length, validated.payload, now());
+          .run(actor.user_id, id, validated.schemaVersion, JSON.stringify(validated.rounds), storedPartial ? 1 : 0,
+            validated.stepCount, validated.lastCursor, validated.choicesCount, validated.payload.length, validated.payload, options.now());
         return { saved: true, kept: false };
       });
     },
     getReplay: async (actor: Actor, id: string) => {
-      const { game, row } = await ports.sql(() => {
-        const game = replayGame(actor, id);
-        if (game.state !== "completed" || !game.outcome) throw new ServiceError("Replay is not available for this game.", 404);
-        const row = db.prepare("SELECT schema_version,payload FROM game_replays WHERE game_id=?").get(id) as { schema_version: number; payload: Uint8Array } | undefined;
-        return { game, row };
-      });
-      const verified = row ? readVerifiedReplay(row, game) : null;
-      if (!verified) throw new ServiceError("Replay is not available for this game.", 404);
+      const { record, row } = await ports.sql(() => ({ record: own(actor, id),
+        row: db.prepare("SELECT schema_version,payload FROM game_replays WHERE user_id=? AND game_id=?").get(actor.user_id, id) as { schema_version: number; payload: Uint8Array } | undefined }));
+      const verified = row ? readVerifiedReplay(row, record) : null;
+      if (!verified) throw new ServiceError("This game is no longer available.", 404);
       return verified;
     },
   };

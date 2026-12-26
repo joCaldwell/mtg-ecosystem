@@ -27,8 +27,7 @@ struct BlockCtx<'a> {
     installed: &'a ast::Ability,
     refs: &'a [crate::resolution::RefEntry],
     segments: &'a [(Vec<String>, usize, usize)],
-    vars: &'a VarIds,
-    producer: bool,
+    vars: &'a VarIds<'a>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -44,6 +43,7 @@ pub(super) fn compose_face(
     mut deferred: Option<&mut Blockers>,
     // CR 702.102d: the lowered left half a fused lowering continues.
     seed: Option<&fuse::Seed<'_>>,
+    evidence: &mut keywords::Evidence,
 ) -> Result<Definition, Failure> {
     {
         binding_gate(
@@ -68,7 +68,7 @@ pub(super) fn compose_face(
     }
     let types = type_line::parse(
         &source.type_line,
-        card_source.layout == FaceLayout::Adventurer && part == 1,
+        card_source.layout.spell_subtype().filter(|_| part == 1),
         card_source.is_room(),
     )?;
     let kind = types.kind;
@@ -139,29 +139,32 @@ pub(super) fn compose_face(
     // CR 607.2h, 614.12c: the static ability index of each anchor-word
     // choice and each optional cost to attack, by block.
     let mut anchor_choices = BTreeMap::new();
-    let mut class_level = None;
-    let mut band: Option<class::Band> = None;
+    let mut band: Option<gated::Gated> = None;
+    // CR 711.2, 722.2: the index includes level bands. Station bands
+    // grant their keywords conditionally and may omit them from the list.
+    let mut indexed = true;
+    let mut backups = vec![];
     for (block, ability) in canonical.into_iter().enumerate() {
-        if let Some(symbol) = class::band(&ability) {
+        let label = source_block(block)?;
+        if let Some(symbol) = gated::symbol(&ability) {
+            indexed = matches!(symbol, gated::Symbol::Level(_));
             if let Some(previous) = band.take() {
-                previous.finish(&mut definition, &mut labels)?;
+                previous.close(&mut definition, &mut labels)?;
             }
-            band = Some(class::Band::new(
-                symbol,
-                definition.clone(),
-                source_block(block)?,
-            ));
         }
-        let gated = match &ability {
-            ast::Ability::ClassLevelBar(bar) => {
-                class_level = Some(class::level(bar.level)?);
-                None
+        if let Some(symbol) = gated::Gated::symbol(&ability, &mut definition, label)? {
+            band = Some(symbol);
+        }
+        let gate = match &anchors[block] {
+            Some(anchor_words::Anchor::Gated(gate)) => {
+                Some(gated::Gated::block(*gate, definition.clone(), label))
             }
-            _ => class_level.map(|level| (level, definition.clone())),
+            _ => None,
         };
         let refs = resolution.block_refs(block)?;
         // The block is one ability: one id space for its bound variables.
-        let vars = VarIds::default();
+        let mut vars = VarIds::default();
+        vars.block = Some((resolution, block, &typed_blocks[block]));
         // CR 614.12c: an anchor option may only add its abilities.
         let before = matches!(anchors[block], Some(anchor_words::Anchor::Option { .. }))
             .then(|| definition.clone());
@@ -180,16 +183,8 @@ pub(super) fn compose_face(
             &mut has_mode_cost,
             &mut anchor_choices,
         );
-        let lowered = lowered.and_then(|()| match gated {
-            Some((level, before)) => class::gate(
-                &mut definition,
-                &mut labels,
-                before,
-                "class",
-                class::condition(Cmp::AtLeast, level),
-                source_block(block)?,
-                vec![],
-            ),
+        let lowered = lowered.and_then(|()| match gate {
+            Some(gate) => gate.close(&mut definition, &mut labels),
             None => Ok(()),
         });
         let lowered = lowered.and_then(|()| match (&anchors[block], before) {
@@ -199,16 +194,8 @@ pub(super) fn compose_face(
                     .copied()
                     .ok_or_else(|| unsupported("compose.kind", "anchor-words:unlinked"))?;
                 let gate = anchor_words::condition(&before, choice, *word)?;
-                let label = source_block(block)?;
-                class::gate(
-                    &mut definition,
-                    &mut labels,
-                    before,
-                    "anchor-words",
-                    gate,
-                    label,
-                    vec![],
-                )
+                gated::Gated::when("anchor-words", gate, before, label)
+                    .close(&mut definition, &mut labels)
             }
             (Some(anchor_words::Anchor::CostPaid { cost }), _) => {
                 let cost = anchor_choices
@@ -219,6 +206,10 @@ pub(super) fn compose_face(
             }
             _ => Ok(()),
         });
+        if lowered.is_ok() && seed.is_none() {
+            evidence.block(&typed_blocks[block], indexed && anchors[block].is_none());
+        }
+        backups.extend(gated::Backup::printed(&typed_blocks[block], &definition));
         if let Err(failure) = lowered {
             match deferred.as_deref_mut() {
                 Some(found) => {
@@ -240,8 +231,9 @@ pub(super) fn compose_face(
         return Err(unsupported("compose", BLOCKS_FAILED));
     }
     if let Some(last) = band {
-        last.finish(&mut definition, &mut labels)?;
+        last.close(&mut definition, &mut labels)?;
     }
+    gated::Backup::close(&backups, &mut definition)?;
     if has_mode_cost && definition.modal_spell.is_none() {
         return Err(unsupported(
             "keyword",
@@ -262,6 +254,7 @@ pub(super) fn compose_face(
         }
     }
     cast_options::finish(&mut definition)?;
+    links::bind(&mut definition)?;
     if let (Some(CastOptionKey::Printed(key)), Some(paid)) = (paid_option, paid) {
         definition.cast_options[usize::from(key)].becomes = Some(CastForm::Program(Box::new(paid)));
     }
@@ -291,27 +284,10 @@ fn lower_block(
     anchor_choices: &mut BTreeMap<usize, usize>,
 ) -> Result<(), Failure> {
     let label = source_block(face.label_base + block)?;
-    // CR 607.2a: a block that reads the face's linked exile, and the
-    // one block whose exile it reads.
-    let _reading = linked_exile::reading(face.typed_blocks, block)?;
-    let producer = linked_exile::producer(face.typed_blocks, block);
     let line = &face.result.lines[block].text;
     face.resolution
         .spans(block, line, &face.typed_blocks[block])?;
     let segments = face.resolution.segments(block)?;
-    if line.contains("you may have ") || line.contains("You may have ") {
-        let effects = match &mut ability {
-            ast::Ability::Chapter(ability) => Some(&mut ability.effects),
-            ast::Ability::Spell(ability) => Some(&mut ability.effects),
-            ast::Ability::Loyalty(ability) => Some(&mut ability.effects),
-            ast::Ability::Activated(ability) => Some(&mut ability.effects),
-            ast::Ability::Triggered(ability) => Some(&mut ability.effects),
-            _ => None,
-        };
-        if let Some(effects) = effects {
-            printed::bind_evaluated_choosers(effects, line, &segments);
-        }
-    }
     // Before the account table borrows the block.
     let trigger_modifiers = match &mut ability {
         ast::Ability::Triggered(ability) => Some(trigger_limit(ability)),
@@ -321,7 +297,8 @@ fn lower_block(
     // reference nodes names while it lowers. The table borrows the
     // block's final tree, so none of its nodes moves or frees while
     // it answers.
-    let _references = crate::references::install(&ability, refs);
+    let _references =
+        crate::references::install(&ability, refs, &face.result.lines[block].node_starts);
     let installed = &ability;
     let _resolving_quotes = ResolvingQuotes::install(&QuotedSite {
         card: &face.card,
@@ -349,7 +326,6 @@ fn lower_block(
         refs,
         segments: &segments,
         vars,
-        producer,
     };
     let finished_early = match &ability {
         ast::Ability::ClassLevelBar(bar) => {
@@ -357,8 +333,13 @@ fn lower_block(
                 costs::PrintedCosts::outer(&face.result.lines[block], &face.typed_blocks[block])?;
             definition
                 .activated
-                .push(class::activation(bar, printed, label)?);
+                .push(gated::activation(bar, printed, label)?);
             labels.activated.push(label);
+            false
+        }
+        ast::Ability::CaseSolve(solve) => {
+            (definition.triggered).push(gated::solves(&solve.condition, label)?);
+            labels.triggered.push(label);
             false
         }
         ast::Ability::Keywords(ability) => {

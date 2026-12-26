@@ -7,26 +7,22 @@ use crate::engine::{CommittedBatch, PlayerId, Quantity, RulesTxn, StackKind, pay
 
 /// CR 118.12: a settled payment.
 pub(in crate::engine) struct Paid {
-    pub(in crate::engine) payer: PlayerId,
+    pub(in crate::engine) payers: Vec<PlayerId>,
+    /// Whether a later step asks who paid.
+    pub(in crate::engine) each: bool,
     pub(in crate::engine) batch: Option<CommittedBatch>,
     /// CR 107.3: its X, or how often it was paid.
     pub(in crate::engine) number: Option<Quantity>,
 }
 
 impl RulesTxn {
-    /// CR 118.12: adds what one payer paid to the entry of the step `task`;
-    /// `again` when someone paid before.
-    pub(in crate::engine) fn record_paid(
-        &mut self,
-        task: &Task,
-        paid: Paid,
-        again: bool,
-    ) -> Result<(), String> {
+    /// CR 118.12: what was paid, as the entry of the step `task`.
+    pub(in crate::engine) fn record_paid(&mut self, task: &Task, paid: Paid) -> Result<(), String> {
         let total = match self.node_at(task)?.0.pays_any() {
             true => paid.number.clone(),
             false => None,
         };
-        evaluated::record_payment(self, task, paid, again)?;
+        evaluated::record_payment(self, task, paid)?;
         add_paid(self, task, total)?;
         spend_action(self)
     }
@@ -38,9 +34,16 @@ impl RulesTxn {
         task: &Task,
         decision: StepDecision,
     ) -> Result<(), String> {
-        if decision != StepDecision::Accepted && self.node_at(task)?.0.pays_any() {
-            evaluated::record_number(self, task, Quantity::zero())?;
-            add_paid(self, task, Some(Quantity::zero()))?;
+        if decision != StepDecision::Accepted {
+            let node = self.node_at(task)?.0;
+            if node.pays_any() {
+                evaluated::record_number(self, task, Quantity::zero())?;
+                add_paid(self, task, Some(Quantity::zero()))?;
+            } else if node.projects_players() {
+                // CR 118.12a: everyone declined or was unable to pay. The
+                // empty set still answers "who didn't" for this step.
+                evaluated::record_players(self, task, vec![])?;
+            }
         }
         self.record_decision(task, decision)?;
         self.return_kernel(task.resume)
@@ -108,14 +111,14 @@ fn resolving_action(txn: &RulesTxn) -> Result<Option<triggers::ActionUse>, Strin
 
 /// CR 603.2h: an action limited to once each turn that the ability's
 /// controller already took this turn is declined.
-pub(super) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
+pub(in crate::engine::kir::control) fn action_spent(txn: &RulesTxn) -> Result<bool, String> {
     Ok(resolving_action(txn)?.is_some_and(|used| txn.state.rules.action_uses.contains(&used)))
 }
 
 /// CR 603.2h: taking the indicated action spends the turn's allowance before
 /// it is performed. A payment has been made by now; a trigger its own events
 /// caused is declined as it resolves.
-fn spend_action(txn: &mut RulesTxn) -> Result<(), String> {
+pub(in crate::engine::kir::control) fn spend_action(txn: &mut RulesTxn) -> Result<(), String> {
     if let Some(used) = resolving_action(txn)? {
         txn.rules_mut().action_uses.insert(used);
     }
@@ -152,7 +155,7 @@ fn decide(
     if !matches!(node, Node::Optional { .. } | Node::Attempt { .. }) {
         return Err("invalid kernel decision node".into());
     }
-    let perform = decision == StepDecision::Accepted;
+    let perform = accepted && (able || matches!(node, Node::Attempt { .. }));
     txn.record_decision(&task, decision)?;
     if perform && matches!(node, Node::Optional { .. }) {
         spend_action(txn)?;

@@ -3,6 +3,7 @@
 //! printed, given, on a token or by a copy, only says where these go.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use KeywordAbility as K;
 use mtg_contracts::{Keyword, KeywordHolder};
 
@@ -35,10 +36,7 @@ impl Instance<'_> {
         match self.keyword.bindings.as_deref() {
             None => Ok(Amount::fixed(i64::from(self.n()?))),
             Some([bound]) if is_x(self.keyword) => crate::operands::lower_number(
-                &mut crate::operands::Printed {
-                    context: Context::Triggered,
-                    vars: &VarIds::default(),
-                },
+                &mut Printed::within(Context::Triggered, &VarIds::default()),
                 &bound.value,
             ),
             Some(_) => Err(self.refuse("amount")),
@@ -54,7 +52,9 @@ impl Instance<'_> {
     pub(super) fn payment(&self) -> Result<kir::Price, Failure> {
         self.cost()?;
         let costs = self.keyword.cost.as_deref().unwrap_or_default();
-        control::printed_price(costs, None).map_err(|_| self.refuse("resolving:cost"))
+        let vars = VarIds::default();
+        let mut at = crate::operands::Printed::within(Context::Triggered, &vars);
+        costs::resolving(&mut at, costs, None, None).map_err(|_| self.refuse("resolving:cost"))
     }
 
     /// CR 702.6a: "Activate only ..." after its cost.
@@ -175,8 +175,6 @@ struct Row {
     /// It changes how its card is cast, or its characteristics: the printed
     /// block lowers it (`face::keywords_block`).
     casting: bool,
-    /// CR 607.2a: its own exile is linked to its source.
-    exiles: bool,
 }
 
 const NONE: &[&[&str]] = &[&[]];
@@ -194,7 +192,6 @@ const NAME: Row = Row {
     holder: KeywordHolder::Any,
     build: None,
     casting: false,
-    exiles: false,
 };
 
 /// A keyword the printed block lowers.
@@ -231,6 +228,10 @@ const fn creature(parts: &'static [&'static [&'static str]], build: Build) -> Ro
 
 fn row(name: K) -> Option<Row> {
     Some(match name {
+        K::Prototype => Row {
+            holder: KeywordHolder::Creature,
+            ..casting(&[&["cost", "prototype"]])
+        },
         K::Toxic => Row {
             parts: NUMBER,
             holder: KeywordHolder::Creature,
@@ -254,6 +255,15 @@ fn row(name: K) -> Option<Row> {
         _ if name.facts().whole || name.deck_construction() && name != K::PartnerWith => NAME,
         K::PartnerWith => any(&[&["pairedWith"]], partner_with),
 
+        K::Dredge => any(NUMBER, |i| {
+            let n = i.n()?;
+            if n == 0 || i.line.is_none() {
+                return Err(i.refuse("printed positive amount"));
+            }
+            Ok(vec![Piece::Static(StaticAbility::dredge(
+                i64::from(n).into(),
+            ))])
+        }),
         K::Affinity => any(FILTER, affinity),
         K::SplitSecond => any(NONE, split_second),
         K::Undaunted => any(NONE, undaunted),
@@ -263,6 +273,7 @@ fn row(name: K) -> Option<Row> {
         K::Embalm | K::Eternalize => any(COST, graveyard_copy),
         K::Encore => any(COST, encore),
         K::Ninjutsu => any(COST, ninjutsu),
+        K::Recover => any(COST, recover),
         K::Reinforce => any(NUMBER_COST, reinforce),
         K::Scavenge => any(COST, scavenge),
         K::Transmute => any(COST, transmute),
@@ -270,6 +281,8 @@ fn row(name: K) -> Option<Row> {
 
         K::Craft => permanent(&[&["cost", "materials"]], craft),
         K::Crew => permanent(NUMBER, crew),
+        K::Saddle => permanent(NUMBER, saddle),
+        K::Station => permanent(NONE, station),
         K::Equip => permanent(
             &[
                 &["cost"],
@@ -279,6 +292,7 @@ fn row(name: K) -> Option<Row> {
             ],
             equip,
         ),
+        K::Reconfigure => permanent(COST, reconfigure),
         K::LevelUp | K::Outlast => permanent(COST, counter_activation),
         K::Unearth => permanent(COST, unearth),
 
@@ -292,7 +306,7 @@ fn row(name: K) -> Option<Row> {
         | K::Myriad
         | K::Training => creature(NONE, combat_trigger),
         K::Firebending | K::Mobilize => creature(NUMBER_OR_X, combat_trigger),
-        K::Frenzy | K::Poisonous => creature(NUMBER, combat_trigger),
+        K::Frenzy | K::Poisonous | K::Renown => creature(NUMBER, combat_trigger),
         K::Ingest | K::Provoke => creature(NONE, combat_trigger),
         K::Exalted => permanent(NONE, combat_trigger),
         K::Prowess => creature(NONE, cast_trigger),
@@ -310,14 +324,14 @@ fn row(name: K) -> Option<Row> {
             &[&["amount"], &["filter", "amount"], &["amount", "filter"]],
             devour,
         ),
+        K::Amplify => permanent(NUMBER, amplify),
+        K::Backup => creature(NUMBER, backup),
+        K::Champion => permanent(FILTER, champion),
         K::Riot | K::Unleash => permanent(NONE, counters_or),
         K::Tribute => permanent(NUMBER, tribute),
-        K::Evolve | K::Ravenous => permanent(NONE, entry_trigger),
+        K::Evolve | K::Exploit | K::Ravenous => permanent(NONE, entry_trigger),
         K::ForMirrodin | K::JobSelect | K::LivingWeapon => permanent(NONE, token_equipment),
-        K::Hideaway => Row {
-            exiles: true,
-            ..permanent(NUMBER, entry_trigger)
-        },
+        K::Hideaway => permanent(NUMBER, entry_trigger),
         K::Sunburst => permanent(NONE, sunburst),
         K::UmbraArmor => permanent(NONE, umbra_armor),
         K::Vanishing => permanent(NUMBER, vanishing),
@@ -345,6 +359,8 @@ fn row(name: K) -> Option<Row> {
         K::Kicker => casting(&[&["cost"], &["additionalCosts"]]),
         K::Enchant => casting(&[&["filter"], &["enchantPlayer"]]),
         K::Awaken | K::Impending => casting(NUMBER_COST),
+        // CR 702.187c: a land's has no cost.
+        K::Mayhem => casting(&[&["cost"], &[]]),
         K::Bestow
         | K::Blitz
         | K::Buyback
@@ -362,7 +378,6 @@ fn row(name: K) -> Option<Row> {
         | K::Freerunning
         | K::Harmonize
         | K::Madness
-        | K::Mayhem
         | K::Megamorph
         | K::Miracle
         | K::Morph
@@ -432,9 +447,9 @@ fn walked_land(filter: &ast::ObjectFilter) -> Option<Pred> {
     }
     match strings(&filter.non_supertypes) {
         [] => {}
-        [basic] if basic == "basic" => atoms.push(Atom::NotSupertype {
+        [basic] if basic == "basic" => atoms.push(Atom::isnt(Atom::Supertype {
             supertype: kir::Supertype::Basic,
-        }),
+        })),
         _ => return None,
     }
     match strings(&filter.subtypes) {
@@ -455,10 +470,14 @@ fn hexproof_from(from: &[ast::ProtectionScope]) -> Result<(Vec<Pred>, String), S
     {
         let mut qualities = vec![];
         for kind in kinds {
-            qualities.push(crate::operands::lower_card_filter(kind).map_err(|_| "filter")?);
+            qualities.push(
+                Printed::event()
+                    .describe(kind, Thing::Source)
+                    .map_err(|_| "filter")?,
+            );
         }
         let mut names = (qualities.iter())
-            .map(|q| q.quality_words().ok_or("unspellable_quality"))
+            .map(|q| kir::nouns::quality(q).ok_or("unspellable_quality"))
             .collect::<Result<Vec<_>, _>>()?;
         let last = names.pop().ok_or("empty")?;
         let comma = if names.len() > 1 { "," } else { "" };
@@ -526,12 +545,6 @@ pub(in crate::compose) fn casts(keyword: &ast::KeywordInstance) -> bool {
     named(keyword).and_then(row).is_some_and(|row| row.casting)
 }
 
-/// CR 607.2a: whether the exile of the keyword's own ability is the one "the
-/// exiled card" reads.
-pub(in crate::compose) fn links_exile(keyword: &ast::KeywordInstance) -> bool {
-    named(keyword).and_then(row).is_some_and(|row| row.exiles)
-}
-
 /// What an object with this keyword has. Every site calls this, and nothing
 /// else turns a printed name into a keyword.
 pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
@@ -568,6 +581,9 @@ pub(crate) fn expand(instance: &Instance<'_>) -> Result<Recipe, Failure> {
     };
     if !holds {
         return Err(instance.refuse("source"));
+    }
+    if name == K::Prototype && instance.line.is_none() {
+        return Err(instance.refuse("printed_box_required"));
     }
     let mut pieces = match row.build {
         Some(build) => build(instance)?,

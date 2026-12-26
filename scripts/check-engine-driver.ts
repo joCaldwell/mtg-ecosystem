@@ -93,10 +93,11 @@ function executableIdentity(command: string, options: { cwd: string; env?: NodeJ
   throw new Error(`Executable not found: ${command}`);
 }
 
-export const ordinaryHarnesses = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"] as const;
+export const ordinaryHarnesses = ["cards", "host", "mtg_catalog", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"] as const;
 // Every test target `cargo test --tests` builds, keyed by package: a target
 // name alone could be satisfied by another package's target of that name.
 export const expectedTestTargets = [
+  ["mtg-catalog", "mtg_catalog"],
   ["mtg-compiler", "mtg_compiler"], ["mtg-compiler", "printed_decoder"],
   ["mtg-core-tests", "recovery"], ["mtg-core-tests", "rules"],
   ["mtg-env", "mtg_env"],
@@ -171,7 +172,8 @@ class CargoTestSelection {
 
 // Dedicated groups allow interruption to reach Cargo, test binaries and their
 // descendants. No detached execution survives a normally handled cancellation.
-async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection; capture?: boolean; label?: string }) {
+async function child(command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv; lockFd?: number; selection?: CargoTestSelection; capture?: boolean; label?: string; abortSignal?: AbortSignal }) {
+  if (options.abortSignal?.aborted) return { code: 143, signal: "SIGTERM" as NodeJS.Signals, output: "", cancelled: true };
   const processChild = spawn(command, args, {
     cwd: options.cwd, env: options.env ?? process.env, detached: true,
     stdio: ["inherit", options.selection || options.capture ? "pipe" : "inherit", options.capture ? "pipe" : "inherit", ...(options.lockFd === undefined ? [] : [options.lockFd])],
@@ -193,12 +195,15 @@ async function child(command: string, args: string[], options: { cwd: string; en
       try { process.kill(-processChild.pid, signal); } catch (error: any) { if (error.code !== "ESRCH") throw error; }
     }
   };
-  const detachCancel = onCancelSignal(signal => {
+  const cancel = (signal: NodeJS.Signals) => {
     cancelledSignal = signal;
     killGroup(signal);
     // Bound cancellation even when a command ignores graceful termination.
     escalation ??= setTimeout(() => killGroup("SIGKILL"), 5000);
-  });
+  };
+  const detachCancel = onCancelSignal(cancel);
+  const onAbort = () => cancel("SIGTERM");
+  options.abortSignal?.addEventListener("abort", onAbort, { once: true });
   try {
     return await new Promise<{ code: number | null; signal: NodeJS.Signals | null; output: string; cancelled: boolean }>((resolve, reject) => {
       processChild.once("error", reject);
@@ -208,6 +213,7 @@ async function child(command: string, args: string[], options: { cwd: string; en
     clearInterval(heartbeat);
     clearTimeout(escalation);
     if (cancelledSignal) killGroup("SIGKILL");
+    options.abortSignal?.removeEventListener("abort", onAbort);
     detachCancel();
   }
 }
@@ -221,6 +227,8 @@ export interface MeasurementOptions {
   /** Recorded as `driver_command_concurrency`; 1 means the driver ran nothing alongside. */
   concurrency?: number | string;
   verbose?: boolean;
+  /** Aborts this phase early when a sibling phase in the same stage fails. */
+  abortSignal?: AbortSignal;
 }
 
 export interface CheckPhase {

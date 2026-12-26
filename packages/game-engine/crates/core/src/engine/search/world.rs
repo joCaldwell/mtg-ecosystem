@@ -1,17 +1,20 @@
 use super::projection::{BattlefieldHistory, PublicEmblemSource};
 use super::*;
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HypotheticalCard {
     pub symbol: String,
     pub oracle_id: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatHypothesis {
     pub hidden_hand: Vec<HypotheticalCard>,
     pub ordered_library: Vec<HypotheticalCard>,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorldProposal {
@@ -140,13 +143,18 @@ impl SampleBuildWork {
             || profile.engine_build_id != build_id()
             || profile.rules_digest != RULES_SHA256
             || profile.commander_policy_digest
-                != policy_digest(&profile.match_profile).map_err(invariant)?
+                != policy_digest(
+                    &profile.match_profile,
+                    mtg_contracts::format::FormatId::of_fixed_profiles(),
+                )
+                .map_err(invariant)?
             || profile.catalog_digest != digest(&catalog).map_err(invariant)?
         {
             return Err(invalid("catalog or public profile identity"));
         }
         let config = MatchConfig {
             profile: profile.match_profile.clone(),
+            format: mtg_contracts::format::FormatId::of_fixed_profiles(),
             decks: profile.decks.clone(),
             starting_player: profile.starting_player,
             seed: proposal.future_seed,
@@ -171,9 +179,7 @@ impl SampleBuildWork {
         game.rules_mut().objects.clear();
         game.rules_mut().libraries.clear();
         game.rules_mut().graveyards.iter_mut().for_each(Vec::clear);
-        game.rules_mut().monarch = projection.monarch;
         game.rules_mut().day_night = view.turn.day_night;
-        game.rules_mut().citys_blessing = projection.citys_blessing.clone();
         game.rules_mut().timestamps =
             TimestampAllocator::after_projection(projection.timestamp_count);
         game.rules_mut().active = view.active;
@@ -226,6 +232,8 @@ impl SampleBuildWork {
                 .ok_or_else(|| invariant("public player"))?;
             p.life = row.life.clone();
             p.temptations = row.temptations.clone();
+            p.dungeon = row.dungeon;
+            p.completed = row.completed.clone();
             p.counters = row.counters.clone();
             p.steps = history.steps;
             p.mana = history.mana.clone();
@@ -460,7 +468,8 @@ impl SampleBuildWork {
                     loyalty_counters: history.loyalty_counters,
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
-                    designations: history.designations,
+                    marks: history.marks,
+                    suspected_at: history.suspected_at,
                     transforms: 0,
                     exile_permission: None,
                     face_down: None,
@@ -468,8 +477,9 @@ impl SampleBuildWork {
                     copy_ends: None,
                     merged: Vec::new(),
                     bestowed: history.bestowed,
+                    reconfigured: history.reconfigured,
                     deathtouch_damage: false,
-                    entry_haste: false,
+                    entered_with: BTreeSet::new(),
                     id: object,
                     zone: row.zone,
                     controller,
@@ -552,6 +562,7 @@ impl SampleBuildWork {
                         step: *step,
                     }
                 }
+                PublicEmblemSource::Dungeon(name) => emblems::EmblemSource::Dungeon(*name),
                 PublicEmblemSource::Ring => emblems::EmblemSource::Ring,
             };
             self.game.rules_mut().emblems.push(emblems::Emblem {
@@ -566,6 +577,7 @@ impl SampleBuildWork {
             .rules
             .emblems
             .iter()
+            .filter(|e| !matches!(e.source, emblems::EmblemSource::Dungeon(_)))
             .map(|grant| emblems::visible(&self.game, grant))
             .collect::<Result<Vec<_>, _>>()
             .map_err(invariant)?;
@@ -599,7 +611,25 @@ impl SampleBuildWork {
             for used in row.limited_abilities.iter().filter(|a| a.used) {
                 let object = *(self.mapping.get(&row.handle.0))
                     .ok_or_else(|| invariant("object with a used ability"))?;
-                stack_costs::install_use(&mut self.game, object, used.ability)
+                let grant = match used.ability {
+                    mtg_view::LimitedAbilityId::Granted { index } => {
+                        let offered = row
+                            .granted_abilities
+                            .get(index as usize)
+                            .ok_or_else(|| invariant("unlisted grant"))?;
+                        Some(offered.id.clone().try_map_handles(
+                            |handle| {
+                                self.mapping
+                                    .get(&handle.0)
+                                    .copied()
+                                    .ok_or_else(|| invariant("missing grantor"))
+                            },
+                            |_| Err(invariant("sample root effect grant")),
+                        )?)
+                    }
+                    _ => None,
+                };
+                stack_costs::install_use(&mut self.game, object, used.ability, grant)
                     .map_err(invariant)?;
             }
         }
@@ -661,7 +691,8 @@ impl RootHandleMap {
             // in the sampled namespace. Compare in the captured namespace.
             let mut grants = std::mem::take(&mut object.granted_abilities)
                 .into_iter()
-                .map(|mut offered| {
+                .enumerate()
+                .map(|(index, mut offered)| {
                     let grant = (offered.id.clone()).try_map_handles(
                         |handle| game.resolve_handle(viewer, &handle).map_err(invariant),
                         // A captured root has no resolved effect (`capture`).
@@ -669,13 +700,28 @@ impl RootHandleMap {
                     )?;
                     offered.id =
                         (offered.id.clone()).try_map_handles(|handle| rename(&handle), Ok)?;
-                    Ok((grant, offered))
+                    Ok((grant, offered, index))
                 })
                 .collect::<Result<Vec<_>, SearchRejection>>()?;
-            ability_layers::order_grant_offers(game, &mut grants, |(grant, offered)| {
+            ability_layers::order_grant_offers(game, &mut grants, |(grant, offered, _)| {
                 Some((*grant, offered.id.grantor().cloned()))
             });
-            object.granted_abilities = grants.into_iter().map(|(_, offered)| offered).collect();
+            for row in &mut object.limited_abilities {
+                if let mtg_view::LimitedAbilityId::Granted { index } = &mut row.ability {
+                    *index = grants
+                        .iter()
+                        .position(|(_, _, old)| *old == *index as usize)
+                        .ok_or_else(|| invariant("missing limited grant"))?
+                        as u32;
+                }
+            }
+            object
+                .limited_abilities
+                .sort_by_key(|row| match row.ability {
+                    mtg_view::LimitedAbilityId::Granted { index } => Some(index),
+                    _ => None,
+                });
+            object.granted_abilities = grants.into_iter().map(|(_, offered, _)| offered).collect();
         }
         for player in &mut renamed.view.players {
             for handle in player.graveyard.iter_mut().chain(&mut player.exile) {
@@ -707,14 +753,19 @@ impl RootHandleMap {
             let Candidate::Action { action } = candidate else {
                 return Err(invariant("non-action in priority window"));
             };
-            let object = |handle| map.object(handle).map_err(invariant);
+            let object = |handle: &ObjectHandle| map.object(handle).map_err(invariant);
+            let named = |under: &Option<mtg_view::Under<ObjectHandle>>| {
+                let mapped = under.as_ref().map(|under| under.try_map(object));
+                mapped.transpose()
+            };
             let action = match action {
                 Action::Pass => Action::Pass,
                 Action::Cast { card } => Action::Cast {
                     card: object(card)?,
                 },
-                Action::PlayLand { object: id } => Action::PlayLand {
+                Action::PlayLand { object: id, under } => Action::PlayLand {
                     object: object(id)?,
+                    under: named(under)?,
                 },
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: object(card)?,
@@ -722,13 +773,14 @@ impl RootHandleMap {
                 Action::CastFused { card } => Action::CastFused {
                     card: object(card)?,
                 },
-                Action::CastGranted { card, face, source } => Action::CastGranted {
+                Action::CastGranted { card, face, under } => Action::CastGranted {
                     card: object(card)?,
                     face: *face,
-                    source: source.as_ref().map(object).transpose()?,
+                    under: named(under)?,
                 },
-                Action::CastFaceDown { card } => Action::CastFaceDown {
+                Action::CastFaceDown { card, under } => Action::CastFaceDown {
                     card: object(card)?,
+                    under: named(under)?,
                 },
                 Action::TurnFaceUp { object: id, route } => Action::TurnFaceUp {
                     object: object(id)?,
@@ -741,8 +793,9 @@ impl RootHandleMap {
                     permanent: object(permanent)?,
                     half: *half,
                 },
-                Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
+                Action::PlayLandBackFace { object: id, under } => Action::PlayLandBackFace {
                     object: object(id)?,
+                    under: named(under)?,
                 },
                 Action::ActivateMana { object: id } => Action::ActivateMana {
                     object: object(id)?,

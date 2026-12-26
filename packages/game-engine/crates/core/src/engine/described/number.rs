@@ -121,7 +121,7 @@ impl<'a> Binder<'a> {
                 characteristic,
             } => return self.distinct(txn, set, *characteristic),
             Amount::MostAlike { set, sharing } => {
-                let members = present!(self.found(txn, set)?);
+                let members = present!(self.known_things(txn, set)?);
                 counted(match sharing {
                     SharedCharacteristic::Name => {
                         triggers::most(self.names(txn, &members)?.into_iter().flatten())
@@ -143,7 +143,9 @@ impl<'a> Binder<'a> {
             Amount::Share { var } => control::bound_share(
                 self.task.ok_or("a share outside its division")?,
                 *var,
-                self.recipient().ok_or("a share outside its recipient")?,
+                &Candidate::Object {
+                    object: self.recipient().ok_or("a share outside its recipient")?,
+                },
             )?,
             Amount::StatOf { object, stat } => return self.stat(txn, object, *stat),
             Amount::CountersOn { object, counter } => {
@@ -165,6 +167,10 @@ impl<'a> Binder<'a> {
                     vec![present!(self.one(txn, player)?)]
                 };
                 txn.player_counter_sum(&players, *counter)
+            }
+            Amount::PlayerMark { player, name } => {
+                let player = present!(self.one(txn, player)?);
+                i64::from(txn.player(player).marks.number(*name)).into()
             }
             Amount::Party { player } => return self.party(txn, player),
             Amount::StartingLife { player } => txn
@@ -306,7 +312,7 @@ impl<'a> Binder<'a> {
             }
             // CR 602.2b, 608.2h: the number the cost paid.
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Amount,
                 ..
             } => match (self.removed, self.entry) {
@@ -315,12 +321,20 @@ impl<'a> Binder<'a> {
                 (None, None) => return Err("a paid number before its cost is paid".into()),
             },
             Ref::Past {
-                of: Past::Kept { id },
-                role: StepRole::Amount,
+                of: Past::Step { id },
+                role: role @ (StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed),
                 ..
             } => {
-                let task = self.task.ok_or("a step's number outside its steps")?;
-                match txn.kept_amount(task, *id)? {
+                let held = match (self.task, self.entry) {
+                    (Some(task), _) => txn.kept_number(task, *id, *role)?,
+                    // CR 601.2c, 603.7c: as a created trigger's targets are
+                    // announced.
+                    (None, Some(entry)) => {
+                        (txn.taken_by(entry, *id)?).and_then(|taken| taken.number(txn, *role))
+                    }
+                    (None, None) => return Err("a step's number outside its steps".into()),
+                };
+                match held {
                     Some(amount) => amount,
                     None => return missing,
                 }
@@ -397,23 +411,22 @@ impl<'a> Binder<'a> {
             }
             (
                 Ref::Past {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     role: StepRole::Objects,
                     side,
                 },
                 _,
             ) => {
-                let task = self.task.ok_or("a step's object outside its steps")?;
-                let frame = self.frame.ok_or("a step's object outside its steps")?;
                 if stat == Stat::ManaValue
-                    && let Some(taken) = txn.taken_entry(frame, *id)?
+                    && let Some(entry) = self.entry
+                    && let Some(taken) = txn.taken_by(entry, *id)?
                     && let Some(value) = taken.mana_value()
                 {
                     return Ok(Resolved::Present(value.clone()));
                 }
                 // CR 701.17d: when a replacement made one card into several,
                 // the value is the sum of theirs.
-                let members = control::kept_members(txn, task, *id, *side)?;
+                let members = control::kept_members(txn, (self.task, self.entry), *id, *side)?;
                 if members.is_empty() {
                     return Ok(Resolved::Absent(AbsentReason::NoEventMember));
                 }
@@ -423,6 +436,24 @@ impl<'a> Binder<'a> {
                 }
                 sum
             }
+            // CR 605.3b: what a mana ability's own cost sacrificed. Before it
+            // is paid, `removed` stands for the number.
+            (
+                Ref::Past {
+                    of: Past::Cost { .. },
+                    role: StepRole::Objects,
+                    ..
+                },
+                _,
+            ) if self.entry.is_none() => match (self.given, self.removed) {
+                (Some((before, characteristics)), _) => {
+                    let mut facts = before.clone();
+                    facts.characteristics = characteristics.clone();
+                    txn.stat_of(&facts, stat)
+                }
+                (None, Some(number)) => number.clone(),
+                (None, None) => return Err("a paid object before its cost is paid".into()),
+            },
             _ => {
                 if let Some(row) = self.live(txn, object)? {
                     return self.stat_now(txn, row, stat).map(Resolved::Present);
@@ -467,6 +498,32 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// CR 122.8, 608.2h: every kind of counter on `object`, as it is or as it
+    /// last was, with its number.
+    pub(in crate::engine) fn counters_of_each(
+        &self,
+        txn: &RulesTxn,
+        object: &Ref,
+    ) -> Result<Vec<(CounterKind, Quantity)>, String> {
+        let each = |kinds: Vec<CounterKind>, count: &dyn Fn(&CounterKind) -> Quantity| {
+            let all = kinds.into_iter().map(|kind| (count(&kind), kind));
+            (all.filter(|(n, _)| n.is_positive())
+                .map(|(n, kind)| (kind, n)))
+            .collect()
+        };
+        if let Some(row) = self.live(txn, object)? {
+            return Ok(each(row.counter_kinds().collect(), &|kind| {
+                row.counter_count(kind)
+            }));
+        }
+        Ok(match self.measured(txn, object)? {
+            Some(facts) => each(facts.counter_kinds(), &|kind| {
+                facts.counter_balance(Some(kind))
+            }),
+            None => vec![],
+        })
+    }
+
     /// An object this moment reads from the game as it is, so that a read in
     /// the layers asks for no later one.
     pub(super) fn live<'t>(
@@ -475,7 +532,10 @@ impl<'a> Binder<'a> {
         object: &Ref,
     ) -> Result<Option<&'t Object>, String> {
         Ok(match object {
-            Ref::Source => self.holder,
+            Ref::Source => self.holder.and_then(Maker::object),
+            Ref::AttachedTo if self.holder.is_some() => {
+                self.host(txn)?.and_then(|id| txn.current_opt(id))
+            }
             Ref::BoundVar { id } => match self.var(*id) {
                 Some(Named::Object(id)) => Some(txn.current(id)?),
                 _ => None,
@@ -512,7 +572,7 @@ impl<'a> Binder<'a> {
         set: &SetExpr,
         stat: Stat,
     ) -> Result<Resolved<Vec<Quantity>>, String> {
-        let members = present!(self.found(txn, set)?).into_iter();
+        let members = present!(self.known_things(txn, set)?).into_iter();
         let values = members.map(|member| match member {
             Found::Now(row) => self.stat_now(txn, row, stat),
             Found::Last(facts) => Ok(txn.stat_of(&facts, stat)),
@@ -523,7 +583,7 @@ impl<'a> Binder<'a> {
     /// CR 105.1, 205.2a, 205.3i: how many different values the things `set`
     /// names have.
     fn distinct(&self, txn: &RulesTxn, set: &SetExpr, what: DistinctCharacteristic) -> Number {
-        let members = present!(self.found(txn, set)?);
+        let members = present!(self.known_things(txn, set)?);
         match what {
             DistinctCharacteristic::Name => {
                 let names = self.names(txn, &members)?.into_iter().collect();
@@ -666,7 +726,7 @@ impl<'a> Binder<'a> {
     ) -> Result<Quantity, String> {
         use history_query::HistoryContext;
         if let Some(PaidOptions::Own(options)) = query.paid_options()
-            && let Some(holder) = self.holder
+            && let Some(holder) = self.holder.and_then(Maker::object)
         {
             // CR 607.2i: what the spell that became the source paid.
             return history_query::payments(txn, holder, options, None);
@@ -715,7 +775,7 @@ impl<'a> Binder<'a> {
 
     /// CR 400.7d, 601.2b, 607.2i: how often linked costs were paid.
     fn payments(&self, txn: &RulesTxn, options: &[CastOptionKey]) -> Result<Quantity, String> {
-        if let Some(holder) = self.holder {
+        if let Some(holder) = self.holder.and_then(Maker::object) {
             return history_query::payments(txn, holder, options, None);
         }
         let entry = self.entry.ok_or("payments outside a spell or its source")?;

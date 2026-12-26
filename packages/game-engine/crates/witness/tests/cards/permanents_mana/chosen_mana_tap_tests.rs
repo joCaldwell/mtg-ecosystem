@@ -1,6 +1,8 @@
 //! Chosen mana tap costs, cohort taps, Relic of Legends written taps, and Baylen reuse.
 //! CR 302.6, 601.2g-h, 602.2b, 605.3a-b, 734.1.
 use super::*;
+use crate::payment_advice::advice;
+use mtg_core::mana_advice::PaymentAdvice;
 use mtg_witness::{check, exec, record, setup};
 
 #[path = "chosen_mana_sacrifice_tests.rs"]
@@ -182,7 +184,7 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
     exec(&mut g, "pickc 0,2,3; req; restore");
     check(&g, "mana 0=G:3; tap 0=y");
 
-    // Baylen token taps across draw (3), counters (4), and mana (2+2 + no advice).
+    // Baylen token taps across draw (3), counters (4), and mana (2+2, the last two by Auto).
     let mut g = setup(
         &[BAYLEN, DRAGON, COOKBOOK, FOUNTAIN],
         "any; 0B Baylen, the Haymaker; 0H Rapacious Dragon; 0B The Underworld Cookbook; 0H Grizzly Bears; 0H Blood Fountain; 0B Swamp; 0H Llanowar Elves; 0H Colossal Dreadmaw; 0B Mountain*5; libs Forest*4",
@@ -205,7 +207,12 @@ fn chosen_mana_tap_reversal_relic_heritage_and_baylen() {
 
     let mut adv = g.fork();
     exec(&mut adv, "mana 0; pickc T1,T2; col U; req; cast 6; req");
-    crate::payment_advice::assert_no_advice(&adv, PlayerId(0));
+    // Auto taps the two tokens that are left.
+    let view = adv.observe_seat(0);
+    let Some(PaymentAdvice::Plan { activations, .. }) = advice(&adv, &view) else {
+        panic!("expected plan")
+    };
+    assert!(matches!(&activations[..], [baylen] if baylen.takes.len() == 2));
     exec(&mut adv, "mana 0; pickc T0,T3; col G; req; pay -; settle");
     check(&adv, "zone 6=B");
 

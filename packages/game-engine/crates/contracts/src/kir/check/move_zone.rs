@@ -26,10 +26,7 @@ impl VerbDesc for MoveZone {
                     object: Ref::Source,
                 },
                 to:
-                    Destination::Library {
-                        at: LibraryPlace::Shuffled { .. },
-                        ..
-                    }
+                    Destination::Library { .. }
                     | Destination::Exile {
                         face_down: false, ..
                     }
@@ -54,16 +51,16 @@ impl VerbDesc for MoveZone {
                 {
                     return scope("move has no zone-change event successor");
                 }
-                walk.move_destination(to, true, false)
+                walk.move_destination(to, false)
             }
             Verb::Move {
                 what:
                     SetExpr::One {
                         object: object @ Ref::Target { .. },
                     },
-                to: Destination::OwnerHand,
-            } => walk
-                .expect(
+                to: to @ (Destination::OwnerHand | Destination::Library { .. }),
+            } => {
+                walk.expect(
                     object,
                     &[
                         RefKind::Object,
@@ -71,12 +68,13 @@ impl VerbDesc for MoveZone {
                         RefKind::StackOrBattlefield,
                         RefKind::Entity,
                     ],
-                    "owner-hand move target",
-                )
-                .map(drop),
+                    "owner move target",
+                )?;
+                walk.move_destination(to, false)
+            }
             Verb::Move { what, to } => {
                 walk.set(what)?;
-                walk.move_destination(to, false, walk.hand_pick(what))
+                walk.move_destination(to, walk.hand_pick(what))
             }
             _ => foreign(verb),
         }
@@ -144,25 +142,6 @@ impl VerbDesc for MoveZone {
 }
 
 impl Walk<'_, '_> {
-    pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        self.move_destination(to, false, false)
-    }
-
-    /// Where a search puts its cards.
-    pub(super) fn search_destination(&mut self, search: &SearchSpec) -> Result<(), KirError> {
-        if let Destination::Battlefield {
-            face,
-            attached,
-            changes,
-            ..
-        } = &search.to
-            && (*face == EntryFace::Transformed || attached.is_some() || !changes.is_empty())
-        {
-            return unaudited("search entry modifiers");
-        }
-        self.destination(&search.to)
-    }
-
     /// CR 701.40a: whether `what` is a card a player chose from their hand,
     /// which may enter face down. Several would arrive in an order read from
     /// their hidden faces (CR 708.5), so only one may.
@@ -171,12 +150,7 @@ impl Walk<'_, '_> {
             if self.single_vars.contains(id) && self.card_pool(*id).is_some_and(|pool| pool.hand))
     }
 
-    fn move_destination(
-        &mut self,
-        to: &Destination,
-        successor: bool,
-        hand: bool,
-    ) -> Result<(), KirError> {
+    fn move_destination(&mut self, to: &Destination, hand: bool) -> Result<(), KirError> {
         match to {
             Destination::Battlefield {
                 controller,
@@ -187,18 +161,17 @@ impl Walk<'_, '_> {
                 attached,
                 changes,
             } => {
-                // CR 708.2a: only a successor move supplies a listing.
-                // Manifest's audited member, or a card chosen from a hand,
-                // uses the default (CR 701.40a).
+                // CR 701.40a: only an audited member, or a card chosen from a
+                // hand, is manifested.
                 if let Some(entry) = face.face_down() {
                     if *tapped || !counters.is_empty() || attacking.is_some() || !changes.is_empty()
                     {
                         return unaudited("face-down entry modifiers");
                     }
-                    match entry.listing.as_deref() {
-                        Some(listing) if successor && !entry.ward => listing.check()?,
-                        None if hand || !self.manifested.is_empty() => {}
-                        _ => return unaudited("face-down entry"),
+                    if !entry.mana_turn_up {
+                        entry.check()?;
+                    } else if entry.listing.is_some() || !hand && self.manifested.is_empty() {
+                        return unaudited("face-down entry");
                     }
                 }
                 self.player(controller)?;
@@ -212,18 +185,9 @@ impl Walk<'_, '_> {
                 }
                 self.entry_changes(changes)
             }
-            Destination::Exile {
-                counters,
-                face_down,
-            } => {
-                // CR 406.3: `admits` takes the one set that goes there.
-                if *face_down && !self.scan && self.looked.is_empty() {
-                    return unaudited("face-down exile");
-                }
-                counters
-                    .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))
-            }
+            Destination::Exile { counters, .. } => counters
+                .iter()
+                .try_for_each(|entry| self.amount(&entry.amount)),
             Destination::Library { at, order } => {
                 // CR 401.4: only cards put together on the bottom are ever
                 // printed in a random order.
@@ -245,9 +209,7 @@ impl Walk<'_, '_> {
                 }
             }
             Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
-            | Destination::OneTappedRestOwnerHand
             | Destination::OwnerGraveyard
             | Destination::Command => Ok(()),
         }
@@ -271,11 +233,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 } => self.reads(&ZoneExpr::Graveyards, filter)?,
-                SetExpr::Past {
-                    reached: Some(ZoneExpr::Exile),
-                    ..
-                }
-                | SetExpr::LinkedExile { .. } => {}
+                set if self.earlier_cards(set) => {}
                 // CR 608.2d: what each player picked from their own cards.
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },
@@ -314,14 +272,15 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             out.insert(Capability::BoardWipesV1);
         }
         // CR 607.2a: a linked ability moves the cards its pair exiled.
-        SetExpr::LinkedExile { .. } => {
+        SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        } => {
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {
             out.insert(match to {
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. } => {
-                    Capability::LinkedZoneReturnV1
-                }
+                Destination::ExileUntilSourceLeaves => Capability::LinkedZoneReturnV1,
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::Library { at, .. } => match at {
                     LibraryPlace::Top => Capability::OwnerLibraryTopMoveV1,
@@ -342,21 +301,25 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Targets { .. } if to.shuffles().is_some() => {
             out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
-        SetExpr::Targets { .. }
-            if matches!(
-                to,
-                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves
-            ) =>
-        {
+        SetExpr::Targets { .. } if matches!(to, Destination::ExileUntilSourceLeaves) => {
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
         | SetExpr::Past { .. }
-        | SetExpr::EventMembers { .. }
         | SetExpr::DamageSources { .. }
         | SetExpr::TappedFor { .. }
-        | SetExpr::Revealed { .. } => {}
+        | SetExpr::Without { .. } => {}
+    }
+}
+
+impl FaceDownEntry {
+    /// CR 708.2a: a permanent that is neither manifested nor cloaked.
+    pub(super) fn check(&self) -> Result<(), KirError> {
+        if self.ward || self.mana_turn_up {
+            return unaudited("face-down entry");
+        }
+        self.listing.iter().try_for_each(|listing| listing.check())
     }
 }
 

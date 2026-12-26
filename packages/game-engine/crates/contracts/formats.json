@@ -1,0 +1,80 @@
+[
+  {
+    "id": "commander",
+    "name": "Commander",
+    "legality": "commander",
+    "deck": { "min": 100, "max": 100 },
+    "copies": 1,
+    "sideboard": 0,
+    "commanders": { "max": 2 },
+    "life": 40,
+    "players": { "min": 2, "max": 6 },
+    "matches": [1]
+  },
+  {
+    "id": "standard",
+    "name": "Standard",
+    "legality": "standard",
+    "deck": { "min": 60 },
+    "copies": 4,
+    "sideboard": 15,
+    "life": 20,
+    "players": { "min": 2, "max": 2 },
+    "matches": [1, 3]
+  },
+  {
+    "id": "pioneer",
+    "name": "Pioneer",
+    "legality": "pioneer",
+    "deck": { "min": 60 },
+    "copies": 4,
+    "sideboard": 15,
+    "life": 20,
+    "players": { "min": 2, "max": 2 },
+    "matches": [1, 3]
+  },
+  {
+    "id": "modern",
+    "name": "Modern",
+    "legality": "modern",
+    "deck": { "min": 60 },
+    "copies": 4,
+    "sideboard": 15,
+    "life": 20,
+    "players": { "min": 2, "max": 2 },
+    "matches": [1, 3]
+  },
+  {
+    "id": "pauper",
+    "name": "Pauper",
+    "legality": "pauper",
+    "deck": { "min": 60 },
+    "copies": 4,
+    "sideboard": 15,
+    "life": 20,
+    "players": { "min": 2, "max": 2 },
+    "matches": [1, 3]
+  },
+  {
+    "id": "legacy",
+    "name": "Legacy",
+    "legality": "legacy",
+    "deck": { "min": 60 },
+    "copies": 4,
+    "sideboard": 15,
+    "life": 20,
+    "players": { "min": 2, "max": 2 },
+    "matches": [1, 3]
+  },
+  {
+    "id": "vintage",
+    "name": "Vintage",
+    "legality": "vintage",
+    "deck": { "min": 60 },
+    "copies": 4,
+    "sideboard": 15,
+    "life": 20,
+    "players": { "min": 2, "max": 2 },
+    "matches": [1, 3]
+  }
+]

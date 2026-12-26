@@ -55,19 +55,18 @@ pub(super) fn die(
         .ok()
         .filter(|sides| *sides >= 2)
         .ok_or_else(|| reject_roll("sides"))?;
-    let player = pilot_player(cx, &roll.who)?;
+    let player = cx.doer(&roll.who)?;
     if !player.is_you() {
         return Err(reject_roll("roller"));
     }
     Ok((player, sides))
 }
 
-/// CR 706.3a: the roll at `s`, the last step of its block, with its result
+/// CR 706.3a: the roll at `s`, with its result
 /// table's rows lowered through `branch` while the die's variable is bound.
 pub(super) fn table(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
-    last: bool,
     mut branch: impl FnMut(
         &mut SpellProgram,
         &mut BTreeMap<String, u32>,
@@ -81,10 +80,6 @@ pub(super) fn table(
     let rows = roll.table.as_ref().map_or(&[][..], |table| &table.rows);
     if rows.is_empty() {
         return Err(reject_roll("table"));
-    }
-    // Later steps would read instructions the rows lowered on their own.
-    if !last {
-        return Err(reject_roll("following_steps"));
     }
     // CR 706.2: only a required additive count read again by this table.
     // Capture before the roll so every row sees the original cards.
@@ -102,8 +97,7 @@ pub(super) fn table(
                 .vars
                 .named(&format!("{path}/adjustments/0/amount/of"))
                 .ok_or_else(|| reject_roll("adjustment_scope"))?;
-            let set = graveyard_filter(cx, &count.of, None)?
-                .ok_or_else(|| reject_roll("adjustment_zone"))?;
+            let set = cx.set(&count.of, None)?;
             Some((id, set))
         }
         _ => return Err(reject_roll("adjustments")),
@@ -219,7 +213,7 @@ pub(super) fn pick(
         return Err(reject_pick("unlowered"));
     };
     reads_only(s, &["what"])?;
-    let ast::AmountCounterCountOn::ObjectRef(what) = pick.what.as_ref() else {
+    let ast::ConditionTargetsTarget::ObjectRef(what) = pick.what.as_ref() else {
         return Err(reject_pick("object"));
     };
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {
@@ -250,6 +244,7 @@ pub(super) fn pick(
             set: pool.clone(),
             minimum: count.clone(),
             maximum: count,
+            together: None,
         },
         pool,
     ))

@@ -41,6 +41,11 @@ impl Walker<'_> {
             );
         }
         let described = self.paths.filter(&format!("{at}/filter"))?;
+        // "For each of those creatures": the noun is the group's.
+        let described = match described.from_among.as_deref() {
+            Some(ast::ObjectRef::That(group)) => &group.filter,
+            _ => described,
+        };
         if described.any_of.is_some() || described.all_of.is_some() && !types.is_empty() {
             return None;
         }
@@ -76,9 +81,8 @@ impl Walker<'_> {
         });
         permanent
             && self.paths.effect(step).is_some_and(|effect| {
-                !object_evidence::blocks_prior_object(effect)
-                    && object_evidence::produced(effect).is_none()
-                    && !matches!(effect, ast::Effect::Destroy(_))
+                let row = steps::effect(effect);
+                !row.may_move() && row.makes.is_none()
             })
     }
 
@@ -98,6 +102,30 @@ impl Walker<'_> {
         )
     }
 
+    /// CR 608.2c, 614.9: "If a Dragon is dealt damage this way, destroy it"
+    /// names what the damage was dealt to.
+    pub(super) fn dealt_to(&self, anaphor: &Anaphor<'_>) -> Option<(ResolvedRef, String)> {
+        let sentence = sentence_of(anaphor.path);
+        let asks = format!("{sentence}/condition");
+        let hit = |(at, node): (&str, ast::AbilityNode<'_>)| {
+            within(&asks, at)
+                && matches!(node, ast::AbilityNode::Filter(filter)
+                    if crate::rules::dealt_this_way(filter).is_some())
+        };
+        if !anaphor.it || within(&asks, anaphor.path) || !self.paths.nodes().any(hit) {
+            return None;
+        }
+        let dealt = (self.paths.nodes())
+            .filter(|(at, _)| {
+                matches!(self.paths.effect(at), Some(ast::Effect::Damage(_)))
+                    && mode_split(at).0 == mode_split(&sentence).0
+                    && order(at) < order(&sentence)
+            })
+            .max_by_key(|(at, _)| order(at))?;
+        let step = dealt.0.to_owned();
+        Some((ResolvedRef::Past(Past::Step(step.clone())), step))
+    }
+
     /// CR 608.2h: the damage source, for "its" in the amount its own
     /// instruction prints before the recipient ("This creature deals damage
     /// equal to its power to that creature").
@@ -111,8 +139,15 @@ impl Walker<'_> {
             return None;
         }
         let start = |at: String| self.starts.get(&at).copied().flatten();
-        if start(amount)? > start(format!("{step}/to"))? {
-            return None;
+        // One phrase "each deal damage equal to their power to ..." is printed
+        // once for every step it makes.
+        let shared = step.rsplit_once("/steps/").is_some_and(|(whole, _)| {
+            matches!(self.paths.effect(whole), Some(ast::Effect::Simultaneous(_)))
+        });
+        match (start(amount), start(format!("{step}/to"))) {
+            (Some(amount), Some(to)) if amount <= to => {}
+            (None, _) | (_, None) if shared => {}
+            _ => return None,
         }
         let source = format!("{step}/source");
         let entry = self.out.iter().find(|entry| entry_path(entry) == source)?;

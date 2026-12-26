@@ -111,8 +111,8 @@ export function parseEnteredPermanentExchange(c: Cursor): Sentence[] | null {
       filter: {
         cls: "permanent",
         controlledBy: { player: "filtered", base: { player: "each-player" }, filter: { otherThan: controller } },
-        characteristicRelations: [{
-          relation: "shared-value", characteristic: "card-type", with: { operand: "object", what: entrant },
+        compared: [{
+          compared: "shares", characteristic: "card-type", with: { operand: "object", what: entrant },
         }],
       },
       ...targetSelectionProvenance(target),

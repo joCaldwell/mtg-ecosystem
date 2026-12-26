@@ -19,13 +19,11 @@ use vars::VarIds;
 mod abilities;
 mod activation_restrictions;
 mod anchor_words;
-pub(crate) mod attached_player;
 mod block_account;
 mod branched;
 pub(crate) mod cast_options;
 mod cast_restriction;
 mod changed_text;
-mod class;
 mod clauses;
 pub(crate) mod condition;
 mod conditional_mana;
@@ -34,9 +32,10 @@ pub(crate) mod costs;
 mod events;
 mod face;
 mod fuse;
-mod inspection;
+mod gated;
+pub(crate) mod inspection;
 pub(crate) mod keywords;
-pub(crate) mod linked_exile;
+pub(crate) mod links;
 mod mana_steps;
 pub(crate) mod meanings;
 mod modal;
@@ -52,10 +51,7 @@ mod room;
 mod sagas;
 pub(crate) mod takes;
 pub(crate) mod turn_facts;
-pub(crate) use turn_facts::{
-    burial, dealt_or_received, history_amount, mana_spent, moves_this_turn, object_damage,
-    object_declared, player_history, reads_player_history, spent_amount,
-};
+pub(crate) use turn_facts::{burial, candidate_damage, mana_spent, moves_this_turn, spent_amount};
 pub(crate) mod vars;
 
 pub(crate) use abilities::graveyard_source;
@@ -89,13 +85,8 @@ impl Card<'_> {
             ast::ObjectRefVariant29Ref::Enchanted => {
                 self.bestows || self.subtypes.iter().any(|s| s == "Aura")
             }
-            ast::ObjectRefVariant29Ref::Equipped => self.subtypes == ["Equipment"],
+            ast::ObjectRefVariant29Ref::Equipped => self.subtypes.iter().any(|s| s == "Equipment"),
         }
-    }
-    /// The attachment subtype among others (a Clue Equipment, a reconfigure
-    /// creature), outside the reviewed sole-subtype rows.
-    pub fn attaches_among_others(&self, kind: ast::ObjectRefVariant29Ref) -> bool {
-        self.subtypes.len() > 1 && self.subtypes.iter().any(|s| *s == attachment_subtype(kind))
     }
     fn has_type(&self, kind: CardKind) -> bool {
         self.kind == kind || self.additional_types.contains(&kind)
@@ -113,10 +104,20 @@ pub(crate) fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static s
 
 /// CR 301.5, 303.4: a static's "equipped" names an Equipment's host and
 /// "enchanted" an Aura's. The lowered scope reads only the source's
-/// attachment, so a printed word that names the other kind is rejected.
+/// attachment, so a printed word that names the other kind is rejected. In a
+/// quote it names the host of whatever has the ability (CR 113.10a).
 fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failure> {
     let mut mismatched = false;
-    ability.visit_operands(|_, node| {
+    let mut quote: Option<String> = None;
+    ability.visit_operands(|path, node| {
+        if (quote.as_ref()).is_some_and(|quote| path.starts_with(&**quote)) {
+            return;
+        }
+        if let ast::AbilityNode::Ability(_) = node
+            && !path.is_empty()
+        {
+            quote = Some(format!("{path}/"));
+        }
         if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
             let printed = attachment_subtype(host.r#ref);
             mismatched |= !card.subtypes.iter().any(|s| s == printed)
@@ -174,11 +175,9 @@ fn direct_sentence(sentence: &ast::Sentence) -> Result<(), Failure> {
         steps: _,
         otherwise,
         bindings: _,
-        after_conditional,
+        after_conditional: _,
     } = sentence;
-    let field = if after_conditional.is_some() {
-        "afterConditional"
-    } else if condition_position.is_some() {
+    let field = if condition_position.is_some() {
         "conditionPosition"
     } else if otherwise.is_some() {
         "otherwise"
@@ -254,7 +253,7 @@ fn append_effects(
 /// never reaching the instructions before them. A non-modal spell's block
 /// and each chosen mode of a modal spell lower here. Returns the first
 /// instruction appended.
-fn lower_controlled(
+pub(crate) fn lower_controlled(
     program: &mut SpellProgram,
     slots: &mut BTreeMap<String, u32>,
     peeled: &control::Peeled<'_>,
@@ -300,7 +299,10 @@ fn control_env<'a>(
         announced_x: true,
         // Definition admission decides it, as for X.
         divided: true,
-        single_cost_object: context != Context::Triggered,
+        paid: match context {
+            Context::Triggered => kir::PaidObjects::None,
+            _ => kir::PaidObjects::Undecided,
+        },
         exiles_source: false,
         chosen_counter_removal: false,
         granted: false,
@@ -427,6 +429,7 @@ fn compose_text(
     // CR 709.5: the halves a Room's both-unlocked lowering reads again.
     let fused_input =
         (fuse::printed(card) || card.is_room()).then(|| (card.faces.clone(), typed_faces.clone()));
+    let mut evidence = keywords::Evidence::default();
     let mut lowered = Vec::new();
     let faces = std::mem::take(&mut card.faces).into_iter().zip(typed_faces);
     for (index, (face, typed_blocks)) in faces.enumerate() {
@@ -440,6 +443,7 @@ fn compose_text(
             &resolution,
             deferred.as_deref_mut(),
             None,
+            &mut evidence,
         );
         match result {
             Ok(face) => lowered.push(face),
@@ -464,8 +468,18 @@ fn compose_text(
     let mut front = lowered
         .pop()
         .ok_or_else(|| invalid("faces", "no lowered face"))?;
-    if let Some(mut back) = back {
-        keywords::printed(&card.source, &front, Some(&back))?;
+    evidence.check(&card.source)?;
+    if card.layout.prototype() {
+        if back.is_some() {
+            return Err(invalid("faces", "prototype has a second printed part"));
+        }
+        front.layout = card.layout;
+        front.back_face =
+            Some(Box::new(front.prototype_part().ok_or_else(|| {
+                unsupported("keyword", "missing prototype box")
+            })?));
+        front.capabilities = front.requirements();
+    } else if let Some(mut back) = back {
         match card.layout {
             // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
@@ -474,7 +488,7 @@ fn compose_text(
                     Some(front.characteristics.printed_mana_value());
             }
             // CR 202.2: the card's printed colors are its normal part's.
-            FaceLayout::Adventurer | FaceLayout::Preparation => {
+            FaceLayout::Inset(_) => {
                 let printed: BTreeSet<_> = card.printed_colors().into_iter().flatten().collect();
                 if front.characteristics.colors.iter().collect::<BTreeSet<_>>() != printed {
                     return Err(invalid(
@@ -511,8 +525,6 @@ fn compose_text(
             }
         }
         front.capabilities = front.requirements();
-    } else {
-        keywords::printed(&card.source, &front, None)?;
     }
     Ok(front)
 }
@@ -559,6 +571,7 @@ fn continued_face(
         resolution,
         None,
         Some(&seed),
+        &mut keywords::Evidence::default(),
     )?;
     Ok(right)
 }

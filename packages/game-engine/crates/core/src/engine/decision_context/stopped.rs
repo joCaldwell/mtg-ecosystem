@@ -7,7 +7,7 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting,
     copiable_identity::Gained,
 };
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 use mtg_contracts::{ActivatedAbility, CardFace, CastZone, Characteristics, FunctioningZone};
 use mtg_view::{StoppedCasts, VisibleActivationBan};
 
@@ -17,6 +17,7 @@ const UNWORDED: &str = "An effect forbids this";
 /// A card the viewer could cast from where it is, and each spell it could be cast as.
 struct Held<'a> {
     handle: ObjectHandle,
+    zone: Zone,
     ways: Vec<Way<'a>>,
 }
 
@@ -49,7 +50,7 @@ pub(super) fn rows(
             text: "Split second: only mana abilities can be used".into(),
         });
     }
-    let casts = |action: &PlayerAction| matches!(action, PlayerAction::Cast { .. });
+    let casts = |action: &Deed| matches!(action, Deed::Cast { .. });
     for (effect, action) in &bans {
         let made = maker(txn, effect);
         let same = || (bans.iter()).filter(|(other, _)| maker(txn, other) == made);
@@ -68,14 +69,14 @@ pub(super) fn rows(
         }
         rows.push(made_by(
             source(txn, viewer, effect),
-            stopped(&held, |(names, spell)| {
-                txn.forbids_cast(viewer, action, names, spell)
+            stopped(&held, |zone, (names, spell)| {
+                txn.forbids_cast((viewer, zone), action, names, spell)
             })?,
             abilities,
         ));
     }
     rows.push(StoppedCasts {
-        cards: stopped(&held, |(_, spell)| txn.lacks_legend(viewer, spell))?,
+        cards: stopped(&held, |_, (_, spell)| txn.lacks_legend(viewer, spell))?,
         abilities: vec![],
         by: None,
         text: "Needs a legendary creature or planeswalker you control".into(),
@@ -139,9 +140,9 @@ fn has_activated(txn: &RulesTxn, object: &Object, zone: FunctioningZone) -> Resu
         has |= matches!(key.resolve(txn)?, Gained::Activated(ability) if there(ability));
     }
     if zone == FunctioningZone::Battlefield {
-        has = has && !txn.printed_abilities_lost(id)?
-            || !txn.granted_activated_abilities(id)?.is_empty();
+        has &= !txn.printed_abilities_lost(id)?;
     }
+    has |= (txn.granted_activated_abilities(id)?.iter()).any(|(_, ability)| there(ability));
     Ok(has)
 }
 
@@ -200,17 +201,23 @@ pub(super) fn activation_bans(
 /// while it is face down.
 fn maker_name(txn: &RulesTxn, effect: &EffectKey) -> Result<Option<String>, String> {
     Ok(match effect {
-        EffectKey::StaticAbility { source, .. } => {
-            let names = txn.object_names(txn.current(*source)?)?;
-            names.first().map(|name| (*name).to_owned())
-        }
+        EffectKey::StaticAbility { ability } => match ability.source.object() {
+            Some(source) => {
+                let names = txn.object_names(txn.current(source)?)?;
+                names.first().map(|name| (*name).to_owned())
+            }
+            None => None,
+        },
         EffectKey::Resolved { id } => {
             let (effect, _) = txn.effect_row(*id).ok_or("missing ban effect")?;
             let origin = &effect.origin;
-            if txn.is_face_down(origin.source) {
+            if origin.source.is_none_or(|s| txn.is_face_down(s)) {
                 return Ok(None);
             }
-            let key = origin.own_key.unwrap_or(origin.source_key);
+            let key = origin
+                .own_key
+                .or(origin.source_key.face())
+                .ok_or("missing ban source")?;
             Some(txn.face_definition(key)?.name.clone())
         }
         _ => None,
@@ -220,12 +227,12 @@ fn maker_name(txn: &RulesTxn, effect: &EffectKey) -> Result<Option<String>, Stri
 /// The cards `forbids` leaves no way to cast.
 fn stopped(
     held: &[Held<'_>],
-    forbids: impl Fn(&Way<'_>) -> Result<bool, String>,
+    forbids: impl Fn(Zone, &Way<'_>) -> Result<bool, String>,
 ) -> Result<Vec<ObjectHandle>, String> {
     let mut cards = vec![];
     'cards: for card in held {
         for way in &card.ways {
-            if !forbids(way)? {
+            if !forbids(card.zone, way)? {
                 continue 'cards;
             }
         }
@@ -238,11 +245,11 @@ fn stopped(
 /// resolved one which part of the text: one sentence can make several.
 fn maker(txn: &RulesTxn, effect: &EffectKey) -> Option<(ObjectId, Option<(StackId, u32)>)> {
     match effect {
-        EffectKey::StaticAbility { source, .. } => Some((*source, None)),
+        EffectKey::StaticAbility { ability } => Some((ability.source.object()?, None)),
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             let origin = &effect.origin;
-            Some((origin.source, Some((origin.stack_id, origin.source_block))))
+            Some((origin.source?, Some((origin.stack_id, origin.source_block))))
         }
         _ => None,
     }
@@ -252,8 +259,9 @@ fn maker(txn: &RulesTxn, effect: &EffectKey) -> Option<(ObjectId, Option<(StackI
 /// has a line for them.
 fn source(txn: &RulesTxn, viewer: PlayerId, effect: &EffectKey) -> Option<DecisionSource> {
     sources::effect_candidate_source(txn, viewer, effect).or_else(|| match effect {
-        EffectKey::StaticAbility { source, .. } => {
-            txn.described_source(viewer, *source, DecisionSourceKind::Effect, None)
+        EffectKey::StaticAbility { ability } => {
+            let source = ability.source.object()?;
+            txn.described_source(viewer, source, DecisionSourceKind::Effect, None)
         }
         _ => txn.effect_decision_context(viewer, effect)?.source,
     })
@@ -273,7 +281,7 @@ fn held<'a>(
                 action: Action::Cast { card }
                     | Action::CastBackFace { card }
                     | Action::CastFused { card }
-                    | Action::CastFaceDown { card }
+                    | Action::CastFaceDown { card, .. }
                     | Action::CastGranted { card, .. },
             } if card == handle)
         })
@@ -293,7 +301,11 @@ fn held<'a>(
         let handle = txn.handle_for(viewer, object.id)?;
         let ways = ways(txn, viewer, object.id)?;
         if !ways.is_empty() && !offered(&handle) {
-            held.push(Held { handle, ways });
+            held.push(Held {
+                handle,
+                zone: object.zone,
+                ways,
+            });
         }
     }
     // The map's order is internal.

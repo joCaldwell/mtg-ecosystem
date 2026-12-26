@@ -5,7 +5,7 @@
 //! - `lasting`: lasting installed rules, play permissions, combat rules, and effect durations.
 //! - `replacement`: installed replacement effects and their object/player bindings.
 use super::*;
-use mtg_contracts::kir::{Fixed, Lasting, Lasts};
+use mtg_contracts::kir::{Fixed, Lasting};
 
 mod continuous;
 mod lasting;
@@ -81,15 +81,23 @@ fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), Stri
         } else {
             e.duration.turn != txn.state.rules.turn.number
         }
-        || !txn.handles_fit(&e.origin.source_handles, 1)
-        || !txn.state.rules.cards.contains_key(&e.origin.source.card)
+        || !txn.handles_fit(
+            &e.origin.source_handles,
+            usize::from(e.origin.source.is_some()),
+        )
+        || e.origin
+            .source
+            .is_some_and(|o| !txn.state.rules.cards.contains_key(&o.card))
     {
         return Err("effect state identity invariant".into());
     }
     if e.origin.stack_id.0 >= txn.state.rules.next_stack_id
         // CR 113.7a: the saved key names a printed face, and a copy
         // exception's ability is saved as the printed one it is.
-        || txn.face_definition(e.origin.source_key).is_err()
+        || match e.origin.source_key{
+            crate::engine::emblems::ProgramKey::Face(key)=>e.origin.source.is_none()||txn.face_definition(key).is_err(),
+            crate::engine::emblems::ProgramKey::Emblem{grant,index}=> e.origin.source.is_some() || e.origin.face.is_some() || e.origin.granted.is_some() || e.origin.permission.is_some() || e.origin.own_key.is_some() || e.origin.activated_ability.is_some() || txn.emblem_trigger(grant,index).is_err(),
+        }
         || (e.origin.own_key).is_some_and(|key| txn.face_definition(key).is_err())
         || matches!(
             e.origin.activated_ability,
@@ -100,7 +108,7 @@ fn validate_effect_origin(txn: &RulesTxn, e: &ResolvedEffect) -> Result<(), Stri
     }
     let known = e.origin.source_facts.as_deref();
     if known.is_some() != e.kind.body().is_some()
-        || known.is_some_and(|facts| facts.object != e.origin.source)
+        || known.is_some_and(|facts| Some(facts.object) != e.origin.source)
     {
         return Err("effect origin source facts invariant".into());
     }
@@ -212,102 +220,43 @@ fn validate_effect_node_match(
         // CR 400.7: a permitted card that has since left exile is
         // a new object; the record stays and no longer applies.
         (
-            Node::Do(Verb::GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
+            Node::Do(Verb::Permit {
+                permit: printed,
                 until,
             }),
-            ResolvedEffectKind::PlayPermission {
+            ResolvedEffectKind::Permit {
+                permit,
+                players,
                 objects,
-                action: granted,
-                holder: held,
-                ..
+                of,
+                used,
+                over: _,
             },
         ) => {
-            action == granted
-                && holder == held
-                && *until == e.duration.until
-                && txn.valid_play_scope(
-                    what,
+            *until == e.duration.until
+                && of.is_some() == permit.names_zone_owner().is_some()
+                && of.is_none_or(|of| txn.seating().has(of))
+                && (used.is_empty()
+                    || (permit.uses.as_ref()).is_some_and(|uses| {
+                        cast_uses::allows(uses, used)
+                            && used.iter().all(|types| types.is_empty() != uses.each_type)
+                    }))
+                && txn.valid_lasting_permit(
+                    printed,
                     e.origin.controller,
-                    &e.kind,
-                    cost.as_ref(),
-                    *spend,
+                    (permit, players, objects),
                     false,
                 )
                 && objects.len() <= txn.event_group_limit()
-                && (cost.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
-        }
-        (
-            Node::Do(Verb::AdditionalLandPlays { amount, .. }),
-            ResolvedEffectKind::AdditionalLandPlays { count },
-        ) => {
-            once && e.duration.until == Until::EndOfTurn
-                && amount.as_fixed() == Some(count)
-                && *count > Quantity::zero()
-                && e.target_handles.is_empty()
-        }
-        (
-            Node::Do(Verb::InstallRule { rule, until }),
-            saved @ (ResolvedEffectKind::PlayerRestriction { players, .. }
-            | ResolvedEffectKind::PlayerKeywords { players, .. }
-            | ResolvedEffectKind::MaximumHandSize { players, .. }),
-        ) => lasting::validate_player_rule(txn, e, once, rule, until, saved, players),
-        (
-            Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::DamageCantBePrevented { event },
-                until,
-            }),
-            ResolvedEffectKind::DamageCantBePrevented { kind },
-        ) => {
-            once && *until == e.duration.until
-                && until.admits(&Lasts::Rule(rule))
-                && *kind == event.kind
-                && e.target_handles.is_empty()
+                && (permit.price.is_none() || txn.handles_fit(&e.target_handles, objects.len()))
         }
         (
             Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::SpellRule(node_rule),
+                rule: printed,
                 until,
             }),
-            ResolvedEffectKind::SpellRule {
-                caster,
-                spells,
-                from,
-                next,
-                gives,
-                spent_by,
-            },
-        ) => lasting::validate_spell_rule(
-            txn, e, once, rule, node_rule, until, *caster, spells, *from, *next, gives, *spent_by,
-        ),
-        // CR 602.5, 701.35a, 400.7: a ban on the announced
-        // incarnation, read at resolution.
-        (
-            Node::Do(Verb::InstallRule {
-                rule:
-                    rule @ mtg_contracts::kir::InstallableRule::Activation(
-                        mtg_contracts::kir::ActivationProhibition {
-                            affects: Ref::Target { .. },
-                            abilities,
-                        },
-                    ),
-                until,
-            }),
-            ResolvedEffectKind::ActivationProhibition {
-                target,
-                abilities: saved,
-            },
-        ) => {
-            once && *until == e.duration.until
-                && until.admits(&Lasts::Rule(rule))
-                && abilities == saved
-                && txn.handles_fit(&e.target_handles, 1)
-                && txn.state.rules.cards.contains_key(&target.card)
-        }
+            ResolvedEffectKind::Rule { .. },
+        ) => once && *until == e.duration.until && lasting::valid_rule(txn, e, program, printed),
         (
             Node::Do(Verb::Continuous(Lasting {
                 hold: Fixed { what, until },
@@ -316,60 +265,6 @@ fn validate_effect_node_match(
             ResolvedEffectKind::Copy { targets, values },
         ) => continuous::validate_copy_effect(
             txn, e, program, once, what, until, changes, targets, values,
-        ),
-        (
-            Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::CantBeReplaced { event },
-                until,
-            }),
-            ResolvedEffectKind::CantBeReplaced {
-                event: saved,
-                bound,
-            },
-        ) => replacement::validate_cant_be_replaced(txn, e, once, rule, event, until, saved, bound),
-        // CR 502.3, 400.7: a skip of the incarnation bound as it
-        // was installed; it is dropped as that one leaves. Phasing
-        // out is not leaving (CR 702.26d), so the skip stays.
-        (
-            Node::Do(Verb::InstallRule {
-                rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, yours, .. },
-                until,
-            }),
-            ResolvedEffectKind::UntapSkip {
-                target,
-                next: saved,
-                of,
-            },
-        ) => {
-            once && *until == e.duration.until
-                && until.admits(&Lasts::Rule(rule))
-                && next == saved
-                && *of == yours.then_some(e.origin.controller)
-                && txn.handles_fit(&e.target_handles, 1)
-                && txn
-                    .current(*target)
-                    .is_ok_and(|o| o.zone == Zone::Battlefield)
-        }
-        (
-            Node::Do(Verb::SetCombatRules {
-                affects,
-                rules,
-                until,
-            }),
-            ResolvedEffectKind::Combat {
-                affects: saved_scope,
-                rules: saved_rules,
-            },
-        ) => lasting::validate_combat_effect(
-            txn,
-            e,
-            program,
-            once,
-            affects,
-            rules,
-            until,
-            saved_scope,
-            saved_rules,
         ),
         _ => false,
     }

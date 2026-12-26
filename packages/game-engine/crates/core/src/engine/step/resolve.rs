@@ -109,7 +109,7 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             let completion = match destination {
                 Zone::Battlefield => (txn.paid_permanent_completion(stack)?)
                     .is_some_and(|completion| completion.delayed.is_some()),
-                _ => resolved && txn.stack_definition(stack)?.rebound.is_some(),
+                _ => resolved && txn.has_keyword(source, KeywordAbility::Rebound)?,
             };
             let facts = completion.then(|| txn.object_before(source)).transpose()?;
             let movement = txn.move_object_for(

@@ -19,7 +19,6 @@ export default defineRailway(ctx => {
         "/packages/game-server/sdk/package.json", "/packages/game-server/sdk/package-lock.json",
         "/packages/game-server/sdk/tsconfig.json", "/packages/game-server/sdk/schema/**",
         "/packages/game-server/sdk/src/**", "/packages/game-server/sdk/scripts/**",
-        "/packages/game-server/tools/client-artifacts.ts", "/packages/game-server/tools/presentation.schema.json",
         "/package.json",
         "/package-lock.json", "/tsconfig.base.json", "/.dockerignore",
       ],

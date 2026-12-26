@@ -2,7 +2,7 @@ import { sampleRound } from './rounds.ts';
 import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { aimsOf, fileLines, missed, retargets, type Aimed, type OpenResolution } from './live-log-details.ts';
 import { Lines, turnOf, type Offer, type ZoneName } from './live-log-drafts.ts';
-import { answered, attached, chosen, combat, copied, counted, damaged, designated, kept, keyworded, manaAdded, opening, phased, scheduled, piled, unsealed, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned, uncountered } from './live-log-events.ts';
+import { answered, attached, chosen, combat, copied, counted, damaged, marked, kept, keyworded, manaAdded, opening, phased, scheduled, piled, choices, handed, looked, placed, players, prevented, revealed, rolls, searched, stayed, tapped, topped, turned, uncountered } from './live-log-events.ts';
 import { accountHidden, emitMoves, pairMoves } from './live-log-moves.ts';
 import { abilities, departures, rowName } from './live-log-stack.ts';
 import type { View } from './live-printings.ts';
@@ -57,6 +57,23 @@ const offerOf = ({ decision, decision_context: context, view }: Observation): Of
   ({ ...Object.fromEntries((decision?.candidates ?? []).flatMap((c, i) => (c.candidate === 'flag' ? [[c.flag, context?.candidates?.[i]?.text]] : []))),
     ...(decision?.reason?.reason !== 'search_library' ? {} : !decision.candidates.length ? { search: 'empty' } : decision.shape.shape === 'pick' && decision.shape.slots.every((slot) => slot.min === 0)
       ? { search: 'open', outside: decision.candidates.flatMap((c) => (c.candidate === 'object' && view.objects.some((o) => o.handle === c.object && o.zone.zone !== 'library') ? [c.object] : [])) } : {}) });
+
+/** Re-inserts `seat:` handover lines from `previous` into a rebuilt log: right after
+ * the entry each stood after before (by key), falling back to its turn only if that entry is gone. */
+export function restoreSeatEntries(rebuilt: LiveLog, previous: LiveLog | null): LiveLog {
+  const prev = previous?.entries ?? [];
+  if (!prev.some(e => e.key.startsWith('seat:'))) return rebuilt;
+  const entries = [...rebuilt.entries];
+  for (let i = 0; i < prev.length; i++) {
+    const entry = prev[i]!;
+    if (!entry.key.startsWith('seat:') || entries.some(r => r.key === entry.key)) continue;
+    const anchor = prev[i - 1]?.key;
+    const afterAnchor = anchor ? entries.findIndex(r => r.key === anchor) : -1;
+    const at = afterAnchor >= 0 ? afterAnchor : entries.findLastIndex(r => r.turn <= entry.turn);
+    entries.splice(at + 1, 0, entry);
+  }
+  return { ...rebuilt, entries };
+}
 
 /** The newest lines a long game keeps. */
 const MAX_ENTRIES = 3000;
@@ -167,13 +184,13 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
   scheduled(lines, was, now, events);
   copied(lines, was, now, events);
   turned(lines, was, now, events);
-  designated(lines, was, now, events);
+  marked(lines, was, now, events);
   chosen(lines, view, was, events);
   lines.at = undefined;
   revealed(lines, before, view, events);
   looked(lines, view, events);
   piled(lines, events);
-  unsealed(lines, view, events);
+  choices(lines, view, events);
   answered(lines, view, events, offer);
   combat(lines, before, view, was, now, events);
   handed(lines, view, was, events);

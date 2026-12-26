@@ -41,6 +41,26 @@ const WAR_PRIDE: &str = record!("692fdca7-0eff-4d2d-b744-213b6f6e18fb");
 fn blocks_that_text_and_spells_require_or_forbid() {
     run_cases(&[
         (
+            "CR 609.4: Undertow permits the block even with an Island in play",
+            &[
+                record!(witness_only "1dc51112-ee5d-492a-9c79-80ebcad60bc8"),
+                record!(witness_only "86187aed-77ce-4b2d-aab0-0a8f807a9451"),
+            ],
+            "any; 0B River Boa; 1B Island; 1B Grizzly Bears; 1B Undertow; libs Island*8",
+            "atk 0->1; blk 2->0; to Main2",
+            "zone 0=G0; zone 2=G1",
+        ),
+        (
+            "CR 509.1c: one Eldrazi must block, a Bear cannot satisfy the requirement",
+            &[
+                record!(witness_only "e51cbdce-017e-4b14-b3a7-2db50ddd8037"),
+                record!(witness_only "bc08ac66-969c-4905-a2d6-16ff565be475"),
+            ],
+            "any; 0B Grizzly Bears; 0B Slayer's Cleaver; 0B Forest*4; 1B Grizzly Bears; 1B Eldrazi Devastator*2; libs Island*8",
+            "use 1 t=0 pay=2..=5; atk 0->1; refuse -; refuse 6->0; restore; blk 8->0",
+            "",
+        ),
+        (
             "each creature that must be blocked has a blocker",
             &[FIRE_FIEND, IRRESISTIBLE_PREY],
             "any; 0B Goblin Fire Fiend; 0B Grizzly Bears; 0H Irresistible Prey; 0B Forest; 1B Grizzly Bears*2; libs Island*8",
@@ -162,7 +182,8 @@ fn attacks_that_text_and_spells_require_or_forbid() {
             "each creature attacks a player other than the Saga's controller",
             &[MAXIMUM_CARNAGE],
             "any; 0H Maximum Carnage; 0B Mountain*5; 1B Grizzly Bears; libs Island*8",
-            "play 0 pay=1..=5; to_main 1; refuse -; refuse 6->0; atk 6->2",
+            "play 0 pay=1..=5; to_main 1; refuse -; refuse 6->0; \
+             chk must 1=Grizzly Bears must attack a player other than Seat 1 if able (Maximum Carnage); atk 6->2",
             "",
         ),
         (

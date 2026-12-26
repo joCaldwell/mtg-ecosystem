@@ -113,8 +113,8 @@ pub enum Capability {
     ModalDoubleFacedV1,
     /// CR 712.2, 701.27: a nonmodal double-faced card that transforms.
     TransformingDoubleFacedV1,
-    /// CR 716: an adventurer card and its Adventure spell.
-    AdventurerV1,
+    /// CR 716, 719, 721: selectable inset characteristics.
+    SelectableInset,
     /// CR 723: preparation cards and their exile copies.
     PreparationV1,
     /// CR 709.3–4: one split half on the stack, combined elsewhere.
@@ -271,8 +271,6 @@ pub enum Capability {
 
     OwnGraveyardCardReturnV1,
     GraveyardCardTargetV1,
-    SearchLibraryTopV1,
-    SearchSplitBasicLandsV1,
     OwnerLibraryBottomMoveV1,
     OwnerLibraryShuffleMoveV1,
     /// CR 608.2c-d: choose cards of your hand or graveyard while resolving.

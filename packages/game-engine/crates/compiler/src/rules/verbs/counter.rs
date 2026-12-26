@@ -2,9 +2,63 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
-    let what = stack_reference(cx, what)?;
-    Ok(cx.act(Verb::Counter { what }))
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    counter: &ast::EffectCounter,
+) -> Result<Instruction, Failure> {
+    let what = stack_reference(cx, &counter.what)?;
+    let (to, only) = match counter.countered.as_deref() {
+        Some(instead) => countered(cx, instead)?,
+        None => (None, None),
+    };
+    Ok(cx.act(Verb::Counter { what, to, only }))
+}
+
+/// CR 614.6, 701.6a: "if that spell is countered this way, exile it instead of
+/// putting it into its owner's graveyard".
+fn countered(
+    cx: &mut StepCx<'_>,
+    instead: &ast::CounteredSpellDestination,
+) -> Result<(Option<Destination>, Option<kir::Pred>), Failure> {
+    use ast::ZoneRefPosition as Position;
+    use kir::LibraryPlace as Place;
+    let ast::CounteredSpellDestination {
+        to,
+        only,
+        controller: None,
+        counters: None,
+    } = instead
+    else {
+        return Err(step("counter", "countered:entry"));
+    };
+    let its = ast::ZoneRefOwner::ItsOwner;
+    let to = match () {
+        () if library::zone_is(to, ast::Zone::Exile, None, None) => Destination::exile(),
+        () if library::zone_is(to, ast::Zone::Hand, Some(&its), None) => Destination::OwnerHand,
+        () if library::zone_is(to, ast::Zone::Library, Some(&its), Some(Position::Top)) => {
+            Destination::library(Place::Top)
+        }
+        () if library::zone_is(to, ast::Zone::Library, Some(&its), Some(Position::Bottom)) => {
+            Destination::library(Place::Bottom)
+        }
+        () => return Err(step("counter", "countered:to")),
+    };
+    let only = match only {
+        None => None,
+        Some(only) => match super::targets::aimed(cx, only, false, None)?.as_slice() {
+            [
+                kir::TargetKind {
+                    place:
+                        kir::Place::Stack {
+                            holds: kir::StackPlace::SPELLS,
+                        },
+                    is,
+                },
+            ] => Some(is.clone()),
+            _ => return Err(step("counter", "countered:only")),
+        },
+    };
+    Ok((Some(to), only))
 }
 
 /// CR 201.5, 112.1, 115.1: a spell's self reference names its own
@@ -62,7 +116,9 @@ pub(super) fn bind_stack_target(
     if fixed_count(count) != Some(1) {
         return Err(occurrence());
     }
-    let things =
-        crate::operands::stack_kinds(filter, &super::targets::target_reads(cx, filter, None))?;
+    let things = super::targets::aimed(cx, filter, false, None)?;
+    if !(things.iter()).all(|kind| matches!(kind.place, kir::Place::Stack { .. })) {
+        return Err(occurrence());
+    }
     bind_target(cx.program, cx.slots, selection_id, things)
 }

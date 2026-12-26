@@ -4,6 +4,12 @@ use mtg_core::testkit::*;
 use mtg_witness::{exec, record, run_cases, setup};
 
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
+const COMBUST: &str = record!(witness_only "f1ba56e3-3d09-4610-88e7-8681b5736105");
+const DISSIPATE: &str = record!(witness_only "4b2e9aa9-6f91-41de-84b6-e9a89be06a53");
+const HEALING_SALVE: &str = record!("8da8644c-75a1-4fe9-8e94-900d948d631c");
+const MEMORY_LAPSE: &str = record!(witness_only "bbfb3e4a-b389-4391-8141-13b68c0ef2e0");
+const YOKED_OX: &str = record!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
+const RECOMMISSION: &str = record!(witness_only "e43e8c00-f1e7-49d2-bb27-f1c16d85cc22");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const THRUN_THE_LAST_TROLL: &str = record!("1149e5ac-554a-41b1-84ae-bac42579c1aa");
 const MYSTIC_CONFLUENCE: &str = record!("cd11c27b-9368-4622-bc5a-2e0b993cc42b");
@@ -60,6 +66,34 @@ fn counterspell_regeneration_shield_and_umbra_scenarios() {
             "any; profile=r4-counter-regeneration; 0B Drudge Skeletons; 1H Stifle; 0B Swamp; 1B Island; libs Forest*4",
             "act 0; pay 2; pass; cast 1; t s0; pay 3; pass 4; req",
             "stack=0; zone 0=B; tap 2=y",
+        ),
+        (
+            "CR 614.6, 701.6a: Dissipate exiles the spell it counters; one that can't be countered resolves",
+            &[DISSIPATE, THINK_TWICE, THRUN_THE_LAST_TROLL],
+            "any; 0H Think Twice; 0H Thrun, the Last Troll; 1H Dissipate*2; 0B Island*2; 0B Forest*4; 1B Island*6",
+            "cast 0; pay 4,5; pass; cast 2; t s0; pay 10..=12; pass 4; req; cast 1; pay 6..=9; pass; cast 3; t s0; pay 13..=15; settle",
+            "zone 0=E; zone 1=B; zone 2=G1; zone 3=G1",
+        ),
+        (
+            "CR 903.9b: a commander countered into its library can go to the command zone",
+            &[MEMORY_LAPSE],
+            "any; 0H! Isamaru, Hound of Konda; 1H Memory Lapse; 0B Plains; 1B Island*2; libs Forest*4",
+            "cast 0; pay 2; pass; cast 1; t s0; pay 3,4; to_choice; recover; flag cmd; settle",
+            "zone 0=C0; zone 1=G1; lib 0=4",
+        ),
+        (
+            "CR 615.12: Healing Salve prevents nothing of Combust's damage",
+            &[HEALING_SALVE, COMBUST, YOKED_OX],
+            "any; 0B Yoked Ox; 0H Healing Salve; 1H Combust; 0B Plains; 1B Mountain*2",
+            "cast 1; mode 1; t 0; pay 3; settle; pass; cast 2; t 0; pay 4,5; settle",
+            "zone 0=G0",
+        ),
+        (
+            "CR 614.12: Recommission gives its counter only to a creature",
+            &[RECOMMISSION],
+            "any; 0G Grizzly Bears; 0G Sol Ring; 0H Recommission*2; 0B Plains*4",
+            "cast 2; t 0; pay 4,5; settle; cast 3; t 1; pay 6,7; settle",
+            "ctr 0:+1/+1=1; zone 1=B; ctr 1:+1/+1=0",
         ),
         (
             "thrun cant be countered resolves past counterspell",

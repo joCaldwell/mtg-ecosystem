@@ -6,6 +6,7 @@ import type { Actor } from "../actor.ts";
 // agent's work and reaches the app as proposals and memories, not here.
 
 import type { Database } from "../sqlite.ts";
+import { formatOf, inDeck, sizeText, type DeckProblem, type Format } from "../formats.ts";
 import { getPower } from "./power.ts";
 import { getBrief } from "./brief.ts";
 import { getDeck } from "./service.ts";
@@ -22,26 +23,43 @@ export interface Finding {
 
 const cardCount = (n: number) => `${n} ${n === 1 ? "card" : "cards"}`;
 
+/** What a problem is called and what it means, for the deck page and agents. */
+function problemText(format: Format, p: DeckProblem, identity: string): Pick<Finding, "key" | "title" | "detail"> {
+  switch (p.code) {
+    case "size": {
+      const short = p.count < p.min;
+      return { key: "card_count", title: `Deck is ${p.count}/${sizeText(format)}`,
+        detail: `${cardCount(short ? p.min - p.count : p.count - p.max!)} ${short ? "short of" : "over"} ${short ? p.min : p.max}.` +
+          (short && format.commanders ? " Commanders count toward it; companions don't." : "") };
+    }
+    case "sideboard_size": return { key: "sideboard_size", title: p.max ? `Sideboard is ${p.count} of ${p.max}` : `${format.name} decks have no sideboard`,
+      detail: p.max ? `${cardCount(p.count - p.max)} over ${p.max}.` : "Move its cards into the deck or cut them." };
+    case "commanders": return !format.commanders ? { key: "commander_count", title: `${format.name} decks have no commander`, detail: "Make it an ordinary card." }
+      : p.count ? { key: "commander_count", title: `More than ${p.max} commanders`, detail: `The deck has ${p.count}.` }
+      : { key: "no_commander", title: "No commander", detail: "The deck has no card in the command zone." };
+    case "legality_unknown": return { key: "legality_unknown", title: `${format.name} card data isn't loaded yet`,
+      detail: `Nothing here says which cards are legal in ${format.name} until the next full card refresh.` };
+    case "color_identity": return { key: `identity:${p.oracle_id}`, title: `${p.name} is outside the deck's color identity`,
+      detail: `Card identity ${p.color_identity || "C"} does not fit ${identity || "C"}.` };
+    case "copies": return { key: `copies:${p.oracle_id}`, title: `${p.quantity}× ${p.name} exceeds its copy limit`, detail: `Limit is ${p.limit}.` };
+    case "restricted": return { key: `restricted:${p.oracle_id}`, title: `${p.name} is restricted in ${format.name}`, detail: `One copy is allowed; the deck has ${p.quantity}.` };
+    case "banned": return { key: `banned:${p.oracle_id}`, title: `${p.name} is banned in ${format.name}`, detail: `On the ${format.name} banned list.` };
+    case "not_legal": return { key: `not_legal:${p.oracle_id}`, title: `${p.name} is not legal in ${format.name}`, detail: `Scryfall marks this card as not legal in ${format.name}.` };
+  }
+}
+
 export function checkDeck(db: Database, actor: Actor, deckId: number): Finding[] {
   return memoRead(db, `checks:${actor.user_id}:${deckId}`, () => readChecks(db, actor, deckId));
 }
 function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
   requireDeck(db, actor, deckId);
   const { deck, cards, computed } = getDeck(db, actor, deckId);
-  const inDeck = cards.filter((c) => !c.maybe);
+  const format = formatOf(deck.format);
+  const main = cards.filter(inDeck);
   const findings: Finding[] = [];
 
-  if (computed.card_count !== 100) {
-    findings.push({
-      key: "card_count",
-      severity: "error",
-      title: `Deck is ${computed.card_count}/100`,
-      detail:
-        computed.delta_to_100 < 0
-          ? `${cardCount(-computed.delta_to_100)} short of 100. Commanders count toward it; companions don't.`
-          : `${cardCount(computed.delta_to_100)} over 100`,
-    });
-  }
+  for (const p of computed.problems) findings.push({ severity: "error", ...problemText(format, p, deck.color_identity),
+    ...("oracle_id" in p ? { oracle_id: p.oracle_id, card_name: p.name } : {}) });
 
   for (const c of cards.filter(c => c.retired)) findings.push({
     key: `retired:${c.oracle_id}`, severity: "warn", title: `${c.name}: retired printing/oracle id`,
@@ -49,15 +67,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
     oracle_id: c.oracle_id, card_name: c.name,
   });
 
-  const commanders = inDeck.filter((c) => c.role === "commander");
-  if (!commanders.length) {
-    findings.push({
-      key: "no_commander",
-      severity: "error",
-      title: "No commander",
-      detail: "The deck has no card in the command zone.",
-    });
-  }
+  const commanders = main.filter((c) => c.role === "commander");
   const pair = commanders.length === 2 ? commanderPair(commanders[0], commanders[1]) : null;
   for (const c of commanders) {
     if (!roleEligibility(c).can_be_commander && !(pair === "background" && isBackground(c))) {
@@ -71,48 +81,12 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       });
     }
   }
-  if (commanders.length > 2 || commanders.length === 2 && !pair) {
+  if (commanders.length === 2 && !pair) {
     findings.push({
       key: "commander_pair",
       severity: "error",
-      title: commanders.length > 2 ? "More than two commanders" : "These commanders can't be partners",
+      title: "These commanders can't be partners",
       detail: `${commanders.map(c => c.name).join(" + ")}: two commanders need a shared partner ability, Partner with each other, a Background, or Doctor's companion with a Doctor.`,
-    });
-  }
-
-  for (const v of computed.identity_violations) {
-    findings.push({
-      key: `identity:${v.oracle_id}`,
-      severity: "error",
-      title: `${v.name} is outside the deck's color identity`,
-      detail: `Card identity ${v.color_identity || "C"} does not fit ${deck.color_identity || "C"}.`,
-      oracle_id: v.oracle_id,
-      card_name: v.name,
-    });
-  }
-
-  for (const v of computed.legality_violations) {
-    findings.push({
-      key: `${v.legality}:${v.oracle_id}`,
-      severity: v.legality === "banned" ? "error" : "warn",
-      title: `${v.name} is ${v.legality.replace("_", " ")} in Commander`,
-      detail:
-        v.legality === "banned"
-          ? "On the Commander banned list."
-          : "Scryfall marks this card as not legal in Commander.",
-      oracle_id: v.oracle_id,
-      card_name: v.name,
-    });
-  }
-
-  for (const v of computed.singleton_violations) {
-    findings.push({
-      key: `singleton:${v.oracle_id}`,
-      severity: "error",
-      title: `${v.quantity}× ${v.name} exceeds its copy limit`,
-      detail: `Limit is ${v.limit ?? "unlimited"}.`,
-      oracle_id: v.oracle_id,
-      card_name: v.name,
     });
   }
 
@@ -139,7 +113,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       });
   }
 
-  for (const c of inDeck.filter((c) => c.role === "companion")) {
+  for (const c of main.filter((c) => c.role === "companion")) {
     findings.push({
       key: `companion_unchecked:${c.oracle_id}`,
       severity: "warn",

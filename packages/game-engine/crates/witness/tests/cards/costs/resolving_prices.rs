@@ -62,6 +62,13 @@ fn resolving_prices() {
             "live 0=n; live 1=y",
         ),
         (
+            "mana already in the pool must pay for the Pact, and only mana not yet made may be kept",
+            &[PACT],
+            "any; 0H Pact of Negation; 0H Grizzly Bears; 0B Forest*2; 0B Island*5; libs Forest*9",
+            "cast 1; pay 2,3; cast 0; t s0; settle_stack; chk zone 1=G0; to_turn 3; to_choice; opt y; mana 2; mana 4; mana 5; mana 6; chk cancel=y; mana 7; recover; chk cancel=n; pay; req",
+            "live 0=y; tap 7=y",
+        ),
+        (
             "a price nobody can pay is \"if you can't\"",
             &[record!("c63a17b8-d183-48c7-bb04-edbfffba1e03")],
             "any; 0H Greenbelt Rampager; 0B Forest*2; libs Forest*9",
@@ -85,6 +92,44 @@ fn resolving_prices() {
             "any; 0H Clash of Wills; 0B Island*4; 0H Grizzly Bears; 0B Forest*4; libs Forest*9",
             "cast 5; pay 6,7; cast 0; x 2; t s0; pay 1..=4; pass 4; opt y; pay 8,9; settle_stack",
             "zone 5=B",
+        ),
+        (
+            "a counter on the source is the price, or the source is sacrificed",
+            &[record!("044be66d-9334-4d4b-b420-b97a18698e95")],
+            "any; players=2; 0H Junk Golem; 0B Mountain*4; libs Forest*30",
+            "cast 0; pay 1..=4; settle_stack; to_choice; opt y; settle_stack; chk ctr 0:+1/+1=2; to_turn 1; to_choice; opt n; settle_stack",
+            "zone 0=G0",
+        ),
+        (
+            "a counter can be the price on a permanent its payer no longer controls",
+            &[
+                record!("044be66d-9334-4d4b-b420-b97a18698e95"),
+                record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c"),
+            ],
+            "any; players=2; 0H Junk Golem; 0B Mountain*4; 1H Act of Aggression; 1B Mountain*5; libs Forest*30",
+            "cast 0; pay 1..=4; settle_stack; to_main 1; to Upkeep; pass; cast 5; hyb R,R; t 0; pay 6..=10; to_choice; opt y; settle_stack",
+            "ctrl 0=1; ctr 0:+1/+1=2",
+        ),
+        (
+            "\"all\" of nothing is a price that can be paid",
+            &[record!("904f9e0c-cb7f-4611-8bf7-2e408e8ab237")],
+            "any; 0H Perplex; 0H Grizzly Bears; 0B Forest*2; 0B Swamp; 0B Island*2; libs Forest*9",
+            "cast 1; pay 2,3; cast 0; t s0; pay 4..=6; pass 4; opt y; settle_stack",
+            "zone 0=G0; zone 1=B",
+        ),
+        (
+            "the permanent the text names is the price",
+            &[record!("1f0548f8-5dec-44b5-b5a9-e55fa4366e08")],
+            "any; 0B Enchanter's Bane; libs Forest*9",
+            "to_choice; t 0; to_choice; opt y; settle_stack",
+            "zone 0=G0; life 0=40",
+        ),
+        (
+            "what follows an \"if\" is done though its condition didn't hold",
+            &[record!("a354b7f3-bfd0-47c6-bb16-1a5f8e26467d")],
+            "any; players=2; 0B Lost in the Woods; 1B Grizzly Bears; 0L Mountain; 0L Forest*9; 1L Forest*9",
+            "to_turn 1; to Attackers; atk 1->0; settle; to_main 0; chk hand 0=1",
+            "life 0=38; zone 2=L0",
         ),
     ]);
 }

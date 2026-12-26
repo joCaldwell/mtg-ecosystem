@@ -1,18 +1,15 @@
 //! Layer-6 all-ability removal dependency ordering (CR 613.6, 613.8), printed-ability loss, and static existence.
 
-use super::StaticKey;
-use crate::engine::{CardId, Object, ObjectId, ResolvedChange, RulesTxn, StaticEffect};
+use super::{HeldStatic, StaticAt, StaticKey};
+use crate::engine::{CardId, Object, ObjectId, ResolvedChange, RulesTxn};
 use mtg_contracts::kir::{Change, Lasting, Layer, Open, Scope};
 
 /// A static all-ability removal that exists after layer-6 ordering.
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct Removal<'a> {
-    pub key: StaticKey,
-    pub source: &'a Object,
+    held: HeldStatic<'a>,
     affects: &'a Scope,
     first: Layer,
-    time: u64,
-    rank: u8,
 }
 
 pub(in crate::engine) fn first_layer(changes: &[Change]) -> Option<Layer> {
@@ -30,8 +27,8 @@ pub(super) fn removal_applies(
     Ok(match r.first {
         // KIR admits a control change only as a static's sole change.
         Layer::Control => return Err("layer-2 ability removal".into()),
-        Layer::Type => txn.type_layer(target.id)?.applied.contains(&r.key),
-        first => txn.scope_reaches(r.affects, r.source, target, first, None)?,
+        Layer::Type => txn.type_layer(target.id)?.applied.contains(&r.held.key),
+        first => txn.scope_reaches(r.affects, r.held.maker, target, first, None)?,
     })
 }
 pub(super) fn alive_removals<'a>(
@@ -44,11 +41,12 @@ pub(super) fn alive_removals<'a>(
     let setters = txn.land_type_setters(sources);
     let mut alive = vec![];
     let mut pending = vec![];
-    for (source, key, effect) in txn.indexed_battlefield_statics(sources) {
-        let StaticEffect::Continuous(Lasting {
+    // No given static ability removes abilities (`kir::given`).
+    for held in txn.own_statics(sources, false) {
+        let Some(Lasting {
             hold: Open { scope: affects, .. },
             changes,
-        }) = effect
+        }) = held.lasting()
         else {
             continue;
         };
@@ -60,33 +58,37 @@ pub(super) fn alive_removals<'a>(
         }
         let first = first_layer(changes).ok_or("empty continuous static")?;
         let removal = Removal {
-            key,
-            source,
+            held,
             affects,
             first,
-            time: source.keyword_timestamp.unwrap_or(0),
-            rank: source.keyword_rank,
         };
-        if first == Layer::Type {
-            // Its existence and recipients are fixed in layer 4.
+        let Some(source) = held.maker.id().filter(|_| first != Layer::Type) else {
+            // Its existence and recipients are fixed in layer 4; nothing
+            // takes an emblem's.
             alive.push(removal);
-        } else if !setters || txn.keeps_rules_text(source.id)? {
+            continue;
+        };
+        if !setters || txn.keeps_rules_text(source)? {
             if first < Layer::Ability {
                 alive.push(removal);
-            } else if !txn.resolved_removal(source.id) {
+            } else if !txn.resolved_removal(source) {
                 // CR 613.6, 613.8a: a resolved removal on its source
                 // applies first and ends a removal that starts in layer 6.
                 pending.push(removal);
             }
         }
     }
-    pending.sort_by_key(|r| (r.time, r.rank));
+    pending.sort_by_key(|r| (r.held.time, r.held.maker.rank()));
+    let strips = |a: &Removal<'_>, b: &Removal<'_>| match b.held.maker.object() {
+        Some(source) => txn.removal_applies(a, source),
+        None => Ok(false),
+    };
     loop {
         let mut kept = vec![];
         for p in pending {
             let mut killed = false;
             for a in &alive {
-                if a.key != p.key && txn.removal_applies(a, p.source)? {
+                if a.held.key != p.held.key && strips(a, &p)? {
                     killed = true;
                     break;
                 }
@@ -102,7 +104,7 @@ pub(super) fn alive_removals<'a>(
         let mut pick = None;
         'candidates: for i in 0..pending.len() {
             for (j, q) in pending.iter().enumerate() {
-                if j != i && txn.removal_applies(q, pending[i].source)? {
+                if j != i && strips(q, &pending[i])? {
                     continue 'candidates;
                 }
             }
@@ -125,7 +127,7 @@ pub(super) fn removals_on<'a>(
     let mut out = vec![];
     for r in alive {
         if txn.removal_applies(r, target)? {
-            out.push((r.time, r.key));
+            out.push((r.held.time, r.held.key));
         }
     }
     Ok(out)
@@ -167,12 +169,16 @@ pub(super) fn resolved_removal(txn: &RulesTxn, object: ObjectId) -> bool {
 
 pub(super) fn static_exists(
     txn: &RulesTxn,
-    source: &Object,
-    key: StaticKey,
+    held: &HeldStatic<'_>,
     first: Option<Layer>,
     alive: &[Removal<'_>],
     setters: bool,
 ) -> Result<bool, String> {
+    // The list of given abilities holds only those that exist, and nothing
+    // takes an emblem's.
+    let (Some(source), StaticAt::Printed { .. }) = (held.maker.object(), held.key.at) else {
+        return Ok(true);
+    };
     match first {
         // Decided with its recipients in layer 4.
         Some(Layer::Type) => return Ok(true),
@@ -192,11 +198,11 @@ pub(super) fn static_exists(
     match first {
         Some(layer) if layer < Layer::Ability => Ok(true),
         Some(Layer::Ability) => {
-            if alive.iter().any(|r| r.key == key) {
+            if alive.iter().any(|r| r.held.key == held.key) {
                 return Ok(true);
             }
             for r in alive {
-                if r.key != key && txn.removal_applies(r, source)? {
+                if r.held.key != held.key && txn.removal_applies(r, source)? {
                     return Ok(false);
                 }
             }

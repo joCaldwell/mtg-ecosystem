@@ -31,6 +31,7 @@ pub mod testkit;
 // The public API is this explicit list. Engine internals are `pub` only where
 // external test binaries need them; they stay unreachable unless `testkit`
 // re-exports them (see testkit.rs).
+pub use engine::capacities::OWNED_LIMIT;
 pub use engine::decision_context::refusal_reason;
 pub use engine::history_query::{HistoryFact, HistoryId, HistoryRecord};
 /// How often a description was asked a fact its reader lacks (CR 613).
@@ -45,16 +46,16 @@ pub use engine::{
     CoinFace, ColorIdentityPolicy, CommanderDamageBefore, CommanderDamageResult, CommanderHistory,
     CommanderLedger, CommanderPairing, CommanderPolicy, CommittedBatch, CommittedObservation,
     CompletionLayout, ComponentMove, ConditionEvidence, CoreInputIdentity, CostOf,
-    CreatureLossReason, DYNAMIC_MAX_DECK_ROWS, DYNAMIC_PROFILE, DamageApplication,
-    DamageEffectCandidate, DamageEffectKind, DamageGroup, DamageHandle, DamageId, DamageKind,
-    DamageOccurrence, DamageRecipient, DamageReplacementQualification, DamageResult,
-    DamageTransactionId, Decision, DecisionContext, DecisionInstruction, DecisionProgress,
-    DecisionSource, DecisionSourceKind, DecisionToken, DeckEntry, DeckGapCode, DeckInspection,
-    DeckRole, Decklist, DrawStatus, DynamicAdmissionError, DynamicAdmissionIdentity,
-    DynamicDeckEntry, DynamicMatchConfig, DynamicPod, DynamicPodTemplate, EffectHandle, EffectId,
-    EffectKey, EffectOrigin, EffectiveTriggerAbility, Event, EventFacts, EventGroup, EventId,
-    EvidenceRecord, ExternalInput, FaceUpRoute, Facet, FacetKind, Feature, Flag, FlippedCoin, Game,
-    Gate, GrantedAbilityId, GroupId, HOSTED_DYNAMIC_PROFILE, History, HypotheticalCard,
+    CreatureLossReason, DYNAMIC_PROFILE, DamageApplication, DamageEffectCandidate,
+    DamageEffectKind, DamageGroup, DamageHandle, DamageId, DamageKind, DamageOccurrence,
+    DamageRecipient, DamageReplacementQualification, DamageResult, DamageTransactionId, Decision,
+    DecisionContext, DecisionInstruction, DecisionProgress, DecisionSource, DecisionSourceKind,
+    DecisionToken, DeckEntry, DeckGapCode, DeckInspection, DeckRole, Decklist, DrawStatus,
+    DynamicAdmissionError, DynamicAdmissionIdentity, DynamicDeckEntry, DynamicMatchConfig,
+    DynamicPod, DynamicPodTemplate, EffectHandle, EffectId, EffectKey, EffectOrigin,
+    EffectiveTriggerAbility, Event, EventFacts, EventGroup, EventId, EvidenceRecord, ExternalInput,
+    FaceUpRoute, Facet, FacetKind, Feature, Flag, FlippedCoin, Game, Gate, GrantEffect,
+    GrantedAbilityId, GroupId, HOSTED_DYNAMIC_PROFILE, History, HypotheticalCard,
     InputProcessingCause, InputProcessingFact, InterveningStage, JointRule, KnownHandMemory,
     KnownLibraryPosition, LedgerDelta, LibraryBefore, LifeChange, LifelinkGain, Lineage,
     MATCH_PROFILES, ManaAbilityIdentity, ManaActivationReceipt, ManaHint, ManaPool,
@@ -72,20 +73,21 @@ pub use engine::{
     SampledWorldProjection, ScenarioConfig, ScenarioInitial, SearchCapture, SearchCaptureData,
     SearchContext, SearchRejection, SeatHypothesis, SeatList, Seating, Seats, SetupAction,
     SetupOutcome, SetupPhase, Shape, Slot, SlotRole, Snapshot, SnapshotVerifier, SnapshotWriteInfo,
-    Space, StackBefore, StackHandle, StackId, StepRef, TableKeywordAction, TargetEntity,
-    TraceEvidence, TraceMode, TraceRecord, TraceVerification, TriggerEventRead,
-    TriggerEventWitness, TriggerHandle, TriggerId, TriggerOccurrenceId, TriggerPlacementFailure,
-    TriggerSourceRef, TurnAdvance, TurnBefore, TurnState, TurnStep, ValidatedPod,
-    ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleBatchCause, VisibleBound,
-    VisibleChoosing, VisibleCommander, VisibleCommanderReturnChoice, VisibleCostChange,
-    VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect, VisibleEffectSource,
-    VisibleEmblem, VisibleGrantedAbility, VisibleObject, VisiblePaidCosts, VisiblePaidCounters,
-    VisiblePaidObject, VisiblePendingTrigger, VisiblePile, VisiblePlayer, VisibleScheduleChange,
-    VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer, VisibleStackEntry, VisibleStackOutcome,
-    VisibleStackTarget, VisibleTableEvent, VisibleTarget, VisibleToken, VisibleTriggerAbility,
-    VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,
-    distinct_payment_choices, granted_triggered, inspect_dynamic_deck, json_integers_js_safe,
-    match_profile, playable_oracle_ids, policy_digest, validate_pod,
+    Space, StackBefore, StackHandle, StackId, StaticAt, StaticKey, StaticOrigin, StaticSource,
+    StepRef, TableKeywordAction, TargetEntity, TraceEvidence, TraceMode, TraceRecord,
+    TraceVerification, TriggerEventRead, TriggerEventWitness, TriggerHandle, TriggerId,
+    TriggerOccurrenceId, TriggerPlacementFailure, TriggerSourceRef, TurnAdvance, TurnBefore,
+    TurnState, TurnStep, ValidatedPod, ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker,
+    VisibleBatchCause, VisibleBound, VisibleChoosing, VisibleCommander,
+    VisibleCommanderReturnChoice, VisibleCostChange, VisibleDamageEffectCandidate, VisibleDuration,
+    VisibleEffect, VisibleEffectSource, VisibleEmblem, VisibleGrantedAbility, VisibleObject,
+    VisiblePaidCosts, VisiblePaidCounters, VisiblePaidObject, VisiblePendingTrigger, VisiblePile,
+    VisiblePlayer, VisibleScheduleChange, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer,
+    VisibleStackEntry, VisibleStackOutcome, VisibleStackTarget, VisibleTableEvent, VisibleTarget,
+    VisibleToken, VisibleTriggerAbility, VisibleTriggered, Vote, Work, WorldProposal, Zone,
+    ZoneAction, ZoneRedirect, admit_dynamic_pod, distinct_payment_choices, granted_triggered,
+    inspect_dynamic_deck, json_integers_js_safe, match_profile, outside_with_sideboard,
+    playable_oracle_ids, policy_digest, validate_pod,
 };
 pub use engine::{
     AttachmentChange, DamageSettlement, LandPlayChange, LibraryChange, LibraryEnd, LibraryOrdering,
@@ -100,18 +102,18 @@ pub use engine::{
     inspect_board,
 };
 pub use engine::{
-    ChooseValueKind, CostZone, DoorHalf, EffectMark, EffectMarkIcon, EffectMarkTone,
-    GrantedAbilityKind, GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
+    ChooseValueKind, CostZone, EffectMark, EffectMarkIcon, EffectMarkTone, GrantedAbilityKind,
+    GroupSpend, LibraryPartitionEnd, TapPayKind, ViewCardFace, ViewFaceLayout,
     VisibleActivationBan, VisibleAnswer, VisibleCharacteristics, VisibleChoice,
     VisibleCopyExceptions, VisibleCreatureRestriction, VisibleCreatureRestrictionKind,
     VisibleEffectKind, VisibleExileDesignation, VisibleKeyword, VisibleMana, VisibleManaRule,
-    VisibleObjectDesignation, VisiblePickFate, VisiblePlayerRule, VisibleUnmet,
-    card_type_name_label, counter_kind_label, event_object_role_display, event_player_role_display,
+    VisiblePickFate, VisiblePlayerRule, VisibleUnmet, card_type_name_label,
+    event_object_role_display, event_player_role_display,
 };
 pub use engine::{ChosenOption, Declaration, OptionRef, Proposal};
 pub use engine::{CombatForecast, CombatForecastResult, CommanderDamageForecast, ForecastLoss};
 pub use engine::{CounterChange, CounterCost, CounterHolder};
-pub use mtg_view::BorrowedPosition;
+pub use mtg_view::{BorrowedPosition, GivenPlace, Under};
 pub use mtg_view::{
     CostChoiceAction, GainedAbilityLocation, first_legal_pick, greedy, pick_feasible, pick_permits,
 };

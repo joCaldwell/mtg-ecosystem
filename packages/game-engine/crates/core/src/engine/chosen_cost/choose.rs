@@ -11,7 +11,6 @@ use crate::engine::{
 use Act::Sacrifice;
 use mtg_contracts::kir::{CounterKind, Stat};
 use mtg_contracts::{CostN, CostTerm, KeywordAbility};
-use std::collections::BTreeSet;
 
 impl RulesTxn {
     #[inline]
@@ -139,7 +138,13 @@ fn counter_cost_request(
     counter_source: Option<ObjectId>,
 ) -> Result<Option<Decision<Rules>>, String> {
     if let Some(object) = counter_source
-        && matches!(term, CostTerm::Counters { kind: None, .. })
+        && matches!(
+            term,
+            CostTerm::Counters {
+                kind: mtg_contracts::kir::CounterPick::Any,
+                ..
+            }
+        )
         && counter_term_recipient(txn, player, object, term, None, source)
     {
         let candidates: Vec<_> = txn
@@ -174,11 +179,11 @@ fn counter_cost_request(
     };
     let action = match put {
         true => CostChoiceAction::PlaceCounters {
-            counter: kind.clone().ok_or("counters of no kind")?,
+            counter: kind.named().cloned().ok_or("counters of no kind")?,
             amount: n.clone(),
         },
         false => CostChoiceAction::RemoveCounters {
-            counter: kind.clone(),
+            counter: kind.named().cloned(),
             amount: n.clone(),
         },
     };
@@ -190,18 +195,12 @@ fn counter_cost_request(
 /// objects it takes and how many it needs. By Hall's theorem, that is when no
 /// set of groups needs more than its objects.
 pub(in crate::engine) fn coverable(groups: &[(Vec<ObjectId>, usize)]) -> bool {
-    debug_assert!(groups.len() < u8::BITS as usize);
-    (1_u32..1 << groups.len()).all(|set| {
-        let mut needs = 0;
-        let mut takes = BTreeSet::<&ObjectId>::new();
-        for (index, (eligible, count)) in groups.iter().enumerate() {
-            if set & (1 << index) != 0 {
-                needs += count;
-                takes.extend(eligible);
-            }
-        }
-        takes.len() >= needs
-    })
+    super::payable::reservations(groups).all(|limit| limit.is_some())
+}
+
+pub(in crate::engine) struct Choices {
+    pub objects: Vec<ObjectId>,
+    later: Vec<(Vec<ObjectId>, usize)>,
 }
 
 /// CR 601.2h: the objects that may be picked for the choosing term `terms`
@@ -213,7 +212,7 @@ pub(in crate::engine) fn open_choices(
     reserved: bool,
     terms: &[ChoosingTerm],
     picks: &[Vec<ObjectId>],
-) -> Result<Vec<ObjectId>, String> {
+) -> Result<Choices, String> {
     let cost = (terms.get(picks.len()).and_then(|(term, _)| term.things()))
         .ok_or("missing chosen-object cost")?;
     let eligible = |cost: &Things| {
@@ -247,7 +246,10 @@ pub(in crate::engine) fn open_choices(
             coverable(&groups)
         });
     }
-    Ok(choices)
+    Ok(Choices {
+        objects: choices,
+        later,
+    })
 }
 
 /// CR 601.2h, 702.122a: any number of `eligible` that reach the least total;
@@ -255,38 +257,78 @@ pub(in crate::engine) fn open_choices(
 pub(in crate::engine) fn total_pick(
     txn: &RulesTxn,
     (player, reason): (PlayerId, Reason<Rules>),
-    eligible: &[ObjectId],
+    eligible: Choices,
     total: (Stat, u32),
     label: Option<KeywordAbility>,
 ) -> Result<Option<Decision<Rules>>, String> {
+    Ok(
+        total_offer(txn, &eligible.objects, total, label, &eligible.later)?.map(
+            |(objects, shape)| {
+                txn.decision(
+                    player,
+                    reason,
+                    objects
+                        .into_iter()
+                        .map(|object| Candidate::Object { object })
+                        .collect(),
+                    shape,
+                )
+            },
+        ),
+    )
+}
+
+type TotalOffer = (Vec<ObjectId>, Shape<Rules>);
+
+/// Use the same joint constraints when offering the cost and when paying it.
+pub(super) fn total_offer(
+    txn: &RulesTxn,
+    eligible: &[ObjectId],
+    total: (Stat, u32),
+    label: Option<KeywordAbility>,
+    later: &[(Vec<ObjectId>, usize)],
+) -> Result<Option<TotalOffer>, String> {
+    let Some(limits) = super::payable::reservations(later).collect::<Option<Vec<_>>>() else {
+        return Ok(None);
+    };
     let choices = total_choices(txn, eligible, total, label)?;
     if choices.is_empty() {
         return Ok(None);
     }
-    let max = u32::try_from(choices.len()).map_err(|_| "too many choices")?;
-    let (candidates, weights) = choices
-        .into_iter()
-        .map(|(object, weight)| (Candidate::Object { object }, weight))
-        .unzip();
-    Ok(Some(txn.decision(
-        player,
-        reason,
-        candidates,
-        Shape::Pick {
-            slots: vec![Slot {
-                role: SlotRole::Choice,
-                subject: None,
-                allowed: (0..max).collect(),
-                min: 1,
-                max,
-                repeat: false,
-            }],
-            rules: vec![JointRule::WeightAtLeast {
-                weights,
-                min: Quantity::from(i64::from(total.1)),
-            }],
-        },
-    )))
+    let (objects, weights): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+    // A shared pool covering the whole offer only needs a slot bound.
+    let count = u32::try_from(objects.len()).map_err(|_| "too many choices")?;
+    let mut max = objects.len();
+    let mut partial = limits;
+    partial.retain(|(pool, spare)| {
+        if objects.iter().all(|id| pool.contains(id)) {
+            max = max.min(*spare);
+            false
+        } else {
+            true
+        }
+    });
+    if max == 0 {
+        return Ok(None);
+    }
+    let max = u32::try_from(max).map_err(|_| "too many choices")?;
+    let slots = vec![Slot {
+        role: SlotRole::Choice,
+        subject: None,
+        allowed: (0..count).collect(),
+        min: 1,
+        max,
+        repeat: false,
+    }];
+    let mut rules = vec![JointRule::WeightAtLeast {
+        weights,
+        min: Quantity::from(i64::from(total.1)),
+    }];
+    rules.extend(super::payable::reservation_rules(&objects, &partial));
+    if !later.is_empty() && !mtg_view::pick_feasible(&slots, &rules, &mut [vec![]], 0) {
+        return Ok(None);
+    }
+    Ok(Some((objects, Shape::Pick { slots, rules })))
 }
 
 fn chosen_cost_request(
@@ -315,8 +357,9 @@ fn chosen_cost_request(
     let reason = pick_reason(cost);
     if let Some(total) = cost.total() {
         let label = activation_label(txn)?;
-        return total_pick(txn, (player, reason), &eligible, total, label);
+        return total_pick(txn, (player, reason), eligible, total, label);
     }
+    let eligible = eligible.objects;
     let count = cost.locked_count()? as usize;
     Ok((eligible.len() >= count).then(|| txn.pick_objects(player, reason, eligible, count)))
 }
@@ -341,7 +384,13 @@ fn chosen_cost_step(
         cast.picks.push(selected);
     } else {
         let object = match (pending.one()?, term) {
-            (Candidate::Object { object }, CostTerm::Counters { kind: None, .. }) => {
+            (
+                Candidate::Object { object },
+                CostTerm::Counters {
+                    kind: mtg_contracts::kir::CounterPick::Any,
+                    ..
+                },
+            ) => {
                 let object = *object;
                 return take_counter_from(txn, cast, object);
             }

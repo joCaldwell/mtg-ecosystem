@@ -1,8 +1,9 @@
-import type { Observation } from '@multiverse/game-server-sdk';
+import type { Observation, PrintedFace } from '@multiverse/game-server-sdk';
 import { counterBadge, EXILED_FACE_DOWN, facePair, fusedHalves } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayDoor, PlayFace, PlayLimited } from '@multiverse/game-ui';
+import { costText } from '../mana/cost.ts';
 import { protectionText } from './live-effects.ts';
-import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printed, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
+import { departedToken, isRoom, LOCKED_ROOM, printedFaces, printingImage, tokenFaces, tokenPrinting, type CardImages, type Printings, type VisibleKeyword, type VisibleObject } from './live-printings.ts';
 
 export const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 
@@ -103,12 +104,13 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   ].filter((fact): fact is string => fact !== null);
 }
 
-const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability' } as const;
+const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', granted: 'Granted ability', mana: 'Mana ability', mode: 'Mode' } as const;
 /** A permanent's abilities with a limit, in the order its face prints them
  * (core lists the mana abilities last). One core has no line for goes by its number. */
 export function limitedAbilities(rows: NonNullable<VisibleObject['limited_abilities']>, printed: string | null | undefined): PlayLimited[] {
   const at = (text: string | null | undefined) => (text && printed?.includes(text) ? printed.indexOf(text) : Infinity);
   return [...rows].sort((a, b) => at(a.text) === at(b.text) ? 0 : at(a.text) - at(b.text)).map(({ ability, once, used, text }) => {
+    if (ability.kind === 'mode') return { id: `mode:${ability.link}:${ability.index}`, word: LIMITED_KINDS.mode, text: text ?? `${ability.index + 1}`, used, once };
     const [, word, rest] = /^(\p{Lu}[\p{L}-]*) — (.+)$/su.exec(text ?? '') ?? [];
     return { id: `${ability.kind}:${ability.index}`, ...(word ? { word } : {}), text: rest ?? text ?? `${LIMITED_KINDS[ability.kind]} ${ability.index + 1}`, used, once };
   });
@@ -136,18 +138,18 @@ export function counters(object: VisibleObject): PlayBadge[] {
 
 /** The printed halves of a Room permanent (CR 709.5): its own card's, or those
  * of the Room it copies (CR 707.2), whose own card says nothing of them. */
-function roomHalves(object: VisibleObject, printed: Printings): Printed['faces'] | undefined {
+function roomHalves(object: VisibleObject, printed: Printings): PrintedFace[] | undefined {
   const halves = printed.cards.get(object.copied_oracle_id ?? object.oracle_id)?.faces;
   return object.zone.zone === 'battlefield' && !object.face_down && object.characteristics?.subtypes?.includes('Room')
     && halves && isRoom(halves) ? halves : undefined;
 }
 
 /** A Room's doors, left then right, when core reports either locked: locked
- * is every half not in `designations.unlocked` (CR 709.5c); the names and
+ * is every half with no `unlocked` mark (CR 709.5c); the names and
  * unlock costs are the printed halves'. */
 export function roomDoors(object: VisibleObject, printed: Printings): readonly [PlayDoor, PlayDoor] | undefined {
   const halves = roomHalves(object, printed);
-  const unlocked = object.designations?.unlocked ?? [];
+  const unlocked = (object.marks ?? []).flatMap(({ name, half }) => name === 'unlocked' && half ? [half] : []);
   if (!halves || unlocked.length === 2) return undefined;
   const door = (half: 0 | 1): PlayDoor => ({ name: halves[half]!.name, locked: !unlocked.includes(half ? 'right' : 'left'),
     ...(halves[half]!.mana_cost ? { cost: halves[half]!.mana_cost! } : {}) });
@@ -224,14 +226,18 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
   // CR 707.9b: colours a copy exception sets (eternalize, embalm) are not
   // the printing's: the face carries them as an indicator, as they are now.
   const set = object.copy_exceptions?.recolored?.length ? object.copy_exceptions.recolored : undefined;
-  const recolored = set ? c?.colors ?? set : [];
-  const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
+  // CR 719.3: a prototype has one printing, with the selected mana
+  // cost and colours in its current characteristics, including copies.
+  const selected = faces?.layout === 'prototype'
+    || (copied && card?.faces.length === 1 && face?.mana_cost && !c?.hybrid_mana?.length && !c?.mana_cost_x) ? c : null;
+  const recolored = selected ? selected.colors : set ? c?.colors ?? set : [];
+  const shown = (f: PrintedFace, own: boolean): PlayFace => ({
     // The host's token name is not the copied face's once it turns over or copies something else.
     name: f.name,
     ...printingImage(printed, object, f, images),
     // CR 707.9b: the face a copy shows is worded from its published
     // characteristics once exceptions change them, mana cost included.
-    manaCost: object.copy_exceptions?.no_mana_cost ? null : f.mana_cost ?? null,
+    manaCost: object.copy_exceptions?.no_mana_cost || (own && c?.no_mana_cost) ? null : selected ? costText(selected.mana_cost) : f.mana_cost ?? null,
     typeLine: own && typeLine && object.copy_exceptions ? typeLine
       : f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,

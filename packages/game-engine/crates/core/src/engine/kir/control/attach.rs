@@ -2,63 +2,72 @@
 //! settled. A choice can be offered only if the actual attachment can move.
 use super::*;
 
-/// A concrete pair at the current instruction, including a tentative
-/// binding when enumerating one side of a choice.
-fn pair(
+/// CR 701.3b: the members of `what` that can move onto `to` now, in object
+/// order, including under a tentative binding when enumerating one side of a
+/// choice.
+fn movers(
     txn: &RulesTxn,
     task: &Task,
-    what: &Ref,
+    what: &SetExpr,
     to: &Ref,
-) -> Result<Option<(ObjectId, ObjectId)>, String> {
-    let (Resolved::Present(object), Resolved::Present(target)) = (
-        txn.evaluated_object(task, what)?,
+) -> Result<Vec<(ObjectId, ObjectId)>, String> {
+    let (Resolved::Present(objects), Resolved::Present(target)) = (
+        txn.evaluated_objects(task, what)?,
         txn.evaluated_object(task, to)?,
     ) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let present = |id| {
         txn.current(id)
             .is_ok_and(|row| row.present_on_battlefield() && txn.is_live(row.controller))
     };
-    Ok((object != target
-        && present(object)
-        && present(target)
-        && txn.current(object)?.attached_to != Some(AttachmentHost::Object(target))
-        && txn.attachment_legal(object, target)?
-        && !txn.protected_from_object(target, object)?)
-    .then_some((object, target)))
+    if !present(target) {
+        return Ok(vec![]);
+    }
+    let mut moving = vec![];
+    for object in objects.into_iter().collect::<BTreeSet<_>>() {
+        if object != target
+            && present(object)
+            && txn.current(object)?.attached_to != Some(AttachmentHost::Object(target))
+            && txn.attachment_legal(object, target)?
+            && !txn.protected_from_object(target, object)?
+        {
+            moving.push((object, target));
+        }
+    }
+    Ok(moving)
 }
 
 pub(super) fn attach_during_resolution(
     txn: &mut RulesTxn,
     task: &Task,
-    what: &Ref,
+    what: &SetExpr,
     to: &Ref,
     block: u32,
-) -> Result<Option<EventFacts>, String> {
-    let Some((object, target)) = pair(txn, task, what, to)? else {
-        return Ok(None);
-    };
-    txn.commit(
-        ProposedEvent::Attach {
+) -> Result<(), String> {
+    let occurrences: Vec<_> = (movers(txn, task, what, to)?.into_iter())
+        .map(|(object, target)| ProposedEvent::Attach {
             object,
             target: Some(target),
-        },
-        txn.instruction_cause(txn.kernel_root()?, block)?,
-    )
-    .map(Some)
+        })
+        .collect();
+    if !occurrences.is_empty() {
+        let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
+        txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
+    }
+    Ok(())
 }
 
 pub(super) fn possible(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String> {
     match node {
-        Node::Do(Verb::Attach { what, to }) => Ok(pair(txn, task, what, to)?.is_some()),
+        Node::Do(Verb::Attach { what, to }) => Ok(!movers(txn, task, what, to)?.is_empty()),
         _ => Ok(pick(txn, task, node)?.is_some()),
     }
 }
 
-/// CR 301.5c: a trigger's controller creates the tokens. Only the
-/// Equipment's current controller gets to choose among them. Never use
-/// last known information to act for an Equipment that has left.
+/// CR 301.5c, 303.4d: a trigger's controller creates the tokens. Only the
+/// attachment's current controller gets to choose among them. Never use
+/// last known information to act for an attachment that has left.
 pub(super) fn pick(
     txn: &RulesTxn,
     task: &Task,
@@ -81,10 +90,7 @@ pub(super) fn pick(
         let Ok(row) = txn.current(id) else {
             return Ok(None);
         };
-        if !row.present_on_battlefield()
-            || !txn.is_live(row.controller)
-            || !txn.structural_characteristics(id)?.has_subtype("Equipment")
-        {
+        if !row.present_on_battlefield() || !txn.is_live(row.controller) {
             return Ok(None);
         }
         row.controller

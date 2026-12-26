@@ -33,6 +33,6 @@ pub(super) fn lower(
     let count = fixed_count(count)
         .filter(|count| *count > 0)
         .ok_or_else(|| step("add-turns", "turn count"))?;
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     Ok(cx.act(Verb::AddTurns { player, count }))
 }

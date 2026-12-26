@@ -18,6 +18,10 @@ Independent of Card IR and Rust rules; no backend LLM calls or embeddings.
 
 ## 5. Decks
 
+A deck has one format; [its row](../packages/game-engine/crates/contracts/formats.json) decides size, copies, legality and commanders. Changing format keeps every card: checks name what is illegal, and commanders become ordinary cards where the format has none.
+
+Where the row allows a sideboard, a card has one row with a count and printings for each pile; tags, slots and role belong to the card. Copies count over both piles, everything else (curve, price of the deck, statistics) over the deck alone. A move is one act and one undo. A maybe is never in the sideboard. Changing to a format without one moves those copies into the deck.
+
 Only owners change lifecycle (`paper`, `theorycrafted`, `archived`). Theorycrafted: agent `edit_cards`; Paper: accepted proposals; Archived: read-only. Agent brief and power-target edits always need owner approval; organization, memories and assessments are direct on non-Archived decks. Keep decisions and memories inside the owner boundary. `Have` proves physical ownership. Power targets and brackets are advisory.
 
 ## 6. Documents
@@ -56,8 +60,8 @@ User 1 links only via timing-safe claim code while `auth_id IS NULL`. Handles: u
 
 ### 17.5 Account lifecycle
 
-- UI-only export omits auth secrets. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones.
-- Game titles and round summaries are owner-private and deleted with the game; only host supplies results.
+- UI-only export omits auth secrets and the other seats' decks of a game. Typed-handle deletion removes owned data atomically; foreign content keeps non-login user-0 tombstones. A shared game is exported as its owner's `GameView`, never its coordinator record.
+- Each person has a private record of a game they played: seat, title, rounds, replay, and of others only what their recap shows. Nobody else reads it, the game's owner and host included. It outlives the game and the host's account, and goes when its person removes it or closes their account. Results come only from the host. While a game runs, a record says nothing of how it stands, and an upload that claims a result gets one fixed refusal.
 - Reported game data outlives game deletion, not account deletion; browser learns only sent/failed; multi-human games cannot be reported.
 - Never commit personal contact info.
 
@@ -82,7 +86,7 @@ Show handle until display name is chosen. `/u/<handle>` shows handle, chosen nam
 
 ### 18.6 Without an account
 
-Anonymous hosted endpoints are read-only public/catalog routes (`publicRoute` and public card images in `app.ts`: decks, exports, comments, profiles, playgroup-link previews, card images, deckless search/resolve/tokens/printings) plus stateless `POST /api/guest/deck` (no account access or durable writes). Missing playgroup-link codes charge the claim limiter. `GET /api/public/decks` lists Public tiles only (§18.3); copies count distinct cross-owner forkers (`PublicDeckQuery`).
+Anonymous hosted endpoints are read-only public/catalog routes (`publicRoute` and public card images in `app.ts`: decks, exports, comments, profiles, playgroup and lobby link previews, card images, deckless search/resolve/tokens/printings) plus stateless `POST /api/guest/deck` (no account access or durable writes). Unknown playgroup and lobby codes charge the claim limiter. `GET /api/public/decks` lists Public tiles only (§18.3); copies count distinct cross-owner forkers (`PublicDeckQuery`).
 
 ### 18.7 Agents
 
@@ -91,6 +95,18 @@ Only `get_deck`, `compare_decks` (`other`) and `fork_deck` (`deck`) accept viewa
 ### 18.8 Playgroups
 
 Max 20 members; owner manages, removes members and disables links; seniority inherits ownership; empty dissolves. Departure purges that member's posts, links, invites and mentions; removed members need owner handle invite. One active link/member (default 7 d/5 uses, max 30 d/20 uses); dead links reveal only name/banner. Chat and Activity cap at 60.
+
+### 18.9 Playing together
+
+Only admins create lobbies, on their own server. Two to six seats. Guests take free seats first, then the highest numbered bot. Its deck returns when they leave. Only people confirm Ready. Precon lists are open. Personal decks reveal only commanders, art and the number of substitutions. Only the owner sees problems and agrees to the exact basic lands for this game. Presence lasts 30 seconds. Current members who played the latest game can signal a rematch from its end screen or recap while the lobby is open. Interest expires with presence and never counts as Ready. Invite links last 24 hours or until replaced, closed or started. Removal survives link changes. An open lobby expires after 24 hours without changes.
+
+- [`together.ts`](../packages/deck-builder/src/together.ts) names every route's callers. Everyone else gets `404`, as if nothing were there. UI only, no MCP tools.
+- Account IDs, sign-in names, others' links and whoever was removed reach no browser. People are handles.
+- Ready holds for one revision. Changing the players, chosen decks, server build, playable list or table size requires fresh consent. Start rechecks the selected deck revisions and substitutions before admission and at commit.
+- `game_grants` determines seat access. Leaving permanently gives up that game's seat but keeps the lobby place. The host can still manage the game on their server. A game never stops being shared.
+- After two minutes away, another player can have the table pass for the absent player until they return. After 30 minutes without an answer a bot takes over until they return. Leaving or losing access is permanent for that game. A bot plays on unless no person remains or the host's account or server is gone. Conceding eliminates the player without a replacement.
+- A block parts two people at one table in the lobby and in unfinished games: the guest goes if the other is its host, otherwise the blocker. A ban removes the person everywhere and closes their lobbies. A deleted account's seat stays as `deleted_account`.
+- The coordinator reserves all players through `ApplicationPorts.lobbies.freeze`, then calls `commit` with the game rows in one transaction or `release` with the frozen revision. After two minutes an abandoned reservation expires. Reopening requires fresh consent.
 
 ## 19. Community safety
 
@@ -125,7 +141,7 @@ In-memory hourly caps (`ACTION_LIMITS` in `safety.ts`, tighter <24 h) return `42
 
 - Admin-only queue (`dismiss`, `hide`, `suspend`, `ban`), logged with actor, target, reason and time.
 - One report/user/target (decks, profiles, comments, posts, playgroup names; playgroup targets members-only); 3 reporters auto-hide until dismissed. Hidden posts/comments show only to author; hidden playgroup names read "Playgroup" and stop links; hidden/banned decks and profiles return `404` to non-owner/non-admins and leave lists/links.
-- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, mark read, comment cleanup, privatizing decks, reporting UI focus).
+- Suspended accounts stay read-only except exit/safety controls (`stillWritable` in `app.ts`: export, delete, sign out, revocations, blocks, leaving playgroups, lobbies and games, mark read, comment cleanup, privatizing decks, reporting UI focus).
 - Bans revoke sessions, tokens and grants, end paired-server connections and reject their auth, and digest email + all provider accounts on the user to block sign-in/re-registration; suspend never lifts a ban; admins cannot be suspended/banned. Appeals go to operator contact email.
 
 ### 19.7 Views

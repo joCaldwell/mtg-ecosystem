@@ -1,6 +1,6 @@
 import { guestMode } from "./guest-mode.ts";
 import { guestMethods } from "./guest-client.ts";
-import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PreconSummary, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
+import type { BlockedDeck, BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameBoard, NoBoard, GameLaunchResult, GameView, LaunchRequest, MatchGameRequest, MatchSummary, MatchView, PoolCard, GameServersView, GameServerView, GameServerStatus, HostedHumanSeat, Opponents, PassAnswer, PassRequest, PreconPicture, PreconSummary, SayAnswer, SayRequest, SeatChoice, StoredReplay } from "@multiverse/game/contracts";
 import type {
   CommandMeta, Allocation, Printing, ChosenPrinting,
   Focus as ServerFocus, FocusReport,
@@ -42,7 +42,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, RulesChoices, Playt
 
 
 export type { BoardAdmission, BoardExport, BoardRefusal, BoardStart, DropKind, GameBoard, NoBoard, Opponents };
-export type { BlockedDeck, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
+export type { BlockedDeck, MatchSummary, MatchView, PoolCard, GameHistoryItem, GameReplaySummary, GameRound, GameRecap, GameAdmission, GameView, GameLaunchResult, LaunchRequest, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice, StoredReplay };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 
@@ -79,7 +79,7 @@ export type Visibility = DeckState["deck"]["visibility"];
 /** What the deck list draws from: the owner's composite, or a shared deck
  *  adapted by domain/readOnlyDeck.ts. List code takes this, never all of DeckState. */
 export type DeckListState = Pick<DeckState, "cards" | "slots" | "tags" | "computed" | "proposals" | "log"> & {
-  deck: Pick<DeckState["deck"], "id" | "category">;
+  deck: Pick<DeckState["deck"], "id" | "category" | "format">;
 };
 export type { SearchSort };
 export type CardData = SearchResult;
@@ -186,22 +186,28 @@ export type Outcome = "accept" | "reject";
 const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? seat : { deck_id: seat.deck_id, expected_revision: seat.revision });
 const accountApi = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
-  gameAdmission: (seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
-  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string, title?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, title, ...(server_id ? { server_id } : {}) }),
+  gameAdmission: (format: string, seats: SeatChoice[], server_id?: string, signal?: AbortSignal) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { format, seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }, signal),
+  launchGame: ({ format, seats, length, requestId, server, title }: LaunchRequest) => request<GameLaunchResult>("POST", "/api/games", { format, seats: seatsBody(seats), length, request_id: requestId, title, ...(server ? { server_id: server } : {}) }),
+  /** The owner's match that is not over, if any. */
+  openMatch: () => request<{ match: MatchView | null }>("GET", "/api/games/matches/open"),
+  getMatch: (id: string) => request<{ match: MatchView }>("GET", `/api/games/matches/${id}`),
+  endMatch: (id: string) => request<{ match: MatchView }>("POST", `/api/games/matches/${id}/end`, {}),
+  nextMatchGame: (id: string, body: MatchGameRequest) => request<GameLaunchResult>("POST", `/api/games/matches/${id}/games`, body),
   /** What the engine refuses of a hand-built board, or that it takes it. */
   checkBoard: (board: BoardStart, server_id?: string, signal?: AbortSignal) => request<{ admission: BoardAdmission }>("POST", "/api/games/board/check", { board, ...(server_id ? { server_id } : {}) }, signal),
   /** `seats`: the playtest's seat for each of the board's; `deck_id`: the deck whose playtest it came from. */
   launchBoard: (board: BoardStart, opponents: Opponents, seats: number[], deck_id: number, request_id: string, server_id?: string, printings?: Record<string, string>) => request<GameLaunchResult<BoardAdmission>>("POST", "/api/games", { board, opponents, board_seats: seats, deck_id, request_id, printings, ...(server_id ? { server_id } : {}) }),
   /** The token facts behind these oracle ids, for the board sent to the engine. */
   knownTokens: (ids: readonly string[], signal?: AbortSignal) => request<{ tokens: Record<string, KnownToken> }>("GET", `/api/token-printings?ids=${ids.join(",")}`, undefined, signal),
-  listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
+  preconPictures: (id: number, signal?: AbortSignal) => request<{ cards: PreconPicture[] }>("GET", `/api/games/precons/${id}/pictures`, undefined, signal),
+  listPrecons: (format: string) => request<{ precons: PreconSummary[] }>("GET", `/api/games/precons?format=${format}`),
   /** The cards live games play now (the offered server release's list); 503 until the site has it. */
   playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
   /** The owner's decks live games admit now, by that list. */
   deckBrackets: () => request<{ id: number; revision: number; bracket: number }[]>("GET", "/api/decks/brackets"),
   playableDecks: () => request<{ sha256: string; deck_ids: number[]; blocked: BlockedDeck[] }>("GET", "/api/games/playable/decks"),
   gameHistory: () => request<{ games: GameHistoryItem[] }>("GET", "/api/games/history"),
-  recap: (id: string) => request<GameRecap>("GET", `/api/games/${id}/recap`),
+  recap: (id: string, signal?: AbortSignal) => request<GameRecap>("GET", `/api/games/${id}/recap`, undefined, signal),
   renameGame: (id: string, title: string) => request<{ title: string | null }>("POST", `/api/games/${id}/title`, { title }),
   recordRounds: (id: string, rounds: GameRound[]) => request<{ saved: true }>("POST", `/api/games/${id}/rounds`, { rounds }),
   getReplay: (id: string, signal?: AbortSignal) => request<StoredReplay>("GET", `/api/games/${id}/replay`, undefined, signal),
@@ -210,8 +216,9 @@ const accountApi = {
   /** Start an isolated practice game from a recorded seat-0 decision of a finished game. */
   branchGame: (id: string, cursor: string, decision_token: string, request_id: string) =>
     request<GameLaunchResult>("POST", `/api/games/${id}/branch`, { cursor, decision_token, request_id }, AbortSignal.timeout(35_000)),
-  listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
-  getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
+  listGames: () => request<{ games: GameView[] }>("GET", "/api/games"),
+  getGame: (id: string, signal?: AbortSignal) => request<{ game: GameView }>("GET", `/api/games/${id}`, undefined, signal),
+  playAgain: (id: string, request_id: string) => request<GameLaunchResult>("POST", "/api/games", { again: id, request_id }),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),
   humanGameSeat: (id: string, signal?: AbortSignal) => request<HostedHumanSeat>("POST", `/api/games/${id}/seat`, {}, signal),
   /** The board of a game begun from a playtest, as it stands, and what it leaves out; the game goes on. */
@@ -220,7 +227,10 @@ const accountApi = {
   gameBoardReady: (id: string) => request<{ not_now: NoBoard | null }>("GET", `/api/games/${id}/board/ready`),
   /** The tokens each of these cards makes. */
   tokensMadeBy: (ids: readonly string[]) => request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`),
-  endGame: (id: string) => request<{ game: GameRecord }>("POST", `/api/games/${id}/end`, {}),
+  endGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/end`, {}),
+  leaveGame: (id: string) => request<{ game: GameView }>("POST", `/api/games/${id}/leave`, {}),
+  passFor: (id: string, pass: PassRequest) => request<PassAnswer>("POST", `/api/games/${id}/pass`, pass),
+  say: (id: string, say: SayRequest) => request<SayAnswer>("POST", `/api/games/${id}/say`, say),
   removeGame: (id: string) => request<{ removed: true }>("DELETE", `/api/games/${id}`),
   /** `id` names one report: without a note it opens it, which fixes the moment it is about. */
   reportGame: (game: string, request_id: string, note?: string) => request<{ sent: boolean }>("POST", `/api/games/${game}/report`, { request_id, ...(note === undefined ? {} : { note }) }, AbortSignal.timeout(20_000)),
@@ -290,12 +300,17 @@ const accountApi = {
   // ---------- decks ----------
   listDecks: () => request<DeckSummary[]>("GET", "/api/decks"),
   /** With `commander`, the deck starts with that card as its commander. */
-  createDeck: (name: string, category: DeckCategory = "theorycrafted", commander?: string) =>
-    request<StateResponse>("POST", "/api/decks", { name, category, ...(commander ? { commander } : {}) }),
+  createDeck: (name: string, format: string, category: DeckCategory = "theorycrafted", commander?: string) =>
+    request<StateResponse>("POST", "/api/decks", { name, format, category, ...(commander ? { commander } : {}) }),
   getDeck: (id: number, signal?: AbortSignal) => request<StateResponse>("GET", `/api/decks/${id}`, undefined, signal),
   renameDeck: (id: number, name: string) => request<StateResponse>("PATCH", `/api/decks/${id}`, { name }),
   setDeckCategory: (id: number, category: DeckCategory) =>
     request<StateResponse>("PATCH", `/api/decks/${id}`, { category }),
+  setDeckFormat: (id: number, format: string) =>
+    request<StateResponse>("PATCH", `/api/decks/${id}`, { format }),
+  /** The card whose art stands for a deck without commanders. */
+  setDeckCover: (id: number, cover_oracle_id: string) =>
+    request<StateResponse>("PATCH", `/api/decks/${id}`, { cover_oracle_id }),
   setDeckParent: (id: number, parentId: number | null) =>
     request<StateResponse>("PATCH", `/api/decks/${id}`, { parent_id: parentId }),
   deleteDeck: (id: number) => request<{ ok: true }>("DELETE", `/api/decks/${id}`),
@@ -322,30 +337,36 @@ const accountApi = {
     request<DeckComparison>("GET", `/api/decks/${deckId}/compare?${new URLSearchParams({ slug })}`),
 
   // ---------- cards in a deck ----------
-  addCard: (deckId: number, oracleId: string, opts: { slotId?: number | null; secondarySlotIds?: number[]; role?: DeckCard["role"]; maybe?: boolean } = {}) =>
+  addCard: (deckId: number, oracleId: string, opts: { slotId?: number | null; secondarySlotIds?: number[]; role?: DeckCard["role"]; maybe?: boolean; side?: number } = {}) =>
     request<StateResponse>("POST", `/api/decks/${deckId}/cards`, {
       oracle_id: oracleId,
       slot_id: opts.slotId ?? null,
       secondary_slot_ids: opts.secondarySlotIds,
       role: opts.role,
       maybe: opts.maybe,
+      side: opts.side,
     }),
   updateCard: (
     deckId: number,
     oracleId: string,
     patch: Partial<{
       printings: Allocation[];
+      side_printings: Allocation[];
       slot_id: number | null;
       secondary_slot_ids: number[];
       role: DeckCard["role"];
       quantity: number;
+      /** Copies in the sideboard. Changing both counts moves copies between them. */
+      side: number;
+      /** The card counts this change was computed from; rejected with 409 if they differ. */
+      expected: { quantity: number; side: number; maybe?: boolean };
       tag_ids: number[];
       /** true parks the card on the maybe list; false promotes it into the deck. */
       maybe: boolean;
     }>,
   ) => request<StateResponse>("PATCH", `/api/decks/${deckId}/cards/${oracleId}`, patch),
-  removeCard: (deckId: number, oracleId: string) =>
-    request<StateResponse>("DELETE", `/api/decks/${deckId}/cards/${oracleId}`),
+  removeCard: (deckId: number, oracleId: string, expected: { quantity: number; side: number; maybe?: boolean }) =>
+    request<StateResponse>("DELETE", `/api/decks/${deckId}/cards/${oracleId}`, { expected }),
   cardHistory: (deckId: number, oracleId: string) =>
     request<{ decisions: CardDecision[]; memories: Memory[]; ownership: OwnershipEvidence[] }>(
       "GET",
@@ -472,8 +493,9 @@ const accountApi = {
     if (opts.includeMaybe) params.set("include_maybe", "on");
     return request<ExportResult>("GET", `/api/decks/${deckId}/export?${params}`);
   },
-  previewImport: (deckId: number | null, text: string, choices?: ImportChoices, signal?: AbortSignal) =>
-    request<ImportDiff>("POST", deckId === null ? "/api/decks/import/preview" : `/api/decks/${deckId}/import/preview`, { text, choices }, signal),
+  /** `format` is a new deck's; one already made has its own. */
+  previewImport: (deckId: number | null, format: string, text: string, choices?: ImportChoices, signal?: AbortSignal) =>
+    request<ImportDiff>("POST", deckId === null ? "/api/decks/import/preview" : `/api/decks/${deckId}/import/preview`, { text, choices, format }, signal),
   /** `revision` is the previewed deck's; a deck changed since refuses (409). */
   importList: (deckId: number, text: string, revision: number, note?: string, choices?: ImportChoices) =>
     request<{

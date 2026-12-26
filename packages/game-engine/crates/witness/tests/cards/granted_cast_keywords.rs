@@ -48,7 +48,7 @@ fn triggers(g: &Game) -> Vec<Option<CardId>> {
             StackKind::Triggered { ability, .. } => Some(match ability {
                 EffectiveTriggerAbility::Granted { grant, .. } => match grant {
                     mtg_core::GrantedAbilityId::Effect {
-                        effect: mtg_core::EffectKey::Resolved { id },
+                        effect: mtg_core::GrantEffect::Resolved { id },
                         ..
                     } => Some(
                         g.state
@@ -59,6 +59,7 @@ fn triggers(g: &Game) -> Vec<Option<CardId>> {
                             .unwrap()
                             .origin
                             .source
+                            .unwrap()
                             .card,
                     ),
                     grant => grant.grantor().map(|g| g.card),

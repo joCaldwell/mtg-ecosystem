@@ -8,7 +8,10 @@ pub(super) struct Player;
 impl VerbDesc for Player {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            Verb::SetDesignation { holder, .. } => walk.player(holder),
+            Verb::Mark {
+                on: MarkHolder::Player(holder),
+                ..
+            } => walk.player(holder),
             Verb::Discard {
                 player,
                 amount,
@@ -55,6 +58,7 @@ impl VerbDesc for Player {
             } => walk.single_player(player),
             Verb::GameResult { player, .. }
             | Verb::AddTurns { player, .. }
+            | Verb::Venture { player, .. }
             | Verb::LoseMana { player }
             | Verb::Skip { player, .. } => walk.player(player),
             // CR 114.4: each ability functions in the command zone.
@@ -67,11 +71,8 @@ impl VerbDesc for Player {
                 if triggered.is_empty() && statics.is_empty() {
                     return kind("emblem with no ability");
                 }
-                if !triggered
-                    .iter()
-                    .all(crate::kir::statics::emblem_triggered_supported)
-                {
-                    return kind("emblem triggered ability");
+                for ability in triggered {
+                    crate::kir::given::emblem_trigger(ability).map_err(KirError::Unaudited)?;
                 }
                 // CR 114.5: no card source or card program key exists
                 // for an emblem. Token origins require the latter.
@@ -90,36 +91,36 @@ impl VerbDesc for Player {
                     // command zone.
                     if ability.program.instructions.iter().any(
                         |Instruction::Kernel { node, .. }| {
-                            node.any_verb(&mut |verb| {
-                                !matches!(
-                                    verb,
-                                    Verb::Draw { .. }
-                                        | Verb::GainLife { .. }
-                                        | Verb::LoseLife { .. }
-                                        | Verb::SetLife { .. }
-                                        | Verb::GameResult { .. }
-                                        | Verb::Discard { .. }
-                                        | Verb::Sacrifice { .. }
-                                        | Verb::Move { .. }
-                                        | Verb::Search { .. }
-                                        | Verb::Shuffle { .. }
-                                        | Verb::SetDesignation { .. }
-                                        | Verb::AddPhases { .. }
-                                        | Verb::AddTurns { .. }
-                                        | Verb::LoseMana { .. }
-                                        | Verb::Skip { .. }
-                                ) || verb.exiles_for_source()
-                            })
+                            node.link().is_some()
+                                || node.any_verb(&mut |verb| {
+                                    !matches!(
+                                        verb,
+                                        Verb::Draw { .. }
+                                            | Verb::GainLife { .. }
+                                            | Verb::LoseLife { .. }
+                                            | Verb::SetLife { .. }
+                                            | Verb::GameResult { .. }
+                                            | Verb::Discard { .. }
+                                            | Verb::Sacrifice { .. }
+                                            | Verb::Move { .. }
+                                            | Verb::Shuffle { .. }
+                                            | Verb::Mark {
+                                                on: MarkHolder::Player(_),
+                                                ..
+                                            }
+                                            | Verb::AddPhases { .. }
+                                            | Verb::AddTurns { .. }
+                                            | Verb::LoseMana { .. }
+                                            | Verb::Skip { .. }
+                                    ) || verb.exiles_for_source()
+                                })
                         },
                     ) {
                         return kind("emblem trigger requires card instruction source");
                     }
                 }
-                if !statics
-                    .iter()
-                    .all(crate::kir::statics::emblem_static_supported)
-                {
-                    return kind("emblem static ability");
+                for ability in statics {
+                    crate::kir::given::emblem_static(ability).map_err(KirError::Unaudited)?;
                 }
                 Ok(())
             }
@@ -161,7 +162,13 @@ impl VerbDesc for Player {
                     if amount.is_some() {
                         return kind("discard of named cards takes no count");
                     }
-                    if !matches!(what, SetExpr::Revealed { .. }) {
+                    let chosen = matches!(
+                        what,
+                        SetExpr::Pool {
+                            pool: Ref::BoundVar { .. }
+                        }
+                    );
+                    if !chosen && what.shown_cards().is_none() {
                         return unaudited("discarded set");
                     }
                 }
@@ -170,16 +177,19 @@ impl VerbDesc for Player {
             Some(_) => foreign(verb),
             None => {
                 match verb {
-                    Verb::SetDesignation {
-                        designation,
-                        holder,
-                    } => match designation {
-                        PlayerDesignation::Monarch if holder.is_you() => Ok(()),
-                        PlayerDesignation::Monarch => unaudited("designation holder"),
-                        PlayerDesignation::CitysBlessing => {
-                            unaudited("city's blessing requires ascend")
-                        }
-                    },
+                    // CR 702.131a, 726.2: only an instruction to one player.
+                    Verb::Mark {
+                        on: MarkHolder::Player(holder),
+                        name: MarkName::Monarch | MarkName::Initiative | MarkName::CitysBlessing,
+                        change: MarkChange::Give,
+                    } if !holder.is_group() => walk.names(holder),
+                    // CR 702.179d.
+                    Verb::Mark {
+                        on: MarkHolder::Player(holder),
+                        name: MarkName::Speed,
+                        change: MarkChange::Raise(1..),
+                    } if !holder.is_group() => walk.names(holder),
+                    Verb::Mark { .. } => unaudited("a player's mark"),
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
                     Verb::GameResult { .. }
@@ -198,6 +208,8 @@ impl VerbDesc for Player {
                     Verb::AddPhases { .. } => kind("no phase added"),
                     Verb::AddTurns { player, count } if *count > 0 => walk.names(player),
                     Verb::AddTurns { .. } => kind("no turn added"),
+                    Verb::Venture { player, .. } if !player.is_group() => walk.names(player),
+                    Verb::Venture { .. } => unaudited("venture by a group"),
                     Verb::LoseMana { player } => walk.names(player),
                     Verb::Skip {
                         player,
@@ -213,21 +225,9 @@ impl VerbDesc for Player {
         }
     }
 
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::AddPhases { .. }
-            | Verb::AddTurns { .. }
-            | Verb::GameResult { .. }
-            | Verb::LoseMana { .. }
-            | Verb::Skip { .. }
-            | Verb::SetDayNight { .. } => Ok(()),
-            _ => nested_default(verb),
-        }
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
         match verb {
-            Verb::SetDesignation { .. } => {
+            Verb::Venture { .. } | Verb::Mark { .. } => {
                 out.insert(Capability::PlayerDesignationV1);
             }
             Verb::GainLife { player, .. } => life_capabilities(true, player, out),

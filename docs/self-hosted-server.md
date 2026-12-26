@@ -40,7 +40,7 @@ Approved mockups (Josh): first run, connect, Servers, lobby and join pages
 ## Shape
 
 **Lifecycle and limits.** Think time: 30 min/decision (site and host clocks; first
-expiry interrupts). Supervision on a connected host tolerates 2 failed sweeps,
+expiry interrupts a solo game; [with others](game-engine-server.md) a bot takes over). Supervision on a connected host tolerates 2 failed sweeps,
 pauses as absence from the 3rd, and stops auto-resuming at 12. Pause
 (`owner_paused`) counts like absence; only Resume restarts. End (`owner_ended`)
 interrupts with no result at once (away host stops seats on reconnect; cause never
@@ -114,13 +114,8 @@ the next offer.
 
 ## Phases
 
-2. **Friends.** Invite links, 2–4 human seats with automated seats filling the
-   rest, lobby and join page, per-seat think-time and leave handling.
+2. **Friends.** Two to six seats, people and bots, on the host's server. Next: a
+   nudge, and a bot for whoever is gone.
 3. **Windows and macOS.** Portable equivalents for systemd worker isolation and
    `flock` locks; signed builds.
 4. **Our own servers.** Same download on our machines, listed in the picker.
-
-## Open questions
-
-- Phase 2: how lifecycle binding generalizes to multiple human seats without
-  weakening seat isolation or exact recovery.

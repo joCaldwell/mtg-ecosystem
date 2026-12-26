@@ -12,6 +12,7 @@ use mtg_contracts::{
 use mtg_core::testkit::{
     Board, Candidate, Decision, FixtureCatalog, PreparedCatalog, Rules, Space, ValidatedDefinition,
 };
+pub use scenario::check::player_with;
 pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
     collections::HashMap,

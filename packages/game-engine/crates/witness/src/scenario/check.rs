@@ -108,9 +108,33 @@ fn check_state(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let count = g.tokens(parse_u8(seat), name).len();
             assert_eq!(count, parse_u32(rhs) as usize, "{raw}");
         }
+        "room" | "completed" => {
+            let p = &g.state.rules.players[usize::from(parse_u8(arg))];
+            if key == "room" {
+                assert_eq!(
+                    p.dungeon
+                        .and_then(|d| d.current())
+                        .map_or("-", |room| room.name),
+                    rhs,
+                    "{raw}"
+                );
+            } else {
+                assert_eq!(p.completed.values().sum::<u32>(), parse_u32(rhs), "{raw}");
+            }
+        }
+        "marks" => {
+            let marks = g.state.rules.players[usize::from(parse_u8(arg))]
+                .marks
+                .iter();
+            let shown = marks.map(|mark| {
+                let name = json!(mark.name).as_str().unwrap().to_owned();
+                (mark.number).map_or(name.clone(), |number| format!("{name}:{number}"))
+            });
+            assert!(shown.eq(values(rhs)), "{raw}");
+        }
         "monarch" => {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
-            assert_eq!(g.state.rules.monarch, want, "{raw}");
+            assert_eq!(player_with(g, MarkName::Monarch), want, "{raw}");
         }
         "live" => assert_eq!(g.is_live(PlayerId(parse_u8(arg))), parse_bool(rhs), "{raw}"),
         "step" => assert_eq!(g.state.rules.turn.step, parse_step(rhs), "{raw}"),
@@ -159,13 +183,19 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
             let can = g.can_block(obj().id, attacker);
             assert_eq!(can, !rhs.starts_with('!'), "{raw}");
         }
-        "kw_changes" | "qualities" | "level" | "prepared" | "statics" | "limited" | "kept" => {
-            let view = g.observe_seat(0).view;
+        "kw_changes" | "qualities" | "level" | "bears" | "statics" | "limited" | "kept" => {
+            let (arg, seat) = arg.split_once('@').unwrap_or((arg, "0"));
+            let view = g.observe_seat(parse_u8(seat)).view;
             let handle = g.handle_for(view.viewer, resolve_obj(g, arg)).unwrap();
             let row = view.objects.iter().find(|o| o.handle == handle).unwrap();
             if key == "statics" {
-                let indices: Vec<_> = row.statics.iter().map(|s| s.index).collect();
-                assert_eq!(indices, parse_u32_list(rhs), "{raw}");
+                let mut want = values(rhs);
+                let shown = row.statics.iter().all(|s| {
+                    let answer = s.holds.map_or("?", |holds| if holds { "+" } else { "-" });
+                    let index = s.index.to_string();
+                    (want.next()).is_some_and(|w| w == index || w == index.clone() + answer)
+                });
+                assert!(shown && want.next().is_none(), "{raw}: {:?}", row.statics);
             } else if key == "kept" {
                 let shown = row.choices.iter().map(|choice| {
                     let shown = json!(choice.value);
@@ -183,11 +213,19 @@ fn check_characteristics(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -
                     .map(|a| if a.used { "used" } else { "ready" })
                     .collect();
                 assert_eq!(got, values(rhs).collect::<Vec<_>>(), "{raw}");
-            } else if key == "prepared" {
-                assert_eq!(row.designations.prepared, parse_bool(rhs), "{raw}");
+            } else if key == "bears" {
+                let named = json!(row.marks.iter().map(|m| m.name).collect::<Vec<_>>());
+                let shown = named
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| n.as_str().unwrap());
+                assert!(shown.eq(values(rhs)), "{raw}: {named}");
             } else if key == "level" {
                 let expected = (rhs != "-").then(|| parse_u8(rhs));
-                assert_eq!(row.designations.class_level, expected, "{raw}");
+                let level = (row.marks.iter()).find(|mark| mark.name == MarkName::Level);
+                let level = level.and_then(|mark| mark.number);
+                assert_eq!(level.map(|level| level as u8), expected, "{raw}");
             } else if key == "qualities" {
                 let changes = row.keyword_changes.as_ref();
                 let lost = changes.map_or(&[][..], |c| &c.lost_qualities);
@@ -272,6 +310,17 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
         "instr" => assert_eq!(context().instruction.unwrap().text, rhs, "{raw}"),
         "then" => assert_eq!(context().then.as_deref().unwrap_or("-"), rhs, "{raw}"),
         "prompt" => assert_eq!(context().prompt, rhs, "{raw}"),
+        "priced" => {
+            let at = g
+                .next_test_decision()
+                .index(&Candidate::Flag { flag: Flag::Accept })
+                .unwrap();
+            assert_eq!(
+                context().candidates[at as usize].priced,
+                parse_bool(rhs),
+                "{raw}"
+            );
+        }
         "vote" => {
             let vote = context().vote.map_or("-".into(), |id| id.to_string());
             assert_eq!(vote, rhs, "{raw}");
@@ -286,6 +335,11 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             let slots = context().slots;
             let modes = slots.iter().map(|s| s.mode.as_deref().unwrap_or("-"));
             assert_eq!(modes.collect::<Vec<_>>().join("|"), rhs, "{raw}");
+        }
+        "must" => {
+            let slots = context().slots;
+            let must = slots.iter().filter_map(|s| s.requirement.as_deref());
+            assert_eq!(must.collect::<Vec<_>>().join("|"), rhs, "{raw}");
         }
         "title" => assert_eq!(context().name, rhs, "{raw}"),
         // Who is asked now.
@@ -303,21 +357,29 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
                 for (p, yes) in c.answers {
                     text.push_str(&format!(",{}{}", p.0, if yes { 'y' } else { 'n' }));
                 }
+                for named in c.named {
+                    if let VisibleAnswer::Word { word } = named.answer {
+                        text.push_str(&format!(",{}={word}", named.player.0));
+                    }
+                }
                 text + ["", ",p"][c.paying as usize]
             });
             assert_eq!(got.as_deref().unwrap_or("-"), rhs, "{raw}");
         }
-        // `seen V,O=N`: seat V identifies N cards in seat O's hand.
+        // `seen V,O=N`: seat V identifies N cards in seat O's hand, or in exile for `E`.
         "seen" => {
             let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
-            let hand = Zone::Hand {
-                owner: PlayerId(parse_u8(owner)),
+            let zone = match owner {
+                "E" => Zone::Exile,
+                seat => Zone::Hand {
+                    owner: PlayerId(parse_u8(seat)),
+                },
             };
             let view = g.observe_seat(parse_u8(viewer)).view;
             let seen = view
                 .objects
                 .iter()
-                .filter(|o| o.zone == hand && o.names.is_some());
+                .filter(|o| o.zone == zone && !o.oracle_id.is_empty());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
         }
         // `known V=N/O:P,…`: seat V knows N searched cards in hands (CR 701.23a)
@@ -339,6 +401,16 @@ fn check_view_and_stack(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) ->
             let (card, source) = rhs.split_once('/').expect("card/source");
             assert_eq!(Some(&*row.oracle_id), permission(card), "{raw}");
             assert_eq!(row.source_oracle_id.as_deref(), permission(source), "{raw}");
+        }
+        "trigger_origin" => {
+            let stack = g.observe_seat(parse_u8(arg)).view.stack;
+            let ability = json!(stack.last().unwrap().triggered.as_ref().unwrap().ability);
+            let fields = ["origin", "name", "dungeon", "room"];
+            let shown: Vec<_> = fields
+                .iter()
+                .filter_map(|key| ability[*key].as_str())
+                .collect();
+            assert_eq!(shown.join("/"), rhs, "{raw}");
         }
         // `reads V=<role:c|role:pS|stack:c|amount:N|…:!|…:Grizzly Bears 3/3,…|->`: seat V's event reads
         // of the top entry (CR 603.3b), a stack read by its spell's card; one gone as `!` or what it `was`.
@@ -471,7 +543,6 @@ fn check_reason(g: &Game, raw: &str, arg: &str, rhs: &str) {
         "Modes" | "ChooseModes" => matches!(d.reason, Reason::ChooseModes),
         "OptionalEffect" => matches!(d.reason, Reason::OptionalEffect),
         "SearchLibrary" => matches!(d.reason, Reason::SearchLibrary),
-        "SearchSplitBattlefield" => matches!(d.reason, Reason::SearchSplitBattlefield),
         "ChooseInspected" => matches!(d.reason, Reason::ChooseInspected),
         "SeparatePiles" => matches!(d.reason, Reason::SeparatePiles),
         "ResolveCardChoice" => matches!(d.reason, Reason::ResolveCardChoice),
@@ -550,16 +621,14 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             }
         }
         "offer_to" => {
-            use {decision_context::PickRoute, mtg_contracts::kir::Destination as D};
+            use mtg_contracts::kir::Destination as D;
             let got = match g.pick_route() {
                 None => "-".into(),
-                Some(PickRoute::TappedRestHand) => "battlefield+tapped/hand".into(),
-                Some(PickRoute::To(D::OwnerHand)) => "hand".into(),
-                Some(PickRoute::To(D::OneTappedRestOwnerHand)) => "one_tapped_rest_hand".into(),
-                Some(PickRoute::To(D::Battlefield { tapped, .. })) => {
+                Some(D::OwnerHand) => "hand".into(),
+                Some(D::Battlefield { tapped, .. }) => {
                     format!("battlefield{}", if *tapped { "+tapped" } else { "" })
                 }
-                Some(PickRoute::To(to)) => format!("{to:?}"),
+                Some(to) => format!("{to:?}"),
             };
             assert_eq!(got, rhs, "{raw}");
         }
@@ -598,6 +667,17 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
                 let is_short = short.contains(&(at as u32));
                 assert_eq!(is_short, price.ends_with('!'), "{raw}: {want}");
             }
+        }
+        // Whether that seat is told which card it is.
+        "sees" => {
+            let (seat, card) = arg.split_once(':').expect("seat:card");
+            let viewer = PlayerId(parse_u8(seat));
+            let handle = g.handle_for(viewer, resolve_obj(g, card));
+            let seen = g.observe_seat(viewer.0).view.objects;
+            let told = handle.is_ok_and(|handle| {
+                (seen.iter()).any(|row| row.handle == handle && !row.oracle_id.is_empty())
+            });
+            assert_eq!(told, parse_bool(rhs), "{raw}");
         }
         // Each rule that switches off its abilities, as another seat sees it.
         "bans" => {
@@ -641,6 +721,16 @@ fn check_offers(g: &Game, raw: &str, key: &str, arg: &str, rhs: &str) -> bool {
             let d = g.next_test_decision();
             let n = [d.candidates.len(), d.mode_answers().len()][(key == "offer_modes") as usize];
             assert_eq!(n, parse_u32(rhs) as usize, "{raw}");
+        }
+        "x_max" => {
+            let Shape::Number { max, .. } = g.next_test_decision().shape else {
+                panic!("{raw}: no number is asked")
+            };
+            assert_eq!(
+                max.map(|max| max.to_string()).unwrap_or("-".into()),
+                rhs,
+                "{raw}"
+            );
         }
         "offer_submit" => {
             let mut next = g.fork();
@@ -703,4 +793,11 @@ pub(super) fn check_one(g: &Game, raw: &str) {
         return;
     }
     panic!("unknown expectation {raw:?}");
+}
+
+/// The first player who has `name`.
+pub fn player_with(g: &Game, name: MarkName) -> Option<PlayerId> {
+    let has = |row: &Player| row.marks.has(name);
+    let seat = g.state.rules.players.iter().position(has)?;
+    Some(PlayerId(seat as u8))
 }

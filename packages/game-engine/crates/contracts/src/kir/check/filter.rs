@@ -1,4 +1,5 @@
 //! Predicate, zone and set-filter auditing for KIR nodes.
+use super::numbers::{Counting, Read};
 use super::*;
 use crate::kir::described::candidate_history;
 
@@ -31,20 +32,30 @@ impl<'w, 'a, 'e> Reading<'w, 'a, 'e> {
         match value {
             Amount::Fixed { .. } => true,
             value if value.is_announced_x() => true,
-            Amount::Count {
-                set: SetExpr::Matching { zone, filter },
-            } => match zone {
-                ZoneExpr::Hand { .. } => filter.is_empty(),
-                ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. } => {
-                    self.walk.reads(zone, filter).is_ok()
-                }
-                _ => false,
-            },
-            Amount::Count { .. } => true,
+            // CR 608.2h: a number an earlier step read or came to.
+            Amount::Var {
+                of:
+                    Ref::Past {
+                        of: Past::Step { .. },
+                        role: StepRole::Amount,
+                        ..
+                    },
+            } => true,
+            Amount::Count { set } => set.parts().iter().all(|part| match part {
+                SetExpr::Matching { zone, filter } => match zone {
+                    ZoneExpr::Hand { .. } => filter.is_empty(),
+                    ZoneExpr::Battlefield
+                    | ZoneExpr::Graveyards
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Exile => self.walk.reads(zone, filter).is_ok(),
+                    _ => false,
+                },
+                _ => true,
+            }),
             Amount::CountersOn {
                 object: Ref::Source,
                 counter,
-            } => counter.as_ref().is_none_or(CounterKind::admitted),
+            } => counter.as_ref().is_none_or(CounterKind::valid),
             Amount::StatOf { object, .. } => self.measured(object),
             Amount::Sum { terms } => terms.iter().all(|term| self.measures(term)),
             Amount::Difference {
@@ -83,8 +94,22 @@ impl Knows for Reading<'_, '_, '_> {
     /// CR 101.4, 109.5, 608.2b,h: any player the step names.
     fn player(&self, player: &PlayerExpr) -> bool {
         match player {
-            PlayerExpr::Where { .. } | PlayerExpr::Union { .. } => false,
-            PlayerExpr::OpponentsOf { player } => player.names_one(),
+            one if one.target_or_controller_slot().is_some() => true,
+            PlayerExpr::Union { .. } => false,
+            // CR 608.2h: who they are is read once, before the set is.
+            PlayerExpr::Where {
+                players,
+                var,
+                condition,
+            } => {
+                let member = Members::NONE.with(*var).map(|members| Counting {
+                    walk: self.walk,
+                    read: Read::Question(members),
+                });
+                self.player(players)
+                    && member.is_some_and(|member| asked(&member, condition).is_ok())
+            }
+            PlayerExpr::OpponentsOf { player } => player.names_one() && self.player(player),
             player => everyone(player) || player.names_one(),
         }
     }
@@ -107,7 +132,7 @@ impl Knows for Reading<'_, '_, '_> {
                 | Ref::AttachedTo
                 | Ref::BoundVar { .. }
                 | Ref::Past {
-                    of: Past::Kept { .. },
+                    of: Past::Step { .. },
                     role: StepRole::Objects,
                     ..
                 },
@@ -126,7 +151,11 @@ impl Knows for Reading<'_, '_, '_> {
                     | ZoneExpr::Exile),
                 filter,
             } => self.walk.reads(zone, filter).is_ok(),
-            SetExpr::LinkedExile { filter } => self.walk.reads_cards(filter).is_ok(),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => self.walk.reads_cards(filter).is_ok(),
             _ => false,
         }
     }
@@ -145,57 +174,16 @@ impl Knows for Reading<'_, '_, '_> {
             unaudited("history requires a candidate or its controller")
         }
     }
-    // Closed: a card's keywords in a hidden zone, or as an earlier step left
-    // it, and counters on a card outside exile, which can have none.
+    // Closed: counters on a card outside exile, which can have none.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
         match atom {
-            Atom::Keyword { .. } | Atom::NotKeyword { .. } => {
-                self.zone.is_none() && self.thing.is_none()
-            }
             Atom::Counters { .. } => {
                 !matches!(self.zone, Some(ZoneExpr::Battlefield | ZoneExpr::Exile))
                     && self.thing != Some(FoundOn::PERMANENT)
             }
-            // Last known information doesn't hold it.
-            Atom::Modified => self.thing.is_some(),
             _ => false,
         }
     }
-}
-
-/// Characteristics available to both live and preserved chosen-cost readers.
-/// Battlefield costs can also read token identity; discard and exile take cards.
-pub fn cost_characteristic_predicate(filter: &Pred, battlefield: bool) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        atom if atom.unreadable_attack() => false,
-        Atom::AnyType { kinds } => !kinds.is_empty(),
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-        Atom::AnyOf { alternatives } => {
-            alternatives.len() >= 2
-                && alternatives.iter().all(|alternative| {
-                    !alternative.is_empty()
-                        && cost_characteristic_predicate(alternative, battlefield)
-                })
-        }
-        Atom::Token | Atom::NotToken => battlefield,
-        // CR 110.5: a permanent's tapped status, read live as the cost is
-        // paid and kept in its last known information.
-        Atom::Tapped | Atom::Untapped | Atom::FaceUp | Atom::FaceDown => battlefield,
-        // CR 113.3: a permanent's abilities, read live and kept likewise.
-        Atom::Keyword { .. } | Atom::NotKeyword { .. } if battlefield => true,
-        // CR 607.2d: read from the permanent whose ability it is.
-        atom if atom.reads_kept() => battlefield,
-        // CR 702.78a: read as the colors the spell has once it is proposed.
-        atom if atom.shares_source_color() => battlefield,
-        // CR 506.4, 509.1h: a permanent's combat status, read live as the
-        // cost is paid (CR 702.49a). The paid record reads no defender test.
-        Atom::Attacking { defender: None } | Atom::Unblocked => battlefield,
-        Atom::Attacking { defender: Some(_) } => false,
-        // No cost reads a name; a chosen-cost reader would need the hidden
-        // card's names, so the card audit's admission does not carry over.
-        Atom::Named { .. } | Atom::NotNamed { .. } => false,
-        atom => described(&Plain::CARD, &Pred(vec![atom.clone()])).is_ok(),
-    })
 }
 
 /// True when a target predicate excludes the targeting source ("another").
@@ -212,7 +200,9 @@ pub fn excludes_source(filter: &Pred) -> bool {
 pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
         atom if atom.reads_kept() => true,
-        Atom::Is { .. }
+        // "dealt damage by this creature"
+        Atom::History { .. }
+        | Atom::Is { .. }
         | Atom::IsNot { .. }
         | Atom::Power {
             value:
@@ -231,6 +221,7 @@ pub(in crate::kir) fn names_object(filter: &Pred) -> bool {
             ..
         } => true,
         Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
+        Atom::Not { is } => names_object(is),
         _ => false,
     })
 }
@@ -239,20 +230,20 @@ impl Walk<'_, '_> {
     pub(super) fn pred(&mut self, pred: &Pred) -> Result<(), KirError> {
         for atom in &pred.0 {
             match atom {
-                Atom::ClassLevel { .. } => return kind("level outside source condition"),
+                Atom::Marked {
+                    name: MarkName::Level,
+                    ..
+                } => return kind("level outside source condition"),
                 atom if atom.unreadable_attack() => {
                     return kind("unreadable attack defender test");
                 }
                 Atom::Type { .. }
-                | Atom::NotType { .. }
                 | Atom::Supertype { .. }
-                | Atom::NotSupertype { .. }
                 | Atom::ManaCostX {}
+                | Atom::Layout { .. }
                 | Atom::Named { .. }
-                | Atom::NotNamed { .. }
                 | Atom::Color { .. }
-                | Atom::NotColor { .. }
-                | Atom::Designated { .. }
+                | Atom::Marked { .. }
                 | Atom::Tapped
                 | Atom::Untapped
                 | Atom::FaceUp
@@ -262,21 +253,20 @@ impl Walk<'_, '_> {
                 | Atom::Blocking { attacker: None }
                 | Atom::Blocked { by: None }
                 | Atom::Token
-                | Atom::NotToken
                 | Atom::Keyword { .. }
-                | Atom::NotKeyword { .. }
                 | Atom::Counters { .. }
                 | Atom::Equipped
                 | Atom::Enchanted
                 | Atom::BackFaceUp
                 | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
+                Atom::Attached { to } => self.pred(to)?,
                 Atom::AnyType { kinds } => {
                     if kinds.is_empty() {
                         return kind("empty type alternatives");
                     }
                 }
-                Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
+                Atom::Subtype { subtype } => {
                     if subtype.is_empty() {
                         return kind("empty subtype");
                     }
@@ -289,6 +279,9 @@ impl Walk<'_, '_> {
                 | Atom::ManaValue { value, .. } => {
                     if let Some((of, what)) = atom.answer_read() {
                         self.expect(&of, &[RefKind::Value(what)], "chosen number")?;
+                        continue;
+                    }
+                    if value.described_stat().is_some() {
                         continue;
                     }
                     self.amount(value)?
@@ -344,6 +337,7 @@ impl Walk<'_, '_> {
                         self.pred(alternative)?;
                     }
                 }
+                Atom::Not { is } => self.pred(is)?,
             }
         }
         Ok(())

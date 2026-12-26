@@ -2,10 +2,11 @@
 //! it keeps, and what a player may answer as a permanent enters.
 use mtg_contracts::kir::{ChoiceDomain, CreatureType, PickedValue, ValueDomain};
 use mtg_contracts::{Color, Definition, Quantity};
-use mtg_view::{Answer, Shape, VisibleAnswer, VisibleChoice};
+use mtg_view::{Answer, RevealedChoice, Shape, VisibleAnswer, VisibleChoice};
 use serde::{Deserialize, Serialize};
 
 use super::PendingInput;
+use super::ability_layers::Maker;
 use super::board::BoardAsk;
 use super::kir::{Asked, ChoiceAnswer, Picked};
 use super::naming::Nameable;
@@ -19,7 +20,7 @@ use crate::query::{ChosenPlayers, PlayerView, player_in};
 /// One answer a permanent keeps, for as long as it is that object (CR 400.7).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct KeptChoice {
+pub struct KeptChoice {
     /// The choosing ability of the card, by the number its readers use.
     pub link: u32,
     /// CR 607.2d: the ability was one of a card this permanent was a copy of.
@@ -91,6 +92,12 @@ impl<'a> Kept<'a> {
     /// The last answer the choosing ability `link` got, as it is shown.
     pub(in crate::engine) fn shown(self, link: u32) -> Option<VisibleAnswer> {
         answer_shown(self.answer(link)?)
+    }
+
+    /// Whether a secret answer here is another player's.
+    pub(in crate::engine) fn hides_from(self, viewer: PlayerId) -> bool {
+        self.counting()
+            .any(|row| row.hidden && row.answer.by != Some(viewer))
     }
 
     /// The rows as `viewer` sees them. A secret one tells the others that it
@@ -181,6 +188,42 @@ pub(in crate::engine) fn answer_shown(picked: &Picked) -> Option<VisibleAnswer> 
     })
 }
 
+/// What `picked` names, one by one.
+fn each_shown(picked: &Picked) -> Vec<VisibleAnswer> {
+    match picked {
+        Picked::Players(players) => (players.iter())
+            .map(|&player| VisibleAnswer::Player { player })
+            .collect(),
+        Picked::Value(PickedValue::Colors { colors }) => (colors.iter())
+            .map(|&color| VisibleAnswer::Color { color })
+            .collect(),
+        picked => answer_shown(picked).into_iter().collect(),
+    }
+}
+
+/// What each of `answers` names, by the player it is about.
+pub(in crate::engine) fn answers_shown(answers: &[ChoiceAnswer]) -> Vec<RevealedChoice> {
+    named_by(answers, |answer| answer.for_)
+}
+
+/// What each of `answers` names, by the player who chose it: another one may
+/// choose for a player who left (CR 800.4g).
+pub(in crate::engine) fn choices_shown(answers: &[ChoiceAnswer]) -> Vec<RevealedChoice> {
+    named_by(answers, |answer| answer.by.unwrap_or(answer.for_))
+}
+
+fn named_by(
+    answers: &[ChoiceAnswer],
+    player: impl Fn(&ChoiceAnswer) -> PlayerId,
+) -> Vec<RevealedChoice> {
+    let row = |answer| {
+        let player = player(answer);
+        let shown = each_shown(&answer.picked).into_iter();
+        shown.map(move |answer| RevealedChoice { player, answer })
+    };
+    answers.iter().flat_map(row).collect()
+}
+
 /// Whether a permanent's abilities are those of a card it is a copy of. What
 /// merged with it doesn't change whose they are (CR 731.2a).
 fn copied(copy: Option<&CopiedValues>) -> bool {
@@ -192,6 +235,11 @@ fn copied(copy: Option<&CopiedValues>) -> bool {
 }
 
 impl Object {
+    /// Whether this keeps modes as chosen.
+    pub(in crate::engine) fn keeps_modes(&self) -> bool {
+        (self.choices.iter()).any(|row| matches!(row.answer.picked, Picked::Option(_)))
+    }
+
     /// Keeps the answer `by` gave the choosing ability `link` as this enters.
     pub(in crate::engine) fn keep(
         &mut self,
@@ -221,7 +269,11 @@ impl ObjectBefore {
 }
 
 impl RulesTxn {
-    pub(in crate::engine) fn kept<'a>(&self, object: &'a Object) -> Kept<'a> {
+    pub(in crate::engine) fn kept<'a>(&self, holder: impl Into<Maker<'a>>) -> Kept<'a> {
+        // An emblem asks nobody for a choice.
+        let Some(object) = holder.into().object() else {
+            return Kept::default();
+        };
         match object.choices.is_empty() {
             true => Kept::default(),
             false => Kept {
@@ -233,10 +285,12 @@ impl RulesTxn {
 
     /// Whom the words of `source` mean by "you", "enchanted player" and "the
     /// chosen player".
-    pub(in crate::engine) fn seats(&self, source: &Object) -> PlayerView {
+    pub(in crate::engine) fn seats<'a>(&self, source: impl Into<Maker<'a>>) -> PlayerView {
+        let source = source.into();
+        let attached = source.object().and_then(|object| object.attached_to);
         PlayerView {
-            you: source.controller,
-            enchanted_player: source.attached_to.and_then(AttachmentHost::player),
+            you: source.you(),
+            enchanted_player: attached.and_then(AttachmentHost::player),
             chosen: self.kept(source).players(),
         }
     }
@@ -334,7 +388,7 @@ impl RulesTxn {
             .ok_or("no secret choice to reveal")?;
         row.hidden = false;
         let answer = row.answer.clone();
-        publish::table_events::choices_revealed(self, &[answer]);
+        publish::table_events::choices_made(self, true, &[answer]);
         Ok(())
     }
 
@@ -347,6 +401,12 @@ impl RulesTxn {
         {
             object.choices.retain(keeps);
         }
+        self.forget_copied_links(card);
+    }
+
+    /// Whether the abilities of `object` are those of a card it is a copy of.
+    pub(in crate::engine) fn as_copy(&self, object: &Object) -> bool {
+        copied(self.effective_copy(object))
     }
 }
 

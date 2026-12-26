@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Componen
 import { useTableVoid } from '@multiverse/game-ui';
 import { stepName } from '../../decisions/priority-stops.ts';
 import { askedPrompt } from '../../decisions/table-choice.ts';
+import { byName, seatName } from '../../presentation/seat-names.ts';
 import { roundOf, type Recording } from '../../presentation/replay.ts';
 import { replayCasts } from '../../presentation/live-casts.ts';
 import { lineText } from '../../presentation/live-log-panel.ts';
@@ -22,8 +23,10 @@ function ReplayBar({ barRef, children }: { barRef: RefObject<HTMLElement | null>
 
 // Playback stays mounted as the controls move from under the opening hand
 // to above the hand in play. No live session or command callbacks reach it.
-export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHere, playFromHereBusy = false, ...table }: {
+export function ReplayTable({ endNote, recording, index, seek, exit, stackAt, playFromHere, playFromHereBusy = false, ...table }: {
   stackAt: Parameters<typeof replayCasts>[4];
+  /** How a game without a result ended, told at its last step. */
+  endNote?: string | undefined;
   recording: Recording; index: number; seek(index: number): void; exit(): void;
   playFromHere?: ((cursor: string, decisionToken: string) => void) | undefined;
   playFromHereBusy?: boolean | undefined;
@@ -105,13 +108,13 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
     ? (parent.digest ? `${lineText(parent.parts)} — ${parent.digest}` : lineText(parent.parts))
     : detail ? lineText(detail.parts) : '';
   const phase = view.setup ? 'Opening hand' : stepName(view.turn.step);
-  const seat = (n: number) => n === view.viewer ? 'You' : `Seat ${n + 1}`;
+  const seat = (n: number) => n === view.viewer ? 'You' : seatName(n);
   const resumed = index > 0 && !step.events;
   const turn = view.setup ? 'Opening hand' : view.turn_owner === view.viewer ? 'Your turn' : `${seat(view.turn_owner)}’s turn`;
-  const actor = choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
+  const actor = endNote && index === last ? '' : choice ? 'Your decision' : event ? run?.name || seat(view.turn_owner) : turn;
   const answer = summaries.get(index);
-  const caption = resumed ? 'Recording resumed'
-    : choice && decision && decision_context ? [askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → ')
+  const caption = endNote && index === last ? endNote : resumed ? 'Recording resumed'
+    : choice && decision && decision_context ? byName([askedPrompt(decision, decision_context), answer].filter(Boolean).join(' → '))
     : event ? eventText
     : view.priority != null ? `${seat(view.priority)} ${view.priority === view.viewer ? 'have' : 'has'} priority` : '';
   const description = [roundName(round), phase, actor, caption].filter(Boolean).join(', ');
@@ -119,6 +122,17 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
   const unit = only ? 'decision' : 'action';
   const toggle = playing ? 'Pause' : next === undefined ? 'Restart replay' : 'Play';
   const labels = useMemo(() => [...rounds], [rounds]);
+  // Only the painted diamonds thin out. Moving a pass to the next choice
+  // can only increase the distance from the preceding mark.
+  const marks = useMemo(() => {
+    const visible: number[] = [];
+    for (const at of decisions) {
+      const previous = visible.at(-1);
+      if (previous === undefined || (at - previous) * roundsWidth >= 8 * last) visible.push(at);
+      else if (summaries.get(previous) === 'Pass' && summaries.get(at) !== 'Pass') visible[visible.length - 1] = at;
+    }
+    return visible;
+  }, [decisions, summaries, roundsWidth, last]);
   const compact = roundsWidth > 0 && roundsWidth < 360;
   const visibleRounds = useMemo(() => {
     const width = roundsWidth || 560;
@@ -144,7 +158,7 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
   }, [labels, last, round, roundsWidth, compact]);
   const controls = <ReplayBar barRef={root}>
     <div className={styles.description} aria-live={playing ? 'off' : 'polite'}>
-      <b>{actor}</b>
+      {actor && <b>{actor}</b>}
       <span title={caption}>{caption}</span>
       {actor !== phase && <small>{phase}</small>}
       {playFromHereBusy ? (
@@ -174,7 +188,7 @@ export function ReplayTable({ recording, index, seek, exit, stackAt, playFromHer
       <div className={styles.scrubber}>
         <div className={styles.track} style={{ '--progress': pct(index) } as CSSProperties}>
           {labels.slice(1).map(([n, i]) => <span key={n} style={{ left: pct(i) }} />)}
-          {decisions.map(i => <i key={i} style={{ left: pct(i) }} />)}
+          {marks.map(i => <i key={i} data-played={i <= index || undefined} style={{ left: pct(i) }} />)}
         </div>
         <input type="range" min={0} max={last} value={index} aria-label="Replay timeline"
           aria-valuetext={description} onChange={e => go(e.currentTarget.valueAsNumber)} />

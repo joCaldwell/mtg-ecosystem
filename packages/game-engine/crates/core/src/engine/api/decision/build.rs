@@ -91,6 +91,18 @@ impl RulesTxn {
         candidates: Vec<Candidate<Rules>>,
         count: u32,
     ) -> Decision<Rules> {
+        order(self, player, reason, candidates, count..=count)
+    }
+
+    /// CR 107.1c, 401.4: as many of them as `count` admits, in order.
+    #[inline]
+    pub(in crate::engine) fn order_some(
+        &self,
+        player: PlayerId,
+        reason: Reason<Rules>,
+        candidates: Vec<Candidate<Rules>>,
+        count: std::ops::RangeInclusive<u32>,
+    ) -> Decision<Rules> {
         order(self, player, reason, candidates, count)
     }
 
@@ -450,11 +462,20 @@ fn public_candidate_order(
                     mut tap_payers,
                     mut tapped,
                     waterbend,
+                    hybrid,
                     equivalent,
                 },
         } => {
             for source in &mut sources {
                 source.candidate = m(&source.candidate);
+                for takes in (source.options.iter_mut()).filter_map(|o| o.takes.as_mut()) {
+                    let among = takes.limit.iter_mut().map(|limit| &mut limit.among);
+                    for list in among.chain([&mut takes.from]) {
+                        list.iter_mut()
+                            .for_each(|candidate| *candidate = m(candidate));
+                        list.sort_unstable();
+                    }
+                }
             }
             sources.sort_unstable_by_key(|s| s.candidate);
             for payer in &mut tap_payers {
@@ -476,6 +497,7 @@ fn public_candidate_order(
                     tap_payers,
                     tapped,
                     waterbend,
+                    hybrid,
                     equivalent,
                 },
             }
@@ -595,7 +617,7 @@ fn order(
     player: PlayerId,
     reason: Reason<Rules>,
     candidates: Vec<Candidate<Rules>>,
-    count: u32,
+    count: std::ops::RangeInclusive<u32>,
 ) -> Decision<Rules> {
     let items = (0..candidates.len() as u32).collect();
     txn.decision(
@@ -604,8 +626,8 @@ fn order(
         candidates,
         Shape::Order {
             items,
-            min: count,
-            max: count,
+            min: *count.start(),
+            max: *count.end(),
         },
     )
 }
@@ -621,10 +643,10 @@ fn beginning_candidates(
         actions.push(Action::Pass);
     }
     let summary = txn.static_summary();
-    let has_external_play_permissions =
-        summary.unresolved || summary.play_permissions || !txn.state.rules.effects.is_empty();
-    let has_granted_abilities =
-        summary.unresolved || summary.grant_ability || !txn.state.rules.effects.is_empty();
+    let lasting_permits = (txn.state.rules.effects.iter())
+        .any(|effect| matches!(effect.kind, ResolvedEffectKind::Permit { .. }));
+    let others_graveyards = priority && casting::others_graveyards_open(txn);
+    let has_granted_abilities = summary.unresolved || summary.gives_activated;
     let has_type_changes =
         summary.unresolved || summary.layer_type || !txn.state.rules.effects.is_empty();
     let has_copy_effects = !txn.state.rules.copy_effects().is_empty();
@@ -650,7 +672,7 @@ fn beginning_candidates(
                 | Zone::Library { owner } => owner == player,
                 Zone::Exile => true,
                 Zone::Stack => false,
-            };
+            } || (others_graveyards && matches!(obj.zone, Zone::Graveyard { .. }));
             if !relevant {
                 continue;
             }
@@ -664,12 +686,14 @@ fn beginning_candidates(
         // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
-        // CR 723.3c, 611.2a, 716.3d: only a prepare copy, a resolved
-        // permission or an Adventure's exile lets a player use an exiled
-        // card another player owns.
+        let others_graveyard = !graveyard && matches!(obj.zone, Zone::Graveyard { .. });
+        // CR 723.3c, 611.2-3, 716.3d: only a prepare copy, a permission or
+        // an Adventure's exile lets a player use an exiled card another
+        // player owns.
         let exile = obj.zone == Zone::Exile
             && (txn.card_owner(id.card) == Some(player)
-                || !txn.state.rules.effects.is_empty()
+                || lasting_permits
+                || casting::statics_open(txn, obj.zone)
                 || obj.exile_permission.is_some_and(|p| p.player == player)
                 || (has_tokens
                     && txn
@@ -682,22 +706,23 @@ fn beginning_candidates(
         let library_top = obj.zone == (Zone::Library { owner: player })
             && txn.top_library_card(player) == Some(id.card);
         let mut cached_root = None;
-        if priority && (hand || command || graveyard || exile || library_top) {
+        if priority && (hand || command || graveyard || others_graveyard || exile || library_top) {
             let root = txn.card_definition(id.card)?;
             cached_root = Some(root);
-            let resolved_grants = exile && !txn.state.rules.effects.is_empty();
-            let check_grants = (graveyard || library_top || resolved_grants)
-                && (resolved_grants
-                    || has_external_play_permissions
+            let check_grants = !(hand || command)
+                && (lasting_permits
+                    || casting::statics_open(txn, obj.zone)
                     || root.static_abilities.iter().any(|a| {
-                        a.functioning_zone == FunctioningZone::Graveyard
-                            && matches!(
-                                a.effect,
-                                mtg_contracts::kir::StaticEffect::Rule {
-                                    rule: mtg_contracts::kir::StaticRule::PlayPermission { .. },
-                                    ..
-                                }
-                            )
+                        matches!(
+                            a.functioning_zone,
+                            FunctioningZone::Graveyard | FunctioningZone::Exile
+                        ) && matches!(
+                            a.effect,
+                            mtg_contracts::kir::StaticEffect::Rule {
+                                rule: mtg_contracts::kir::Rule::Permit(_),
+                                ..
+                            }
+                        )
                     }));
             for face in root.faces() {
                 let face_def = root.face(face);
@@ -705,7 +730,16 @@ fn beginning_candidates(
                     && face_def.is_some_and(|f| f.characteristics.has_type(CardKind::Land))
                     && txn.playable_land_face(player, id.card, face)?
                 {
-                    actions.extend(Action::play_land(id, face));
+                    let names = if hand {
+                        vec![None]
+                    } else {
+                        let ways = casting::land_ways(txn, player, obj, face)?;
+                        ways.into_iter().map(|way| way.under).collect()
+                    };
+                    let plays = names
+                        .into_iter()
+                        .map(|under| Action::play_land(id, face, under));
+                    actions.extend(plays.flatten());
                 }
                 if face_def.is_some_and(|f| f.spell.is_some())
                     && txn.can_propose(player, CastAction::ordinary(id.card, face))?
@@ -713,11 +747,11 @@ fn beginning_candidates(
                     actions.push(Action::cast(id, face));
                 }
                 if check_grants {
-                    for source in txn.granted_cast_choices(player, obj, face)? {
+                    for under in txn.granted_cast_choices(player, obj, face)? {
                         actions.push(Action::CastGranted {
                             card: id,
                             face: face.into(),
-                            source,
+                            under,
                         });
                     }
                 }
@@ -730,10 +764,19 @@ fn beginning_candidates(
                 actions.push(Action::cast(id, CardFace::Fused));
             }
             // CR 702.37a: a card with morph may also be cast face down.
-            if root.face_down.is_some()
-                && txn.can_propose(player, CastAction::face_down(id.card))?
-            {
-                actions.push(Action::CastFaceDown { card: id });
+            if root.face_down.is_some() {
+                let names = if hand || command {
+                    vec![None]
+                } else {
+                    let down = casting::PlayAs::FaceDown;
+                    let ways = casting::grant_routes(txn, player, obj, CardFace::Front, down)?;
+                    ways.into_iter().map(|way| way.under).collect()
+                };
+                for under in names {
+                    if txn.can_propose(player, CastAction::face_down(id.card, under))? {
+                        actions.push(Action::CastFaceDown { card: id, under });
+                    }
+                }
             }
             // CR 116.2b, 702.143a: the exile-from-hand special action.
             if hand
@@ -798,7 +841,7 @@ fn beginning_candidates(
                 if txn.validate_special_action(kind, player, id).is_ok() {
                     actions.push(Action::UnlockDoor {
                         permanent: id,
-                        half: half.into(),
+                        half,
                     });
                 }
             }
@@ -851,8 +894,9 @@ fn beginning_candidates(
                 }
             }
         }
-        // CR 113.10a, 602.1: abilities a static grants this permanent.
-        if priority && controlled && has_granted_abilities {
+        // CR 113.10a, 602.1, 702.178b: abilities a static grants this permanent,
+        // or a card gives itself in its graveyard.
+        if priority && (controlled || graveyard) && has_granted_abilities {
             let mut grants = txn.granted_activated_abilities(id)?;
             ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
                 let handle = grant
@@ -995,6 +1039,7 @@ fn payment_decision(
             }
             alternatives |= !tap_payers.is_empty();
         }
+        name_takes(txn, player, &mut sources, &mut candidates)?;
         (
             Reason::Mana { source },
             PayStep::Produce {
@@ -1003,6 +1048,10 @@ fn payment_decision(
                 tap_payers,
                 tapped,
                 waterbend,
+                hybrid: match &txn.state.rules.frame {
+                    Frame::Mana { cast } => txn.open_hybrid(cast)?,
+                    _ => vec![],
+                },
             },
             candidates,
         )
@@ -1033,6 +1082,46 @@ fn payment_decision(
             step,
         },
     ))
+}
+/// Lists what each option's cost may take, adding the objects that aren't
+/// candidates yet.
+fn name_takes(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: &mut [ManaSource],
+    candidates: &mut Vec<Candidate<Rules>>,
+) -> Result<(), String> {
+    let mut rows: BTreeMap<_, _> = (0u32..)
+        .zip(candidates.iter())
+        .filter_map(|(at, row)| match row {
+            Candidate::Object { object } => Some((*object, at)),
+            _ => None,
+        })
+        .collect();
+    let chooses = |effect: &ManaEffect| {
+        effect.takes_another() || matches!(effect, ManaEffect::TapOther | ManaEffect::Other)
+    };
+    for source in sources {
+        let Candidate::Action {
+            action: Action::ActivateMana { object },
+        } = candidates[source.candidate as usize]
+        else {
+            continue;
+        };
+        if !(source.options.iter()).any(|option| option.effects.iter().any(chooses)) {
+            continue;
+        }
+        let takes = txn.mana_option_takes(player, object, &mut |object| {
+            *rows.entry(object).or_insert_with(|| {
+                candidates.push(Candidate::Object { object });
+                candidates.len() as u32 - 1
+            })
+        })?;
+        for (option, takes) in source.options.iter_mut().zip(takes) {
+            option.takes = takes;
+        }
+    }
+    Ok(())
 }
 fn creature_payer(txn: &RulesTxn, object: ObjectId) -> Result<Option<CreaturePayer>, String> {
     if !txn.characteristics(object)?.has_type(CardKind::Creature) {

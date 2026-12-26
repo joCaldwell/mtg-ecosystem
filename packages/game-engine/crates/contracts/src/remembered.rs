@@ -1,11 +1,12 @@
 //! What a card already on the battlefield reads that only its own past can
 //! tell: a game set up from a board has no such record.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use crate::kir::Past;
 use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
-        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryWindow, SetExpr,
-        StaticRule, TapCost, Until, Verb,
+        Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryQuery,
+        HistoryWindow, Ref, Rule, SetExpr, TapCost, Until, Verb,
     },
 };
 use crate::{
@@ -188,13 +189,31 @@ pub fn spent_mana_read(value: &impl Serialize) -> (bool, SourceMarks) {
     (colors.get(), marks.get())
 }
 
+/// CR 400.7d, 601.2h: whether `value` asks which mana was spent on casts it
+/// names or counts, not only on the reader's own or its event's.
+pub fn names_spent_mana_of_casts(value: &impl Serialize) -> bool {
+    any_object(&json(value), &|object| {
+        object.contains_key("window")
+            && serde_json::from_value::<HistoryQuery>(Value::Object(object.clone())).is_ok_and(
+                |query| {
+                    spent_mana_read(&query) != (false, SourceMarks::NONE)
+                        && (query.window != HistoryWindow::CommittedCast
+                            || !matches!(query.named_cast(), None | Some(Ref::Source)))
+                },
+            )
+    })
+}
+
 fn json(value: &impl Serialize) -> Value {
     serde_json::to_value(value).expect("an ability serializes")
 }
 
 /// Whether `wanted` holds of any object inside `value`. The operand types
 /// nest too many ways for one typed walk, and every form is tagged.
-fn any_object(value: &Value, wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool) -> bool {
+pub(crate) fn any_object(
+    value: &Value,
+    wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool,
+) -> bool {
     match value {
         Value::Object(object) => {
             wanted(object) || object.values().any(|value| any_object(value, wanted))
@@ -212,23 +231,16 @@ fn has_form(value: &Value, tag: &str, form: &impl Serialize) -> bool {
 }
 
 fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
-    if has_form(value, "to", &Destination::ExileUntilSourceLeaves) {
+    let until = has_form(value, "to", &Destination::ExileUntilSourceLeaves);
+    if until {
         facts.insert(RememberedFact::ExiledUntilItLeaves);
     }
-    if has_form(
-        value,
-        "to",
-        &Destination::ExileLinkedToSource { face_down: false },
-    ) || has_form(
-        value,
-        "set",
-        &SetExpr::LinkedExile {
-            filter: Pred::default(),
-        },
-    ) || any_object(value, &|object| {
-        object.get("linked") == Some(&Value::Bool(true))
-    }) || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
-        || has_form(value, "rule", &StaticRule::LinkedExileLook)
+    if !until && has_form(value, "past", &Past::Linked { link: 0 })
+        || any_object(value, &|object| {
+            object.get("keep").is_some_and(|k| k.get("link").is_some())
+        })
+        || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
+        || has_form(value, "rule", &Rule::LinkedExileLook)
     {
         facts.insert(RememberedFact::LinkedExile);
     }
@@ -272,7 +284,7 @@ fn lends_linked(value: &Value) -> bool {
     collect_linked(value, &mut linked);
     let until = json(&Until::Indefinite);
     let lends = |object: &serde_json::Map<String, Value>| {
-        object.get("verb").is_some_and(|verb| verb == "grant_play")
+        object.get("verb").is_some_and(|verb| verb == "permit")
             && object.get("until") == Some(&until)
     };
     !linked.is_empty() && any_object(value, &lends)

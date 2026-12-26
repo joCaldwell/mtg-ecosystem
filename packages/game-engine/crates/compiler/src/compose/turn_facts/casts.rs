@@ -1,12 +1,13 @@
 //! Cast-history conditions, cast-mana checks, and paid-cost / kicker queries.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{
     self, Cmp, Cond, HistoryAggregate, HistoryCast, HistoryPlayer, HistoryQuery, HistoryWindow,
     HistoryZone, Ref,
 };
 use mtg_contracts::{CardKind, CastKeyword, Color, ManaTest, PaidOptions, SourceMark, SpendOnly};
 
-use super::{Check, actor, fixed_comparison};
+use super::{Check, fixed_comparison, happened};
 use crate::compose::{Pred, cast_options, condition, present_fields};
 use crate::resolution::{RefEntry, ResolvedRef, object_role_label};
 use crate::{Failure, ast, unsupported};
@@ -63,44 +64,112 @@ impl Filter {
     }
 }
 
-pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
+/// CR 601.2i: spells cast, each as it was. A game keeps only how often its
+/// commanders were cast from the command zone (CR 903.8).
+pub(super) fn cast(
+    said: &ast::Happened,
+    member: Option<HistoryPlayer>,
+) -> Result<(HistoryQuery, bool), &'static str> {
     use ast::ObjectFilterCls::Spell;
-    let ast::ConditionCastCount {
-        who,
-        what,
-        comparison,
-        during,
-        from,
-    } = clause;
-    use ast::{AmountPlayerActionCountWho as Who, ConditionCastCountDuring as During, PlayerRef};
-    let window = match during {
-        During::ThisTurn => HistoryWindow::Turn,
-        During::LastTurn => HistoryWindow::PreviousTurn,
-        During::ThisGame => return None,
-    };
-    let (player, one) = match who.as_ref() {
-        Who::PlayerRef(who) if matches!(who.as_ref(), PlayerRef::You(_)) => {
-            (HistoryPlayer::Controller, false)
-        }
-        Who::AllPlayersCombined => (HistoryPlayer::Any, false),
-        Who::PlayerRef(who)
-            if let Some(player @ (HistoryPlayer::Any | HistoryPlayer::Opponents)) = actor(who) =>
+    if let Some(sum) = other_casts_mana_value(said) {
+        return Ok((sum, false));
+    }
+    happened::only(said, &["who", "what", "from", "comparison"])?;
+    let (player, one) = happened::player(said.who.as_deref(), member).ok_or("who")?;
+    let what = happened::described(said.what.as_deref()).ok_or("subject")?;
+    let window = happened::window(said)?;
+    let origin = printed_origin(said).ok_or("from")?;
+    let from = origin.as_ref();
+    let cast = if window == HistoryWindow::Game {
+        let commanders = what.cls == Some(Spell)
+            && what.commander.is_some()
+            && matches!(what.own, None | Some(ast::ObjectFilterOwn::You))
+            && present_fields(what)
+                .iter()
+                .all(|field| matches!(*field, "cls" | "commander" | "own"));
+        if !commanders || !from.is_some_and(in_command_zone) || player != HistoryPlayer::Controller
         {
-            (player, true)
+            return Err("window");
         }
-        _ => return None,
+        HistoryCast {
+            from: Some(HistoryZone::Command),
+            ..HistoryCast::default()
+        }
+    } else if said.act == ast::HappenedAct::Warp {
+        // CR 702.185c: "a spell was warped" was cast for its warp cost.
+        if present_fields(what) != ["cls"] || from.is_some() {
+            return Err("shape");
+        }
+        HistoryCast {
+            paid_cost: Some(PaidOptions::Keyword(CastKeyword::Warp)),
+            ..HistoryCast::default()
+        }
+    } else {
+        spell_cast(what, from).ok_or("shape")?
     };
+    if cast.from == Some(HistoryZone::OwnHand) && player != HistoryPlayer::Controller {
+        return Err("from");
+    }
+    Ok((HistoryQuery::casts(window, player, cast), one))
+}
+
+/// CR 202.3, 601.2i: "the total mana value of other spells you've cast".
+fn other_casts_mana_value(said: &ast::Happened) -> Option<HistoryQuery> {
+    happened::only(said, &["who", "measure", "excluding"]).ok()?;
+    let mine = matches!(said.who.as_deref(), Some(ast::HappenedWho::PlayerRef(who))
+        if matches!(**who, ast::PlayerRef::You(_)));
+    let but_this = said.excluding.as_deref().is_some_and(names_this_spell);
+    let turn = happened::window(said) == Ok(HistoryWindow::Turn);
+    let sum = said.measure == Some(ast::HappenedMeasure::ManaValue);
+    (mine && but_this && turn && sum).then(|| HistoryQuery {
+        aggregate: HistoryAggregate::Sum {
+            field: kir::HistoryField::ManaValue {},
+        },
+        ..HistoryQuery::casts(
+            HistoryWindow::Turn,
+            HistoryPlayer::Controller,
+            HistoryCast {
+                exclude_invocation: true,
+                ..HistoryCast::default()
+            },
+        )
+    })
+}
+
+/// The zone the clause says something was cast from, if any. `None`: no zone.
+fn printed_origin(said: &ast::Happened) -> Option<Option<ast::ZoneRef>> {
+    match said.from.as_deref() {
+        None => Some(None),
+        Some(from) => super::moves::origin(from).map(Some),
+    }
+}
+
+fn in_command_zone(zone: &ast::ZoneRef) -> bool {
+    crate::compose::condition::is_zone(zone, ast::Zone::Command, false)
+}
+
+/// CR 903.8: the object whose casts from the command zone this game "the
+/// number of times [it]'s been cast from the command zone" counts.
+pub(crate) fn command_casts_of(said: &ast::Happened) -> Option<&ast::ObjectRef> {
+    happened::only(said, &["what", "from"]).ok()?;
+    let game =
+        said.act == ast::HappenedAct::Cast && happened::window(said) == Ok(HistoryWindow::Game);
+    let command = printed_origin(said)?.as_ref().is_some_and(in_command_zone);
+    (game && command).then(|| happened::named(said.what.as_deref()))?
+}
+
+/// The spells `what` describes, cast from the printed zone.
+fn spell_cast(what: &ast::ObjectFilter, from: Option<&ast::ZoneRef>) -> Option<HistoryCast> {
+    use ast::ObjectFilterCls::Spell;
     let filter = Filter::of(what).unwrap_or_default();
-    let cast = match from.as_deref() {
+    Some(match from {
         Some(ast::ZoneRef {
             zone: ast::Zone::Hand,
             owner: Some(owner),
             position: None,
             depth: None,
-        }) if matches!(
-            owner.as_ref(),
-            ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your
-        ) && filter == Filter::class(Spell) =>
+        }) if matches!(owner.as_ref(), ast::ZoneRefOwner::Your)
+            && filter == Filter::class(Spell) =>
         {
             HistoryCast {
                 from: Some(HistoryZone::OwnHand),
@@ -119,9 +188,9 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
             }) =>
         {
             HistoryCast {
-                spell: Pred(vec![kir::Atom::NotType {
+                spell: Pred(vec![kir::Atom::isnt(kir::Atom::Type {
                     kind: CardKind::Creature,
-                }]),
+                })]),
                 ..HistoryCast::default()
             }
         }
@@ -141,18 +210,6 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 ..HistoryCast::default()
             }
         }
-        // CR 702.185c: "a spell was warped" was cast for its warp cost.
-        None if what.cls == Some(Spell)
-            && present_fields(what) == ["cls", "cast_for_keyword_cost"] =>
-        {
-            let Some(ast::LitWarp::Warp) = what.cast_for_keyword_cost else {
-                return None;
-            };
-            HistoryCast {
-                paid_cost: Some(PaidOptions::Keyword(CastKeyword::Warp)),
-                ..HistoryCast::default()
-            }
-        }
         // "A blue spell", "a creature spell", "a red instant or sorcery spell".
         None if (what.colors.is_some() || what.types.is_some())
             && what.cls == Some(Spell)
@@ -160,22 +217,13 @@ pub(super) fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
                 matches!(*field, "cls" | "colors" | "types" | "all_of" | "any_of")
             }) =>
         {
-            let printed = ast::ObjectFilter {
-                cls: None,
-                ..what.as_ref().clone()
-            };
             HistoryCast {
-                spell: crate::operands::lower_event_filter(&printed).ok()?,
+                spell: Printed::event().describe(what, Thing::Spell).ok()?,
                 ..HistoryCast::default()
             }
         }
         _ => return None,
-    };
-    if cast.from == Some(HistoryZone::OwnHand) && player != HistoryPlayer::Controller {
-        return None;
-    }
-    let check = Check::compared(HistoryQuery::casts(window, player, cast), comparison)?;
-    Some(if one { check.of_one() } else { check })
+    })
 }
 
 /// CR 601.2h, 707.10: the mana spent on "this spell", read of its own cast.
@@ -192,16 +240,34 @@ pub(in super::super) fn names_this_spell(what: &ast::ObjectRef) -> bool {
     matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
 }
 
+/// CR 400.7d: the thing a clause about the cast that made it names.
+pub(in super::super) fn own_cast(said: &ast::Happened) -> Option<&ast::ObjectRef> {
+    let own = said.act == ast::HappenedAct::Cast
+        && matches!(said.during.as_deref(), Some(ast::HappenedPeriod::OwnCast));
+    own.then(|| happened::named(said.what.as_deref()))?
+}
+
+/// CR 400.7d: "it was cast", with nothing said of who, where or when.
+pub(crate) fn was_cast_at_all(clause: &ast::Condition) -> Option<&ast::ObjectRef> {
+    let ast::Condition::Happened(clause) = clause else {
+        return None;
+    };
+    happened::only(&clause.of, &["what"]).ok()?;
+    own_cast(&clause.of)
+}
+
 /// CR 400.7d, 601.2, 707.10: "if [you] cast it [from / other than from a
 /// zone] [during your main phase]", of the reader's own cast or the one `of`
 /// names. A copy, or a thing that was never cast, answers no to each, so
 /// "not from" asks for a cast too.
-pub(in super::super) fn was_cast(cast: &ast::ConditionWasCast, of: Option<Ref>) -> Option<Cond> {
+pub(in super::super) fn was_cast(cast: &ast::Happened, of: Option<Ref>) -> Option<Cond> {
     use ast::PhaseName;
+    own_cast(cast)?;
+    happened::only(cast, &["who", "what", "from", "not_from", "when"]).ok()?;
     let you = |who: &ast::PlayerRef| matches!(who, ast::PlayerRef::You(_));
-    let player = match cast.by.as_deref() {
+    let player = match cast.who.as_deref() {
         None => HistoryPlayer::Any,
-        Some(who) if you(who) => HistoryPlayer::Controller,
+        Some(ast::HappenedWho::PlayerRef(who)) if you(who) => HistoryPlayer::Controller,
         Some(_) => return None,
     };
     let phase = match cast.when.as_deref() {
@@ -227,7 +293,8 @@ pub(in super::super) fn was_cast(cast: &ast::ConditionWasCast, of: Option<Ref>) 
             .compare(Cmp::AtLeast, 1.into())
     };
     let zone = |zone: &ast::ZoneRef| crate::rules::cast_origin(zone);
-    Some(match (cast.from.as_deref(), cast.not_from.as_deref()) {
+    let origin = printed_origin(cast)?;
+    Some(match (origin.as_ref(), cast.not_from.as_deref()) {
         (None, None) => from(None),
         (Some(printed), None) => from(Some(zone(printed)?)),
         (None, Some(printed)) => Cond::All {
@@ -352,11 +419,23 @@ pub(in super::super) fn reference<'a>(refs: &'a [RefEntry], path: &str) -> Optio
     })
 }
 
-fn names_own_entry(refs: &[RefEntry], path: &str) -> bool {
+/// CR 400.7d: "you cast it from your hand", of the thing that entered.
+pub(crate) fn own_hand_cast(cast: &ast::Happened) -> bool {
+    happened::only(cast, &["who", "what", "from"]).is_ok()
+        && matches!(own_cast(cast), Some(ast::ObjectRef::It(_)))
+        && matches!(cast.who.as_deref(), Some(ast::HappenedWho::PlayerRef(who))
+            if matches!(**who, ast::PlayerRef::You(_)))
+        && printed_origin(cast)
+            .flatten()
+            .is_some_and(|zone| condition::is_zone(&zone, ast::Zone::Hand, true))
+}
+
+/// Whether the mention at `at` is the source as its own entry sees it.
+fn entered_own(refs: &[RefEntry], at: &str) -> bool {
     matches!(
         reference(refs, "/trigger/what"),
         Some(ResolvedRef::Source(_))
-    ) && match reference(refs, &format!("{path}/what")) {
+    ) && match reference(refs, at) {
         Some(ResolvedRef::Source(_)) => true,
         Some(ResolvedRef::EventObject(object)) => {
             object.role == object_role_label(kir::EventObjectRole::Entered)
@@ -374,7 +453,7 @@ pub(in super::super) fn entry_paid(
 ) -> Option<HistoryQuery> {
     let (what, query) = paid_cost_read(clause)?;
     let own = match what {
-        Some(_) => names_own_entry(refs, path),
+        Some(_) => entered_own(refs, &format!("{path}/what")),
         None => matches!(
             reference(refs, "/trigger/what"),
             Some(ResolvedRef::Source(_))
@@ -393,10 +472,10 @@ pub(in super::super) fn trigger_cast(
     clause: &ast::Condition,
 ) -> Option<Check> {
     match clause {
-        ast::Condition::WasCast(cast)
+        ast::Condition::Happened(cast)
             if *pattern == kir::EventPattern::self_enters()
-                && names_own_entry(refs, path)
-                && condition::own_hand_cast(cast) =>
+                && own_hand_cast(&cast.of)
+                && entered_own(refs, &format!("{path}/of/what/what")) =>
         {
             Some(Check::occurred(HistoryQuery::own_cast_from(
                 HistoryZone::OwnHand,
@@ -598,5 +677,22 @@ pub(crate) fn spent_amount(spent: &ast::AmountManaSpent) -> Result<HistoryQuery,
             Ok(HistoryQuery::colors_spent())
         }
         ast::AmountManaSpentQuantity::DistinctColors => Err("mana_spent:source"),
+    }
+}
+
+/// CR 400.7d, 601.2h, 608.2h: what the reader's own cast, or its trigger's,
+/// was paid with.
+pub(crate) fn reader_spent(spent: &ast::AmountManaSpent) -> Result<HistoryQuery, &'static str> {
+    let what = &*spent.what;
+    let own = matches!(what, ast::ObjectRef::This(_))
+        || crate::references::names_source(what)
+        || matches!(
+            condition::event_role(what),
+            Some(kir::EventObjectRole::CastSpell | kir::EventObjectRole::Entered)
+        );
+    if own {
+        spent_amount(spent)
+    } else {
+        Err("mana_spent:subject")
     }
 }

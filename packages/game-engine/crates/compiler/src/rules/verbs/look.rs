@@ -10,7 +10,8 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use crate::references::Shown;
+use ast::ZoneRefOwner as Owner;
 
 fn reject(detail: &str) -> Failure {
     step("look-at", detail)
@@ -48,7 +49,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         return Err(reject("unlowered"));
     };
     reads_only(step, &["who", "what"])?;
-    let viewer = pilot_player(cx, &looked.who)?;
+    let viewer = cx.doer(&looked.who)?;
     if viewer.is_group() {
         return Err(reject("viewer"));
     }
@@ -65,7 +66,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
             };
             let player = match owner.as_deref() {
                 Some(Owner::Your) => PlayerExpr::you(cx.context),
-                Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+                Some(Owner::PlayerRef(player)) => cx.doer(player)?,
                 Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
                 Some(Owner::ThatPlayer | Owner::Their)
                     if let Some(player) =
@@ -84,7 +85,7 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         }
         ast::EffectLookAtWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::ZoneCards(cards) if cards.zone == ast::ObjectRefZoneCardsZone::Hand => {
-                let player = pilot_player(cx, &cards.owner)?;
+                let player = cx.doer(&cards.owner)?;
                 kir::InspectSource::Hand { player }
             }
             ast::ObjectRef::ZoneCards(cards)
@@ -111,18 +112,22 @@ pub(super) fn inspect(cx: &mut StepCx<'_>, step: &ast::Effect) -> Result<Instruc
         kir::InspectSource::LibraryTop { player, .. } | kir::InspectSource::Hand { player } => {
             player.clone()
         }
-        kir::InspectSource::Objects { .. } => return Err(reject("object")),
+        kir::InspectSource::Outside { .. }
+        | kir::InspectSource::Objects { .. }
+        | kir::InspectSource::Search { .. } => {
+            return Err(reject("object"));
+        }
     };
     // CR 608.2d: a choice among the looked-at cards is its own step inside
     // this inspection: `choose_object` for a hand, `selection` for a
     // library's top cards.
-    let hand = matches!(source, kir::InspectSource::Hand { .. });
     let var = cx.vars.bind().hold();
-    crate::references::inspected(step, var, owner, hand);
-    crate::references::looked_by(var, viewer.clone());
-    if let kir::InspectSource::LibraryTop { count, .. } = &source {
-        crate::references::inspected_prefix(var, count);
+    let mut shown = Shown::new(var, owner).seen_by(Some(viewer.clone()));
+    match &source {
+        kir::InspectSource::LibraryTop { count, .. } => shown = shown.counted(count),
+        _ => shown = shown.hand(true),
     }
+    crate::references::shows(step, "", shown);
     Ok(Instruction::Kernel {
         node: kir::Node::Inspect {
             var,

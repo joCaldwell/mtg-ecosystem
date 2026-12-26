@@ -254,8 +254,6 @@
 .zc[data-empty] { padding: 0; box-shadow: none; }
 .zr { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .zc > *, .zr > * { flex: none; }
-/* A prompt that wraps grows the bar upward; C and R stay on its bottom line. */
-.bar:not([data-stacked]) > .flow > :is(.zc, .zr) { align-self: end; }
 .toggleProbe { position: absolute; inset-block-start: 0; inset-inline-start: 0; }
 /* Options too wide for the bar: one tray above it at its width at open, over the
    table (it never moves a card), even a raised hovered or focused hand card.

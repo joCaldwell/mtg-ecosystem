@@ -2,9 +2,8 @@
 //! row per [`Change`], which the checker asks, and one per [`Until`], which
 //! the engine as it creates an effect and restore ask too.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::statics::{
-    Counting, borrowed_abilities_supported, held_trigger_supported, member_mana_value,
-};
+use super::given::{given, lends};
+use super::statics::{Counting, member_mana_value};
 use super::*;
 
 /// CR 611.1: one continuous effect. Each change applies in its own layer,
@@ -62,8 +61,6 @@ pub(super) enum Holder {
     Elsewhere,
     /// Permanents a card in a graveyard reaches (CR 113.6b).
     FromGraveyard,
-    /// Permanents an emblem reaches (CR 114.4).
-    FromEmblem,
     /// Permanents a resolving effect captured.
     Captured,
     /// A spell a resolving effect captured (CR 400.7a).
@@ -107,12 +104,15 @@ impl<'a> Holders<'a> {
             condition,
             printed: Some(printed),
             creature: match scope {
-                Scope::Source => printed.characteristics.can_have_creature_types(),
+                Scope::Source => {
+                    printed.characteristics.can_have_creature_types()
+                        || condition.is_some_and(|c| animated_by(printed, c))
+                }
                 Scope::Matching { .. } => scope.filter().is_some_and(|f| f.creature_filter(true)),
             },
             printed_stats: match scope {
                 Scope::Source => printed.characteristics.power.is_some(),
-                Scope::Matching { .. } => scope.filter().is_some_and(|f| vehicles(&f)),
+                Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_vehicles()),
             },
         }
     }
@@ -128,14 +128,15 @@ impl<'a> Holders<'a> {
         }
     }
 
-    /// CR 205.3d: a land type is a land's alone; a creature type can be a
-    /// Kindred card's.
-    fn requires(&self, kind: CardKind) -> bool {
+    /// CR 205.3d: a land or artifact type is a land's or artifact's alone; a
+    /// creature type can be a Kindred card's.
+    pub(super) fn requires(&self, kind: CardKind) -> bool {
         self.scope.filter().is_some_and(|f| {
             f.0.iter().any(|atom| match atom {
                 Atom::Type { kind: stated } => *stated == kind,
                 Atom::Subtype { subtype } => {
-                    kind == CardKind::Land && subtype_card_type(subtype) == Some(kind)
+                    matches!(kind, CardKind::Land | CardKind::Artifact)
+                        && subtype_card_type(subtype) == Some(kind)
                 }
                 _ => false,
             })
@@ -143,15 +144,23 @@ impl<'a> Holders<'a> {
     }
 }
 
-/// CR 301.7a: a Vehicle has a printed power and toughness.
-pub(super) fn vehicles(filter: &Pred) -> bool {
-    filter
-        .0
-        .iter()
-        .any(|a| matches!(a, Atom::Subtype { subtype } if subtype == "Vehicle"))
+/// CR 722.2b: whether `condition` starts with the one under which a static of
+/// this card makes it a creature.
+fn animated_by(printed: &crate::Definition, condition: &Cond) -> bool {
+    let first = match condition {
+        Cond::All { conditions } => conditions.first(),
+        _ => None,
+    };
+    printed.static_abilities.iter().any(|a| {
+        matches!(&a.effect, StaticEffect::Continuous(Lasting {
+            hold: Open { scope: Scope::Source, condition: Some(gate) },
+            changes,
+        }) if (gate == condition || Some(gate) == first)
+            && changes.iter().any(|change| matches!(change, Change::AddTypes { kinds }
+                if kinds.contains(&CardKind::Creature))))
+    })
 }
 
-/// Keywords an effect may give, none twice but those whose numbers add up.
 pub(super) fn given_keywords(keywords: &[Keyword]) -> bool {
     !keywords.is_empty()
         && keywords.iter().all(|k| k.name.facts().given)
@@ -179,7 +188,7 @@ impl Change {
         let alone = all.len() == 1;
         let any = |test: fn(&Change) -> bool| all.iter().any(test);
         // CR 208.3a: a change to power, toughness or creature keywords waits
-        // until its holder is a creature. A static names creatures.
+        // until its holder is a creature.
         // CR 208.3, 613.6: the same effect can make its holders creatures in
         // layer 4 and set both base values in 7b.
         let becomes = |kind: CardKind| {
@@ -217,21 +226,16 @@ impl Change {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
             // independent of layer-7 results.
             Self::PowerToughness { power, toughness } => match to.holder {
-                H::Source | H::Attached | H::Set => {
-                    creatures
-                        && [power, toughness].into_iter().all(|n| {
-                            n.as_fixed().is_some()
-                                || Counting::modifying(to.printed, to.scope.member()).supplies(n)
-                        })
-                }
-                H::FromEmblem => self.fixed_amounts(),
+                H::Source | H::Attached | H::Set => [power, toughness].into_iter().all(|n| {
+                    n.as_fixed().is_some()
+                        || Counting::modifying(to.printed, to.scope.member()).supplies(n)
+                }),
                 H::Captured => true,
                 _ => false,
             },
             Self::SetPowerToughness { power, toughness } => match to.holder {
                 H::Source | H::Attached | H::Set => {
-                    creatures
-                        && (power.is_some() || toughness.is_some())
+                    (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
                             .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
                 }
@@ -248,52 +252,51 @@ impl Change {
             }
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
             Self::AddKeywords { keywords } => match to.holder {
-                H::Source | H::Attached | H::Set | H::FromGraveyard | H::FromEmblem => {
+                H::Source | H::Attached | H::Set | H::FromGraveyard | H::Captured => {
                     given_keywords(keywords)
-                        && (creatures
-                            || keywords
-                                .iter()
-                                .all(|k| k.name.facts().holder != crate::KeywordHolder::Creature))
                 }
-                H::Captured => given_keywords(keywords),
                 H::Entering => given_keywords(keywords) && !keywords.has(KeywordAbility::Haste),
                 // CR 113.6, 702.62a: only markers read in exile.
                 H::Exiled => *keywords == [KeywordAbility::Suspend.into()],
-                H::Elsewhere | H::Spell => false,
+                H::Elsewhere => {
+                    matches!(to.scope.zone(), Some(ZoneExpr::Stack))
+                        && *keywords == [KeywordAbility::Rebound.into()]
+                }
+                H::Spell => *keywords == [KeywordAbility::Rebound.into()],
             },
             // CR 702.16a, 903.4f: live protection is read in layer 6.
-            Self::ColorProtection { colors } => {
-                creatures
-                    && !at(&[H::Elsewhere, H::Spell, H::Exiled])
-                    && match colors {
-                        ColorsValue::Listed { colors } => colors_within(colors, 1, 5),
-                        ColorsValue::Chosen { of } => {
+            Self::Protection { from, keeps } => {
+                !at(&[H::Elsewhere, H::Spell, H::Exiled])
+                    && (*keeps == Keeps::Nothing
+                        || at(&[H::Attached]) && to.printed.is_some_and(|d| d.becomes_aura()))
+                    && match from {
+                        ProtectionFrom::Everything => true,
+                        ProtectionFrom::ChosenColors(of) => {
                             of.answer_var().is_some() && at(&[H::Captured])
-                                || (to.printed)
+                                || to
+                                    .printed
                                     .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors))
                         }
-                        ColorsValue::OutsideCommanderIdentity {} => by_static,
+                        ProtectionFrom::OutsideCommanderIdentity => by_static,
+                        ProtectionFrom::Player(player) => {
+                            *keeps == Keeps::Nothing
+                                && to.printed.is_some_and(|d| Links::of(d).names(player))
+                        }
+                        ProtectionFrom::Qualities(q) => {
+                            Pred::valid_protection(q)
+                                && match to.printed {
+                                    Some(d) => {
+                                        q.iter().all(|q| super::statics::answers_linked(q, d))
+                                    }
+                                    None => at(&[H::Captured]) || !q.iter().any(Pred::reads_answer),
+                                }
+                        }
                     }
-            }
-            Self::QualityProtection { qualities } => {
-                creatures
-                    && !at(&[H::Elsewhere, H::Spell, H::Exiled])
-                    && Pred::valid_protection(qualities)
-                    && match to.printed {
-                        Some(d) => qualities
-                            .iter()
-                            .all(|q| super::statics::answers_linked(q, d)),
-                        None => at(&[H::Captured]) || !qualities.iter().any(Pred::reads_answer),
-                    }
-            }
-            Self::PlayerProtection { player } => {
-                creatures && to.printed.is_some_and(|d| Links::of(d).names(player))
             }
             // CR 113.10b: losing the name would leave the abilities that
             // came with it, and a name no effect gives is read elsewhere.
             Self::RemoveKeywords { keywords } | Self::ForbidKeywords { keywords } => {
                 at(&[H::Attached, H::Set, H::Captured])
-                    && creatures
                     && distinct(keywords)
                     && keywords.iter().all(|k| {
                         let facts = k.facts();
@@ -308,61 +311,14 @@ impl Change {
                         .take_while(|c| **c != Self::RemoveAllAbilities)
                         .any(Self::grants)
             }
-            Self::GrantAbility { ability } => match ability {
-                GrantedAbility::Mana(a) => {
-                    at(&[
-                        H::Source,
-                        H::Attached,
-                        H::Set,
-                        H::FromGraveyard,
-                        H::Captured,
-                    ]) && granted_mana_supported(to.scope, to.condition, a)
-                }
-                GrantedAbility::Activated(a) => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured])
-                        && granted_activated_supported(to.scope, a)
-                }
-                GrantedAbility::Triggered(a) if to.holder == H::Exiled => {
-                    held_trigger_supported(a, crate::FunctioningZone::Exile)
-                }
-                GrantedAbility::Triggered(a) => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured])
-                        && granted_triggered_supported(a)
-                }
-                // CR 613.7a: a layer-6 effect of the holder's own.
-                GrantedAbility::Static(a)
-                    if let Some((keywords, condition)) = a.held_keywords() =>
-                {
-                    let own = Self::AddKeywords {
-                        keywords: keywords.to_vec(),
-                    };
-                    let holder = Holders {
-                        holder: H::Source,
-                        scope: &Scope::Source,
-                        condition: Some(condition),
-                        ..*to
-                    };
-                    at(&[H::Attached, H::Set, H::Captured])
-                        && super::statics::condition_supported(
-                            condition,
-                            Moment::Below(Layer::Ability),
-                        )
-                        && own.admitted(std::slice::from_ref(&own), &holder)
-                }
-                GrantedAbility::Static(a) => {
-                    at(&[H::Attached, H::Set, H::Captured])
-                        && super::statics::granted_entry_supported(a)
-                }
-            },
+            Self::GrantAbility { ability } => given(ability, to).is_ok(),
             Self::AbilitiesOf { of } => {
                 at(&[H::Source, H::Attached, H::Set])
-                    && to.condition.is_none()
-                    && to
-                        .printed
-                        .is_some_and(|d| borrowed_abilities_supported(to.scope, of, d))
+                    && (to.condition.is_none() || matches!(of, SetExpr::Matching { .. }))
+                    && to.printed.is_some_and(|d| lends(to.scope, of, d))
             }
             Self::Colors { colors, .. } => {
-                !at(&[H::FromGraveyard, H::FromEmblem, H::Exiled])
+                !at(&[H::FromGraveyard, H::Exiled])
                     && match colors {
                         // CR 105.4: distinct colors, never colorless.
                         ColorsValue::Listed { colors } => colors_within(colors, 0, 5),
@@ -374,12 +330,11 @@ impl Change {
                         // no layer changes.
                         ColorsValue::Chosen { of } => (to.printed)
                             .is_some_and(|d| Links::of(d).answers(of, ValueKind::Colors)),
-                        ColorsValue::OutsideCommanderIdentity {} => false,
                     }
             }
             // CR 205.1b: types added to every other type.
             Self::AddTypes { kinds } => {
-                !at(&[H::FromGraveyard, H::FromEmblem, H::Spell, H::Exiled])
+                !at(&[H::FromGraveyard, H::Spell, H::Exiled])
                     && distinct(kinds)
                     && kinds.iter().all(|k| match k {
                         CardKind::Artifact | CardKind::Enchantment => true,
@@ -391,9 +346,7 @@ impl Change {
             // CR 205.4b: apart from every card type and subtype. Restore
             // relies on no effect changing basic or removing legendary.
             Self::AddSupertype { supertype } => match supertype {
-                Supertype::Legendary => {
-                    at(&[H::Source, H::Attached, H::Set, H::Captured, H::FromEmblem])
-                }
+                Supertype::Legendary => at(&[H::Source, H::Attached, H::Set, H::Captured]),
                 Supertype::Snow => at(&[H::Source, H::Attached, H::Set, H::Captured]),
                 Supertype::Basic => false,
             },
@@ -539,33 +492,23 @@ impl Change {
     }
 }
 
-/// What a duration ends: the four kinds of resolving effect that last.
+/// What a duration ends: the three kinds of resolving effect that last.
 pub enum Lasts<'a> {
     Changes {
         what: &'a SetExpr,
         changes: &'a [Change],
     },
-    Combat(CombatHold),
-    Rule(&'a InstallableRule),
+    Rule(&'a Rule),
     Replacement(&'a Replacement),
-}
-
-/// Whether combat rules bind one named object, which "for as long as" can
-/// ask about, or a class of creatures, perhaps of one player.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CombatHold {
-    Named,
-    Class { of_player: bool },
 }
 
 impl Until {
     /// CR 611.2a-b, 514.2, 800.4m: whether `effect` can last this long. The
     /// checker, the engine as it creates an effect and restore ask this one
-    /// rule. Changes and combat rules last any time but what a row says; an
-    /// installed rule or replacement lists the durations read so far, and
-    /// none is a rule against the others.
+    /// rule. Changes last any time but what a row says, a rule what
+    /// [`Rule::admits`] says; a replacement lists the durations read so far,
+    /// and none is a rule against the others.
     pub fn admits(&self, effect: &Lasts<'_>) -> bool {
-        use InstallableRule as R;
         match (self, effect) {
             (until, Lasts::Changes { what, changes }) => {
                 let grants = !changes.is_empty() && changes.iter().all(Change::grants);
@@ -573,6 +516,7 @@ impl Until {
                 // result, was given has no printed duration and stays with it.
                 let follows = match what {
                     SetExpr::Past {
+                        of: Past::Step { .. },
                         reached: Some(ZoneExpr::Exile),
                         ..
                     } => grants,
@@ -581,41 +525,12 @@ impl Until {
                     } => !grants,
                     _ => false,
                 };
-                // A change to characteristics names no player to wait for.
-                *until != Self::DuringNextTurn && (!follows || *until == Self::Indefinite)
+                // A change to characteristics names no player to wait for, and
+                // only a permission ends with the next exile.
+                !matches!(until, Self::DuringNextTurn | Self::NextLinkedExile)
+                    && (!follows || *until == Self::Indefinite)
             }
-            // CR 611.2b: each bound names one permanent. The engine reads the
-            // player whose turn it is from the class it saved.
-            (Self::AsLongAs { .. }, Lasts::Combat(hold)) => *hold == CombatHold::Named,
-            (Self::DuringNextTurn, Lasts::Combat(hold)) => {
-                *hold == CombatHold::Class { of_player: true }
-            }
-            (_, Lasts::Combat(_)) => true,
-            (Self::EndOfTurn, Lasts::Rule(rule)) => {
-                !matches!(rule, R::Activation(_) | R::UntapSkip { .. })
-            }
-            (Self::ControllerNextTurn, Lasts::Rule(rule)) => matches!(
-                rule,
-                R::Player(_)
-                    | R::PlayerKeywords { .. }
-                    | R::MaximumHandSize { .. }
-                    | R::Activation(_)
-            ),
-            (Self::EndOfControllerNextTurn | Self::DuringNextTurn, Lasts::Rule(rule)) => {
-                matches!(rule, R::Player(_))
-            }
-            (Self::AsLongAs { .. }, Lasts::Rule(rule)) => {
-                matches!(rule, R::UntapSkip { next: false, .. })
-            }
-            (Self::Indefinite, Lasts::Rule(rule)) => matches!(
-                rule,
-                R::Player(_)
-                    | R::PlayerKeywords { .. }
-                    | R::MaximumHandSize { .. }
-                    // It ends at its step or as its permanent leaves.
-                    | R::UntapSkip { next: true, .. }
-            ),
-            (Self::EndOfCombat | Self::ControllerNextStep { .. }, Lasts::Rule(_)) => false,
+            (until, Lasts::Rule(rule)) => rule.admits(until),
             // CR 400.7: "if it would leave the battlefield, exile it instead"
             // lasts while that permanent does.
             (until, Lasts::Replacement(replacement)) => match replacement.event {

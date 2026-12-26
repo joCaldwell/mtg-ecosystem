@@ -5,9 +5,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::Tri;
+use ability_layers::Maker;
 use effects::ReadAt;
 use mtg_contracts::kir::{
-    AbsentReason, Amount, Atom, EventObjectRole, Layer, PickedValue, Place, PlayerExpr, Pred, Ref,
+    AbsentReason, Amount, Atom, EventObjectRole, PickedValue, Place, PlayerExpr, Pred, Ref,
     Relation, Resolved, StackPlace, Stat, TargetKind, ZoneExpr,
 };
 use targets::Targeting;
@@ -25,6 +26,9 @@ pub(super) enum XBound<'a> {
     /// The stack entry's announced X; an entry without X admits no card.
     Entry(Option<&'a Quantity>),
 }
+
+/// What a mana ability's cost sacrificed, with its characteristics as it left.
+pub(super) type Given<'a> = (&'a ObjectBefore, &'a Characteristics);
 
 /// What a description's references mean: "you", the source ("another"), the
 /// spell or ability on the stack with its event, and the player a per-player
@@ -46,7 +50,7 @@ pub(super) struct Binder<'a> {
     pub(super) at: ReadAt<'a>,
     /// The object that asks, where it is read as it is: a static ability's
     /// source, one with a price, or one about to enter.
-    pub(super) holder: Option<&'a Object>,
+    pub(super) holder: Option<Maker<'a>>,
     /// CR 614.12: only what is there before `holder` enters counts.
     pub(super) entering: bool,
     /// A triggered ability whose "if" is read.
@@ -61,6 +65,7 @@ pub(super) struct Binder<'a> {
     /// that made mana (CR 113.7a, 608.2h).
     pub(super) last: Option<&'a ObjectBefore>,
     pub(super) removed: Option<&'a Quantity>,
+    pub(super) given: Option<Given<'a>>,
     /// CR 601.2f: how many targets were announced.
     pub(super) targets: Option<u32>,
     /// What the quantifiers around the read name.
@@ -88,6 +93,7 @@ impl<'a> Binder<'a> {
             spell: None,
             last: None,
             removed: None,
+            given: None,
             targets: None,
             vars: &[],
         }
@@ -129,20 +135,13 @@ impl<'a> Binder<'a> {
         })
     }
 
-    /// The same description where "you" is `player`, who chooses.
-    pub(super) fn for_player(self, player: PlayerId) -> Self {
-        Self {
-            you: player,
-            ..self
-        }
-    }
-
     /// CR 604.1, 611.3a, 613: a static ability of `source`, at a moment.
-    pub(super) fn holding(source: &'a Object, at: ReadAt<'a>) -> Self {
+    pub(super) fn holding(source: impl Into<Maker<'a>>, at: ReadAt<'a>) -> Self {
+        let source = source.into();
         Self {
             holder: Some(source),
             at,
-            ..Self::sourced(source.controller, Some(source.id))
+            ..Self::sourced(source.you(), source.id())
         }
     }
 
@@ -150,7 +149,7 @@ impl<'a> Binder<'a> {
     pub(super) fn entering(entrant: &'a Object) -> Self {
         Self {
             entering: true,
-            ..Self::holding(entrant, ReadAt::Below(Layer::Color))
+            ..Self::holding(entrant, ReadAt::Now)
         }
     }
 
@@ -169,14 +168,11 @@ impl<'a> Binder<'a> {
         Self {
             recipients: match &effect.kind {
                 ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-                ResolvedEffectKind::Combat {
-                    affects: mtg_contracts::kir::CombatScope::Target { target },
-                    ..
-                } => std::slice::from_ref(target),
+                ResolvedEffectKind::Rule { bound, .. } => bound.object.as_slice(),
                 _ => &[],
             },
             lasting: true,
-            ..Self::sourced(effect.origin.controller, Some(effect.origin.source))
+            ..Self::sourced(effect.origin.controller, effect.origin.source)
         }
     }
 
@@ -194,15 +190,17 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 605: mana of a source that may have left, with the counters its
-    /// cost removed.
+    /// cost removed and the permanent it sacrificed.
     pub(super) fn producing(
         self,
         last: Option<&'a ObjectBefore>,
         removed: Option<&'a Quantity>,
+        given: Option<Given<'a>>,
     ) -> Self {
         Self {
             last,
             removed,
+            given,
             ..self
         }
     }
@@ -235,6 +233,14 @@ impl<'a> Binder<'a> {
 
     /// CR 301.5, 303.4: what the source is attached to.
     pub(super) fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
+        // CR 613.1: don't compute the holder's final characteristics
+        // to read an attachment while applying a layer.
+        if let Some(holder) = self.holder {
+            return Ok(holder
+                .object()
+                .and_then(|row| row.attached_to)
+                .and_then(AttachmentHost::object));
+        }
         // CR 603.4, 608.2h: a trigger's source may have left before its
         // condition is checked again.
         if let Some(read) = &self.trigger {
@@ -279,7 +285,7 @@ impl<'a> Binder<'a> {
 
     /// CR 112.1, 113.1c, 605.3b: whether `entry` is a complete spell or ability
     /// of the sorts `holds` names that `is` describes.
-    fn is_stack_object(
+    pub(super) fn is_stack_object(
         &self,
         txn: &RulesTxn,
         entry: &StackInstance,
@@ -326,6 +332,19 @@ impl<'a> Binder<'a> {
     ) -> Result<Option<Tri>, String> {
         Ok(match atom {
             Atom::Targets { things, only } => Some(self.targets(txn, entry, things, *only)?.into()),
+            // CR 113.7, 726.2, 727.2: inherent rule triggers have no
+            // source. An emblem, by contrast, is a colorless source (114.3).
+            Atom::From { .. }
+                if matches!(
+                    entry.kind,
+                    StackKind::Triggered {
+                        ability: EffectiveTriggerAbility::Rule { .. },
+                        ..
+                    }
+                ) =>
+            {
+                Some(Tri::No)
+            }
             // CR 113.7a: the source now, or as it last existed.
             Atom::From { source } => {
                 let source =
@@ -409,14 +428,20 @@ impl RulesTxn {
             return Ok(false);
         };
         let binder = Binder::targeting(by, pick);
+        let targeted = effects::TargetedBy {
+            spell: by.spell,
+            controller: by.controller,
+            source,
+            source_controller: (by.source.and_then(|source| self.current(source).ok()))
+                .filter(|source| source.present_on_battlefield())
+                .map(|source| source.controller),
+        };
         for kind in &spec.things {
             // CR 702.11b,d, 702.16b, 702.18a: read only of what fits.
             if binder.is_kind(self, object, kind)?.is_yes() {
-                return Ok(
-                    self.target_barred(object, by.controller, source) == Ok(false)
-                        && (kind.place != Place::Battlefield
-                            || self.targetable_by(object, by.controller)?),
-                );
+                return Ok(self.target_barred(object, &targeted) == Ok(false)
+                    && (kind.place != Place::Battlefield
+                        || self.targetable_by(object, by.controller)?));
             }
         }
         Ok(false)

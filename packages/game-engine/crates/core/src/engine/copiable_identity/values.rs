@@ -10,8 +10,8 @@ use crate::engine::{
 
 use super::changes::{change_characteristics, change_definition, change_keywords};
 use super::{
-    AbilityKey, AbilityList, CopiableValues, CopiableView, CopiedValues, MergedDefinition,
-    ValuesKey, definition, face_definition, merged,
+    AbilityKey, CopiableValues, CopiableView, CopiedValues, MergedDefinition, ValuesKey,
+    definition, face_definition, merged,
 };
 
 impl<'d> CopiableValues<'d, '_> {
@@ -167,17 +167,6 @@ impl RulesTxn {
         key: Option<ValuesKey>,
     ) -> Result<bool, String> {
         fact_has_values(self, fact, key)
-    }
-
-    /// CR 113.7a, 702.140e: the values that print static ability `index` of
-    /// the live `object`, and its index among them.
-    #[inline]
-    pub(crate) fn static_origin(
-        &self,
-        object: ObjectId,
-        index: u32,
-    ) -> Result<(ValuesKey, u32), String> {
-        static_origin(self, object, index)
     }
 
     /// CR 613.2a, 613.7b: the copy effect `object` has now: its latest
@@ -371,7 +360,7 @@ pub(in crate::engine) fn merge_values(
 }
 
 /// The abilities the copy a token's definition was made from had gained.
-pub(super) fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
+pub(in crate::engine) fn own_gained(txn: &RulesTxn, mut card: CardId) -> &[AbilityKey] {
     // CR 707.3: a token's generated definition holds only the base face.
     // Follow earlier tokens until the first saved copy, never past a face-down original.
     while let Some(token) = txn.state.rules.tokens.get(&card) {
@@ -447,11 +436,6 @@ fn fact_has_values(
     })
 }
 
-fn static_origin(txn: &RulesTxn, object: ObjectId, index: u32) -> Result<(ValuesKey, u32), String> {
-    txn.copiable_values(CopiableView::Live(object))?
-        .origin(AbilityList::Statics, index)
-}
-
 #[inline]
 fn copied_definition<'txn: 'c, 'c>(
     txn: &'txn RulesTxn,
@@ -507,8 +491,7 @@ fn unpack_view<'txn: 'c, 'c>(
                 face_down: live.face_down,
                 permanent: live.zone != Zone::Stack,
                 copy: txn.effective_copy(live),
-                lock: (live.zone == Zone::Battlefield)
-                    .then(|| rooms::LockState::of(&live.designations)),
+                lock: (live.zone == Zone::Battlefield).then(|| rooms::LockState::of(&live.marks)),
             }
         }
         CopiableView::Fact {
@@ -668,12 +651,16 @@ fn copiable_values<'txn: 'c, 'c>(
             lock,
         ));
     }
-    let keeps_faces = root.transforms()
-        && (permanent
-            || selected
-                .spell
-                .as_ref()
-                .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
+    // CR 707.10, 719.3c–d, 721.3c: a copy must retain the selected
+    // inset for its characteristics and its spell completion.
+    let keeps_faces = face == CardFace::Back
+        && (root.layout.prototype() || root.layout.finish().is_some())
+        || root.transforms()
+            && (permanent
+                || selected
+                    .spell
+                    .as_ref()
+                    .is_some_and(|spell| spell.resolution == SpellResolution::Permanent));
     Ok(if keeps_faces {
         CopiableValues {
             copied_face: false,

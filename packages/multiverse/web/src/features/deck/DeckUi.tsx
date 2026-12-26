@@ -121,10 +121,9 @@ const DeckUiActionsContext = /* @__PURE__ */ createContext<DeckUiActions | null>
 
 export type DeckUiActions = Omit<DeckUi, keyof DeckUiState>;
 
-/** Mount once the deck has loaded: what `list` holds decides what opens. Without slots that is the card
- *  types, and Stats once there are cards to count. `groupBy` fixes a reader's first grouping and keeps
- *  their choice out of the owner's saved one. */
-export function DeckUiProvider({ children, list, groupBy: fixedGroupBy }: { children: ReactNode; list: DeckListState; groupBy?: GroupBy }) {
+/** Pick the opening tab once. A live edit refreshes the counts without interrupting the reader.
+ *  `groupBy` keeps a reader's grouping out of the owner's saved preferences. */
+export function DeckUiProvider({ children, list, groupBy: fixedGroupBy, initialTab }: { children: ReactNode; list: DeckListState; groupBy?: GroupBy; initialTab?: PanelTab }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
   const reviewOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
@@ -136,7 +135,7 @@ export function DeckUiProvider({ children, list, groupBy: fixedGroupBy }: { chil
     tagIds: [],
     tagMatch: "any",
     tagInverted: false,
-    tab: list.slots.length === 0 && list.computed.card_count > 0 ? "stats" : "brief",
+    tab: initialTab ?? (list.slots.length === 0 && list.computed.card_count > 0 ? "stats" : "brief"),
     reviewing: false,
     openCard: null,
     selected: [],

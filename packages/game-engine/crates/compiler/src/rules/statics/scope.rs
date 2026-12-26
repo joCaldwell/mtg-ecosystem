@@ -57,7 +57,7 @@ pub(super) fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure
 /// has hexproof" applies to the host only while the host has the
 /// characteristic, so the condition joins the effect's affected set and the
 /// scope reads it wherever it reads the host. Any other subject is refused.
-pub(super) fn host_filter_fold(
+pub(super) fn on_host(
     is: &ast::ConditionIsFilter,
     effect: &ast::StaticEffect,
     site: &StaticSite<'_>,
@@ -77,7 +77,7 @@ pub(super) fn host_filter_fold(
         return Err(gap("conditional:is_filter:subject"));
     };
     let mut held = host.to_vec();
-    let described = static_filter(filter)?.0;
+    let described = Printed::rule().describe(filter, Thing::Permanent)?.0;
     if otherwise {
         let [atom] = described.as_slice() else {
             return Err(gap("conditional:otherwise"));
@@ -96,11 +96,11 @@ pub(super) fn host_filter_fold(
                         condition: None,
                     },
                 ..
-            })
-            | StaticEffect::Rule {
-                rule: StaticRule::Combat { affects, .. },
+            }) => affects,
+            StaticEffect::Rule {
+                rule,
                 condition: None,
-            } => affects,
+            } => (rule.scope_mut()).ok_or_else(|| gap("conditional:is_filter:effect"))?,
             _ => return Err(gap("conditional:is_filter:effect")),
         };
         let Some(rest) = affects.attachment() else {
@@ -124,13 +124,11 @@ pub(super) fn same_host(
             StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open { scope: affects, .. },
                 ..
-            })
-            | StaticEffect::Rule {
-                rule: StaticRule::Combat { affects, .. },
-                ..
-            } => affects.attachment().is_some().then_some(affects),
+            }) => Some(affects),
+            StaticEffect::Rule { rule, .. } => rule.scope_mut(),
             _ => None,
         }
+        .filter(|affects| affects.attachment().is_some())
     }
     let noun = first.first().and_then(|ability| {
         let mut effect = ability.effect.clone();
@@ -154,126 +152,50 @@ pub(super) fn same_host(
 fn lacks(atom: &kir::Atom) -> Option<kir::Atom> {
     use kir::Atom;
     Some(match atom.clone() {
-        Atom::Type { kind } => Atom::NotType { kind },
-        Atom::Subtype { subtype } => Atom::NotSubtype { subtype },
-        Atom::Color { color } => Atom::NotColor { color },
-        Atom::Supertype { supertype } => Atom::NotSupertype { supertype },
-        Atom::Keyword { keyword } => Atom::NotKeyword { keyword },
+        Atom::Type { kind } => Atom::isnt(Atom::Type { kind }),
+        Atom::Subtype { subtype } => Atom::isnt(Atom::Subtype { subtype }),
+        Atom::Color { color } => Atom::isnt(Atom::Color { color }),
+        Atom::Supertype { supertype } => Atom::isnt(Atom::Supertype { supertype }),
+        Atom::Keyword { keyword } => Atom::isnt(Atom::Keyword { keyword }),
         _ => return None,
     })
 }
 
 pub(super) fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
-    let mut filter = filter.clone();
-    if spell {
-        spell_class(&mut filter)?;
-    }
-    // CR 110.4b: "a permanent spell" is one that would become a permanent.
-    let permanent = (filter.permanent.take_if(|_| spell)).map(|_| kir::Atom::permanent_card());
-    let mut pred = static_filter(&filter)?;
-    pred.0.extend(permanent);
-    Ok(Scope::matching(pred))
-}
-
-/// CR 109.2: a spell rule's subject and each of its alternatives at any
-/// depth ("Treefolk spells and Shaman spells") are spells. The class is
-/// dropped; any other class ("artifact permanents") is refused.
-fn spell_class(filter: &mut ast::ObjectFilter) -> Result<(), Failure> {
-    match filter.cls {
-        Some(ast::ObjectFilterCls::Spell) => filter.cls = None,
-        Some(_) => return Err(gap("scope:spell-class")),
-        None => {}
-    }
-    for child in filter
-        .any_of
-        .iter_mut()
-        .chain(filter.all_of.iter_mut())
-        .flatten()
-    {
-        spell_class(child)?;
-    }
-    Ok(())
-}
-
-/// CR 611.3a: a set named as alternatives of different classes ("cards
-/// that aren't on the battlefield, spells, and permanents"), one per
-/// part, since each class reads its own zones.
-pub(super) fn class_alternatives(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
-    let filter = match what {
-        ast::ObjectRef::Each(x) => &x.filter,
-        ast::ObjectRef::All(x) => &x.filter,
-        _ => return None,
+    let of = if spell {
+        Thing::Spell
+    } else {
+        Thing::Permanent
     };
-    let children = filter.any_of.as_ref()?;
-    if present_fields(filter) != ["any_of"]
-        || children.len() < 2
-        || children.iter().any(|child| child.cls.is_none())
-    {
-        return None;
-    }
-    Some(
-        children
-            .iter()
-            .map(|child| {
-                let mut part = what.clone();
-                if let ast::ObjectRef::Each(x) = &mut part {
-                    *x.filter = child.clone();
-                } else if let ast::ObjectRef::All(x) = &mut part {
-                    *x.filter = child.clone();
-                }
-                part
-            })
-            .collect(),
-    )
+    Ok(Scope::matching(Printed::rule().describe(filter, of)?))
 }
 
-/// CR 109.2, 109.2a-b, 611.3a: a characteristic change on "spells" reaches
-/// the stack, and one on "cards that aren't on the battlefield" every other
-/// zone. "Permanent" there is the card's type (CR 110.4a-b). `None` for any
-/// other subject, which [`scope`] lowers.
-pub(super) fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
-    let mut filter = match what {
-        ast::ObjectRef::Each(x) => x.filter.clone(),
-        ast::ObjectRef::All(x) => x.filter.clone(),
-        _ => return Ok(None),
+/// CR 601.3e: what `filter` asks, of a spell as it is cast or of a card played.
+pub(in crate::rules) fn spells(filter: &ast::ObjectFilter, spell: bool) -> Result<Pred, Failure> {
+    let of = if spell {
+        Thing::Spell
+    } else {
+        Thing::Card(None)
     };
-    let zone = match (filter.cls.as_ref(), filter.outside_zone.as_deref()) {
-        (Some(ast::ObjectFilterCls::Spell), None) => kir::ZoneExpr::Stack,
-        (Some(ast::ObjectFilterCls::Card), Some(outside))
-            if outside.zone == ast::Zone::Battlefield
-                && outside.position.is_none()
-                && outside.depth.is_none()
-                && outside.owner.is_none() =>
+    Printed::rule().describe(filter, of)
+}
+
+/// CR 109.2, 611.3a, 613.8: whom a continuous effect reaches, for each zone
+/// its words name.
+pub(super) fn reached(what: &ast::ObjectRef) -> Result<Vec<Scope>, Failure> {
+    match what {
+        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_)
+            if let Some(filter) = crate::operands::described(what) =>
         {
-            filter.outside_zone = None;
-            kir::ZoneExpr::NotBattlefield
+            crate::operands::scopes(filter, &mut Printed::rule())
         }
-        _ => return Ok(None),
-    };
-    filter.cls = None;
-    let permanent = filter.permanent.take().map(|_| kir::Atom::permanent_card());
-    let mut pred = static_filter(&filter)?;
-    pred.0.extend(permanent);
-    Ok(Some(Scope::Matching {
-        filter: pred,
-        member: None,
-        zone,
-    }))
-}
-
-pub(super) fn static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_static_filter(filter).map_err(|e| gap(&format!("scope:{}", e.reason)))
-}
-
-pub(super) fn player(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    match who {
-        ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
-        ast::PlayerRef::EachOpponent(_) => {
-            Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
-        }
-        ast::PlayerRef::EachPlayer(_) => Ok(PlayerExpr::EachPlayer),
-        other => crate::operands::chosen_player(other, true).ok_or_else(|| gap("player")),
+        _ => Ok(vec![scope(what, false)?]),
     }
+}
+
+/// CR 109.5: whom a static ability says something of.
+pub(in crate::rules) fn whom(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    (crate::operands::players(who, &mut Printed::rule())?.doing()).ok_or_else(|| gap("player"))
 }
 
 pub(super) fn and(first: Option<Cond>, last: Option<Cond>) -> Option<Cond> {
@@ -303,7 +225,7 @@ pub(super) fn graveyard_zone(zone: &ast::ZoneRef) -> Result<ZoneExpr, Failure> {
     if zone.zone != ast::Zone::Graveyard || zone.position.is_some() || zone.depth.is_some() {
         return Err(gap("conditional:zone"));
     }
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     match zone.owner.as_deref() {
         Some(Owner::Your) => Ok(ZoneExpr::Graveyard {
             of: PlayerExpr::static_controller(),

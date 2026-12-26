@@ -13,7 +13,7 @@ pub(super) fn names(verb: &Verb, named: Ref) -> bool {
                     if player_names(controller, named))
         }
         Verb::Destroy { what, .. } => set_names(what, named),
-        Verb::Counter { what } => *what == named,
+        Verb::Counter { what, .. } => *what == named,
         Verb::Sacrifice {
             player,
             count,
@@ -40,6 +40,7 @@ fn player_names(player: &PlayerExpr, named: Ref) -> bool {
             players: player, ..
         } => player_names(player, named),
         PlayerExpr::Union { members } => members.iter().any(|player| player_names(player, named)),
+        PlayerExpr::Targets { slot } => named == Ref::target(*slot),
         PlayerExpr::EachPlayer => false,
     }
 }
@@ -63,8 +64,9 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
     match set {
         SetExpr::One { object } | SetExpr::Pool { pool: object } => *object == named,
         SetExpr::Matching { zone, filter } => zone_names(zone, named) || pred_names(filter, named),
-        SetExpr::Revealed { filter, .. } | SetExpr::DamageSources { filter } => {
-            pred_names(filter, named)
+        SetExpr::DamageSources { filter } => pred_names(filter, named),
+        SetExpr::Without { from, less } => {
+            set_names(from, named) || less.iter().any(|set| set_names(set, named))
         }
         SetExpr::Past {
             filter, reached, ..
@@ -74,10 +76,7 @@ fn set_names(set: &SetExpr, named: Ref) -> bool {
         }
         SetExpr::Union { parts } => parts.iter().any(|part| set_names(part, named)),
         // The compact indices carry no explicit Ref operand.
-        SetExpr::Targets { .. }
-        | SetExpr::LinkedExile { .. }
-        | SetExpr::TappedFor { .. }
-        | SetExpr::EventMembers { .. } => false,
+        SetExpr::Targets { .. } | SetExpr::TappedFor { .. } => false,
     }
 }
 
@@ -94,25 +93,21 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
             *object == named
         }
         Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred_names(pred, named)),
+        Atom::Not { is } | Atom::Attached { to: is } => pred_names(is, named),
         Atom::Targets { things, .. } => things.iter().any(|kind| pred_names(&kind.is, named)),
         Atom::From { source } => pred_names(source, named),
         Atom::Type { .. }
-        | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        | Atom::NotSubtype { .. }
         | Atom::Supertype { .. }
-        | Atom::NotSupertype { .. }
         | Atom::ManaCostX {}
+        | Atom::Layout { .. }
         | Atom::Named { .. }
-        | Atom::NotNamed { .. }
         | Atom::Color { .. }
-        | Atom::NotColor { .. }
         | Atom::Chosen { .. }
         | Atom::Parity { .. }
         | Atom::History { .. }
-        | Atom::ClassLevel { .. }
-        | Atom::Designated { .. }
+        | Atom::Marked { .. }
         | Atom::Tapped
         | Atom::Untapped
         | Atom::FaceUp
@@ -122,9 +117,7 @@ fn pred_names(pred: &Pred, named: Ref) -> bool {
         | Atom::Blocking { .. }
         | Atom::Blocked { .. }
         | Atom::Token
-        | Atom::NotToken
         | Atom::Keyword { .. }
-        | Atom::NotKeyword { .. }
         | Atom::Counters { .. }
         | Atom::Equipped
         | Atom::Enchanted
@@ -161,6 +154,7 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::Party { player }
         | Amount::StartingLife { player }
         | Amount::CommanderIdentityColors { player }
+        | Amount::PlayerMark { player, .. }
         | Amount::PlayerCounters { player, .. } => player_names(player, named),
         Amount::UpkeepsInControl { object, player } => {
             *object == named || player_names(player, named)

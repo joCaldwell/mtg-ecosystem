@@ -2,7 +2,9 @@
 
 use crate::Quantity;
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, unaudited};
-use crate::kir::{Amount, ChoiceDomain, Node, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr};
+use crate::kir::{
+    Amount, ChoiceDomain, Node, Past, PlayerExpr, Ref, SetExpr, ValueDomain, ZoneExpr,
+};
 
 impl Walk<'_, '_> {
     pub(super) fn choose_random(
@@ -36,6 +38,7 @@ impl Walk<'_, '_> {
                 set,
                 minimum,
                 maximum,
+                together: None,
             } => {
                 self.set(set)?;
                 self.nonnegative_question_amount(minimum)?;
@@ -67,6 +70,7 @@ impl Walk<'_, '_> {
         }
         if let Some((owner, hand)) = cards {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand,
                 command: false,
@@ -123,12 +127,12 @@ impl Walk<'_, '_> {
         result
     }
 
-    /// CR 608.2d, 400.2: a random pick takes a fixed number of objects, as
+    /// CR 608.2d, 400.2: a random pick takes one number of objects, as
     /// many as possible, from the battlefield, the controller's graveyard or
     /// a player's whole hand. Nobody, that hand's owner included, learns
     /// which cards it took until they are shown or moved (CR 701.9b).
     fn audit_random_pick(
-        &self,
+        &mut self,
         set: &SetExpr,
         minimum: &Amount,
         maximum: &Amount,
@@ -149,7 +153,15 @@ impl Walk<'_, '_> {
                 zone: zone @ ZoneExpr::Graveyards,
                 filter,
             } => self.reads(zone, filter)?,
-            SetExpr::LinkedExile { .. } | SetExpr::Past { .. } if self.earlier_cards(set) => {}
+            SetExpr::Past {
+                of: Past::Step { .. } | Past::Linked { .. },
+                ..
+            } if self.earlier_cards(set) => {}
+            // CR 701.20a: cards every player sees hide nothing.
+            SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            } => {}
             // A description would tell that the hand holds such a card.
             SetExpr::Matching {
                 zone: ZoneExpr::Hand { of },
@@ -163,12 +175,9 @@ impl Walk<'_, '_> {
             } => return unaudited("random pick from a hidden zone"),
             _ => return unaudited("random pick set"),
         }
-        if minimum != maximum
-            || !minimum
-                .as_fixed()
-                .is_some_and(|count| *count >= Quantity::from(1))
-        {
-            return unaudited("random pick needs a fixed count");
+        self.nonnegative_question_amount(minimum)?;
+        if minimum != maximum || minimum.as_fixed() == Some(&Quantity::zero()) {
+            return unaudited("random pick needs one count");
         }
         Ok(())
     }

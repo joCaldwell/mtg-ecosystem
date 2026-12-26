@@ -20,7 +20,6 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     rules.turn.number = board.turn;
     rules.turn.round = board.round;
     rules.turn.lands_played = board.lands_played;
-    rules.monarch = board.monarch;
     rules.day_night = board.day_night;
     load_tokens(txn, loaded)?;
     // An attachment names its host by the face that host entered with.
@@ -29,7 +28,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
         for part in permanent.parts() {
             load_face(txn, loaded, part)?;
         }
-        if permanent.prepared {
+        if permanent.marks.has(MarkName::Prepared) {
             // CR 723.3c: merged values have no prepare spell.
             for part in permanent.parts() {
                 let id = battlefield_object(txn, loaded.card(part.handle)?)?.id;
@@ -46,7 +45,7 @@ pub(in crate::engine) fn load(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Resul
     for link in &loaded.links {
         let source = battlefield_object(txn, link.source)?.id;
         let exiled = object_mut(txn, link.exiled)?.id;
-        txn.link_exile_return(source, exiled, None, link.linked_ability);
+        txn.link_exile_return(source, 0, exiled, None, link.until_leaves);
     }
     let held = board.battlefield.iter().map(|permanent| {
         Ok(Held {
@@ -88,11 +87,11 @@ fn load_player(
     player.counters = facts.counters.clone();
     player.counters.retain(|_, amount| some(amount));
     player.temptations = facts.ring_temptations.clone();
+    player.dungeon = facts.dungeon;
+    player.completed.clone_from(&facts.completed);
     player.steps = StepCounts::with_upkeeps(PAST_UPKEEPS);
     player.mana = facts.mana.clone().into();
-    if facts.citys_blessing {
-        rules.citys_blessing.insert(seat);
-    }
+    player.marks = facts.marks.iter().copied().collect();
     for commander in &facts.commanders {
         let history = rules
             .commanders
@@ -104,6 +103,13 @@ fn load_player(
         }
         history.combat_damage = commander.damage.clone();
         history.combat_damage.retain(|_, amount| some(amount));
+    }
+    if let Some(d) = facts.dungeon {
+        crate::engine::emblems::push(
+            txn,
+            seat,
+            crate::engine::emblems::EmblemSource::Dungeon(d.name),
+        )?;
     }
     if some(&facts.ring_temptations) {
         txn.grant_ring(seat)?;
@@ -170,7 +176,7 @@ fn load_player(
 /// only a card is a copy of is no object.
 fn load_tokens(txn: &mut RulesTxn, loaded: &LoadedBoard) -> Result<(), String> {
     for token in &loaded.tokens {
-        let id = token.identity.source;
+        let id = token.identity.source.ok_or("missing board token")?;
         txn.insert_token_definition(id.card, token.owner, token.identity.clone());
         if token.copied {
             continue;
@@ -263,6 +269,7 @@ fn load_permanent(
     let held = battlefield_object(txn, card)?.id;
     let shown = txn.copiable_definition(held)?;
     let bestows = shown.bestows();
+    let reconfigures = attachments::prints_reconfigure(shown);
     let entered = match txn.current(held)?.copy {
         Some(_) => shown,
         None => {
@@ -280,6 +287,7 @@ fn load_permanent(
     object.attachment_timestamp = host.map(|_| time);
     // CR 702.103f: attached, it can only be bestowed.
     object.bestowed = bestows && host.is_some();
+    object.reconfigured = reconfigures && host.is_some();
     if facts.entered_this_turn {
         object.battlefield_entry_turn = Some(loaded.board.turn);
         object.battlefield_entry_timestamp = Some(time);
@@ -292,20 +300,8 @@ fn load_permanent(
         object.keep(link, false, turn, object.controller, picked);
     }
     object.marked_damage = facts.damage.clone();
-    let mut goaders = facts.goaded_by.clone();
-    goaders.sort_unstable();
-    let mut unlocked: Vec<_> = facts.unlocked.iter().map(|&half| half.into()).collect();
-    unlocked.sort_unstable();
-    object.designations = ObjectDesignations {
-        // CR 716.2d: level one is the absence of a level.
-        class_level: facts.class_level.filter(|level| *level > 1),
-        monstrous: facts.monstrous == Some(true),
-        prepared: facts.prepared,
-        ring_bearer: facts.ring_bearer,
-        goaders,
-        exerted: vec![],
-        unlocked,
-    };
+    object.marks = facts.marks.iter().copied().collect();
+    object.suspected_at = object.marks.has(MarkName::Suspected).then_some(time);
     // The board gives the loyalty it has, not the printed one.
     object.loyalty_counters = Quantity::zero();
     load_counters(txn, card, &facts.counters)

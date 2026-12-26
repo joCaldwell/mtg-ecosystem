@@ -40,7 +40,7 @@ pub(in crate::engine) use matching::{
     frozen_role, holds, most, most_alike, names, step_begins, step_pattern_holds,
 };
 use matching::{
-    attack_count, attack_declaration_holds, combatant_holds, copy_spell_holds,
+    attack_declaration_holds, combatant_holds, copy_spell_holds, counted_attackers,
     counter_pattern_holds, identity_holds, in_turn_window, produced_type_holds, spent_on,
     tap_payment_holds, type_comparison_sets,
 };
@@ -434,6 +434,23 @@ testkit_fields! {
         pub player: PlayerId,
         pub source: ObjectBefore,
         pub from: Zone,
+        /// CR 606.1, 702: what it is told by, as it was activated.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub loyalty: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub keyword: Option<mtg_contracts::KeywordAbility>,
+    }
+}
+
+impl ActivationOccurrence {
+    pub(super) fn is(&self, sort: Option<kir::AbilitySort>) -> bool {
+        match sort {
+            None => true,
+            Some(kir::AbilitySort::Loyalty) => self.loyalty,
+            Some(kir::AbilitySort::Keyword(family)) => self
+                .keyword
+                .is_some_and(|keyword| keyword.counts_as(family)),
+        }
     }
 }
 
@@ -516,7 +533,10 @@ pub(crate) fn binds_death_controller(ability: &TriggeredAbility) -> bool {
 }
 
 /// A resolving modifier can name a public object from the event (CR 603.10).
-fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObjectRole> {
+fn event_object_handle_roles(
+    ability: &TriggeredAbility,
+    witness: &TriggerEventWitness,
+) -> BTreeSet<EventObjectRole> {
     ability
         .programs()
         .flat_map(|program| {
@@ -534,7 +554,7 @@ fn event_object_handle_roles(ability: &TriggeredAbility) -> BTreeSet<EventObject
                                 ..
                             },
                         ..
-                    })) => Some(*role),
+                    })) => Some(witness.own_role(*role)),
                     _ => None,
                 })
         })

@@ -4,10 +4,15 @@ import type { LateSpace } from '../../decisions/late-space.ts';
 import { finishAnswer } from '../../decisions/payment.ts';
 import { yieldLabel } from '../../decisions/priority-stops.ts';
 import { saysName } from '../../decisions/table-choice.ts';
+import { abilitySays } from '../../presentation/live-stack.ts';
 import { useDecisionRow, type DecisionRowInput, type RowAction, type RowGroup } from './live-decision-rows.tsx';
 import { Held } from './LimitPause.tsx';
 import { PaymentStrip } from './PaymentStrip.tsx';
-import type { LiveBarState } from './use-live-bar.tsx';
+import type { Company } from './company.ts';
+import { AwayBar, useAway, useNudgeButton, useWaiting, WaitingBar, WaitingFor } from './WaitingBar.tsx';
+import type { TableNudge } from './use-table-signals.ts';
+import type { LiveAutopilot } from './use-live-autopilot.ts';
+import { answerLabel, type LiveBarState } from './use-live-bar.tsx';
 import styles from './LivePlayTable.module.css';
 
 /** Keep the counted button and commits still while the chooser inspects individual copies. */
@@ -24,12 +29,28 @@ function GroupedChoice({ group, busy }: { group: RowGroup; busy: boolean }) {
   </>;
 }
 
+/** The standing answers a question that comes again offers, for this card and this game. */
+function Always({ of, busy, onTake }: { of: NonNullable<LiveAutopilot['always']>; busy: boolean; onTake: LiveAutopilot['takeAnswer'] }) {
+  const { trigger, menu } = useTableMenu();
+  return <>
+    <TableAction {...trigger} disabled={busy}>Always<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg></TableAction>
+    <TableMenu {...menu} label={`When ${of.name} asks`} placement="above" align="end" items={[
+      { kind: 'heading', id: 'when', label: `When ${of.name} asks, this game` },
+      ...[true, false].map((accept) => ({ kind: 'action' as const, id: String(accept), label: answerLabel({ ...of, accept }), onSelect: () => onTake({ ...of, accept }) })),
+    ]} />
+  </>;
+}
+
 export interface LiveDecisionBandInput extends DecisionRowInput {
   readonly scope: RefObject<HTMLDivElement | null>;
   readonly status?: ReactNode;
   /** The bar of a game held at a limit, in place of any decision. */
   readonly limit?: ReactNode;
   readonly inFlight: boolean;
+  readonly company?: Company | undefined;
+  readonly nudge?: TableNudge | undefined;
+  /** Where the game's events stand. */
+  readonly cursor: string;
   readonly pressed: RefObject<string>;
   readonly bar: LiveBarState;
   readonly beatHurried: boolean;
@@ -48,10 +69,15 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
   const {
     scope, model, view, request, asked, explanation, current, catching, identity, requestKey,
     status, limit, inFlight, answeredFor, pressed, cardAt, state, respond,
-    autopilot, payment, stage, bar, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late, redeclare,
+    autopilot, payment, stage, bar, company, nudge, cursor, beatHurried, spaceHeld, setSpaceHeld, unseen, hold, late, redeclare,
   } = input;
 
-  const { row, refusal, stepNote } = useDecisionRow(input);
+  const waiting = useWaiting(view, company, cursor, input.over !== null);
+  const away = useAway(view, company, input.over === null && !limit && request?.player !== view.viewer);
+  const { row: own, refusal, stepNote } = useDecisionRow(input);
+  // One bar at a time: who the table waits for stands in for the words of a row that asks nothing.
+  const row = own?.setup && waiting.length || (own?.setup || own?.passive) && away.length ? null : own;
+  const passiveNudge = useNudgeButton(row?.passive && !row.commits.length ? waiting : [], nudge);
 
   const spaceId = row?.space === undefined ? row?.primary : row.space;
   const rowPrimary = spaceId && !row!.spaceIdle ? [...row!.commits, ...row!.options].find((action): action is RowAction => action.id === spaceId && !('members' in action) && !action.disabled) : undefined;
@@ -129,9 +155,15 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
       {'members' in option ? <GroupedChoice group={option} busy={row.busy} /> : rowButton(option, false)}</Fragment>)}
   </> : null;
   const barAlert = row ? stepNote ?? refusal ?? row.alert : null;
-  const strip = limit ? limit : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payment.production ? explanation.prompt : explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
+  // A payment names what it is for: the card it turns up, or the ability's card, what it does and to what.
+  const paidFor = asked?.shape.shape === 'pay' ? asked.shape.anchor : null, paidEntry = payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined;
+  const turnsUp = paidFor?.anchor === 'object' && /^Turn (?:up|face up)\b/.test(explanation?.name ?? '') ? cardAt(paidFor.object)?.hiddenFace?.name : undefined;
+  const payName = payment.production ? explanation?.prompt : turnsUp ? `Turn up ${turnsUp}`
+    : paidEntry?.ability?.text && autopilot.topSource ? abilitySays(autopilot.topSource, paidEntry.ability.text, autopilot.topCard?.onStack?.targets?.map(({ label }) => label) ?? []) : explanation?.name;
+  const always = !stage.browsed && row?.yes ? autopilot.always : null;
+  const strip = limit ? limit : !stage.browsed && !row?.cancelLast && payment.produce && payment.shape && explanation && !payment.equivalent ? <PaymentStrip name={payName ?? explanation.name} prompt={explanation.prompt} cancelLabel={explanation.cancel}
     shape={payment.shape} payment={payment} then={explanation.then} label={payment.payLabel} clearable={!!payment.edited?.picks?.length || !!payment.produce.tapped.length} pool={model.player.pool}
-    entry={payment.payStack && !payment.payResolving ? autopilot.topEntry : undefined} view={view} cardAt={cardAt} makers={payment.payment?.makers}
+    entry={paidEntry} view={view} cardAt={cardAt} makers={payment.payment?.makers}
     pay={payment.payable ? payment.pay : null} auto={payment.auto}
     undo={payment.undo} cancel={payment.cancel} busy={!payment.ready} alert={payment.attention} retry={payment.retryAdvice}
     insufficient={payment.insufficient} waterbend={payment.waterbend} alternative={payment.alternative ?? null} redeclare={payment.production?.exit ? { label: payment.production.finish, onSelect: redeclare } : null} proceed={payment.proceed ? {
@@ -140,16 +172,17 @@ export function useLiveDecisionBand(input: LiveDecisionBandInput) {
     } : null} /> : row ? <TableDecisionBar label={row.name} busy={row.busy}
       // A row of other commits under the same request, as the opening hand's
       // after the setup row its draft was not ready for, measures again.
-      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}`}
-      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name && <PlayManaText text={row.name} />} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
+      layoutKey={`${requestKey}:${state.focus ?? ''}:${row.layout ?? ''}:${commits.map((action) => action.id).join()}:${always ? 'always' : ''}:${passiveNudge ? 'nudge' : ''}`}
+      name={!row.progress && !barAlert && row.prompt && saysName(row.prompt, row.name) ? null : row.name && <PlayManaText text={row.name} />} progress={row.aside ? <TableSetAsideMark count={row.aside} /> : row.progress} prompt={row.passive && waiting.length ? <>Waiting for <WaitingFor people={waiting} /></> : row.prompt ? <PlayManaText text={row.prompt} /> : null} promptTitle={row.about ?? row.prompt}
       alert={barAlert} options={rowOptions} note={row.note && <span className={row.steadyNote ? styles.steadyNote : undefined}><PlayManaText text={row.note} /></span>} trayed={row.trayed || !!row.find} shut={row.shut} trayLabel={row.trayLabel}
       find={row.find && <TableActionFind key={requestKey} start={row.find.start} label={`Find: ${row.prompt}`} value={row.find.text} count={row.find.count} onChange={row.find.onChange} />}
-      commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : null}
-      stack /> : null;
+      commits={commits.length ? commits.map((action) => rowButton(action, action.id === row.primary)) : passiveNudge}
+      extra={always && <Always of={always} busy={row.busy} onTake={autopilot.takeAnswer} />}
+      stack /> : away.length ? <AwayBar people={away} company={company} /> : waiting.length ? <WaitingBar people={waiting} nudge={nudge} /> : null;
   const prompt = strip || notes ? <>{strip}{notes && <TableActions className={strip ? `${styles.row} ${styles.over}` : styles.row} label="Table status">{notes}</TableActions>}</> : null;
   // In play the band is always there, at one height, so nothing in it moves the cards.
   const band = model.handReveal === 'full' ? prompt : <div className={styles.band}>{prompt}</div>;
   // Pass shows "Space" only while Space presses it, not a row's button or nothing at all.
   const passIdle = bar.primary.kind === 'pass' && !bar.primary.disabled && (!spacePass || space !== spacePass);
-  return { band, passIdle, deciding: !!strip || (bar.primary.kind === 'status' && !!bar.primary.move) };
+  return { band, passIdle, deciding: !!strip && !((away.length || waiting.length) && !row) || (bar.primary.kind === 'status' && !!bar.primary.move) };
 }

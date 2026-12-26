@@ -5,9 +5,11 @@
 //! - `step`: evaluated step performability, dispatch, life changes, and tapping.
 
 use super::*;
+use mtg_contracts::kir::Next;
 
 mod amounts;
 mod continuous;
+pub(super) use continuous::added_subtypes;
 mod players;
 mod step;
 
@@ -140,7 +142,7 @@ fn complete_evaluated(
 /// CR 603.12, 603.12a: the action of the named step `id`, just before the
 /// trigger, was performed when its result amount is positive: tokens created
 /// (CR 111.1), cards milled (CR 701.17b), counters put, objects moved, and so
-/// on (`kir::performed_producer`). A declined
+/// on (`kir::you_did`). A declined
 /// "may" leaves no result. One instruction is one occurrence, so the trigger
 /// fires once, on the result's first event.
 fn collect_reflexive_step(
@@ -160,7 +162,7 @@ fn collect_reflexive_step(
         let event = (result.events.first().cloned()).ok_or("a payment without its event")?;
         let gone = (result.objects.first()).and_then(|object| object.last_known.clone());
         let x = result.amount.clone();
-        return txn.collect_reflexive_paid(event, gone, x);
+        return txn.collect_reflexive_paid(task, event, gone, x);
     }
     if (result.amount.as_ref()).is_none_or(|amount| *amount <= Quantity::zero()) {
         return Ok(());
@@ -174,9 +176,12 @@ fn collect_reflexive_step(
     // CR 614.6: a keyword action is performed wherever a replacement sent
     // what it moved, so only a move to a zone where the trigger finds its
     // object reads its one movement.
-    let Some(to) = txn.kept_verb(task, id)?.and_then(kir::performed_movement) else {
+    let Some(to) = txn
+        .kept_verb(task, id)?
+        .and_then(|verb| verb.row().arrival().cloned())
+    else {
         let event = (result.events.first().cloned()).ok_or("performed step without an event")?;
-        return txn.collect_reflexive_performed(event, None);
+        return txn.collect_reflexive_performed(task, event, None);
     };
     let to = result_zone(&to)?;
     let ([event], [member]) = (result.events.as_slice(), result.objects.as_slice()) else {
@@ -195,7 +200,7 @@ fn collect_reflexive_step(
         })
         .cloned()
         .ok_or("missing actual for reflexive move")?;
-    txn.collect_reflexive_performed(event, Some(actual))
+    txn.collect_reflexive_performed(task, event, Some(actual))
 }
 
 /// The one zone a step's objects reach, where it is fixed.
@@ -208,17 +213,48 @@ pub(in crate::engine) fn result_zone(zone: &ZoneExpr) -> Result<Zone, String> {
     }
 }
 
-/// CR 400.7: whether an object may be found where the step put it. With no
-/// zone named (a mill, CR 701.17c), it is found only in a public one, its
-/// owner's graveyard or exile under a replacement (CR 614.1a), never face
-/// down.
-fn in_result_zone(reached: Option<&ZoneExpr>, object: &Object) -> bool {
-    match reached {
-        None => {
-            matches!(object.zone, Zone::Graveyard { .. })
-                || (object.zone == Zone::Exile && object.exiled_face_down.is_none())
+/// CR 400.7: whether an object may be found where a step that names no zone
+/// put it (a mill, CR 701.17c): its owner's graveyard, or exile under a
+/// replacement (CR 614.1a), never face down.
+fn in_public_zone(object: &Object) -> bool {
+    matches!(object.zone, Zone::Graveyard { .. })
+        || (object.zone == Zone::Exile && object.exiled_face_down.is_none())
+}
+
+/// CR 614.6: where a member must have been put to be one of a step's objects
+/// "put into [zone] this way".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResultPlace {
+    Graveyards,
+    One(Zone),
+}
+
+impl ResultPlace {
+    pub(super) fn is(self, zone: Zone) -> bool {
+        match self {
+            Self::Graveyards => matches!(zone, Zone::Graveyard { .. }),
+            Self::One(place) => zone == place,
         }
-        Some(fixed) => result_zone(fixed).is_ok_and(|expected| object.zone == expected),
+    }
+}
+
+/// The place `reached` names now, its player read as the step reads it.
+pub(super) fn result_place(
+    txn: &RulesTxn,
+    task: &Task,
+    reached: &ZoneExpr,
+) -> Result<Resolved<ResultPlace>, String> {
+    let owned = |of, zone: fn(PlayerId) -> Zone| {
+        Ok(match txn.measured_player(task, of)? {
+            Resolved::Present(owner) => Resolved::Present(ResultPlace::One(zone(owner))),
+            Resolved::Absent(reason) => Resolved::Absent(reason),
+        })
+    };
+    match reached {
+        ZoneExpr::Graveyards => Ok(Resolved::Present(ResultPlace::Graveyards)),
+        ZoneExpr::Graveyard { of } => owned(of, |owner| Zone::Graveyard { owner }),
+        ZoneExpr::Hand { of } => owned(of, |owner| Zone::Hand { owner }),
+        fixed => Ok(Resolved::Present(ResultPlace::One(result_zone(fixed)?))),
     }
 }
 
@@ -241,10 +277,7 @@ pub(in crate::engine) fn measured_object(
     let entry = txn.entry(frame.stack_id)?;
     match object {
         Ref::Source => txn.source_facts(entry).map(Some),
-        Ref::AttachedTo => txn
-            .source_host(entry)?
-            .map(|host| txn.object_before(host))
-            .transpose(),
+        Ref::AttachedTo => txn.host_facts(entry),
         // CR 113.7a, 608.2h: the grantor as it is now, or as last known.
         Ref::Grantor => {
             let record = entry
@@ -257,14 +290,10 @@ pub(in crate::engine) fn measured_object(
             ))
         }
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Objects,
             ..
-        } => txn
-            .paid_cost_object(entry)
-            .cloned()
-            .map(Some)
-            .ok_or_else(|| "missing paid cost result".into()),
+        } => txn.measured_payment(entry, *term).map(Some),
         Ref::EventObject { role } => entry.kind.event_binding()?.measured_object(txn, *role),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect
@@ -281,7 +310,7 @@ pub(in crate::engine) fn measured_object(
         // before the move, or for a card that left a hidden zone, as it
         // was revealed in its destination.
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             side,
         } => {
@@ -423,7 +452,10 @@ fn evaluated_object(
         // CR 400.7f, 603.6e: the card the Aura became; a return onto the
         // battlefield reads only its controller's own graveyard, as
         // "from your graveyard" says.
-        Ref::SourceSuccessor => match txn.source_successor(entry)? {
+        Ref::Past {
+            of: Past::Next { of: Next::Source },
+            ..
+        } => match txn.source_successor(entry)? {
             Some(card)
                 if entry.kind.activated().is_some()
                     || !onto_battlefield(txn, task)?
@@ -434,11 +466,11 @@ fn evaluated_object(
             _ => return Ok(Resolved::Absent(AbsentReason::NoEventMember)),
         },
         Ref::Past {
-            of: Past::Cost,
+            of: Past::Cost { term },
             role: StepRole::Objects,
             ..
         } => {
-            txn.paid_cost_object(entry)
+            txn.paid_cost_object(entry, *term)
                 .ok_or("missing paid cost result")?
                 .object
         }
@@ -466,7 +498,7 @@ fn evaluated_object(
         // CR 400.7j, 608.2c: the one object an earlier step acted on, where
         // that step put it.
         Ref::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             role: StepRole::Objects,
             ..
         } => match txn.live_result(task, *id, None, &Pred::default())? {
@@ -502,20 +534,21 @@ fn evaluated_objects(
             Resolved::Present(id) => vec![id],
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
-        SetExpr::Matching { .. } | SetExpr::LinkedExile { .. } => {
+        SetExpr::Matching { .. }
+        | SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        } => {
             return txn.evaluated_set(task, set);
         }
         SetExpr::DamageSources { .. } => txn.control_objects(task, set)?,
-        SetExpr::Pool { .. } => txn.control_objects(task, set)?,
+        SetExpr::Pool { .. }
+        | SetExpr::Past {
+            of: Past::Event { .. },
+            ..
+        } => txn.control_objects(task, set)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
-        SetExpr::EventMembers { role } => {
-            let entry = txn.entry(txn.kernel_root()?.stack_id)?;
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
-                return Err("event members outside a triggered ability".into());
-            };
-            witness.live_event_members(txn, *role)?
-        }
         // CR 400.7, 702.26b: those still on the battlefield, and creatures.
         SetExpr::TappedFor { .. } => {
             let mut members = txn.tapped_for()?;
@@ -529,18 +562,24 @@ fn evaluated_objects(
             members
         }
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached,
             filter,
         } => return txn.live_result(task, *id, reached.as_ref(), filter),
-        SetExpr::Past { of: Past::Cost, .. } => {
-            return Err("the paid objects have no evaluated set".into());
+        set if let Some(shown) = set.shown_cards() => txn.revealed_objects(task, shown)?,
+        SetExpr::Past { .. } => return Err("a past no set reads".into()),
+        SetExpr::Without { from, less } => {
+            let mut rest = match txn.evaluated_objects(task, from)? {
+                Resolved::Present(objects) => objects,
+                absent => return Ok(absent),
+            };
+            for set in less {
+                if let Resolved::Present(taken) = txn.evaluated_objects(task, set)? {
+                    rest.retain(|object| !taken.contains(object));
+                }
+            }
+            rest
         }
-        SetExpr::Revealed {
-            var,
-            filter,
-            except,
-        } => txn.revealed_objects(task, *var, filter, *except)?,
         // CR 608.2b-c, 700.1: each part read as the verb reads it alone; a
         // part with no member adds none. An object two parts name is acted
         // on once.
@@ -574,13 +613,21 @@ fn live_result(
     let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(Resolved::Present(vec![]));
     };
+    let reached = match reached
+        .map(|zone| result_place(txn, task, zone))
+        .transpose()?
+    {
+        None => None,
+        Some(Resolved::Present(place)) => Some(place),
+        Some(Resolved::Absent(reason)) => return Ok(Resolved::Absent(reason)),
+    };
     // CR 603.7c: a trigger finds what it took only where it was put, in any
     // zone.
     if let Some(taken) = txn.taken_entry(txn.kernel_root()?, id)? {
         let mut live: Vec<_> = taken.live(txn).collect();
         live.retain(|id| {
             txn.current(*id)
-                .is_ok_and(|object| reached.is_none_or(|zone| in_result_zone(Some(zone), object)))
+                .is_ok_and(|object| reached.is_none_or(|place| place.is(object.zone)))
         });
         return is.among(txn, live).map(Resolved::Present);
     }
@@ -606,11 +653,13 @@ fn live_result(
                         && match reached {
                             None => {
                                 moved.is_none()
-                                    || in_result_zone(None, object)
+                                    || in_public_zone(object)
                                     || object.present_on_battlefield()
                             }
-                            Some(ZoneExpr::Battlefield) => object.present_on_battlefield(),
-                            reached => in_result_zone(reached, object),
+                            Some(ResultPlace::One(Zone::Battlefield)) => {
+                                object.present_on_battlefield()
+                            }
+                            Some(place) => place.is(object.zone),
                         }
                         // CR 111.7: a token that left ceases to exist.
                         && (moved.is_none()
@@ -629,10 +678,15 @@ fn counted_objects(
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
     Ok(Resolved::Present(match set {
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached,
             filter,
         } => return txn.result_cards(task, *id, filter, reached.as_ref()),
+        // CR 608.2h: how many were shown, not how many are still there.
+        set if let Some(shown) = set.shown_cards() => {
+            let shown = txn.shown_before(task, shown)?.into_iter();
+            shown.map(|(id, _)| id).collect()
+        }
         SetExpr::Union { parts } => {
             let mut objects = vec![];
             for part in parts {

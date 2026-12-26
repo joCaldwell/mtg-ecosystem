@@ -38,7 +38,11 @@ impl Walk<'_, '_> {
             } => Ok(()),
             player
                 if !single
-                    && (player.is_opponents_of_you() || *player == PlayerExpr::EachPlayer) =>
+                    && (player.is_opponents_of_you()
+                        || matches!(
+                            player,
+                            PlayerExpr::EachPlayer | PlayerExpr::Targets { .. }
+                        )) =>
             {
                 Ok(())
             }
@@ -124,6 +128,36 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
+    /// Whether `verb` may stand here, inside another instruction.
+    pub(super) fn may_nest(&self, verb: &Verb) -> Result<(), KirError> {
+        let row = verb.row();
+        if !row.lasts {
+            return Ok(());
+        }
+        // CR 611.2c: one effect for each chosen object, which it saves, so its
+        // origin needs no binding.
+        let chosen = matches!(
+            row.on(),
+            Some(SetExpr::Pool {
+                pool: Ref::BoundVar { .. }
+            })
+        );
+        if chosen && (matches!(verb, Verb::Continuous(_)) || !self.iterated) {
+            return Ok(());
+        }
+        self.nested_durable(verb)?;
+        match row.on() {
+            // CR 115.1d: the direct executor retains announced slot order in
+            // the effect capture. The nested executor normalizes a set.
+            Some(SetExpr::Targets { slots })
+                if matches!(verb, Verb::Continuous(_)) && slots.len() > 1 =>
+            {
+                unaudited("multiple continuous target slots need a direct instruction")
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// CR 104.4b, 608.2c: an uncapped repeat must end. It continues only
     /// on its body's accepted decision whose action acts on what the
     /// body's first step moved off the top of a library, and no step of
@@ -147,7 +181,7 @@ impl Walk<'_, '_> {
             _ => false,
         };
         let continues_on_taken = matches!(again, Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         } if signatures::kept_step(nodes, *id).and_then(crate::kir::decided_step)
                 .is_some_and(|(decided, _)| acts_on_taken(decided)));
@@ -184,7 +218,7 @@ impl Walk<'_, '_> {
         let graveyard = matches!(set, SetExpr::Matching { zone: ZoneExpr::Graveyard { of }, .. } if of.is_you());
         // CR 607.2a, 608.2f: the linked exiled cards are bound only for
         // their owners to create tokens.
-        let linked = matches!(set, SetExpr::LinkedExile { .. });
+        let linked = set.reads_links();
         if linked && !matches!(body, Node::Do(verb) if verb.creates_for_owners_of(var)) {
             return unaudited("linked exile bound for another step than its owners' creation");
         }
@@ -247,9 +281,10 @@ impl Walk<'_, '_> {
                 self.audit_damage_part(&DamageTo::Objects { set: set.clone() })?;
             }
             let goads = body.any_node(&mut |node| {
-                matches!(node, Node::Do(Verb::DesignateObjects {
-                    on,
-                    designation: ObjectDesignation::Goaded,
+                matches!(node, Node::Do(Verb::Mark {
+                    on: MarkHolder::Objects(on),
+                    name: MarkName::Goaded,
+                    ..
                 }) if *on == pool)
             });
             if goads && !matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())
@@ -265,6 +300,7 @@ impl Walk<'_, '_> {
         }
         if graveyard {
             self.card_pools.push(CardPool {
+                exiled: false,
                 var,
                 hand: false,
                 command: false,
@@ -293,7 +329,13 @@ impl Walk<'_, '_> {
         more: Option<&Amount>,
         in_control: bool,
     ) -> Result<(), KirError> {
-        if in_control || self.iterated || self.repeated || self.random_value {
+        // CR 608.2c: an action done N times stands wherever the action itself
+        // is performed once; its saved address counts the passes.
+        if (in_control && !node.performed_n_times())
+            || self.iterated
+            || self.repeated
+            || self.random_value
+        {
             return unaudited("repeat inside another body");
         }
         let Node::Seq(nodes) = body else {
@@ -371,54 +413,50 @@ impl Walk<'_, '_> {
             self.player(chooser)?;
             return self.control_body(child, true);
         }
-        // CR 608.2d, 800.4a/g: a player may choose to draw. If
-        // that player has left, the draw cannot be performed.
-        let own_draw = matches!(child.verb(), Some(Verb::Draw { player, .. })
-            if player == chooser);
         // CR 107.1c: "up to N" counts only the chooser's own fixed draw.
-        if up_to
-            && !matches!(child, Node::Do(Verb::Draw { player, amount })
-                if player == chooser && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()))
-        {
-            return unaudited("up to N needs the chooser's fixed draw");
+        if up_to {
+            let own = matches!(child, Node::Do(Verb::Draw { player, amount })
+                if player == chooser && amount.as_fixed().is_some_and(|n| *n > Quantity::zero()));
+            if !own {
+                return unaudited("up to N needs the chooser's fixed draw");
+            }
         }
-        let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
-            if copier == chooser);
         if self.target_controller_chooser(chooser) {
-            // CR 608.2h, 800.4a, 800.4g: the last-known controller
-            // of a filtered target may only search or shuffle their
-            // own library. Once they leave, that library left with
-            // them, so skipping the choice deprives no live player.
+            // CR 608.2h, 800.4a: the target's last controller; one who has
+            // left the game does nothing.
             self.player(chooser)?;
-            if !own_draw && !own_copy && !Self::own_library(child, chooser) {
-                return unaudited("target controller choice outside their library");
-            }
         } else {
-            self.control_player(chooser, !own_draw)?;
-            if !own_draw && !own_copy {
-                self.decider(chooser)?;
-            }
-        }
-        // CR 118.3, 608.2d: the continuation decides before asking
-        // whether the action can be started.
-        if !crate::kir::optional_feasible(child) {
-            return unaudited("optional action feasibility");
+            self.control_player(chooser, !up_to)?;
         }
         self.control_body(child, true)
     }
 
-    /// CR 118.12, 609.3: a required action reads as done or impossible, so
-    /// one that could be done in part has no single answer.
+    /// CR 118.12, 609.3: a required action of one player, done as far as it
+    /// can be; "if they can't" asks whether all of it could.
     pub(super) fn attempt(&mut self, actor: &PlayerExpr, child: &Node) -> Result<(), KirError> {
         if self.scan {
             self.player(actor)?;
             return self.control_body(child, true);
         }
         self.control_player(actor, true)?;
-        if actor.is_group() || !crate::kir::attempt_feasible(child) {
-            return unaudited("required action feasibility");
+        if actor.is_group() {
+            return unaudited("a required action of a group");
         }
         self.control_body(child, true)
+    }
+
+    /// CR 608.2c: "for each creature", "for each of those tokens": each
+    /// member is one permanent. [`Self::for_each`] checked any targets.
+    fn loops_permanents(&self, set: &SetExpr) -> bool {
+        self.earlier_permanents(set)
+            || matches!(
+                set,
+                SetExpr::Targets { .. }
+                    | SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }
+            )
     }
 
     pub(super) fn for_each(
@@ -445,7 +483,16 @@ impl Walk<'_, '_> {
                 RefKind::Player
             }
             Domain::Objects { set } => {
-                self.control_set(set)?;
+                self.set(set)?;
+                match set {
+                    // CR 608.2b-c: "for each of those creatures": the legal
+                    // targets, or what an earlier step acted on or made.
+                    SetExpr::Targets { slots } if !self.scan => {
+                        self.battlefield_target_set(slots)?;
+                    }
+                    set if set.kept_id().is_some() => {}
+                    set => self.audit_control_set(set)?,
+                }
                 RefKind::Object
             }
         };
@@ -466,7 +513,7 @@ impl Walk<'_, '_> {
                     && body.any_verb(&mut |verb| {
                         matches!(
                             verb,
-                            Verb::SetCombatRules { rules, .. }
+                            Verb::InstallRule { rule: Rule::Combat { rules, .. }, .. }
                                 if rules.iter().flat_map(CombatRule::players).any(|player| {
                                     matches!(player, PlayerExpr::Is {
                                         who: Ref::BoundVar { id }
@@ -478,7 +525,7 @@ impl Walk<'_, '_> {
                     return unaudited("required defender needs an opponent domain");
                 }
                 let previous = self.player_group.replace(var);
-                let result = if self.direct_sequence_member && node.distributes_tokens() {
+                let result = if self.direct_sequence_member && matches!(body, Node::Do(_)) {
                     self.player_member_body(body, true)
                 } else {
                     self.nested(body, false)
@@ -520,23 +567,32 @@ impl Walk<'_, '_> {
             (Domain::Objects { set }, body)
                 if !in_control && signatures::distributes_object_actions(var, body) =>
             {
-                let board = matches!(
-                    set,
-                    SetExpr::Matching {
-                        zone: ZoneExpr::Battlefield,
-                        ..
-                    }
-                );
+                let board = self.loops_permanents(set);
                 if board {
                     self.permanent_choices.push((var, set.clone(), true));
                 }
+                self.linked_pool = set.reads_links().then_some(var);
                 let result = self.nested(body, false);
+                self.linked_pool = None;
                 if board {
                     self.permanent_choices.pop();
                 }
                 result
             }
-            (Domain::Objects { .. }, _) => self.nested(body, true),
+            // CR 608.2f: one member at a time, each still that permanent.
+            (Domain::Objects { set }, _) => {
+                let board = self.loops_permanents(set);
+                if board {
+                    self.permanent_choices.push((var, set.clone(), true));
+                }
+                self.linked_pool = set.reads_links().then_some(var);
+                let result = self.nested(body, true);
+                self.linked_pool = None;
+                if board {
+                    self.permanent_choices.pop();
+                }
+                result
+            }
         };
         self.bound.pop();
         if result.is_ok()

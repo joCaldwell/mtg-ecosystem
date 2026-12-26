@@ -30,6 +30,31 @@ const COILS: &str = record!("02a8a4e6-2081-4903-81ad-96e5a949dff8");
 fn qualities_and_relations_are_read_where_things_are_described() {
     run_cases(&[
         (
+            "an indexed grant belongs to the enchanted creature",
+            &[record!("97e7ada6-dee1-4bb3-a42d-38a61d946bd4")],
+            "any; 0H Asha's Favor; 0B Grizzly Bears; 0B Plains*3",
+            "play 0 t=1 pay=2..=4",
+            "has_kw 1=first-strike; no_kw 0=first-strike",
+        ),
+        (
+            "an indexed token keyword belongs to the token",
+            &[record!("3eaf1e6b-bf4c-4ea8-83ea-6827470fd802")],
+            "any; 0H Hungry for More; 0B Swamp; 0B Mountain",
+            "play 0 pay=1,2",
+            "has_kw T0=lifelink; zone 0=G0",
+        ),
+        (
+            "zero power exceeds the dead creature's negative power (CR 107.1b, 608.2h)",
+            &[
+                record!(witness_only "f687a746-4807-41d5-848d-4053ddef6a76"),
+                record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
+                record!("9588a7fd-bbe5-4a81-9a7e-d8e8f6c0537d"),
+            ],
+            "any; 0B Moorland Rescuer; 0G Ornithopter; 0H Candy Grapple; 0B Sol Ring; 0B Swamp*2",
+            "cast 2; add_cost 0; t 0; pay 4,5; pickc 3; settle",
+            "zone 0=E; zone 1=G0",
+        ),
+        (
             "only a snow land is found",
             &[INTO_THE_NORTH, SNOW_COVERED_FOREST],
             "any; 0H Into the North; 0B Forest*2; 0L Snow-Covered Forest; 0L Forest; libs Island*6",

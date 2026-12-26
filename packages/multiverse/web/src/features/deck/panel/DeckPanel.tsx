@@ -1,8 +1,11 @@
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../../../app/Preferences.tsx";
 import { Loading } from "../../../ui/index.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import type { deckEdits } from "../../../domain/inbox.ts";
+import { EditCount } from "../../../app/Inbox.tsx";
 import { PANEL_VIEWS, panelViewLabel } from "../panelViews.ts";
 import { BriefPanel } from "./BriefPanel.tsx";
 import { CardPanel } from "./CardPanel.tsx";
@@ -23,7 +26,7 @@ function visibleOrigin(origin: HTMLElement | null, panel: HTMLElement | null) {
     (!sheet || sheet.contains(origin)) ? origin : null;
 }
 
-export function DeckPanel() {
+export function DeckPanel({ edits }: { edits: ReturnType<typeof deckEdits> }) {
   const ui = useDeckUi();
   const state = useDeckState();
   // Tabs appear once they have something to say (DESIGN.md, Deck panel): checks,
@@ -31,8 +34,12 @@ export function DeckPanel() {
   // once an agent is connected or they hold something. The open tab stays.
   const { hasAgent, hasMemories } = usePreferences();
   const filled = state.cards.some(card => card.role !== "commander");
+  // Brackets are a commander deck's (formats.json), so the tab goes with its format.
+  const power = !!formatOf(state.deck.format).commanders || edits.power.length > 0;
+  useEffect(() => { if (!power && ui.tab === "power") ui.setTab("brief"); }, [power, ui.tab]);
   const shown = PANEL_VIEWS.filter(({ id }) => {
-    if (state.deck.id < 0 && (id === "power" || id === "memories")) return false;
+    if (id === "power" && !power || state.deck.id < 0 && (id === "power" || id === "memories")) return false;
+    if (id === "power" && edits.power.length) return true;
     if (id === ui.tab) return true;
     if (id === "checks" || id === "power" || id === "history") return filled;
     return id !== "memories" || hasAgent || hasMemories;
@@ -46,6 +53,7 @@ export function DeckPanel() {
   const links = useRef(new Map<string, HTMLButtonElement>());
   const back = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const [reviewHeader, setReviewHeader] = useState<HTMLDivElement | null>(null);
   const reviewBody = useRef<HTMLDivElement>(null);
   const cardBody = useRef<HTMLDivElement>(null);
   const deckScroll = useRef(0);
@@ -101,14 +109,14 @@ export function DeckPanel() {
     {showTabs && <div className={styles.navigation}>
       <nav ref={navigation} className={styles.links} aria-label="Deck panel views">
         {shown.map(item => <button key={item.id} type="button" ref={node => { if (node) links.current.set(item.id, node); else links.current.delete(item.id); }} aria-current={ui.tab === item.id ? "true" : undefined} onClick={() => ui.setTab(item.id)}>
-          {item.label}
+          {item.label}{(item.id === "brief" || item.id === "power") && <EditCount count={edits[item.id].length} />}
         </button>)}
       </nav>
     </div>}
     <div ref={body} className={styles.body} role="region" aria-label={panelViewLabel(ui.tab)} tabIndex={0} hidden={!showTabs} inert={!showTabs} data-panel-body={showTabs || undefined} onScroll={event => { if (showTabs) deckScroll.current = event.currentTarget.scrollTop; }}>
-      {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel /></div>}
+      {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel edits={edits.brief} /></div>}
       {ui.tab !== "brief" && <Suspense fallback={<Loading />}>
-        {ui.tab === "power" ? <PowerPanel />
+        {ui.tab === "power" ? <PowerPanel edits={edits.power} />
           : ui.tab === "stats" ? <StatsPanel />
           : ui.tab === "checks" ? <ChecksPanel checks={state.checks} />
           : ui.tab === "memories" ? <MemoriesPanel />
@@ -117,12 +125,12 @@ export function DeckPanel() {
     </div>
     {showReview && <div className={styles.reviewHeader}>
       <PanelBack backRef={back} fromReview />
-      <h2>Review changes</h2>
+      <div ref={setReviewHeader} className={styles.reviewActions} />
     </div>}
     {(reviewVisited || ui.reviewing) && <div ref={reviewBody} className={styles.body} role="region" aria-label="Review changes" tabIndex={0}
       hidden={!showReview} inert={!showReview} data-panel-body={showReview || undefined} data-reviewing
       onScroll={event => { if (showReview) reviewScroll.current = event.currentTarget.scrollTop; }}>
-      <Suspense fallback={<Loading />}><ChangeReview heading="h2" embedded /></Suspense>
+      <Suspense fallback={<Loading />}><ChangeReview heading="h2" header={reviewHeader} /></Suspense>
     </div>}
     {ui.openCard && (ui.openCard.token
       ? <Suspense fallback={<Loading />}><TokenPanel key={ui.openCard.oracleId} token={ui.openCard} backRef={back} bodyRef={cardBody} /></Suspense>

@@ -113,20 +113,29 @@ fn printed_keyword_mana(
     crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())
 }
 
-/// CR 702.35a: "Madness [cost]"'s one fixed mana cost.
-pub(in crate::compose) fn madness(
+/// CR 702.35a, 702.94a: the cost of "Madness [cost]" or "Miracle [cost]", with
+/// an {X} the card announces (CR 107.3a).
+pub(in crate::compose) fn later_cost(
     keyword: &ast::KeywordInstance,
-    text: &str,
-) -> Result<ManaCost, Failure> {
-    keyword_mana(keyword, "Madness", text)
-}
-
-/// CR 702.94a: "Miracle [cost]"'s one fixed mana cost.
-pub(in crate::compose) fn miracle(
-    keyword: &ast::KeywordInstance,
-    text: &str,
-) -> Result<ManaCost, Failure> {
-    keyword_mana(keyword, "Miracle", text)
+    line: &SourceLine,
+    announces_x: bool,
+) -> Result<kir::Cost, Failure> {
+    let cost = match single_mana(keyword) {
+        Some(_) => {
+            let name = &keyword.keyword;
+            let prefix = format!("{}{} ", name[..1].to_uppercase(), &name[1..]);
+            let mana = printed_keyword_mana(keyword, &prefix, &line.text)?;
+            kir::Cost::of(Some(mana), vec![])
+        }
+        None => costs::keyword(keyword, line)?,
+    };
+    if cost.mana.is_none() || cost.xs() > 0 && !announces_x {
+        return Err(unsupported(
+            "keyword",
+            format!("keyword:{}:cost", keyword.keyword),
+        ));
+    }
+    Ok(cost)
 }
 
 /// CR 702.143a: "Foretell [cost]" means "During your turn, you may pay {2}
@@ -194,6 +203,29 @@ pub(super) fn single_mana(keyword: &ast::KeywordInstance) -> Option<String> {
         [ast::Cost::Mana(mana)] if mana.multiplier.is_none() => Some(printed_mana(&mana.symbols)),
         _ => None,
     }
+}
+
+/// CR 702.187c: "you may play this card from your graveyard if you discarded it
+/// this turn", a land's mayhem.
+pub(in crate::compose) fn land_mayhem(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<StaticAbility, Failure> {
+    if text != "Mayhem" || !parameters(keyword).is_empty() {
+        return Err(unsupported("keyword", "keyword:mayhem:printed"));
+    }
+    let you = PlayerExpr::static_controller();
+    Ok(StaticAbility {
+        functioning_zone: FunctioningZone::Graveyard,
+        effect: StaticEffect::Rule {
+            rule: kir::Rule::Permit(kir::Permit::new(
+                kir::SetExpr::source(),
+                you,
+                kir::PlayAction::Play,
+            )),
+            condition: Some(kir::HistoryQuery::own_discard().compare(kir::Cmp::AtLeast, 1.into())),
+        },
+    })
 }
 
 /// CR 118.9: an alternative cost of this keyword, paying what its line prints
@@ -265,10 +297,25 @@ pub(in crate::compose) fn permanent_cost(
     })
 }
 
-/// The printed numbers from two.
-pub(super) const NUMBERS: [&str; 9] = [
-    "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-];
+/// CR 702.138a: a printed or granted escape cost exiles other cards.
+pub(crate) fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), Failure> {
+    let reject = || unsupported("keyword", "keyword:escape:cost");
+    let (filter, count) = costs::chosen_objects(what)
+        .filter(|(_, n)| (2..=10).contains(n))
+        .ok_or_else(reject)?;
+    // "N other cards from your graveyard" (CR 109.1, 404.1).
+    if present_fields(filter) != ["cls", "other", "zone"]
+        || filter.cls != Some(ast::ObjectFilterCls::Card)
+        || filter.other != Some(true)
+        || !filter.zone.as_deref().is_some_and(costs::your_graveyard)
+    {
+        return Err(reject());
+    }
+    let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), count)
+        .from(kir::CostCardZone::Graveyard)
+        .another(true);
+    Ok((count, exiled))
+}
 
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
 /// graveyard.", printed exactly; other escape costs reject.
@@ -292,15 +339,8 @@ pub(in crate::compose) fn escape(
     else {
         return Err(reject());
     };
-    let (filter, count) = costs::chosen_objects(what)
-        .filter(|(_, n)| (2..=10).contains(n))
-        .ok_or_else(reject)?;
-    // "N other cards from your graveyard" (CR 109.1, 404.1).
-    if present_fields(filter) != ["cls", "other", "zone"]
-        || filter.cls != Some(ast::ObjectFilterCls::Card)
-        || filter.other != Some(true)
-        || !filter.zone.as_deref().is_some_and(costs::your_graveyard)
-        || keyword.filter.is_some()
+    let (count, exiled) = escape_exile(what)?;
+    if keyword.filter.is_some()
         || text
             != format!(
                 "Escape\u{2014}{}, Exile {} other cards from your graveyard.",
@@ -311,9 +351,6 @@ pub(in crate::compose) fn escape(
         return Err(reject());
     }
     let mana = crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())?;
-    let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), count)
-        .from(kir::CostCardZone::Graveyard)
-        .another(true);
     Ok(opening(
         alternative_paying(CastKeyword::Escape, mana, vec![CostTerm::Things(exiled)]),
         CastZone::Graveyard,
@@ -572,8 +609,8 @@ pub(in crate::compose) fn mode_cost_instance(
                 });
             };
             if cohort.group_constraints.iter().flatten().any(|constraint| {
-                matches!(constraint, ast::GroupConstraint::AttributeSum(sum)
-                    if sum.attribute == ast::ObjectFilterImplicitComparisonAttribute::Power)
+                matches!(constraint, ast::Compared::Total(sum)
+                    if sum.attribute == ast::ComparedRanksAttribute::Power)
             }) {
                 return refuse("minimum_power");
             }

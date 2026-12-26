@@ -1,9 +1,12 @@
 //! Static membership, devotion and pre-entry readers (`static_members`).
-use mtg_contracts::kir::{Atom, Cond, Layer, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{Atom, Cond, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr};
 use mtg_contracts::{Color, Quantity};
 
+use crate::engine::ability_layers::Maker;
 use crate::engine::described::Named;
-use crate::engine::{Binder, Object, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::engine::triggers::SharedValues;
+use crate::engine::{AttachmentHost, Binder, Object, ObjectId, PlayerId, RulesTxn, Zone};
+use crate::query::CharacteristicsFacts;
 
 use super::{Holder, ReadAt};
 
@@ -26,7 +29,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn static_members<'a>(
         &'a self,
-        source: &'a Object,
+        source: Maker<'a>,
         set: &SetExpr,
         at: ReadAt<'a>,
         bound: Bound<'_>,
@@ -72,7 +75,7 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn static_condition(
         &self,
-        source: &Object,
+        source: Maker<'_>,
         condition: &Cond,
         at: ReadAt<'_>,
     ) -> Result<bool, String> {
@@ -92,7 +95,7 @@ fn objects_for_static_counts(txn: &RulesTxn) -> impl Iterator<Item = &Object> {
 
 fn static_members<'a>(
     txn: &'a RulesTxn,
-    source: &'a Object,
+    source: Maker<'a>,
     set: &SetExpr,
     at: ReadAt<'a>,
     bound: Bound<'_>,
@@ -100,7 +103,7 @@ fn static_members<'a>(
     let (zone, filter) = match set {
         SetExpr::One {
             object: Ref::Source,
-        } => return Ok(vec![source]),
+        } => return Ok(source.object().into_iter().collect()),
         SetExpr::Matching { zone, filter } => (zone, filter),
         _ => return Err("static ability's set has no reader".into()),
     };
@@ -117,24 +120,65 @@ fn static_members<'a>(
         Some(one) => one == player,
         None => txn.static_player(of, txn.seats(source), player),
     };
+    // CR 611.3a: the permanent a change is read for, or the host.
+    let thing = |object: &Ref| match object {
+        Ref::Source => source.id(),
+        Ref::AttachedTo => source
+            .object()?
+            .attached_to
+            .and_then(AttachmentHost::object),
+        Ref::BoundVar { id } => bound.iter().rev().find_map(|(var, named)| match named {
+            Named::Object(object) if var == id => Some(*object),
+            _ => None,
+        }),
+        _ => None,
+    };
     // "An opponent controls": each opponent is asked in turn.
-    let mut controllers = vec![];
+    let (mut controllers, mut others, mut shared) = (vec![], vec![], vec![]);
     let mut filter = std::borrow::Cow::Borrowed(filter);
-    if !bound.is_empty() {
-        filter.to_mut().0.retain(|atom| {
-            let one = match atom {
-                Atom::ControlledBy { player } => named(player),
-                _ => None,
-            };
-            controllers.extend(one);
-            one.is_none()
-        });
+    let reads_bound = |atom: &Atom| match atom {
+        Atom::ControlledBy { player } => named(player).is_some(),
+        Atom::IsNot { object }
+        | Atom::SharesValue {
+            set: SetExpr::One { object },
+            ..
+        } => thing(object).is_some(),
+        _ => false,
+    };
+    if filter.0.iter().any(reads_bound) {
+        for atom in &filter.0 {
+            match atom {
+                Atom::ControlledBy { player } => controllers.extend(named(player)),
+                Atom::IsNot { object } => others.extend(thing(object)),
+                Atom::SharesValue {
+                    characteristic,
+                    set: SetExpr::One { object },
+                } if let Some(one) = thing(object) => {
+                    let facts =
+                        txn.facts_at(at, txn.current(one)?, characteristic.needs(), None)?;
+                    let values = facts.into_characteristics();
+                    shared.push((
+                        *characteristic,
+                        SharedValues::of_characteristics(
+                            *characteristic,
+                            std::iter::once(&*values),
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        filter.to_mut().0.retain(|atom| !reads_bound(atom));
     }
     let mut members = vec![];
     for target in txn.objects_for_static_counts() {
         let there = match (zone, target.zone) {
             (ZoneExpr::Battlefield, _) => target.present_on_battlefield(),
             (ZoneExpr::Graveyards, Zone::Graveyard { .. }) => true,
+            // CR 406.3a: only its owner is known of a card exiled face down.
+            (ZoneExpr::Exile, Zone::Exile) => {
+                target.exiled_face_down.is_none() || shared.is_empty() && filter.asks_owner()
+            }
             (ZoneExpr::Graveyard { of }, Zone::Graveyard { owner })
             | (ZoneExpr::Hand { of }, Zone::Hand { owner }) => is(of, owner),
             _ => false,
@@ -144,13 +188,22 @@ fn static_members<'a>(
             || target.zone != Zone::Battlefield
                 && txn.state.rules.tokens.contains_key(&target.id.card)
             || controllers.iter().any(|one| *one != target.controller)
+            || others.contains(&target.id)
         {
             continue;
         }
         if filter.is_empty()
             || txn.described_at(&filter, Holder::of(txn, source), target, at, None)?
         {
-            members.push(target);
+            let mut alike = true;
+            for (what, values) in &shared {
+                let facts = txn.facts_at(at, target, what.needs(), None)?;
+                let own = facts.into_characteristics();
+                alike &= values.shared_by(&CharacteristicsFacts(&own));
+            }
+            if alike {
+                members.push(target);
+            }
         }
     }
     Ok(members)
@@ -179,11 +232,14 @@ fn entry_candidates(
 ) -> Result<Vec<ObjectId>, String> {
     let mut candidates = vec![];
     for target in txn
-        .battlefield_static_sources(None)
-        .filter(|target| target.id.card != entrant.id.card)
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|target| target.present_on_battlefield() && target.id.card != entrant.id.card)
     {
-        let at = ReadAt::Below(Layer::Color);
-        if txn.described_at(filter, Holder::of(txn, entrant), target, at, None)? {
+        let at = ReadAt::Now;
+        if txn.described_at(filter, Holder::of(txn, entrant.into()), target, at, None)? {
             candidates.push(target.id);
         }
     }
@@ -192,7 +248,7 @@ fn entry_candidates(
 
 fn static_condition(
     txn: &RulesTxn,
-    source: &Object,
+    source: Maker<'_>,
     condition: &Cond,
     at: ReadAt<'_>,
 ) -> Result<bool, String> {

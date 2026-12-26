@@ -149,10 +149,13 @@ fn next_checked(g: &mut Game) -> Decision<Rules> {
 /// Use the same priority action for a command and its can_ assertion.
 #[track_caller]
 pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
+    // `@<src>` names the permission a play uses.
+    let (arg, under) = match arg.split_once('@') {
+        Some((card, source)) => (card, Under::name(Some(resolve_obj(g, source)), 0)),
+        None => (arg, None),
+    };
     if cmd == "cast_grant" {
-        let (card, source) = arg
-            .split_once('@')
-            .map_or((arg, None), |(c, s)| (c, Some(resolve_obj(g, s))));
+        let card = arg;
         let (card, face) = match card.split_once('.') {
             Some((c, "back")) => (c, CardFace::Back),
             Some((c, "front")) => (c, CardFace::Front),
@@ -161,7 +164,7 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         return Action::CastGranted {
             card: resolve_obj(g, card),
             face: face.into(),
-            source,
+            under,
         };
     }
     if cmd == "act" {
@@ -178,10 +181,13 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         "cast" => Action::Cast { card: object },
         "cast_back" => Action::CastBackFace { card: object },
         "cast_fused" => Action::CastFused { card: object },
-        "cast_down" => Action::CastFaceDown { card: object },
+        "cast_down" => Action::CastFaceDown {
+            card: object,
+            under,
+        },
         "exile_hand" => Action::ExileFromHand { card: object },
-        "land" => Action::PlayLand { object },
-        "land_back" => Action::PlayLandBackFace { object },
+        "land" => Action::PlayLand { object, under },
+        "land_back" => Action::PlayLandBackFace { object, under },
         "mana" => Action::ActivateMana { object },
         "face_up" | "face_up_cost" => Action::TurnFaceUp {
             object,
@@ -190,7 +196,7 @@ pub(super) fn priority_action(g: &Game, cmd: &str, arg: &str) -> Action<Rules> {
         // CR 709.5e: `unlock_left`/`unlock_right` open that door.
         "unlock_left" | "unlock_right" => Action::UnlockDoor {
             permanent: object,
-            half: [DoorHalf::Left, DoorHalf::Right][usize::from(cmd == "unlock_right")],
+            half: [SplitHalf::Left, SplitHalf::Right][usize::from(cmd == "unlock_right")],
         },
         _ => panic!("unknown priority action {cmd}"),
     }
@@ -232,6 +238,16 @@ fn run_action_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
     true
 }
 
+fn hybrid_halves(rest: &str) -> Vec<HybridPayment> {
+    (items(rest))
+        .map(|tok| match tok {
+            "life" | "P" => HybridPayment::PayTwoLife,
+            "2" => HybridPayment::PayTwoGeneric,
+            c => HybridPayment::Mana(parse_color(c)),
+        })
+        .collect()
+}
+
 #[track_caller]
 fn run_payment_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
     match cmd {
@@ -271,13 +287,15 @@ fn run_payment_cmd(g: &mut Game, cmd: &str, rest: &str) -> bool {
         }
         "hyb" => {
             let d = next_checked(g);
-            let payments = items(rest).map(|tok| match tok {
-                "life" | "P" => HybridPayment::PayTwoLife,
-                "2" => HybridPayment::PayTwoGeneric,
-                c => HybridPayment::Mana(parse_color(c)),
-            });
-            let picks = vec![vec![crate::outcome_at(&d, payments.collect())]];
+            let picks = vec![vec![crate::outcome_at(&d, hybrid_halves(rest))]];
             g.reply(&d, Answer::Pick { picks });
+        }
+        // CR 601.2b: the same symbols announced anew while the mana is paid.
+        "announce" => {
+            let d = next_checked(g);
+            let halves = hybrid_halves(rest);
+            let pay = PayAnswer::Announce { halves };
+            g.reply(&d, Answer::Pay { pay });
         }
         "add_cost" => {
             let d = next_checked(g);

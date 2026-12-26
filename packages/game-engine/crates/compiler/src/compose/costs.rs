@@ -6,8 +6,11 @@
 //! pinned 2026-11-06.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 
 pub(crate) mod chosen;
+mod resolving;
+pub(crate) use resolving::price as resolving;
 
 /// CR 701.17a: "Mill N cards" from the payer's own library.
 pub(super) fn mill_term(mill: &ast::CostMill) -> Result<CostTerm, Failure> {
@@ -25,7 +28,7 @@ pub(super) fn exile_top(cost: &ast::Cost) -> Option<Result<CostTerm, Failure>> {
     let ast::ObjectRef::LibraryCards(cards) = &*exile.what else {
         return None;
     };
-    let top = cards.position == ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top;
+    let top = cards.position == ast::ZoneRefPosition::Top;
     (top && exile.from.is_none() && your_zone(&cards.of, ast::Zone::Library)).then(|| {
         Ok(CostTerm::Top {
             exile: true,
@@ -72,6 +75,22 @@ pub(super) fn chosen_quantity(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilt
 /// CR 107.1c: "any number of".
 fn any_number(count: &ast::Amount) -> bool {
     matches!(count, ast::Amount::Chosen(chosen) if chosen.minimum == 0 && chosen.maximum.is_none())
+}
+
+/// CR 107.1c, 601.2b, 602.2b: how many of "any number" are paid is announced
+/// with the rest of a cost everyone who acts pays, as an X is.
+pub(super) fn announced_number(cost: Cost) -> Cost {
+    if cost.announces_x() {
+        return cost;
+    }
+    let mut cost = cost;
+    let any = |term: &&mut CostTerm| term.things().is_some_and(kir::Things::picked_count);
+    if let Some(CostTerm::Things(things)) = cost.terms.iter_mut().find(any)
+        && things.n == CostN::Any
+    {
+        things.n = CostN::X;
+    }
+    cost
 }
 
 /// CR 107.3a: the cost's number is an X its payer announces.
@@ -132,7 +151,7 @@ fn your_zone(zone: &ast::ZoneRef, named: ast::Zone) -> bool {
         position: None,
         depth: None,
         owner: Some(owner),
-    } if *zone == named && matches!(**owner, ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your))
+    } if *zone == named && matches!(**owner, ast::ZoneRefOwner::Your))
 }
 
 /// The symbols of an unmultiplied mana term. "{1} for each ..." has no
@@ -349,6 +368,7 @@ fn printed_term(
         ast::Cost::UntapObjects(_) => term.starts_with("Untap "),
         ast::Cost::Mill(_) => term.starts_with("Mill "),
         ast::Cost::Exert(_) => term.starts_with("Exert "),
+        ast::Cost::Unattach(_) => term.starts_with("Unattach "),
         ast::Cost::Behold(_) => term.starts_with("Behold "),
         ast::Cost::CollectEvidence(evidence) => {
             fixed_count(&evidence.amount).is_some_and(|n| term == format!("Collect evidence {n}"))
@@ -603,6 +623,18 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
             ast::Cost::Exert(exert) if crate::references::names_source(&exert.what) => {
                 source(kir::Act::Exert)
             }
+            ast::Cost::Unattach(unattach)
+                if crate::references::names_source(&unattach.what)
+                    && !crate::references::grantor(&unattach.what) =>
+            {
+                source(kir::Act::Unattach)
+            }
+            ast::Cost::Unattach(unattach) if crate::references::grantor(&unattach.what) => {
+                CostTerm::The {
+                    act: kir::Act::Unattach,
+                    what: kir::Ref::Grantor,
+                }
+            }
             ast::Cost::Mill(mill) => mill_term(mill)?,
             _ if let Some(top) = exile_top(cost) => top?,
             ast::Cost::Mana(printed) => {
@@ -648,12 +680,14 @@ pub(crate) fn activation(costs: &[ast::Cost]) -> Result<Cost, Failure> {
                 let on = if crate::references::names_source(&put.on) {
                     kir::On::The(kir::Ref::Source)
                 } else {
-                    kir::On::One(counter_cost_filter(cost, &put.on)?)
+                    kir::On::One(holder_paying(cost, &put.on)?)
                 };
                 CostTerm::Counters {
                     put: true,
                     on,
-                    kind: Some(crate::operands::object_counter_kind(&put.counter.r#type)?),
+                    kind: kir::CounterPick::Named(crate::operands::object_counter_kind(
+                        &put.counter.r#type,
+                    )?),
                     n: CostN::of(fixed_positive_amount(&put.count)?),
                 }
             }
@@ -726,7 +760,7 @@ pub(crate) fn printed_life(cost: &Cost) -> Result<(), Failure> {
 }
 
 /// CR 601.2h: choose one matching permanent controlled by the payer.
-fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
+fn holder_paying(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
     if crate::references::names_source(subject) {
         return Ok(kir::Pred(vec![Atom::Is {
             object: kir::Ref::Source,
@@ -738,16 +772,12 @@ fn counter_cost_filter(cost: &ast::Cost, subject: &ast::ObjectRef) -> Result<kir
     if filter.control != Some(ast::ObjectFilterControl::You) {
         return Err(unread(cost));
     }
-    let mut filter = filter.clone();
-    filter.control = None;
-    let another = filter.other.take() == Some(true);
-    let mut filter = crate::operands::lower_cost_permanent_filter(&filter)?;
-    if another {
-        filter.0.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        });
-    }
-    Ok(filter)
+    let mut chosen = Printed::cost().describe(filter, Thing::Permanent)?;
+    // CR 118.3: a cost is paid with the payer's own.
+    chosen
+        .0
+        .retain(|atom| !matches!(atom, Atom::ControlledBy { .. }));
+    Ok(chosen)
 }
 
 /// CR 118.3, 601.2h, 602.2b: "Remove [N] [kind] counter(s) from a [quality]
@@ -762,16 +792,18 @@ fn chosen_counter_removal(cost: &ast::Cost, remove: &ast::CostRemoveCounters) ->
     if remove.distributed.is_some() || crate::references::names_source(&remove.from) && !any {
         return None;
     }
-    let filter = counter_cost_filter(cost, &remove.from).ok()?;
+    let filter = holder_paying(cost, &remove.from).ok()?;
     let ast::CostRemoveCountersCount::Amount(count) = &*remove.count else {
         return None;
     };
     let amount = fixed_positive_amount(count).ok()?;
     let counter = match &*remove.counter {
         ast::ObjectFilterCounterConstraintsItemCounter::CounterSpec(spec) => {
-            Some(crate::operands::object_counter_kind(&spec.r#type).ok()?)
+            kir::CounterPick::Named(crate::operands::object_counter_kind(&spec.r#type).ok()?)
         }
-        ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => None,
+        ast::ObjectFilterCounterConstraintsItemCounter::Any if amount == Quantity::from(1) => {
+            kir::CounterPick::Any
+        }
         _ => return None,
     };
     Some(CostTerm::Counters {
@@ -787,8 +819,29 @@ fn blight_term(amount: Quantity) -> CostTerm {
     CostTerm::Counters {
         put: true,
         on: kir::On::One(kir::Pred::creatures()),
-        kind: Some(kir::CounterKind::MinusOneMinusOne),
+        kind: kir::CounterPick::Named(kir::CounterKind::MinusOneMinusOne),
         n: CostN::of(amount),
+    }
+}
+
+/// CR 118.8, 601.2h: whether the payer chooses what `cost` acts on, so its
+/// payment records it. A cost that acts on the source itself has no choice.
+pub(crate) fn takes_chosen(cost: &ast::Cost) -> bool {
+    use ast::ObjectRef::{SelfObject, This};
+    let chosen = |what: &ast::ObjectRef| !matches!(what, This(_) | SelfObject(_));
+    match cost {
+        ast::Cost::Sacrifice(cost) => chosen(&cost.what),
+        ast::Cost::Exile(cost) => chosen(&cost.what),
+        ast::Cost::Return(cost) => chosen(&cost.what),
+        ast::Cost::Discard(cost) => {
+            !matches!(&*cost.what, ast::CostDiscardWhat::ObjectRef(what) if !chosen(what))
+        }
+        ast::Cost::TapObjects(_)
+        | ast::Cost::UntapObjects(_)
+        | ast::Cost::CollectEvidence(_)
+        | ast::Cost::Behold(_)
+        | ast::Cost::Reveal(_) => true,
+        _ => false,
     }
 }
 
@@ -918,7 +971,12 @@ pub(super) fn spell_additional(
                 cost => terms.push(additional_term(cost, line)?),
             }
         }
-        option.price = Cost::of(price, terms).into();
+        let paid = Cost::of(price, terms);
+        option.price = match optional {
+            Some(_) => paid,
+            None => announced_number(paid),
+        }
+        .into();
         Ok::<_, Failure>(option)
     };
     if let ([ast::Cost::Choice(choice)], None, None) =
@@ -1083,7 +1141,7 @@ fn paid_reduction(
     let noun = match present_fields(&of).as_slice() {
         ["cls"] => true,
         ["types"] => {
-            let named = crate::operands::lower_cost_permanent_filter(&of).ok()?;
+            let named = Printed::cost().describe(&of, Thing::Permanent).ok()?;
             cost.filters().eq([&named])
         }
         _ => false,
@@ -1098,6 +1156,6 @@ fn paid_reduction(
 }
 
 pub(super) fn this_spell_cost_paid(condition: &ast::Condition) -> bool {
-    matches!(condition, ast::Condition::Variant28(paid)
+    matches!(condition, ast::Condition::Variant19(paid)
         if matches!(paid.what.as_ref(), ast::ObjectRef::This(source) if source.noun == "spell"))
 }

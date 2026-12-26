@@ -22,7 +22,7 @@ pub trait GameTestkit {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::GrantEffect>,
     ) -> Result<(), String>;
     fn announce_priority_spell(&mut self, player: PlayerId, card: CardId) -> Result<(), String>;
 
@@ -102,20 +102,20 @@ pub trait GameTestkit {
     fn current(&self, id: ObjectId) -> Result<&Object, String>;
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility>;
     /// CR 101.2: the actions `player` cannot take now.
-    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction>;
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::Deed>;
     /// Each mana ability statics grant `object`, by its grant (CR 113.10a).
     fn granted_mana_abilities(
         &self,
         object: ObjectId,
     ) -> Vec<(
-        crate::GrantedAbilityId<ObjectId, crate::EffectKey>,
+        crate::GrantedAbilityId<ObjectId, crate::GrantEffect>,
         ManaAbility,
     )>;
     /// Each activated ability statics grant `object`, by its grant.
     fn granted_activated_abilities(
         &self,
         object: ObjectId,
-    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::EffectKey>>;
+    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::GrantEffect>>;
 
     fn damage_limit(&self) -> usize;
     fn pending_damage(&self) -> Result<&DamageGroup, String>;
@@ -173,7 +173,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String>;
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String>;
     fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String>;
     fn move_object_for(
         &mut self,
@@ -278,7 +278,7 @@ pub trait GameTestkit {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::GrantEffect>,
     ) -> Result<(), String>;
     fn validate_attachment_state(&self) -> Result<(), String>;
     fn validate_cast_permission(&self, player: PlayerId) -> Result<(), String>;
@@ -321,7 +321,7 @@ pub trait GameTestkit {
         id: TriggerId,
     ) -> Result<VisiblePendingTrigger, String>;
     fn visible_player(&self, player: PlayerId) -> Result<VisiblePlayer, String>;
-    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>>;
+    fn pick_route(&self) -> Option<&mtg_contracts::kir::Destination>;
     fn visible_stack(&self, viewer: PlayerId, index: usize) -> Result<VisibleStackEntry, String>;
     fn instruction_cause(&self, frame: &Resolving, source_block: u32)
     -> Result<BatchCause, String>;
@@ -330,7 +330,7 @@ pub trait GameTestkit {
     fn release_detached(&mut self);
 }
 impl GameTestkit for Game {
-    fn pick_route(&self) -> Option<decision_context::PickRoute<'_>> {
+    fn pick_route(&self) -> Option<&mtg_contracts::kir::Destination> {
         RulesTxn::pick_route(self, &self.next_test_decision().reason)
     }
     fn action_hand(&self, player: PlayerId) -> Vec<ObjectId> {
@@ -354,7 +354,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         decision_id: u64,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::GrantEffect>,
     ) -> Result<(), String> {
         RulesTxn::announce_ability(self, player, decision_id, object, ability)
     }
@@ -528,11 +528,11 @@ impl GameTestkit for Game {
                 activated_ability: None,
                 granted: None,
                 permission: None,
-                source_key,
+                source_key: source_key.into(),
                 own_key: None,
                 face: None,
                 stack_id: StackId(0),
-                source: object,
+                source: Some(object),
                 controller: player,
                 source_handles,
                 cursor: 0,
@@ -573,14 +573,14 @@ impl GameTestkit for Game {
     fn current_keywords(&self, object: ObjectId) -> Vec<KeywordAbility> {
         RulesTxn::current_keywords(self, object).unwrap()
     }
-    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::PlayerAction> {
+    fn player_restrictions(&self, player: PlayerId) -> Vec<mtg_contracts::kir::Deed> {
         RulesTxn::player_restrictions_with_sources(self, player, None).unwrap()
     }
     fn granted_mana_abilities(
         &self,
         object: ObjectId,
     ) -> Vec<(
-        crate::GrantedAbilityId<ObjectId, crate::EffectKey>,
+        crate::GrantedAbilityId<ObjectId, crate::GrantEffect>,
         ManaAbility,
     )> {
         RulesTxn::granted_mana_abilities(self, object)
@@ -592,7 +592,7 @@ impl GameTestkit for Game {
     fn granted_activated_abilities(
         &self,
         object: ObjectId,
-    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::EffectKey>> {
+    ) -> Vec<crate::GrantedAbilityId<ObjectId, crate::GrantEffect>> {
         RulesTxn::granted_activated_abilities(self, object)
             .unwrap()
             .into_iter()
@@ -723,7 +723,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         RulesTxn::mixed_mana_choices(self, player, source)
     }
     fn move_object(&mut self, object: ObjectId, destination: Zone) -> Result<MoveOutcome, String> {
@@ -923,7 +923,7 @@ impl GameTestkit for Game {
         &self,
         player: PlayerId,
         object: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::GrantEffect>,
     ) -> Result<(), String> {
         RulesTxn::validate_activation(self, player, object, ability)
     }

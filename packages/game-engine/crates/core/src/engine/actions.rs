@@ -34,6 +34,10 @@ pub enum StackKind {
     },
     Activated {
         ability: ability_layers::ActivatedKey,
+        /// CR 602.5c: which lender gave this instance, apart from the
+        /// face and position that supply its program.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        borrowed: Vec<ability_layers::GrantKey>,
         /// CR 113.7a, 113.10a: a granted ability's grantor as the ability
         /// was activated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,8 +106,27 @@ impl StackKind {
             _ => None,
         }
     }
+    /// CR 602.5c: the grants that passed this ability to its source.
+    pub(super) fn lenders(&self) -> &[ability_layers::GrantKey] {
+        match self {
+            Self::Activated { borrowed, .. } => borrowed,
+            _ => &[],
+        }
+    }
+
+    /// CR 602.5c: the identity that counts uses of this activation.
+    pub(super) fn used_activation(&self) -> Option<ability_layers::ActivatedKey> {
+        match self.lenders().first() {
+            Some(&grant) => Some(ActivatedAbilityIdentity::Granted { grant }),
+            None => self.activated(),
+        }
+    }
     pub fn is_spell(&self) -> bool {
         matches!(self, Self::Spell)
+    }
+    /// CR 603.7, 603.12: a trigger that a resolving object created.
+    pub(super) fn is_followup(&self) -> bool {
+        matches!(self, Self::Triggered { ability, .. } if ability.followup().is_some())
     }
 
     /// CR 113.7a, 113.10a: the grant and grantor face of a granted
@@ -142,14 +165,21 @@ impl StackKind {
         }
     }
 
+    /// CR 113.7a: the aliases of the source when its ability went on the stack.
+    pub(super) fn ability_source_handles(&self) -> Option<&[publish::StoredObjectHandle]> {
+        match self {
+            Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
+                Some(source_handles)
+            }
+            Self::Spell | Self::Body { .. } => None,
+        }
+    }
+
     /// CR 113.7: whether the object that has this granted ability
     /// (`source`, seen as the recorded source handles) granted it itself.
     pub(super) fn own_grant(&self, source: Option<ObjectId>) -> bool {
-        let handles = match self {
-            Self::Activated { source_handles, .. } | Self::Triggered { source_handles, .. } => {
-                source_handles
-            }
-            Self::Spell | Self::Body { .. } => return false,
+        let Some(handles) = self.ability_source_handles() else {
+            return false;
         };
         self.grantor_facts()
             .is_some_and(|grantor| grantor.granted_by(source, handles))
@@ -469,7 +499,13 @@ fn validate_activation(
     {
         return Err("activation restriction is not met".into());
     }
-    activation_life::check_offered_terms(txn, player, object, ability)?;
+    activation_life::check_offered_terms(
+        txn,
+        player,
+        object,
+        payment::grantor_of(&identity),
+        ability,
+    )?;
     for cost in ability.cost().terms.all_things() {
         // CR 601.2f, 602.2b: use the same fixed quote as the announcement.
         // Let the payment window check a cost that still needs an answer,
@@ -507,7 +543,7 @@ fn validate_activation(
         Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[], None)?,
         None => txn.has_required_targets(
             &ability.program,
-            &targets::Targeting::proposed(player, &source, Some(object), None),
+            &targets::Targeting::proposed(player, false, &source, Some(object), None),
         )?,
     } {
         return Err("no eligible ability targets".into());
@@ -568,7 +604,6 @@ fn finish_instruction(
         return txn.finish_evaluated_procedure(frame, outcome);
     }
     frame.entrant_draw = None;
-    frame.fight = None;
     frame.outcomes.push(outcome);
     frame.cursor = frame
         .cursor
@@ -692,17 +727,6 @@ fn validate_resolving_children(
     if frame.entrant_draw.is_some() {
         return Err("unsupported resolving entrant choice".into());
     }
-    if frame.fight.is_some()
-            && !txn.state.rules.frames.iter()
-                .chain(std::iter::once(&txn.state.rules.frame))
-                .any(|retained| matches!(
-                    retained, Frame::SettleBatch { batch } if matches!(
-                        &batch.completion, BatchCompletion::Fight { frame: saved } if saved.as_ref() == frame
-                    )
-                ))
-        {
-            return Err("snapshot fight facts outside their damage frame".into());
-        }
     txn.validate_damage_bindings(entry)?;
     txn.validate_targets(entry)?;
     if entry.id != frame.stack_id
@@ -765,7 +789,7 @@ fn revalidate_actions_departure(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().pending = None;
     }
     txn.revalidate_transfer_departure()?;
-    txn.revalidate_search_departure()
+    Ok(())
 }
 /// The activated abilities on the stack, checked from the work that owns it.
 fn validate_activated_entries(txn: &RulesTxn) -> Result<(), String> {

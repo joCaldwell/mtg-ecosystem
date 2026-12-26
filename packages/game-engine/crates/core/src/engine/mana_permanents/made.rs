@@ -21,6 +21,8 @@ pub(in crate::engine) struct ManaReader<'a> {
     pub last: Option<&'a ObjectBefore>,
     /// The counters the cost removed; none before the cost is paid.
     pub removed: Option<&'a Quantity>,
+    /// The permanent the cost sacrificed.
+    pub(super) given: Option<described::Given<'a>>,
     /// The types the production that triggered this one added (CR 106.12a).
     pub produced: &'a [Color],
     pub(super) lands: Option<&'a CouldProduce>,
@@ -34,6 +36,7 @@ impl<'a> ManaReader<'a> {
             source,
             last: None,
             removed: None,
+            given: None,
             produced: &[],
             lands: None,
         }
@@ -41,7 +44,7 @@ impl<'a> ManaReader<'a> {
 
     /// CR 608.2h: what the game supplies as the mana is added.
     fn asks(&self) -> Binder<'a> {
-        Binder::sourced(self.player, self.source).producing(self.last, self.removed)
+        Binder::sourced(self.player, self.source).producing(self.last, self.removed, self.given)
     }
 
     pub(super) fn paid(a: &'a ManaActivation) -> Result<Self, String> {
@@ -49,6 +52,9 @@ impl<'a> ManaReader<'a> {
         Ok(Self {
             last: Some(&receipt.source),
             removed: receipt.counter_removal.as_ref().map(|paid| &paid.count),
+            given: (receipt.chosen_sacrifice.as_deref())
+                .map(|paid| paid.given(receipt))
+                .transpose()?,
             ..Self::of(a.player, Some(a.source))
         })
     }

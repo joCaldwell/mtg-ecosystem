@@ -25,7 +25,7 @@ impl Walker<'_> {
             .filter(|c| names_choice(chosen, &c.category))
             .collect();
         let entry = match own.as_slice() {
-            [choice] => step_result(&choice.step, StepResultRole::Choice),
+            [choice] => ResolvedRef::Past(Past::Answer(choice.step.clone())),
             [] => match self
                 .linked
                 .iter()
@@ -33,11 +33,10 @@ impl Walker<'_> {
                 .collect::<Vec<_>>()
                 .as_slice()
             {
-                [choice] => ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
-                    block: i64::try_from(choice.block).map_err(|_| no("choice:block"))?,
-                    step: choice.step.clone(),
-                    role: StepResultRole::Choice,
-                })),
+                [choice] => ResolvedRef::Past(Past::Linked {
+                    block: choice.block,
+                    of: Box::new(Past::Answer(choice.step.clone())),
+                }),
                 [] => return Err(no("choice:unmade")),
                 _ => return Err(no("choice:ambiguous")),
             },
@@ -106,26 +105,15 @@ impl Walker<'_> {
                 );
             } else {
                 let producer = self.quantity_antecedent(path)?;
-                self.refer(
-                    path.to_owned(),
-                    step_result(producer, StepResultRole::Quantity),
-                );
+                self.refer(path.to_owned(), ResolvedRef::Past(Past::Number(producer)));
             }
         }
-        // CR 107.3f, 603.2: the most the payer may choose for X, "the amount
-        // of life you gained", is the trigger's own life change.
+        // CR 603.2, 608.2h: "the damage dealt this way" is a step's, "the
+        // amount of life you gained" the trigger's own event.
         if let Some(ast::Amount::Variant(quantity)) = amount
-            && let ast::AmountVariant::LifeChange(change) = quantity.as_ref()
-            && self.priced_x.as_ref().is_some_and(|payment| {
-                path.strip_prefix(payment.as_str()) == Some("/variableConstraints/0/maximum")
-            })
-            && self.trigger_changes_life(change)
-            && self.quantity_antecedent(path)? == "/trigger"
+            && let Some(producer) = self.measured_event(path, quantity)?
         {
-            self.refer(
-                path.to_owned(),
-                step_result("/trigger".to_owned(), StepResultRole::Quantity),
-            );
+            self.refer(path.to_owned(), ResolvedRef::Past(Past::Number(producer)));
         }
         // CR 702.54b, 702.77a: bloodthirst defines its own X, and reinforce's
         // cost announces it.
@@ -146,9 +134,10 @@ impl Walker<'_> {
             let entry = match (&self.bound_x, self.x_announced, &self.result_x) {
                 (Some(id), false, None) => bound_var(id),
                 (None, true, None) => announced_x(),
-                (None, false, Some(step)) => step_result(step.clone(), StepResultRole::Quantity),
+                (None, false, Some(step)) => ResolvedRef::Past(Past::Number(step.clone())),
+                // CR 107.3f, 608.2h: what the payment came to.
                 (None, false, None) if self.payment_reader(path) => {
-                    bound_var(self.priced_x.as_deref().unwrap_or_default())
+                    ResolvedRef::Past(Past::Number(self.priced_x.clone().unwrap_or_default()))
                 }
                 _ => return Err(no("binding:x-unannounced")),
             };
@@ -210,12 +199,7 @@ impl Walker<'_> {
         Ok(())
     }
 
-    pub(super) fn damage_target(
-        &mut self,
-        index: usize,
-        path: &str,
-        to: &ast::DamageTarget,
-    ) -> Proof<()> {
+    pub(super) fn damage_target(&mut self, path: &str, to: &ast::DamageTarget) -> Proof<()> {
         match to {
             ast::DamageTarget::Attacked(to) => {
                 use ast::DamageTargetAttackedKindsItem::*;
@@ -229,6 +213,7 @@ impl Walker<'_> {
             ast::DamageTarget::AnyTarget(_) => {
                 let slot = self.target(path)?;
                 self.refer(path.to_owned(), target_ref(slot));
+                self.mentions.push((Named::Target(slot), path.to_owned()));
             }
             ast::DamageTarget::Object(_)
             | ast::DamageTarget::Player(_)
@@ -238,10 +223,6 @@ impl Walker<'_> {
             ast::DamageTarget::Divided(to) if to.evenly.is_none() => {}
             ast::DamageTarget::Divided(_) => {
                 return Err(Decline("to:divided:evenly".into()));
-            }
-            _ => {
-                let to = self.tree.word(index, "to").unwrap_or_default();
-                return Err(Decline(format!("to:{to}")));
             }
         }
         Ok(())
@@ -254,10 +235,9 @@ impl Walker<'_> {
             P::You(_) => None,
             // "Unless its controller pays": the controller the condition
             // evaluates is the payer.
-            P::Controller(_) => Some(Payer::Ref(step_result(
-                format!("{path}/who"),
-                StepResultRole::Selection,
-            ))),
+            P::Controller(_) => Some(Payer::Ref(ResolvedRef::Past(Past::Picked(format!(
+                "{path}/who"
+            ))))),
             P::APlayer(_) | P::AnOpponent(_) | P::AnyOneOf(_) | P::EachPlayer(_) => {
                 Some(Payer::Any)
             }
@@ -286,7 +266,7 @@ impl Walker<'_> {
         if field == Some("condition") {
             match self.paths.condition(path) {
                 Some(ast::Condition::Pays(pays)) => self.names_payer(path, &pays.who),
-                Some(ast::Condition::Variant27(_)) => {
+                Some(ast::Condition::Variant18(_)) => {
                     return Err(no("payer:condition"));
                 }
                 _ => {}
@@ -331,22 +311,20 @@ impl Walker<'_> {
             self.refer(format!("{path}/who"), you);
         }
         let your_turn = tree.nodes(path).any(|node| {
-            use ast::{Condition, Duration, EffectGrantPlayPermissionDuration as Permission};
+            use ast::{Duration, EffectGrantPlayPermissionDuration as Permission};
             matches!(
                 node,
-                AbilityNode::Condition(Condition::YourTurn(_) | Condition::NotYourTurn(_))
-                    | AbilityNode::Duration(
-                        Duration::YourNextTurn(_)
-                            | Duration::EndOfYourNextTurn(_)
-                            | Duration::YourNextEndStep(_)
-                            | Duration::YourNextUpkeep(_)
-                    )
-                    | AbilityNode::PermissionDuration(
-                        Permission::YourNextTurn(_)
-                            | Permission::EndOfYourNextTurn(_)
-                            | Permission::YourNextEndStep(_)
-                            | Permission::YourNextUpkeep(_)
-                    )
+                AbilityNode::Duration(
+                    Duration::YourNextTurn(_)
+                        | Duration::EndOfYourNextTurn(_)
+                        | Duration::YourNextEndStep(_)
+                        | Duration::YourNextUpkeep(_)
+                ) | AbilityNode::PermissionDuration(
+                    Permission::YourNextTurn(_)
+                        | Permission::EndOfYourNextTurn(_)
+                        | Permission::YourNextEndStep(_)
+                        | Permission::YourNextUpkeep(_)
+                )
             )
         });
         if your_turn {
@@ -369,20 +347,54 @@ impl Walker<'_> {
     /// Record objects introduced, moved or hidden by an instruction after
     /// walking its operands (CR 400.2, 400.7, 608.2c).
     pub(super) fn record_produced_objects(&mut self, path: &str, effect: Option<&ast::Effect>) {
-        use object_evidence as evidence;
-
+        if let Some(ast::Effect::ReturnToHand(back)) = effect
+            && back.to == ast::EffectReturnToHandTo::Owner
+        {
+            let what = format!("{path}/what");
+            let returned = self.mentions.iter().find_map(|(named, at)| match named {
+                Named::Target(slot) if *at == what => Some(*slot),
+                _ => None,
+            });
+            if let Some(slot) = returned.filter(|_| self.one_object(&what)) {
+                let owner = Candidate::Related(PlayerRelation::Owner, target_ref(slot));
+                self.participant(&what, Ok(owner), Reach::Implied);
+            }
+            // "For each Spirit, return it to its owner's hand unless that
+            // player pays {3}".
+            let member = self.out.iter().find_map(|entry| match entry {
+                RefEntry::Ref(row) if row.path == what => match &*row.r#ref {
+                    of @ ResolvedRef::BoundVar(_) => Some(of.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let Some(member) = member {
+                let owner = Candidate::Related(PlayerRelation::Owner, member);
+                self.participant(&what, Ok(owner), Reach::Implied);
+            }
+        }
         let (_, local) = instruction_scope(path);
         if !local.is_empty()
             && step_of(local) == Some(local)
-            && let Some(produced) = effect.and_then(evidence::produced)
+            && let Some(produced) = effect.and_then(|effect| steps::effect(effect).makes)
         {
             // The instruction's objects replace what it named, which stays
             // known by its last known information (CR 608.2h).
             let inside = format!("{path}/");
-            let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.named)
+            let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.mentions)
                 .into_iter()
-                .partition(|(_, at)| at.starts_with(&inside));
-            self.named = kept;
+                .partition(|(named, at)| {
+                    // "Cards equal to the mana value of target permanent"
+                    // moves the cards, not the permanent it measures.
+                    // CR 303.4i: creating an attached token likewise
+                    // leaves its host in place, distinct from the token.
+                    !matches!(named, Named::Player(_) | Named::Paid(_))
+                        && at.starts_with(&inside)
+                        && !(matches!(named, Named::Target(_))
+                            && (at[inside.len()..].starts_with("amount/")
+                                || &at[inside.len()..] == "attachedTo"))
+                });
+            self.mentions = kept;
             // CR 608.2c: the group a loop runs over is still there after it.
             let (over, moved): (Vec<_>, Vec<_>) = match effect {
                 Some(ast::Effect::ForEach(_)) => {
@@ -393,18 +405,18 @@ impl Walker<'_> {
                 }
                 _ => (vec![], moved),
             };
-            self.named.extend(over);
+            self.mentions.extend(over);
             // CR 701.20a, 608.2d: cards revealed or chosen in place are the
             // instruction's objects, not an earlier object it moved.
-            let moved = if produced == evidence::Produced::InPlace {
+            let moved = if matches!(produced, steps::Produced::InPlace | steps::Produced::Hand) {
                 vec![]
             } else {
                 moved
             };
             // CR 400.7: a card put onto the battlefield is known afterwards
             // only as the new permanent.
-            let onto_battlefield = produced == evidence::Produced::Battlefield;
-            self.named.push((
+            let onto_battlefield = produced == steps::Produced::Battlefield;
+            self.mentions.push((
                 Named::Produced {
                     moved,
                     onto_battlefield,
@@ -416,16 +428,17 @@ impl Walker<'_> {
             // card" names the found card and "the rest" the others.
             if let Some(ast::Effect::ScanLibrary(_)) = effect {
                 self.refined.push(path.to_owned());
-                self.named.push((Named::Selection, format!("{path}/until")));
+                self.mentions
+                    .push((Named::Selection, format!("{path}/until")));
             }
-        } else if let Some(effect) = effect {
-            if evidence::introduces(effect) {
+        } else if let Some(row) = effect.map(steps::effect) {
+            if row.introduces {
                 // CR 400.7 changes no other object's identity here: an
                 // instruction a step performs ("Otherwise, create a token")
                 // makes objects a later pronoun may mean, ranked with the
                 // rest (CR 608.2c).
                 self.introduced.push(path.to_owned());
-                self.named.push((
+                self.mentions.push((
                     Named::Produced {
                         moved: vec![],
                         onto_battlefield: false,
@@ -433,13 +446,13 @@ impl Walker<'_> {
                     path.to_owned(),
                 ));
             }
-            if evidence::blocks_prior_object(effect) {
+            if row.moves() {
                 self.moves.push(path.to_owned());
             }
             // CR 400.2, 608.2h: an object an instruction moved into a
             // library is known afterwards only by its last known
             // information, not as a card a later instruction can act on.
-            if evidence::hides(effect) {
+            if row.hides() {
                 let what = format!("{path}/what");
                 for entry in &self.out {
                     let at = entry_path(entry);

@@ -1,3 +1,4 @@
+import { DUNGEONS } from '@multiverse/game-server-sdk/dungeons';
 import type { VisibleTableEvent } from '@multiverse/game-server-sdk';
 import { DESIGNATED, rollLine } from '@multiverse/game-ui/badges';
 import { costText, costTotal } from '../mana/cost.ts';
@@ -222,7 +223,7 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
     // Transformed once since the view before, that view shows the face it had.
     const from = was.get(e.object), seen = now.get(e.object), name = seen?.names?.[0], up = seen?.token ? name?.replace(/ Token$/, '') : name;
     const both = e.change === 'transformed' && from && !from.face_down && up && from.names?.[0] !== name && events.filter((x) => x.kind === 'face_changed' && x.object === e.object).length === 1;
-    const words = [e.change !== 'transformed' ? ' was turned face up' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
+    const words = [e.change === 'turned_face_up' ? ' was turned face up' : e.change === 'turned_face_down' ? ' was turned face down' : both ? ` transformed into ${up}` : ' transformed'], card = both ? from : object;
     lines.add(object.controller, [{ object: card }, ...words], { did: { what: 'turned', cards: [card], words } });
   }
 }
@@ -266,24 +267,40 @@ export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyM
   }
 }
 
-/** Each designation core publishes, at its event: a goad (CR 701.15a), a
- * monstrosity (CR 701.37a), an exiled card that became plotted (CR 702.170c) or
- * a Room's door by its printed half (CR 709.5e).
- * Core sends none for a Ring-bearer or a prepared permanent: their tempt and
- * prepare-copy lines name them. */
-export function designated(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
+/** What permanents and players became, at core's events: a goad (CR 701.15a), a
+ * monstrosity (CR 701.37a), a Room's door by its printed half (CR 709.5e), renown, suspicion and a saddle, the
+ * monarch (CR 726.1), and a card in exile that became plotted (CR 702.170c).
+ * A Ring-bearer, an exerted or a prepared permanent and a Class level are named by the
+ * tempt, exert, prepare-copy and ability lines. */
+export function marked(lines: Lines, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
-    const object = e.kind === 'object_designated' ? now.get(e.object) ?? was.get(e.object) : undefined;
-    if (e.kind !== 'object_designated' || !object) continue;
     lines.at = i;
-    const { designation: d } = e;
-    if (d === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
-    else if (d === 'monstrous') lines.group(e.player, DESIGNATED.monstrous, object, { subject: true });
-    else if (typeof d === 'object' && 'exiled' in d) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
-    else if (typeof d === 'object') lines.add(e.player, ['Unlocked ', { object, half: d.unlocked.half }]);
+    if (e.kind === 'plotted') {
+      const object = now.get(e.object) ?? was.get(e.object);
+      if (object) lines.group(e.player, DESIGNATED.plotted, object, { subject: true });
+    }
+    if (e.kind === 'ventured') {
+      const card = DUNGEONS[e.destination.name];
+      lines.add(e.player, [`Entered ${card.rooms[e.destination.room]!.name} in ${card.name}`]);
+    }
+    if (e.kind === 'completed_dungeon') lines.add(e.player, [`Completed ${DUNGEONS[e.dungeon].name}`]);
+    if (e.kind !== 'marked') continue;
+    const { holder, mark } = e;
+    if (holder.entity === 'player') {
+      if (mark.name === 'speed') lines.add(holder.player, [`Speed is now ${mark.number}`]);
+      else if (PLAYER_LINES[mark.name]) lines.add(holder.player, [PLAYER_LINES[mark.name]!]);
+      continue;
+    }
+    const object = now.get(holder.object) ?? was.get(holder.object);
+    if (!object) continue;
+    if (e.lost && mark.name === 'suspected') lines.group(e.player, ' is no longer suspected', object, { subject: true });
+    else if (mark.name === 'goaded') lines.group(e.player, DESIGNATED.goaded, object);
+    else if (mark.name === 'monstrous' || mark.name === 'solved' || mark.name === 'renowned' || mark.name === 'suspected' || mark.name === 'saddled') lines.group(e.player, DESIGNATED[mark.name], object, { subject: true });
+    else if (mark.name === 'unlocked') lines.add(e.player, [e.lost ? 'Locked ' : 'Unlocked ', { object, half: mark.half! }]);
   }
   lines.at = undefined;
 }
+const PLAYER_LINES: Readonly<Record<string, string>> = { monarch: 'Became the monarch', initiative: 'Took the initiative', citys_blessing: "Got the city's blessing", enduring_story: 'Got an enduring story' };
 
 /** Cards separated into piles and the pile chosen (CR 700.3), at core's
  * events: each pile by name to a seat shown it, else by its size. */
@@ -322,8 +339,8 @@ export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, Visibl
   for (const object of view.objects) {
     if (JSON.stringify(was.get(object.handle)?.choices) === JSON.stringify(object.choices)) continue;
     lines.at = eventAt(events, (e) => ((e.kind === 'moved' || e.kind === 'departed') && e.successor === object.handle) || (e.kind === 'token_created' && e.object === object.handle));
-    // A secret answer shown now has a line of its own.
-    if (was.get(object.handle)?.choices?.length && events.some((e) => e.kind === 'choices_revealed')) continue;
+    // One made or shown while something resolved has a line of its own.
+    if (lines.at === undefined && events.some((e) => e.kind === 'choices_made')) continue;
     for (const { by, value } of object.choices ?? []) {
       const said = value.chosen === 'hidden' ? 'Chose in secret for ' : `Chose ${answerWords(value, (player) => seatWords(view, player))} for `;
       lines.add(by ?? object.controller, [said, { object }]);
@@ -331,12 +348,14 @@ export function chosen(lines: Lines, view: View, was: ReadonlyMap<string, Visibl
   }
 }
 
-/** What players had chosen in secret, as everyone is shown it. */
-export function unsealed(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
+/** What players chose as something resolved (CR 608.2d), and what they had chosen in secret, as everyone is shown it. */
+export function choices(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
-    if (e.kind !== 'choices_revealed') continue;
+    if (e.kind !== 'choices_made') continue;
     lines.at = i;
-    for (const { player, answer } of e.choices) lines.add(player, [`Revealed their choice: ${answerWords(answer, (seat) => seatWords(view, seat))}`]);
+    const said = new Map<number, string[]>();
+    for (const { player, answer } of e.choices) said.set(player, [...said.get(player) ?? [], answerWords(answer, (seat) => seatWords(view, seat))]);
+    for (const [player, words] of said) lines.add(player, [`${e.secretly ? 'Revealed their choice:' : 'Chose'} ${words.join(' and ')}`]);
   }
   lines.at = undefined;
 }
@@ -383,7 +402,7 @@ export function combat(lines: Lines, before: View, view: View, was: ReadonlyMap<
   lines.at = undefined;
 }
 
-/** Life, counters, the monarch, the city's blessing, emblems, shuffles, leaving the game and what that revealed, by player. */
+/** Life, counters, emblems, shuffles, leaving the game and what that revealed, by player. */
 export function players(lines: Lines, before: View, view: View, events: readonly VisibleTableEvent[]): void {
   shuffles(lines, before, view, events);
   for (const player of view.players) {
@@ -418,9 +437,6 @@ export function players(lines: Lines, before: View, view: View, events: readonly
       if (delta) lines.add(id, [`${delta > 0 ? 'Got' : 'Lost'} ${plural(Math.abs(delta), `${name} counter`)}`], { on: [seatHandle(id)], did: { what: 'counters', n: delta, counter: name } });
     }
     lines.at = undefined;
-    if (player.monarch && !prior.monarch) lines.add(id, ['Became the monarch']);
-    // Core sends no event for it; a player keeps it for the rest of the game (CR 702.131a-b).
-    if (player.citys_blessing && !prior.citys_blessing) lines.add(id, ["Got the city's blessing"]);
     // A player's emblems come in creation order and go only when they leave the game (CR 800.4a).
     const emblems = ({ emblems = [] }: View) => emblems.filter((e) => e.owner === id);
     for (const { creator, name } of emblems(view).slice(emblems(before).length)) {
@@ -445,6 +461,13 @@ const SHUFFLED = { did: { what: 'shuffled' as const } };
 export function looked(lines: Lines, view: View, events: readonly VisibleTableEvent[]): void {
   const said = new Set<string>();
   for (const [i, e] of events.entries()) {
+    // CR 701.23a: which zones someone searched is no secret; what they saw is.
+    if (e.kind === 'searched') for (const owner of new Set(e.zones.flatMap((z) => 'owner' in z ? [z.owner] : []))) {
+      const zones = e.zones.flatMap((z) => 'owner' in z && z.owner === owner ? [z.zone] : []);
+      const what = `searched ${owner === e.player ? 'the' : seatOwns(view, owner)} ${zones.length > 1 ? `${zones.slice(0, -1).join(', ')} and ${zones.at(-1)}` : zones[0]}`;
+      lines.at = i;
+      lines.add(e.player, [`S${what.slice(1)}`], { did: { what: 'revealed', phrase: [what] } });
+    }
     if (e.kind !== 'looked_at') continue;
     const cause = lines.causes[i], key = `${e.viewer} ${e.player} ${e.from.zone} ${cause}`;
     if (said.has(key) || events.some((x, k) => x.kind === 'revealed' && x.player === e.player && x.from.zone === e.from.zone && lines.causes[k] === cause)) continue;
@@ -510,14 +533,15 @@ export function topped(lines: Lines, view: View, events: readonly VisibleTableEv
 
 /** This seat's search that found nothing, before the shuffle that ends it: core sends no event for it.
  * Shown cards it may leave, the seat chose none if none left the library or was revealed, nor one it
- * offered from a graveyard or hand searched with it. */
+ * offered from a graveyard or hand searched with it. What a graveyard gave up counts too: core finds a card
+ * that must be found without asking, and may ask for the rest one at a time. */
 export function searched(lines: Lines, view: View, events: readonly VisibleTableEvent[], offer: Offer): void {
   const own = view.viewer, shuffle = eventAt(events, (e) => e.kind === 'shuffled' && e.player === own);
   const at = offer.search === 'empty' ? shuffle ?? eventAt(events, (e) => e.kind === 'departed') : offer.search === 'open' ? shuffle : undefined;
   if (at === undefined) return;
   const outside = offer.outside ?? [];
-  if (offer.search === 'open' && events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own
-    || (e.kind === 'moved' ? outside.includes(e.previous ?? '') : e.kind === 'revealed' && !!outside.length && e.player === own && e.from.zone !== 'library'))) return;
+  if (events.some((e) => e.kind === 'library_placed' ? e.owner === own : (e.kind === 'moved' || e.kind === 'revealed') && e.from.zone === 'library' && e.from.owner === own
+    || (e.kind === 'moved' ? outside.includes(e.previous ?? '') || e.from.zone === 'graveyard' && e.from.owner === own : e.kind === 'revealed' && (!!outside.length || e.from.zone === 'graveyard') && e.player === own && e.from.zone !== 'library'))) return;
   const [said, phrase] = offer.search === 'empty' ? ['Found no matching cards', 'found no matching cards'] : ['Chose to find nothing', 'chose to find nothing'];
   lines.at = at - .5;
   lines.add(own, [said], { did: { what: 'keyword', cards: [], phrase: [phrase] } });

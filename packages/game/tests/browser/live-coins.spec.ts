@@ -1,8 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
-import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
 
 // A synthetic observation for display coverage. Printed facts and art come
@@ -10,8 +8,6 @@ import opening from '../current-opening.ts';
 const frozen = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/cards/2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a.json', import.meta.url), 'utf8'));
 const card = frozen.source;
 const handle = 'v0-o150';
-const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const shots = process.env.COIN_SHOTS;
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off', reducedMotion: 'no-preference' });
@@ -37,16 +33,10 @@ test('a published lost call queues beside its source or under the seat strip', a
     coins: [{ heads: id === 2, call: id === 2 ? 'tails' : 'heads', won: false }],
   });
   view.random_outcomes = [outcome(0)];
-  const { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 } = read;
-  const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
-  const metadata = JSON.parse(readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url), 'utf8'));
-  metadata.cards.push({
-    oracle_id: card.oracle_id, printing_id: card.id, source_sha256: frozen.sourceSha256, ability_mapping: 'unavailable',
-    faces: [{ face_index: 0, name: card.name, image_url: card.image_uris.normal, oracle_text: card.oracle_text,
-      type_line: card.type_line, mana_cost: card.mana_cost }],
-  });
-  const presentation = JSON.stringify(metadata);
-  const digest = createHash('sha256').update(presentation).digest('hex');
+  const { protocol_version, match_id, engine_build_id, server_build_id } = read;
+  const identity = { protocol_version, match_id, engine_build_id, server_build_id };
+  read.cards!.push({ oracle_id: card.oracle_id, faces: [{ name: card.name, image_url: card.image_uris.normal, oracle_text: card.oracle_text,
+    type_line: card.type_line, mana_cost: card.mana_cost }] });
   const publications: StreamPage['entries'] = [];
   let wakeEvents: (() => void) | null = null;
   const notifyEvents = () => { const wake = wakeEvents; wakeEvents = null; wake?.(); };
@@ -63,16 +53,8 @@ test('a published lost call queues beside its source or under the seat strip', a
   await page.route('**/client-config.json', (route) => route.fulfill({ json: {
     client_config_version: 1, server_origin: 'http://127.0.0.1:18741',
   } }));
-  await page.route(`**/presentation/${digest}.json`, (route) => route.fulfill({ body: presentation, contentType: 'application/json' }));
   await page.route('**/v1/**', async (route) => {
     const url = new URL(route.request().url()), path = url.pathname;
-    if (path.endsWith('/manifest')) return route.fulfill({ json: {
-      ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0,
-    } });
-    if (path.endsWith('/presentation')) return route.fulfill({ json: {
-      catalog_sha256, path: `/presentation/${digest}.json`, presentation_schema_sha256: PRESENTATION_SCHEMA_SHA256,
-      presentation_sha256: digest, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256,
-    } });
     if (path.endsWith('/resume')) return route.fulfill({ json: read });
     if (path.endsWith('/events')) {
       const after = url.searchParams.get('after') ?? read.next;

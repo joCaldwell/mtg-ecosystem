@@ -27,6 +27,23 @@ pub(super) fn kept_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     };
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
+        // CR 607.1: a departure trigger can refer to the player
+        // affected by this permanent's arrival.
+        if let ast::Ability::Triggered(triggered) = ability
+            && matches!(&*triggered.trigger, ast::Trigger::Enters(entry) if matches!(&*entry.what, ast::ObjectRef::This(_)))
+        {
+            ability.visit_operands(|path, node| {
+                if let ast::AbilityNode::Player(ast::PlayerRef::TargetPlayer(_)) = node
+                    && let Some(step) = path.strip_suffix("/who")
+                {
+                    choices.push(Choice {
+                        block,
+                        step: step.to_owned(),
+                        category: "affected-player".into(),
+                    });
+                }
+            });
+        }
         if match ability {
             ast::Ability::Static(ability) => entry(&ability.effect),
             ast::Ability::Triggered(ability) => crate::rules::kept_by_trigger(ability).is_some(),
@@ -67,13 +84,13 @@ fn chooses_player(effect: &ast::Effect) -> bool {
         ast::Effect::ChooseObject(choice) => {
             matches!(
                 choice.what.as_ref(),
-                ast::AmountCounterCountOn::PlayerRef(_)
+                ast::ConditionTargetsTarget::PlayerRef(_)
             )
         }
         ast::Effect::DeclareTarget(target) => {
             matches!(
                 target.what.as_ref(),
-                ast::AmountCounterCountOn::PlayerRef(_)
+                ast::ConditionTargetsTarget::PlayerRef(_)
             )
         }
         _ => false,
@@ -179,7 +196,8 @@ pub(super) fn source_nouns(
         }
         let noun = this.noun.as_str();
         let names = matches!(noun, "spell" | "card" | "token" | "emblem" | "ability")
-            || (noun == "permanent" && permanent)
+            // CR 702.103b, 611.2c: a permanent becomes an Aura or a creature.
+            || (matches!(noun, "permanent" | "creature" | "aura") && permanent)
             || words().any(|word| word.eq_ignore_ascii_case(noun));
         if !names {
             return Err(no("ref:source-noun"));
@@ -240,6 +258,7 @@ pub(super) fn ability_node(node: ast::AbilityNode<'_>) -> Option<bool> {
             ability,
             Ability::Activated(_)
                 | Ability::AdditionalCost(_)
+                | Ability::CaseSolve(_)
                 | Ability::Chapter(_)
                 | Ability::Keywords(_)
                 | Ability::Loyalty(_)
@@ -263,6 +282,7 @@ pub(super) fn enters_replacement(effect: &ast::StaticEffect) -> bool {
         ast::StaticEffect::AsEnters(_)
             | ast::StaticEffect::EntersPrepared(_)
             | ast::StaticEffect::EntersTapped(_)
+            | ast::StaticEffect::EntersWithAbilities(_)
             | ast::StaticEffect::EntersWithCounterChoice(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)
@@ -284,11 +304,10 @@ pub(super) fn event_object(role: EventObjectRole) -> ResolvedRef {
     }))
 }
 
-pub(super) fn event_members(role: EventObjectRole, antecedent: &str) -> ResolvedRef {
-    ResolvedRef::EventMembers(Box::new(resolution::vocabulary::ResolvedRefEventMembers {
+pub(super) fn event_members(role: EventObjectRole) -> ResolvedRef {
+    ResolvedRef::Past(Past::Event {
         role: resolution::object_role_label(role).into(),
-        antecedent: antecedent.into(),
-    }))
+    })
 }
 
 pub(super) fn event_player_ref(role: &str) -> ResolvedRef {
@@ -312,6 +331,9 @@ pub(super) fn printed_number(object: &ast::ObjectRef) -> Option<bool> {
         ast::ObjectRef::Filter(chosen) => fixed_one(&chosen.count),
         ast::ObjectRef::FromPool(chosen) => fixed_one(&chosen.count),
         ast::ObjectRef::Target(target) => fixed_one(&target.count),
+        ast::ObjectRef::AnyTarget(target) => {
+            (target.count.as_deref()).map_or(Some(true), fixed_one)
+        }
         _ => None,
     }
 }
@@ -322,13 +344,6 @@ fn fixed_one(count: &ast::Amount) -> Option<bool> {
         ast::Amount::Fixed(fixed) => Some(fixed.value == 1),
         _ => None,
     }
-}
-
-pub(super) fn step_result(step: impl Into<String>, role: StepResultRole) -> ResolvedRef {
-    ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
-        step: step.into(),
-        role,
-    }))
 }
 
 pub(super) fn bound_var(id: &str) -> ResolvedRef {
@@ -358,12 +373,13 @@ pub(super) fn path_and_scope(entry: &mut RefEntry) -> (&mut String, &mut Option<
 /// Root the instruction and binding paths a reference names at its grant.
 pub(super) fn reroot(reference: &mut ResolvedRef, at: &str) {
     let path = match reference {
-        ResolvedRef::StepResult(result) => &mut result.step,
-        ResolvedRef::LinkedResult(result) => &mut result.step,
-        ResolvedRef::BoundVar(binding) => &mut binding.id,
-        _ => return,
+        ResolvedRef::Past(past) => past.path_mut(),
+        ResolvedRef::BoundVar(binding) => Some(&mut binding.id),
+        _ => None,
     };
-    path.insert_str(0, at);
+    if let Some(path) = path {
+        path.insert_str(0, at);
+    }
 }
 
 /// The block's typed walk in field order: each object's path, the field it
@@ -647,11 +663,15 @@ pub(super) fn after(step: &str, path: &str) -> bool {
 }
 
 /// The instruction at `path`: a sentence's step, or a member step of a
-/// step that groups instructions.
-/// Whether `path` lies in the object operand of an instruction whose
-/// player is "each player" or "each opponent".
+/// step that groups instructions. The instructions a static ability's
+/// replacement performs instead are sentences too (CR 614.1a).
 pub(super) fn step_of(path: &str) -> Option<&str> {
-    let (_, sentence) = index(path.strip_prefix("/effects/")?)?;
+    let replaced = |path| str::split_once(path, "/replacement/replace/effects/");
+    let sentences = match path.strip_prefix("/effect/") {
+        Some(replacement) => replaced(replacement)?.1,
+        None => path.strip_prefix("/effects/")?,
+    };
+    let (_, sentence) = index(sentences)?;
     let (_, mut rest) = index(sentence.strip_prefix("/steps/")?)?;
     while let Some((_, member)) = rest.strip_prefix("/steps/").and_then(index) {
         rest = member;

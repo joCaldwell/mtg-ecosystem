@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { decodeHandles, PlayArrow, PlayManaChips, PlayManaReserve, PlayManaSymbol, PlayManaText, spokenMana, usePlay, type PlayCard, TableAction, TableActions, type PlayManaPool } from '@multiverse/game-ui';
-import { anyManaText, hybridToken, type PayShape } from '../../decisions/payment.ts';
+import { anyManaText, hybridToken, openSymbols, type PayShape } from '../../decisions/payment.ts';
 import { costSymbols, costText, partKey, partSymbol } from '../../mana/cost.ts';
 import { partWords } from '../../presentation/live-mana.ts';
 import type { View } from '../../presentation/live-printings.ts';
@@ -60,14 +60,14 @@ function StackPaymentCost({ entry, view, cardAt, makers, ...cost }: StackCostPro
 }
 
 /** A source's own cost, in the place of the payment's: what is owed for it, and what it then adds. */
-function StepCost({ step: { name, cost, makes }, root }: { step: PayStep; root: RefObject<HTMLSpanElement | null> }) {
-  const owed = costSymbols(cost), many = makes.length > 3 && makes.every((color) => color === makes[0]), adds = makes.map((color) => `{${color}}`).join('');
+function StepCost({ step: { name, cost, makes, asks }, root }: { step: PayStep; root: RefObject<HTMLSpanElement | null> }) {
+  const owed = asks ? [] : costSymbols(cost), many = makes.length > 3 && makes.every((color) => color === makes[0]), adds = makes.map((color) => `{${color}}`).join('');
   return <>
-    <span className={styles.cost} ref={root} role="group" aria-label={spokenMana(`${name} costs ${costText(cost)}${adds && `, adds ${adds}`}`)}>
-      <span className={styles.owed}>{owed.map(({ part, at, symbol }, i) => <span key={`${partKey(part)}${at}`} className={styles.symbol} data-next={!i || undefined}><PlayManaSymbol symbol={symbol} /></span>)}</span>
+    <span className={styles.cost} ref={root} role="group" aria-label={spokenMana(asks ? adds ? `Adds ${adds}` : name : `${name} costs ${costText(cost)}${adds && `, adds ${adds}`}`)}>
+      {!asks && <span className={styles.owed}>{owed.map(({ part, at, symbol }, i) => <span key={`${partKey(part)}${at}`} className={styles.symbol} data-next={!i || undefined}><PlayManaSymbol symbol={symbol} /></span>)}</span>}
       {adds && <><PlayArrow />{(many ? makes.slice(0, 1) : makes).map((color, i) => <PlayManaSymbol key={i} symbol={color} />)}{many && <span>×{makes.length}</span>}</>}
     </span>
-    <span role="status" className={styles.hidden}>{spokenMana(`${costText(cost)} left to pay for ${name}`)}</span>
+    <span role="status" className={styles.hidden}>{asks ?? spokenMana(`${costText(cost)} left to pay for ${name}`)}</span>
   </>;
 }
 
@@ -81,7 +81,7 @@ function PaymentCost({ shape, payment, pool, then, spell, base, printed, tax = 0
   tax?: bigint;
   changes?: readonly string[];
 }) {
-  const { symbols: { owed, remaining, paid, tapped, step, next, chosen, choose, status, byHand }, links, handed, reserveMana, takeReserve } = payment;
+  const { symbols: { owed, remaining, open, paid, tapped, step, next, chosen, choose, status, byHand }, links, handed, reserveMana, takeReserve } = payment;
   const lit = usePartners(links, paid || step ? [] : costSymbols(remaining ?? shape.cost).map(({ part }) => partKey(part)));
   const reserve = handed ? <PlayManaReserve mana={reserveMana.map((mana) => ({ ...mana, lit: lit.reserve(mana.key) }))} label="Your mana reserve" onUse={takeReserve} />
     : <PlayManaChips pool={pool} owner="You" />;
@@ -98,8 +98,9 @@ function PaymentCost({ shape, payment, pool, then, spell, base, printed, tax = 0
     ...costSymbols(base.mana_cost).map(({ symbol }) => symbol).filter((symbol) => symbol !== '0'), ...(base.hybrid_mana ?? []).map(hybridToken),
   ] : []);
   // The whole cost, taps' share (CR 702.51a, 702.126a) included. Tax is already in its generic amount.
-  const generic = BigInt(total.generic) + BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length);
-  const colors = [...costSymbols(total).filter(({ part }) => part !== 'generic').map(({ symbol }) => symbol),
+  const taps = BigInt(tapped.filter(({ pay }) => pay?.symbol === 'generic').length), whole = openSymbols(total, open);
+  const generic = BigInt(whole.find(({ part, at }) => part === 'generic' && !at)?.symbol ?? 0) + taps;
+  const colors = [...whole.filter(({ part, at }) => part !== 'generic' || at).map(({ symbol }) => symbol),
     ...tapped.flatMap(({ pay }) => pay && pay.symbol !== 'generic' ? [partSymbol(pay.symbol, '1')] : [])], colored = colors.length;
   // A chosen alternative cost (evoke) is the route itself.
   const hasChosenCosts = !!spell?.declared?.some(({ instead }) => !instead);
@@ -108,12 +109,12 @@ function PaymentCost({ shape, payment, pool, then, spell, base, printed, tax = 0
   const words = reasons.findLastIndex((text) => text.includes('{')) + 1;
   // Nothing changed the price: one price, no arrow.
   const same = !reasons.length && [...symbols].sort().join() === [...generic > 0n || !colored ? [String(generic)] : [], ...colors].sort().join();
-  const showPrinted = symbols.length > 0 && !same && (!!spell?.hybrid_colors?.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
-  const shown = paid ? [] : costSymbols(left);
-  const owes = spokenMana(costText(left));
+  const showPrinted = symbols.length > 0 && !same && (!!spell?.hybrid_colors?.length && !open.length || !route && !!base?.mana_cost_x || reasons.length > 0 || hasChosenCosts);
+  const shown = paid ? [] : openSymbols(left, open), textOf = (symbols: typeof shown) => symbols.map(({ symbol }) => `{${symbol}}`).join('');
+  const owes = spokenMana(textOf(openSymbols(left, open)));
   // Spoken, never the braces: "3 generic, black, −2 generic from Price of Fame, 1 generic, black".
   const after = then && `then ${then[0]!.toLowerCase()}${then.slice(1)}`;
-  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...reasons, costText(total), anyKind,
+  const description = spokenMana([showPrinted && symbols.map(s => `{${s}}`).join(''), ...reasons, textOf(whole), anyKind,
     life && `${life} life`, after, status ?? `${owes} remaining`].filter(Boolean).join(', '));
   return <>
     <span className={styles.cost} ref={lit.root} role="group" aria-label={description}>
@@ -123,7 +124,7 @@ function PaymentCost({ shape, payment, pool, then, spell, base, printed, tax = 0
       {/* The whole cost keeps its room, so nothing beside it moves as it is paid. */}
       <span className={styles.owed} style={{ '--symbols': colored + (generic > 0n || !colored ? 1 : 0) } as CSSProperties}>
         {shown.map(({ part, at, symbol }) => {
-          const key = partKey(part), words = partWords(part, symbol), pick = choose(part, at);
+          const key = partKey(part), words = symbol.includes('/') ? spokenMana(`{${symbol}}`) : partWords(part, symbol), pick = choose(part, at);
           const now = !!next && partKey(next.part) === key && next.at === at;
           const point = { onPointerEnter: () => lit.setAt(key), onPointerLeave: () => lit.setAt(null) };
           const state = { 'data-next': now || undefined, 'data-lit': lit.part(key) || undefined };
@@ -168,9 +169,10 @@ export function PaymentStrip({ name, prompt, cancelLabel, label, clearable, pay,
   // Continue stands in Pay's place; with one, Continue is the alternative's.
   const continues = !alternative && proceed;
   const { step } = cost.payment.symbols, spell = cost.entry?.spell && cost.cardAt(cost.entry.spell)?.face.name;
-  return <TableActions className={styles.strip} label={step ? `Pay for ${step.name}` : spokenMana(prompt)} busy={busy} backdrop>
+  const asked = step?.asks ?? `Pay for ${step?.name}`;
+  return <TableActions className={styles.strip} label={step ? asked : spokenMana(prompt)} busy={busy} backdrop>
     <div className={styles.info} data-zone="l">
-      {step ? <span className={styles.step} key={step.source}><small>{step.outer || spell ? `For ${step.outer ?? spell}` : name}</small><b>Pay for {step.name}</b></span>
+      {step ? <span className={styles.step} key={`${step.source}${step.asks ?? ''}`}><small>{step.outer || spell ? `For ${step.outer ?? spell}` : name}</small><b>{asked}</b></span>
         : <b title={spokenMana(prompt)}><PlayManaText text={name} /></b>}
       <StackPaymentCost {...cost} />
     </div>

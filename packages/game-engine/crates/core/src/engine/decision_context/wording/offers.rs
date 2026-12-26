@@ -1,8 +1,8 @@
 //! Resolution selection prompts and optional/yes-no/payment offer wording.
 
 use super::{
-    PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment, replacement,
-    source_name, targets,
+    CounterKind, PROMPT_LIMIT, casting, choices, counter_name, decline, menu, nouns, payment,
+    replacement, source_name, targets,
 };
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, reminders,
@@ -13,12 +13,14 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, Quantity, RulesTxn, Shape, TargetUse, Viewer, Zone,
     battlefield_entry, frame, kir, replacement::ReplacementChoice,
 };
+use mtg_contracts::kir::{Rule, Subject};
 use mtg_contracts::{
     Keyword,
     kir::{
         Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, CombatAct, CombatOther, CombatRule,
-        CombatSays, CombatScope, CostN, Destination, EntryFace, FaceDownEntry, KeywordAction,
-        LibraryPlace, Node, Pay, PlayPrice, PlayerExpr, Ref, SetExpr, TokenSpec, Verb, ZoneExpr,
+        CombatSays, CostN, Destination, EntryFace, FaceDownEntry, FaceTurn, KeywordAction,
+        LibraryPlace, MarkName, Node, Past, Pay, PlayerExpr, Ref, SetExpr, TokenSpec, Verb,
+        ZoneExpr,
     },
 };
 
@@ -248,6 +250,7 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             face:
                 EntryFace::FaceDown(FaceDownEntry {
                     ward,
+                    mana_turn_up: true,
                     listing: None,
                 }),
             ..
@@ -278,17 +281,14 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 "Put none into play",
             )
         }
-        Some(
-            ExileLinkedToSource { face_down: true }
-            | Exile {
-                face_down: true, ..
-            },
-        ) => (
+        Some(Exile {
+            face_down: true, ..
+        }) => (
             "Choose what to exile face down",
             "Exile face down",
             "Exile none",
         ),
-        Some(Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. }) => {
+        Some(Exile { .. } | ExileUntilSourceLeaves) => {
             // CR 608.2d: the instructed player acts on their own objects,
             // even while another player's spell or ability is resolving.
             let other = matches!(node, Some(Node::Choose {
@@ -333,7 +333,12 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
                 ("Choose where to put counters", "Put counters", "Put none")
             }
             Some(Verb::CreateTokens { .. }) => ("Choose a token to copy", "Copy", "Copy none"),
-            Some(Verb::DesignateObjects { .. }) => ("Choose a creature", "Choose", "Choose none"),
+            // CR 701.54a: the choice is who becomes the Ring-bearer.
+            Some(Verb::Mark {
+                name: MarkName::RingBearer,
+                ..
+            }) => ("Choose your Ring-bearer", "Choose", "Choose none"),
+            Some(Verb::Mark { .. }) => ("Choose a creature", "Choose", "Choose none"),
             _ => ("Choose cards", "Choose", "Choose none"),
         },
     }
@@ -415,7 +420,7 @@ pub(super) fn action_words(step: &Node) -> Option<(String, &'static str, &'stati
 /// The same, with no filter's words.
 fn plain_words(step: &Node) -> Option<Selection> {
     use Verb::*;
-    // Choosing which kind to move is part of the same transfer.
+    // Choosing the kind is part of the same move or removal.
     let step = match step {
         Node::Choose {
             domain:
@@ -424,19 +429,21 @@ fn plain_words(step: &Node) -> Option<Selection> {
                 },
             body,
             ..
-        } if matches!(body.verb(), Some(TransferCounters { .. })) => body.as_ref(),
+        } if matches!(
+            body.verb(),
+            Some(TransferCounters { .. } | RemoveCounters { .. })
+        ) =>
+        {
+            body.as_ref()
+        }
         _ => step,
     };
     let move_words = |to: &Destination| {
         let prompt = match to {
-            Destination::Exile { .. }
-            | Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { .. } => "Exile?",
+            Destination::Exile { .. } | Destination::ExileUntilSourceLeaves => "Exile?",
             Destination::OwnerHand => "Put into hand?",
             Destination::OwnerGraveyard => "Put into the graveyard?",
-            Destination::OneTappedRestOwnerHand | Destination::Battlefield { .. } => {
-                "Put into play?"
-            }
+            Destination::Battlefield { .. } => "Put into play?",
             Destination::Library { at, .. } => match at {
                 LibraryPlace::Shuffled { .. } => "Shuffle into the library?",
                 LibraryPlace::Top => "Put on top?",
@@ -447,12 +454,14 @@ fn plain_words(step: &Node) -> Option<Selection> {
         };
         (prompt, choices::destination(to), choices::unmoved(to))
     };
+    if step.searches() {
+        return Some(("Search your library?", "Search", "Skip search"));
+    }
     Some(match step.verb() {
         Some(Draw { amount, .. }) if amount.as_fixed() == Some(&Quantity::from(1i64)) => {
             ("Draw a card?", "Draw", "Skip draw")
         }
         Some(Draw { .. }) => ("Draw cards?", "Draw", "Skip draw"),
-        Some(Search { .. }) => ("Search your library?", "Search", "Skip search"),
         Some(Discard { .. }) => ("Discard?", "Discard", "Skip discard"),
         Some(Sacrifice {
             what: SetExpr::One { .. },
@@ -461,17 +470,19 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Sacrifice { .. }) => ("Sacrifice a permanent?", "Sacrifice", "Skip sacrifice"),
         Some(Untap { .. }) => ("Untap?", "Untap", "Leave tapped"),
         // CR 509.1c, 702.39a: the target must block the source if able.
-        Some(SetCombatRules { rules, .. })
-            if matches!(
-                rules.as_slice(),
-                [CombatRule::Declare {
-                    act: CombatAct::Block,
-                    other: CombatOther::Creature {
-                        object: Ref::Source
-                    },
-                    says: CombatSays::Must { .. },
-                }]
-            ) =>
+        Some(InstallRule {
+            rule: Rule::Combat { rules, .. },
+            ..
+        }) if matches!(
+            rules.as_slice(),
+            [CombatRule::Declare {
+                act: CombatAct::Block,
+                other: CombatOther::Creature {
+                    object: Ref::Source
+                },
+                says: CombatSays::Must { .. },
+            }]
+        ) =>
         {
             ("Make it block?", "Force block", "Skip block")
         }
@@ -507,7 +518,11 @@ fn plain_words(step: &Node) -> Option<Selection> {
         Some(Mill { .. }) => ("Mill cards?", "Mill", "Skip milling"),
         Some(Counter { .. }) => ("Counter it?", "Counter", "Skip counter"),
         Some(CopyCard { .. } | CopyStackObject { .. }) => ("Make a copy?", "Copy", "Don't copy"),
-        Some(ChangeFace { .. }) => ("Transform it?", "Transform", "Keep this face"),
+        Some(ChangeFace { to, .. }) => match to {
+            FaceTurn::Other => ("Transform it?", "Transform", "Keep this face"),
+            FaceTurn::Up => ("Turn it face up?", "Turn face up", "Leave face down"),
+            FaceTurn::Down(_) => ("Turn it face down?", "Turn face down", "Leave face up"),
+        },
         _ if step.proliferate_choice() => ("Proliferate?", "Proliferate", "Skip proliferate"),
         _ if choices::counters_on_chosen(step).is_some() => {
             ("Put counters on it?", "Put counters", "Skip counters")
@@ -613,6 +628,7 @@ pub(super) fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
             chooser: ChoiceBy::Decision { player, .. },
             ..
         } => return player == chooser,
+        Node::Inspect { viewer, .. } if step.searches() => return viewer == chooser,
         _ => return false,
     };
     match verb {
@@ -623,8 +639,7 @@ pub(super) fn performed_by(chooser: &PlayerExpr, step: &Node) -> bool {
         | SetLife { player, .. }
         | Mill { player, .. }
         | Sacrifice { player, .. }
-        | Search { player, .. }
-        | Shuffle { player }
+        | Shuffle { player, .. }
         | CreateTokens {
             controller: player, ..
         }
@@ -722,8 +737,7 @@ pub(super) fn steps(node: &Node) -> Vec<&Node> {
 pub(super) fn printed_steps<'a>(steps: impl IntoIterator<Item = &'a Node>) -> Vec<&'a Node> {
     let mut steps: Vec<_> = steps.into_iter().collect();
     steps.dedup_by(|next, prior| {
-        matches!(prior.verb(), Some(Verb::Search { .. }))
-            && matches!(next.verb(), Some(Verb::Shuffle { .. }))
+        prior.searches() && matches!(next.verb(), Some(Verb::Shuffle { .. }))
     });
     steps
 }
@@ -819,7 +833,7 @@ fn optional_words(
             ..words
         }),
     };
-    let decline = task.on_decline(txn);
+    let decline = task.on_answer(txn, false);
     let several = words.as_ref().is_some_and(|words| words.several);
     let no = match (optional_step(node).and_then(Node::verb), decline) {
         (_, None) if several => None,
@@ -854,6 +868,10 @@ fn drawn_now(txn: &RulesTxn, task: &kir::Task, node: &Node, prompt: &str) -> Opt
 }
 
 fn optional_step(node: &Node) -> Option<&Node> {
+    optional_body(node).map(first_step)
+}
+
+fn optional_body(node: &Node) -> Option<&Node> {
     match node {
         Node::Optional { node, .. }
         | Node::Choose {
@@ -861,8 +879,53 @@ fn optional_step(node: &Node) -> Option<&Node> {
             domain: ChoiceDomain::Players { .. },
             body: node,
             ..
-        } => Some(first_step(node)),
+        } => Some(node),
         _ => None,
+    }
+}
+
+/// CR 608.2c-d: what saying yes itself gives up, even when several
+/// instructions share one answer. A nested offer has its own decision.
+fn gives_up(step: &Node, chooser: Option<&PlayerExpr>) -> bool {
+    use Verb::*;
+    match step.unnamed() {
+        Node::Seq(steps) => steps.iter().any(|step| gives_up(step, chooser)),
+        Node::Choose { body, .. } => {
+            (from_battlefield(Some(step))
+                && matches!(choices::movement(step), Some(Destination::OwnerHand)))
+                || gives_up(body, chooser)
+        }
+        Node::Inspect {
+            visibility: mtg_contracts::kir::InspectVisibility::Public,
+            ..
+        } => true,
+        Node::Pay(pay) => pay.must,
+        Node::Do(verb) => match verb {
+            // Each-player offers bind the players who said yes as a group.
+            Discard { player, .. }
+            | Sacrifice { player, .. }
+            | Mill { player, .. }
+            | LoseLife { player, .. }
+            | LoseMana { player }
+            | ExileLibraryTop { player, .. } => chooser.is_none_or(|who| who == player),
+            Tap { .. } | RemoveCounters { .. } => true,
+            Move {
+                to: Destination::Exile { .. } | Destination::ExileUntilSourceLeaves,
+                ..
+            } => true,
+            Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::OwnerHand,
+            } => true,
+            PutCounters { parts } => parts
+                .iter()
+                .any(|p| p.counter == CounterKind::MinusOneMinusOne),
+            Damage { .. } => accepted_damage(verb).is_some(),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -874,11 +937,11 @@ fn named_prompt(
     node: &Node,
     prompt: &str,
 ) -> Option<String> {
+    use mtg_contracts::kir::DamageTo;
     let step = optional_step(node)?;
     // Two joined steps may each mean another object.
     let verb = step.verb().filter(|verb| {
-        matches!(verb, Verb::SetCombatRules { .. })
-            || action_words(step).is_some_and(|words| words.0 == prompt)
+        is_combat_rule(verb) || action_words(step).is_some_and(|words| words.0 == prompt)
     })?;
     if let Verb::Move { what, to } = verb {
         // Two joined moves can share these words.
@@ -886,10 +949,10 @@ fn named_prompt(
             return None;
         }
         let id = match what {
-            SetExpr::Revealed {
-                var,
+            SetExpr::Past {
+                of: Past::Shown { var },
                 filter,
-                except: None,
+                ..
             } if filter.is_empty() => task.sole_inspected(*var)?,
             SetExpr::One {
                 object: object @ (Ref::Target { .. } | Ref::Source | Ref::EventObject { .. }),
@@ -905,7 +968,12 @@ fn named_prompt(
     }
     // CR 115.1, 400.7: the pronoun names the verb's own announced
     // operand, never a host or another target of the same instruction.
-    let (stem, rest) = prompt.split_once(" it")?;
+    let (stem, rest) = match verb {
+        // They name no object by themselves.
+        Verb::Tap { .. } | Verb::Untap { .. } => (prompt.strip_suffix('?')?, "?"),
+        Verb::Damage { .. } if prompt == "Deal damage?" => ("Deal damage to", "?"),
+        _ => prompt.split_once(" it")?,
+    };
     if !rest.starts_with([' ', '?']) {
         return None;
     }
@@ -920,14 +988,39 @@ fn named_prompt(
         _ => None,
     };
     let at = match verb {
-        Verb::Destroy { what, .. } => target_slot(what)?,
-        Verb::SetCombatRules {
-            affects: CombatScope::Target { target },
+        Verb::Destroy { what, .. }
+        | Verb::Tap { what }
+        | Verb::Untap { what }
+        | Verb::Sacrifice { what, .. }
+        | Verb::ChangeFace { what, .. } => target_slot(what)?,
+        Verb::Counter {
+            what: Ref::Target { slot, member },
             ..
-        } => target_slot(target)?,
+        } => TargetUse::of(slot, member),
+        Verb::Damage { hits, .. } => match hits.as_slice() {
+            [hit] => match hit.to.as_slice() {
+                [
+                    DamageTo::Ref {
+                        who: Ref::Target { slot, member },
+                    },
+                ] => TargetUse::of(slot, member),
+                _ => return None,
+            },
+            _ => return None,
+        },
+        Verb::InstallRule {
+            rule:
+                Rule::Combat {
+                    affects: Subject::Held { what },
+                    ..
+                },
+            ..
+        } => target_slot(what)?,
         Verb::PutCounters { .. } => target_slot(&verb.sole_counter_part()?.on)?,
         Verb::Attach {
-            what: Ref::Target { slot, member },
+            what: SetExpr::One {
+                object: Ref::Target { slot, member },
+            },
             ..
         } => TargetUse::of(slot, member),
         _ => return None,
@@ -937,10 +1030,17 @@ fn named_prompt(
     if at.member.is_none() && entry.targets.group(at.slot).len() != 1 {
         return None;
     }
-    let id = frame.legal_object(entry, at)?;
-    if entry.source == Some(id)
-        || identified_candidate_object(txn, viewer, id)?.zone != Zone::Battlefield
-    {
+    // CR 112.1: a spell is named by its card, an ability has no name.
+    let spell = || {
+        let stack = entry.targets.stack(at).filter(|_| frame.legal(at))?;
+        let target = txn.entry(stack).ok()?;
+        target.source.filter(|_| target.kind.is_spell())
+    };
+    let id = frame.legal_object(entry, at).or_else(spell)?;
+    if !matches!(
+        identified_candidate_object(txn, viewer, id)?.zone,
+        Zone::Battlefield | Zone::Stack
+    ) {
         return None;
     }
     let handle = txn.handle_for(viewer, id).ok()?;
@@ -960,13 +1060,15 @@ fn named_prompt(
 /// what the first one moved ("exile it, then return it").
 fn moves_one(node: &Node) -> bool {
     let steps = steps(node);
-    let is_move =
-        |step: &&&Node| matches!(step.verb(), Some(Verb::Move { .. } | Verb::Search { .. }));
+    let is_move = |step: &&&Node| step.searches() || matches!(step.verb(), Some(Verb::Move { .. }));
     let again = |step: &&Node| {
         matches!(
             step.verb(),
             Some(Verb::Move {
-                what: SetExpr::Past { .. },
+                what: SetExpr::Past {
+                    of: Past::Step { .. },
+                    ..
+                },
                 ..
             })
         )
@@ -1136,6 +1238,7 @@ pub(super) fn optional(
     let frame = &txn.state.rules.frame;
     let mut mana = None;
     let mut show_instruction = false;
+    let mut priced = false;
     let (prompt, yes, no) = if matches!(frame, Frame::DamageChoice { .. }) {
         offer(
             "Assign damage as if unblocked?",
@@ -1148,16 +1251,18 @@ pub(super) fn optional(
         let tapped = forced
             || matches!(
                 node.and_then(choices::movement),
-                Some(
-                    Destination::Battlefield { tapped: true, .. }
-                        | Destination::OneTappedRestOwnerHand
-                )
+                Some(Destination::Battlefield { tapped: true, .. })
             );
+        priced = true;
         replacement::entry(choice, tapped, d, ctx)
     } else {
         match frame {
-            Frame::RevealAsDrawn { .. } => offer("Reveal for miracle?", "Reveal", "Keep private"),
+            Frame::RevealAsDrawn { .. } => {
+                priced = true;
+                offer("Reveal for miracle?", "Reveal", "Keep private")
+            }
             Frame::Paying { payment } => {
+                priced = true;
                 show_instruction = true;
                 if let Ok(task) = payment.task(txn)
                     && let Some(node) = node
@@ -1176,27 +1281,34 @@ pub(super) fn optional(
             Frame::Kernel { task } if let Some(node) = node => {
                 ctx.about = question_subject(txn, d.player, task, node);
                 show_instruction = task.candidate(node).is_none();
-                if let Some(Verb::Play {
-                    action,
-                    cost,
-                    any_number,
-                    ..
-                }) = node.verb()
-                {
-                    let stated = cost.as_ref().and_then(PlayPrice::stated_mana);
-                    mana = stated.filter(|mana| !mana.is_zero()).cloned();
+                if let Some(Verb::Play { permit }) = node.verb() {
+                    let cost = &permit.price;
+                    mana = (cost.as_ref())
+                        .filter(|cost| cost.replaces() && cost.cost().terms.is_empty())
+                        .map(|cost| cost.cost().base_mana())
+                        .filter(|mana| !mana.is_zero());
                     if cost.is_some() {
                         say_x_is_zero(txn, d, ctx);
                     }
-                    let (prompt, yes, no) =
-                        casting::play_offer(txn, task, d, ctx, *action, *any_number);
+                    let (prompt, yes, no) = casting::play_offer(
+                        txn,
+                        task,
+                        d,
+                        ctx,
+                        permit.action,
+                        permit.uses.is_none(),
+                    );
                     // What happens to the card it would have cast (CR 701.57a).
                     let no = match next_step(txn, task).and_then(Node::verb) {
                         Some(Verb::Move {
-                            what: kept @ SetExpr::Past { .. },
+                            what:
+                                kept @ SetExpr::Past {
+                                    of: Past::Step { .. },
+                                    ..
+                                },
                             to: Destination::OwnerHand,
                         }) if node.verb().is_some_and(
-                            |verb| matches!(verb, Verb::Play { what, .. } if what == kept),
+                            |verb| matches!(verb, Verb::Play { permit } if permit.cards == *kept),
                         ) =>
                         {
                             "Put into hand".into()
@@ -1205,6 +1317,16 @@ pub(super) fn optional(
                     };
                     (prompt, yes, no)
                 } else {
+                    if let Some(body) = optional_body(node) {
+                        let chooser = match node {
+                            Node::Optional { chooser, .. } => Some(chooser),
+                            _ => None,
+                        };
+                        priced = gives_up(body, chooser)
+                            || task
+                                .on_answer(txn, true)
+                                .is_some_and(|step| gives_up(step, chooser));
+                    }
                     let (words, decline) = optional_words(txn, task, node);
                     if let (Some((prompt, yes)), Some(no)) = (words, &decline) {
                         let prompt = if prompt.chars().count() > 36 {
@@ -1222,7 +1344,10 @@ pub(super) fn optional(
             _ => match replacement::request(frame) {
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Pay { .. },
-                }) => offer("Pay life as the token enters?", "Pay life", "Don't pay"),
+                }) => {
+                    priced = true;
+                    offer("Pay life as the token enters?", "Pay life", "Don't pay")
+                }
                 Some(ReplacementChoice::EntryQuestion {
                     question: kir::EntryQuestion::Give { cost, .. },
                 }) => {
@@ -1240,6 +1365,7 @@ pub(super) fn optional(
                             instance,
                         },
                 }) => {
+                    priced = *counter == CounterKind::MinusOneMinusOne;
                     ctx.detail = Some(entry_keyword(txn, d.player, *entrant, otherwise, *instance));
                     let counters = match count.to_u32() {
                         Some(1) => format!("a {} counter", counter_name(counter)),
@@ -1302,6 +1428,7 @@ pub(super) fn optional(
     for (i, (c, l)) in d.candidates.iter().zip(&mut ctx.candidates).enumerate() {
         match c {
             Candidate::Flag { flag: Flag::Accept } => {
+                l.priced = priced;
                 l.text = yes.clone();
                 l.mana = mana.clone();
             }
@@ -1325,4 +1452,15 @@ pub(super) fn optional(
         }
     }
     (prompt, yes)
+}
+
+/// Whether the words of `verb` leave out whom its rule binds.
+pub(super) fn is_combat_rule(verb: &Verb) -> bool {
+    matches!(
+        verb,
+        Verb::InstallRule {
+            rule: Rule::Combat { .. },
+            ..
+        }
+    )
 }

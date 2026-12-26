@@ -1,5 +1,5 @@
 //! CR 400.7, 602.5, 606.2, 701.35a, 800.4m: detain combat + activation prohibitions, control change, controller departure, planeswalkers.
-use mtg_contracts::kir::{ActivationBan, CombatRule, CombatScope, Until};
+use mtg_contracts::kir::{ActivationBan, CombatRule, Deed, Rule, Until};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -13,23 +13,24 @@ const CARDS: [&str; 4] = [
 fn assert_detained(g: &Game, want: &[ObjectId]) {
     let (mut combat, mut banned) = (vec![], vec![]);
     for e in &g.state.rules.effects {
-        match &e.kind {
-            ResolvedEffectKind::Combat {
-                affects: CombatScope::Target { target },
-                rules,
-            } => {
+        let Some((rule, bound)) = e.rule() else {
+            continue;
+        };
+        assert_eq!(e.duration.until, Until::ControllerNextTurn);
+        match rule {
+            Rule::Combat { rules, .. } => {
                 let bans = CombatRule::restrictions(rules);
                 assert!(bans.eq([CreatureRestriction::CantAttackOrBlock]));
-                assert_eq!(e.duration.until, Until::ControllerNextTurn);
-                combat.push(*target);
+                combat.extend(bound.object);
             }
-            ResolvedEffectKind::ActivationProhibition {
-                target,
-                abilities: ActivationBan::All,
-            } => {
-                assert_eq!(e.duration.until, Until::ControllerNextTurn);
-                banned.push(*target);
-            }
+            Rule::Cant {
+                deed:
+                    Deed::Activate {
+                        abilities: ActivationBan::All,
+                        ..
+                    },
+                ..
+            } => banned.extend(bound.object),
             _ => {}
         }
     }

@@ -1,5 +1,6 @@
 //! CR 702.16a,g,h: one independently functioning protection per quality.
 use super::*;
+use crate::operands::{Printed, Thing};
 use mtg_contracts::fixed_color_protection::{KEYWORDS, keyword_for_name};
 
 #[derive(Default)]
@@ -37,20 +38,16 @@ impl Protection {
 
     pub(crate) fn changes(self) -> Vec<kir::Change> {
         let mut out = self.dynamic;
-        if !self.keywords.is_empty() {
-            let colors = self
-                .keywords
-                .into_iter()
-                .filter_map(KeywordAbility::fixed_protection_color)
-                .collect();
-            out.push(kir::Change::ColorProtection {
-                colors: kir::ColorsValue::Listed { colors },
-            });
+        let mut qualities = self.qualities;
+        for name in self.keywords {
+            if name == KeywordAbility::ProtectionFromEverything {
+                out.push(kir::ProtectionFrom::Everything.grant());
+            } else if let Some(color) = name.fixed_protection_color() {
+                qualities.push(kir::Pred(vec![kir::Atom::Color { color }]));
+            }
         }
-        if !self.qualities.is_empty() {
-            out.push(kir::Change::QualityProtection {
-                qualities: self.qualities,
-            });
+        if !qualities.is_empty() {
+            out.push(kir::ProtectionFrom::Qualities(qualities).grant());
         }
         out
     }
@@ -72,9 +69,9 @@ pub(crate) fn protection(
             P::ColorsOutsideCommanderIdentity(x)
                 if from.len() == 1 && matches!(*x.whose, ast::PlayerRef::You(_)) =>
             {
-                result.dynamic.push(kir::Change::ColorProtection {
-                    colors: kir::ColorsValue::OutsideCommanderIdentity {},
-                });
+                result
+                    .dynamic
+                    .push(kir::ProtectionFrom::OutsideCommanderIdentity.grant());
                 result
                     .names
                     .push("each color that's not in your commander's color identity".into());
@@ -85,24 +82,36 @@ pub(crate) fn protection(
             {
                 use ast::ChosenValueCategory as Category;
                 let change = match chosen.value.category {
-                    Category::Color => crate::operands::chosen_color(lasting).map(|of| {
-                        kir::Change::ColorProtection {
-                            colors: kir::ColorsValue::Chosen { of },
-                        }
-                    }),
+                    Category::Color => crate::operands::chosen_color(lasting)
+                        .map(|of| kir::ProtectionFrom::ChosenColors(of).grant()),
                     Category::Player => crate::operands::the_chosen_player(lasting)
-                        .map(|player| kir::Change::PlayerProtection { player }),
-                    Category::CardType => {
-                        crate::operands::chosen_card_type(lasting).map(|quality| {
-                            kir::Change::QualityProtection {
-                                qualities: vec![quality],
-                            }
-                        })
-                    }
+                        .map(|player| kir::ProtectionFrom::Player(player).grant()),
+                    Category::CardType => crate::operands::chosen_card_type(lasting)
+                        .map(|quality| kir::ProtectionFrom::Qualities(vec![quality]).grant()),
                     Category::CardName | Category::Parity => None,
                 };
                 result.dynamic.push(change.ok_or("chosen_value")?);
                 result.names.push("the chosen quality".into());
+                continue;
+            }
+            P::Everything(_) if from.len() == 1 => {
+                result
+                    .keywords
+                    .push(KeywordAbility::ProtectionFromEverything);
+                result.names.push("everything".into());
+                continue;
+            }
+            P::Player(p) if from.len() == 1 && lasting => {
+                let who = crate::operands::players(&p.player, &mut Printed::rule())
+                    .map_err(|_| "player")?
+                    .all();
+                if !who.is_opponents_of_you() {
+                    return Err("player".into());
+                }
+                result
+                    .dynamic
+                    .push(kir::ProtectionFrom::Player(who).grant());
+                result.names.push("each of your opponents".into());
                 continue;
             }
             P::AllColors(_) if from.len() == 1 => {
@@ -124,35 +133,15 @@ pub(crate) fn protection(
             P::Multicolored(_) => kir::Pred(vec![kir::Atom::multicolored()]),
             P::Monocolored(_) => kir::Pred(vec![kir::Atom::monocolored()]),
             P::Filter(f) => {
-                for field in crate::operands::present_fields(&f.filter) {
-                    if !matches!(
-                        field,
-                        "types" | "subtypes" | "non_subtypes" | "supertypes" | "chosen_type"
-                    ) {
-                        return Err(format!("filter:{field}"));
-                    }
-                }
-                if let Some(name) = f
-                    .filter
-                    .supertypes
-                    .iter()
-                    .flatten()
-                    .find(|s| !kir::Supertype::named(s).is_some())
-                {
-                    return Err(format!("filter:{name}"));
-                }
-                let mut fixed = (*f.filter).clone();
-                fixed.chosen_type = None;
-                let mut quality =
-                    crate::operands::lower_card_filter(&fixed).map_err(|_| "filter")?;
-                let chosen = crate::operands::chosen_terms(&f.filter, lasting, "filter")
-                    .map_err(|_| "filter:chosen_type")?;
-                if !chosen.is_empty() {
-                    quality.0.extend(chosen);
+                let quality = Printed::rule()
+                    .lasting_if(lasting)
+                    .describe(&f.filter, Thing::Source)
+                    .map_err(|_| "filter")?;
+                if f.filter.chosen_type.is_some() {
                     let qualities = vec![quality];
                     result
                         .dynamic
-                        .push(kir::Change::QualityProtection { qualities });
+                        .push(kir::ProtectionFrom::Qualities(qualities).grant());
                     result.names.push("the chosen quality".into());
                     continue;
                 }
@@ -162,7 +151,7 @@ pub(crate) fn protection(
         };
         result
             .names
-            .push(quality.protection_name().ok_or("unspellable_quality")?);
+            .push(kir::nouns::quality(&quality).ok_or("unspellable_quality")?);
         result.qualities.push(quality);
     }
     if !result.qualities.is_empty() && !kir::Pred::valid_protection(&result.qualities) {

@@ -12,11 +12,11 @@
 //! Script commands (`;` separated):
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
-//!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
+//!             `face_up <c>`, `exile_hand <c>`, `unlock_left|unlock_right <c>`, `land <c>[@<src>]`, `land_back <c>`, `act <c>[.<idx>]`, `act_grant <c>`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `reserve <c,..|->`, `finish`,
 //!             `finish_undo`, `cancel`, `back`, `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
-//!             `div <t>,...|=` (one unit per listed target; `=` takes the offered defaults),
+//!             `div <t>,...|=` (one unit per listed target, or `ctr:<kind>`; `=` takes the offered defaults),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`, `to_player_kw <s>`,
@@ -25,25 +25,26 @@
 //!             `leaves` (try each player leaving now: play goes on and can be saved), `chk <expectation>`
 //!
 //! Expectations (`;` separated; `<c>` may be a card id or `T0`/`T-1` for tokens):
-//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `prepared <c>=<y|n>`, `statics <c>=<index,...|->`, `kept <c>=<answer,...|->`,
+//!   `life <s>=<N>`, `poison|energy|experience|rad <s>=<N>`, `zone <c>=<B|H0..H3|G0..G3|L0..L3|C0..C3|E|S|gone>`, `pt <c>=<P>/<T>`, `level <c>=<N|->`, `bears <c>=<mark,...|->`, `statics <c>[@<viewer>]=<index[+|-|?],...|->` (its condition holds, doesn't, or no answer), `kept <c>=<answer,...|->`,
 //!   `ctr <c>:<kind>=<N>`, `tap <c>=<y|n>`, `dmg <c>=<N>`, `ctrl <c>=<s>`, `inc <c>=<N>`,
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`, `exile=<N>`,
-//!   `stack=<N>`, `triggers=<N>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
+//!   `stack=<N>`, `triggers=<N>`, `trigger_origin <s>=<rule/name|room/dungeon/room>`, `reads <s>=<role:c,…|->`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `player_kw <s>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `qualities <c>=<name,...|->[/<lost>]`, `blocks <blocker>=<attacker|!attacker>`, `kw_changes <c>=<gained>/<lost>` (comma lists, `-` for empty), or `kw_changes <c>=-` for no change,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
-//!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
+//!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`, `marks <s>=<name[:N],...|->`,
 //!   `can_cast[_grant] <c>=<y|n|text=[X…]mana[~less][=term|term][@name|-]>`, `stack_cast <seat>=<flashback|->@name|-`,
 //!   `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `offer_to=<zone>[+tapped][/<rest>]|-`,
-//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
+//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>[@<src>]=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_act_grant <c>=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `cancel=<y|n>`, `back=<targets|announcement|->`, `reason <life|->=Pay`, `offer_objs=<c1,c2|->`,
 //!   `target_prices=<c>:<G>[+<C,C>][!] …` (each target's whole price, `!` where it can't be paid),
 //!   `stopped <s>=<cards|->/<abilities|->[|…]` (a row for each rule that forbids casts and abilities) or `-`,
 //!   `bans <c>=<source>/<All|NonMana>[|…]` (the rules that switch off its abilities, as another seat sees them) or `-`,
-//!   `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
-//!   `choosing V=C,M,N[,k|s][,2y,3n][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `shuffles <s>=<N>`
+//!   `must <s>=<requirement>[|…]` (what the declaration asked of that seat requires of each creature),
+//!   `x_max=<N|->`, `offer_count=<N>`, `offer_modes=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
+//!   `choosing V=C,M,N[,k|s][,2y,3n][,0=<word>][,p]`, `has_offer=<cand>`, `no_offer=<cand>`, `private <s>=<N>`, `sees <s>:<c>=<y|n>`, `shuffles <s>=<N>`
 
-mod check;
+pub(crate) mod check;
 mod cmd;
 mod parse;
 

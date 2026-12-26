@@ -39,8 +39,16 @@
 .said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .list { position: absolute; z-index: 8; inset-inline-start: 14px; display: grid; gap: 8px; font-family: var(--game-sans); }
-.list p { display: flex; justify-content: space-between; align-items: center; margin: 0; block-size: 20px; color: var(--game-text); font-size: var(--game-text-body); white-space: nowrap; }
-.list .title, .list .more { color: var(--game-soft); }
+.list p, .log span { display: flex; justify-content: space-between; align-items: center; margin: 0; block-size: 20px; color: var(--game-text); font-size: var(--game-text-body); white-space: nowrap; }
+.log { display: grid; gap: 8px; min-block-size: 0; padding: 0; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+.list .title, .list .more, .log span { color: var(--game-soft); }
+.list .more { pointer-events: none; }
+.log:hover span { color: var(--game-text); text-decoration: underline; }
+.list .more[data-long] { inline-size: max-content; block-size: auto; line-height: 20px; white-space: normal; }
+.list .more[data-over] { inline-size: max-content; padding-inline: 5px; border-radius: 5px; background: rgb(16 17 16 / .9); }
+/* Beside a bar, show the whole action or leave it to the Log. Compare
+   the actual line width including its padding, even for wide letters. */
+.list .more[data-over]:not([data-long]) { clip-path: inset(0 clamp(0%, (100% - var(--game-cast-room, 100vw)) * 9999, 100%) 0 0); }
 .head b { display: flex; align-items: center; font-weight: 600; }
 .name {
   position: relative;
@@ -48,6 +56,7 @@
   align-items: center;
   gap: 4px;
   inline-size: 100%;
+  min-block-size: 0;
   block-size: calc(var(--game-cast-line) - 2px);
   margin: 0 0 2px;
   padding: 0 4px 0 8px;

@@ -14,8 +14,8 @@ mod zones;
 
 use actions::{
     collect_activation_triggers, collect_cast_triggers, collect_copy_triggers,
-    collect_flip_triggers, collect_mana_spent_triggers, present_targets, set_creature_types,
-    status_witness, tap_witness,
+    collect_flip_triggers, collect_mana_spent_triggers, mark_witness, present_targets,
+    set_creature_types, status_witness, tap_witness,
 };
 pub use combat::BlockingChanges;
 use zones::actual_witness;
@@ -52,6 +52,16 @@ impl RulesTxn {
 
     // CR 701.37, 702.37e, 708.8: observe the permanent after its change,
     // with the abilities it now has. Entry abilities do not trigger.
+    #[inline]
+    pub(super) fn mark_witness(
+        &self,
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
+    ) -> Result<Option<TriggerEventWitness>, String> {
+        mark_witness(self, holder, mark, by)
+    }
+
     #[inline]
     pub(super) fn status_witness(
         &self,
@@ -262,6 +272,7 @@ fn collect_triggers(
         })
     });
     let mut blocking = BlockingChanges::default();
+    let mut initiative_hits = BTreeSet::new();
     for i in (0..occurrences.len()).map(|i| wave.as_ref().map_or(i, |wave| wave[i])) {
         let (occurrence, members) = (&occurrences[i], &actuals[i]);
         let mut taps = members
@@ -300,6 +311,11 @@ fn collect_triggers(
                 .map(|_| TriggerEventWitness::DayNightChanged { to: *to })
                 .into_iter()
                 .collect(),
+            // No ability triggers on a permanent turning face down.
+            ProposedEvent::ChangeFace {
+                change: FaceChange::TurnDown { .. },
+                ..
+            } => vec![],
             ProposedEvent::ChangeFace {
                 object,
                 change,
@@ -307,8 +323,8 @@ fn collect_triggers(
             } => txn
                 .status_witness(
                     match change {
-                        FaceChange::RevealFront => kir::ObjectStatus::FaceUp,
-                        FaceChange::OtherPrintedFace => kir::ObjectStatus::Transformed,
+                        FaceChange::TurnUp => kir::ObjectStatus::FaceUp,
+                        _ => kir::ObjectStatus::Transformed,
                     },
                     *object,
                 )?
@@ -325,23 +341,8 @@ fn collect_triggers(
                 .status_witness(mtg_contracts::kir::ObjectStatus::Mutated, *object)?
                 .into_iter()
                 .collect(),
-            // CR 603.10: read the grant after the new level takes effect.
-            ProposedEvent::SetClassLevel { object, level } => txn
-                .status_witness(
-                    mtg_contracts::kir::ObjectStatus::ClassLevel(*level),
-                    *object,
-                )?
-                .into_iter()
-                .collect(),
-            ProposedEvent::DesignateObject {
-                object,
-                designation,
-                ..
-            } => txn
-                .status_witness(
-                    mtg_contracts::kir::ObjectStatus::Designated(*designation),
-                    *object,
-                )?
+            // CR 603.10: read what a new level gives after it takes effect.
+            ProposedEvent::Mark { holder, mark, by } => (txn.mark_witness(*holder, *mark, *by)?)
                 .into_iter()
                 .collect(),
             // CR 603.2b/503.1a/504.1/117.5: collect at the actual
@@ -369,7 +370,7 @@ fn collect_triggers(
         damage_life::collect_life_changes(members, &mut witnesses);
         blocking.collect(txn, before, occurrence, &mut witnesses)?;
         damage_life::collect_permanent_damaged(before, members, &mut witnesses)?;
-        zones::collect_zone_actions_and_land_plays(txn, members, &mut witnesses)?;
+        zones::collect_zone_actions_and_land_plays(txn, before, members, &mut witnesses)?;
         actions::collect_mana_and_counters(txn, members, &mut witnesses)?;
         if !public_order.is_empty() {
             witnesses = order_wave_members(witnesses, |witness| match witness {
@@ -381,7 +382,7 @@ fn collect_triggers(
         let mut seen = BTreeSet::new();
         let batch = TriggerOccurrenceId::Batch(occurrence.id.clone());
         for witness in witnesses {
-            txn.collect_designation_trigger(&occurrence.id, &witness)?;
+            txn.collect_rule_trigger(&occurrence.id, &witness, &mut initiative_hits)?;
             if witness.enters()
                 || matches!(
                     witness,
@@ -396,6 +397,7 @@ fn collect_triggers(
                         | TriggerEventWitness::Tapped { .. }
                         | TriggerEventWitness::ManaProduced { .. }
                         | TriggerEventWitness::BecameStatus { .. }
+                        | TriggerEventWitness::MarkGained { .. }
                         | TriggerEventWitness::AttachmentChanged { .. }
                         | TriggerEventWitness::LifeChanged { .. }
                         | TriggerEventWitness::Discarded { .. }

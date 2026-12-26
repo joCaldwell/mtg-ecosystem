@@ -57,14 +57,23 @@ const globals = new Set(["cards", "printing_catalog", "card_names", "token_catal
 const isIndex = (name: string) => /^(cards_fts|memories_fts)(_|$)/.test(name);
 const secretColumns = new Set(["token", "token_hash", "clientSecret", "password", "accessToken", "refreshToken", "idToken", "privateKey", "rotationReplayResponse", "key_hash", "code_hash",
   // A reader's salted hash in deck_views: the same all day across decks, so an export would link one reader's visits.
-  "viewer"]);
+  "viewer",
+  // A game's other seats: a hash of every deck in it, and a board with every hand.
+  "input_hash", "board_json"]);
+
+/** Secrets under a name other tables use for something exportable. */
+const secretIn: Record<string, readonly string[]> = { game_lobbies: ["code"] };
+/** Others still see this seat, so its own foreign key and trigger clear it (db.ts). */
+const clearedByKey = new Set(["game_people"]);
 
 type Scope = { table: string; where: string };
 /** Inventory derived from sqlite_master/FKs, also used by lifecycle tests.
  * Binds :uid and :aid, never interpolates a principal into SQL. */
 export function accountScopes(db: Database): Scope[] {
   const names = (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(x => x.name).filter(x => !globals.has(x) && !isIndex(x));
-  const scopes = new Map<string, string>([["users", "id=:uid"], ["user", "id=:aid"], ["verification", "0"]]);
+  const scopes = new Map<string, string>([["users", "id=:uid"], ["user", "id=:aid"], ["verification", "0"],
+    // Playing together: one's own lobbies and seats. Who was removed from a lobby is nobody's to read.
+    ["game_lobbies", "user_id=:uid"], ["lobby_seats", "user_id=:uid"], ["game_people", "user_id=:uid"], ["lobby_removed", "0"]]);
   const visit = (name: string, visiting = new Set<string>()): string | undefined => {
     if (scopes.has(name)) return scopes.get(name);
     if (visiting.has(name) || globals.has(name) || isIndex(name)) return undefined;
@@ -118,15 +127,30 @@ function ownedRows(db: Database, actor: Actor) {
   rows.memories_fts = db.prepare("SELECT rowid,* FROM memories_fts WHERE memory_id IN (SELECT id FROM memories WHERE user_id=?)").all(actor.user_id) as Record<string, any>[];
   return rows;
 }
-export function exportAccount(db: Database, actor: Actor) {
+/** `sharedGame`: the owner's view of a game with other people in it, which is all of it that leaves the site. */
+export function exportAccount(db: Database, actor: Actor, sharedGame?: (actor: Actor, id: string) => unknown) {
   accountInfo(db, actor);
   const rows = ownedRows(db, actor);
   const tables = Object.fromEntries(Object.entries(rows).map(([table, data]) => [table, data.map(row => Object.fromEntries(
-    Object.entries(row).filter(([key]) => !secretColumns.has(key))
+    Object.entries(row).filter(([key]) => !secretColumns.has(key) && !secretIn[table]?.includes(key))
       .map(([key, value]) => [key, value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value]),
   ))]));
   // Verification payloads are opaque OAuth codes/state and may contain tokens.
   tables.verification = rows.verification.map(({ id, identifier }) => ({ id, identifier }));
+  // A game's record holds every deck in it; its player takes away their own.
+  tables.game_launches = tables.game_launches!.map(row => {
+    if (row.shared) return { id: row.id, user_id: row.user_id, title: row.title, shared: 1, game: sharedGame?.(actor, String(row.id)) ?? null };
+    const { deck, state, outcome, created_at, updated_at, completed_at } = JSON.parse(String(row.record_json));
+    // Asking to launch again with a request's id would confirm a guessed lineup.
+    const { request_id: _, ...rest } = row;
+    return { ...rest, record_json: JSON.stringify({ deck, state, outcome, created_at, updated_at, completed_at }) };
+  });
+  // One's own record of a game, without the account numbers its other seats are looked up by.
+  const finishedGames = new Set(tables.game_records!.filter(row => row.done_at !== null).map(row => row.game_id));
+  tables.game_replays = tables.game_replays!.filter(row => finishedGames.has(row.game_id));
+  tables.game_records = tables.game_records!.map(row => ({ ...row, facts: JSON.stringify(JSON.parse(String(row.facts)), (key, value) => key === "person" ? undefined : value) }));
+  // As do a match's registered decks.
+  tables.game_matches = tables.game_matches!.map(({ request_id: _, registered, ...row }) => ({ ...row, registered: JSON.stringify(JSON.parse(String(registered)).slice(0, 1)) }));
   return { exported_at: new Date().toISOString(), tables, decks: (db.prepare("SELECT id,name FROM decks WHERE user_id=?").all(actor.user_id) as { id: number; name: string }[]).map(d => ({ ...d, archidekt: exportDeck(db, actor, d.id, { includeMaybe: true }).text })) };
 }
 export function deleteAccount(db: Database, actor: Actor, handle: string): void {
@@ -173,7 +197,7 @@ export function deleteAccount(db: Database, actor: Actor, handle: string): void 
     // deferred FK checking inside this transaction. Never disable FK checks.
     db.exec("PRAGMA defer_foreign_keys=ON");
     for (const row of rows.memories_fts) db.prepare("DELETE FROM memories_fts WHERE rowid=?").run(row.rowid);
-    const tables = Object.keys(rows).filter(t => t !== "memories_fts");
+    const tables = Object.keys(rows).filter(t => t !== "memories_fts" && !clearedByKey.has(t));
     // Snapshot PKs first: parent cascades must not change later predicates.
     for (const table of tables) {
       const keys = (db.prepare(`PRAGMA table_info(${quote(table)})`).all() as { name: string; pk: number }[]).filter(x => x.pk).sort((a,b) => a.pk - b.pk);

@@ -16,7 +16,7 @@ pub(super) use copies::{
     creator_program_holds, departed_original, matches_origin_recipe, token_copy_definition,
     token_copy_exceptions,
 };
-pub(super) use validate::{counter_kinds_admitted, counter_stacks_valid, validate_row_counters};
+pub(super) use validate::{counter_kinds_valid, counter_stacks_valid, validate_row_counters};
 
 // Generic live-object cap. Physical token identities are never reused,
 // including after a token ceases; history is retained independently.
@@ -81,10 +81,11 @@ pub enum RuleFault {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenIdentity {
-    pub source: ObjectId,
+    pub source: Option<ObjectId>,
     pub spec: TokenTemplate,
     /// CR 111.1, 603.7c: the committed instruction whose result includes this token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,11 +108,12 @@ pub struct TokenIdentity {
 /// ([`mtg_contracts::kir::Node::performed_once_at`]) whose recipe created a
 /// token. A top-level creation has an empty path. `key`: the values whose
 /// program ran it (CR 113.7a), a copied ability's included.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenOrigin {
     pub stack_id: StackId,
-    pub key: copiable_identity::ValuesKey,
+    pub key: emblems::ProgramKey,
     pub instruction: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<u32>,
@@ -228,8 +230,22 @@ impl TokenIdentity {
             .as_ref()
             .ok_or_else(|| "missing generated definition".into())
     }
+    /// CR 708.2a: a copy of a face-down permanent has no name.
+    pub(super) fn shown_name(&self) -> Result<Option<String>, String> {
+        let named = !matches!(
+            self.spec,
+            TokenTemplate::TokenCopy {
+                original_face_down: Some(_),
+                ..
+            }
+        );
+        let definition = self.generated_definition()?;
+        Ok(named.then(|| definition.name.clone()))
+    }
     pub(super) fn prepare_source(&self) -> Option<ObjectId> {
-        matches!(self.spec, TokenTemplate::PrepareCopy { .. }).then_some(self.source)
+        matches!(self.spec, TokenTemplate::PrepareCopy { .. })
+            .then_some(self.source)
+            .flatten()
     }
     pub(super) fn form(&self) -> IdentityForm {
         match self.spec {
@@ -473,7 +489,7 @@ fn insert_token_definition(
     Arc::make_mut(&mut txn.rules_mut().tokens).insert(card, identity);
 }
 
-/// How a permanent became live on the battlefield, for the designations it
+/// How a permanent became live on the battlefield, for the marks it
 /// settles with once inserted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Entry {
@@ -486,7 +502,7 @@ pub(super) enum Entry {
     PhasedIn,
 }
 
-/// The designations a live permanent settles with as it enters or phases
+/// The marks a live permanent settles with as it enters or phases
 /// in. CR 709.5d: a Room entering from its half's spell has that door
 /// unlocked. CR 723.3a, 723.3c: a permanent that entered or phased in
 /// prepared gets its fresh exile copy. An entrant without a prepare spell
@@ -499,19 +515,12 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
     if entered {
         day_night::settle_entry(txn, id)?;
     }
-    if !txn.current(id)?.designations.prepared {
+    if !txn.current(id)?.marks.has(MarkName::Prepared) {
         return Ok(());
     }
     match prepare_spell(txn, id)? {
         Some(spell) => create_prepare_copy(txn, id, spell)?,
-        None if entered => {
-            txn.rules_mut()
-                .objects
-                .get_mut(&id.card)
-                .ok_or("missing prepared entrant")?
-                .designations
-                .prepared = false;
-        }
+        None if entered => marks::take(txn, AttachmentHost::Object(id), MarkName::Prepared),
         None => {}
     }
     Ok(())
@@ -521,7 +530,7 @@ pub(super) fn settle_entry(txn: &mut RulesTxn, id: ObjectId, entry: Entry) -> Re
 /// exceptions to the copying process. Its printing is immutable.
 pub(super) fn prepare_spell(txn: &RulesTxn, source: ObjectId) -> Result<Option<String>, String> {
     let values = txn.copiable_values(CopiableView::Live(source))?;
-    if values.current()?.layout != FaceLayout::Preparation {
+    if values.current()?.layout != FaceLayout::Inset(mtg_contracts::Inset::Preparation) {
         return Ok(None);
     }
     txn.copied_oracle_id(&values)
@@ -541,7 +550,7 @@ pub(super) fn create_prepare_copy(
         card,
         controller,
         TokenIdentity {
-            source,
+            source: Some(source),
             spec: TokenTemplate::PrepareCopy { prepare_oracle_id },
             origin: None,
             replaced_by: None,
@@ -570,7 +579,7 @@ fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
         && let Some(source) = identity.prepare_source()
         && txn
             .current(source)
-            .is_ok_and(|o| o.present_on_battlefield() && o.designations.prepared)
+            .is_ok_and(|o| o.present_on_battlefield() && o.marks.has(MarkName::Prepared))
     {
         return None;
     }

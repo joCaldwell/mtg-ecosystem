@@ -1,4 +1,5 @@
 //! CR 508-510, 611.2c: the words for a resolved effect's combat rules.
+use super::phrases::listed;
 use super::*;
 use crate::engine::combat::{BoundPlayer, LiveRule};
 use mtg_contracts::kir::CombatWanted;
@@ -63,7 +64,7 @@ fn combat_rule_text(
         1 => "1 creature".to_owned(),
         n => format!("{n} creatures"),
     };
-    let described = |filter| noun_phrase(filter, NounBase::Creatures, Some(viewer), controller);
+    let described = |filter| listed(filter, "creature", viewer, controller);
     let does = match act {
         CombatAct::Attack => number("attacks", "attack"),
         CombatAct::Block => number("blocks", "block"),
@@ -85,6 +86,26 @@ fn combat_rule_text(
                 wanted: CombatWanted::Every,
             },
         ) => format!("{does} by all creatures able to block {it}"),
+        (
+            _,
+            CombatOther::Creatures {
+                filter,
+                except: false,
+            },
+            CombatSays::Must {
+                wanted: CombatWanted::One,
+            },
+        ) => format!(
+            "{does} by at least one of the {} if able",
+            described(filter)?
+        ),
+        (
+            _,
+            CombatOther::Any,
+            CombatSays::Must {
+                wanted: CombatWanted::AtLeast { creatures: n },
+            },
+        ) => format!("{does} by at least {} if able", creatures(*n)),
         (
             _,
             CombatOther::Creatures {
@@ -178,6 +199,32 @@ fn combat_rule_text(
                 }
                 Some(_) => return None,
             }
+        }
+        (
+            CombatAct::BeBlocked,
+            _,
+            CombatSays::Despite {
+                obstacle: CombatObstacle::Landwalk { keyword },
+            },
+        ) => format!("can be blocked ignoring {}", keyword.name()),
+        (
+            CombatAct::Block,
+            _,
+            CombatSays::Despite {
+                obstacle: CombatObstacle::Tapped,
+            },
+        ) => "can block while tapped".into(),
+        (CombatAct::Block, other, CombatSays::Despite { obstacle }) => {
+            let what = match other {
+                CombatOther::Creatures { filter, .. } => described(filter)?,
+                _ => "creatures".into(),
+            };
+            let keyword = match obstacle {
+                CombatObstacle::Reach => "reach",
+                CombatObstacle::Shadow => "shadow",
+                _ => return None,
+            };
+            format!("can block {what} as though {it} had {keyword}")
         }
         (
             CombatAct::Attack,

@@ -1,8 +1,8 @@
-//! Distributed player/object action checks, `kept_step`, and reflexive `performed_producer`.
+//! Distributed player/object action checks and `kept_step`.
 use crate::Quantity;
 use crate::kir::{
-    Amount, Atom, AttackEntry, ChoiceBy, ChoiceDomain, DamageTo, Destination, EntryFace, Node,
-    PlayerExpr, Ref, SetExpr, TokenPart, TokenSpec, Verb, ZoneExpr, move_result_zone,
+    Amount, Atom, AttackEntry, DamageTo, Destination, EntryFace, Node, PlayerExpr, Ref, SetExpr,
+    TokenPart, TokenSpec, Verb, ZoneExpr,
 };
 
 /// CR 609.3, 701.9, 701.21: these group actions settle a player
@@ -78,7 +78,7 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
                         Some(AttackEntry::Chosen { player: Some(Ref::BoundVar { id }) }) if *id == var)),
                 // Only source copies report separate object sets by member.
                 // The ordinary projection walk also requires dominance.
-                Verb::SetCombatRules { .. } | Verb::Continuous(_) =>
+                Verb::InstallRule { .. } | Verb::Continuous(_) =>
                     verb.member_result().and_then(|id| kept_step(steps, id)).is_some_and(|step|
                         matches!(step.verb(), Some(Verb::CreateTokens { parts, .. }) if TokenPart::sole_copy(parts).is_some())),
                 // CR 702.144a, 707.10: the member copies the spell.
@@ -133,8 +133,8 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
 /// CR 120.3, 608.2f, 608.2h: the object bodies the executor performs as
 /// one simultaneous event with one reader per member: damage the member
 /// deals, each hit's amount fixed or read from that member; your fixed
-/// number of token copies of the member (CR 707.2); or the member's return
-/// to the battlefield under its owner's control (CR 110.2a). Every other
+/// number of token copies of the member (CR 707.2) or of Aura tokens attached
+/// to it (CR 303.4i); or the member's return to the battlefield under its owner's control (CR 110.2a). Every other
 /// object body is performed member by member.
 pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
     let member = |original: &Ref| matches!(original, Ref::BoundVar { id } if *id == var);
@@ -151,6 +151,7 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
         Node::Do(Verb::Damage {
             source: Ref::BoundVar { id },
             hits,
+            ..
         }) => {
             *id == var
                 && !hits.is_empty()
@@ -162,14 +163,18 @@ pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
         Node::Do(Verb::CreateTokens {
             controller,
             parts,
-            tapped: false,
-            attacking: None,
             counters,
+            attached,
+            ..
         }) => {
             controller.is_you()
                 && counters.is_empty()
-                && matches!(parts.as_slice(), [TokenPart { count, token: TokenSpec::Copy { original, .. } }]
-                    if count.as_fixed().is_some() && member(original))
+                && matches!(parts.as_slice(), [TokenPart { count, token }]
+                if count.as_fixed().is_some() && match token {
+                    TokenSpec::Copy { original, .. } => member(original),
+                    TokenSpec::Recipe(_) => matches!(attached, Some(SetExpr::One { object })
+                        if member(object)),
+                })
         }
         _ => false,
     }
@@ -203,115 +208,4 @@ fn member_recipient(var: u32, to: &DamageTo) -> bool {
 /// The member of `steps` that saves the entry `id`.
 pub fn kept_step(steps: &[Node], id: u32) -> Option<&Node> {
     steps.iter().find(|step| step.kept() == Some(id))
-}
-
-/// Why an instruction cannot be the event of a "When you do" trigger
-/// ([`performed_producer`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PerformedRejection {
-    /// Not a direct or optional action. A payment is its own event
-    /// (CR 118.12, 603.12a), with no verb.
-    Producer,
-    /// The verb's result amount has not been checked to count its action.
-    Verb,
-    /// Not the ability controller's own action.
-    Actor,
-}
-
-impl PerformedRejection {
-    /// The checker's and the compiler's shared name.
-    pub fn detail(self) -> &'static str {
-        match self {
-            Self::Producer => "reflexive trigger producer",
-            Self::Verb => "reflexive trigger performed verb",
-            Self::Actor => "reflexive trigger actor",
-        }
-    }
-}
-
-/// CR 603.12, 603.12a: the action `node` performs, when "When you do"
-/// may read it as the trigger event: the ability controller's own direct
-/// or optional action whose result amount counts how much of it happened.
-/// The one rule for the compiler, the checker and core.
-///
-/// * Created tokens, however many a replacement made (CR 111.1, 614.1).
-/// * Cards milled: as many as possible (CR 701.17b-c).
-/// * Permanents sacrificed or cards discarded, a redirected one included
-///   (CR 701.9a, 701.21a, 614.6).
-/// * Cards drawn (CR 121.2), permanents tapped (CR 701.26a), damage dealt
-///   (CR 120.8), and counters put or removed (CR 122.1).
-/// * Objects moved to exile, the battlefield or their owners' hands: only
-///   those that reached the verb's destination (CR 608.2c, 614.6).
-///
-/// The action may be on objects the controller first chooses. Any other verb
-/// or destination rejects by name until its amount is checked.
-pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
-    let mut node = node.unnamed();
-    let verb = loop {
-        let (yours, inner) = match node {
-            Node::Do(verb) => break verb,
-            Node::Optional {
-                chooser: actor,
-                up_to: false,
-                node,
-            }
-            | Node::Attempt { actor, node } => (actor.is_you(), node),
-            // CR 603.12: with a false condition nothing was performed.
-            Node::If {
-                then,
-                otherwise: None,
-                ..
-            } => (true, then),
-            Node::Choose {
-                chooser,
-                domain: ChoiceDomain::Objects { .. },
-                body,
-                ..
-            } => (
-                matches!(chooser, ChoiceBy::Decision { player, .. } if player.is_you()),
-                body,
-            ),
-            _ => return Err(PerformedRejection::Producer),
-        };
-        if !yours {
-            return Err(PerformedRejection::Actor);
-        }
-        node = inner;
-    };
-    let own = match verb {
-        Verb::CreateTokens { controller, .. } => controller.is_you(),
-        Verb::Mill { player, .. }
-        | Verb::Sacrifice { player, .. }
-        | Verb::Discard { player, .. }
-        | Verb::Draw { player, .. } => player.is_you(),
-        // CR 608.2c: the resolving ability's controller does it.
-        Verb::Tap { .. }
-        | Verb::PutCounters { .. }
-        | Verb::RemoveCounters { .. }
-        | Verb::Damage { .. } => true,
-        Verb::Move {
-            to: Destination::OwnerHand,
-            ..
-        } => true,
-        Verb::Move { to, .. } if move_result_zone(to).is_some() => true,
-        _ => return Err(PerformedRejection::Verb),
-    };
-    if own {
-        Ok(verb)
-    } else {
-        Err(PerformedRejection::Actor)
-    }
-}
-
-/// CR 400.7, 608.2c: the zone of the one movement the performed `verb` leaves
-/// with its trigger, when it is a move whose object is found there.
-pub fn performed_movement(verb: &Verb) -> Option<ZoneExpr> {
-    match verb {
-        // An object the player chose is known only by what the move did.
-        Verb::Move {
-            what: SetExpr::One { object },
-            to,
-        } if !matches!(object, Ref::BoundVar { .. }) => move_result_zone(to),
-        _ => None,
-    }
 }

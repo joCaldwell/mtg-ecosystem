@@ -76,7 +76,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn characteristic_amount(
         &self,
-        source: &Object,
+        source: Maker<'_>,
         amount: &Amount,
         recipient: Option<(u32, ObjectId)>,
         layer: Layer,
@@ -263,16 +263,16 @@ fn color_layer_with_sources<'txn>(
     sources: Option<&[CardId]>,
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
     let mut facts = txn.structural_characteristics(object)?;
-    let statics = txn.static_changes_by_source(object, Layer::Color, sources)?;
+    let statics = txn.static_changes(object, Layer::Color, sources)?;
     let mut colors = vec![];
-    for (time, source, change, _) in statics {
-        let Change::Colors { op, colors: value } = change else {
+    for made in statics {
+        let Change::Colors { op, colors: value } = made.change else {
             continue;
         };
-        let Some(set) = static_colors(txn.kept(txn.current(source.object()?)?), value)? else {
+        let Some(set) = static_colors(txn.kept(made.held.maker), value)? else {
             continue;
         };
-        colors.push(((time, Some(txn.source_rank(source))), *op, set));
+        colors.push((made.stamp(), *op, set));
     }
     let resolved = txn
         .resolved_changes(object)
@@ -302,8 +302,7 @@ pub(in crate::engine) fn static_colors<'a>(
                 _ => None,
             }
         }
-        mtg_contracts::kir::ColorsValue::Chosen { .. }
-        | mtg_contracts::kir::ColorsValue::OutsideCommanderIdentity {} => {
+        mtg_contracts::kir::ColorsValue::Chosen { .. } => {
             return Err("unsupported static color change".into());
         }
     })
@@ -328,11 +327,11 @@ fn proposal_characteristics<'a>(
     };
     let setters = txn.land_type_setters(None);
     let mut colors = vec![];
-    for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous(Lasting {
+    for held in txn.own_statics(None, false) {
+        let Some(Lasting {
             hold: Open { scope: affects, .. },
             changes,
-        }) = effect
+        }) = held.lasting()
         else {
             continue;
         };
@@ -341,24 +340,20 @@ fn proposal_characteristics<'a>(
             .zone()
             .is_some_and(|zone| crate::engine::layers::types::zone_reaches(zone, &spell))
             || !changes.iter().any(|c| c.layer() == Layer::Color)
-            || !txn.static_matches(affects, source, &Facts::draft(&spell, &facts, Layer::Type))?
-            || !txn.static_exists(source, key, Some(Layer::Color), &[], setters)?
+            || !txn.static_matches(
+                affects,
+                held.maker,
+                &Facts::draft(&spell, &facts, Layer::Type),
+            )?
+            || !txn.static_exists(&held, Some(Layer::Color), &[], setters)?
         {
             continue;
         }
-        for change in changes {
-            if let Change::Colors { op, colors: value } = change
-                && let Some(set) = static_colors(txn.kept(source), value)?
+        for made in StaticChange::all(held, Layer::Color) {
+            if let Change::Colors { op, colors: value } = made.change
+                && let Some(set) = static_colors(txn.kept(held.maker), value)?
             {
-                let stamp = (
-                    source.keyword_timestamp.unwrap_or(0),
-                    Some(
-                        txn.source_rank(crate::engine::ability_layers::StaticSource::Object(
-                            source.id,
-                        )),
-                    ),
-                );
-                colors.push((stamp, *op, set));
+                colors.push((made.stamp(), *op, set));
             }
         }
     }
@@ -447,8 +442,12 @@ fn defined_power_toughness(
         }
         for (amount, stat) in [(power, &mut c.power), (toughness, &mut c.toughness)] {
             if let (Some(amount), Some(stat)) = (amount, stat.as_mut()) {
-                *stat =
-                    txn.characteristic_amount(source, amount, None, Layer::PowerToughnessSet)?;
+                *stat = txn.characteristic_amount(
+                    source.into(),
+                    amount,
+                    None,
+                    Layer::PowerToughnessSet,
+                )?;
             }
         }
     }
@@ -459,7 +458,7 @@ fn defined_power_toughness(
 /// layer that uses it begins. A missing one is no change.
 fn characteristic_amount(
     txn: &RulesTxn,
-    source: &Object,
+    source: Maker<'_>,
     amount: &Amount,
     recipient: Option<(u32, ObjectId)>,
     layer: Layer,
@@ -563,14 +562,14 @@ fn base_characteristics(
     let has_effects = !txn.state.rules.effects.is_empty();
     let is_creature = c.has_type(CardKind::Creature);
     if is_creature && (summary.unresolved || summary.layer_pt_set || has_effects) {
-        let statics = txn.static_changes_by_source(object, Layer::PowerToughnessSet, sources)?;
+        let statics = txn.static_changes(object, Layer::PowerToughnessSet, sources)?;
         // CR 613.4b: a setter can leave either characteristic alone.
         // A setter is fixed or reads its recipient's mana value (CR
         // 611.3a), so none reads a layer-7 result (CR 613.8a).
         let base = |power_stat| -> Result<Option<Quantity>, String> {
             let mut setters = Vec::new();
-            for (time, source, change, member) in &statics {
-                let Change::SetPowerToughness { power, toughness } = change else {
+            for made in &statics {
+                let Change::SetPowerToughness { power, toughness } = made.change else {
                     continue;
                 };
                 let Some(amount) = (if power_stat { power } else { toughness }) else {
@@ -579,13 +578,13 @@ fn base_characteristics(
                 let value = match amount.as_fixed() {
                     Some(value) => value.clone(),
                     None => txn.characteristic_amount(
-                        txn.current(source.object()?)?,
+                        made.held.maker,
                         amount,
-                        member.map(|member| (member, object)),
+                        made.member().map(|member| (member, object)),
                         Layer::PowerToughnessSet,
                     )?,
                 };
-                setters.push(((*time, Some(txn.source_rank(*source))), value));
+                setters.push((made.stamp(), value));
             }
             let resolved = txn.resolved_changes(object).filter_map(|(time, change)| {
                 let ResolvedChange::SetPowerToughness { power, toughness } = change else {
@@ -620,28 +619,27 @@ fn modify_power_toughness(
     let is_creature = c.has_type(CardKind::Creature);
     // CR 122.1a / 613.4c: counters and additive effects share layer 7c.
     if let Some(o) = txn.current_opt(object) {
-        let has_plus = !o.plus_one_counters.is_zero();
-        let minus = if o.counters.is_empty() {
-            None
-        } else {
-            let count = o.counter_count(&mtg_contracts::kir::CounterKind::MinusOneMinusOne);
-            (!count.is_zero()).then_some(count)
-        };
-        if has_plus || minus.is_some() {
-            if let Some(p) = c.power.as_mut() {
-                if has_plus {
-                    p.add(&o.plus_one_counters);
-                }
-                if let Some(m) = &minus {
-                    p.subtract(m);
-                }
-            }
-            if let Some(t) = c.toughness.as_mut() {
-                if has_plus {
-                    t.add(&o.plus_one_counters);
-                }
-                if let Some(m) = &minus {
-                    t.subtract(m);
+        let counted = o.counters.iter().map(|stack| (&stack.kind, &stack.count));
+        let plus = (
+            &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
+            &o.plus_one_counters,
+        );
+        for (kind, count) in counted.chain([plus]) {
+            let Some((power, toughness)) = kind.adds().filter(|_| !count.is_zero()) else {
+                continue;
+            };
+            for (stat, each) in [(&mut c.power, power), (&mut c.toughness, toughness)] {
+                if let Some(stat) = stat {
+                    match each {
+                        0 => {}
+                        1 => stat.add(count),
+                        -1 => stat.subtract(count),
+                        each => {
+                            let mut change = Quantity::from(i64::from(each));
+                            change.multiply(count);
+                            stat.add(&change);
+                        }
+                    }
                 }
             }
         }
@@ -652,23 +650,22 @@ fn modify_power_toughness(
     // still generates the change, which then applies to nothing.
     let modifications =
         if is_creature && (summary.unresolved || summary.layer_pt_mod || has_effects) {
-            txn.static_changes_by_source(object, Layer::PowerToughnessModify, sources)?
+            txn.static_changes(object, Layer::PowerToughnessModify, sources)?
         } else {
             Vec::new()
         };
-    for (_, source, change, member) in modifications {
-        if let Change::PowerToughness { power, toughness } = change {
+    for made in modifications {
+        if let Change::PowerToughness { power, toughness } = made.change {
             // CR 608.2h, 611.3a, 613.4c: a counted modification ("+1/+1
             // for each ...") is recounted whenever the stat is read. Its
             // count may read public counters and live opponents, but
             // never a layer-7 result (CR 613.8a).
-            // An emblem's modification is fixed (`kir::emblem_static_supported`).
             let delta = |amount: &Amount| match amount.as_fixed() {
                 Some(value) => Ok(value.clone()),
                 None => (txn.characteristic_amount(
-                    txn.current(source.object()?)?,
+                    made.held.maker,
                     amount,
-                    member.map(|member| (member, object)),
+                    made.member().map(|member| (member, object)),
                     Layer::PowerToughnessModify,
                 ))
                 .map(|value| amount.as_change(value)),
@@ -737,7 +734,11 @@ fn published_effect_keys(txn: &RulesTxn) -> Vec<EffectKey> {
         .filter(|e| match &e.kind {
             // CR 611.2f: a spent `next` spell rule no longer waits for a
             // spell; only the spell it named reads it.
-            ResolvedEffectKind::SpellRule { spent_by, .. } => spent_by.is_none(),
+            ResolvedEffectKind::Rule {
+                spent_by: Some(_), ..
+            } => false,
+            // CR 601.3: one that has ended or has no use left opens nothing.
+            ResolvedEffectKind::Permit { .. } if e.over() || cast_uses::used_whole(e) => false,
             // CR 400.7: an effect on certain objects does nothing once each
             // has left, whoever could see them.
             kind => kind
@@ -886,9 +887,11 @@ fn resolved_effect(
     drop(targets);
     let entry = txn.entry(frame.stack_id)?;
     let granted = entry.kind.granted_origin();
-    let source_key = entry.program_key()?;
-    let fallback = granted.map_or(source_key, |granted| granted.key);
-    let face = txn.program_face(entry).filter(|face| *face != fallback);
+    let source_key = crate::engine::emblems::ProgramKey::of(txn, entry)?;
+    let fallback = granted.map(|g| g.key).or(source_key.face());
+    let face = txn
+        .program_face(entry)
+        .filter(|face| Some(*face) != fallback);
     let activated_ability = entry.kind.activated();
     let effect = ResolvedEffect {
         target_handles,
@@ -902,7 +905,7 @@ fn resolved_effect(
             own_key: publish::visibility::borrowing_key(txn, entry)?,
             face,
             stack_id: frame.stack_id,
-            source: txn.entry(frame.stack_id)?.source_id()?,
+            source: entry.source,
             controller: txn.entry(frame.stack_id)?.controller,
             source_handles: handles,
             cursor: frame.cursor,

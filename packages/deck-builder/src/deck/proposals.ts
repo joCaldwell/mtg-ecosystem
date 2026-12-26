@@ -11,11 +11,12 @@ import type { Database } from "../sqlite.ts";
 import { ServiceError } from "../errors.ts";
 import { withTransaction } from "../db.ts";
 import { type Actor, authorOf, isAuthor, requireUi, PermissionError } from "../actor.ts";
-import { lintProse, requireCardById } from "../cards.ts";
+import { type CardRow, lintProse, requireCardById } from "../cards.ts";
+import { copyLimit, formatOf, legalityIn } from "../formats.ts";
 import { recordActivity, withActivity } from "../activity.ts";
 import { type LogCardInput, decisionReason, getLogEntry, writeLog } from "./log.ts";
 import { type Change, applyChanges, undo } from "./membership.ts";
-import { copyLimit, findDeckCard, requireDeck, requireEditableDeck, requireRevision, requireViewableDeck, listSlots, validateSlotAssignments } from "./service.ts";
+import { findDeckCard, requireDeck, requireEditableDeck, requireRevision, requireViewableDeck, listSlots, validateSlotAssignments } from "./service.ts";
 import { requireWritable, spendAction } from "../safety.ts";
 import { requireSuggester } from "../playgroups.ts";
 
@@ -23,6 +24,9 @@ export interface ProposalItemInput {
   action: "add" | "cut" | "printing";
   printings?: Omit<Allocation, "id">[];
   oracle_id: string;
+  /** An add to, or a cut from, the sideboard. A cut in one pile and an add in
+   * the other move a copy: name one group, so they are decided together. */
+  side?: boolean;
   /** For an add: the slot to file the card in. Optional; slots never are required. */
   slot_id?: number | null;
   /** Additional purposes for an add. Omit to retain a maybe card's purposes. */
@@ -64,7 +68,10 @@ function insertProposal(
   const items: ProposalItemInput[] = [];
   if (!input.items?.length) throw new ServiceError("A proposal needs at least one item");
 
+  const format = formatOf(requireDeck(db, actor, deckId).format);
+  const limit = (card: CardRow) => copyLimit(card, format, legalityIn(format, card.legalities));
   const seen = new Set<string>();
+  const added = new Map<string, number>();
   for (const item of input.items) {
     const card = requireCardById(db, item.oracle_id);
     if (item.action !== "add" && item.action !== "cut" && item.action !== "printing")
@@ -73,32 +80,43 @@ function insertProposal(
       throw new ServiceError(`The ${item.action} of ${card.name} needs a reason`);
     if (item.reason?.trim()) lintProse(db, item.reason);
 
-    const key = `${item.action}:${item.oracle_id}`;
+    const key = `${item.action}:${item.side ? "side" : "deck"}:${item.oracle_id}`, pile = item.side ? "sideboard" : "deck";
     if (seen.has(key))
-      throw new ServiceError(`${card.name} appears twice as '${item.action}' in this proposal`);
+      throw new ServiceError(`${card.name} appears twice as '${item.action}'${item.side ? " in the sideboard" : ""} in this proposal`);
     seen.add(key);
 
     const row = findDeckCard(db, actor, deckId, item.oracle_id);
-    const inDeck = !!row && !row.maybe;
+    const held = row && !row.maybe ? row : null, there = held?.[item.side ? "side" : "quantity"] ?? 0;
+    if (item.side && !format.sideboard) throw new ServiceError(`A ${format.name} deck has no sideboard.`);
+    const moves = item.action === "add" ? input.items.find(other => other.oracle_id === item.oracle_id && other.action === "cut" && !!other.side !== !!item.side) : undefined;
+    if (moves && (!item.group?.trim() || item.group.trim() !== moves.group?.trim()))
+      throw new ServiceError(`Moving ${card.name} is a cut and an add decided together: give both the same group`);
     if (item.action === "printing") {
-      if (!inDeck || !item.printings) throw new ServiceError("Choose printings for a card in the deck.");
-      item.printings = validatePicks(db, item.oracle_id, item.printings, row!.quantity);
+      if (item.side || !there || !item.printings) throw new ServiceError("Choose printings for a card in the deck.");
+      item.printings = validatePicks(db, item.oracle_id, item.printings, there);
     } else if (item.printings) throw new ServiceError("Use a printing item to set printings.");
-    if (item.action === "cut" && !inDeck)
-      throw new ServiceError(`${card.name} is not in the deck, so it cannot be proposed as a cut`);
-    if (item.action === "add" && inDeck && row!.quantity >= copyLimit(card))
-      throw new ServiceError(
-        `${card.name} is already in the deck, and a Commander deck holds one copy of it`,
-      );
+    if (item.action === "cut" && !there)
+      throw new ServiceError(`${card.name} is not in the ${pile}, so it cannot be proposed as a cut`);
+    if (item.action === "add" && !moves) {
+      const prior = added.get(item.oracle_id) ?? 0, cap = limit(card);
+      if ((held ? held.quantity + held.side : 0) + prior >= cap)
+        throw new ServiceError(
+          held
+            ? `${card.name} is already in the deck, and a ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of it`
+            : `A ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of ${card.name}`,
+        );
+      added.set(item.oracle_id, prior + 1);
+    }
     if (item.to_maybe) {
       if (item.action !== "cut")
         throw new ServiceError(
           `Only a cut can move a card to the maybe list; to shortlist ${card.name} without adding it, use the maybe list directly`,
         );
       // The maybe list holds a card once, so parking takes every copy out.
-      if (row!.quantity > 1)
+      const copies = held!.quantity + held!.side;
+      if (copies > 1)
         throw new ServiceError(
-          `${card.name} has ${row!.quantity} copies in the deck, and moving it to the maybe list would take all of them out. ` +
+          `${card.name} has ${copies} copies in the deck${held!.side ? " and sideboard" : ""}, and moving it to the maybe list would take all of them out. ` +
             `Propose the cut without to_maybe.`,
         );
     }
@@ -118,9 +136,9 @@ function insertProposal(
     const pending = db
       .prepare(
         `SELECT p.id FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
-         WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`,
+         WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.side = ? AND pi.status = 'pending' AND p.status = 'open'`,
       )
-      .get(deckId, item.oracle_id, item.action) as { id: number } | undefined;
+      .get(deckId, item.oracle_id, item.action, Number(!!item.side)) as { id: number } | undefined;
     // Validate the entire suggestion before dropping pending items. Otherwise
     // a duplicated card or invalid reason could reveal a private proposal.
     if (!pending) items.push(item);
@@ -139,8 +157,8 @@ function insertProposal(
       .run(deckId, (input.summary ?? "").trim(), compactAuthor, requireDeck(db, actor, deckId).revision, author.user_id, author.via, author.label, author.token_id ?? null, author.oauth_client_id ?? null);
     const proposalId = Number(r.lastInsertRowid);
     const ins = db.prepare(
-      `INSERT INTO proposal_items (proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json, to_maybe, reason, group_id, printings)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO proposal_items (proposal_id, action, oracle_id, slot_id, secondary_slot_ids_json, to_maybe, reason, group_id, printings, side)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const item of items)
       ins.run(
@@ -153,6 +171,7 @@ function insertProposal(
         (item.reason ?? "").trim(),
         item.group?.trim() || null,
         item.printings ? JSON.stringify(item.printings) : null,
+        Number(!!item.side),
       );
     return proposalId;
   });
@@ -222,6 +241,8 @@ export interface ProposalItemView extends ResolvedPrice {
   slot_name: string | null;
   secondary_slot_ids: number[];
   secondary_slot_names: string[];
+  /** 1: an add to, or a cut from, the sideboard. */
+  side: number;
   /** 1 on a cut that, if accepted, moves the card to the maybe list. */
   to_maybe: number;
   reason: string;
@@ -260,7 +281,7 @@ export interface ProposalView {
 
 const ITEM_SELECT = `SELECT pi.id, pi.proposal_id, pi.printings AS picks, pi.action, pi.oracle_id, c.name AS card_name,
        c.mana_cost, c.type_line, c.oracle_text, c.power, c.toughness, c.loyalty, c.image_small, c.image_normal, c.image_art_crop,
-       pi.slot_id, s.name AS slot_name, pi.secondary_slot_ids_json, pi.to_maybe, pi.reason, pi.group_id, pi.status
+       pi.slot_id, s.name AS slot_name, pi.secondary_slot_ids_json, pi.side, pi.to_maybe, pi.reason, pi.group_id, pi.status
   FROM proposal_items pi JOIN cards c ON c.oracle_id = pi.oracle_id
   LEFT JOIN slots s ON s.id = pi.slot_id
   WHERE pi.proposal_id = ? ORDER BY pi.id`;
@@ -353,6 +374,7 @@ interface ItemRow {
   oracle_id: string;
   slot_id: number | null;
   secondary_slot_ids_json: string | null;
+  side: number;
   to_maybe: number;
   reason: string;
   group_id: string | null;
@@ -360,7 +382,7 @@ interface ItemRow {
 }
 
 const ITEM_ROW = `SELECT pi.id, pi.proposal_id, p.deck_id, pi.printings AS picks, pi.action, pi.oracle_id, pi.slot_id,
-       pi.secondary_slot_ids_json, pi.to_maybe, pi.reason, pi.group_id, pi.status
+       pi.secondary_slot_ids_json, pi.side, pi.to_maybe, pi.reason, pi.group_id, pi.status
   FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id`;
 
 // The items a decision covers: the ones named, widened to whole groups — a
@@ -428,13 +450,21 @@ export function acceptItems(
   return withTransaction(db, () => {
     // Cuts first: a swap that replaces a commander needs the seat free.
     const printing = items.filter(i => i.action === "printing");
-    const changes: Change[] = items.filter(i => i.action !== "printing")
+    // A cut in one pile and an add in the other move the copy, tags and all.
+    const moves = items.filter(i => i.action === "add").flatMap(add => {
+      const cut = items.find(i => i.action === "cut" && i.oracle_id === add.oracle_id && i.side !== add.side);
+      return cut ? [{ add, cut }] : [];
+    });
+    const paired = new Set(moves.flatMap(({ add, cut }) => [add, cut]));
+    const item = (i: ItemRow) => ({ item_id: i.id, reason: i.reason });
+    const changes: Change[] = items.filter(i => i.action !== "printing" && !paired.has(i))
       .sort((a, b) => Number(a.action === "add") - Number(b.action === "add"))
       .map((i) =>
         i.action === "add"
           ? {
               action: "add" as const,
               oracle_id: i.oracle_id,
+              side: !!i.side,
               // A slot deleted since the proposal was made must not fail the accept.
               slot_id:
                 i.slot_id != null &&
@@ -446,8 +476,27 @@ export function acceptItems(
               item_id: i.id,
               reason: i.reason,
             }
-          : { action: "cut" as const, oracle_id: i.oracle_id, park: !!i.to_maybe, item_id: i.id, reason: i.reason },
+          : { action: "cut" as const, oracle_id: i.oracle_id, side: !!i.side, park: !!i.to_maybe, item_id: i.id, reason: i.reason },
       );
+    changes.unshift(...moves.map(({ add, cut }): Change => ({ action: "move", oracle_id: add.oracle_id, side: !!add.side, quantity: 1, add: item(add), cut: item(cut) })));
+    // Re-check combined copy limits against current counts (the deck may have grown since creation).
+    const format = formatOf(requireDeck(db, actor, deckId).format);
+    const delta = new Map<string, number>();
+    for (const c of changes)
+      if (c.action === "add" || c.action === "cut")
+        delta.set(c.oracle_id, (delta.get(c.oracle_id) ?? 0) + (c.action === "add" ? 1 : -1));
+    for (const [oracleId, by] of delta) {
+      if (by <= 0) continue;
+      const card = requireCardById(db, oracleId), row = findDeckCard(db, actor, deckId, oracleId);
+      const before = row && !row.maybe ? row.quantity + row.side : 0;
+      const cap = copyLimit(card, format, legalityIn(format, card.legalities));
+      if (before + by > cap)
+        throw new ServiceError(
+          before
+            ? `${card.name} is already in the deck, and a ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of it`
+            : `A ${format.name} deck holds ${cap === 1 ? "one copy" : `${cap} copies`} of ${card.name}`,
+        );
+    }
     const logId = applyChanges(db, actor, deckId, changes, {
       kind: "accept",
       printings: new Map(printing.map(i => [i.oracle_id, JSON.parse(i.picks!)])),
@@ -479,6 +528,7 @@ export function rejectItems(
       oracle_id: i.oracle_id,
       card_name: requireCardById(db, i.oracle_id).name,
       action: i.action,
+      side: !!i.side,
       item_id: i.id,
       reason: i.reason,
     }));
@@ -589,17 +639,17 @@ export function undoReview(db: Database, actor: Actor, deckId: number, logIds: n
       }
       // A change is reopened whole (both cards of a swap) unless one of its
       // cards is already waiting with the same action elsewhere on this deck.
-      const rows = db.prepare(`SELECT id, group_id, action, oracle_id FROM proposal_items WHERE proposal_id = ? AND id IN (${items.map(() => "?").join(",")})`)
-        .all(entry.proposal_id, ...items.map(c => c.item_id!)) as unknown as Array<{ id: number; group_id: string | null; action: string; oracle_id: string }>;
+      const rows = db.prepare(`SELECT id, group_id, action, side, oracle_id FROM proposal_items WHERE proposal_id = ? AND id IN (${items.map(() => "?").join(",")})`)
+        .all(entry.proposal_id, ...items.map(c => c.item_id!)) as unknown as Array<{ id: number; group_id: string | null; action: string; side: number; oracle_id: string }>;
       const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
         WHERE p.deck_id = ? AND p.status = 'open' AND p.disposition = 'current' AND pi.status = 'pending'
-          AND pi.action = ? AND pi.oracle_id = ? AND pi.id != ? LIMIT 1`);
+          AND pi.action = ? AND pi.side = ? AND pi.oracle_id = ? AND pi.id != ? LIMIT 1`);
       const name = new Map(items.map(c => [c.item_id!, c.card_name]));
       const changes = new Map<string, typeof rows>();
       for (const r of rows) changes.set(r.group_id ?? `item-${r.id}`, [...(changes.get(r.group_id ?? `item-${r.id}`) ?? []), r]);
       const reopen = db.prepare("UPDATE proposal_items SET status = 'pending', resolved_at = NULL WHERE id = ?");
       for (const parts of changes.values()) {
-        const dup = parts.find(r => waiting.get(deckId, r.action, r.oracle_id, r.id));
+        const dup = parts.find(r => waiting.get(deckId, r.action, r.side, r.oracle_id, r.id));
         if (dup) { skipped.push(`${name.get(dup.id)} is already waiting in another proposal`); continue; }
         for (const r of parts) reopen.run(r.id);
       }

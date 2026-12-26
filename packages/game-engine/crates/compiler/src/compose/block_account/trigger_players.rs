@@ -6,18 +6,11 @@ pub(super) fn trigger_player_mentions(
     paths: &AbilityPaths<'_>,
     trigger: &ast::Trigger,
     at: &str,
-) -> Vec<PlayerRow> {
+) -> Vec<(Participant, String)> {
     use ast::{PlayerRef, Trigger, TriggerDealsDamageTo, TriggerVariant37Whose, TurnOwner};
     use mtg_contracts::kir::EventPlayerRole as Role;
-    let named = |who: &PlayerRef| {
-        matches!(
-            who,
-            PlayerRef::APlayer(_)
-                | PlayerRef::AnOpponent(_)
-                | PlayerRef::EnchantedPlayer(_)
-                | PlayerRef::ChosenPlayer(_)
-        )
-    };
+    let named =
+        |who: &PlayerRef| crate::operands::event_player(who).is_some_and(|who| !who.is_you());
     if let Trigger::EventGated(gated) = trigger {
         return trigger_player_mentions(paths, &gated.event, &format!("{at}/event"));
     }
@@ -41,12 +34,12 @@ pub(super) fn trigger_player_mentions(
             named.is_ok()
                 && branches
                     .iter()
-                    .all(|branch| branch.iter().any(|row| row.named == *named))
+                    .all(|branch| branch.iter().any(|(player, _)| player.who == *named))
         };
         return branches
             .iter()
             .flatten()
-            .filter(|row| common(&row.named))
+            .filter(|(player, _)| common(&player.who))
             .cloned()
             .collect();
     }
@@ -90,15 +83,15 @@ pub(super) fn trigger_player_mentions(
         {
             Some(("of", Role::TargetingPlayer))
         }
-        Trigger::PlayerAttacks(attack)
-            if named(&attack.who) || events::another_player(&attack.who) =>
-        {
+        Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))
         }
-        // CR 508.1b, 508.5: the player is the direct destination of the
-        // attack. A planeswalker's controller is not that destination.
+        // CR 508.3b.
+        Trigger::IsAttacked(attack) if named(&attack.who) => Some(("who", Role::DefendingPlayer)),
+        // CR 508.1b, 508.5: the player attacked, or whose planeswalker is
+        // ("one of your opponents or a planeswalker they control").
         Trigger::Attacks(attack)
-            if matches!(attack.whom.as_deref(), Some([ast::AmountCounterCountOn::PlayerRef(who)])
+            if matches!(attack.whom.as_deref(), Some([ast::ConditionTargetsTarget::PlayerRef(who), ..])
                 if named(who) && events::attack_player(who).is_some()) =>
         {
             Some(("whom/0", Role::DefendingPlayer))
@@ -145,17 +138,26 @@ pub(super) fn trigger_player_mentions(
                     filter.controlled_by.as_deref(),
                     Some(PlayerRef::EnchantedPlayer(_))
                 )
-        })
-        && !trigger.grouped())
-    .then_some(("what", Role::ControllerOfEventObject));
+        }))
+    .then_some(())
+    .and_then(|()| match trigger {
+        // CR 508.1a: one player declared all of them.
+        Trigger::Attacks(_) | Trigger::AttacksAndIsntBlocked(_) if trigger.grouped() => {
+            Some(("what", Role::AttackingPlayer))
+        }
+        _ => (!trigger.grouped()).then_some(("what", Role::ControllerOfEventObject)),
+    });
     participant
         .into_iter()
         .chain(attacked)
         .chain(controller)
-        .map(|(field, role)| PlayerRow {
-            at: format!("{at}/{field}"),
-            named: Ok(Candidate::Named(kernel_player_ref(role))),
-            member: false,
+        .map(|(field, role)| {
+            let who = Ok(Candidate::Named(kernel_player_ref(role)));
+            let player = Participant {
+                who,
+                reach: Reach::Text,
+            };
+            (player, format!("{at}/{field}"))
         })
         .collect()
 }

@@ -1,6 +1,6 @@
 //! "Create tokens" (CR 111).
 use super::*;
-use crate::compose::linked_exile;
+use crate::compose::links;
 
 /// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
 /// players the step names, create tokens of one exact recipe: a
@@ -28,18 +28,43 @@ pub(super) fn lower(
         tapped,
         attacking,
         counters: vec![],
+        attached: None,
     };
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who) if linked_exile::owner_is_read(who) => {
+        Some(who) if links::owner_is_read(who) => {
             return Ok(Instruction::Kernel {
-                node: linked_exile::owner_acts(cx.vars, create),
+                node: links::owner_acts(cx.vars, create),
                 source_block: cx.source_block,
             });
         }
-        Some(who) => pilot_player(cx, who)?,
+        Some(who) => cx.doer(who)?,
     };
     Ok(cx.act(create(controller)))
+}
+
+/// CR 111.10j-r, 303.4i: "create a [name] Role token attached to [creature]".
+pub(super) fn role(cx: &mut StepCx<'_>, e: &ast::EffectCreateRole) -> Result<Instruction, Failure> {
+    let name = e.role.as_str();
+    let kind =
+        PredefinedToken::from_name(name).ok_or_else(|| operand("token", format!("role:{name}")))?;
+    let count = amount(cx, &e.count, e.for_each.as_deref())?;
+    let attached = Some(attach::entry_host(cx, &e.attached_to)?);
+    let controller = match e.who.as_deref() {
+        None => PlayerExpr::you(cx.context),
+        Some(who) => cx.doer(who)?,
+    };
+    Ok(cx.act(Verb::CreateTokens {
+        controller,
+        parts: vec![kir::TokenPart {
+            count,
+            token: kir::TokenSpec::Recipe(kind.recipe().clone()),
+        }],
+        tapped: false,
+        attacking: None,
+        counters: vec![],
+        attached,
+    }))
 }
 
 /// CR 111.1, 707.2, 608.2b: "you create a token that's a copy of target
@@ -87,9 +112,9 @@ fn copy_of(
         .collect::<Result<Vec<_>, _>>()?
         .concat();
     let count = amount(cx, count, None)?;
-    let original = copied_object(cx, copy_of, "token")?;
-    Ok(cx.act(Verb::CreateTokens {
-        controller: PlayerExpr::you(cx.context),
+    let you = PlayerExpr::you(cx.context);
+    let create = |original| Verb::CreateTokens {
+        controller: you.clone(),
         parts: vec![kir::TokenPart {
             count,
             token: kir::TokenSpec::Copy {
@@ -100,6 +125,79 @@ fn copy_of(
         tapped: *tapped == Some(true),
         attacking,
         counters: vec![],
+        attached: None,
+    };
+    // CR 607.2a, 607.3: "the exiled card" is each card exiled with this, "a
+    // card exiled with this" one that you choose.
+    if let Some(cards) = links::cards(copy_of) {
+        let set = named::linked(cx, cards)?;
+        let member = cx.vars.bind();
+        return Ok(cx.act_node(kir::Node::ForEach {
+            var: member.id(),
+            over: kir::Domain::Objects { set },
+            body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: member.id() }))),
+        }));
+    }
+    if let ast::ObjectRef::Filter(chosen) = &**copy_of
+        && crate::operands::fixed_count(&chosen.count) == Some(1)
+        && let Some(cards) = links::matching(&chosen.filter)
+    {
+        let set = named::linked(cx, cards)?;
+        let picked = cx.vars.bind();
+        return Ok(cx.act_node(kir::Node::Choose {
+            var: picked.id(),
+            chooser: kir::ChoiceBy::decision(you.clone()),
+            domain: kir::ChoiceDomain::Objects {
+                set,
+                minimum: Amount::fixed(1),
+                maximum: Amount::fixed(1),
+                together: None,
+            },
+            body: Box::new(kir::Node::Do(create(Ref::BoundVar { id: picked.id() }))),
+            keep: None,
+        }));
+    }
+    copying(cx, copy_of, "token", |cx, original| {
+        Ok(cx.act(create(original)))
+    })
+}
+
+/// CR 608.2d, 707.2: the copying of `what`: a permanent the text only
+/// describes is one its controller chooses as they do it.
+pub(super) fn copying(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    verb: &str,
+    copy: impl FnOnce(&mut StepCx<'_>, Ref) -> Result<Instruction, Failure>,
+) -> Result<Instruction, Failure> {
+    let ast::ObjectRef::Filter(chosen) = what else {
+        let original = copied_object(cx, what, verb)?;
+        return copy(cx, original);
+    };
+    let (Some(1), None, None, None) = (
+        crate::operands::fixed_count(&chosen.count),
+        chosen.up_to,
+        &chosen.group_constraints,
+        &chosen.random,
+    ) else {
+        return Err(operand(verb, "copy_of:original"));
+    };
+    let set = choose_object::public_pool(cx, &chosen.filter)?
+        .ok_or_else(|| operand(verb, "copy_of:original"))?;
+    let picked = cx.vars.bind();
+    let id = picked.id();
+    let Instruction::Kernel { node, .. } = copy(cx, Ref::BoundVar { id })?;
+    Ok(cx.act_node(kir::Node::Choose {
+        var: id,
+        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        domain: kir::ChoiceDomain::Objects {
+            set,
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+            together: None,
+        },
+        body: Box::new(node),
+        keep: None,
     }))
 }
 
@@ -128,7 +226,7 @@ pub(super) fn copied_object(
     if let Some(earlier) = super::named::measured(cx, what)? {
         return Ok(earlier);
     }
-    match super::referent::mentioned(cx, what)? {
+    match super::referent::resolve(cx, what)? {
         kir::Ref::Source if cx.context == Context::Spell => {
             Err(operand("object", "pronoun:spell_source"))
         }
@@ -196,7 +294,7 @@ fn recipe(
 fn entry_attack(
     cx: &mut StepCx<'_>,
     attacking: Option<bool>,
-    defender: Option<&ast::DamageHistoryPredicateSourceTo>,
+    defender: Option<&ast::ObjectFilterAttachedTo>,
     or_planeswalker: bool,
     blocking: bool,
 ) -> Result<Option<kir::AttackEntry>, Failure> {
@@ -204,7 +302,7 @@ fn entry_attack(
         return Err(operand("token", "blocking"));
     }
     match (attacking, defender) {
-        (Some(true), Some(ast::DamageHistoryPredicateSourceTo::PlayerRef(who))) => {
+        (Some(true), Some(ast::ObjectFilterAttachedTo::PlayerRef(who))) => {
             combat::entry_defender(cx, who, or_planeswalker)
                 .map(Some)
                 .ok_or_else(|| operand("token", "attacking_defender"))
@@ -218,7 +316,7 @@ fn entry_attack(
 
 /// CR 107.3, 608.2h: how many tokens, as an amount the executor reads when
 /// the step is performed.
-fn amount(
+pub(super) fn amount(
     cx: &mut StepCx<'_>,
     count: &ast::Amount,
     for_each: Option<&ast::ObjectFilter>,

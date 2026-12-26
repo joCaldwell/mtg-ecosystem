@@ -16,7 +16,7 @@ Josh directs the product. Agents develop. Read the package manual before editing
 ## Shared constraints
 
 - Language split fixed 2026-11-27. TS owns ingestion, parsing, apps and SDK consumers. Rust owns compilation, rules, sim/search and hosting. Do not reopen.
-- Commander only. Defer Wasm rules. Rules never call LLMs. Distinguish parsing, compilation, pod admission, hosting/search reviews and browser qualification.
+- Formats are rows in [formats.json](packages/game-engine/crates/contracts/formats.json). Ask the row for a value, never compare format ids. Defer Wasm rules. Rules never call LLMs. Distinguish parsing, compilation, pod admission, hosting/search reviews and browser qualification.
 - Use exact card data and pinned rules, never memory. Cite external formats in code. Compile complete semantics or reject explicitly.
 - Josh alone uses this. Breaking changes welcome. Update MCP tools, URLs, token formats, wire/SDK, IR, storage and all consumers together in place. No shims, deprecation paths or version labels.
 - [Privacy rules](docs/deck-builder-contract.md) apply today. Product sign-in grants no Rust seat.

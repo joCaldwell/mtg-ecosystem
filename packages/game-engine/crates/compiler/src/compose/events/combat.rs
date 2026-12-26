@@ -1,12 +1,13 @@
 //! Combat trigger patterns: attacks, attack declarations, blocks, and blocking pairs.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir;
 
-use super::{only, player_match, subject, tiers, typed_fields, unbound};
+use super::{only, subject, tiers, typed_fields, unbound};
 use crate::ast;
 use crate::compose::{
-    Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Shape, Subject,
-    attacked_planeswalker, control, lower_attack_subject, lower_event_filter, trigger_field,
+    Atom, Card, CardKind, Context, EventPattern, Failure, PlayerExpr, Pred, Ref, Subject,
+    attacked_planeswalker, control, lower_attack_subject, trigger_field,
 };
 use crate::operands::one_filter as one;
 
@@ -22,32 +23,38 @@ pub(in super::super) fn attack_player(whom: &ast::PlayerRef) -> Option<kir::Atta
                     if matches!(who.filter.life_total.as_deref(),
                     Some(ast::Comparison { op: ast::ComparisonOp::Eq, value })
                         if matches!(value.as_ref(), ast::Amount::LifeTotalExtremum(x)
-                            if x.extremum == ast::AmountAttributeExtremumExtremum::Maximum
+                            if x.extremum == ast::ComparedExtremumExtremum::Maximum
                             && matches!(*x.among, P::EachPlayer(_)))) =>
                 {
                     Some(Test::MostLife)
                 }
-                _ => player_match(whom).map(players),
+                _ => crate::operands::event_player(whom).map(players),
             }
         }
-        _ => player_match(whom).map(players),
+        _ => crate::operands::event_player(whom).map(players),
     }
 }
 
 fn attack_planeswalker(
     what: &ast::ObjectRef,
+    player: Option<&kir::AttackPlayerTest>,
     trigger: &str,
     field: &str,
 ) -> Result<PlayerExpr, Failure> {
-    attacked_planeswalker(what, &PlayerExpr::you(Context::Triggered), |suffix| {
+    let player = match player {
+        Some(kir::AttackPlayerTest::Player { who }) => Some(who),
+        _ => None,
+    };
+    let you = PlayerExpr::you(Context::Triggered);
+    attacked_planeswalker(what, &you, player, |suffix| {
         trigger_field(trigger, &format!("{field}{suffix}"))
     })
 }
 
 fn creature_attack_defender(
-    whom: &[ast::AmountCounterCountOn],
+    whom: &[ast::ConditionTargetsTarget],
 ) -> Result<kir::AttackDefenderTest, Failure> {
-    use ast::AmountCounterCountOn as Destination;
+    use ast::ConditionTargetsTarget as Destination;
     let reject = || trigger_field("attacks", "whom");
     let mut result = kir::AttackDefenderTest::default();
     if whom.is_empty() {
@@ -59,8 +66,12 @@ fn creature_attack_defender(
                 result.player = Some(attack_player(who).ok_or_else(reject)?);
             }
             Destination::ObjectRef(what) if result.planeswalker_controller.is_none() => {
-                result.planeswalker_controller =
-                    Some(attack_planeswalker(what, "attacks", "whom")?);
+                result.planeswalker_controller = Some(attack_planeswalker(
+                    what,
+                    result.player.as_ref(),
+                    "attacks",
+                    "whom",
+                )?);
             }
             _ => return Err(reject()),
         }
@@ -81,6 +92,7 @@ pub(super) fn attacked(attack: &ast::TriggerIsAttacked) -> Result<EventPattern, 
             planeswalker_controller: None,
         }),
         per_defender: true,
+        unblocked: false,
     })
 }
 
@@ -110,11 +122,11 @@ pub(super) fn attack_declaration(
 ) -> Result<EventPattern, Failure> {
     let trigger = "player-attacks";
     let reject = |field| trigger_field(trigger, field);
-    let player = player_match(&attack.who).ok_or_else(|| reject("who"))?;
+    let player = crate::operands::event_player(&attack.who).ok_or_else(|| reject("who"))?;
     let mut attackers = attack
         .with
         .as_deref()
-        .map(crate::operands::lower_event_filter)
+        .map(|with| Printed::event().describe(with, Thing::Permanent))
         .transpose()?
         .unwrap_or_default();
     let direct = attack
@@ -125,7 +137,7 @@ pub(super) fn attack_declaration(
     let planeswalker = attack
         .whom_permanents
         .as_deref()
-        .map(|what| attack_planeswalker(what, trigger, "whomPermanents"))
+        .map(|what| attack_planeswalker(what, direct.as_ref(), trigger, "whomPermanents"))
         .transpose()?;
     let defender =
         (direct.is_some() || planeswalker.is_some()).then_some(kir::AttackDefenderTest {
@@ -174,6 +186,7 @@ pub(super) fn attack_declaration(
         cmp,
         count,
         per_defender: defender.is_some() && attack.whom_grouping.is_none(),
+        unblocked: false,
         defender,
     })
 }
@@ -190,7 +203,7 @@ pub(super) fn attacks(
         typed_fields(trigger)?;
         let (attackers, count, including) = if let Some(others) = &attack.alongside {
             // "[This] and at least two Zombies": it is none of the two.
-            let mut attackers = lower_event_filter(&others.filter)?;
+            let mut attackers = Printed::event().describe(&others.filter, Thing::Permanent)?;
             let this = Atom::IsNot {
                 object: Ref::Source,
             };
@@ -205,7 +218,11 @@ pub(super) fn attacks(
                 Some(size) => at_least(size, || trigger_field(name, "groupSize"))?,
                 None => 1,
             };
-            (lower_event_filter(filter)?, count, None)
+            (
+                Printed::event().describe(filter, Thing::Permanent)?,
+                count,
+                None,
+            )
         };
         return Ok(EventPattern::AttackDeclaration {
             player: PlayerExpr::EachPlayer,
@@ -214,6 +231,7 @@ pub(super) fn attacks(
             cmp: kir::Cmp::AtLeast,
             count,
             per_defender: attack.whom.is_some(),
+            unblocked: false,
             defender: attack
                 .whom
                 .as_deref()
@@ -221,8 +239,7 @@ pub(super) fn attacks(
                 .transpose()?,
         });
     }
-    let what =
-        Subject::of(&attack.what, Shape::Attacker).ok_or_else(|| trigger_field(name, "what"));
+    let what = Subject::of(&attack.what).ok_or_else(|| trigger_field(name, "what"));
     let defender = attack
         .whom
         .as_deref()
@@ -260,19 +277,39 @@ pub(super) fn attacks_unblocked(
     attack: &ast::TriggerAttacksAndIsntBlocked,
 ) -> Result<EventPattern, Failure> {
     let name = trigger.tag();
-    let typed = Subject::of(&attack.what, Shape::Attacker)
+    let defender = (attack.whom.as_deref())
+        .map(creature_attack_defender)
+        .transpose()?;
+    // CR 603.2c, 802.4: one event for each player or planeswalker attacked.
+    if attack.grouping.is_some() {
+        typed_fields(trigger)?;
+        return Ok(EventPattern::AttackDeclaration {
+            player: PlayerExpr::EachPlayer,
+            attackers: Printed::event()
+                .describe(grouped_attackers(&attack.what)?, Thing::Permanent)?,
+            including: None,
+            cmp: kir::Cmp::AtLeast,
+            count: 1,
+            per_defender: defender.is_some(),
+            defender,
+            unblocked: true,
+        });
+    }
+    let typed = Subject::of(&attack.what)
         .ok_or_else(|| trigger_field(name, "what"))
         .and_then(|what| {
             Ok(EventPattern::AttacksUnblocked {
                 attacker: lower_attack_subject(card, &what)?,
+                defender: defender.clone(),
             })
         });
     tiers(trigger, None, typed, || {
-        if !only(trigger, &["what"]) {
+        if !only(trigger, &["what", "whom"]) {
             return Ok(None);
         }
         Ok(Some(EventPattern::AttacksUnblocked {
             attacker: subject(card, &attack.what)?,
+            defender,
         }))
     })
 }
@@ -402,7 +439,7 @@ fn blocking_pair(
     let Some(other) = one(other) else {
         return Ok(None);
     };
-    let mut other = lower_event_filter(other)?;
+    let mut other = Printed::event().describe(other, Thing::Permanent)?;
     // CR 509.1a: only creatures block or attack.
     let kind = Atom::Type {
         kind: CardKind::Creature,

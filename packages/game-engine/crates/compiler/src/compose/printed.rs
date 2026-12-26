@@ -37,9 +37,6 @@ use super::*;
 use ast::{PrintedCarrier, PrintedClause};
 use resolution::AbilityPaths;
 
-mod action_operands;
-pub(super) use action_operands::action_operands;
-
 fn disagrees() -> Failure {
     unsupported(
         "compose.effects",
@@ -167,48 +164,6 @@ pub(super) fn amass_printed(
     result
 }
 
-/// CR 109.5, 608.2d: R5 drops the chooser from "you may have [player]
-/// [draw/gain/lose/mill]." Recover it for a single evaluated step from its
-/// certified sentence. The original archived AST remains intact.
-pub(super) fn bind_evaluated_choosers(
-    effects: &mut [ast::Sentence],
-    line: &str,
-    segments: &[(Vec<String>, usize, usize)],
-) {
-    for (fields, start, end) in segments {
-        let [field] = fields.as_slice() else { continue };
-        let Some(index) = field
-            .strip_prefix("/effects/")
-            .and_then(|index| index.parse::<usize>().ok())
-        else {
-            continue;
-        };
-        if !rules_text(&line[*start..*end])
-            .trim_start()
-            .starts_with("you may have ")
-        {
-            continue;
-        }
-        let Some([step]) = effects
-            .get_mut(index)
-            .map(|sentence| sentence.steps.as_mut_slice())
-        else {
-            continue;
-        };
-        let (optional, chooser) = match step {
-            ast::Effect::Draw(draw) => (draw.optional, &mut draw.decided_by),
-            ast::Effect::Variant98(life) => (life.optional, &mut life.decided_by),
-            ast::Effect::Mill(mill) => (mill.optional, &mut mill.decided_by),
-            _ => continue,
-        };
-        if optional.is_some() && chooser.is_none() {
-            *chooser = Some(Box::new(ast::PlayerRef::You(Box::new(
-                ast::PlayerRefYou {},
-            ))));
-        }
-    }
-}
-
 #[derive(Default, PartialEq, Debug)]
 struct Counts {
     may: usize,
@@ -318,14 +273,31 @@ fn printed(text: &str, statics: bool) -> Counts {
         .count();
     let refused = offered.min(phrases(&["if", "no", "one", "does"]));
     let chosen_opponents = phrases(&["for", "any", "number", "of", "opponents"]);
+    // CR 609.4b: "If you cast a spell this way, you may spend mana as though
+    // ..." names the permission's own spell, not a condition.
+    let this_way = |follows: &dyn Fn(&[&str]) -> bool| {
+        (clauses.windows(2))
+            .filter(|pair| pair[0].join(" ") == "if you cast a spell this way" && follows(&pair[1]))
+            .count()
+    };
+    let spent_this_way = this_way(&|words| words.starts_with(&["you", "may", "spend", "mana"]));
+    // CR 118.9, 601.3b: so do "pay life equal to its mana value rather than pay
+    // its mana cost" and "you may cast it as though it had flash", which has
+    // no other "may" either.
+    let paid_this_way =
+        this_way(&|words| words.first() == Some(&"pay") && words.contains(&"rather"));
+    let timed_this_way =
+        this_way(&|words| words.join(" ") == "you may cast it as though it had flash");
     Counts {
         // CR 609.4b: "mana of any type can be spent" permits the same as "you
         // may spend mana as though it were mana of any type".
-        may: words("may") - offered
+        may: (words("may") - offered - timed_this_way)
             + phrases(&["mana", "of", "any", "type", "can", "be", "spent"])
             + phrases(&["mana", "of", "any", "color", "can", "be", "spent"]),
         // "if A or if B" is one disjunctive condition (CR 602.5b).
         condition: (words("if") + static_conditions
+            // CR 720.3a: "To solve — [condition]" means "if [condition]".
+            + usize::from(text.starts_with("to solve \u{2014} "))
             // CR 702.138c: "escapes with" means "if this permanent escaped".
             + phrases(&["escapes", "with"])
             // CR 509.1c: "all creatures able to block it do so" is an "if
@@ -333,7 +305,7 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["able", "to", "block"])
             + phrases(&["attacks", "or", "blocks", "each", "combat", "if", "able"])
             + phrases(&["attacks", "or", "blocks", "this", "turn", "if", "able"]))
-        .saturating_sub(would + refused)
+        .saturating_sub(would + refused + spent_this_way + paid_this_way + timed_this_way)
         .saturating_sub(phrases(&["or", "if"]))
             + while_would,
         would: would
@@ -363,10 +335,7 @@ fn printed(text: &str, statics: bool) -> Counts {
     }
 }
 
-fn conditional_mana_rider(step: &ast::Effect) -> bool {
-    let ast::Effect::AddMana(mana) = step else {
-        return false;
-    };
+fn conditional_mana_rider(mana: &ast::EffectAddMana) -> bool {
     crate::rules::lower_spend_rule(mana.restriction.as_deref(), mana.riders.as_deref(), None)
         .is_ok_and(|rule| rule.is_some_and(|rule| rule.unlimited()))
 }
@@ -416,13 +385,6 @@ fn own_turn_cast_limit(ability: &ast::Ability) -> Option<&'static str> {
             "/effect/permission/useLimit"
         }),
         _ if grouped => None,
-        ast::StaticEffect::PlayPermissionChoice(x) => {
-            use ast::StaticEffectPlayPermissionChoiceUseLimit::Variant;
-            use ast::StaticEffectPlayPermissionChoiceUseLimitVariant::Turn;
-            matches!(&*x.use_limit, Variant(limit)
-                if matches!(&**limit, Turn(x) if your_turn(x.maximum, x.during)))
-            .then_some("/effect/useLimit")
-        }
         ast::StaticEffect::AlternativeCost(x) => (x.use_limit.as_deref())
             .is_some_and(|x| your_turn(x.maximum, x.during))
             .then_some("/effect/useLimit"),
@@ -464,6 +426,8 @@ struct Carriers {
 impl Carriers {
     fn new(ability: &ast::Ability, paths: &AbilityPaths<'_>) -> Self {
         let mut clauses = Vec::new();
+        // The later permissions of a group with one fronted condition.
+        let mut fronted: Vec<String> = Vec::new();
         ability.visit_printed(|path, fact| match fact {
             PrintedCarrier::Clause(clause) => clauses.push((path.to_owned(), clause)),
             PrintedCarrier::Number(0) if path.ends_with("/minimum") || path.ends_with("/min") => {
@@ -536,20 +500,22 @@ impl Carriers {
                 };
                 clauses.push((format!("{path}/{clause}"), PrintedClause::Condition));
             }
+            // CR 702.171b: "attacks while saddled" prints what it is.
+            if let ast::AbilityNode::Trigger(ast::Trigger::EventGated(gated)) = node
+                && let ast::TriggerEventGate::SubjectStatus(_) = &*gated.gate
+            {
+                clauses.push((format!("{path}/gate"), PrintedClause::Condition));
+            }
             // CR 508.1a: "if [it] attacked during [a player's] last turn" says
             // when by a second "during", which a static counts with its "if".
             if matches!(ability, ast::Ability::Static(_))
-                && let ast::AbilityNode::Condition(condition) = node
-                && match condition {
-                    ast::Condition::AttackedPlayer(_) => true,
-                    ast::Condition::CombatActionHistory(said) => matches!(
-                        said.during.as_ref(),
-                        ast::ConditionCombatActionHistoryDuring::LastTurnOf(_)
-                    ),
-                    _ => false,
-                }
+                && let ast::AbilityNode::Condition(ast::Condition::Happened(said)) = node
+                && matches!(
+                    said.of.during.as_deref(),
+                    Some(ast::HappenedPeriod::OwnLastTurn | ast::HappenedPeriod::LastTurnOf(_))
+                )
             {
-                clauses.push((format!("{path}/during"), PrintedClause::Condition));
+                clauses.push((format!("{path}/of/during"), PrintedClause::Condition));
             }
             // CR 601.3: "only during [a turn or its steps]" prints one
             // "during"; "before" and "after" print none.
@@ -619,12 +585,45 @@ impl Carriers {
                 ast::AbilityNode::StaticEffect(x) => static_permission(x),
                 _ => None,
             };
+            // "During your turn, if [condition]" prints both.
+            if let Some(ast::CardPlayInstruction {
+                condition: Some(condition),
+                ..
+            }) = permission
+                && let ast::Condition::Conditions(all) = &**condition
+                && all.condition == ast::ConditionConditionsCondition::AllOf
+                && let [ast::Condition::Turn(_), _] = all.conditions.as_slice()
+            {
+                let turn = format!("{path}/permission/condition/conditions/0");
+                clauses.push((turn, PrintedClause::Condition));
+            }
+            // CR 406.3: "you may look at and play that card for as long as
+            // it remains exiled" prints one "may" and one duration.
+            if let ast::AbilityNode::Effect(ast::Effect::Simultaneous(group)) = node
+                && let [
+                    ast::Effect::GrantLookPermission(_),
+                    ast::Effect::GrantPlayPermission(_),
+                ] = group.steps.as_slice()
+            {
+                let look = format!("{path}/steps/0");
+                clauses.retain(|(at, _)| !contains_path(&look, at));
+            }
             // CR 601.3b: "the next [spell] you cast this turn can be cast as
             // though it had flash" prints no "may".
             if permission.is_some_and(|permission| permission.occurrence.is_some()) {
                 let printed = format!("{path}/permission");
                 clauses
                     .retain(|(at, clause)| !matches!(clause, PrintedClause::May) || *at != printed);
+            }
+            // CR 611.2b: "during any turn you attacked, you may play that
+            // card" prints its condition with no "if".
+            if let ast::AbilityNode::Effect(ast::Effect::GrantPlayPermission(granted)) = node
+                && let ast::EffectGrantPlayPermissionDuration::RestOfGame(_) = &*granted.duration
+            {
+                let during = format!("{path}/permission/condition");
+                clauses.retain(|(at, clause)| {
+                    !matches!(clause, PrintedClause::Condition) || *at != during
+                });
             }
             // CR 601.3b: "as though it had flash if you pay {2} more to cast
             // it" prints the price as an "if"; other costs print "by".
@@ -637,25 +636,20 @@ impl Carriers {
             }
             // CR 614.1c: "If you do, it enters with ...", "If you cast a
             // spell this way, it gains ..." print each rider's own "if".
-            if let ast::AbilityNode::StaticEffect(_) = node {
-                let riders = permission.and_then(|x| x.riders.as_deref());
-                for i in 0..riders.map_or(0, <[_]>::len) {
+            let riders = permission.and_then(|x| x.riders.as_deref());
+            for (i, rider) in riders.unwrap_or_default().iter().enumerate() {
+                if let ast::PlayRider::Entry(_) | ast::PlayRider::GainAbilities(_) = rider {
                     let rider = format!("{path}/permission/riders/{i}");
                     clauses.push((rider, PrintedClause::Condition));
                 }
             }
-            // CR 601.3: "you may play [a land] or cast [a spell]" prints one
-            // "may" and one "if you do" for both actions.
-            if let ast::AbilityNode::StaticEffect(ast::StaticEffect::PlayPermissionChoice(x)) = node
+            // "You may cast it, and mana of any type can be spent to cast that
+            // spell", while the step resolves.
+            if let ast::AbilityNode::Effect(ast::Effect::PlayCard(play)) = node
+                && play.instruction.mana_payment.is_some()
             {
-                let first = format!("{path}/permissions/0");
-                clauses.retain(|(at, _)| {
-                    !contains_path(&format!("{path}/permissions"), at) || contains_path(&first, at)
-                });
-                if x.permissions.iter().any(|member| member.riders.is_some()) {
-                    clauses.push((format!("{first}/riders"), PrintedClause::Condition));
-                }
-                clauses.push((first, PrintedClause::May));
+                let payment = format!("{path}/instruction/manaPayment");
+                clauses.push((payment, PrintedClause::May));
             }
             if permission.is_some_and(|permission| permission.mana_payment.is_some()) {
                 let payment = format!("{path}/permission/manaPayment");
@@ -685,6 +679,15 @@ impl Carriers {
                 clauses.retain(|(at, clause)| {
                     !matches!(clause, PrintedClause::May) || !repeated.contains(at)
                 });
+                // "During each of your turns, you may play a land and cast a
+                // spell ...": so does the group's one fronted condition.
+                if first.condition.is_some()
+                    && rest
+                        .iter()
+                        .all(|x| x.is_some_and(|x| x.condition == first.condition))
+                {
+                    fronted.extend(repeated.iter().map(|x| format!("{x}/condition")));
+                }
             }
             // "During your turn, your opponents can't cast spells or
             // activate abilities of ...": the parser repeats one fronted
@@ -755,6 +758,13 @@ impl Carriers {
                 {
                     unbounded_choices.insert(format!("{path}/count"));
                 }
+                ast::AbilityNode::Object(ast::ObjectRef::FromPool(some))
+                    if some.up_to.is_none()
+                        && matches!(&*some.count, ast::Amount::Chosen(count)
+                            if count.minimum == 0 && count.maximum.is_none()) =>
+                {
+                    unbounded_choices.insert(format!("{path}/count"));
+                }
                 // CR 107.1c, 601.2b, 602.2b: a chosen removal count
                 // carries the unbounded choice printed in the cost.
                 ast::AbilityNode::Cost(ast::Cost::RemoveCounters(removal))
@@ -800,12 +810,31 @@ impl Carriers {
                     if target
                         .selection_id
                         .as_ref()
-                        .is_some_and(|id| !announced.insert(id)) =>
+                        .is_some_and(|id| !announced.insert(id.as_str())) =>
                 {
                     clauses.retain(|(at, _)| !contains_path(path, at));
                 }
                 ast::AbilityNode::Object(ast::ObjectRef::AnyTarget(target)) => {
                     if matches!(target.count.as_deref(), Some(ast::Amount::Chosen(count))
+                        if count.minimum == 0 && count.maximum.is_none())
+                    {
+                        unbounded.insert(format!("{path}/count"));
+                    }
+                }
+                ast::AbilityNode::Player(
+                    ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_),
+                ) if let Some(id) = paths.selection_id(path)
+                    && !announced.insert(id) =>
+                {
+                    clauses.retain(|(at, _)| !contains_path(path, at));
+                }
+                ast::AbilityNode::Player(who) => {
+                    let count = match who {
+                        ast::PlayerRef::TargetPlayer(target) => target.count.as_deref(),
+                        ast::PlayerRef::TargetOpponent(target) => target.count.as_deref(),
+                        _ => None,
+                    };
+                    if matches!(count, Some(ast::Amount::Chosen(count))
                         if count.minimum == 0 && count.maximum.is_none())
                     {
                         unbounded.insert(format!("{path}/count"));
@@ -832,9 +861,15 @@ impl Carriers {
                         !matches!(clause, PrintedClause::Duration) || !contains_path(&repeated, at)
                     });
                 }
-                ast::AbilityNode::Effect(effect) if conditional_mana_rider(effect) => {
+                ast::AbilityNode::Effect(ast::Effect::AddMana(mana))
+                    if conditional_mana_rider(mana) =>
+                {
                     // CR 106.6: the rider's if belongs to the spend.
-                    clauses.push((format!("{path}/riders"), PrintedClause::Condition));
+                    let said = match mana.riders.as_deref() {
+                        Some([ast::ManaSpendingRider::Effect(_)]) => "riders/0/effects/0",
+                        _ => "riders",
+                    };
+                    clauses.push((format!("{path}/{said}"), PrintedClause::Condition));
                 }
                 // CR 705.2: "if you win/lose the flip" ("if it comes up
                 // heads/tails") prints each outcome of a flip.
@@ -879,6 +914,10 @@ impl Carriers {
                 quoted.push(path.to_owned());
             }
         }
+        clauses.retain(|(at, clause)| {
+            !matches!(clause, PrintedClause::Condition)
+                || !fronted.iter().any(|x| contains_path(x, at))
+        });
         Self {
             clauses,
             quoted,
@@ -984,7 +1023,7 @@ fn quotes_printed(
 /// outcome its AST condition reads: "If [a player] do/does," "... don't/
 /// doesn't/do not/does not," or "... can't/cannot,".
 fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(), Failure> {
-    use ast::PlayerFilterPrecedingAction as O;
+    use ast::ConditionPrecedingActionOutcome as O;
     let Some((_, outcome)) = condition.and_then(super::control::decision_read) else {
         return Ok(());
     };
@@ -993,6 +1032,13 @@ fn outcome_printed(text: &str, condition: Option<&ast::Condition>) -> Result<(),
         .strip_prefix("if ")
         .and_then(|rest| rest.split_once(','))
         .map(|(clause, _)| clause.trim_end());
+    // "If you don't cast it this way,": the verb is printed again.
+    if let (Some(ast::Condition::NotCast(_)), Some(clause)) = (condition, clause) {
+        return match clause.starts_with("you don't cast ") {
+            true => Ok(()),
+            false => Err(disagrees()),
+        };
+    }
     let negative = |c: &str| {
         ["don't", "doesn't", "do not", "does not"]
             .iter()

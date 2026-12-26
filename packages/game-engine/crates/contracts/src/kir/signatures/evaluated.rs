@@ -1,16 +1,10 @@
-//! Evaluated verb operand views, slot classification (`classes`), and `Verb::evaluated`.
+//! Evaluated verb operand views, slot classification (`classes`).
 use crate::kir::{
-    Amount, AttackEntry, Change, ClearedStatus, CombatScope, CounterPart, DamageHit, Destination,
-    EntryCounter, Fixed, Lasting, LibraryPartitionDestination, PlayAction, PlayHolder, PlayPrice,
-    PlayerExpr, Pred, Ref, SearchSpec, SetExpr, SpendAs, TokenPart, Until, Verb,
+    Amount, AttackEntry, Change, ClearedStatus, CounterPart, DamageHit, Destination, EntryCounter,
+    FaceTurn, Fixed, Lasting, LibraryPartitionDestination, Permit, PlayerExpr, Pred, Ref, Rule,
+    SetExpr, Subject, TokenPart, Until, Verb,
 };
 
-use super::slots::{
-    CHANGE_FACE, CLEAR_STATUS, COPY_CARD, COUNTER, COUNTERS, DAMAGE, DESTROY, DISCARD, DRAW,
-    EXCHANGE_CONTROL, EXILE_LIBRARY_TOP, EXISTING_COUNTERS, GAIN, GRANT_PLAY, LAND_PLAYS, LOSS,
-    MILL, MOVE, PARTITION_LIBRARY, PHASE_OUT, PLAY, SACRIFICE, SEARCH, SEARCH_ENTRY,
-    SEARCH_ENTRY_GROUP, SEARCH_GROUP, SET_LIFE, SHUFFLE, SHUFFLE_GROUP, TAP_STATUS, TOKENS,
-};
 use super::{OperandClass, OperandSlot, VerbSignature};
 
 /// The operands of an evaluated verb, in signature slot order.
@@ -55,6 +49,7 @@ pub enum Evaluated<'a> {
         tapped: bool,
         attacking: Option<&'a AttackEntry>,
         counters: &'a [EntryCounter],
+        attached: Option<&'a SetExpr>,
     },
     Move {
         what: &'a SetExpr,
@@ -70,6 +65,10 @@ pub enum Evaluated<'a> {
     ExchangeControl {
         what: &'a SetExpr,
     },
+    LetLook {
+        what: &'a SetExpr,
+        who: &'a PlayerExpr,
+    },
     ClearStatus {
         what: &'a SetExpr,
         status: ClearedStatus,
@@ -80,36 +79,28 @@ pub enum Evaluated<'a> {
     },
     ChangeFace {
         what: &'a SetExpr,
+        to: &'a FaceTurn,
     },
     Counter {
         what: &'a Ref,
+        to: Option<&'a Destination>,
+        only: Option<&'a Pred>,
     },
     Shuffle {
         player: &'a PlayerExpr,
-    },
-    Search {
-        player: &'a PlayerExpr,
-        search: &'a SearchSpec,
+        except: Option<&'a SetExpr>,
     },
     PartitionLibrary {
         player: &'a PlayerExpr,
         amount: &'a Amount,
         destination: LibraryPartitionDestination,
     },
-    GrantPlay {
-        what: &'a SetExpr,
-        action: PlayAction,
-        holder: PlayHolder,
-        cost: Option<&'a PlayPrice>,
-        spend: Option<SpendAs>,
+    Permit {
+        permit: &'a Permit,
         until: &'a Until,
     },
     Play {
-        what: &'a SetExpr,
-        action: PlayAction,
-        spell: &'a Pred,
-        cost: Option<&'a PlayPrice>,
-        any_number: bool,
+        permit: &'a Permit,
     },
     CopyCard {
         what: &'a SetExpr,
@@ -123,13 +114,12 @@ impl<'a> Evaluated<'a> {
     /// and therefore have no single amount here.
     pub fn amount(&self) -> Option<&'a Amount> {
         match *self {
-            Self::ExistingCounters { amount, .. } if amount.reads_held_kind() => None,
+            Self::ExistingCounters { amount, .. } if amount.kinds_held_by().is_some() => None,
             Self::PlayerAmount { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::CopyCard { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
             Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
-            Self::Search { search, .. } => Some(&search.maximum),
             Self::Move { .. }
             | Self::TapStatus { .. }
             | Self::PhaseOut { .. }
@@ -139,7 +129,8 @@ impl<'a> Evaluated<'a> {
             | Self::ChangeFace { .. }
             | Self::Counter { .. }
             | Self::Shuffle { .. }
-            | Self::GrantPlay { .. }
+            | Self::LetLook { .. }
+            | Self::Permit { .. }
             | Self::Damage { .. }
             | Self::Counters { .. }
             | Self::Tokens { .. }
@@ -175,34 +166,31 @@ impl<'a> Evaluated<'a> {
         let slot = |index: usize| &signature.slots[index];
         match *self {
             Self::PlayerAmount { player, amount }
-            | Self::PartitionLibrary { player, amount, .. }
-            | Self::Search {
-                player,
-                search: SearchSpec {
-                    maximum: amount, ..
-                },
-            } => vec![
+            | Self::PartitionLibrary { player, amount, .. } => vec![
                 (slot(0), OperandClass::player(player)),
                 (slot(1), OperandClass::amount(amount)),
             ],
-            Self::Shuffle { player } => vec![(slot(0), OperandClass::player(player))],
+            Self::Shuffle { player, .. } => vec![(slot(0), OperandClass::player(player))],
             Self::TapStatus { what, .. }
             | Self::PhaseOut { what }
-            | Self::ChangeFace { what }
+            | Self::ChangeFace { what, .. }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. } => OperandClass::sets(what)
                 .into_iter()
                 .map(|class| (slot(0), class))
                 .collect(),
-            Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
-                vec![(slot(0), OperandClass::set(what))]
+            Self::Permit { permit, .. } | Self::Play { permit } => {
+                (OperandClass::sets(&permit.cards).into_iter())
+                    .map(|class| (slot(0), class))
+                    .collect()
             }
+            Self::LetLook { what, .. } => vec![(slot(0), OperandClass::set(what))],
             Self::CopyCard { what, count } => vec![
                 (slot(0), OperandClass::set(what)),
                 (slot(1), OperandClass::amount(count)),
             ],
-            Self::Counter { what } => vec![(slot(0), OperandClass::reference(what))],
+            Self::Counter { what, .. } => vec![(slot(0), OperandClass::reference(what))],
             Self::Discard { player, amount, .. } => {
                 let mut out = vec![(slot(0), OperandClass::player(player))];
                 if let Some(amount) = amount {
@@ -302,8 +290,12 @@ impl Verb {
                 hold: Fixed { what, .. },
                 ..
             })
-            | Self::SetCombatRules {
-                affects: CombatScope::Target { target: what },
+            | Self::InstallRule {
+                rule:
+                    Rule::Combat {
+                        affects: Subject::Held { what },
+                        ..
+                    },
                 ..
             } => what.kept_id(),
             _ => None,
@@ -322,205 +314,14 @@ impl Verb {
                     object: Ref::Source,
                 },
                 to,
-            } if matches!(to, Destination::Exile { .. } | Destination::OwnerHand)
-                || to.shuffles().is_some() =>
+            } if matches!(
+                to,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::Library { .. }
+            ) =>
             {
                 Some(to)
             }
             _ => None,
         }
-    }
-
-    /// The signature and operands of a verb the resolving evaluator performs.
-    pub fn evaluated(&self) -> Option<(&'static VerbSignature, Evaluated<'_>)> {
-        match self {
-            Self::AdditionalLandPlays { player, amount } => {
-                Some((&LAND_PLAYS, Evaluated::PlayerAmount { player, amount }))
-            }
-            Self::Tap { what } | Self::Untap { what } => Some((
-                &TAP_STATUS,
-                Evaluated::TapStatus {
-                    what,
-                    tap: matches!(self, Self::Tap { .. }),
-                },
-            )),
-            Self::PhaseOut { what } => Some((&PHASE_OUT, Evaluated::PhaseOut { what })),
-            Self::ExchangeControl { what } => {
-                Some((&EXCHANGE_CONTROL, Evaluated::ExchangeControl { what }))
-            }
-            Self::ClearStatus { what, status } => Some((
-                &CLEAR_STATUS,
-                Evaluated::ClearStatus {
-                    what,
-                    status: *status,
-                },
-            )),
-            Self::Destroy {
-                what,
-                regeneration_forbidden,
-            } => Some((
-                &DESTROY,
-                Evaluated::Destroy {
-                    what,
-                    regeneration_forbidden: *regeneration_forbidden,
-                },
-            )),
-            Self::ChangeFace { what } => Some((&CHANGE_FACE, Evaluated::ChangeFace { what })),
-            Self::Counter { what } => Some((&COUNTER, Evaluated::Counter { what })),
-            Self::Shuffle { player } => Some((
-                if player.is_group() {
-                    &SHUFFLE_GROUP
-                } else {
-                    &SHUFFLE
-                },
-                Evaluated::Shuffle { player },
-            )),
-            Self::Search { player, search } => {
-                let signature = match (search.result_zone().is_some(), player.is_group()) {
-                    (true, false) => &SEARCH_ENTRY,
-                    (false, false) => &SEARCH,
-                    (true, true) => &SEARCH_ENTRY_GROUP,
-                    (false, true) => &SEARCH_GROUP,
-                };
-                Some((signature, Evaluated::Search { player, search }))
-            }
-            Self::PartitionLibraryTop {
-                player,
-                amount,
-                destination,
-            } => Some((
-                &PARTITION_LIBRARY,
-                Evaluated::PartitionLibrary {
-                    player,
-                    amount,
-                    destination: *destination,
-                },
-            )),
-            Self::Mill { player, amount } => {
-                Some((&MILL, Evaluated::PlayerAmount { player, amount }))
-            }
-            Self::ExileLibraryTop { player, amount, .. } => Some((
-                &EXILE_LIBRARY_TOP,
-                Evaluated::PlayerAmount { player, amount },
-            )),
-            Self::Play {
-                what,
-                action,
-                spell,
-                cost,
-                any_number,
-                ..
-            } => Some((
-                &PLAY,
-                Evaluated::Play {
-                    what,
-                    action: *action,
-                    spell,
-                    cost: cost.as_ref(),
-                    any_number: *any_number,
-                },
-            )),
-            Self::CopyCard { what, count } => {
-                Some((&COPY_CARD, Evaluated::CopyCard { what, count }))
-            }
-            Self::GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
-                until,
-            } => Some((
-                &GRANT_PLAY,
-                Evaluated::GrantPlay {
-                    what,
-                    action: *action,
-                    holder: *holder,
-                    cost: cost.as_ref(),
-                    spend: *spend,
-                    until,
-                },
-            )),
-            // CR 608.2n: spell_departure handles the resolving spell
-            // before evaluation. An ability moves its source normally.
-            Self::Move { what, to } => Some((&MOVE, Evaluated::Move { what, to })),
-            Self::Discard {
-                player,
-                amount,
-                up_to,
-                random,
-                what,
-            } => Some((
-                &DISCARD,
-                Evaluated::Discard {
-                    player,
-                    amount: amount.as_ref(),
-                    up_to: *up_to,
-                    random: *random,
-                    what: what.as_ref(),
-                },
-            )),
-            Self::Draw { player, amount } => {
-                Some((&DRAW, Evaluated::PlayerAmount { player, amount }))
-            }
-            Self::GainLife { player, amount } => {
-                Some((&GAIN, Evaluated::PlayerAmount { player, amount }))
-            }
-            Self::LoseLife { player, amount } => {
-                Some((&LOSS, Evaluated::PlayerAmount { player, amount }))
-            }
-            Self::SetLife { player, amount } => {
-                Some((&SET_LIFE, Evaluated::PlayerAmount { player, amount }))
-            }
-            Self::Damage { source, hits } => Some((&DAMAGE, Evaluated::Damage { source, hits })),
-            Self::PutCounters { parts } => Some((&COUNTERS, Evaluated::Counters { parts })),
-            Self::AddExistingCounters {
-                on,
-                players,
-                amount,
-            } => Some((
-                &EXISTING_COUNTERS,
-                Evaluated::ExistingCounters {
-                    on,
-                    players: players.as_ref(),
-                    amount,
-                },
-            )),
-            Self::Sacrifice {
-                player,
-                count,
-                up_to,
-                what,
-            } => Some((
-                &SACRIFICE,
-                Evaluated::Sacrifice {
-                    player,
-                    count: count.as_ref(),
-                    up_to: *up_to,
-                    what,
-                },
-            )),
-            Self::CreateTokens {
-                controller,
-                parts,
-                tapped,
-                attacking,
-                counters,
-            } => Some((
-                &TOKENS,
-                Evaluated::Tokens {
-                    controller,
-                    parts,
-                    tapped: *tapped,
-                    attacking: attacking.as_ref(),
-                    counters,
-                },
-            )),
-            _ => None,
-        }
-    }
-
-    pub fn is_evaluated(&self) -> bool {
-        self.evaluated().is_some()
     }
 }

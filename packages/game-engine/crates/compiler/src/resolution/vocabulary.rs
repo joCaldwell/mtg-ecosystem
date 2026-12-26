@@ -16,12 +16,11 @@ mod steps;
 
 pub use effects::StepEntryEventAstEffect;
 pub use refs::{
-    ControllerRole, LitSelection, PlayerRelation, RefEntry, RefEntryDerived,
+    ControllerRole, LitSelection, Past, PlayerRelation, RefEntry, RefEntryDerived,
     RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef, ResolvedRefAnnouncedX,
-    ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventMembers,
-    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefEventStackObject,
-    ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSourceSuccessor, ResolvedRefSpellTarget,
-    ResolvedRefStepResult, ResolvedRefTarget, StepResultRole,
+    ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventObject,
+    ResolvedRefEventPlayer, ResolvedRefEventStackObject, ResolvedRefSource, ResolvedRefSpellTarget,
+    ResolvedRefTarget, ResolvedRefTogether,
 };
 pub use steps::{InstructionStep, StepEntry, StepEntryEvent, StepEntryScope, StructuralScope};
 
@@ -33,30 +32,6 @@ use serde_json::Value;
 /// Decode one already-dispatched union member.
 fn strict<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| e.to_string())
-}
-
-/// The JSON text of a discriminant property, for matching literal tags.
-fn tag(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
-    object.get(key).map(Value::to_string)
-}
-
-/// Encode one dispatched union member with the literal tags its dispatch
-/// removed (`tags` holds each tag's JSON text).
-fn tagged<T: Serialize, S: Serializer>(
-    member: &T,
-    tags: &[(&str, &str)],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    use serde::ser::Error as _;
-    let mut value = serde_json::to_value(member).map_err(S::Error::custom)?;
-    let object = value
-        .as_object_mut()
-        .ok_or_else(|| S::Error::custom("tagged member is not an object"))?;
-    for (key, json) in tags {
-        let tag = serde_json::from_str(json).map_err(S::Error::custom)?;
-        object.insert((*key).to_owned(), tag);
-    }
-    value.serialize(serializer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
@@ -135,16 +110,14 @@ pub struct BlockResolutionSpans {
     pub certificate: Box<SpanCertificate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BlockResolution {
     pub refs: Vec<RefEntry>,
     pub steps: Vec<StepEntry>,
     pub spans: Box<BlockResolutionSpans>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FaceResolution {
     #[serde(rename = "sourceFaceIndex")]
     pub source_face_index: i64,
@@ -152,8 +125,7 @@ pub struct FaceResolution {
     pub blocks: Option<Vec<BlockResolution>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CardResolution {
     #[serde(rename = "artifactKind")]
     pub artifact_kind: LitOracleResolution,

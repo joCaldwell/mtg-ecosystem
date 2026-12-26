@@ -3,15 +3,17 @@
 // frame. The site asks; the server performs NativeGameAdapter operations on
 // its own machine and answers. The site runs no game logic.
 import { parseSeatBootstrap } from "@multiverse/game-server-sdk";
-import type { GameIdentity, GameOpeningReads, GameRecord, HumanSeatResult, NativeGameAdapter } from "../shared/contracts.ts";
+import type { GameIdentity, GameOpeningReads, HumanSeatResult, NativeGameAdapter, SeatCall, SeatChange, SeatChanged, SeatMode, SeatPlayer } from "../shared/contracts.ts";
 
 export const RELAY_VERSION = 1;
 export const RELAY_LIMITS = {
   /** Largest message either side accepts. A proxy reply carries at most
    * 8 MiB of native JSON, which JSON string escaping can grow. */
   message_bytes: 20 * 1024 * 1024,
-  /** Requests the site may have outstanding on one connection. */
+  /** Requests the site may have outstanding on one connection, and beside them
+   * browsers' held polls: everybody at a table keeps one open. */
   pending: 32,
+  held: 32,
   /** Inbound frames per second the site accepts from one connection,
    * replies to its own pending requests excepted (server-relay.ts). */
   frames_per_second: 100,
@@ -31,8 +33,8 @@ export const RELAY_LIMITS = {
 /** WebSocket close codes in the private 4000–4999 range (RFC 6455 §7.4.2). */
 /** `restart`: the owner asked the server to restart; it reconnects at once. */
 export const CLOSE = { protocol: 4400, revoked: 4401, replaced: 4409, limit: 4429, restart: 4503 } as const;
-export type RelayOperation = "admit" | "check_board" | "branch" | "ensure" | "claim" | "status" | "stop" | "proxy" | "bootstrap" | "open" | "board" | "last_answer";
-export const OPERATIONS: readonly RelayOperation[] = ["admit", "check_board", "branch", "ensure", "claim", "status", "stop", "proxy", "bootstrap", "open", "board", "last_answer"];
+export type RelayOperation = "admit" | "check_board" | "branch" | "ensure" | "claim" | "status" | "stop" | "proxy" | "bootstrap" | "open" | "board" | "last_answer" | "seat";
+export const OPERATIONS: readonly RelayOperation[] = ["admit", "check_board", "branch", "ensure", "claim", "status", "stop", "proxy", "bootstrap", "open", "board", "last_answer", "seat"];
 
 export interface Hello {
   type: "hello";
@@ -65,10 +67,12 @@ export type SiteMessage =
   /** After hello and on retry: `required` when this site launches no game on the
    * server's exact build; `release` is then the download it offers, if any. */
   | { type: "update"; required: boolean; release: ServerRelease | null; waiting_for_games: boolean };
+/** Recovery cannot create a new match in place of a missing one. */
+export class MissingMatch extends Error {}
 export type ServerMessage =
   | Hello
   | { type: "response"; id: number; ok: true; result: unknown }
-  | { type: "response"; id: number; ok: false }
+  | { type: "response"; id: number; ok: false; result?: "missing_match" }
   | { type: "pong" };
 
 const text = (value: unknown, max: number) => typeof value === "string" && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
@@ -104,12 +108,29 @@ export function parseRelease(value: unknown): ServerRelease | null {
 /** The site cannot read the server's private seat files, so it checks every
  * public binding; the server compared the capability with its private copy
  * before sending the bytes. */
-export function validRemoteSeat(bytes: string, game: GameRecord, humanOrigin: string): boolean {
+export function validRemoteSeat(bytes: string, game: SeatCall, humanOrigin: string): boolean {
   try {
     const seat = parseSeatBootstrap(bytes);
-    return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
-      && seat.server_build_id === game.identity.server_build_id && seat.catalog_sha256 === game.catalog_sha256;
+    return seat.viewer === game.seat && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
+      && seat.server_build_id === game.identity.server_build_id;
   } catch { return false; }
+}
+
+const PLAYERS: readonly unknown[] = ["person", "bot", "passive"] satisfies SeatMode[];
+export const validSeatPlayer = (value: unknown): value is SeatPlayer => {
+  const seat = value as SeatPlayer | null;
+  return typeof seat === "object" && seat !== null && PLAYERS.includes(seat.player) && Number.isSafeInteger(seat.changes) && seat.changes >= 0;
+};
+export function validSeatChange(value: unknown): value is SeatChange {
+  const change = value as SeatChange | null;
+  return typeof change === "object" && change !== null && validSeatPlayer({ player: change.to, changes: change.changes })
+    && (change.waiting_since === null || Number.isSafeInteger(change.waiting_since) && change.waiting_since >= 0);
+}
+/** What a host answered to a change; anything else says nothing about the seat. */
+export function seatChanged(value: unknown): SeatChanged {
+  const { state, player, changes } = (value ?? {}) as SeatChanged;
+  if (!["changed", "stale", "out", "over", "stopped"].includes(state) || !validSeatPlayer({ player, changes })) throw new Error("Invalid seat answer");
+  return { state, player, changes };
 }
 
 /** Size-bounded check of raw opening wire payloads before site release. */
@@ -117,55 +138,39 @@ export function validOpeningReads(value: unknown): value is GameOpeningReads {
   if (!value || typeof value !== "object") return false;
   const v = value as GameOpeningReads;
   if (typeof v.client_config !== "string" || v.client_config.length === 0 || Buffer.byteLength(v.client_config) > 4096) return false;
-  if (typeof v.resume !== "string" || v.resume.length === 0 || Buffer.byteLength(v.resume) > 131_072) return false;
-  const noPres = v.presentation_descriptor === null && v.presentation_body === null;
-  const hasPres = typeof v.presentation_descriptor === "string" && Buffer.byteLength(v.presentation_descriptor) <= 4096
-    && typeof v.presentation_body === "string" && Buffer.byteLength(v.presentation_body) <= 4 * 1024 * 1024;
-  return noPres || hasPres;
+  // A resume carries the facts of every card on the table; one past this is read from the host instead.
+  return typeof v.resume === "string" && v.resume.length > 0 && Buffer.byteLength(v.resume) <= 2 * 1024 * 1024;
 }
 
-/** Collect the human seat bootstrap and, when proxy reads are available on the
+/** Collect one seat's bootstrap and, when proxy reads are available on the
  * host, the initial session wire payloads at loopback speed. Falls back to
  * bootstrap alone when any opening read is unavailable. */
-export async function collectOpening(adapter: NativeGameAdapter, game: GameRecord, signal: AbortSignal): Promise<HumanSeatResult> {
+export async function collectOpening(adapter: NativeGameAdapter, game: SeatCall, signal: AbortSignal): Promise<HumanSeatResult> {
   const bootstrap_file = await adapter.humanBootstrap(game, signal);
   if (!adapter.proxy) return { bootstrap_file };
   let seat: ReturnType<typeof parseSeatBootstrap>;
   try { seat = parseSeatBootstrap(bootstrap_file); } catch { return { bootstrap_file }; }
-  if (seat.viewer !== 0 || seat.match_id !== game.id) return { bootstrap_file };
+  if (seat.viewer !== game.seat || seat.match_id !== game.id) return { bootstrap_file };
   const authorization = `Bearer ${seat.capability}`;
   const openingSignal = AbortSignal.any([signal, AbortSignal.timeout(1_500)]);
   try {
-    const [configReply, resumeReply, presDescReply] = await Promise.all([
-      adapter.proxy(game, { method: "GET", path: "/client-config.json", body: "", authorization: "" }, openingSignal),
-      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal),
-      adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/presentation`, body: "", authorization }, openingSignal),
+    const [configReply, resumeReply] = await Promise.all([
+      adapter.proxy({ ...game, request: { method: "GET", path: "/client-config.json", body: "", authorization: "" } }, openingSignal),
+      adapter.proxy({ ...game, request: { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization } }, openingSignal),
     ]);
     if (configReply.status !== 200 || resumeReply.status !== 200) return { bootstrap_file };
     let resumeBody = resumeReply.body;
     try {
       const parsedResume = JSON.parse(resumeBody) as { state?: { status?: unknown }; next?: unknown };
       if (parsedResume?.state?.status === "pending" && typeof parsedResume.next === "string" && /^\d+$/.test(parsedResume.next)) {
-        const page = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/events?after=${parsedResume.next}&limit=32&wait_ms=1000`, body: "", authorization }, openingSignal);
+        const page = await adapter.proxy({ ...game, request: { method: "GET", path: `/v1/matches/${game.id}/events?after=${parsedResume.next}&limit=32&wait_ms=1000`, body: "", authorization } }, openingSignal);
         if (page.status === 200) {
-          const refreshed = await adapter.proxy(game, { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization }, openingSignal);
+          const refreshed = await adapter.proxy({ ...game, request: { method: "GET", path: `/v1/matches/${game.id}/resume`, body: "", authorization } }, openingSignal);
           if (refreshed.status === 200) resumeBody = refreshed.body;
         }
       }
     } catch { /* fall back to original resume payload */ }
-    let presentation_descriptor: string | null = null;
-    let presentation_body: string | null = null;
-    if (presDescReply.status === 200) {
-      const parsed = JSON.parse(presDescReply.body) as { path?: unknown };
-      if (typeof parsed?.path !== "string" || !/^\/presentation\/[a-f0-9]{64}\.json$/.test(parsed.path)) return { bootstrap_file };
-      const bodyReply = await adapter.proxy(game, { method: "GET", path: parsed.path, body: "", authorization: "" }, openingSignal);
-      if (bodyReply.status !== 200) return { bootstrap_file };
-      presentation_descriptor = presDescReply.body;
-      presentation_body = bodyReply.body;
-    } else if (presDescReply.status !== 404) {
-      return { bootstrap_file };
-    }
-    const opening: GameOpeningReads = { client_config: configReply.body, resume: resumeBody, presentation_descriptor, presentation_body };
+    const opening: GameOpeningReads = { client_config: configReply.body, resume: resumeBody };
     return validOpeningReads(opening) ? { bootstrap_file, opening } : { bootstrap_file };
   } catch {
     return { bootstrap_file };

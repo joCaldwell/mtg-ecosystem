@@ -3,10 +3,11 @@ use crate::{
     CastOptionKey, Color, FunctioningZone, Instruction, ManaCost, Quantity, TargetSpec, kir,
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Supported announcement timing; permissions are checked by the runtime.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SpellTiming {
@@ -15,6 +16,7 @@ pub enum SpellTiming {
 }
 
 /// Permanent resolution is distinct from an empty instruction program.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpellResolution {
@@ -93,6 +95,7 @@ pub struct ModalSpell {
 }
 
 /// CR 700.2a-b, 700.2e: who chooses the modes.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ModeChooser {
@@ -113,6 +116,7 @@ impl ModeChooser {
 
 /// CR 607.2d: the modes this ability of the permanent already chose are out,
 /// even if the ability was countered. The permanent keeps them by `link`.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Unchosen {
@@ -124,6 +128,7 @@ pub struct Unchosen {
 
 /// CR 601.2b, 700.2a: the inclusive range to use if the condition holds
 /// while the spell's modes are announced.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConditionalModeCount {
@@ -183,7 +188,9 @@ impl ModeCost {
                     Act::Exile => return refuse("exile"),
                     Act::Return => return refuse("return_to_hand"),
                     Act::Reveal => return refuse("reveal"),
-                    Act::Behold | Act::Exert | Act::Untap => return refuse("action"),
+                    Act::Behold | Act::Exert | Act::Unattach | Act::Untap => {
+                        return refuse("action");
+                    }
                 }
                 if cost.together.is_some() {
                     return refuse("minimum_power");

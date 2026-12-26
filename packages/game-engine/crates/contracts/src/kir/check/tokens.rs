@@ -17,9 +17,11 @@ impl VerbDesc for Tokens {
                 parts,
                 attacking,
                 counters,
+                attached,
                 ..
             } => {
                 walk.attack_entry(attacking.as_ref())?;
+                attached.iter().try_for_each(|host| walk.set(host))?;
                 // CR 107.2: as for a stat, an unavailable number is zero.
                 for entry in counters {
                     walk.partial_operand(|part| part.amount(&entry.amount))?;
@@ -43,6 +45,9 @@ impl VerbDesc for Tokens {
                     match token {
                         TokenSpec::Recipe(recipe) => {
                             recipe.validate().map_err(KirError::Type)?;
+                            if recipe.enchant.is_some() != attached.is_some() {
+                                return Err(KirError::Type("an Aura token's host".into()));
+                            }
                             for stat in recipe.power.iter().chain(&recipe.toughness) {
                                 // CR 107.2: an unavailable stat can be zero
                                 // without preventing creation of the token.
@@ -89,12 +94,14 @@ impl VerbDesc for Tokens {
                 parts,
                 attacking,
                 counters,
+                attached,
                 ..
             } => {
                 walk.audit_attack_entry(attacking)?;
+                attached.map_or(Ok(()), |host| walk.named_host(host))?;
                 for entry in counters {
                     // CR 122.1, 306.5b: loyalty comes from the printed value.
-                    if !entry.counter.admitted() || walk.player_group.is_some() {
+                    if !entry.counter.valid() || walk.player_group.is_some() {
                         return unaudited("token entry counters");
                     }
                     walk.counts(Read::Step, &entry.amount)?;
@@ -113,8 +120,15 @@ impl VerbDesc for Tokens {
             // moved, or the source's linked exile, a fixed number of times.
             Evaluated::CopyCard { what, count } => {
                 let exiled = match what {
-                    SetExpr::Past { reached, .. } => *reached == Some(ZoneExpr::Exile),
-                    SetExpr::LinkedExile { .. } => true,
+                    SetExpr::Past {
+                        of: Past::Step { .. },
+                        reached,
+                        ..
+                    } => *reached == Some(ZoneExpr::Exile),
+                    SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    } => true,
                     _ => false,
                 };
                 if !exiled || count.as_fixed().is_none() {
@@ -123,18 +137,6 @@ impl VerbDesc for Tokens {
                 Ok(Tiers::EXECUTES)
             }
             _ => foreign(verb),
-        }
-    }
-
-    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            // CR 111.1, 707.2: a copy of a chosen or announced token; its
-            // durable provenance is the `Copy` recipe in the source's
-            // program (core `validate_tokens_state`), wherever the step is
-            // nested.
-            Verb::CreateTokens { parts, .. } if TokenPart::sole_copy(parts).is_some() => Ok(()),
-            Verb::CreateTokens { .. } => walk.nested_durable(verb),
-            _ => nested_default(verb),
         }
     }
 
@@ -198,7 +200,7 @@ impl Walk<'_, '_> {
             | Some(AttackEntry::SameAs {
                 object:
                     Ref::Past {
-                        of: Past::Cost,
+                        of: Past::Cost { .. },
                         role: StepRole::Objects,
                         side: None,
                     },
@@ -270,7 +272,9 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::EventObject { .. },
             } => {}
-            player if player.is_group() => self.names(player)?,
+            player if player.is_group() || player.target_or_controller_slot().is_some() => {
+                self.names(player)?
+            }
             _ => return unaudited("token controller"),
         }
         if let TokenSpec::Copy { original, .. } = token {
@@ -332,6 +336,10 @@ impl Walk<'_, '_> {
     /// answer.
     pub(super) fn copied_original(&self, original: &Ref) -> Result<CopyOriginal, KirError> {
         let proof = match original {
+            // CR 607.2a: a card exiled with the source.
+            Ref::BoundVar { id } if self.linked_pool == Some(*id) => {
+                copy_original(OriginalDomain::Reference)
+            }
             Ref::BoundVar { id } => self
                 .permanent_choices
                 .iter()
@@ -369,12 +377,12 @@ impl Walk<'_, '_> {
                 copy_original(OriginalDomain::Reference)
             }
             Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Objects,
                 ..
             } => copy_original(OriginalDomain::Reference),
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 side,
             } if (self.producer(*id)).is_some_and(|step| step.copied(*side)) => {
@@ -437,7 +445,9 @@ pub(crate) fn copy_original(domain: OriginalDomain<'_>) -> Option<CopyOriginal> 
         } else {
             CopyOriginal::Permanent
         }),
-        OriginalDomain::Reference => Some(CopyOriginal::Permanent),
+        // "For each of those creatures, create a copy of that creature".
+        OriginalDomain::Chosen(SetExpr::Targets { .. } | SetExpr::Past { .. })
+        | OriginalDomain::Reference => Some(CopyOriginal::Permanent),
         _ => None,
     }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorWords, type DocumentEdit, type Envelope, type Inbox } from "../../api/client.ts";
 import { editDiff, editTitle, isTextEdit } from "../../domain/documents.ts";
-import { RichText } from "../../mtg/index.ts";
+import { InlineText, RichText } from "../../mtg/index.ts";
 import { Box, Checkbox, Chip, DiffView, ErrorLine, Eyebrow, Row, Stack, Text } from "../../ui/index.ts";
 import { DecisionControls } from "./DecisionControls.tsx";
 import { ProposalEyebrow } from "./ProposalEyebrow.tsx";
@@ -12,7 +12,7 @@ function Change({ edit }: { edit: DocumentEdit }) {
     // DiffView gives an empty line no height; a non-breaking space holds it open.
     const lines = editDiff(edit).map((l) => (l.text === "" ? { ...l, text: "\u00a0" } : l));
     return lines.length ? (
-      <DiffView lines={lines} foldSame />
+      <DiffView lines={lines} foldSame renderText={text => <InlineText text={text} />} />
     ) : (
       <Text tone="muted">This edit changes nothing: the text is the same.</Text>
     );
@@ -103,7 +103,7 @@ export function DocumentEditCard({
         </Box>
       )}
 
-      {edit.supersedes.length > 0 && <Text tone="faint">Replaces edits {edit.supersedes.join(", ")}; earlier drafts remain in proposal history.</Text>}
+      {edit.supersedes.length > 0 && <Text tone="faint">Replaces an earlier draft.</Text>}
       {group.map(change => <Stack key={change.id} gap={2}>
         {group.length > 1 && <Text weight="medium">{editTitle(change)}</Text>}
         {change.id !== edit.id && <RichText text={change.reason} />}

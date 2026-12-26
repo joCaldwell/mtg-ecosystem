@@ -6,7 +6,7 @@ use crate::engine::{
     Candidate, Decision, DecisionContext, Frame, Instruction, ObjectId, OriginalTarget, Quantity,
     Reason, ResolutionChoice, Rules, RulesTxn, Shape, Slot, TargetSpec, Viewer, spell_copy,
 };
-use mtg_contracts::kir::{Amount, CounterSelection, Node, PlayerExpr, Pred, Ref, TargetKind, Verb};
+use mtg_contracts::kir::{Amount, CounterPick, Node, PlayerExpr, Pred, Ref, TargetKind, Verb};
 use std::borrow::Cow;
 
 /// CR 115.1: the target's whole description in at most 36 characters, its
@@ -50,11 +50,15 @@ fn shared_kind<'a>(nodes: impl IntoIterator<Item = &'a Node>) -> Option<(&'stati
             Verb::TransferCounters {
                 counter, amount, ..
             } if shared(amount) => kinds.push(match counter {
-                CounterSelection::Named(counter) => {
+                CounterPick::Named(counter) => {
                     Some(("Move", format!("{} counter", counter_name(counter))))
                 }
-                CounterSelection::Chosen { .. } => None,
+                _ => None,
             }),
+            Verb::RemoveCounters {
+                amount: Some(amount),
+                ..
+            } if shared(amount) => kinds.push(Some(("Remove", "counter".to_owned()))),
             _ => {}
         });
     }

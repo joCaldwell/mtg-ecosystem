@@ -1,5 +1,5 @@
 //! The movement outside the evaluated zone change: the resolving spell's
-//! own shuffle, exile or return to hand (CR 400.3, 608.2n).
+//! own exile, or move to its owner's library or hand (CR 400.3, 608.2n).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 
@@ -39,19 +39,7 @@ fn move_and_shuffle_owner_library(
     let player = txn.state.rules.cards[&object.card].owner;
     let batch = txn.commit_batch(
         cause,
-        EventGroup::Ordered {
-            children: vec![
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::Move {
-                        object,
-                        destination,
-                    },
-                },
-                EventGroup::Occurrence {
-                    proposed: ProposedEvent::ShuffleLibrary { player },
-                },
-            ],
-        },
+        EventGroup::move_and_shuffle(object, destination, player),
     )?;
     let Some(EventFacts {
         movement: Some(movement),
@@ -99,16 +87,9 @@ fn move_resolving_spell(
                     &BTreeMap::new(),
                 )?;
             }
-            Destination::OwnerHand => {
-                let owner = txn.state.rules.cards[&object.card].owner;
-                let destination = Zone::Hand { owner };
-                txn.commit(
-                    ProposedEvent::Move {
-                        object,
-                        destination,
-                    },
-                    cause,
-                )?;
+            to @ (Destination::OwnerHand | Destination::Library { .. }) => {
+                let moving = txn.moving_event(object, to)?;
+                txn.commit(moving, cause)?;
             }
             _ => return Err("resolving spell departure has no audited destination".into()),
         }

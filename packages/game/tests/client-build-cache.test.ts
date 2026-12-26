@@ -38,12 +38,13 @@ function makeSandbox() {
     'packages/game-server/sdk/schema/protocol.schema.json',
     'packages/game-server/sdk/schema/bootstrap.schema.json',
     'packages/game-server/sdk/generated/generation.json',
+    'packages/game-server/sdk/generated/dungeons.ts',
     'packages/game-server/sdk/dist/build.json',
     'packages/game-server/sdk/dist/browser.js',
     'packages/game-server/sdk/scripts/protocol-schema.mjs',
     'packages/game-server/tools/pool-symbols.json',
   ]) write(root, rel, `{ "file": "${rel}" }\n`);
-  const fixtures = { 'opening-seat0.json': '{"a":1}', 'presentation.json': '{"b":2}', 'presentation.schema.json': '{"c":3}' };
+  const fixtures = { 'opening-seat0.json': '{"a":1}' };
   for (const [name, body] of Object.entries(fixtures)) write(root, `packages/game/fixtures/foundations-opening/${name}`, body);
   write(root, 'packages/game/fixtures/foundations-opening/provenance.json', JSON.stringify({
     files: Object.entries(fixtures).map(([filePath, body]) => ({ path: filePath, sha256: sha(body) })),
@@ -83,21 +84,13 @@ test('build-web cache keys dotenv, game-ui tsconfig and public contents, and pas
   }
 });
 
-test('prepare-fixtures rejects missing provenance entries and external schema $ref', async () => {
+test('prepare-fixtures rejects missing provenance entries', async () => {
   const { collectFixtureInputs } = await import(new URL('../scripts/prepare-fixtures.mjs', import.meta.url).href);
-  const { root, game, fixtures } = makeSandbox();
+  const { root, game } = makeSandbox();
   try {
-    assert.ok(collectFixtureInputs(game).some((row: { path: string }) => row.path.endsWith('presentation.schema.json')));
-    const extSchema = '{"$ref":"./other.json"}';
-    write(root, 'packages/game/fixtures/foundations-opening/presentation.schema.json', extSchema);
-    write(root, 'packages/game/fixtures/foundations-opening/provenance.json', JSON.stringify({
-      files: Object.entries({ ...fixtures, 'presentation.schema.json': extSchema }).map(([filePath, body]) => ({ path: filePath, sha256: sha(body) })),
-    }));
-    assert.throws(() => collectFixtureInputs(game), /External schema reference is forbidden/);
-    write(root, 'packages/game/fixtures/foundations-opening/provenance.json', JSON.stringify({
-      files: Object.entries(fixtures).filter(([name]) => name !== 'presentation.schema.json').map(([filePath, body]) => ({ path: filePath, sha256: sha(body) })),
-    }));
-    assert.throws(() => collectFixtureInputs(game), /missing required file: presentation\.schema\.json/);
+    assert.ok(collectFixtureInputs(game).some((row: { path: string }) => row.path.endsWith('opening-seat0.json')));
+    write(root, 'packages/game/fixtures/foundations-opening/provenance.json', JSON.stringify({ files: [] }));
+    assert.throws(() => collectFixtureInputs(game), /missing required file: opening-seat0\.json/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

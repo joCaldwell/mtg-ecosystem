@@ -28,6 +28,8 @@ pub(super) struct Instead<'e> {
     pub(super) alternatives: Vec<&'e ast::Effect>,
     /// CR 608.2c-d: "you may [Y] instead"; declining performs the original.
     pub(super) choice: bool,
+    /// CR 608.2d: the original is itself a "you may".
+    pub(super) offered: bool,
 }
 
 /// CR 614.15, 601.2b-d: a printed alternative to one instruction (one step,
@@ -122,20 +124,28 @@ pub(super) fn sides(replacement: &ast::EffectSelfReplacement) -> Result<Instead<
         Some(choice) if matches!(&*choice.who, ast::PlayerRef::You(_)) => true,
         Some(_) => return reject("instead_chooser"),
     };
-    // A step's printed may.
-    let may = |step: &ast::Effect| may_fields!(step, effect => effect.optional.is_some(), false);
     // The parser folds "you may [Y] instead" into the choice, so a printed
     // optional alternative is a shape no wording produces.
-    if alternatives.iter().any(|step| may(step)) {
+    if (alternatives.iter()).any(|step| step.modifiers().optional) {
         return reject("self_replacement_shape");
     }
-    if original.iter().any(|step| may(step)) {
-        return reject("instead_optional_original");
+    // CR 608.2c, 614.15: "You may X. If C, you may Y instead" is one offer,
+    // of the act that applies.
+    let offered = original.iter().any(|step| step.modifiers().optional);
+    if offered
+        && (!choice
+            || original.len() > 1
+            || original
+                .iter()
+                .any(|step| step.modifiers().decided_by.is_some()))
+    {
+        return reject("instead_offer");
     }
     Ok(Instead {
         original,
         alternatives,
         choice,
+        offered,
     })
 }
 
@@ -153,8 +163,8 @@ pub(super) fn referent(entry: &RefEntry) -> Option<&ResolvedRef> {
 pub(super) fn names_result_of(refs: &[RefEntry], half: &str, from: impl Fn(&str) -> bool) -> bool {
     refs.iter().any(|entry| {
         from(resolution::entry_path(entry))
-            && matches!(referent(entry), Some(ResolvedRef::StepResult(result))
-                if result.step.starts_with(half))
+            && matches!(referent(entry), Some(ResolvedRef::Past(past))
+                if past.own() && past.path().is_some_and(|at| at.starts_with(half)))
     })
 }
 
@@ -183,20 +193,22 @@ pub(super) fn names_only_the_originals(refs: &[RefEntry], base: &str, reads_no_s
         ResolvedRef::Source(_)
         | ResolvedRef::Controller(_)
         | ResolvedRef::AttachedTo(_)
+        | ResolvedRef::Described
         | ResolvedRef::EventObject(_)
         | ResolvedRef::EventStackObject(_)
-        | ResolvedRef::EventMembers(_)
-        | ResolvedRef::SourceSuccessor(_)
+        | ResolvedRef::Past(Past::Event { .. } | Past::Next)
         | ResolvedRef::EventPlayer(_) => true,
-        ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => {
-            reads_no_step && result.step.starts_with(&own)
+        ResolvedRef::Past(past)
+            if past.own() && past.path().is_some_and(|at| at.starts_with(&inside)) =>
+        {
+            reads_no_step && past.path().is_some_and(|at| at.starts_with(&own))
         }
         ResolvedRef::BoundVar(var) if var.id.starts_with(&own) => true,
         ResolvedRef::Target(_)
         | ResolvedRef::SpellTarget(_)
-        | ResolvedRef::StepResult(_)
+        | ResolvedRef::Past(_)
         | ResolvedRef::BoundVar(_)
-        | ResolvedRef::LinkedResult(_)
+        | ResolvedRef::Together(_)
         | ResolvedRef::AnnouncedX(_) => original.contains(&referent),
     })
 }

@@ -104,6 +104,7 @@ export const FIT = {
   card: 150, // a card wider than this, in hand or in play, only uses room the table has over
   overlapShown: .38, // the least of each overlapped battlefield card shown
   attackerShown: .85, // of an attacker, so its picture, size and target stay in view, before a mat's cards shrink for it
+  besideShown: .6, // of the cards beside an opponent's attackers, so their names stay in view; past that the row shares evenly
   handMin: 64,
   pad: 12, // .layout padding and column gap
   inset: 16, // space under the hand
@@ -115,6 +116,7 @@ export const FIT = {
   laneGap: 8,
   laneInline: 10, // lane inline padding and border
   laneBlock: 10,
+  flatWords: 14, // over a row of tapped attackers, for the keywords along their tops
   emptyRow: 40, // an empty row's height: always there, so each lane stays a drop target
   slotGap: 8,
   tuck: 22, // an attachment's offset up and to the right of its host
@@ -258,8 +260,8 @@ function overlapJoins(lane: FitLane): number {
  * at this card size. Past touching, the gap after an untapped card; each
  * slot then hides the same share of the one before it, down to showing
  * FIT.overlapShown of each card, a tapped card's whole width counted.
- * Attackers are covered only once the other cards show no more than that. A
- * row still too wide wraps its lanes. */
+ * Attackers are covered only once the other cards show no more than that, or
+ * on an opponent's mat FIT.besideShown. A row still too wide wraps its lanes. */
 function laneGaps(rows: FitInput['rows'], width: number, card: number, opponent = false): Pick<FitResult, 'gaps' | 'attackerGaps' | 'wraps'> {
   const most = -card * (1 - FIT.overlapShown);
   const each = rows.map((row) => {
@@ -273,8 +275,10 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number, opponent 
     if (touching <= width) return even(FIT.slotGap - (need - width) / joins);
     const attackers = row.reduce((sum, lane) => sum + (lane.attackerJoins ?? 0), 0);
     const others = row.reduce((sum, lane) => sum + overlapJoins(lane), 0) - attackers;
-    const gap = others > 0 ? Math.max(most, (width - touching) / others) : most;
-    const attacker = attackers > 0 ? Math.min(0, (width - touching - gap * others) / attackers) : gap;
+    const floor = opponent && attackers ? Math.max(most, -card * (1 - FIT.besideShown)) : most;
+    let gap = others > 0 ? Math.max(floor, (width - touching) / others) : floor;
+    let attacker = attackers > 0 ? Math.min(0, (width - touching - gap * others) / attackers) : gap;
+    if (opponent && attacker < gap) gap = attacker = (width - touching) / (others + attackers);
     if (attacker >= most && touching + gap * others + attacker * attackers <= width + .5) return { gap, attacker, wrap: false };
     // Once scrolling is unavoidable, leave room for a count or compact power/toughness.
     return even(opponent ? Math.max(most, 26 - card) : most, true);
@@ -283,13 +287,38 @@ function laneGaps(rows: FitInput['rows'], width: number, card: number, opponent 
   return { gaps: gaps('gap'), attackerGaps: gaps('attacker'), wraps: each.map(({ wrap }) => wrap) };
 }
 
+/** What a row over or under a `fronted` one takes at this card size: attackers, all tapped, lie flat under their keywords. */
+function ownHeight(row: readonly FitLane[], card: number): number {
+  const full = row.filter((lane) => lane.slots > 0);
+  return full.length ? FIT.laneBlock + Math.max(...full.map((lane) => lane.tapped === lane.slots && !lane.stacked && !lane.tucked ? card + FIT.flatWords : slotHeight(lane, card))) : FIT.emptyRow;
+}
+
+/** The viewer's mat with others' creatures come onto it in a row of their own. Each row takes the height it needs,
+ * so an attachment in one costs the others nothing. Where the viewer's own cards would still be smaller than without
+ * that row, theirs share one row if that shows them larger, side by side. */
+function fitFronted(lanes: FitInput['rows'], width: number, height: number, own: number, count: number) {
+  const tall = (rows: FitInput['rows'], card: number) => rows.reduce((sum, row) => sum + ownHeight(row, card), 0) + FIT.rowGap * (rows.length - 1) <= height;
+  const apart = joinRows(lanes, count), joined = joinRows(lanes, 2), least = 32;
+  let card = own, one = own;
+  while (card > least && !tall(apart, card)) card--;
+  while (card > FIT.min && apart.some((row) => across(row, card) > width)) card--;
+  while (one > card && !(tall(joined, one) && joined.every((row) => across(row, one) <= width))) one--;
+  const rows = one > card ? joined : apart;
+  card = Math.max(card, one);
+  let gaps = laneGaps(rows, width, card);
+  while (card > least && gaps.wraps.some(Boolean)) gaps = laneGaps(rows, width, --card);
+  return { card, rows: rows.length, ...gaps, heights: rows.map((row) => ownHeight(row, card)) };
+}
+
 /** Keep opponents at the height their rows allow until overlap runs out.
  * Their attackers keep FIT.attackerShown in view down to FIT.least cards, or
  * all of them as `text`, whose name is at a tapped card's far edge. The viewer
- * keeps full faces down to FIT.min, like the focused board, and their own rows
- * under a `fronted` one (PlayTableModel.fronted). */
-export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean, text = false, fronted = false) {
-  const rows = joinRows(lanes, (setting === 3 ? 3 : 2) + (fronted ? 1 : 0));
+ * keeps full faces down to FIT.min, like the focused board; a `fronted` row
+ * (PlayTableModel.fronted) goes through fitFronted. */
+export function fitMat(lanes: FitInput['rows'], width: number, height: number, setting: FitInput['rowSetting'], opponent: boolean, text = false, fronted = false): Pick<FitResult, 'card' | 'rows' | 'gaps' | 'attackerGaps' | 'wraps'> & { readonly heights?: readonly number[] } {
+  const count = setting === 3 ? 3 : 2;
+  if (fronted) return fitFronted(lanes, width, height, fitMat(lanes.slice(1), width, height, setting, opponent, text).card, count + 1);
+  const rows = joinRows(lanes, count);
   const limit = Math.floor((rowShare(height, rows.length) - FIT.laneBlock) / RATIO);
   const least = 32;
   let card = Math.max(least, limit);

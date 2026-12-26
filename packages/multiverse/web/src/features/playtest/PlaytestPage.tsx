@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { GameSurface, TableMat, TableMinWidth } from "@multiverse/game-ui";
 import { href } from "../../app/routes.ts";
+import { deckFace } from "../../domain/commander.ts";
 import { useReportFocus } from "../../app/useReportFocus.ts";
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -48,7 +49,7 @@ function Playtest({ deckId }: { deckId: number }) {
     return (
       <GameSurface className={styles.page}>
         <BarShell identity={<Identity deckId={deckId} name={state.deck.name}
-          commanders={state.cards.filter((c) => c.role === "commander" && !c.maybe)} />} />
+          faces={deckFace(state.deck, state.cards)} />} />
         <TableMat className={styles.emptyMat}>
           {controller.error && controller.pending === 0 && (
             <ErrorPanel title="Couldn't open this table" action={<>

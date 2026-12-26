@@ -45,7 +45,7 @@ pub use bound::{Bindings, Bound};
 pub(super) use bound::{bind, installed};
 use invariants::validate_replacement_order;
 pub(super) use matching::{
-    ActiveReplacement, LiveRule, Reader, active_replacements, applied_replacement, binds_permanent,
+    ActiveReplacement, Reader, active_replacements, applied_replacement, binds_permanent,
     installed_replacements, live_replacements, live_rule, live_rules, unnamed_rest,
     watches_permanent,
 };
@@ -135,6 +135,7 @@ pub(super) enum QuantityMember<'a> {
 }
 
 /// A pending replacement choice (CR 616.1) or an entry question (CR 614.12).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrderRequest {
@@ -277,6 +278,7 @@ pub enum ReplacementAnswer {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OrderAnswer {
@@ -321,6 +323,7 @@ impl OrderRequest {
 /// The suspended choice and the step it replays. `deferred` is the
 /// authorized input that step had consumed; it is journaled already and is
 /// handed back to the replayed step unchanged.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingOrder {
@@ -341,6 +344,7 @@ impl PendingOrder {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeferredOrderInput {
@@ -350,6 +354,7 @@ pub struct DeferredOrderInput {
 
 /// The lineage of one replaced member: its original and committed counts
 /// and the instances applied in order (CR 614.5, 614.16).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuantityApplication {

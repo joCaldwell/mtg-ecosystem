@@ -41,6 +41,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn procedure_players(
+        &self,
+        link: FrameLink,
+        players: &PlayerExpr,
+    ) -> Result<Resolved<Vec<PlayerId>>, String> {
+        self.evaluated_players(self.procedure_task(link)?, players)
+    }
+
+    #[inline]
     pub(super) fn procedure_child(&self, depth: usize, verb: &Verb) -> bool {
         procedure_child(self, depth, verb)
     }
@@ -54,6 +63,30 @@ fn evaluate_procedure(
 ) -> Result<(), String> {
     let frame = txn.begin_evaluated_procedure(task.clone())?;
     match operands {
+        // CR 701.3d: each attached member becomes unattached, all together.
+        Evaluated::ClearStatus {
+            what,
+            status: ClearedStatus::Attachment,
+        } => {
+            let mut objects = match txn.evaluated_objects(&task, what)? {
+                Resolved::Present(objects) => objects,
+                Resolved::Absent(_) => vec![],
+            };
+            objects.retain(|&object| attachments::attached(txn, object));
+            objects.sort_unstable();
+            objects.dedup();
+            let occurrences: Vec<_> = (objects.into_iter())
+                .map(|object| ProposedEvent::Attach {
+                    object,
+                    target: None,
+                })
+                .collect();
+            if !occurrences.is_empty() {
+                let cause = txn.instruction_cause(&frame, block)?;
+                txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
+            }
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Evaluated::PhaseOut { what } | Evaluated::ClearStatus { what, .. } => {
             let mut objects = match txn.evaluated_objects(&task, what)? {
                 Resolved::Present(objects) => objects,
@@ -79,10 +112,17 @@ fn evaluate_procedure(
             };
             txn.kernel_group_status(frame, objects, event, block)
         }
-        Evaluated::Counter { what } => txn.execute_counter(frame, *what, block),
-        Evaluated::ChangeFace { what } => {
-            let objects = txn.turning_members(&task, what)?;
-            txn.kernel_change_faces(frame, objects, block)
+        Evaluated::Counter { what, to, only } => {
+            // CR 614.6: what is said of the spell is read as it is countered.
+            let to = match (to, only) {
+                (Some(_), Some(only)) if !txn.counters_described(&frame, *what, only)? => None,
+                (to, _) => to.cloned(),
+            };
+            txn.execute_counter(frame, *what, to, block)
+        }
+        Evaluated::ChangeFace { what, to } => {
+            let objects = txn.turning_members(&task, what, to)?;
+            txn.kernel_change_faces(frame, objects, to, block)
         }
         Evaluated::Destroy { what, .. } => {
             let objects = match txn.evaluated_objects(&task, what)? {
@@ -139,6 +179,13 @@ fn procedure_child(txn: &RulesTxn, depth: usize, verb: &Verb) -> bool {
                 choice: ResolutionChoice::CopyTargets { .. },
             },
             Verb::CopyStackObject { .. },
+        )
+        | (
+            Frame::ResolutionChoice {
+                frame,
+                choice: ResolutionChoice::Retarget { .. },
+            },
+            Verb::RetargetStackObject { .. },
         ) => frame,
         (Frame::SettleBatch { batch }, Verb::Destroy { .. }) => {
             let BatchCompletion::Instruction { frame } = &batch.completion else {

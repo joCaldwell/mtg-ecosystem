@@ -21,7 +21,6 @@ pub(super) fn gate_reject(detail: &str) -> Failure {
 /// doesn't admit rejects by name:
 ///
 /// - `modifier`: a qualifier on the gated event;
-/// - `subject_status:saddled` (CR 702.171b);
 /// - `nested`: a gate inside another gate;
 /// - `look_back`: a death, sacrifice or other leaves-the-battlefield event,
 ///   alone or in a "one or more" group, whose gate would be read before the
@@ -45,11 +44,10 @@ pub(super) fn gated(
     {
         return Err(gate_reject("modifier"));
     }
+    // CR 702.171b: "while saddled" says it of what the event names.
     let clause = match &*gated.gate {
-        ast::TriggerEventGate::Condition(gate) => &*gate.condition,
-        ast::TriggerEventGate::SubjectStatus(_) => {
-            return Err(gate_reject("subject_status:saddled"));
-        }
+        ast::TriggerEventGate::Condition(gate) => Some(&*gate.condition),
+        ast::TriggerEventGate::SubjectStatus(_) => None,
     };
     let (pattern, inner) = pattern(card, &gated.event)?;
     if inner.is_some() {
@@ -61,6 +59,21 @@ pub(super) fn gated(
     if pattern.observes_cast() && !pattern.casts_source() {
         return Err(gate_reject("cast"));
     }
+    let Some(clause) = clause else {
+        let own = matches!(&*gated.event, ast::Trigger::Attacks(attack)
+            if crate::references::names_source(&attack.what));
+        let saddled = kir::Cond::Satisfies {
+            object: kir::Ref::Source,
+            filter: kir::Pred(vec![kir::Atom::Marked {
+                name: kir::MarkName::Saddled,
+                is: None,
+            }]),
+        };
+        return match own && kir::check_trigger_gate(&pattern, &saddled).is_ok() {
+            true => Ok((pattern, saddled)),
+            false => Err(gate_reject("subject_status:saddled")),
+        };
+    };
     let source = |what: &ast::ObjectRef| {
         matches!(
             what,
@@ -98,8 +111,9 @@ pub(in super::super) fn intervening(
         unsupported("abilities.condition", format!("intervening_if:{what}"))
     };
     let you = PlayerExpr::you(Context::Triggered);
+    let vars = VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        condition::public_set(filter, &you, controller, || reject("counted_set"))
+        condition::public_set(filter, &you, controller, &vars)
     };
     let event_role = condition::event_role;
     let roles = crate::operands::EventRoles::of(pattern);
@@ -155,7 +169,7 @@ pub(in super::super) fn intervening(
         object: Some(&object),
         asker: Some(kir::Asker::trigger(pattern)),
         leaf: Some(&trigger_leaf),
-        vars: &VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     condition::lower(&site, "/condition", clause)

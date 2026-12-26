@@ -60,12 +60,15 @@ pub(super) fn validate_division(
 
 pub(super) fn reject_unannounced_search_x(p: &SpellProgram) -> Result<(), String> {
     for Instruction::Kernel { node, .. } in &p.instructions {
-        if node.any_verb(&mut |verb| match verb {
-            kir::Verb::Search { search, .. } => search
-                .filter
-                .computed_bounds()
-                .any(kir::bound_reads_announced_x),
-            _ => false,
+        let reads_x = |node: &kir::Node, searched: u32| {
+            node.any_along(kir::Edges::ALL, &mut |node| {
+                matches!(node, kir::Node::Choose { domain: kir::ChoiceDomain::Objects { set, .. }, .. }
+                    if (set.shown_cards()).is_some_and(|shown| shown.var == searched
+                        && (shown.filter.computed_bounds()).any(kir::bound_reads_announced_x)))
+            })
+        };
+        if node.any_along(kir::Edges::ALL, &mut |node| {
+            matches!(node, kir::Node::Inspect { var, body, .. } if node.searches() && reads_x(body, *var))
         }) {
             return cell("search", "comparison_requires_announced_x");
         }
@@ -81,11 +84,18 @@ pub(in crate::kir) fn validate_resolution_targets(
     event: Option<&kir::EventPattern>,
     announced_x: bool,
     modal: bool,
+    taken: &dyn Fn(&kir::Ref) -> bool,
 ) -> Result<(), String> {
+    let site = kir::Announcing {
+        context: Context::Triggered,
+        own: &[],
+        taken: Some(taken),
+    };
     if p.targets.iter().any(|t| {
-        t.number.is_x()
+        t.number.is_x() && !(announced_x && t.number.is_optional())
             || t.number.each.is_some()
-            || t.number.computed_count().is_some()
+            || (t.number.computed_count())
+                .is_some_and(|count| !t.number.is_optional() || !site.knows(count))
             || t.chooser != Chooser::Controller
             || t.stage != EvaluationStage::Announcement
             || !announced_x && t.has_announced_x_bound()
@@ -130,8 +140,9 @@ fn validate_number(target: &TargetSpec) -> Result<(), String> {
     Ok(())
 }
 
-/// CR 601.2c, 608.2b: a condition on the whole of a group of objects that may
-/// be left empty, so its choices never run out. A total is summed over every
+/// CR 601.2c, 608.2b: a condition on the whole of a group of objects. A group
+/// that must be filled shares one quality and no pick with another group, so
+/// counting its candidates says whether it can be. A total is summed over every
 /// pick of the announcement, so its group is the only one.
 fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String> {
     let Some(together) = &target.together else {
@@ -139,7 +150,14 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
     };
     let battlefield = target.permanent().is_some();
     let graveyard = target.graveyard().is_some();
-    if !target.number.is_optional() || target.number.each.is_some() || !(battlefield || graveyard) {
+    let countable = matches!(together, Together::Same { with: None, .. })
+        && target.number.fixed().is_some()
+        && target.distinct_from.is_empty()
+        && !(p.targets.iter()).any(|other| other.distinct_from.contains(&target.slot));
+    if !(target.number.is_optional() || countable)
+        || target.number.each.is_some()
+        || !(battlefield || graveyard)
+    {
         return cell("target", "together:group");
     }
     let valid = match together {
@@ -156,13 +174,14 @@ fn validate_together(p: &SpellProgram, target: &TargetSpec) -> Result<(), String
         Together::Same { by, with: None } | Together::Different { by } => match by {
             Compared::Owner => graveyard,
             Compared::Controller => battlefield,
+            Compared::LandType => false,
             Compared::Name | Compared::Power | Compared::ManaValue => true,
         },
         Together::TotalAtMost { amount, .. } => {
             p.targets.len() == 1 && (amount.as_fixed().is_some() || amount.is_announced_x())
         }
         // Only a cost asks for a least total.
-        Together::TotalAtLeast { .. } => false,
+        Together::TotalAtLeast { .. } | Together::Each { .. } => false,
     };
     if !valid {
         return cell("target", "together:condition");

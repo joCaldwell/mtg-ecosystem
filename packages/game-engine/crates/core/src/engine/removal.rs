@@ -90,10 +90,13 @@ impl RulesTxn {
     }
 }
 
-/// Only what a group of objects alone names is remembered.
+/// CR 608.2h: whether the group can name an object, whose facts are
+/// remembered ("that player or that planeswalker's controller").
 fn tracks_target_slot(spec: &TargetSpec) -> bool {
-    use mtg_contracts::TargetRoute::{Object, Stack};
-    matches!(spec.route(), Some(Object | Stack))
+    !matches!(
+        spec.route(),
+        None | Some(mtg_contracts::TargetRoute::Player)
+    )
 }
 fn target_information_frame_ref<'a>(
     mut frame: &'a Frame,
@@ -131,7 +134,6 @@ fn target_information_frame_ref<'a>(
         Frame::Resolve { frame } | Frame::ResolutionChoice { frame, .. } => Some(frame),
         Frame::SettleBatch { batch } => match &batch.completion {
             BatchCompletion::Instruction { frame, .. } => Some(frame),
-            BatchCompletion::Fight { frame } => Some(frame),
             _ => None,
         },
         Frame::CounterPlacement { transaction } => Some(&transaction.frame),
@@ -313,7 +315,7 @@ fn validate_target_facts(txn: &RulesTxn, frame: &Resolving) -> Result<(), String
             && !facts.mana_value.is_negative()
             && !facts.plus_one_counters.is_negative()
             && !facts.loyalty_counters.is_negative()
-            && tokens::counter_kinds_admitted(&facts.counters)
+            && tokens::counter_kinds_valid(&facts.counters)
             && tokens::counter_stacks_valid(&facts.counters)
     };
     let shaped =

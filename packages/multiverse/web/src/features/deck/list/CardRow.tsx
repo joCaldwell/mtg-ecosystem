@@ -8,7 +8,7 @@ import { memo, type KeyboardEvent, type MouseEvent } from "react";
 import type { CardMark } from "../../../domain/marks.ts";
 import { ManaCost, Price, useCardHover, useCardInspect, type CardInfo } from "../../../mtg/index.ts";
 import { useDeckUiActions } from "../DeckUi.tsx";
-import { Mark } from "./Mark.tsx";
+import { Marks } from "./Mark.tsx";
 import styles from "./CardRow.module.css";
 
 export interface CardRowProps {
@@ -98,8 +98,8 @@ export const CardRow = memo(function CardRow({
       {change && <span className={proposedAdd ? styles.add : styles.cut} title={change}>
         <span aria-hidden="true">{proposedAdd ? "+" : "−"}</span><span className="visually-hidden">{change}</span>
       </span>}
-      {(!!mark?.memories || mark?.unplayable) && <span className={styles.marks}>
-        {mark.unplayable && <Mark kind="unplayable" />}{!!mark.memories && <Mark kind="memory" />}
+      {(!!mark?.memories || mark?.unplayable || mark?.illegal) && <span className={styles.marks}>
+        <Marks mark={mark} />
       </span>}
       <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />

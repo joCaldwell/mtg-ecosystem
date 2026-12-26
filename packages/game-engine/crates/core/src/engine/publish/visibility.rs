@@ -16,6 +16,7 @@ mod view;
 /// Domain separator for the per-viewer rolling SHA-256 view-history chain.
 pub const VIEW_HISTORY_DOMAIN: &[u8] = b"mtg-view-history\0";
 
+pub(super) use access::any_face_down_unseen;
 use access::{LibraryTop, tops_for, visible_tops};
 use dirty::{
     compute_board_clean, compute_dirty_cards, compute_player_clean, frame_clean,

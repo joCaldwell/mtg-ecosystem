@@ -184,7 +184,10 @@ fn in_library(what: &SetExpr) -> Option<bool> {
         SetExpr::One {
             object: Ref::Source,
         }
-        | SetExpr::LinkedExile { .. }
+        | SetExpr::Past {
+            of: Past::Linked { .. },
+            ..
+        }
         | SetExpr::TappedFor { .. }
         | SetExpr::DamageSources { .. } => Some(false),
         SetExpr::Union { parts } => {
@@ -193,9 +196,8 @@ fn in_library(what: &SetExpr) -> Option<bool> {
         SetExpr::One { .. }
         | SetExpr::Pool { .. }
         | SetExpr::Targets { .. }
-        | SetExpr::EventMembers { .. }
-        | SetExpr::Revealed { .. }
         | SetExpr::Past { .. } => None,
+        SetExpr::Without { from, .. } => in_library(from),
     }
 }
 
@@ -204,28 +206,23 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         Destination::Library { .. } => true,
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource { .. }
         | Destination::OwnerHand
-        | Destination::OneTappedRestOwnerHand
         | Destination::OwnerGraveyard
         | Destination::Command
         | Destination::Battlefield { .. } => false,
     };
     match verb {
-        Verb::Draw { .. }
-        | Verb::Mill { .. }
-        | Verb::Search { .. }
-        | Verb::ExileLibraryTop { .. } => Some(true),
+        Verb::Draw { .. } | Verb::Mill { .. } | Verb::ExileLibraryTop { .. } => Some(true),
         Verb::PartitionLibraryTop { destination, .. } => {
             Some(*destination == LibraryPartitionDestination::Graveyard)
         }
 
         Verb::Move { to, .. } if to_library(to) => Some(true),
-        Verb::Move { what, .. } | Verb::Play { what, .. } => in_library(what),
+        Verb::Move { what, .. } => in_library(what),
+        Verb::Play { permit } => in_library(&permit.cards),
         Verb::CopyStackObject { .. }
         | Verb::RetargetStackObject { .. }
         | Verb::ReturnFromLinkedExile
-        | Verb::SetDesignation { .. }
         | Verb::GainLife { .. }
         | Verb::LoseLife { .. }
         | Verb::SetLife { .. }
@@ -237,6 +234,7 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::LoseMana { .. }
         | Verb::Skip { .. }
         | Verb::EndTurn {}
+        | Verb::Venture { .. }
         | Verb::SetDayNight { .. }
         | Verb::Fight { .. }
         | Verb::Damage { .. }
@@ -250,21 +248,20 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::RemovePlayerCounters { .. }
         | Verb::PutCounters { .. }
         | Verb::AddExistingCounters { .. }
-        | Verb::SetClassLevel { .. }
-        | Verb::DesignateObjects { .. }
+        | Verb::Mark { .. }
+        | Verb::MarkExiled { .. }
         | Verb::TransferCounters { .. }
         | Verb::RemoveCounters { .. }
         | Verb::CreateTokens { .. }
-        | Verb::GrantPlay { .. }
+        | Verb::LetLook { .. }
+        | Verb::Permit { .. }
         | Verb::CopyCard { .. }
         | Verb::Discard { .. }
         | Verb::Sacrifice { .. }
         | Verb::AddMana { .. }
         | Verb::Counter { .. }
-        | Verb::AdditionalLandPlays { .. }
         | Verb::Attach { .. }
         | Verb::Continuous(_)
-        | Verb::SetCombatRules { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. }
         | Verb::ChangeFace { .. }
@@ -585,16 +582,33 @@ fn activation_amount(a: &ManaAbility, amount: &Amount) -> Result<(), KirError> {
         Amount::Var {
             of:
                 Ref::Past {
-                    of: Past::Cost,
+                    of: Past::Cost { .. },
                     role: StepRole::Amount,
                     ..
                 },
         } if a.cost().terms.picked_removal().is_some() => Ok(()),
+        // CR 608.2h: "the sacrificed creature's power", the one permanent
+        // the cost chose.
+        Amount::StatOf {
+            object:
+                Ref::Past {
+                    of: Past::Cost { .. },
+                    role: StepRole::Objects,
+                    ..
+                },
+            ..
+        } if a.cost().terms.all_things().count() == 1
+            && (a.cost().terms.things()).is_some_and(|given| {
+                given.act == crate::kir::Act::Sacrifice && given.count() == Some(1)
+            }) =>
+        {
+            Ok(())
+        }
         // CR 122.1, 208.1: "its power", "each counter on it".
         Amount::CountersOn {
             object: Ref::Source,
             counter,
-        } => own(counter.as_ref().is_none_or(CounterKind::admitted)),
+        } => own(counter.as_ref().is_none_or(CounterKind::valid)),
         Amount::StatOf {
             object: Ref::Source,
             stat: Stat::Power | Stat::Toughness,

@@ -1,11 +1,11 @@
 import { setGuestMode } from "../api/guest-mode.ts";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, Suspense, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, lazy, type ReactNode } from "react";
 import { api, errorWords } from "../api/reader.ts";
 import type { Session } from "../api/client.ts";
 import { useToast, ErrorPanel, Loading, Page } from "../ui/index.ts";
-const signedOut = () => import("./SignedOut.tsx");
-const SignInHost = lazy(() => signedOut().then(m => ({ default: m.SignInHost })));
-const SignedOut = lazy(() => signedOut().then(m => ({ default: m.SignedOut })));
+import { SignInHost } from "./SignInHost.tsx";
+
+const SignedOut = lazy(() => import("./SignedOut.tsx").then(m => ({ default: m.SignedOut })));
 const HandlePicker = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.HandlePicker })));
 const LegalPage = lazy(() => import("../features/auth/index.ts").then(m => ({ default: m.LegalPage })));
 
@@ -43,7 +43,7 @@ export function SessionProvider({ children, open = false }: { children: ReactNod
     <ErrorPanel heading="h1" title="Couldn't reach Multiverse" onRetry={reload}>{error}</ErrorPanel></Page></main> : <Loading />;
   const path = location.pathname;
   return <Context.Provider value={{session,reload}}>
-    {session.mode === "hosted" && !session.user && <Suspense fallback={null}><SignInHost /></Suspense>}
+    {session.mode === "hosted" && !session.user && <SignInHost />}
     {session.mode === "hosted" && (path === "/privacy" || path === "/terms") ? <LegalPage page={path.slice(1) as "privacy" | "terms"} /> :
       open && !session.user?.needs_handle ? children :
       session.mode === "hosted" && !session.user ? <SignedOut /> :

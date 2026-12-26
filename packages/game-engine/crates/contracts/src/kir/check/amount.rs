@@ -20,11 +20,22 @@ impl Walk<'_, '_> {
         if let Some(reads) = &mut self.cost_reads {
             match amount {
                 Amount::StatOf {
-                    object: Ref::Past { of: Past::Cost, .. },
+                    object:
+                        Ref::Past {
+                            of: Past::Cost { term },
+                            ..
+                        },
                     stat,
-                } => reads.push(CostRead::Stat(*stat)),
+                } => reads.push(CostRead::Stat {
+                    term: *term,
+                    stat: *stat,
+                }),
                 Amount::Var {
-                    of: Ref::Past { of: Past::Cost, .. },
+                    of:
+                        Ref::Past {
+                            of: Past::Cost { .. },
+                            ..
+                        },
                 } => reads.push(CostRead::Amount),
                 _ => {}
             }
@@ -90,6 +101,8 @@ impl Walk<'_, '_> {
                 RefKind::Votes { words } if (*word as usize) < words => Ok(()),
                 _ => kind("a vote's tally names one of its words"),
             },
+            // CR 113.7: an ability's uses are counted for its own source.
+            Amount::AbilityUses { .. } if self.scan => self.reference(&Ref::Source).map(drop),
             // [`Counting`] says which ability can ask it.
             Amount::AbilityUses { .. } => Ok(()),
             // CR 608.2d: read only as a division's per-recipient counter
@@ -118,7 +131,7 @@ impl Walk<'_, '_> {
             Amount::StatOf {
                 object:
                     pool @ Ref::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         role: StepRole::Objects,
                         side,
                     },
@@ -207,6 +220,7 @@ impl Walk<'_, '_> {
             Amount::Devotion { player, .. }
             | Amount::LifeOf { player }
             | Amount::Party { player }
+            | Amount::PlayerMark { player, .. }
             | Amount::StartingLife { player } => self.player(player),
             // CR 122.1: a player's counters are read at runtime.
             Amount::PlayerCounters { player, .. } => {

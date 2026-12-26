@@ -74,6 +74,13 @@ fn apply_move(
     let mut attacking = None;
     // CR 616.1c: entering as a copy is applied before any other replacement
     // of the entry.
+    // CR 614.17c: read before anything could replace the entry.
+    if proposed == Zone::Battlefield {
+        let prior = movement.prior.unwrap_or(txn);
+        if prior.entry_forbidden(o.zone, &entering)? {
+            return Ok(None);
+        }
+    }
     let given = (proposed == Zone::Battlefield)
         .then(|| entry_gift::take(txn, *object))
         .flatten();
@@ -107,8 +114,15 @@ fn apply_move(
         instead => instead.as_ref(),
     };
     let prior = movement.prior.unwrap_or(txn);
-    let settlement = super::replacement::settle_move(prior, *object, proposed, movement, entrant);
-    let redirect = txn.defer_replacement(settlement)?;
+    let redirect = match movement.settled {
+        Some(redirect) if redirect.proposed_destination == proposed => Some(redirect.clone()),
+        Some(_) => return Err("completion destination changed after settlement".into()),
+        None => {
+            let settlement =
+                super::replacement::settle_move(prior, *object, proposed, movement, entrant);
+            txn.defer_replacement(settlement)?
+        }
+    };
     let settled = redirect.as_ref().map_or(proposed, |r| r.destination);
     if settled != destination {
         entering = draft(txn, settled)?;
@@ -297,7 +311,6 @@ fn leave_merged(
     }
     forget_uses(txn, o.id);
     depart(txn, o)?;
-    let hidden = o.face_down_component();
     let mut components = Vec::with_capacity(arrivals.len());
     let settled: Vec<_> = arrivals.iter().map(|(previous, _)| *previous).collect();
     // The last placed in a pile is its top, and under a library its bottom.
@@ -309,7 +322,7 @@ fn leave_merged(
         let (successor, zone) = (entering.id, entering.zone);
         land(txn, entering, on_top)?;
         tokens::settle_entry(txn, successor, tokens::Entry::Moved { cast: None })?;
-        let shown = hidden == Some(previous) || revealed;
+        let shown = o.hides(previous) || revealed;
         show_arrival(txn, previous, o, shown, successor)?;
         components.push(ComponentMove {
             previous,
@@ -336,9 +349,6 @@ fn leave_merged(
 
 /// CR 400.7: nothing remembers how often the object that left was used.
 fn forget_uses(txn: &mut RulesTxn, object: ObjectId) {
-    txn.rules_mut()
-        .mana_ability_uses
-        .retain(|k| k.source != object);
     txn.rules_mut()
         .activation_uses
         .retain(|k| k.source != object);
@@ -367,12 +377,16 @@ fn settle_arrival(
     // CR 716.3d: the permission belongs to the applied Adventure rule
     // and to this actual exile incarnation.
     if entering.zone == Zone::Exile
+        && !txn.state.rules.tokens.contains_key(&previous.card)
         && redirect.is_some_and(|change| {
             change.applied.iter().any(|key| {
                 matches!(
                     key,
                     ReplacementKey::Rule {
-                        rule: MoveRule::Adventure { .. }
+                        rule: MoveRule::Inset {
+                            finish: mtg_contracts::Finish::ExileAndPlayFront,
+                            ..
+                        }
                     }
                 )
             })

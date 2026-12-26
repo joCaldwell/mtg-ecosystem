@@ -809,6 +809,8 @@
 }
 .layout .matArea .field { block-size: calc(100% + var(--game-price-room, 0px)); padding: var(--game-price-room, 0px) 0 0; overflow: auto; scrollbar-width: thin; }
 .mat:not([data-home]) .field { flex-direction: column-reverse; }
+/* Nobody plays this board now; a choice among its cards still shows them whole. */
+.field[data-away]:not(:has([data-candidate])) { opacity: .45; }
 /* Keep a very crowded row together and scroll it after its last overlap. */
 .mat .row { justify-content: safe center; }
 .mat .lane { flex: none; flex-wrap: nowrap; max-inline-size: none; align-items: center; }

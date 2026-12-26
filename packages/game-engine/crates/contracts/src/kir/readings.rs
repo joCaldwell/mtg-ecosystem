@@ -81,9 +81,7 @@ impl Atom {
         let own = |object: &Ref| matches!(object, Ref::Source | Ref::AttachedTo);
         match self {
             // CR 613.1a, 613.2: copiable values change only in layer 1.
-            Self::Named { .. } | Self::NotNamed { .. } | Self::ManaCostX {} => {
-                Needs::settled(Layer::Copy)
-            }
+            Self::Named { .. } | Self::ManaCostX {} => Needs::settled(Layer::Copy),
             Self::ManaValue { value, .. } => Needs {
                 stats: value.as_fixed().is_none(),
                 board: value.as_fixed().is_none(),
@@ -101,22 +99,19 @@ impl Atom {
                 ..Needs::settled(Layer::Control)
             },
             Self::Type { .. }
-            | Self::NotType { .. }
             | Self::AnyType { .. }
             | Self::Subtype { .. }
-            | Self::NotSubtype { .. }
-            | Self::Supertype { .. }
-            | Self::NotSupertype { .. } => Needs::settled(Layer::Type),
+            | Self::Supertype { .. } => Needs::settled(Layer::Type),
             // CR 301.5a, 700.9: an attachment is told by its subtypes and
             // its controller.
             Self::Equipped | Self::Enchanted | Self::Modified => Needs::settled(Layer::Type),
-            Self::Color { .. } | Self::NotColor { .. } => Needs::settled(Layer::Color),
+            Self::Color { .. } => Needs::settled(Layer::Color),
             // CR 607.2d: a quality of the kind the source chose.
             Self::Chosen { what, of, .. } if of.answer_link().is_some() => match what {
                 ValueKind::Colors => Needs::settled(Layer::Color),
                 _ => Needs::settled(Layer::Type),
             },
-            Self::Keyword { .. } | Self::NotKeyword { .. } => Needs::settled(Layer::Ability),
+            Self::Keyword { .. } => Needs::settled(Layer::Ability),
             // CR 208.4b: base values are final before any modification.
             Self::Power { value, base, .. } | Self::Toughness { value, base, .. } => Needs {
                 stats: true,
@@ -128,13 +123,12 @@ impl Atom {
                 })
             },
             // No layer changes a marker, a status, a counter or an owner.
-            Self::ClassLevel { .. }
-            | Self::Designated { .. }
+            Self::Marked { .. }
             | Self::Tapped
             | Self::Untapped
             | Self::Token
-            | Self::NotToken
             | Self::BackFaceUp
+            | Self::Layout { .. }
             | Self::Counters { .. } => Needs::default(),
             Self::OwnedBy { player } | Self::CommanderOf { player } => Needs {
                 board: names_other_players(player),
@@ -160,19 +154,35 @@ impl Atom {
                 board: other.as_ref().is_some_and(|other| !own(other)),
                 ..Needs::default()
             },
+            Self::Attached { to } => Needs {
+                board: true,
+                ..to.needs()
+            },
             Self::Is { object } | Self::IsNot { object } | Self::AttachedTo { host: object } => {
                 Needs {
                     board: !own(object),
                     ..Needs::default()
                 }
             }
+            // CR 613.4c: with one permanent, settled as the count is.
+            Self::SharesValue {
+                characteristic,
+                set:
+                    SetExpr::One {
+                        object: Ref::Source | Ref::AttachedTo | Ref::BoundVar { .. },
+                    },
+            } => Needs {
+                board: true,
+                ..characteristic.needs()
+            },
             // What these compare with may be anything.
             Self::SharesValue { .. }
             | Self::Chosen { .. }
             | Self::History { .. }
             | Self::Targets { .. }
             | Self::From { .. } => Needs::ALL,
-            Self::AnyOf { alternatives } => alternatives
+            Self::AnyOf { .. } | Self::Not { .. } => self
+                .parts()
                 .iter()
                 .map(Pred::needs)
                 .fold(Needs::default(), Needs::and),
@@ -231,6 +241,8 @@ impl Pred {
 pub enum Moment {
     /// CR 613.8: among the type changes, after those applied so far.
     InLayer4,
+    /// CR 613.8: after every ability change that isn't given by abilities.
+    AfterAbilities,
     /// Before a layer begins, with every earlier one done.
     Below(Layer),
     /// All layers done.
@@ -248,12 +260,13 @@ impl Moment {
     }
 
     /// CR 613.8a: a fact of the same layer would want an order among the
-    /// effects that change it; only layer 4 has one.
+    /// effects that change it.
     pub(in crate::kir) fn supplies(self, settled: Option<Layer>) -> bool {
         match self {
             Self::Now => true,
             Self::Below(layer) => settled < Some(layer),
             Self::InLayer4 => settled <= Some(Layer::Type),
+            Self::AfterAbilities => settled <= Some(Layer::Ability),
         }
     }
 }
@@ -273,6 +286,10 @@ pub(in crate::kir) struct Site {
     pub entering: bool,
     /// CR 717.2a: the thing described is the ability's own source.
     pub own: bool,
+    /// CR 611.3a: a count for the permanents an effect changes, which may
+    /// leave out or be compared with what the source is attached to, or with
+    /// the changed one, bound as this.
+    pub changing: Option<Option<u32>>,
 }
 
 impl Site {
@@ -284,6 +301,7 @@ impl Site {
             members: Members::NONE,
             entering: false,
             own: false,
+            changing: None,
         }
     }
 
@@ -294,6 +312,15 @@ impl Site {
         }
     }
 
+    /// Whether `object` is the one a counting effect changes.
+    fn changed(&self, object: &Ref) -> bool {
+        self.changing.is_some_and(|member| match object {
+            Ref::Source | Ref::AttachedTo => true,
+            Ref::BoundVar { id } => member == Some(*id),
+            _ => false,
+        })
+    }
+
     /// Whether every term of `pred` has an answer here.
     pub fn answers(&self, pred: &Pred) -> bool {
         described(self, pred).is_ok()
@@ -302,21 +329,29 @@ impl Site {
     /// CR 400.2, 402.3, 404.2: whether the public set `set` can be counted
     /// here: permanents, cards in graveyards, or how many cards a hand holds.
     pub fn counts(&self, set: &SetExpr) -> bool {
+        if let SetExpr::Union { parts } = set {
+            return parts.iter().all(|set| self.counts(set));
+        }
         let SetExpr::Matching { zone, filter } = set else {
             return *set
                 == SetExpr::One {
                     object: Ref::Source,
                 };
         };
-        let members = self.within(zone);
+        // CR 614.12: an entrant counts what was there before it.
+        let members = Self {
+            entering: false,
+            ..self.within(zone)
+        };
         match zone {
-            ZoneExpr::Battlefield | ZoneExpr::Graveyards => members.answers(filter),
+            ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {
+                members.answers(filter)
+            }
             ZoneExpr::Graveyard { of } => self.player(of) && members.answers(filter),
             ZoneExpr::Hand { of } => self.player(of) && filter.is_empty(),
             ZoneExpr::Anywhere
             | ZoneExpr::Library { .. }
             | ZoneExpr::Command { .. }
-            | ZoneExpr::Exile
             | ZoneExpr::Stack
             | ZoneExpr::NotBattlefield => false,
         }
@@ -342,9 +377,13 @@ impl Knows for Site {
     fn object(&self, object: &Ref, names: Compared) -> bool {
         match names {
             Compared::Same => false,
-            Compared::Other => *object == Ref::Source,
+            Compared::Other => *object == Ref::Source || self.changed(object),
             Compared::Related => matches!(object, Ref::Source | Ref::AttachedTo),
         }
+    }
+    fn shares(&self, characteristic: SharedCharacteristic, set: &SetExpr) -> bool {
+        characteristic != SharedCharacteristic::Name
+            && matches!(set, SetExpr::One { object } if self.changed(object))
     }
     fn level(&self) -> bool {
         self.own
@@ -365,15 +404,21 @@ impl Knows for Site {
             } => self.entering || !settled && test.filter_reads_board(),
             // Closed: a goaded creature is told by other static abilities,
             // which wait for these layers.
-            Atom::Designated {
-                designation: ObjectDesignation::Goaded,
+            Atom::Marked {
+                name: MarkName::Goaded,
+                ..
             } => !settled || self.entering,
             // Closed: no reader here knows an unlocked door (CR 709.5c) or
             // what exiled a card, a host, or the counters of a card.
-            Atom::Designated {
-                designation: ObjectDesignation::Unlocked { .. } | ObjectDesignation::Exiled { .. },
+            Atom::Marked {
+                name: MarkName::Unlocked,
+                ..
             }
-            | Atom::AttachedTo { .. } => true,
+            | Atom::AttachedTo { .. }
+            | Atom::Attached { .. } => true,
+            // The whole count is read for the changed one, not a part of it.
+            Atom::IsNot { object } if part => self.changed(object),
+            Atom::SharesValue { .. } => part,
             Atom::Counters { .. } => self.place.card,
             // CR 613.8: what is attached is told by types layer 4 settles.
             Atom::Equipped | Atom::Enchanted | Atom::Modified => {
@@ -383,7 +428,7 @@ impl Knows for Site {
             | Atom::Unblocked
             | Atom::Blocking { .. }
             | Atom::Blocked { .. }
-            | Atom::Designated { .. }
+            | Atom::Marked { .. }
             | Atom::Tapped
             | Atom::Untapped
             | Atom::FaceUp

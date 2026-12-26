@@ -1,3 +1,4 @@
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import { useId } from "react";
 import type { Slot } from "../../api/client.ts";
 import { ptString } from "../../domain/cards.ts";
@@ -6,6 +7,9 @@ import { CardImage, OracleText } from "../../mtg/index.ts";
 import { Button, Chip, Text } from "../../ui/index.ts";
 import { useDeckState } from "./DeckStore.tsx";
 import styles from "./AddBarPreview.module.css";
+
+/** Where an added card goes when not simply into the deck. */
+export interface AddTo { maybe?: boolean; side?: number; role?: "commander" }
 
 export interface AddBarPreviewProps {
   result: AnnotatedResult;
@@ -16,14 +20,14 @@ export interface AddBarPreviewProps {
   leads: boolean;
   pending: boolean;
   onView: () => void;
-  onAdd: (how?: { maybe?: boolean; role?: "commander" }) => void;
+  onAdd: (how?: AddTo) => void;
 }
 
 /** The highlighted result in full, and where to put it. */
 export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, onAdd }: AddBarPreviewProps) {
-  const { slots, computed } = useDeckState();
+  const { slots, computed, deck } = useDeckState();
   const group = useId();
-  const { card, inDeck, onMaybe, legal, unplayable, proposed, memories, lastRejection } = result;
+  const { card, inDeck, onSide, onMaybe, legal, unplayable, proposed, memories, lastRejection } = result;
   const said = lastRejection?.reason.trim();
   const choice = (id: number | null, name: string, count?: number) => (
     <label key={id ?? "unfiled"} className={styles.slot}>
@@ -39,9 +43,10 @@ export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, on
           <Text as="p" className={styles.name}>{card.name}</Text>
           <Text as="p" tone="soft">{[card.type_line, ptString(card)].filter(Boolean).join(", ")}</Text>
           <div className={styles.flags}>
-            {!legal && <Chip tone="cut">not legal in Commander</Chip>}
+            {!legal && <Chip tone="cut">not legal in {formatOf(deck.format).name}</Chip>}
             {legal && unplayable && <Chip tone="warn">not playable in live games yet</Chip>}
             {inDeck && <Chip>in deck</Chip>}
+            {onSide && <Chip>sideboard</Chip>}
             {onMaybe && <Chip>maybe list</Chip>}
             {proposed && <Chip tone="agent">proposed</Chip>}
             {memories > 0 && <Chip tone="agent">memory</Chip>}
@@ -53,7 +58,7 @@ export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, on
         </div>
       </div>
       <div className={styles.actions} role="group" aria-label={`Actions for ${card.name}`} aria-busy={pending}>
-        {inDeck || onMaybe ? <Button onClick={onView}>View card</Button> : <>
+        {inDeck || onSide || onMaybe ? <Button onClick={onView}>View card</Button> : <>
           {slots.length > 0 && <fieldset className={styles.slots}>
             <legend>Add to</legend>
             {slots.map((s) => choice(s.id, s.name, computed.slot_deltas.find((d) => d.slot_id === s.id)?.count ?? 0))}
@@ -64,6 +69,7 @@ export function AddBarPreview({ result, slot, onSlot, leads, pending, onView, on
             <Button variant={leads ? "default" : "primary"} aria-disabled={pending} onClick={() => onAdd()}>
               <span className={styles.target}>Add to {slot?.name ?? "deck"}</span>
             </Button>
+            {formatOf(deck.format).sideboard > 0 && <Button aria-disabled={pending} onClick={() => onAdd({ side: 1 })}>Add to sideboard</Button>}
             <Button aria-disabled={pending} onClick={() => onAdd({ maybe: true })}>Add to maybe</Button>
           </div>
         </>}

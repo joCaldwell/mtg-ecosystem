@@ -9,27 +9,13 @@ import type { Comparison, Condition, ObjectFilter, ObjectRef, ObjectRelation, Pl
 import type { ConditionGrammar } from "./conditions.ts";
 import { Cursor } from "./cursor.ts";
 import { wordNumber } from "../vocab.ts";
-import { parseZoneChangeRelation } from "./zone-history.ts";
-
-type ResultEvent = Extract<ObjectRelation, { relation: "event-result" }>["event"];
-
-const PARTICIPLES: Record<string, ResultEvent> = {
-  exiled: "exile", sacrificed: "sacrifice", discarded: "discard", revealed: "reveal", destroyed: "destroy",
-  tapped: "tap", returned: "return", countered: "counter", milled: "mill", drawn: "draw",
-};
-/** Finite verbs of the acting player: [event, base, third person, past]. */
-const ACTIVE: [ResultEvent, string, string, string][] = [
-  ["exile", "exile", "exiles", "exiled"], ["sacrifice", "sacrifice", "sacrifices", "sacrificed"],
-  ["discard", "discard", "discards", "discarded"], ["reveal", "reveal", "reveals", "revealed"],
-  ["destroy", "destroy", "destroys", "destroyed"], ["tap", "tap", "taps", "tapped"],
-  ["return", "return", "returns", "returned"], ["counter", "counter", "counters", "countered"],
-  ["mill", "mill", "mills", "milled"], ["draw", "draw", "draws", "drew"],
-];
+import { parseResultParticiple, parseResultVerb } from "./happened.ts";
 
 const atLeastOne: Comparison = { op: "ge", value: { amount: "fixed", value: 1 } };
+const isSome = ({ op, value }: Comparison): boolean => op === "ge" && value.amount === "fixed" && value.value >= 1;
 
 function hasRelation(filter: ObjectFilter): boolean {
-  return !!filter.relation || !!filter.damageHistory || !!filter.allOf?.some(hasRelation) || !!filter.anyOf?.some(hasRelation);
+  return !!filter.relation || !!filter.happened || !!filter.allOf?.some(hasRelation) || !!filter.anyOf?.some(hasRelation);
 }
 
 /** "A creature card" is one or more; a bare number is that many or more, as
@@ -82,15 +68,21 @@ function parseSubject(c: Cursor, g: SubjectGrammar, barePlural = false): Subject
     if (object) return { match: "object", what: object };
     const ability = parsePossessedAbility(c, g);
     if (ability) return { match: "filter", filter: ability, comparison: atLeastOne };
-    const comparison = parseQuantifier(c, g, barePlural);
+    const start = c.pos;
+    const another = c.word("another") !== null;
+    const comparison = another ? atLeastOne : parseQuantifier(c, g, barePlural);
     const filter = comparison && g.parseFilter(c);
     // A second event link or pool on the counted objects needs its own scope.
-    if (!filter || !comparison || hasRelation(filter) || filter.fromAmong) return null;
+    if (!filter || !comparison || hasRelation(filter) || filter.fromAmong || another && filter.other) return null;
+    if (another) {
+      filter.other = true;
+      c.fold(filter, start, start + 1);
+    }
     return { match: "filter", filter, comparison };
   });
 }
 
-function outcome(subject: Subject, link: Pick<ObjectFilter, "relation" | "damageHistory">): Condition {
+function outcome(subject: Subject, link: Pick<ObjectFilter, "relation" | "happened">): Condition {
   return subject.match === "object"
     ? { condition: "is-filter", what: subject.what, filter: link }
     : { condition: "count", of: { ...subject.filter, ...link }, comparison: subject.comparison };
@@ -101,15 +93,9 @@ function parsePassiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
     const subject = parseSubject(c, g);
     if (!subject) return null;
-    // "a creature you controlled was destroyed this way": control as the
-    // event happened to it, which the event-linked filter already describes.
-    const pastControl = subject.match === "filter" && !subject.filter.control && !subject.filter.controlledBy ? c.attempt(c => {
-      const who = g.parsePlayerRef(c);
-      return who && c.word("controlled") !== null && c.isWord("was", "were") ? who : null;
-    }) : null;
-    if (pastControl && subject.match === "filter")
-      subject.filter = { ...subject.filter, ...(pastControl.player === "you" ? { control: "you" as const } : { controlledBy: pastControl }) };
-    let link: Pick<ObjectFilter, "relation" | "damageHistory">;
+    const control = subject.match === "filter" ? parsePastControl(c, subject.filter, g) : null;
+    if (control && subject.match === "filter") subject.filter = { ...subject.filter, ...control };
+    let link: Pick<ObjectFilter, "relation" | "happened">;
     if (c.word("dies", "die", "died") !== null) link = { relation: { relation: "event-result", event: "die", scope: "this-way" } };
     else {
       if (c.word("is", "was", "are", "were") === null) return null;
@@ -123,10 +109,9 @@ function parsePassiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
         // CR 120.3: damage actually dealt to the object, not damage marked.
         const damage = c.word("combat", "noncombat") as "combat" | "noncombat" | null;
         if (c.word("damage") === null) return null;
-        link = { damageHistory: { role: "recipient", window: { event: "this-way" }, ...(damage ? { damage } : {}) } };
+        link = { happened: [{ act: "deal-damage", other: { role: "recipient", thing: { match: "candidate" } }, ...(damage ? { damage } : {}), scope: "this-way" }] };
       } else {
-        const participle = c.anyWord();
-        const event = participle && PARTICIPLES[participle.value];
+        const event = parseResultParticiple(c);
         if (!event) return null;
         link = { relation: { relation: "event-result", event, scope: "this-way" } };
       }
@@ -139,21 +124,17 @@ function parsePassiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
  * didn't draw cards this way": the stated player performed the event. */
 function parseActiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
-    // A present-tense action in an unless clause is an offered payment.
-    if (g.purpose === "unless") return null;
     const who: PlayerRef | null = g.parsePlayerRef(c);
-    if (!who) return null;
-    const negate = c.word("didn't", "don't", "doesn't") !== null;
-    const verb = c.anyWord();
-    const entry = verb && ACTIVE.find(([, base, third, past]) => negate ? verb.value === base : [base, third, past].includes(verb.value));
-    if (!entry) return null;
+    const done = who && parseResultVerb(c);
+    // A present-tense action in an unless clause is an offered payment (CR 118.12a).
+    if (!who || !done || g.purpose === "unless" && !done.past) return null;
     const subject = parseSubject(c, g, true);
     // "If you return a nonland card to your hand this way": the destination
     // restates the earlier return instruction this way links to.
-    if (entry[0] === "return") c.attempt(c => c.words("to", "your", "hand") ? true : null);
-    if (!subject || subject.match !== "filter" || !c.words("this", "way")) return null;
-    const result = outcome(subject, { relation: { relation: "event-result", event: entry[0], scope: "this-way", who } });
-    return negate ? { condition: "not", of: result } : result;
+    if (done.result === "return") c.attempt(c => c.words("to", "your", "hand") ? true : null);
+    if (!subject || !c.words("this", "way")) return null;
+    const result = outcome(subject, { relation: { relation: "event-result", event: done.result, scope: "this-way", who } });
+    return done.negate ? { condition: "not", of: result } : result;
   });
 }
 
@@ -184,43 +165,97 @@ export function parseEventOutcome(c: Cursor, g: ConditionGrammar): Condition | n
 export function parseEventResultPlayerQualifier(c: Cursor, g: SubjectGrammar): PlayerFilter | null {
   return c.attempt((c): PlayerFilter | null => {
     if (c.word("who") === null) return null;
-    const negate = c.word("didn't", "don't", "doesn't") !== null;
-    const verb = c.anyWord();
-    const entry = verb && ACTIVE.find(([, base, third, past]) => negate ? verb.value === base : [base, third, past].includes(verb.value));
-    if (!entry) return null;
+    const done = parseResultVerb(c);
+    if (!done) return null;
     const article = c.isWord("a", "an");
     const subject = parseSubject(c, g, true);
-    // "who drew two or more cards this turn": the player's own events this
-    // turn (CR 608.2i looks back over the turn), not one instruction's.
-    const scope = c.words("this", "way") ? "this-way" as const : c.words("this", "turn") ? "this-turn" as const : null;
-    if (!subject || subject.match !== "filter" || !scope || (negate && !article)) return null;
-    const comparison: Comparison = negate ? { op: "eq", value: { amount: "fixed", value: 0 } } : subject.comparison;
-    return { eventResults: { of: { ...subject.filter, relation: { relation: "event-result", event: entry[0], scope } }, comparison } };
+    if (!subject || subject.match !== "filter" || !c.words("this", "way") || (done.negate && !article)) return null;
+    const comparison: Comparison = done.negate ? { op: "eq", value: { amount: "fixed", value: 0 } } : subject.comparison;
+    return { eventResults: { of: { ...subject.filter, relation: { relation: "event-result", event: done.result, scope: "this-way" } }, comparison } };
   });
 }
 
 /** "When you discard a nonland card this way," / "When you sacrifice one or
  * more Zombies this way,": the event of a reflexive triggered ability (CR
- * 603.12). Called after "when"; a negated outcome is not an event. */
+ * 603.12), or "when one or more cards are exiled this way", whoever did it.
+ * Called after "when"; a negated outcome is not an event. */
 export function parseReflexiveOutcome(c: Cursor, g: SubjectGrammar & Pick<ConditionGrammar, "parsePlayerRef">): { of: ObjectFilter; comparison: Comparison } | null {
   return c.attempt(c => {
+    const passive = c.attempt(c => {
+      const subject = parseSubject(c, g);
+      const event = subject?.match === "filter" && isSome(subject.comparison) && c.word("is", "are") !== null ? parseResultParticiple(c) : null;
+      return event && c.words("this", "way") && subject?.match === "filter"
+        ? { of: { ...subject.filter, relation: { relation: "event-result" as const, event, scope: "this-way" as const } }, comparison: subject.comparison } : null;
+    });
+    if (passive) return passive;
     const who = g.parsePlayerRef(c);
-    const verb = who && c.anyWord();
-    const entry = verb && ACTIVE.find(([, base, third]) => verb.value === base || verb.value === third);
-    if (!who || !entry) return null;
+    const done = who && parseResultVerb(c);
+    if (!who || !done || done.negate) return null;
     const subject = parseSubject(c, g);
     if (!subject || subject.match !== "filter" || !c.words("this", "way")) return null;
-    return { of: { ...subject.filter, relation: { relation: "event-result", event: entry[0], scope: "this-way", who } }, comparison: subject.comparison };
+    return { of: { ...subject.filter, relation: { relation: "event-result", event: done.result, scope: "this-way", who } }, comparison: subject.comparison };
   });
 }
 
-/** "who searched their library this way" after a quantified player: whether
- * each candidate searched (CR 701.23a), not whether they found a card. */
-export function parseSearchedPlayerQualifier(c: Cursor, parseZoneRef: (c: Cursor) => ZoneRef | null): PlayerFilter | null {
-  return c.attempt((c): PlayerFilter | null => {
-    if (c.word("who") === null || c.word("searched", "searches") === null) return null;
-    const zone = parseZoneRef(c);
-    if (zone?.zone !== "library" || zone.owner !== "their" && zone.owner !== "any" || zone.position || !c.words("this", "way")) return null;
-    return { searched: { zone, scope: "this-way" } };
+/** "you controlled": control as the event happened to the object, never now
+ * (CR 608.2h-i). Nothing between two steps says when else it was. */
+function parsePastControl(c: Cursor, head: ObjectFilter, g: Pick<ConditionGrammar, "parsePlayerRef">): Pick<ObjectFilter, "control" | "controlledBy"> | null {
+  return head.control || head.controlledBy ? null : c.attempt(c => {
+    const who = g.parsePlayerRef(c);
+    return !who || c.word("controlled") === null ? null : who.player === "you" ? { control: "you" as const } : { controlledBy: who };
+  });
+}
+
+type ZoneChange = Extract<ObjectRelation, { relation: "zone-change" }>;
+
+/** "Put into your graveyard from the battlefield this turn", "returned to your
+ * hand this way": an object that changes zones is a new one (CR 400.7), so the
+ * description is of it as that move happened. The participle only names the
+ * move; the destination and origin are the event's own. A window ("this way"
+ * and/or "this turn") is required: without one the words describe a zone. */
+function parseZoneChangeRelation(c: Cursor, parseZoneRef: (c: Cursor) => ZoneRef | null): ZoneChange | null {
+  return c.attempt((c): ZoneChange | null => {
+    // "exiled from their hand this way": the move into exile with its printed
+    // origin. Without an origin, "exiled this way" is the plain event result.
+    const exiled = c.word("exiled") !== null;
+    if (exiled && !c.isWord("from")) return null;
+    if (!exiled && !c.words("put", "into") && !c.words("put", "onto") && !c.words("returned", "to") && !c.words("shuffled", "into")) return null;
+    const to: ZoneRef | null = exiled ? { zone: "exile" } : parseZoneRef(c);
+    // A positioned or unowned personal zone needs its own grammar.
+    if (!to || to.position || (["graveyard", "hand", "library"].includes(to.zone) && to.owner === undefined)) return null;
+    let from: ZoneChange["from"];
+    if (c.word("from") !== null) {
+      const origin = c.word("anywhere") !== null ? "anywhere" as const : parseZoneRef(c);
+      if (!origin || (origin !== "anywhere" && origin.position)) return null;
+      from = origin;
+    }
+    const thisWay = c.words("this", "way");
+    const thisTurn = c.words("this", "turn");
+    if (!thisWay && !thisTurn) return null;
+    return { relation: "zone-change", to, ...(from ? { from } : {}), ...(thisWay ? { scope: "this-way" as const } : {}),
+      ...(thisTurn ? { period: "this-turn" as const } : {}) };
+  });
+}
+
+/** What an earlier step did to the described objects: "destroyed this way",
+ * "you controlled that were exiled this way", "that died this way", "they
+ * discarded this way this turn", "put into a graveyard this way". */
+export function parseStepResultQualifier(c: Cursor, head: ObjectFilter, g: Pick<ConditionGrammar, "parsePlayerRef" | "parseZoneRef">): ObjectFilter | null {
+  return head.relation ? null : c.attempt((c): ObjectFilter | null => {
+    const control = parsePastControl(c, head, g);
+    const start = c.pos;
+    // "A card that player milled this way" names the player who did it.
+    const said = c.attempt(c => c.word("that") !== null ? c.word("died", "was", "were") : null);
+    const [relative, died] = [said !== null, said === "died"];
+    const relation = died ? null : parseZoneChangeRelation(c, g.parseZoneRef) ?? c.attempt((c): ObjectRelation | null => {
+      const who = relative || control ? null : g.parsePlayerRef(c);
+      const event = parseResultParticiple(c);
+      if (!event || event === "die" || !c.words("this", "way")) return null;
+      return { relation: "event-result", event, scope: "this-way", ...(who ? { who } : {}), ...(c.words("this", "turn") ? { period: "this-turn" as const } : {}) };
+    });
+    if (died) return c.words("this", "way") ? { ...control, relation: c.mark({ relation: "event-result", event: "die", scope: "this-way" } as ObjectRelation, start) } : null;
+    // Over a turn the time of control is not stated.
+    if (!relation || (relative || control) && (!("scope" in relation) || relation.scope !== "this-way" || relation.period)) return null;
+    return { relation, ...control };
   });
 }

@@ -8,6 +8,8 @@ pub enum ClearedStatus {
     Damage,
     /// CR 506.4: it is no longer attacking or blocking.
     Combat,
+    /// CR 701.3d: it is no longer attached to anything.
+    Attachment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -53,8 +55,43 @@ pub struct FaceDownEntry {
     /// CR 701.58a: the default creature also has ward {2}.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ward: bool,
+    /// CR 701.40b, 701.58b: a creature card may turn face up for its mana
+    /// cost.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mana_turn_up: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listing: Option<Box<FaceDownListing>>,
+}
+
+impl FaceDownEntry {
+    /// CR 708.2a: neither manifested nor cloaked, with `listing`'s values if
+    /// the effect lists any.
+    pub fn plain(listing: Option<Box<FaceDownListing>>) -> Self {
+        Self {
+            ward: false,
+            mana_turn_up: false,
+            listing,
+        }
+    }
+}
+
+/// How `Verb::ChangeFace` turns a permanent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceTurn {
+    /// CR 701.27a: its other printed face up.
+    #[default]
+    Other,
+    /// CR 708.8: face up.
+    Up,
+    /// CR 708.2a: face down, with these values.
+    Down(FaceDownEntry),
+}
+
+impl FaceTurn {
+    pub fn is_other(&self) -> bool {
+        *self == Self::Other
+    }
 }
 
 /// CR 708.2: the entire type line and stats supplied by the effect.
@@ -124,14 +161,6 @@ pub enum Destination {
     /// source incarnation leaves. Then return the exiled incarnation.
     #[serde(deserialize_with = "no_operands")]
     ExileUntilSourceLeaves,
-    /// CR 607.2a: exile linked to the invocation's source, read by its other
-    /// linked abilities. CR 406.3: `face_down` exiles it face down; only
-    /// the players allowed to look at it (an inspection's viewers and a
-    /// [`super::StaticRule::LinkedExileLook`] grant) may look at it.
-    ExileLinkedToSource {
-        #[serde(default, skip_serializing_if = "is_false")]
-        face_down: bool,
-    },
     /// CR 400.3: an object goes to its owner's hand, library or graveyard.
     #[serde(deserialize_with = "no_operands")]
     OwnerHand,
@@ -140,10 +169,6 @@ pub enum Destination {
         #[serde(default, skip_serializing_if = "LibraryOrder::is_owner")]
         order: LibraryOrder,
     },
-    /// Search only: choose one found card to enter tapped under the
-    /// searcher's control, then put the remainder into the owner's hand.
-    #[serde(deserialize_with = "no_operands")]
-    OneTappedRestOwnerHand,
     #[serde(deserialize_with = "no_operands")]
     OwnerGraveyard,
     /// CR 408.3, 903.9: the command zone, for commanders.
@@ -259,16 +284,6 @@ impl Destination {
         self
     }
 
-    pub fn is_top(&self) -> bool {
-        matches!(
-            self,
-            Self::Library {
-                at: LibraryPlace::Top,
-                ..
-            }
-        )
-    }
-
     /// CR 401.4: whether two cards that go there together need an order.
     pub fn orders(&self) -> bool {
         matches!(
@@ -292,43 +307,16 @@ impl Destination {
     }
 
     /// Counters the moved object enters its new zone with (CR 122.6).
+    /// CR 614.12: which entrants the counters are for, one description for all
+    /// of them.
+    pub fn counted_entrants(&self) -> Option<&Pred> {
+        self.entry_counters().first()?.only.as_ref()
+    }
+
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {
             Self::Battlefield { counters, .. } | Self::Exile { counters, .. } => counters,
             _ => &[],
         }
     }
-}
-
-/// CR 701.23: what a search looks for and where the found cards go. An
-/// empty filter is a search "simply for a quantity of cards": the searcher
-/// must find `maximum`, or as many as the library holds (CR 701.23d). With a
-/// stated quality they may find any number up to `maximum` (CR 701.23b). The
-/// found cards move together to `to`; `reveal` shows them first (CR 701.23e).
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SearchSpec {
-    pub filter: Pred,
-    pub maximum: Amount,
-    pub to: Destination,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<SearchGroup>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub reveal: bool,
-}
-
-/// Additional criteria for the cards found in one hidden library search
-/// (CR 608.2c, 701.23a–b, 701.23h).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum SearchGroup {
-    /// Each card has a name, and no two found cards share one (CR 201.2b).
-    DifferentNames,
-    /// Each found card fills a different slot with its own printed quality.
-    /// A single card cannot fill two slots. Unfilled slots are permitted.
-    Separate { slots: Vec<Pred> },
-    /// Any two found cards share a land type (CR 205.3i), as in "up to two
-    /// basic land cards that share a land type". One card forms no pair.
-    SharedLandType,
 }

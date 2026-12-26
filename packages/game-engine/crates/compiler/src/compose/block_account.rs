@@ -122,15 +122,13 @@
 use super::*;
 use crate::resolution::{AbilityPaths, mode_split};
 use crate::resolution::{
-    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, PlayerRelation, RefEntry,
+    BlockResolutionSpans, ControllerRole, LitBullet, LitSelection, Past, PlayerRelation, RefEntry,
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
-    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefSourceSuccessor, ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget,
-    SpanCertificate, SpanFields, SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
-    entry_path,
+    ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefSource, ResolvedRefSpellTarget,
+    ResolvedRefTarget, ResolvedRefTogether, SpanCertificate, SpanFields, SpanSegment,
+    SpanSegmentFields, SpanSegmentTrivia, entry_path,
 };
-use crate::rules::{each_other_player, listed_player_group};
 
 mod action_payments;
 mod admission;
@@ -141,13 +139,14 @@ mod discourse;
 mod groups;
 mod nested;
 mod object_choice;
-mod object_evidence;
 mod object_refs;
 mod others;
 mod player_refs;
 mod related;
 mod relations;
+mod restated_groups;
 mod spans;
+mod steps;
 mod tree;
 mod trigger_players;
 mod walker;
@@ -157,7 +156,7 @@ use antecedents::{
     affected_move, affected_player, decisions_linked, prior_sentence, target_relation,
     trigger_object_mentions,
 };
-use discourse::{Anaphor, Candidate, Named, PlayerAnaphor, PlayerRow, Pronoun};
+use discourse::{Anaphor, Candidate, Named, Participant, PlayerAnaphor, Pronoun, Reach};
 use groups::{SpellMention, spell_mentions};
 use related::{CostObject, cost_object};
 use relations::{KeywordCost, Pregame, Relation, keyword_cost, relation};
@@ -168,7 +167,7 @@ use tree::{
     event_members, event_mention, event_object, event_player_ref, first_instruction, holder,
     in_quoted, in_scope, index, instruction_scope, kept_choices, kernel_player_ref, letters,
     names_choice, operand, path_and_scope, permanent, previous_step, printed_number, quoted_at,
-    reference_entry, reroot, source, source_nouns, step_of, step_position, step_result, target_ref,
+    reference_entry, reroot, source, source_nouns, step_of, step_position, target_ref,
 };
 use trigger_players::trigger_player_mentions;
 use walker::{Payer, Walker, XCosts, You, refs};
@@ -241,6 +240,7 @@ fn face_account(
     };
     copy_retarget::join_copy_retargets(&mut typed);
     action_payments::read_actions_as_costs(&mut typed);
+    restated_groups::describe_restated_groups(&mut typed);
     if typed.len() != face.lines.len() {
         return Ok(Err(no("face:line-count")));
     }
@@ -271,7 +271,7 @@ fn face_account(
         turned_up: keyword_x(&["morph", "megamorph", "disguise"]),
     };
     let linked_reads: Vec<_> = (0..typed.len())
-        .map(|block| linked_exile::read_operands(&typed, block))
+        .map(|block| links::read_operands(&typed, block))
         .collect();
     let mut blocks = Vec::with_capacity(typed.len());
     let typed_blocks = &typed;
@@ -291,9 +291,7 @@ fn face_account(
         // CR 508.1h, 509.1d: so is a declaration cost its lowerer
         // reads whole.
         let mut paths = AbilityPaths::new(typed);
-        let attached_attack = attached_player::whole_operands(typed);
-        let mut whole = attached_attack.clone();
-        whole.extend(crate::resolution::closed_subtrees(typed));
+        let mut whole = crate::resolution::closed_subtrees(typed);
         whole.extend(crate::rules::cast_keyword_operands(typed));
         whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
@@ -312,7 +310,7 @@ fn face_account(
         let mut refs = match refs(
             &paths,
             &tree,
-            &line.node_starts,
+            (&line.node_starts, &line.text),
             permanent,
             Some(&source.type_line),
             x_cost,
@@ -324,33 +322,17 @@ fn face_account(
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
         };
-        // CR 508.3a: these complete operands name the declaring opponent
-        // when the event is an attack on the Aura's enchanted player.
-        refs.extend(
-            attached_attack
-                .into_iter()
-                .filter(|path| path.starts_with("/effects/") && path.ends_with("/who"))
-                .map(|path| {
-                    reference_entry(
-                        path,
-                        kernel_player_ref(mtg_contracts::kir::EventPlayerRole::AttackingOpponent),
-                    )
-                }),
-        );
         refs.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
         if let Err(decline) = source_nouns(&paths, &source.type_line, permanent) {
             return Ok(Err(decline));
         }
         let fields = SpanFields::new(typed);
-        let spans = match spans(typed, &fields, &line.text) {
+        let spans = match spans(typed, &fields, line) {
             Ok(spans) => spans,
             Err(decline) => return Ok(Err(decline)),
         };
         if let Err(decline) = printed_symbols(&fields, &tree, line, &spans) {
             return Ok(Err(decline));
-        }
-        if let Err(reason) = super::printed::action_operands(typed, &line.text, &spans) {
-            return Ok(Err(no(&reason)));
         }
         if let ast::Ability::Keywords(block) = typed
             && !printed_keywords::proved(block, line)?
@@ -382,7 +364,8 @@ fn no(reason: &str) -> Decline {
 
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
 /// outside quotes and parentheses, each with its separator, leading
-/// whitespace skipped.
+/// whitespace skipped. A quoted ability's last full stop also ends the
+/// sentence around it, when another sentence follows.
 pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
     let mut pieces = vec![];
     let (mut depth, mut quote, mut start) = (0i32, false, None);
@@ -393,7 +376,16 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
         }
         let next_space = chars.peek().is_none_or(|(_, c)| *c == ' ');
         match ch {
-            '"' | '“' | '”' => quote = !quote,
+            '"' | '“' | '”' => {
+                quote = !quote;
+                let end = i + ch.len_utf8();
+                let ended = text[..i].trim_end_matches(['\'', '’']).ends_with(separator);
+                let follows = (text[end..].strip_prefix(' '))
+                    .is_some_and(|next| next.starts_with(|c: char| c.is_uppercase()));
+                if separator == '.' && !quote && depth == 0 && ended && follows {
+                    pieces.extend(start.take().map(|start| (start, end)));
+                }
+            }
             '(' => depth += 1,
             ')' => depth -= 1,
             c if c == separator && !quote && depth == 0 && next_space => {
@@ -665,18 +657,13 @@ fn symbol_factor(before_brace: &str) -> Proof<u64> {
         return Ok(1);
     };
     let prefix = before_space.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
-    let count = match &before_space[prefix.len()..] {
-        "two" => 2,
-        "three" => 3,
-        "four" => 4,
-        "five" => 5,
-        "six" => 6,
-        "seven" => 7,
-        "eight" => 8,
-        "nine" => 9,
-        "ten" => 10,
-        _ => return Ok(1),
+    let Some(index) = kir::nouns::COUNT_WORDS
+        .iter()
+        .position(|word| *word == &before_space[prefix.len()..])
+    else {
+        return Ok(1);
     };
+    let count = index as u64 + 2;
     match prefix.chars().next_back() {
         Some(ch) if ch.is_ascii_digit() || ch == '_' => Ok(1),
         None => Ok(count),

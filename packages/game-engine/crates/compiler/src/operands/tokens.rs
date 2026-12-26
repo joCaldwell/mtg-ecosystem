@@ -115,11 +115,13 @@ pub(crate) fn lower_token_recipe(
             return Err(operand("token", "abilities:unquoted"));
         };
         let before = ability_counts(&printed);
-        match crate::compose::resolving_quoted(&quoted.ability)? {
-            QuotedAbility::Mana(ability) => printed.mana_abilities.push(ability),
-            QuotedAbility::Activated(ability) => printed.activated.push(ability),
-            QuotedAbility::Triggered(ability) => printed.triggered.push(ability),
-            QuotedAbility::Static(lowered) => printed.static_abilities.extend(lowered),
+        for ability in crate::compose::resolving_quoted(&quoted.ability)? {
+            match ability {
+                kir::GrantedAbility::Mana(ability) => printed.mana_abilities.push(ability),
+                kir::GrantedAbility::Activated(ability) => printed.activated.push(ability),
+                kir::GrantedAbility::Triggered(ability) => printed.triggered.push(ability),
+                kir::GrantedAbility::Static(ability) => printed.static_abilities.push(ability),
+            }
         }
         let given = given_since(before, &printed);
         parts.push((TokenText::Quote(&quoted.ability), given));
@@ -155,6 +157,7 @@ pub(crate) fn lower_token_recipe(
         power,
         toughness,
         labels: crate::compose::token_labels(&parts),
+        enchant: None,
         abilities: printed,
         back: None,
     };

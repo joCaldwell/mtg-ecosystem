@@ -5,6 +5,7 @@
 //! - `collect`: sacrifice and discard collection, move commitment, and collection validation.
 //! - `counters`: counter placement, existing-counter proliferation, player counter awards, and validation.
 //! - `damage`: damage source resolution, recipient merging, proposal, completion, and validation.
+//! - `fight`: the two fighters and the damage they deal each other.
 //! - `tokens`: token creation, card copies, and token-group validation.
 
 use mtg_contracts::kir::{Distribution, Evaluated, KeywordAction, VerbSignature};
@@ -14,11 +15,13 @@ use super::{StepResult, Task};
 use crate::engine::{InstructionOutcome, ProposedEvent, Quantity, RulesTxn};
 
 mod collect;
-mod counters;
+pub(super) mod counters;
 mod damage;
+mod fight;
 mod tokens;
 
 pub(super) use counters::own_amount;
+pub(in crate::engine::kir::control) use fight::{fighters, perform as fight};
 pub(super) use tokens::{perform_card_copies, perform_tokens, token_creations};
 
 impl RulesTxn {
@@ -55,6 +58,20 @@ fn perform_step(
         }
         (Distribution::EachSimultaneous, Evaluated::Counters { parts }) => {
             counters::perform_counters(txn, task, signature, parts, block, empty, performed)
+        }
+        (
+            Distribution::EachSimultaneous,
+            Evaluated::ExistingCounters {
+                on, amount: each, ..
+            },
+        ) if let Some(held) = each.kinds_given_by() => {
+            let objects = txn.counter_recipients(&task, on)?;
+            let members = counters::given_counters(txn, &task, held, &objects)?;
+            if members.is_empty() {
+                return txn.complete_evaluated(&task, Some(performed), [empty]);
+            }
+            let amounts = members.iter().map(|m| m.amount.clone()).collect();
+            txn.begin_kernel_counters(task, amounts, vec![objects], members, block)
         }
         (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;

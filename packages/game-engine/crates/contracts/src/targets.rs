@@ -54,6 +54,9 @@ pub enum Together {
         stat: kir::Stat,
         amount: kir::Amount,
     },
+    /// "A white card, a blue card, and a black card": each one fits a
+    /// description of its own.
+    Each { of: Vec<kir::Pred> },
 }
 
 /// What two members of a group are compared by.
@@ -63,6 +66,8 @@ pub enum Compared {
     Owner,
     Controller,
     Name,
+    /// CR 205.3i: any two share one.
+    LandType,
     Power,
     ManaValue,
 }
@@ -247,6 +252,12 @@ impl TargetSpec {
             .map(|kind| &kind.is)
     }
 
+    /// CR 109.2, 115.4: whether every object this group can name is a
+    /// permanent; a pick may still be a player.
+    pub fn on_battlefield(&self) -> bool {
+        self.permanent().is_some() || self.route() == Some(TargetRoute::Entity)
+    }
+
     /// CR 404.1: the graveyards this group's cards are in and what they must
     /// be, when the group names nothing else.
     pub fn graveyard(&self) -> Option<(&ZoneExpr, &Pred)> {
@@ -350,14 +361,10 @@ impl TargetSpec {
         }
         fn term(atom: &Atom) -> bool {
             match atom {
-                Atom::Type { kind: k } | Atom::NotType { kind: k } => kind(k),
+                Atom::Type { kind: k } => kind(k),
+                Atom::Not { is } => matches!(is.0.as_slice(), [one] if term(one)),
                 Atom::AnyType { kinds } => kinds.iter().all(kind),
-                Atom::Supertype { .. }
-                | Atom::NotSupertype { .. }
-                | Atom::Color { .. }
-                | Atom::NotColor { .. }
-                | Atom::Subtype { .. }
-                | Atom::NotSubtype { .. } => true,
+                Atom::Supertype { .. } | Atom::Color { .. } | Atom::Subtype { .. } => true,
                 _ => false,
             }
         }

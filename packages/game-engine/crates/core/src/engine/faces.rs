@@ -104,24 +104,9 @@ pub(super) fn held(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(day_night::bound(txn, object)?.is_some() || held_by_rule(txn, object)?)
 }
 
-/// Whether a static ability says that `object` can't transform.
+/// Whether a rule says that `object` can't transform.
 pub(super) fn held_by_rule(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    use mtg_contracts::kir::StaticRule;
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.holds_faces {
-        return Ok(false);
-    }
-    let rules = txn.static_declaration_rules_with_sources(None, |rule| {
-        matches!(rule, StaticRule::CantTurnOver { .. })
-    })?;
-    for (source, rule) in rules {
-        if let StaticRule::CantTurnOver { affects } = rule
-            && txn.declaration_scope(affects, source, object)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    txn.thing_cant(object, |deed| *deed == mtg_contracts::kir::Deed::TurnOver)
 }
 
 /// Whether the turns an object carries are ones it can have made.
@@ -162,12 +147,12 @@ pub(super) fn arrived_admitted(
     if id.face == CardFace::Fused {
         return Ok(root.fused.is_some());
     }
-    Ok(matches!(
-        root.layout,
-        FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-    ) || root.transformed_cast().is_some()
-        || (permanent && root.transforms() && stays_up(root, CardFace::Back))
-        || token_admitted(txn, id))
+    Ok(
+        (root.layout.selectable_back() && (!permanent || stays_up(root, CardFace::Back)))
+            || root.transformed_cast().is_some()
+            || (permanent && root.transforms() && stays_up(root, CardFace::Back))
+            || token_admitted(txn, id),
+    )
 }
 
 /// CR 707.8a: a token's part of `arrived_admitted`.
@@ -175,6 +160,9 @@ pub(super) fn token_admitted(txn: &RulesTxn, id: ObjectId) -> bool {
     id.face == CardFace::Front
         || txn.state.rules.tokens.get(&id.card).is_some_and(|token| {
             matches!(token.spec, TokenTemplate::TokenCopy { .. })
-                && token.definition.as_ref().is_some_and(|d| d.transforms())
+                && token
+                    .definition
+                    .as_ref()
+                    .is_some_and(|d| d.transforms() || d.layout.prototype())
         })
 }

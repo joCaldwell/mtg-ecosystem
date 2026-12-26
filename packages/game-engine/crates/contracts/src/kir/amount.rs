@@ -127,6 +127,11 @@ pub enum Amount {
         player: PlayerExpr,
         counter: Option<PlayerCounterKind>,
     },
+    /// CR 702.179f: the number of a player's mark, or of none.
+    PlayerMark {
+        player: PlayerExpr,
+        name: MarkName,
+    },
     /// CR 509.1g, 702.23a: the number of creatures blocking `object` as the
     /// verb is performed, less `beyond`, never below zero.
     BlockersOf {
@@ -137,7 +142,7 @@ pub enum Amount {
     /// spell whose total cost is being determined, one for each instance of
     /// "target" given an object or player (one object chosen for two
     /// instances counts twice), less `beyond`, never below zero. Read only
-    /// as a [`StaticRule::CostChange`] multiplier, once, as the total cost
+    /// as a [`Rule::CostChange`] multiplier, once, as the total cost
     /// locks; a quote before targets are announced reads zero.
     SpellTargets {
         beyond: u32,
@@ -225,10 +230,12 @@ pub struct PerPayment<'a> {
     pub options: &'a [CastOptionKey],
 }
 
-/// CR 607.2i, 702.33c: `options` name repeatable costs of a card with these
-/// cast options.
+/// CR 607.2i, 702.33c-d: `options` name costs of a card with these cast
+/// options that can be paid more than once between them.
 pub(crate) fn counts_repeatable(own: &[CastOption], options: &[CastOptionKey]) -> bool {
-    !options.is_empty() && (options.iter()).all(|key| key.of(own).is_some_and(CastOption::repeats))
+    let own = |key: &CastOptionKey| key.of(own);
+    options.iter().all(|key| own(key).is_some())
+        && (options.len() > 1 || options.iter().filter_map(own).any(CastOption::repeats))
 }
 
 impl Amount {
@@ -261,6 +268,19 @@ impl Amount {
             _ => (&[], None, None),
         };
         list.iter().chain(one).chain(other)
+    }
+
+    /// CR 107.1c: "any number of" what `from` is: all there are. Of a hidden
+    /// zone it counts every card, which is public (CR 402.3).
+    pub fn counts_all_of(&self, from: &SetExpr) -> bool {
+        let Self::Count { set } = self else {
+            return false;
+        };
+        set == from
+            || matches!((set, from), (
+                SetExpr::Matching { zone, filter },
+                SetExpr::Matching { zone: of, .. },
+            ) if zone == of && zone.hidden() && filter.is_empty())
     }
 
     pub fn fixed(value: impl Into<Quantity>) -> Self {
@@ -418,15 +438,43 @@ impl Amount {
             of: Box::new(of),
         }
     }
-    /// CR 701.10e: the per-kind amount inside AddExistingCounters.
-    pub fn reads_held_kind(&self) -> bool {
-        matches!(
-            self,
+    /// CR 122.8, 701.10e: the object whose own number of each kind is the
+    /// amount inside AddExistingCounters.
+    pub fn kinds_held_by(&self) -> Option<&Ref> {
+        match self {
             Self::CountersOn {
-                object: Ref::Recipient,
-                counter: None
+                object,
+                counter: None,
+            } => Some(object),
+            _ => None,
+        }
+    }
+    /// CR 122.8: [`Self::kinds_held_by`] another object than the recipient.
+    pub fn kinds_given_by(&self) -> Option<&Ref> {
+        self.kinds_held_by().filter(|held| **held != Ref::Recipient)
+    }
+    /// "Its power" in "toughness greater than its power": the described
+    /// thing's own power or toughness, and what is added to it.
+    pub fn described_stat(&self) -> Option<(Stat, Quantity)> {
+        match self {
+            Self::StatOf {
+                object: Ref::Described,
+                stat: stat @ (Stat::Power | Stat::Toughness),
+            } => Some((*stat, Quantity::zero())),
+            Self::Sum { terms } => match terms.as_slice() {
+                [of, more] => Some((of.described_stat()?.0, more.as_fixed()?.clone())),
+                _ => None,
+            },
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => {
+                let mut less = Quantity::zero();
+                less.subtract(subtrahend.as_fixed()?);
+                Some((minuend.described_stat()?.0, less))
             }
-        )
+            _ => None,
+        }
     }
     /// CR 601.2d: the target group whose picks each read their announced share.
     pub fn divided_share(&self) -> Option<u32> {
@@ -438,12 +486,18 @@ impl Amount {
         }
     }
     /// An amount read once for each placement recipient: the number of these
-    /// counters already on it (CR 701.10e) or its divided share (CR 601.2d,
-    /// 608.2d).
-    pub fn reads_per_recipient(&self, kind: &CounterKind) -> bool {
+    /// counters already on it (CR 701.10e), another number of its own, or its
+    /// divided share (CR 601.2d, 608.2d).
+    pub fn reads_per_recipient(&self) -> bool {
         matches!(self, Self::Share { .. })
             || self.divided_share().is_some()
-            || matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+            || self.reads_recipient()
+    }
+    /// CR 608.2f, h: a number read once for each thing an instruction acts
+    /// on, before the first of them changes ("equal to that creature's
+    /// toughness").
+    pub fn reads_recipient(&self) -> bool {
+        self.as_fixed().is_none() && crate::kir::check::reads_recipient(self)
     }
     /// CR 107.1b: `value` as a change adds it. A count below 0 is 0, whether
     /// the change adds it or takes it away.

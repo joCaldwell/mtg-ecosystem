@@ -1,6 +1,12 @@
 //! Stack entry and pending trigger projection.
 use super::*;
 
+/// CR 400.7: an alias for a departed choice never links to a current row.
+fn current_handle(txn: &RulesTxn, viewer: PlayerId, id: ObjectId) -> Option<&StoredObjectHandle> {
+    txn.current_opt(id)?;
+    txn.object_handle_id(viewer, id).ok()
+}
+
 impl RulesTxn {
     #[cfg(feature = "testkit")]
     #[inline]
@@ -71,7 +77,7 @@ fn visible_pending_trigger(
                     .get(viewer.0 as usize)
                     .ok_or("missing trigger source reference")?
                     .into(),
-                current: txn.handle_for(viewer, source).ok(),
+                current: current_handle(txn, viewer, source).map(ObjectHandle::from),
             })
         })
         .transpose()?;
@@ -160,6 +166,18 @@ fn visible_trigger_ability<
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
 ) -> Result<VisibleTriggerAbility<O, E>, String> {
+    // CR 309.4c, 113.7a: use the visit that triggered, including for a
+    // followup, even if its owner has since started another dungeon.
+    if let Some((grant, index)) = ability.emblem_origin(txn)
+        && let emblems::EmblemSource::Dungeon(name) = grant.source
+    {
+        let room = name.rooms().get(index as usize).ok_or("missing room")?;
+        return Ok(VisibleTriggerAbility::Room {
+            dungeon: name.title().into(),
+            room: room.name.into(),
+            label: room.text.into(),
+        });
+    }
     Ok(match ability {
         EffectiveTriggerAbility::Gained { gained: origin } => VisibleTriggerAbility::Gained {
             ability: origin.visible(txn)?,
@@ -168,23 +186,16 @@ fn visible_trigger_ability<
         | EffectiveTriggerAbility::Intrinsic { index } => {
             VisibleTriggerAbility::Intrinsic { index }
         }
-        // CR 113.7a: the grantor as announced when it triggered; it may
-        // have left since.
         // CR 113.7a: an effect's grant also names the installer each seat
         // was given as the effect began.
         EffectiveTriggerAbility::Granted { grant, .. } => VisibleTriggerAbility::Granted {
             grant: announced_grant(grant, grantor, viewer)?,
-            installer: match (grant, grantor) {
-                (ability_layers::GrantKey::Static { .. }, _) => None,
-                (
-                    ability_layers::GrantKey::Effect { .. },
-                    Some(actions::GrantorFacts::Effect { installers, .. }),
-                ) => Some(O::from(
-                    installers
-                        .get(viewer.0 as usize)
-                        .ok_or("missing announced installer")?,
-                )),
-                _ => return Err("missing announced installer".into()),
+            installer: match grantor {
+                // None for an emblem's (CR 114.5).
+                Some(actions::GrantorFacts::Effect { installers, .. }) => {
+                    installers.get(viewer.0 as usize).map(O::from)
+                }
+                _ => None,
             },
         },
         EffectiveTriggerAbility::Followup { creator, cursor } => {
@@ -203,6 +214,8 @@ fn visible_trigger_ability<
             VisibleTriggerAbility::Followup { about }
         }
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
+            name: ability.name().into(),
+            designation: ability.designation(),
             label: ability.label().into(),
         },
         EffectiveTriggerAbility::Emblem { emblem, index } => VisibleTriggerAbility::Emblem {
@@ -457,7 +470,7 @@ pub(in crate::engine::publish) fn stack_identity<
                                 .get(viewer.0 as usize)
                                 .ok_or("missing triggered source reference")?
                                 .into(),
-                            current: txn.object_handle_id(viewer, source).map(O::from).ok(),
+                            current: current_handle(txn, viewer, source).map(O::from),
                         })
                     })
                     .transpose()?,
@@ -483,10 +496,7 @@ pub(in crate::engine::publish) fn stack_identity<
                         .get(viewer.0 as usize)
                         .ok_or("missing announced ability source")?
                         .into(),
-                    current: txn
-                        .object_handle_id(viewer, instance.source_id()?)
-                        .map(O::from)
-                        .ok(),
+                    current: current_handle(txn, viewer, instance.source_id()?).map(O::from),
                 },
                 oracle_id: oracle_id.ok_or("this ability has no source")?,
                 source_oracle_id,
@@ -591,7 +601,7 @@ fn project_stack_entry<
                     announced: (handles.get(viewer.0 as usize))
                         .ok_or("missing announced target handle")?
                         .into(),
-                    current: txn.object_handle_id(viewer, *object).map(O::from).ok(),
+                    current: current_handle(txn, viewer, *object).map(O::from),
                 },
             },
             AnnouncedTarget::Stack { stack, handles } => VisibleStackTarget::Stack {
@@ -616,7 +626,7 @@ fn project_stack_entry<
                 .iter()
                 .map(|row| VisibleCostChange {
                     source: row.handles[viewer.0 as usize].as_ref().map(O::from),
-                    gone: txn.current(row.source).is_err(),
+                    gone: (row.source).is_some_and(|source| txn.current(source).is_err()),
                     label: mtg_view::spell_cost_change_label(&row.change),
                 })
                 .collect();

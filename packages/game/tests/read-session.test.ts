@@ -2,17 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parsePreparedCommand, prepareCommand } from '@multiverse/game-server-sdk/browser';
 import type { SeatResume, StreamPage, SubmissionResult } from '@multiverse/game-server-sdk';
-import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
-import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
 import { browserCommandSession, resolved } from '../web/src/session/effects/browser.ts';
 import { viewDigest } from '../../game-server/sdk/src/views.ts';
 import { resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
 const original = opening.resume as SeatResume;
-const binding: ReadBinding = { protocol_version: 2, server_origin: 'http://127.0.0.1:18741', match_id: original.match_id, viewer: 0, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id, catalog_sha256: original.catalog_sha256 };
-const identity = { protocol_version: 2, match_id: original.match_id, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id, catalog_sha256: original.catalog_sha256 };
+const binding: ReadBinding = { protocol_version: 2, server_origin: 'http://127.0.0.1:18741', match_id: original.match_id, viewer: 0, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id };
+const identity = { protocol_version: 2, match_id: original.match_id, engine_build_id: original.engine_build_id, server_build_id: original.server_build_id };
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 async function flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
@@ -22,7 +20,6 @@ function rig(overrides: Partial<ReadTransport> = {}) {
   const pollResults: ReturnType<typeof deferred<StreamPage>>[] = [];
   const calls: string[] = [];
   const transport: ReadTransport = {
-    async presentation() { assert.ok(acquired); calls.push('presentation'); return structuredClone(metadata) as PresentationArtifact; },
     async resume() { assert.ok(acquired); calls.push('resume'); return structuredClone(original); },
     async poll(after) { assert.ok(acquired); assert.equal(after, original.next); polls++; const result = deferred<StreamPage>(); pollResults.push(result); return result.promise; },
     ...overrides,
@@ -42,8 +39,7 @@ function rig(overrides: Partial<ReadTransport> = {}) {
 test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late locks never read host', async () => {
   const r = rig();
   const running = r.controller.join('seat0'); await flush();
-  // The opening reads start together; browser never reads manifest.
-  assert.deepEqual(r.calls, ['resume', 'presentation']);
+  assert.deepEqual(r.calls, ['resume']);
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
@@ -90,7 +86,7 @@ test('a view change applies to the current view; a digest mismatch reads a full 
 });
 
 test('identity fields, profile, viewer, observation version and atomic stream pages fail closed', () => {
-  for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
+  for (const key of ['match_id', 'engine_build_id', 'server_build_id'] as const) {
     assert.throws(() => resumeRead(binding, null, { ...original, [key]: 'different' }), SessionFailure);
   }
   assert.throws(() => resumeRead(binding, null, { ...original, protocol_version: 1 }), SessionFailure);
@@ -190,20 +186,19 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
         return json({ client_config_version: 1, server_origin: origin });
       }
       assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${'a'.repeat(64)}`);
-      if (url.pathname.endsWith('/presentation')) return json({}, 404);
       if (url.pathname.endsWith('/resume')) return json(original);
       if (url.pathname.endsWith('/events')) { queueMicrotask(() => session.stop()); return json({ protocol_version: 2, next: original.next, entries: [], has_more: false }); }
       throw new Error('Unexpected SDK route');
     };
     const restore = install(injected ? async () => assert.fail('Hosted request bypassed transport') : requestFetch);
-    session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, ...(injected ? { requestFetch } : {}) } : undefined);
+    session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, viewer: 0, ...(injected ? { requestFetch } : {}) } : undefined);
     try {
       await session.join(file());
-      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/presentation`, `/v1/matches/${identity.match_id}/events`]);
+      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/events`]);
     } finally { session.stop(); restore(); }
   }
 
-  // Bundled opening satisfies client-config/resume/presentation without network I/O, then polls live.
+  // Bundled opening satisfies client-config and resume without network I/O, then polls live.
   {
     const prefix = `/api/games/${identity.match_id}/native`, bundledSeen: string[] = [];
     let session: ReturnType<typeof browserCommandSession>;
@@ -213,8 +208,8 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
       throw new Error(`Unexpected network read: ${url.pathname}`);
     });
     session = browserCommandSession('4'.repeat(64), {
-      endpoint: prefix,
-      opening: { client_config: JSON.stringify({ client_config_version: 1, server_origin: origin }), resume: JSON.stringify(original), presentation_descriptor: null, presentation_body: null },
+      endpoint: prefix, viewer: 0,
+      opening: { client_config: JSON.stringify({ client_config_version: 1, server_origin: origin }), resume: JSON.stringify(original) },
     });
     try { await session.join(file()); assert.deepEqual(bundledSeen, [`/v1/matches/${identity.match_id}/events`]); }
     finally { session.stop(); restore(); }
@@ -225,7 +220,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
   const restoreMismatch = install(async () => { requests++; throw new Error('Unexpected'); });
   try {
     for (const imported of [file('f'.repeat(32)), file(identity.match_id, 1)]) {
-      const s = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+      const s = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native`, viewer: 0 });
       await s.join(imported); assert.equal(s.getSnapshot().connection, 'invalid-file'); s.stop();
     }
     assert.equal(requests, 0);
@@ -234,7 +229,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
   const restoreDenied = install(async input => String(input).endsWith('/client-config.json')
     ? Response.json({ client_config_version: 1, server_origin: origin })
     : new Response(null, { status: 403 }));
-  const denied = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+  const denied = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native`, viewer: 0 });
   try {
     await denied.join(file());
     assert.equal(denied.getSnapshot().connection, 'unauthorized');
@@ -253,7 +248,6 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     const url = new URL(String(input)); seen.push(url.pathname);
     const json = (v: unknown, status = 200, headers = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } });
     if (url.pathname.endsWith('/client-config.json')) return json({ client_config_version: 1, server_origin: origin });
-    if (url.pathname.endsWith('/presentation')) return json({}, 404);
     if (url.pathname.endsWith('/resume')) return json(original);
     if (url.pathname.endsWith('/events')) {
       if (++polls === 1) return json({}, 429, { 'Retry-After': '35' });
@@ -262,10 +256,196 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     }
     throw new Error('Unexpected SDK route');
   });
-  session = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native` });
+  session = browserCommandSession('4'.repeat(64), { endpoint: `/api/games/${identity.match_id}/native`, viewer: 0 });
   try {
     await session.join(file());
     assert.equal(delays.length, 1); assert.ok(delays[0]! > 34_000 && delays[0]! <= 35_000);
     assert.equal(seen.filter(p => p.endsWith('/resume')).length, 2);
   } finally { session.stop(); restore429(); globalThis.setTimeout = origTimeout; }
+});
+
+test('backfill pages ring entries inside the single poll loop without overlapping or starving live updates, and stops cleanly on eviction', async () => {
+  if (original.state.status !== 'available') throw new Error('opening fixture has a view');
+  const obs = original.state.observation;
+  const viewEntry = (c: string, withEvents = true) => ({ cursor: c, publication: { kind: 'view_replaced' as const, observation: obs }, ...(withEvents ? { events: [] } : {}) });
+  let inFlight = 0, maxInFlight = 0, livePollCalls = 0;
+  const pollLog: { after: string; waitMs?: number }[] = [];
+  const r = rig({
+    async resume() { return { ...structuredClone(original), next: '5' }; },
+    async poll(after, signal, _base, waitMs) {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+      pollLog.push({ after, ...(waitMs !== undefined ? { waitMs } : {}) });
+      try {
+        // First live long-poll hangs until preempted by backfill.
+        if (after === '5' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        // Simulate 400 ms ring/live delay only on backfill pages if needed; keep unit test instant while verifying interleaving.
+        if (after === '1') return { protocol_version: 2, next: '3', has_more: true, entries: [viewEntry('2'), viewEntry('3')] };
+        if (after === '3') return { protocol_version: 2, next: '5', has_more: false, entries: [viewEntry('4'), viewEntry('5')] };
+        if (after === '5' && waitMs === 0) {
+          livePollCalls++;
+          return { protocol_version: 2, next: '6', has_more: false, entries: [viewEntry('6')] };
+        }
+        // Second backfill tests ring eviction (`latest()` at >= until without events).
+        if (after === '6' && waitMs === 0) return { protocol_version: 2, next: '8', has_more: false, entries: [viewEntry('8', false)] };
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      } finally { inFlight--; }
+    },
+  });
+  const running = r.controller.join('seat0'); await flush();
+  assert.equal(r.controller.getSnapshot().connection, 'ready');
+  assert.equal(r.controller.getSnapshot().read?.next, '5');
+  const got: string[] = []; let doneResult: string | null = null;
+  r.controller.backfill({ after: '1', base: obs, until: '5', onPage(steps) { got.push(...steps.map(s => s.cursor)); }, onDone(ok) { doneResult = ok; } });
+  await flush();
+  assert.equal(maxInFlight, 1, 'never opens a second concurrent poll on the host');
+  assert.deepEqual(got, ['2', '3', '4', '5']);
+  assert.equal(doneResult, 'complete');
+  assert.equal(livePollCalls, 1, 'interleaved live poll picked up cursor 6 between backfill pages');
+  assert.equal(r.controller.getSnapshot().read?.next, '6');
+  // Evicted ring fallback stops honestly with onDone('gap').
+  let evictedResult: string | null = null;
+  const evictedGot: string[] = [];
+  r.controller.backfill({ after: '6', base: obs, until: '8', onPage(steps) { evictedGot.push(...steps.map(s => s.cursor)); }, onDone(ok) { evictedResult = ok; } });
+  await flush();
+  assert.deepEqual(evictedGot, []);
+  assert.equal(evictedResult, 'gap');
+  r.controller.stop(); await running;
+
+  // Failed backfill page retries up to 3 times with 1 s between and live reads in between, then gives up.
+  let clock = 10_000;
+  const origNow = Date.now;
+  Date.now = () => clock;
+  try {
+    let bfAttempts = 0, liveDuringRetry = 0;
+    const retryWaitMs: (number | undefined)[] = [];
+    const r2 = rig({
+      async resume() { return { ...structuredClone(original), next: '10' }; },
+      async poll(after, signal, _base, waitMs) {
+        if (after === '10' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        if (after === '4') {
+          bfAttempts++;
+          throw new SessionFailure('rate-limited');
+        }
+        if (after === '10') {
+          liveDuringRetry++;
+          retryWaitMs.push(waitMs);
+          clock += 1_000;
+          return { protocol_version: 2, next: '10', has_more: false, entries: [] };
+        }
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run2 = r2.controller.join('seat0'); await flush();
+    let outcome2: string | null = null;
+    r2.controller.backfill({ after: '4', base: obs, until: '10', onPage() {}, onDone(o) { outcome2 = o; } });
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      while (r2.sleeps.length) r2.sleeps.shift()!.done.resolve();
+    }
+    await flush();
+    assert.equal(bfAttempts, 4, '1 initial attempt + 3 retries before giving up');
+    assert.equal(liveDuringRetry, 3, 'live read ran between each failed backfill retry');
+    assert.ok(retryWaitMs.every(ms => ms !== undefined && ms >= 100 && ms <= 1_000), 'live reads during backoff use bounded long poll, never 0-ms spin');
+    assert.equal(outcome2, 'aborted');
+    r2.controller.stop(); await run2;
+  } finally { Date.now = origNow; }
+
+  // C: Game ends while an async restore holds the loop -> backfill still runs before closing.
+  {
+    const endPoll = deferred<StreamPage>();
+    const r3 = rig({
+      async resume() { return { ...structuredClone(original), next: '100' }; },
+      async poll(after, signal) {
+        if (after === '100') return await endPoll.promise;
+        if (after === '50') return { protocol_version: 2, next: '100', has_more: false, entries: [viewEntry('51'), viewEntry('100')] };
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run3 = r3.controller.join('seat0'); await flush();
+    const release = r3.controller.holdForBackfill();
+    endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
+    await flush();
+    assert.equal(r3.controller.getSnapshot().connection, 'ended');
+    // Stored checkpoint arrives after outcome: backfill still runs and completes!
+    const got3: string[] = []; let out3: string | null = null;
+    r3.controller.backfill({ after: '50', base: obs, until: '100', onPage(s) { got3.push(...s.map(x => x.cursor)); }, onDone(o) { out3 = o; release(); } });
+    await run3;
+    assert.deepEqual(got3, ['51', '100']);
+    assert.equal(out3, 'complete');
+  }
+
+  // D: A stalled backfill page breaks off immediately when the player submits a command, letting live poll proceed.
+  {
+    let bfAborted = false;
+    const r4 = rig({
+      async resume() { return { ...structuredClone(original), next: '10' }; },
+      async poll(after, signal, _base, waitMs) {
+        if (after === '10' && waitMs === undefined) {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+        }
+        if (after === '1') {
+          return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => { bfAborted = true; reject(new SessionFailure('disconnected')); }, { once: true }); });
+        }
+        return await new Promise<StreamPage>((_, reject) => { signal.addEventListener('abort', () => reject(new SessionFailure('disconnected')), { once: true }); });
+      },
+    });
+    const run4 = r4.controller.join('seat0'); await flush();
+    r4.controller.backfill({ after: '1', base: obs, until: '10', onPage() {}, onDone() {} });
+    await flush();
+    assert.equal(bfAborted, false);
+    await r4.controller.submitIntent({} as never);
+    await flush();
+    assert.equal(bfAborted, true, 'submitting a command immediately aborts a stalled backfill page');
+    r4.controller.stop(); await run4;
+  }
+
+  // 2 & 3: After the game ends, a failed backfill page retries without any live poll (never leaving 'ended'),
+  // and one 10 s deadline from game end closes the session and releases its lock even if a hold/backfill still waits.
+  {
+    const origNow = Date.now;
+    let clock = 2_000_000;
+    Date.now = () => clock;
+    try {
+      let livePollsAfterEnd = 0, bfTries = 0;
+      const endPoll = deferred<StreamPage>();
+      const r5 = rig({
+        async resume() { return { ...structuredClone(original), next: '100' }; },
+        async poll(after) {
+          if (after === '100') return await endPoll.promise;
+          if (after === '50') { bfTries++; throw new SessionFailure('disconnected'); }
+          livePollsAfterEnd++;
+          throw new SessionFailure('disconnected');
+        },
+      });
+      const run5 = r5.controller.join('seat0'); await flush();
+      r5.controller.holdForBackfill(); // Intentionally never released: 10 s end deadline must still close & unlock.
+      endPoll.resolve({ protocol_version: 2, next: '101', has_more: false, entries: [{ cursor: '101', publication: { kind: 'outcome', result: { outcome: 'win', player: 0 } } }] });
+      await flush();
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      let out5: string | null = null;
+      r5.controller.backfill({ after: '50', base: obs, until: '100', onPage() {}, onDone(o) { out5 = o; } });
+      await flush();
+      // Backfill failed once -> waits 1 s and retries without any live poll; connection stays 'ended'.
+      assert.equal(bfTries, 1);
+      assert.equal(livePollsAfterEnd, 0);
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      clock += 1_000;
+      while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve();
+      await flush();
+      assert.equal(bfTries, 2);
+      assert.equal(livePollsAfterEnd, 0, 'never runs a live poll after the game has ended');
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      // Now advance past the single 10 s deadline from game end -> closes cleanly and releases lock.
+      clock += 10_000;
+      while (r5.sleeps.length) r5.sleeps.shift()!.done.resolve();
+      await run5;
+      assert.equal(out5, 'aborted');
+      assert.equal(r5.controller.getSnapshot().connection, 'ended');
+      assert.equal(r5.stats().releases, 1, 'session releases its lock once the 10 s post-end deadline elapses');
+    } finally { Date.now = origNow; }
+  }
 });

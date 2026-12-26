@@ -3,8 +3,8 @@
 //! them here, so one text means one thing wherever it is printed.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
+use ast::ZoneRefOwner as Owner;
+use ast::ZoneRefPosition as Position;
 
 /// CR 401.1, 404.1, 608.2c: the player or players a printed zone owner
 /// names. `resolved` is the account's answer to "that player's" or "their".
@@ -17,7 +17,7 @@ pub(super) fn whose(
         Some(Owner::Your) => PlayerExpr::you(cx.context),
         Some(Owner::EachPlayer | Owner::AllPlayers) => PlayerExpr::EachPlayer,
         Some(Owner::EachOpponent | Owner::AllOpponents) => PlayerExpr::opponents(cx.context),
-        Some(Owner::PlayerRef(player)) => pilot_player(cx, player)?,
+        Some(Owner::PlayerRef(player)) => cx.doer(player)?,
         Some(Owner::ThatPlayer | Owner::Their) if let Some(player) = resolved => {
             referent::answer(cx, &player)?
         }
@@ -38,47 +38,151 @@ pub(super) fn whole_graveyard(of: PlayerExpr) -> SetExpr {
     SetExpr::Matching { zone, filter }
 }
 
-/// CR 608.2c-d: `player` picks these cards of their own hand or graveyard,
-/// or chance does, and they move together.
-pub(super) fn picked(
-    cx: &StepCx<'_>,
-    player: PlayerExpr,
-    cards: ChosenCards,
-    to: Destination,
-) -> Instruction {
-    let of = player.clone();
-    let count = |n| Amount::fixed(i64::from(n));
-    let picked = cx.vars.bind();
-    let var = picked.id();
-    Instruction::Kernel {
-        node: kir::Node::Choose {
-            var,
-            chooser: if cards.random {
-                kir::ChoiceBy::Random { player }
-            } else {
-                kir::ChoiceBy::decision(player)
-            },
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Matching {
-                    zone: match cards.from {
-                        ast::Zone::Hand => kir::ZoneExpr::Hand { of },
-                        _ => kir::ZoneExpr::Graveyard { of },
-                    },
-                    filter: cards.filter,
-                },
-                minimum: count(if cards.up_to { 0 } else { cards.count }),
-                maximum: count(cards.count),
-            },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: kir::Ref::BoundVar { id: var },
-                },
-                to,
-            })),
-            keep: None,
-        },
-        source_block: cx.source_block,
+/// CR 402.1, 608.2c: every card of the hand of `who`, whose cards "the cards
+/// in their hand" names; nobody is you. `None` for anything else.
+pub(super) fn own_hand(
+    cx: &mut StepCx<'_>,
+    who: Option<&ast::PlayerRef>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let ast::ObjectRef::ZoneCards(cards) = what else {
+        return Ok(None);
+    };
+    if cards.zone != ast::ObjectRefZoneCardsZone::Hand {
+        return Ok(None);
     }
+    let of = match who {
+        None => PlayerExpr::you(cx.context),
+        Some(who) => cx.doer(who)?,
+    };
+    let same = match (who, &*cards.owner) {
+        (None | Some(ast::PlayerRef::You(_)), owner) => matches!(owner, ast::PlayerRef::You(_)),
+        (Some(who), owner) => {
+            let named = crate::references::player(owner).zip(crate::references::player_path(who));
+            named
+                .is_some_and(|(owner, who)| owner.names_member(&who) || owner.names_selection(&who))
+                || referent::player(cx, owner)?.as_ref() == Some(&of)
+        }
+    };
+    Ok(same.then(|| SetExpr::Matching {
+        zone: kir::ZoneExpr::Hand { of },
+        filter: Pred::default(),
+    }))
+}
+
+/// CR 608.2d: `chooser` picks objects of `domain` as `var`, and what `then`
+/// says is done with them.
+pub(super) fn choice(
+    var: u32,
+    chooser: kir::ChoiceBy,
+    domain: kir::ChoiceDomain,
+    then: impl FnOnce(SetExpr) -> kir::Node,
+) -> kir::Node {
+    let pool = Ref::BoundVar { id: var };
+    kir::Node::Choose {
+        var,
+        chooser,
+        domain,
+        body: Box::new(then(SetExpr::Pool { pool })),
+        keep: None,
+    }
+}
+
+/// CR 608.2c-d, 115.10: `player` picks cards of a hand or graveyard, or
+/// chance does, and they move together. `whose` is the player the printed
+/// "their" proved to be. `None` when `what` names no such pick.
+pub(super) fn picked(
+    cx: &mut StepCx<'_>,
+    player: PlayerExpr,
+    what: &ast::ObjectRef,
+    whose: Option<&PlayerExpr>,
+    to: Destination,
+) -> Result<Option<Instruction>, Failure> {
+    let (domain, random) = match what {
+        ast::ObjectRef::Filter(selection) => {
+            let card = selection.filter.cls == Some(ast::ObjectFilterCls::Card);
+            match selection.filter.zone.as_deref().map(|zone| zone.zone) {
+                Some(ast::Zone::Hand | ast::Zone::Graveyard) if card => {}
+                _ => return Ok(None),
+            }
+            let random = selection.random.is_some();
+            (choose_object::group(cx, selection, whose)?, random)
+        }
+        ast::ObjectRef::CardExtractionGroup(group) => {
+            use ast::ObjectRefCardExtractionGroupSource::Zone;
+            let Some(Zone(source)) = group.source.as_deref() else {
+                return Ok(None);
+            };
+            let of = PlayerExpr::you(cx.context);
+            let zone = match from(&source.zone) {
+                Some(ast::Zone::Hand) => kir::ZoneExpr::Hand { of },
+                Some(ast::Zone::Graveyard) => kir::ZoneExpr::Graveyard { of },
+                _ => return Err(operand("selection", "slots_zone")),
+            };
+            let slots = choose_object::slots(cx, group)?;
+            let filter = slots.any();
+            (slots.among(SetExpr::Matching { zone, filter }), false)
+        }
+        _ => return Ok(None),
+    };
+    let picked = cx.vars.bind();
+    // CR 608.2d: "at random" is a selection nobody makes.
+    let chooser = match random {
+        true => kir::ChoiceBy::Random { player },
+        false => kir::ChoiceBy::decision(player),
+    };
+    Ok(Some(Instruction::Kernel {
+        node: choice(picked.id(), chooser, domain, |what| {
+            kir::Node::Do(Verb::Move { what, to })
+        }),
+        source_block: cx.source_block,
+    }))
+}
+
+/// CR 402.3, 608.2d, 701.9b: `player`, or chance, picks the `printed` cards of
+/// that player's hand.
+/// `None` for a selection no player makes alone.
+pub(super) fn from_hand(
+    cx: &mut StepCx<'_>,
+    player: PlayerExpr,
+    printed: &ast::ObjectRefFilter,
+    random: bool,
+) -> Result<Option<(kir::ChoiceBy, kir::ChoiceDomain)>, Failure> {
+    let ast::ObjectRefFilter {
+        filter,
+        count,
+        up_to,
+        group_constraints: None,
+        random: by_chance,
+    } = printed
+    else {
+        return Ok(None);
+    };
+    if filter.cls != Some(ast::ObjectFilterCls::Card) || filter.other.is_some() {
+        return Ok(None);
+    }
+    let mut plain = (**filter).clone();
+    plain.zone = None;
+    let plain = crate::references::copied(&**filter, plain);
+    let random = random || by_chance.is_some();
+    let filter = cx.cards(&plain)?;
+    // CR 701.20a: chance picks cards of a description among revealed ones.
+    let revealed = crate::references::shown_hand(&player).filter(|_| random);
+    let set = match revealed {
+        Some(var) => SetExpr::shown(var, filter),
+        None => SetExpr::Matching {
+            zone: kir::ZoneExpr::Hand { of: player.clone() },
+            filter,
+        },
+    };
+    let domain = choose_object::how_many(cx, set, count, up_to.is_some())?;
+    let chooser = match random {
+        true => kir::ChoiceBy::Random {
+            player: PlayerExpr::you(cx.context),
+        },
+        false => kir::ChoiceBy::decision(player),
+    };
+    Ok(Some((chooser, domain)))
 }
 
 /// CR 101.4, 608.2c-d: the player or each of the players `who` names picks
@@ -106,15 +210,15 @@ pub(super) fn own_pick(
     if selection.random.is_some() || selection.group_constraints.is_some() {
         return Err(refused());
     }
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     if !players.is_group() {
         if !referent::mover_matches(cx, who, &players, what)? {
             return Err(operand("own_pick", "mover"));
         }
-        if let Some(cards) = chosen_cards(what, &Owner::Their)? {
-            // CR 110.2a: under the control of the player who puts it there.
-            let to = under(to, players.clone());
-            return Ok(Some(picked(cx, players, cards, to)));
+        // CR 110.2a: under the control of the player who puts it there.
+        let there = under(to.clone(), players.clone());
+        if let Some(pick) = picked(cx, players.clone(), what, Some(&players), there)? {
+            return Ok(Some(pick));
         }
         let what = SetExpr::Pool {
             pool: choose_permanents(cx, selection, players, false)?,
@@ -135,7 +239,7 @@ pub(super) fn own_pick(
         }
         SetExpr::Matching {
             zone: kir::ZoneExpr::Hand { of: subject },
-            filter: crate::operands::zoned_card_filter(&selection.filter)?,
+            filter: cx.zoned(&selection.filter)?,
         }
     } else {
         crate::operands::as_member(member.id(), || {
@@ -144,7 +248,7 @@ pub(super) fn own_pick(
         .0
     };
     let count = (selection.count.as_ref(), selection.up_to == Some(true));
-    let domain = choose_object::selected(set, Some(count), None)?;
+    let domain = choose_object::selected(cx, set, Some(count), None)?;
     let picks = vars.bind();
     let picked = SetExpr::Pool {
         pool: Ref::BoundVar { id: picks.id() },
@@ -172,20 +276,26 @@ pub(super) fn own_pick(
 pub(super) fn which(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-    to: &Destination,
     requirement: TargetRequirement,
 ) -> Result<SetExpr, Failure> {
-    if let Some(object) = referent::successor(cx, what, to)? {
-        return Ok(SetExpr::One { object });
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(SetExpr::source());
+    if crate::references::names_source(what) {
+        // CR 608.2n: the resolving spell itself.
+        if cx.context == Context::Spell {
+            return Ok(SetExpr::source());
+        }
+        return Ok(match referent::successor(cx, what)? {
+            Some(object) => SetExpr::One { object },
+            None => SetExpr::source(),
+        });
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(SetExpr::One { object });
     }
-    if let Some(what) = referent::pronoun(cx, what)? {
+    if let Some(what) = named::live(cx, what)? {
         return Ok(what);
+    }
+    if is_set(what) {
+        return referent::board_set(cx, what);
     }
     zoned_target(cx, what, requirement)
 }
@@ -311,7 +421,7 @@ pub(super) fn arrival(
         blocking: None,
         attached_to,
         face: face @ (None | Some(ast::BattlefieldEntryModifiersFace::Transformed)),
-        face_down: None,
+        face_down,
     } = modifiers
     else {
         return Err(step("move-zone", "entry_modifier"));
@@ -323,7 +433,7 @@ pub(super) fn arrival(
         }
         Some(ast::BattlefieldEntryModifiersAttacking::Defender(named)) => {
             let unsupported = || step("move-zone", "entry_attacking_defender");
-            let ast::AmountCounterCountOn::PlayerRef(who) = named.defender.as_ref() else {
+            let ast::ConditionTargetsTarget::PlayerRef(who) = named.defender.as_ref() else {
                 return Err(unsupported());
             };
             Some(
@@ -337,12 +447,16 @@ pub(super) fn arrival(
         tapped,
         counters: move_zone::fixed_entry_counters(counters.as_deref().unwrap_or_default())?,
         attacking,
-        face: match face {
-            Some(_) => kir::EntryFace::Transformed,
-            None => kir::EntryFace::Front,
+        face: match (face, face_down.as_deref()) {
+            (Some(_), None) => kir::EntryFace::Transformed,
+            (None, None) => kir::EntryFace::Front,
+            (None, Some(down)) => {
+                kir::EntryFace::FaceDown(move_zone::face_down(down.characteristics.as_deref())?)
+            }
+            (Some(_), Some(_)) => return Err(step("move-zone", "entry_modifier")),
         },
         attached: match attached_to.as_deref() {
-            Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(host)) => {
+            Some(ast::ObjectFilterAttachedTo::ObjectRef(host)) => {
                 Some(attach::entry_host(cx, host)?)
             }
             Some(_) => return Err(step("move-zone", "entry_player_host")),

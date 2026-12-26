@@ -1,44 +1,37 @@
 //! Combat rules, block restrictions, declaration limits and costs (CR 508, 509).
 use super::*;
+use crate::compose::vars::VarIds;
 use kir::{CombatAct, CombatRule, DamageAssignment};
 
 /// CR 109.5: a static ability names no player but its controller, and no
 /// other creature.
 #[derive(Default)]
-struct Static {
+struct Static<'a> {
     /// The sentence belongs to an instruction, whose X is announced.
     resolving: bool,
+    /// The binders of the block, where the rule stands in one.
+    vars: Option<&'a VarIds<'a>>,
 }
 
-impl Named for Static {
+impl Declaring for Static<'_> {
     fn gap(&self, detail: &str) -> Failure {
         gap(&format!("combat-rule:{detail}"))
     }
 
-    fn you(&self) -> PlayerExpr {
-        PlayerExpr::static_controller()
-    }
-
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        player(who)
-            .ok()
-            .map(|who| {
-                if who == PlayerExpr::opponents_of(self.you()) {
-                    PlayerExpr::each_other_than(self.you())
-                } else {
-                    who
-                }
-            })
-            .filter(|who| *who.all_but().0 == self.you())
-            .ok_or_else(|| self.gap("defender"))
+    fn place(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(match self.vars {
+            Some(vars) => Printed::rule().naming(vars),
+            None => Printed::rule(),
+        })
     }
 
     fn creature(&mut self, what: &ast::ObjectRef) -> Result<kir::Ref, Failure> {
         Err(self.gap(&format!("creature:{}", variant(what))))
     }
 
-    fn x(&mut self) -> Option<Amount> {
-        self.resolving.then(Amount::announced_x)
+    fn x(&mut self) -> Result<Amount, Failure> {
+        (self.resolving.then(Amount::announced_x))
+            .ok_or_else(|| self.gap("declaration-cost:symbols"))
     }
 
     fn cost(&self, value: &ast::Amount, own: bool) -> Result<Amount, Failure> {
@@ -47,7 +40,7 @@ impl Named for Static {
             // CR 122.1: "each +1/+1 counter on it", said of the source.
             ast::Amount::CounterCount(count) if own => {
                 crate::operands::lower_counter_amount(count, |on| match on {
-                    ast::AmountCounterCountOn::ObjectRef(on)
+                    ast::ConditionTargetsTarget::ObjectRef(on)
                         if matches!(**on, ast::ObjectRef::It(_)) || names_itself(on) =>
                     {
                         Ok(crate::operands::CounterHolder::Object(kir::Ref::Source))
@@ -142,15 +135,15 @@ pub(crate) fn source_blocker_power(
 /// text names none ("creatures with greater power"). The comparison is its
 /// complement, so the creatures left keep equality and sign (CR 107.1b).
 fn strict_power(filter: &ast::ObjectFilter) -> Option<(Cmp, Option<&ast::ObjectRef>)> {
-    use ast::ObjectFilterImplicitComparisonAttribute as Attribute;
-    use ast::ObjectFilterImplicitComparisonOp as Op;
+    use ast::ComparedRanksAttribute as Attribute;
+    use ast::ComparedRanksOp as Op;
     use ast::PropertyConstraintProperty::Power;
     if filter.types.as_deref() != Some(&["creature".to_owned()])
         || present_fields(filter).len() != 2
     {
         return None;
     }
-    if let Some(implicit) = filter.implicit_comparison.as_deref() {
+    if let Some([ast::Compared::Ranks(implicit)]) = filter.compared.as_deref() {
         let cmp = match (implicit.attribute, implicit.op) {
             (Attribute::Power, Op::Lt) => Cmp::AtLeast,
             (Attribute::Power, Op::Gt) => Cmp::AtMost,
@@ -213,8 +206,13 @@ fn power_bound(set: &ast::ObjectRef) -> Option<(Pred, Option<Cond>)> {
 pub(super) fn combat_rule(
     what: &ast::ObjectRef,
     value: &ast::CombatRule,
+    vars: &VarIds,
 ) -> Result<StaticAbility, Failure> {
     use ast::CombatRule as C;
+    let mut place = Static {
+        vars: Some(vars),
+        ..Static::default()
+    };
     use ast::CombatRuleBlockerFilterMode::Exclude;
     let (printed, kind) = combat_condition(value);
     let guard = || qualified_condition(printed, kind);
@@ -254,7 +252,7 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition)) = power_bound(&x.blockers) =>
         {
-            Ok(only_blocked_by(declaration_scope(what)?, filter, condition))
+            Ok(only_blocked_by(declaring(what)?, filter, condition))
         }
         C::BlockingFilter(x)
             if crate::references::names_source(&x.attackers)
@@ -278,12 +276,12 @@ pub(super) fn combat_rule(
                 && x.mode == Exclude
                 && let Some((filter, condition @ Some(_))) = power_bound(what) =>
         {
-            let affects = Scope::matching(declaration_set(&Static::default(), &x.attackers)?);
+            let affects = Scope::matching(declared_creatures(&mut place, &x.attackers)?);
             Ok(only_blocked_by(affects, filter, condition))
         }
         value => {
-            let (on, rules) = declared(&mut Static::default(), what, value)?;
-            Ok(combat(declaration_scope(on)?, rules, guard()?))
+            let (on, rules) = declared(&mut place, what, value)?;
+            Ok(combat(declaring(on)?, rules, guard()?))
         }
     }
 }
@@ -291,19 +289,20 @@ pub(super) fn combat_rule(
 fn combat(affects: Scope, rules: Vec<CombatRule>, condition: Option<Cond>) -> StaticAbility {
     rule(
         FunctioningZone::Battlefield,
-        StaticRule::Combat { affects, rules },
+        Rule::Combat {
+            affects: affects.into(),
+            rules,
+        },
         condition,
     )
 }
 
 /// CR 508.1c-d, 509.1b: a rule on each player's declaration.
-pub(super) fn declaration_limit(
-    x: &ast::StaticEffectPlayerCombatRule,
-) -> Result<StaticRule, Failure> {
-    let who = player(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
-    Ok(StaticRule::Combat {
+pub(super) fn declaration_limit(x: &ast::StaticEffectPlayerCombatRule) -> Result<Rule, Failure> {
+    let who = whom(&x.who).map_err(|_| gap("player-combat-rule:who"))?;
+    Ok(Rule::Combat {
         rules: vec![declared_by_players(&mut Static::default(), &x.rule)?],
-        affects: Scope::matching(creatures_of(who)),
+        affects: Scope::matching(creatures_of(who)).into(),
     })
 }
 
@@ -314,7 +313,15 @@ pub(crate) fn whole_declaration_cost(
     x: &ast::CombatRuleDeclarationCost,
     resolving: bool,
 ) -> bool {
-    declaration_cost(&mut Static { resolving }, what, x).is_ok()
+    declaration_cost(
+        &mut Static {
+            resolving,
+            vars: None,
+        },
+        what,
+        x,
+    )
+    .is_ok()
 }
 
 fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> StaticAbility {
@@ -325,21 +332,10 @@ fn only_blocked_by(affects: Scope, filter: Pred, condition: Option<Cond>) -> Sta
     )
 }
 
-/// CR 509.1b, 613.11: a declaration rule reads the affected creatures at
-/// the declaration, after every layer. "Other" is not the source.
-fn declaration_scope(what: &ast::ObjectRef) -> Result<Scope, Failure> {
-    let mut set = what.clone();
-    let filter = match &mut set {
-        ast::ObjectRef::Each(x) => &mut x.filter,
-        ast::ObjectRef::All(x) => &mut x.filter,
-        _ => return scope(what, false),
-    };
-    let other = filter.other.take_if(|other| *other).is_some();
-    let mut affected = declaration_set(&Static::default(), &set)?;
-    if other {
-        affected.0.push(Atom::IsNot {
-            object: kir::Ref::Source,
-        });
+/// The creatures a combat rule is about.
+fn declaring(what: &ast::ObjectRef) -> Result<Scope, Failure> {
+    if crate::operands::described(what).is_some_and(crate::operands::ambiguous_nouns) {
+        return Err(gap("set:ambiguous_nouns"));
     }
-    Ok(Scope::matching(affected))
+    scope(what, false)
 }

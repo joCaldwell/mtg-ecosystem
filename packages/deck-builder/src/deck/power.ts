@@ -9,6 +9,7 @@ import { recordActivity } from "../activity.ts";
 import { lintProse } from "../cards.ts";
 import { withTransaction } from "../db.ts";
 import { ServiceError } from "../errors.ts";
+import { formatOf } from "../formats.ts";
 import { requireDeck, requireEditableDeck } from "./service.ts";
 
 const turn = z.number().int().min(1).max(99);
@@ -242,7 +243,7 @@ export function gameChangerFacts(db: Database, actor: Actor, deckId: number) {
   // Nullable Scryfall game_changer: missing metadata is unknown, not false.
   // https://scryfall.com/docs/api/cards (game_changer, nullable boolean)
   const rows = db.prepare(`SELECT c.oracle_id, c.name, c.game_changer, dc.quantity FROM deck_cards dc
-    JOIN cards c ON c.oracle_id = dc.oracle_id WHERE dc.deck_id = ? AND dc.maybe = 0 ORDER BY c.name`).all(deckId) as unknown as { oracle_id: string; name: string; game_changer: number | null; quantity: number }[];
+    JOIN cards c ON c.oracle_id = dc.oracle_id WHERE dc.deck_id = ? AND dc.maybe = 0 AND dc.quantity > 0 ORDER BY c.name`).all(deckId) as unknown as { oracle_id: string; name: string; game_changer: number | null; quantity: number }[];
   return {
     count: rows.reduce((sum, r) => sum + (r.game_changer === 1 ? r.quantity : 0), 0),
     unknown_cards: rows.reduce((sum, r) => sum + (r.game_changer == null ? r.quantity : 0), 0),
@@ -269,10 +270,12 @@ export function getPower(db: Database, actor: Actor, deckId: number) {
 }
 function readPower(db: Database, actor: Actor, deckId: number) {
   const deck = requireDeck(db, actor, deckId);
-  const targetValue = getPowerTarget(db, actor, deckId);
+  // Brackets rate Commander decks; what one had waits for its format to come back.
+  const led = !!formatOf(deck.format).commanders;
+  const targetValue = led ? getPowerTarget(db, actor, deckId) : null;
   const targetMeta = db.prepare("SELECT author, author_user_id, author_via, author_label, updated_at FROM power_targets WHERE deck_id = ?").get(deckId) as (Attribution & { author: string; updated_at: string }) | undefined;
   const facts = gameChangerFacts(db, actor, deckId);
-  const history = assessmentRows(db, actor, deckId).map(({ profile_json, owner_touched, game_changers_json, ...row }) => {
+  const history = (led ? assessmentRows(db, actor, deckId) : []).map(({ profile_json, owner_touched, game_changers_json, ...row }) => {
     const profile = PowerProfileSchema.parse(JSON.parse(profile_json));
     const stale = row.revision !== deck.revision;
     const captured = JSON.parse(game_changers_json) as ReturnType<typeof gameChangerFacts>;

@@ -118,7 +118,6 @@ fn stack_activation_payment(
     }
     let Ok(terms) = bind_counter_removal_terms(
         txn,
-        player,
         source,
         &terms,
         announcement.map(|removal| &removal.count),
@@ -130,14 +129,20 @@ fn stack_activation_payment(
     if !txn.can_pay_life(player, &life)?
         || !txn.can_pay_announced(stack, &cost)?
         || txn
-            .check_activation_source_terms(player, source, &terms)
+            .check_activation_source_terms(player, source, super::grantor_of(&ability), &terms)
             .is_err()
     {
         return Ok(None);
     }
     let counter_term = (terms.iter()).find(|term| term.counters_on_one().is_some());
     if binding.counter.is_some()
-        != matches!(counter_term, Some(CostTerm::Counters { kind: None, .. }))
+        != matches!(
+            counter_term,
+            Some(CostTerm::Counters {
+                kind: mtg_contracts::kir::CounterPick::Any,
+                ..
+            })
+        )
     {
         return Err("activation payment counter kind invariant".into());
     }
@@ -279,6 +284,27 @@ fn complete_stack_payment(
             &attacks,
         )?;
     }
+    // CR 601.2h, 608.2h: a permanent tapped for one term (including
+    // convoke or a source tap) may leave for another before the receipt
+    // names it. Retain the movement's facts, not the earlier tap's.
+    let departed = txn
+        .top()?
+        .declaration
+        .paid_permanents()
+        .filter(|&id| txn.current(id).is_err())
+        .map(|id| {
+            occurrences
+                .iter()
+                .rev()
+                .flat_map(|event| &event.before.objects)
+                .find(|fact| fact.object == id)
+                .cloned()
+                .ok_or("missing departing payment facts")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for fact in departed {
+        last_known::remember(txn.rules_mut(), fact);
+    }
     txn.rules_mut()
         .stack
         .last_mut()
@@ -326,6 +352,21 @@ fn record_tap_payment_receipt(
         )?,
         ..Default::default()
     };
+    if stack.kind.is_spell() && txn.stack_definition(stack)?.payment_link.is_some() {
+        for paid in occurrences {
+            if let ProposedEvent::Move {
+                destination: crate::engine::Zone::Exile,
+                ..
+            } = paid.proposed
+                && let Some(movement) = &paid.actual.movement
+                && movement.destination == crate::engine::Zone::Exile
+            {
+                receipt
+                    .exiles
+                    .extend(movement.landed().map(|id| (id, paid.id.clone())));
+            }
+        }
+    }
     let mut convoked_by = vec![];
     if let Some(before) = before {
         for paid in occurrences {
@@ -344,16 +385,6 @@ fn record_tap_payment_receipt(
                 continue;
             };
             rows.push(payment_receipt::paid_permanent(before, object)?);
-        }
-        // CR 608.2h: a creature tapped for convoke may also be sacrificed
-        // for the same cost, before the spell names it.
-        let departed = convoked_by
-            .iter()
-            .filter(|row| txn.current(row.object).is_err())
-            .map(|row| before.object_before(row.object))
-            .collect::<Result<Vec<_>, _>>()?;
-        for fact in departed {
-            last_known::remember(txn.rules_mut(), fact);
         }
     }
     if !receipt.is_empty() || !convoked_by.is_empty() {

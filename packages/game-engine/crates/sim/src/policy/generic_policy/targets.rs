@@ -134,14 +134,15 @@ impl Strategy<'_> {
     }
 
     fn harmful_attachment(&self, d: &Definition) -> bool {
-        use mtg_contracts::kir::{Change, CombatRule, StaticRule};
-        d.static_abilities.iter().any(|ability| match &ability.effect {
+        use mtg_contracts::kir::{Change, CombatRule, Rule};
+        // A Curse harms the player it enchants, or helps whoever attacks them.
+        d.characteristics.has_subtype("Curse") || d.static_abilities.iter().any(|ability| match &ability.effect {
             StaticEffect::Continuous(kir::Lasting { hold: kir::Open { scope: affects, .. }, changes }) if affects.attachment().is_some() => changes.iter().any(|change| {
                 matches!(change, Change::PowerToughness { power, toughness }
                     if [power, toughness].into_iter().filter_map(|n| n.as_fixed()).any(Quantity::is_negative))
             }),
-            StaticEffect::Rule { rule: StaticRule::Combat { affects, rules }, .. } => {
-                affects.attachment().is_some()
+            StaticEffect::Rule { rule: Rule::Combat { affects, rules }, .. } => {
+                (affects.scope()).is_some_and(|scope| scope.attachment().is_some())
                     && CombatRule::restrictions(rules)
                         .any(|ban| ban == mtg_contracts::CreatureRestriction::CantAttackOrBlock)
             }
@@ -159,13 +160,11 @@ impl Strategy<'_> {
             return !self.harmful_attachment(d);
         }
         p.instructions.iter().any(|i| match i.verb() {
-            // CR 122.1a: a -1/-1 counter shrinks its recipient.
+            // CR 122.1a: a -1/-1 or -0/-1 counter shrinks its recipient.
             kernel!(PutCounters { parts }) => parts.iter().any(|part| {
                 group_slot(&part.on) == Some(slot)
-                    && !matches!(
-                        part.counter,
-                        kir::CounterKind::MinusOneMinusOne | kir::CounterKind::Stun
-                    )
+                    && part.counter != kir::CounterKind::Stun
+                    && (part.counter.adds()).is_none_or(|(p, t)| p >= 0 && t >= 0)
             }),
             kernel!(InstallReplacement {
                 replacement: kir::Replacement {

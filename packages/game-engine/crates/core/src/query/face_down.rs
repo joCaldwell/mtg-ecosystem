@@ -14,6 +14,8 @@ use std::sync::LazyLock;
 /// no mana cost or color indicator it is colorless (CR 105.2c, 202.2). As a
 /// spell it is an ordinary creature spell (CR 702.37c, 708.4).
 static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
+    deck_limit: None,
+    prototype: None,
     layout: FaceLayout::Single,
     back_face: None,
     fused: None,
@@ -27,10 +29,10 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     face_down: None,
     // CR 708.2a: no text, so no delve, convoke or improvise.
     delve: false,
+    payment_link: None,
     spend_only: None,
     convoke: false,
     improvise: false,
-    rebound: None,
     oracle_id: String::new(),
     name: String::new(),
     characteristics: Characteristics {
@@ -49,6 +51,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
         toughness: Some(Quantity::from(2)),
         loyalty: None,
         mana_cost_x: 0,
+        no_mana_cost: true,
         front_face_mana_value: None,
     },
     intrinsic_zone: None,

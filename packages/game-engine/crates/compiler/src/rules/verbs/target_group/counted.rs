@@ -68,7 +68,9 @@ pub(in super::super) fn lower(
     };
     let slot =
         *(cx.slots.get(selection)).ok_or_else(|| operand("target", format!("{code}:shape")))?;
-    cx.program.targets[slot as usize].number = number.clone();
+    let target = &mut cx.program.targets[slot as usize];
+    target.number = number.clone();
+    crate::operands::share_graveyard(target, &printed)?;
     // CR 608.2f, 603.2c, 120.3, 613.7b: one instruction over several targets
     // affects every legal one at once, as one event or one effect with one
     // timestamp.
@@ -93,22 +95,18 @@ pub(in super::super) fn lower(
         cx.program.division = Some(kir::Division { total });
         return Ok(Some(vec![cx.act(verb)]));
     }
-    if matches!(step, ast::Effect::Destroy(action) if action.optional.is_some())
-        || matches!(step, ast::Effect::ExchangeControl(action) if action.optional.is_some())
-    {
+    if step.modifiers().optional {
         let Some([Instruction::Kernel { node, source_block }]) =
             whole.and_then(|actions| <[Instruction; 1]>::try_from(actions).ok())
         else {
             return Err(operand("target", "optional_group"));
         };
-        return Ok(Some(vec![Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(node),
-            },
-            source_block,
-        }]));
+        let decider = match step.modifiers().decided_by {
+            Some(who) => cx.doer(who)?,
+            None => PlayerExpr::you(cx.context),
+        };
+        let node = crate::compose::control::offer(cx.vars, decider, node)?;
+        return Ok(Some(vec![Instruction::Kernel { node, source_block }]));
     }
     if whole.is_some() {
         return Ok(whole);
@@ -183,8 +181,8 @@ pub(super) fn over_group(cx: &StepCx<'_>, leaf: &Instruction, slot: u32) -> Opti
     let Instruction::Kernel { node, source_block } = leaf;
     let mut node = node.over_group(slot)?;
     // CR 608.2g: the legal picks are cast one at a time, in any order.
-    if let kir::Node::Do(Verb::Play { any_number, .. }) = &mut node {
-        *any_number = true;
+    if let kir::Node::Do(Verb::Play { permit }) = &mut node {
+        permit.uses = None;
     }
     (cx.program.whole_target_set(&node)).then_some(Instruction::Kernel {
         node,

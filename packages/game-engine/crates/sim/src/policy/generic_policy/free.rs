@@ -8,8 +8,8 @@ use crate::policy::{Candidate, Decision, Shape, Strategy, Viewer, Zone, in_play}
 use mtg_contracts::{
     Instruction as I, SpellProgram,
     kir::{
-        Atom, ChoiceBy, ChoiceDomain, Cond, CounterKind, Destination, Edges, InspectSource, Node,
-        Past, PlayerCounterKind, PlayerExpr, Ref, SetExpr, StepDecision, Verb, ZoneExpr,
+        Atom, ChoiceBy, ChoiceDomain, Cond, CounterKind, Destination, Domain, Edges, InspectSource,
+        Node, Past, PlayerCounterKind, PlayerExpr, Ref, SetExpr, StepDecision, Verb, ZoneExpr,
         past_reads, visit_verbs,
     },
 };
@@ -52,10 +52,12 @@ struct Question<'a> {
 
 /// CR 122.1: a counter that is worth having on one's own permanent.
 fn helps(counter: &CounterKind) -> bool {
+    if let Some((power, toughness)) = counter.adds() {
+        return power >= 0 && toughness >= 0;
+    }
     matches!(
         counter,
-        CounterKind::PlusOnePlusOne
-            | CounterKind::Loyalty
+        CounterKind::Loyalty
             | CounterKind::Keyword { .. }
             | CounterKind::Level
             | CounterKind::Shield
@@ -184,6 +186,13 @@ impl<'a> Reader<'a> {
                 source: InspectSource::LibraryTop { player, .. } | InspectSource::Hand { player },
                 ..
             } => Some(Place::Off { own: own(player) }),
+            // A search asks whoever makes it, each about their own cards.
+            Node::Inspect {
+                source: InspectSource::Search { of, .. },
+                ..
+            } => Some(Place::Off {
+                own: self.seat(of) != Some(false),
+            }),
             _ => None,
         };
         match set {
@@ -204,8 +213,14 @@ impl<'a> Reader<'a> {
             SetExpr::Pool {
                 pool: Ref::BoundVar { id },
             } => bound(id),
-            SetExpr::Revealed { var, .. } => bound(var),
-            SetExpr::LinkedExile { .. } => Some(Place::Off { own: false }),
+            SetExpr::Past {
+                of: Past::Shown { var },
+                ..
+            } => bound(var),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => Some(Place::Off { own: false }),
             _ => None,
         }
     }
@@ -266,7 +281,9 @@ impl<'a> Reader<'a> {
         let mut later = vec![];
         for I::Kernel { node, .. } in &self.program.instructions {
             walk(node, &mut |node| match node {
-                Node::Keep { id, node } if std::ptr::eq(node.unnamed(), question.node) => {
+                Node::Keep {
+                    id: Some(id), node, ..
+                } if std::ptr::eq(node.unnamed(), question.node) => {
                     name = Some(*id);
                 }
                 Node::If { .. } | Node::Reflexive { .. } => later.push(node),
@@ -278,7 +295,7 @@ impl<'a> Reader<'a> {
         };
         for node in later {
             let reads = past_reads(node);
-            if reads.is_some_and(|reads| !reads.contains(&Past::Kept { id })) {
+            if reads.is_some_and(|reads| !reads.contains(&Past::Step { id })) {
                 continue;
             }
             match node {
@@ -327,6 +344,25 @@ impl<'a> Reader<'a> {
                 body,
                 ..
             } if self.is_own(question, player) => self.node(question, body, reading),
+            Node::Choose {
+                chooser: ChoiceBy::Each { players, .. },
+                domain: ChoiceDomain::Objects { .. },
+                body,
+                ..
+            } if self.is_own(question, players) => self.node(question, body, reading),
+            // CR 110.2a: each of them enters under its owner's control.
+            Node::ForEach {
+                var,
+                over: Domain::Objects { set },
+                body,
+            } if self.place(set) == Some(Place::Off { own: true })
+                && matches!(body.verb(), Some(Verb::Move {
+                    what: SetExpr::One { object },
+                    to: Destination::Battlefield { controller: PlayerExpr::OwnerOf { object: of }, .. },
+                }) if object == of && *object == Ref::BoundVar { id: *var }) =>
+            {
+                reading.gives = true;
+            }
             _ => reading.costs = true,
         }
     }
@@ -361,14 +397,19 @@ impl<'a> Reader<'a> {
                 }
             }
             Verb::GainLife { player, .. }
-            | Verb::AdditionalLandPlays { player, .. }
+            | Verb::InstallRule {
+                rule: mtg_contracts::kir::Rule::AdditionalLandPlays { player, .. },
+                ..
+            }
             | Verb::GiveCounters {
                 player,
                 counter: PlayerCounterKind::Energy | PlayerCounterKind::Experience,
                 ..
             }
             | Verb::CreateTokens {
-                controller: player, ..
+                controller: player,
+                attached: None,
+                ..
             } if own(player) => true,
             Verb::PutCounters { parts }
                 if parts.iter().all(|part| {
@@ -386,15 +427,7 @@ impl<'a> Reader<'a> {
                 what,
                 to: Destination::OwnerHand,
             } if self.place(what) == Some(Place::Off { own: true }) => true,
-            Verb::Search { player, search } if own(player) => match &search.to {
-                Destination::OwnerHand | Destination::OneTappedRestOwnerHand => true,
-                Destination::Battlefield { controller, .. } if own(controller) => true,
-                _ => {
-                    reading.costs = true;
-                    false
-                }
-            },
-            Verb::Shuffle { player } if own(player) => false,
+            Verb::Shuffle { player, .. } if own(player) => false,
             // CR 701.9: a whole hand of no cards.
             Verb::Discard {
                 player,

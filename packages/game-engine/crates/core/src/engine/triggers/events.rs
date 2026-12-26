@@ -5,9 +5,9 @@ use super::{
 };
 use crate::engine::history_query::{self, HistoryId};
 use crate::engine::{
-    Actual, ActualDamage, ComponentMove, CounterChange, DamageKind, DamageRecipient,
-    DamageTransactionId, EventId, Facet, FacetKind, ManaProductionFacts, MoveOutcome, ObjectBefore,
-    ObjectId, PlayerId, Quantity, RulesTxn, TurnState, Zone, ZoneAction, chosen_cost,
+    ActionDone, Actual, ActualDamage, ComponentMove, CounterChange, DamageKind, DamageRecipient,
+    DamageTransactionId, EventId, Facet, FacetKind, ManaProductionFacts, Mark, MoveOutcome,
+    ObjectBefore, ObjectId, PlayerId, Quantity, RulesTxn, TurnState, Zone, ZoneAction, chosen_cost,
     stored_history,
 };
 use crate::query;
@@ -78,10 +78,13 @@ pub enum TriggerEventWitness {
         attackers: Vec<DeclaredAttacker>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         per_defender: bool,
+        /// CR 509.1h: those left unblocked by the attacked player's blocks.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unblocked: bool,
     },
     AttackerUnblocked {
         attacker: Box<ObjectBefore>,
-        defender: PlayerId,
+        defender: AttackDestination,
         controller_at_match: PlayerId,
     },
     BecameTarget {
@@ -253,6 +256,8 @@ pub enum TriggerEventWitness {
     Sacrificed {
         player: PlayerId,
         object: Box<ObjectBefore>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        during: Option<Box<ActionDone>>,
         controller_at_match: PlayerId,
     },
     SpellCast {
@@ -297,6 +302,16 @@ pub enum TriggerEventWitness {
         /// CR 107.3a: the X announced for turning it face up.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<Quantity>,
+    },
+    /// CR 701.37b, 709.5h, 717.2a, 726.1: a permanent, as it is after the
+    /// change, or a player gained a mark that `by` gave.
+    MarkGained {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        object: Option<Box<ObjectBefore>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        player: Option<PlayerId>,
+        mark: Mark,
+        by: PlayerId,
     },
     PermanentLeftGame {
         object: ObjectId,
@@ -345,7 +360,7 @@ pub struct GroupMember {
 /// The choice made at CR 508.1b for one committed attacker. CR 508.5
 /// identifies the defending player even when the attack names a planeswalker.
 #[mtg_de::via_value]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AttackDestination {
     Player {
@@ -353,6 +368,9 @@ pub enum AttackDestination {
         /// CR 702.105a: a tie for most life qualifies.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         most_life: bool,
+        /// CR 603.10: read the defending player's marks at the attack event.
+        #[serde(default, skip_serializing_if = "crate::engine::Marks::is_empty")]
+        marks: crate::engine::Marks,
     },
     Planeswalker {
         object: ObjectId,
@@ -362,8 +380,8 @@ pub enum AttackDestination {
 
 impl AttackDestination {
     /// CR 508.1b: whom a creature declared at this destination attacked.
-    pub(in crate::engine) fn attacked(self) -> query::Attacked {
-        match self {
+    pub(in crate::engine) fn attacked(&self) -> query::Attacked {
+        match *self {
             Self::Player { player, .. } => query::Attacked::Player(player),
             Self::Planeswalker { controller, .. } => query::Attacked::Planeswalker(controller),
         }
@@ -377,15 +395,15 @@ pub(super) enum AttackDefenderKey {
 }
 
 impl AttackDestination {
-    pub(super) fn key(self) -> AttackDefenderKey {
-        match self {
+    pub(super) fn key(&self) -> AttackDefenderKey {
+        match *self {
             Self::Player { player, .. } => AttackDefenderKey::Player(player),
             Self::Planeswalker { object, .. } => AttackDefenderKey::Planeswalker(object),
         }
     }
 
-    pub(super) fn defending_player(self) -> PlayerId {
-        match self {
+    pub(super) fn defending_player(&self) -> PlayerId {
+        match *self {
             Self::Player { player, .. } => player,
             Self::Planeswalker { controller, .. } => controller,
         }
@@ -544,6 +562,7 @@ impl TriggerEventWitness {
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::KeywordAction { participant, .. } => participant.as_ref().map(|p| p.object),
+            Self::MarkGained { object, .. } => object.as_ref().map(|o| o.object),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeChanged { .. }
             | Self::PlayerBecameTarget { .. }
@@ -573,7 +592,7 @@ impl TriggerEventWitness {
         {
             return Some(facts.into());
         }
-        self.object_evidence(role)
+        self.named_evidence(role)
     }
 
     /// CR 603.2c, 608.2h: the group's single dealer has one appearance.
@@ -614,6 +633,11 @@ impl TriggerEventWitness {
     }
 
     pub(super) fn object_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
+        self.named_evidence(self.own_role(role))
+    }
+
+    /// The object this event itself calls `role`.
+    fn named_evidence(&self, role: EventObjectRole) -> Option<EventObjectEvidence<'_>> {
         use EventObjectRole as Role;
         let appearance = |id, zone| EventObjectEvidence {
             id,
@@ -728,6 +752,10 @@ impl TriggerEventWitness {
                 | Self::KeywordAction {
                     participant: Some(object),
                     ..
+                }
+                | Self::MarkGained {
+                    object: Some(object),
+                    ..
                 },
                 Role::Subject,
             ) => object,
@@ -745,6 +773,9 @@ impl TriggerEventWitness {
                 Role::Attacked,
             ) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
+            (Self::BlockedCreature { blocker, .. }, Role::Subject) => blocker,
+            (Self::BlockedByCreature { attacker, .. }, Role::Subject) => attacker,
+            (Self::AbilityActivated { activation }, Role::AbilitySource) => &activation.source,
             (Self::AttachmentChanged { host, .. }, Role::Host) => host,
             (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,
             (
@@ -768,26 +799,59 @@ impl TriggerEventWitness {
         Some(facts.into())
     }
 
+    /// The name this event keeps the object `role` means under.
+    pub(super) fn own_role(&self, role: EventObjectRole) -> EventObjectRole {
+        if role != EventObjectRole::Subject || self.named_evidence(role).is_some() {
+            return role;
+        }
+        (super::binding::OWN_ROLES.into_iter())
+            .find(|own| self.named_evidence(*own).is_some())
+            .unwrap_or(role)
+    }
+
+    /// CR 603.2c, 609.7a: each matched member of the trigger names the
+    /// objects of its own event, including a move's public successors.
+    pub(in crate::engine) fn grouped_sources(
+        &self,
+    ) -> impl Iterator<Item = (ObjectId, Option<&ObjectBefore>)> {
+        let members = match self {
+            Self::Grouped { members, .. } => members.as_slice(),
+            _ => &[],
+        };
+        members.iter().flat_map(|member| {
+            let event = &member.witness;
+            let card = match event {
+                Self::ZoneChange { card, .. } | Self::Discarded { card, .. } => card.as_deref(),
+                _ => None,
+            };
+            let matched = EventObjectRole::ALL
+                .into_iter()
+                .filter_map(move |role| event.named_evidence(role))
+                .map(move |row| {
+                    (
+                        row.id,
+                        row.facts
+                            .or_else(|| card.filter(|facts| facts.object == row.id)),
+                    )
+                });
+            let others = event.other_successors(EventObjectRole::ZoneChangeSuccessor);
+            matched.chain(others.into_iter().map(|id| (id, None)))
+        })
+    }
+
     /// CR 400.7, 702.26b: act on the exact matched incarnations that
     /// still exist on the battlefield. The hit receipts stay distinct
     /// when several of them name one object.
     pub(in crate::engine) fn live_event_members(
         &self,
+        binding: &super::EventBinding,
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Vec<ObjectId>, String> {
         // CR 508.1m, 611.2c: leaving combat alone does not take an
         // attacker out of the declaration the trigger observed.
-        if role == EventObjectRole::Attacked
-            && let Self::AttackDeclared {
-                attackers,
-                per_defender: false,
-                ..
-            } = self
-        {
-            return Ok(attackers
-                .iter()
-                .map(|row| row.attacker.object)
+        if role == EventObjectRole::Attacked && matches!(self, Self::AttackDeclared { .. }) {
+            return Ok((binding.attackers.iter().copied())
                 .filter(|id| txn.is_battlefield_object(*id))
                 .collect());
         }
@@ -797,13 +861,16 @@ impl TriggerEventWitness {
         let mut seen = BTreeSet::new();
         let mut objects = Vec::new();
         for member in members {
-            let evidence = member
-                .witness
-                .object_evidence(role)
-                .filter(|evidence| evidence.zone == Zone::Battlefield)
-                .ok_or("missing battlefield event member")?;
-            if txn.is_battlefield_object(evidence.id) && seen.insert(evidence.id) {
-                objects.push(evidence.id);
+            let evidence = (member.witness.object_evidence(role)).ok_or("missing event member")?;
+            // CR 731.3c: a merged permanent's cards all moved.
+            let others = member.witness.other_successors(role);
+            for id in std::iter::once(evidence.id).chain(others) {
+                let there = txn.current(id).is_ok_and(|object| {
+                    object.zone == evidence.zone && object.phased_out.is_none()
+                });
+                if there && seen.insert(id) {
+                    objects.push(id);
+                }
             }
         }
         Ok(objects)
@@ -812,6 +879,7 @@ impl TriggerEventWitness {
     pub(super) fn bound_facts(&self) -> Option<&ObjectBefore> {
         match self {
             Self::KeywordAction { participant, .. } => participant.as_deref(),
+            Self::MarkGained { object, .. } => object.as_deref(),
             Self::CounterChanged { holder, .. } => Some(holder),
             Self::ManaProduced { .. } => self.object_evidence(EventObjectRole::ManaProducer)?.facts,
             Self::Entered { entrant, .. } => Some(entrant),
@@ -889,6 +957,7 @@ impl TriggerEventWitness {
                 | Self::KeywordAction { player, .. },
                 Role::ActingPlayer,
             ) => Some(*player),
+            (Self::MarkGained { player, .. }, Role::ActingPlayer) => *player,
             // CR 700.14: who expended the mana.
             (Self::SpellCast { cast }, Role::ActingPlayer) => Some(cast.caster),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
@@ -901,17 +970,12 @@ impl TriggerEventWitness {
                     AttackDefenderKey::Planeswalker(_) => None,
                 }
             }
-            (Self::CreatureAttacked { defender, .. }, Role::DefendingPlayer) => {
-                Some(defender.defending_player())
-            }
             (
-                Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. },
+                Self::CreatureAttacked { defender, .. } | Self::AttackerUnblocked { defender, .. },
                 Role::DefendingPlayer,
-            ) => Some(*defender),
-            (
-                Self::AttackDeclared { player, .. },
-                Role::AttackingPlayer | Role::AttackingOpponent,
-            ) => Some(*player),
+            ) => Some(defender.defending_player()),
+            (Self::BecameBlocked { defender, .. }, Role::DefendingPlayer) => Some(*defender),
+            (Self::AttackDeclared { player, .. }, Role::AttackingPlayer) => Some(*player),
             (Self::ManaProduced { production, .. }, Role::ActivatingPlayer) => production
                 .activation
                 .as_ref()
@@ -940,8 +1004,15 @@ impl TriggerEventWitness {
             Self::CounterChanged {
                 ordinal: Some(_), ..
             } => Some(1.into()),
-            Self::CounterChanged { change, .. } if change.current > change.previous => {
-                Some(change.delta())
+            Self::CounterChanged { change, .. } => {
+                let (more, less) = if change.current > change.previous {
+                    (&change.current, &change.previous)
+                } else {
+                    (&change.previous, &change.current)
+                };
+                let mut count = more.clone();
+                count.subtract(less);
+                Some(count)
             }
             Self::PermanentDamaged { amount, .. }
             | Self::DamagePrevented { amount, .. }
@@ -965,6 +1036,7 @@ impl TriggerEventWitness {
     pub(in crate::engine) fn event_player(&self) -> Option<PlayerId> {
         match self {
             Self::StepBegan { active, .. } => *active,
+            Self::MarkGained { player, .. } => *player,
             Self::CardDrawn { player, .. }
             | Self::LifeChanged { player, .. }
             | Self::DamagePrevented { player, .. }
@@ -974,10 +1046,10 @@ impl TriggerEventWitness {
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.
-            Self::CreatureAttacked { defender, .. } => Some(defender.defending_player()),
-            Self::AttackerUnblocked { defender, .. } | Self::BecameBlocked { defender, .. } => {
-                Some(*defender)
+            Self::CreatureAttacked { defender, .. } | Self::AttackerUnblocked { defender, .. } => {
+                Some(defender.defending_player())
             }
+            Self::BecameBlocked { defender, .. } => Some(*defender),
             Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             Self::SpellCopied { copy } => Some(copy.copier),

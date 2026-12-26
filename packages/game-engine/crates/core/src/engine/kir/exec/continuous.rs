@@ -120,22 +120,20 @@ fn fixed_resolved_change(
         Change::AddKeywords { keywords } => ResolvedChange::AddKeywords {
             keywords: keywords.clone(),
         },
-        // CR 702.16a: listed colours are fixed; a chosen one is read only
-        // by `nested_continuous_kind` (CR 608.2d).
-        Change::PlayerProtection { .. } => return Ok(None),
-        Change::QualityProtection { qualities } if qualities.iter().any(Pred::reads_answer) => {
-            return Ok(None);
-        }
-        Change::QualityProtection { qualities } => ResolvedChange::QualityProtection {
-            qualities: qualities.clone(),
-        },
-        Change::ColorProtection { colors } => match colors.listed() {
-            Some(_) => ResolvedChange::AddKeywords {
-                keywords: (change.possible_keywords().into_iter())
-                    .map(Keyword::from)
-                    .collect(),
+        Change::Protection { from, .. } => match from {
+            mtg_contracts::kir::ProtectionFrom::Qualities(qualities)
+                if !qualities.iter().any(Pred::reads_answer) =>
+            {
+                ResolvedChange::Protection {
+                    qualities: qualities.clone(),
+                }
+            }
+            mtg_contracts::kir::ProtectionFrom::Everything => ResolvedChange::AddKeywords {
+                keywords: vec![Keyword::from(
+                    mtg_contracts::KeywordAbility::ProtectionFromEverything,
+                )],
             },
-            None => return Ok(None),
+            _ => return Ok(None),
         },
         Change::RemoveKeywords { keywords } => ResolvedChange::RemoveKeywords {
             keywords: keywords.clone(),
@@ -247,22 +245,34 @@ fn continuous_kind(
         // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
         // invocation's live taken incarnation as the effect begins.
         SetExpr::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached: None,
-            ..
+            filter,
         } => match txn.taken_entry(frame, *id)? {
-            Some(taken) => taken.live(txn).collect(),
+            Some(taken) => {
+                let binder = Binder::resolving(txn, frame, None)?;
+                match binder.bind(txn, filter)? {
+                    Resolved::Present(is) => is.among(txn, taken.live(txn))?,
+                    Resolved::Absent(_) => vec![],
+                }
+            }
             None => return Err("continuous effect over an untaken entry".into()),
         },
         set @ SetExpr::Matching { .. } => txn.kernel_set(frame, set)?,
         // CR 608.2b: only the announced objects still legal, every member
         // of a variable occurrence included.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
-        SetExpr::EventMembers { role } => {
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
+        SetExpr::Past {
+            of: Past::Event { role },
+            ..
+        } => {
+            let StackKind::Triggered {
+                witness, binding, ..
+            } = &entry.kind
+            else {
                 return Err("event members outside a triggered ability".into());
             };
-            witness.live_event_members(txn, *role)?
+            witness.live_event_members(binding, txn, *role)?
         }
         _ => return Err("unexpected continuous effect operand".into()),
     };
@@ -314,7 +324,9 @@ fn continuous_kind(
             }
             Change::PowerToughness { power, toughness } => {
                 let binder = Binder::resolving(txn, frame, None)?;
-                match pump(targets.len(), power, toughness, |n| binder.number(txn, n))? {
+                match pump(&targets, power, toughness, |n, of| {
+                    binder.acting_on(of).number(txn, n)
+                })? {
                     Some(pump) => pump,
                     None => return Ok(None),
                 }
@@ -392,22 +404,30 @@ fn copy_effect(
 /// CR 608.2h, 611.2c: a count or X is read once, as the effect begins; the
 /// delta keeps that value. `None` when `read` finds nothing to count.
 pub(in crate::engine::kir) fn pump(
-    members: usize,
+    members: &[ObjectId],
     power: &Amount,
     toughness: &Amount,
-    read: impl Fn(&Amount) -> Result<Resolved<Quantity>, String>,
+    read: impl Fn(&Amount, &[ObjectId]) -> Result<Resolved<Quantity>, String>,
 ) -> Result<Option<ResolvedChange>, String> {
-    let (Resolved::Present(by_power), Resolved::Present(by_toughness)) =
-        (read(power)?, read(toughness)?)
-    else {
-        return Ok(None);
+    let delta = |of: &[ObjectId]| -> Result<Option<VisiblePtDelta>, String> {
+        let (Resolved::Present(by_power), Resolved::Present(by_toughness)) =
+            (read(power, of)?, read(toughness, of)?)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(VisiblePtDelta {
+            power: signed(power, by_power),
+            toughness: signed(toughness, by_toughness),
+        }))
     };
-    let delta = VisiblePtDelta {
-        power: signed(power, by_power),
-        toughness: signed(toughness, by_toughness),
+    // CR 608.2h: each member's own number, all read before any changes.
+    let deltas = match power.reads_recipient() || toughness.reads_recipient() {
+        true => (members.iter())
+            .map(|member| delta(std::slice::from_ref(member)))
+            .collect::<Result<Option<_>, _>>()?,
+        false => delta(&[])?.map(|delta| vec![delta; members.len()]),
     };
-    let deltas = vec![delta; members];
-    Ok(Some(ResolvedChange::PowerToughness { deltas }))
+    Ok(deltas.map(|deltas| ResolvedChange::PowerToughness { deltas }))
 }
 
 /// A printed change keeps its sign; a count never crosses 0 (CR 107.1b).

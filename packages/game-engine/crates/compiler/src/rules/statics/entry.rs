@@ -8,7 +8,7 @@ pub(super) fn enters_tapped(
     only_if: Option<&ast::Condition>,
 ) -> Result<StaticAbility, Failure> {
     use ast::SentenceConditionKind as Kind;
-    let affects = entry_scope(&x.what, "enters-tapped:source")?;
+    let affects = scope(&x.what, false)?;
     let printed = match only_if {
         Some(condition) if x.condition.is_none() => (Some(condition), Some(Kind::If)),
         Some(_) => return Err(gap("enters-tapped:nested-conditional")),
@@ -33,7 +33,6 @@ pub(super) struct EntryCounters<'a> {
     what: &'a ast::ObjectRef,
     counter: &'a ast::CounterSpec,
     count: &'a ast::Amount,
-    additional: bool,
     multiplier: Option<&'a ast::Amount>,
     condition: Option<&'a ast::Condition>,
     condition_kind: Option<ast::SentenceConditionKind>,
@@ -47,7 +46,6 @@ macro_rules! entry_counters {
             what: &$x.what,
             counter: &$x.counter,
             count: &$x.count,
-            additional: $x.additional.is_some(),
             multiplier: $x.multiplier.as_deref(),
             condition: $x.condition.as_deref(),
             condition_kind: $x.condition_kind,
@@ -96,6 +94,59 @@ pub(super) fn as_enters(x: &ast::StaticEffectAsEnters) -> Result<Vec<StaticAbili
     }
     let chosen = own(StaticEffect::ChooseOnEntry { choice });
     Ok(std::iter::once(chosen).chain(counters).collect())
+}
+
+/// CR 614.1e, 708.11: "as [this permanent] is turned face up, put [N]
+/// counters on it", and as it enters when that is printed too.
+pub(super) fn as_turned_up(
+    x: &ast::StaticEffectAsTurnedFaceUp,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let refused = || gap("as-turned-face-up");
+    let [
+        ast::Sentence {
+            condition: None,
+            condition_kind: None,
+            condition_position: None,
+            steps,
+            otherwise: None,
+            bindings,
+            after_conditional: None,
+        },
+    ] = &x.effects[..]
+    else {
+        return Err(refused());
+    };
+    let [step @ ast::Effect::PutCounters(put)] = &steps[..] else {
+        return Err(refused());
+    };
+    if !crate::references::names_source(&x.what)
+        || !matches!(&*put.on, ast::ObjectRef::It(_))
+        || step
+            .first_unread_field(&["counter", "count", "on"])
+            .is_some()
+    {
+        return Err(refused());
+    }
+    let amount = match bindings.as_deref().unwrap_or_default() {
+        [] => number(&put.count)?,
+        [binding] if matches!(&*put.count, ast::Amount::X(_)) => number(&binding.value)?,
+        _ => return Err(refused()),
+    };
+    let kind = object_counter_kind(&put.counter.r#type).map_err(|_| refused())?;
+    let own = |effect| ability(FunctioningZone::Battlefield, effect);
+    let mut abilities = vec![];
+    if x.also_enters.is_some() {
+        abilities.push(own(StaticEffect::EntersWithCounters {
+            affects: Scope::Source,
+            kind: kind.clone(),
+            amount: amount.clone(),
+            condition: None,
+            keywords: vec![],
+            instead: false,
+        }));
+    }
+    abilities.push(own(StaticEffect::TurnsUpWithCounters { kind, amount }));
+    Ok(abilities)
 }
 
 /// CR 607.2d, 614.1c: what each of `abilities` whose answer the permanent
@@ -185,11 +236,11 @@ pub(super) fn counters_chosen(
         for option in way {
             abilities.push(own(StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
-                kind: object_counter_kind(&option.counter.r#type)
-                    .map_err(|_| gap("enters-with-counters:kind"))?,
+                kind: object_counter_kind(&option.counter.r#type)?,
                 amount: Amount::fixed(1),
                 condition: crate::operands::kept_word(word),
-                otherwise: None,
+                keywords: vec![],
+                instead: false,
             }));
         }
     }
@@ -262,17 +313,51 @@ pub(super) fn entry_payment_choice(
     ))
 }
 
+/// CR 614.1c: "it enters with two +1/+1 counters on it and with flying".
+pub(super) fn enters_with(
+    effects: &[ast::StaticEffect],
+    only_if: Option<&ast::Condition>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    let mut abilities: Vec<StaticAbility> = vec![];
+    for effect in effects {
+        match effect {
+            ast::StaticEffect::EntersWithCounters(counters) => {
+                abilities.push(enters_with_counters((&**counters).into(), only_if)?);
+            }
+            ast::StaticEffect::EntersWithAbilities(x) => {
+                // The same sentence's counters carry them.
+                let Some(StaticEffect::EntersWithCounters {
+                    affects: Scope::Source,
+                    keywords,
+                    ..
+                }) = abilities.last_mut().map(|ability| &mut ability.effect)
+                else {
+                    return Err(gap("enters-with-abilities:alone"));
+                };
+                if scope(&x.what, false)? != Scope::Source {
+                    return Err(gap("enters-with-abilities:what"));
+                }
+                for ability in &x.abilities {
+                    let ast::GainedAbility::Keyword(k) = ability else {
+                        return Err(gap("enters-with-abilities:quoted"));
+                    };
+                    keywords.push(super::modify::bare_keyword_ability(&k.keyword)?.into());
+                }
+            }
+            _ => return Err(gap("enters-with")),
+        }
+    }
+    Ok(abilities)
+}
+
 /// CR 614.1c, 122.6: "[this permanent / permanents] enters with [N / X] counters".
 pub(super) fn enters_with_counters(
     x: EntryCounters<'_>,
     only_if: Option<&ast::Condition>,
 ) -> Result<StaticAbility, Failure> {
-    let affects = entry_scope(x.what, "enters-with-counters:scope")?;
+    use ast::SentenceConditionKind as Kind;
+    let affects = scope(x.what, false)?;
     let own = affects == Scope::Source;
-    // CR 702.33d: "if it was kicked, it enters with three additional ...".
-    if own == x.additional && !(own && only_if.is_some()) {
-        return Err(gap("enters-with-counters:additional"));
-    }
     // CR 400.7d, 601.2h: "for each mana from a Treasure spent to cast them"
     // is read from each entrant's own cast.
     let each = match x.multiplier {
@@ -288,63 +373,24 @@ pub(super) fn enters_with_counters(
         }
         _ => None,
     };
-    if !own
-        && (x.bindings.is_some()
-            || x.multiplier.is_some() != each.is_some()
-            || x.condition.is_some()
-            || x.condition_kind.is_some()
-            || !matches!(x.count, ast::Amount::Fixed(_)))
+    let condition = match only_if
+        .map(|clause| (clause, Kind::If))
+        .into_iter()
+        .chain(x.condition.zip(x.condition_kind))
+        .collect::<Vec<_>>()[..]
     {
-        return Err(gap("enters-with-counters:additional-modifier"));
-    }
-    let printed = match only_if {
-        Some(clause) if x.condition.is_none() => {
-            (Some(clause), Some(ast::SentenceConditionKind::If))
+        [] => None,
+        [(clause, Kind::If)] if own => Some(match cast_condition(clause) {
+            Some(cast) => cast?,
+            None => entry_condition(clause, false)?,
+        }),
+        // CR 614.12: another permanent's rule asks it of that permanent.
+        [(clause, kind @ (Kind::If | Kind::Unless))] => {
+            Some(entry_condition(clause, kind == Kind::Unless)?)
         }
-        Some(_) => return Err(gap("enters-with-counters:condition")),
-        None => (x.condition, x.condition_kind),
+        _ => return Err(gap("enters-with-counters:two-clauses")),
     };
-    let condition = match printed {
-        (None, None) => None,
-        (Some(clause), Some(ast::SentenceConditionKind::If))
-            if matches!(x.count, ast::Amount::Fixed(_)) =>
-        {
-            // CR 702.33d, 702.138c: "escapes with" / "if it was kicked, it enters with".
-            if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
-                && what.is_none_or(crate::references::names_source)
-            {
-                Some(query.compare(kir::Cmp::AtLeast, 1.into()))
-            } else if let Some(spent) = spent_on_entrant(clause) {
-                Some(spent.map_err(gap)?)
-            } else {
-                let (test, negate) = match clause {
-                    ast::Condition::Not(not) => (not.of.as_ref(), true),
-                    _ => (clause, false),
-                };
-                if !matches!(test, ast::Condition::WasCast(cast) if crate::compose::condition::own_hand_cast(cast))
-                {
-                    return Err(gap("enters-with-counters:condition"));
-                }
-                let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
-                    .compare(kir::Cmp::AtLeast, 1.into());
-                Some(if negate {
-                    Cond::Not {
-                        condition: Box::new(cast),
-                    }
-                } else {
-                    cast
-                })
-            }
-        }
-        _ => return Err(gap("enters-with-counters:condition")),
-    };
-    let kind = match x.counter.r#type.as_str() {
-        "loyalty" => kir::CounterKind::Loyalty,
-        name => object_counter_kind(name).map_err(|_| gap("enters-with-counters:kind"))?,
-    };
-    if !kir::entry_counter_kind(&kind, &affects) {
-        return Err(gap("enters-with-counters:kind"));
-    }
+    let kind = object_counter_kind(&x.counter.r#type)?;
     // CR 107.3: local definitions take precedence over an announced X.
     let amount = if let Some(bindings) = x.bindings {
         let [binding] = bindings else {
@@ -383,22 +429,44 @@ pub(super) fn enters_with_counters(
             kind,
             amount,
             condition,
-            otherwise: None,
+            keywords: vec![],
+            instead: false,
         },
     ))
 }
 
+/// CR 400.7d, 702.33d, 702.138c: a test of how the entrant itself was cast:
+/// "escapes with", "if it was kicked", "if you cast it from your hand".
+fn cast_condition(clause: &ast::Condition) -> Option<Result<Cond, Failure>> {
+    if let Some((what, query)) = crate::compose::turn_facts::paid_cost_read(clause)
+        && what.is_none_or(crate::references::names_source)
+    {
+        return Some(Ok(query.compare(kir::Cmp::AtLeast, 1.into())));
+    }
+    if let Some(spent) = spent_on_entrant(clause) {
+        return Some(spent.map_err(gap));
+    }
+    let (test, negate) = match clause {
+        ast::Condition::Not(not) => (not.of.as_ref(), true),
+        _ => (clause, false),
+    };
+    let own = matches!(test, ast::Condition::Happened(cast) if crate::compose::turn_facts::own_hand_cast(&cast.of));
+    own.then(|| {
+        let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+            .compare(kir::Cmp::AtLeast, 1.into());
+        Ok(match negate {
+            true => Cond::Not {
+                condition: Box::new(cast),
+            },
+            false => cast,
+        })
+    })
+}
+
 /// CR 607.2d, 614.12a: a count where "that player" is `who`, just chosen.
 fn of_the_chosen(filter: &ast::ObjectFilter, who: &PlayerExpr) -> Result<Amount, Failure> {
-    let mut terms = filter.clone();
-    let that = terms.control == Some(ast::ObjectFilterControl::ThatPlayer);
-    if that {
-        terms.control = None;
-    }
-    let terms = crate::references::copied(filter, terms);
-    let controller = that.then(|| who.clone());
     Ok(Amount::Count {
-        set: super::numbers::counted_set(&terms, controller)?,
+        set: crate::operands::matching(filter, &mut Printed::rule().whose(Some(who.clone())))?,
     })
 }
 
@@ -413,9 +481,7 @@ fn spent_on_entrant(clause: &ast::Condition) -> Option<Result<Cond, &'static str
                     ast::Condition::Not(not),
                     spent @ ast::Condition::ManaSpentToCast(mana),
                 ] = either.conditions.as_slice()
-                && matches!(&*not.of, ast::Condition::WasCast(cast)
-                    if (&cast.by, &cast.from, &cast.not_from, &cast.when)
-                        == (&None, &None, &None, &None))
+                && crate::compose::turn_facts::was_cast_at_all(&not.of).is_some()
                 && matches!(&*mana.comparison.value, ast::Amount::Fixed(n) if n.value == 0)
                 && mana.comparison.op == ast::ComparisonOp::Eq =>
         {
@@ -458,29 +524,11 @@ fn chosen_on_entry(
     }
 }
 
-/// CR 614.12: the entrant's own rule or an existing permanent's filter.
-fn entry_scope(what: &ast::ObjectRef, reason: &str) -> Result<Scope, Failure> {
-    if crate::references::names_source(what) {
-        return Ok(Scope::Source);
-    }
-    if matches!(what, ast::ObjectRef::Each(_) | ast::ObjectRef::All(_))
-        && let Ok(Scope::Matching {
-            filter,
-            member: None,
-            zone: ZoneExpr::Battlefield,
-        }) = scope(what, false)
-        && kir::entry_tap_filter(&filter)
-    {
-        return Ok(Scope::matching(filter));
-    }
-    Err(gap(reason))
-}
-
 /// CR 614.12, 701.20a: "you may reveal a [filter] card from your hand":
 /// exactly one card, from the entering controller's own hand, by printed
 /// characteristics (the library-card filter vocabulary).
 fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     let ast::ObjectRef::Filter(what) = &*cost.what else {
         return Err(gap("entry-choice:reveal:object"));
     };
@@ -493,8 +541,8 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
     {
         return Err(gap("entry-choice:reveal:count"));
     }
-    let mut filter = (*what.filter).clone();
-    match filter.zone.take().as_deref() {
+    let zone = what.filter.zone.as_deref();
+    match zone {
         Some(ast::ZoneRef {
             zone: ast::Zone::Hand,
             owner,
@@ -503,21 +551,21 @@ fn entry_reveal_filter(cost: &ast::CostReveal) -> Result<Pred, Failure> {
         }) if owner.as_deref() == Some(&Owner::Your) => {}
         _ => return Err(gap("entry-choice:reveal:zone")),
     }
-    if filter.cls != Some(ast::ObjectFilterCls::Card) {
+    if what.filter.cls != Some(ast::ObjectFilterCls::Card) {
         return Err(gap("entry-choice:reveal:class"));
     }
-    let pred = lower_card_filter(&filter)?;
+    let pred = Printed::rule().describe(&what.filter, Thing::Card(zone))?;
     if pred.0.is_empty() {
         return Err(gap("entry-choice:reveal:unfiltered"));
     }
     Ok(pred)
 }
 
-/// CR 614.1c, 614.1d: "enters tapped unless / if [condition]": the condition read as the
+/// CR 614.1c, 614.1d: "enters [tapped] unless / if [condition]": the condition read as the
 /// permanent would enter ([`crate::compose::condition::lower`]); the entry
 /// site admits it.
 fn entry_condition(value: &ast::Condition, unless: bool) -> Result<Cond, Failure> {
-    let condition = super::conditions::lowered(value, "enters-tapped", None)?;
+    let condition = super::conditions::lowered(value, "entry", None)?;
     Ok(match unless {
         true => Cond::Not {
             condition: Box::new(condition),

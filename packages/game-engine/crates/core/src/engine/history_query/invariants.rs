@@ -392,6 +392,7 @@ fn validate_keyword_action_fact<'a>(
                 action,
                 mtg_contracts::kir::KeywordAction::Explore
                     | mtg_contracts::kir::KeywordAction::Connive
+                    | mtg_contracts::kir::KeywordAction::Exploit
             )
             || !matches!(
                 binding.role,
@@ -487,7 +488,7 @@ fn validate_counters_placed_fact<'a>(
                     Zone::Exile => {
                         controller == facts.owner
                             && facts.controller == facts.owner
-                            && change.counter.admitted()
+                            && change.counter.valid()
                             && matches!(
                                 route,
                                 CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction
@@ -508,12 +509,12 @@ fn validate_counters_placed_fact<'a>(
     use mtg_contracts::kir::CounterKind;
     let valid_kind = match route {
         CounterPlacementRoute::MainPhaseLore => change.counter == CounterKind::Lore,
-        CounterPlacementRoute::Megamorph => change.counter == CounterKind::PlusOnePlusOne,
         CounterPlacementRoute::Cost => {
-            matches!(change.holder, CounterHolder::Object { .. })
-                && (change.counter == CounterKind::Loyalty || change.counter.admitted())
+            matches!(change.holder, CounterHolder::Object { .. }) && change.counter.valid()
         }
-        CounterPlacementRoute::Entry | CounterPlacementRoute::Instruction => true,
+        CounterPlacementRoute::Entry
+        | CounterPlacementRoute::TurnUp
+        | CounterPlacementRoute::Instruction => true,
         CounterPlacementRoute::Damage => {
             let recipient = match change.holder {
                 CounterHolder::Object { object, .. } => DamageRecipient::Permanent { object },
@@ -725,7 +726,7 @@ pub(super) fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         )?;
                         7
                     }
-                    HistoryFact::CountersPlaced {
+                    HistoryFact::CountersChanged {
                         change,
                         holder,
                         route,

@@ -7,7 +7,7 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 ## Application boundaries
 
 - Rust owns rules and visibility.
-- Multiverse uses deck-builder's `./host`, `./card-names`, `./playtest`, `./playtest/session` and type-only `./contracts`; game uses `./application`.
+- Multiverse uses deck-builder's `./host`, `./card-names`, `./playtest`, `./playtest/session`, `./together` and type-only `./contracts`; game uses `./application`.
 - Live and solo tables share `@multiverse/game-ui`.
 
 ## Layers
@@ -34,4 +34,5 @@ React app in `packages/multiverse` (paths relative to `web/src`). [DESIGN.md](DE
 
 - One human vs one to five automated opponents (bots for deck matches; bots or passive for boards).
 - Coordinator hashes and freezes deck capture before provisioning.
-- Proxy serves `/api/games/:id/native/{client-config.json,presentation/<sha256>.json,v1/...}`.
+- Proxy serves `/api/games/:id/native/{client-config.json,v1/...}`, every game held to `game/server/native-routes.ts`.
+- Browsers get `GameView`, never the game record: their own deck, and of every other seat its handle, commanders and result. A rematch names only the game. A refusal names cards of the player’s own deck, or of decks the same request chose.

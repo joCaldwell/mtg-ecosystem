@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{Cond, Domain, Node, PlayerExpr, Pred, Ref, Resolved, SetExpr, ZoneExpr};
+use mtg_contracts::kir::{
+    Cond, Domain, Node, Past, PlayerExpr, Ref, Resolved, SetExpr, ShownCards, ZoneExpr,
+};
 
 use super::super::{Binding, Task};
-use crate::engine::{Binder, ObjectId, PlayerId, RulesTxn, TargetUse, Zone};
+use crate::engine::{Binder, Candidate, ObjectId, PlayerId, RulesTxn, StackKind, TargetUse, Zone};
 
 impl RulesTxn {
     #[inline]
@@ -21,11 +23,23 @@ impl RulesTxn {
     pub(in crate::engine) fn revealed_objects(
         &self,
         task: &Task,
-        var: u32,
-        filter: &Pred,
-        except: Option<u32>,
+        shown: ShownCards<'_>,
     ) -> Result<Vec<ObjectId>, String> {
-        revealed_objects(self, task, var, filter, except)
+        let known = revealed_objects(self, task, shown, false)?;
+        Ok(known.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// CR 608.2c, 701.20a: the cards that were shown, each with its facts,
+    /// wherever an instruction has put them since.
+    #[inline]
+    pub(in crate::engine) fn shown_before(
+        &self,
+        task: &Task,
+        shown: ShownCards<'_>,
+    ) -> Result<Vec<(ObjectId, crate::ObjectBefore)>, String> {
+        (revealed_objects(self, task, shown, true)?.into_iter())
+            .map(|(id, now)| Ok((id, self.object_before(now)?)))
+            .collect()
     }
 
     /// CR 800.4a: the eligible inspected cards that are still in the game.
@@ -152,7 +166,10 @@ fn counted_zone(txn: &RulesTxn, task: &Task, id: u32) -> Result<Option<Zone>, St
         let zone = match txn.node_at(&prefix)?.0 {
             Node::BindObjects { var, set, .. } if *var == id => match set {
                 SetExpr::Matching { zone, .. } => zone,
-                SetExpr::LinkedExile { .. } => return Ok(Some(Zone::Exile)),
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    ..
+                } => return Ok(Some(Zone::Exile)),
                 _ => continue,
             },
             _ => continue,
@@ -174,8 +191,7 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     Ok(match set {
         SetExpr::DamageSources { filter } => {
             let filter = txn.told_in_frame(frame, Some(task), filter)?;
-            let sources = txn.damage_sources(&filter, entry.controller)?;
-            sources.into_keys().collect()
+            txn.damage_sources(&filter, entry.controller)?
         }
         // The checker proves that each part names a distinct public zone.
         SetExpr::Union { parts } => {
@@ -185,11 +201,7 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
             }
             objects
         }
-        SetExpr::Revealed {
-            var,
-            filter,
-            except,
-        } => txn.revealed_objects(task, *var, filter, *except)?,
+        set if let Some(shown) = set.shown_cards() => txn.revealed_objects(task, shown)?,
         SetExpr::One {
             object: Ref::Source,
         } => vec![entry.source_id()?],
@@ -198,6 +210,18 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         } => (frame.legal_object(entry, TargetUse::of(slot, member)))
             .into_iter()
             .collect(),
+        SetExpr::Past {
+            of: Past::Event { role },
+            ..
+        } => {
+            let StackKind::Triggered {
+                witness, binding, ..
+            } = &entry.kind
+            else {
+                return Err("event members outside a triggered ability".into());
+            };
+            witness.live_event_members(binding, txn, *role)?
+        }
         // CR 608.2b: the announced targets that are still legal.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
         SetExpr::One {
@@ -208,7 +232,12 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         } => {
             let objects = match task.bindings.get(id) {
                 // CR 608.2d: a division's chosen members.
-                Some(Binding::Shares(shares)) => shares.iter().map(|(object, _)| *object).collect(),
+                Some(Binding::Shares(shares)) => (shares.iter())
+                    .filter_map(|(member, _)| match member {
+                        Candidate::Object { object } => Some(*object),
+                        _ => None,
+                    })
+                    .collect(),
                 _ => (task.objects(*id))
                     .ok_or("missing kernel object binding")?
                     .into_owned(),
@@ -231,8 +260,10 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
         // the cards this object's linked abilities exiled (CR 607.2a), or
         // one object the event or an earlier choice names.
         SetExpr::Matching { .. }
-        | SetExpr::Past { .. }
-        | SetExpr::LinkedExile { .. }
+        | SetExpr::Past {
+            of: Past::Step { .. } | Past::Linked { .. },
+            ..
+        }
         | SetExpr::One { .. } => match txn.evaluated_objects(task, set)? {
             Resolved::Present(objects) => objects,
             Resolved::Absent(_) => vec![],
@@ -244,10 +275,13 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
 fn revealed_objects(
     txn: &RulesTxn,
     task: &Task,
-    var: u32,
-    filter: &Pred,
-    except: Option<u32>,
-) -> Result<Vec<ObjectId>, String> {
+    ShownCards {
+        var,
+        filter,
+        except,
+    }: ShownCards<'_>,
+    moved: bool,
+) -> Result<Vec<(ObjectId, ObjectId)>, String> {
     let objects = |var| match task.bindings.get(&var) {
         Some(Binding::Inspected { cards, .. }) => Ok(cards.as_slice()),
         _ => Err("missing inspected binding"),
@@ -262,16 +296,23 @@ fn revealed_objects(
     let mut selected = vec![];
     for &id in objects(var)? {
         // CR 400.7: a current incarnation is still where it was inspected,
-        // a library position or a hand.
-        if excluded.contains(&id)
-            || !txn
-                .current(id)
-                .is_ok_and(|obj| matches!(obj.zone, Zone::Library { .. } | Zone::Hand { .. }))
-        {
+        // a library position, a hand or a graveyard.
+        let there = txn.current(id).is_ok_and(|obj| {
+            matches!(
+                obj.zone,
+                Zone::Library { .. } | Zone::Hand { .. } | Zone::Graveyard { .. }
+            )
+        });
+        if excluded.contains(&id) || !there && !moved {
             continue;
         }
-        if filter.is_empty() || is.held_by(txn, &txn.object_before(id)?)? {
-            selected.push(id);
+        let now = match txn.state.rules.objects.get(&id.card) {
+            Some(card) => card.id,
+            // CR 800.4a: its owner left the game with it.
+            None => continue,
+        };
+        if filter.is_empty() || is.held_by(txn, &txn.object_before(now)?)? {
+            selected.push((id, now));
         }
     }
     Ok(selected)

@@ -56,7 +56,9 @@
       "default": "./src/contracts.ts"
     },
     "./application": "./src/application.ts",
+    "./together": "./src/together.ts",
     "./card-names": "./src/card-names.ts",
+    "./formats": "./src/formats.ts",
     "./playtest": "./src/playtest/change.ts",
     "./playtest/session": "./src/playtest/session.ts"
   }

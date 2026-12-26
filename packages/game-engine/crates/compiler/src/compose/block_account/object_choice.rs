@@ -3,29 +3,11 @@
 use super::*;
 use crate::rules::{acted_operand, object_choice};
 
-/// Whether the instruction at `path` is a public choice of objects. The words
-/// after it that name them prove it is read (`rules::verbs::choices`).
-pub(super) fn read_choice(tree: &Tree<'_>, path: &str) -> bool {
-    let effect = |step: &str| {
-        tree.nodes(step).find_map(|node| match node {
-            ast::AbilityNode::Effect(effect) => Some(effect),
-            _ => None,
-        })
-    };
-    // A choice that is the whole body of "for each player" is that loop's.
-    (path.strip_suffix("/effects/0/steps/0").into_iter())
-        .chain([path])
-        .any(|step| effect(step).is_some_and(|effect| object_choice(effect).is_some()))
-}
-
 /// The choice of objects that the mention at `path`, the object an
 /// instruction acts on, reads, and which of its objects it names. The choice
 /// is the instruction before, past others that read it and leave the chosen
 /// objects where they are.
-pub(super) fn choice_read(
-    paths: &AbilityPaths<'_>,
-    path: &str,
-) -> Option<(String, StepResultRole)> {
+pub(super) fn choice_read(paths: &AbilityPaths<'_>, path: &str) -> Option<ResolvedRef> {
     let (sentence, rest) = path.rsplit_once("/steps/")?;
     let index = rest.split('/').next()?;
     let step = &format!("{sentence}/steps/{index}");
@@ -49,7 +31,8 @@ pub(super) fn choice_read(
     loop {
         let effect = paths.effect(&before)?;
         if let Some(printed) = object_choice(effect) {
-            return Some((format!("{before}{}", printed.at), role(&printed, what)?));
+            let part = part(&printed, what)?;
+            return Some(ResolvedRef::Past(part(format!("{before}{}", printed.at))));
         }
         let stays = matches!(effect, ast::Effect::PutCounters(_) | ast::Effect::Goad(_))
             || matches!(acted_operand(effect), Some(ast::ObjectRef::Rest(_)));
@@ -68,15 +51,12 @@ pub(super) fn choice_read(
 /// The choice of objects right before the instruction that mentions one of
 /// them at `path`, when the words agree with it in number and noun. Asked
 /// only after the block's other antecedents left the mention without one.
-pub(super) fn just_chosen(
-    paths: &AbilityPaths<'_>,
-    path: &str,
-) -> Option<(String, StepResultRole)> {
+pub(super) fn just_chosen(paths: &AbilityPaths<'_>, path: &str) -> Option<ResolvedRef> {
     let step = discourse::mode_step(path)?;
     let before = before(paths, step)?;
     let printed = object_choice(paths.effect(&before)?)?;
-    let role = role(&printed, paths.object(path)?)?;
-    Some((format!("{before}{}", printed.at), role))
+    let part = part(&printed, paths.object(path)?)?;
+    Some(ResolvedRef::Past(part(format!("{before}{}", printed.at))))
 }
 
 /// The choice "the chosen [noun]" at `path` names: the nearest one before it
@@ -119,10 +99,28 @@ fn before(paths: &AbilityPaths<'_>, step: &str) -> Option<String> {
 
 /// CR 608.2c: what `what` names of a choice: its rest, or the chosen
 /// objects when the mention agrees with the choice in number and noun.
-fn role(printed: &crate::rules::ObjectChoice<'_>, what: &ast::ObjectRef) -> Option<StepResultRole> {
+fn part(
+    printed: &crate::rules::ObjectChoice<'_>,
+    what: &ast::ObjectRef,
+) -> Option<fn(String) -> Past> {
+    if printed.pool().is_some() {
+        let number = match what {
+            ast::ObjectRef::Rest(_) => return Some(Past::Rest),
+            ast::ObjectRef::It(_) => true,
+            ast::ObjectRef::Them(_) => false,
+            ast::ObjectRef::That(that)
+                if that.filter.cls == Some(ast::ObjectFilterCls::Card)
+                    && crate::operands::present_fields(&that.filter) == ["cls"] =>
+            {
+                that.plural.is_none()
+            }
+            _ => return None,
+        };
+        return (number == printed.single()).then_some(Past::Picked);
+    }
     let filter = printed.filter()?;
     let agrees = match crate::operands::each_of(what).unwrap_or(what) {
-        ast::ObjectRef::Rest(_) => return Some(StepResultRole::Remainder),
+        ast::ObjectRef::Rest(_) => return Some(Past::Rest),
         ast::ObjectRef::It(_) => printed.single(),
         ast::ObjectRef::Them(_) => !printed.single(),
         ast::ObjectRef::That(that) => {
@@ -145,5 +143,5 @@ fn role(printed: &crate::rules::ObjectChoice<'_>, what: &ast::ObjectRef) -> Opti
         }
         _ => false,
     };
-    agrees.then_some(StepResultRole::Selection)
+    agrees.then_some(Past::Picked)
 }

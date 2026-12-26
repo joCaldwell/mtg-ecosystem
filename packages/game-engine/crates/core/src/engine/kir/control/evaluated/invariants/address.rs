@@ -305,15 +305,17 @@ fn validate_choose_binding(
             // CR 700.3a,c: the saved pile must be drawn entirely
             // from the public reveal, including after a move has begun.
             if node.separated().is_some()
-                && let SetExpr::Revealed { var: pool, .. } = from
-                && !matches!((task.bindings.get(pool), task.bindings.get(var)),
-                    (Some(Binding::Inspected { cards, shown_to: Shown::All }),
-                     Some(Binding::Inspected { cards: chosen, shown_to: Shown::All }))
+                && let Some(shown) = from.shown_cards()
+                && !matches!((task.bindings.get(&shown.var), task.bindings.get(var)),
+                    (Some(Binding::Inspected { cards, shown_to: Shown::All, .. }),
+                     Some(Binding::Inspected { cards: chosen, shown_to: Shown::All, .. }))
                     if chosen.iter().all(|id| cards.contains(id)))
             {
                 return Err("pile outside the revealed set".into());
             }
-            let kind = if matches!(from, SetExpr::Revealed { .. }) {
+            let kind = if from.shown_cards().is_some()
+                && matches!(chooser, kir::ChoiceBy::Decision { .. })
+            {
                 kir::RefKind::Inspected
             } else {
                 kir::RefKind::Pool
@@ -325,9 +327,9 @@ fn validate_choose_binding(
             domain: ChoiceDomain::Pile { set, .. },
             ..
         } => {
-            let kind = match set {
-                SetExpr::Revealed { .. } => kir::RefKind::Inspected,
-                _ => kir::RefKind::Pool,
+            let kind = match set.shown_cards() {
+                Some(_) => kir::RefKind::Inspected,
+                None => kir::RefKind::Pool,
             };
             scope.insert(*var, kind);
         }
@@ -445,19 +447,23 @@ fn validate_ancestor_binding(
             // CR 701.20e, 701.40a: a bound inspection shows its cards to
             // exactly the instruction's audience; an unshown prefix to
             // nobody.
-            let Some(Binding::Inspected { shown_to, .. }) = task.bindings.get(var) else {
+            let Some(Binding::Inspected {
+                shown_to, searched, ..
+            }) = task.bindings.get(var)
+            else {
                 return Err("missing inspection binding".into());
             };
             let shown = match visibility {
                 kir::InspectVisibility::Public => *shown_to == Shown::All,
                 kir::InspectVisibility::Unshown => *shown_to == Shown::Nobody,
+                kir::InspectVisibility::Private if viewer.is_group() => *shown_to == Shown::Own,
                 kir::InspectVisibility::Private => match txn.measured_player(prefix, viewer)? {
                     Resolved::Present(player) => *shown_to == Shown::Only(player),
                     // CR 800.4a: a departed viewer's look stays bound.
                     _ => matches!(shown_to, Shown::Only(player) if !txn.is_live(*player)),
                 },
             };
-            if !shown {
+            if !shown || *searched != matches!(source, kir::InspectSource::Search { .. }) {
                 return Err("inspection binding outside its audience".into());
             }
             scope.insert(*var, kir::RefKind::Inspected);
@@ -527,12 +533,9 @@ fn validate_scope_values(
             // CR 608.2d: distinct members, each given at least one.
             Some(Binding::Shares(shares)) => {
                 kind == kir::RefKind::Pool
-                    && shares
-                        .iter()
-                        .map(|(object, _)| object)
-                        .collect::<BTreeSet<_>>()
-                        .len()
-                        == shares.len()
+                    && (shares.iter().enumerate()).all(|(i, (member, _))| {
+                        shares[..i].iter().all(|(other, _)| other != member)
+                    })
                     && shares.iter().all(|(_, share)| *share >= Quantity::from(1))
             }
             None => false,

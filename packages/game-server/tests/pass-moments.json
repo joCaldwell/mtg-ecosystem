@@ -24,13 +24,20 @@
     {
       "name": "a yield on a monarch trigger passes a borrowed ability above it, and the pass names both",
       "stack": [
-        { "handle": "s0", "controller": 0, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t0", "ability": { "origin": "rule", "label": "The monarch draws a card" } } },
+        { "handle": "s0", "controller": 0, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t0", "ability": { "origin": "rule", "name": "The Monarch", "label": "The monarch draws a card" } } },
         { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "ability": { "handle": "a2", "source": { "announced": "o8", "current": null }, "oracle_id": "o-lender", "source_oracle_id": "o-borrower", "ability": { "ability": "printed", "index": 0 } } }
       ],
       "yields": [{ "until": { "kind": "object", "id": "s0", "covers": ["s0", "s2"] } }],
       "pass": true,
       "named": { "oracle_id": "o-lender", "source_oracle_id": "o-borrower" },
-      "until": { "label": "The monarch draws a card" }
+      "until": { "label": "The Monarch" }
+    },
+    {
+      "name": "a passed room keeps its own name and dungeon",
+      "stack": [{ "handle": "s0", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t0", "ability": { "origin": "room", "dungeon": "Dungeon", "room": "Hall", "label": "Draw a card." } } }],
+      "idle": true,
+      "pass": true,
+      "named": { "label": "Hall — Dungeon" }
     },
     {
       "name": "idle passes an opponent's spell while the only cast in hand is short",
@@ -57,7 +64,7 @@
     },
     {
       "name": "a yield on an emblem trigger passes an ability a token borrows above it, and the pass names both",
-      "object": { "handle": "o7", "oracle_id": "", "faces": null, "token": { "name": "Bear Token", "keywords": [], "creator_oracle_id": "o-bears" }, "granted_abilities": [{ "id": { "grant": "borrowed", "grantor": "o1", "static_ability": 0, "change": 0, "member": "o2", "position": { "kind": "activated", "index": 0 } }, "kind": "activated", "grantor_oracle_id": "o-lender" }] },
+      "object": { "handle": "o7", "oracle_id": "", "faces": null, "token": { "name": "Bear Token", "keywords": [], "creator_oracle_id": "o-bears" }, "granted_abilities": [{ "id": { "grant": "borrowed", "grantor": "o1", "static_ability": 0, "change": 0, "via": "o2", "member": "o2", "effect": null, "position": { "kind": "activated", "index": 0 } }, "kind": "activated", "grantor_oracle_id": "o-lender" }] },
       "stack": [
         { "handle": "s0", "controller": 0, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t0", "ability": { "origin": "emblem", "label": "Draw a card" } } },
         { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "ability": { "handle": "a2", "source": { "announced": "o7", "current": "o7" }, "oracle_id": "o-lender", "source_name": "Bear Token", "creator_oracle_id": "o-bears", "ability": { "ability": "printed", "index": 0 } } }

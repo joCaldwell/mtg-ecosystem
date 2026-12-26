@@ -91,8 +91,9 @@ impl RulesTxn {
         decision_id: u64,
         card: CardId,
         face: CardFace,
+        under: Option<mtg_view::Under<ObjectId>>,
     ) -> Result<(), String> {
-        play_land(self, player, decision_id, card, face)
+        play_land(self, player, decision_id, card, face, under)
     }
 
     // CR 500.5, 106.4: pools empty at each step/phase ending. CR 500-514:
@@ -280,16 +281,10 @@ fn main_phase_action_in_frame(txn: &RulesTxn, player: PlayerId, frame: &Frame) -
 }
 fn has_land_play_allowance(txn: &RulesTxn, player: PlayerId) -> Result<bool, String> {
     let turn = &txn.state.rules.turn;
-    let mut allowance = Quantity::from(1);
-    if txn.static_land_allowance(player, &mut allowance)? {
-        return Ok(true);
-    }
-    for effect in &txn.state.rules.effects {
-        if let Some(count) = effect.additional_land_plays(player, turn.number) {
-            allowance.add(count);
-        }
-    }
-    Ok(allowance > Quantity::from(i64::from(turn.lands_played)))
+    Ok(match txn.additional_land_plays(player)? {
+        None => true,
+        Some(more) => more >= Quantity::from(i64::from(turn.lands_played)),
+    })
 }
 fn validate_land_face(
     txn: &RulesTxn,
@@ -328,7 +323,8 @@ fn resolution_land_face(
         && (face.is_front() || root.layout == FaceLayout::ModalDoubleFaced)
         && definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
-        && txn.has_land_play_allowance(player)?)
+        && txn.has_land_play_allowance(player)?
+        && !txn.land_play_prohibited(player, current.zone)?)
 }
 fn validate_land_play_in_frame(
     txn: &RulesTxn,
@@ -373,7 +369,8 @@ fn playable_land_face(
     Ok(definition.characteristics.kind == CardKind::Land
         && definition.capabilities.contains(&Capability::LandPlayV1)
         && (object.zone == (Zone::Hand { owner: player })
-            || txn.may_play_land_with_permission(player, object, face)?))
+            || txn.may_play_land_with_permission(player, object, face)?)
+        && !txn.land_play_prohibited(player, object.zone)?)
 }
 fn play_land(
     txn: &mut RulesTxn,
@@ -381,10 +378,20 @@ fn play_land(
     decision_id: u64,
     card: CardId,
     face: CardFace,
+    under: Option<mtg_view::Under<ObjectId>>,
 ) -> Result<(), String> {
     txn.validate_land_face(player, card, face)?;
     let object = txn.object_id(card).ok_or("missing land source")?;
-    let permission = casting::land_permission(txn, player, txn.current(object)?, face)?;
+    let ways = casting::land_ways(txn, player, txn.current(object)?, face)?;
+    let permission = match ways.into_iter().find(|way| way.under == under) {
+        Some(way) => casting::recorded_land_permission(txn, way.id),
+        None if under.is_none() && txn.current(object)?.zone == (Zone::Hand { owner: player }) => {
+            None
+        }
+        None => return Err("missing or used play permission".into()),
+    };
+    let tapped =
+        casting::enters_tapped(txn, permission.as_ref(), player, txn.current(object)?, face)?;
     txn.begin_battlefield_entry(
         object,
         BatchCause::LandPlay {
@@ -395,7 +402,7 @@ fn play_land(
             permission,
         },
         Frame::Priority,
-        false,
+        tapped,
     )
 }
 fn transition_turn_step(txn: &mut RulesTxn) -> Result<(), String> {

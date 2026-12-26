@@ -78,6 +78,7 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
                 },
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::put_counters(
                 SetExpr::Pool {
@@ -101,7 +102,25 @@ pub(super) fn lower(
     if !matches!(who, ast::PlayerRef::You(_)) {
         return Err(step("keyword-action", &format!("{action}:actor")));
     }
-    repeated(cx, action, times, once)
+    repeated(cx, action, times, None, once)
+}
+
+/// CR 701.16a, 701.34a, 701.36a: each printed performance, "for each" of what
+/// it names. Another player only investigates.
+pub(super) fn action(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectVariant52,
+) -> Result<Instruction, Failure> {
+    let name = e.action.as_str();
+    let player = match &*e.who {
+        who if e.action == ast::EffectVariant52Action::Investigate => cx.doer(who)?,
+        ast::PlayerRef::You(_) => PlayerExpr::you(cx.context),
+        _ => return Err(step("keyword-action", &format!("{name}:actor"))),
+    };
+    let (times, each) = (e.times.as_deref(), e.for_each.as_deref());
+    repeated(cx, name, times, each, |cx| {
+        once(cx, e.action, player.clone())
+    })
 }
 
 /// CR 701.53a: "create an Incubator token that enters the battlefield with N
@@ -110,9 +129,9 @@ pub(super) fn incubate(
     cx: &mut StepCx<'_>,
     e: &ast::EffectIncubate,
 ) -> Result<Instruction, Failure> {
-    let controller = pilot_player(cx, &e.who)?;
+    let controller = cx.doer(&e.who)?;
     let amount = cx.number(&e.amount)?;
-    repeated(cx, "incubate", e.times.as_deref(), |_| {
+    repeated(cx, "incubate", e.times.as_deref(), None, |_| {
         kir::Node::Do(Verb::CreateTokens {
             controller: controller.clone(),
             parts: vec![kir::TokenPart {
@@ -124,7 +143,9 @@ pub(super) fn incubate(
             counters: vec![kir::EntryCounter {
                 counter: kir::CounterKind::PlusOnePlusOne,
                 amount: amount.clone(),
+                only: None,
             }],
+            attached: None,
         })
     })
 }
@@ -133,6 +154,7 @@ fn repeated(
     cx: &mut StepCx<'_>,
     action: &str,
     times: Option<&ast::Amount>,
+    each: Option<&ast::ObjectFilter>,
     once: impl Fn(&mut StepCx<'_>) -> kir::Node,
 ) -> Result<Instruction, Failure> {
     // CR 608.2c: a printed fixed count ("investigate twice", "proliferate
@@ -142,32 +164,37 @@ fn repeated(
     // address (core `TokenOrigin`). A later performance chooses anew and sees
     // what the earlier ones did; nothing is checked between them, since
     // state-based actions wait until the ability has resolved (CR 704.3).
+    let computed = match (times, each) {
+        (None, None) | (Some(ast::Amount::Fixed(_)), None) => None,
+        (Some(n), None) => Some(cx.number(n)?),
+        (n, Some(each)) => {
+            let one = ast::Amount::Fixed(Box::new(ast::AmountFixed { value: 1 }));
+            Some(super::tokens::amount(cx, n.unwrap_or(&one), Some(each))?)
+        }
+    };
+    // CR 608.2c, 608.2h, 107.1b: a computed count ("X times", "that many
+    // times") is read once as the action begins; the repeat performs one
+    // pass and then N - 1 more, each pass complete before the next, and
+    // N <= 0 performs none.
+    if let Some(n) = computed {
+        let body = once(cx);
+        return Ok(Instruction::Kernel {
+            source_block: cx.source_block,
+            node: kir::Node::Repeat {
+                body: Box::new(kir::Node::Seq(vec![body])),
+                again: kir::Cond::All { conditions: vec![] },
+                more: Some(Amount::Difference {
+                    minuend: Box::new(n),
+                    subtrahend: Box::new(Amount::fixed(1)),
+                }),
+            },
+        });
+    }
     let count = match times {
-        None => 1,
         Some(ast::Amount::Fixed(n)) if n.value >= 2 => usize::try_from(n.value)
             .map_err(|_| step("keyword-action", &format!("{action}:count")))?,
-        Some(ast::Amount::Fixed(_)) => {
-            return Err(step("keyword-action", &format!("{action}:count")));
-        }
-        // CR 608.2c, 608.2h, 107.1b: a computed count ("X times", "that many
-        // times") is read once as the action begins; the repeat performs one
-        // pass and then N - 1 more, each pass complete before the next, and
-        // N <= 0 performs none.
-        Some(n) => {
-            let n = cx.number(n)?;
-            let body = once(cx);
-            return Ok(Instruction::Kernel {
-                source_block: cx.source_block,
-                node: kir::Node::Repeat {
-                    body: Box::new(kir::Node::Seq(vec![body])),
-                    again: kir::Cond::All { conditions: vec![] },
-                    more: Some(Amount::Difference {
-                        minuend: Box::new(n),
-                        subtrahend: Box::new(Amount::fixed(1)),
-                    }),
-                },
-            });
-        }
+        Some(_) => return Err(step("keyword-action", &format!("{action}:count"))),
+        None => 1,
     };
     let mut nodes: Vec<kir::Node> = (0..count).map(|_| once(cx)).collect();
     let node = if count == 1 {
@@ -219,6 +246,7 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
             set: eligible.clone(),
             minimum: Amount::fixed(0),
             maximum: Amount::Count { set: eligible },
+            together: None,
         },
         body: Box::new(Node::ForEach {
             var: member.id(),
@@ -240,8 +268,8 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
                         )),
                         Node::Do(Verb::RemoveCounters {
                             from: SetExpr::One { object },
-                            counter: Some(CounterKind::Time),
-                            amount: Some(1.into()),
+                            counter: kir::CounterPick::Named(CounterKind::Time),
+                            amount: Some(Amount::fixed(1)),
                         }),
                     ],
                 },
@@ -253,21 +281,11 @@ pub(super) fn time_travel(cx: &mut StepCx<'_>) -> kir::Node {
     }
 }
 
-/// One performance of a keyword action by its controller.
-pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> kir::Node {
+/// One performance of a keyword action.
+fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action, player: PlayerExpr) -> kir::Node {
     use ast::EffectVariant52Action as Action;
-    let player = PlayerExpr::you(cx.context);
     match action {
-        Action::Investigate => kir::Node::Do(Verb::CreateTokens {
-            controller: player,
-            parts: vec![kir::TokenPart {
-                count: Amount::fixed(1),
-                token: kir::TokenSpec::Recipe(PredefinedToken::Clue.recipe().clone()),
-            }],
-            tapped: false,
-            attacking: None,
-            counters: vec![],
-        }),
+        Action::Investigate => one_token(player, PredefinedToken::Clue.recipe().clone()),
         // CR 701.36a-b, 608.2d: choose a creature token you control, then
         // create a token that's a copy of it; with none, nothing happens.
         Action::Populate => {
@@ -287,6 +305,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     ])),
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(kir::Node::Do(Verb::CreateTokens {
                     controller: player,
@@ -300,6 +319,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                 })),
                 keep: None,
             }
@@ -347,6 +367,7 @@ pub(super) fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action) -> k
                     set: holders.clone(),
                     minimum: Amount::fixed(0),
                     maximum: Amount::Count { set: holders },
+                    together: None,
                 },
                 body: Box::new(kir::Node::Choose {
                     var: players.id(),
@@ -446,19 +467,15 @@ pub(super) fn explore(
     let acting = cx.vars.bind();
     let actor = acting.id();
     let once = Node::explore(actor, cx.vars.bind().id(), object);
-    let node = match times {
-        None => each_in_turn(group, once),
-        Some(_) if group.is_some() => return Err(step("explore", "times")),
-        Some(n) => {
-            let n = crate::operands::fixed_count(n)
-                .filter(|n| *n > 0)
-                .ok_or_else(|| step("explore", "times"))?;
-            Node::Seq(vec![once; n as usize])
+    if times.is_some() {
+        if group.is_some() {
+            return Err(step("explore", "times"));
         }
-    };
+        return repeated(cx, "explore", times, None, |_| once.clone());
+    }
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node,
+        node: each_in_turn(group, once),
     })
 }
 
@@ -477,9 +494,7 @@ pub(super) fn connive(
     };
     let amount = match count {
         None => Amount::fixed(1),
-        Some(n) => Amount::fixed(
-            crate::operands::fixed_count(n).ok_or_else(|| step("connive", "amount"))? as i64,
-        ),
+        Some(n) => cx.number(n)?,
     };
     let discarded = cx.free_name();
     let body = Node::Seq(vec![
@@ -500,11 +515,11 @@ pub(super) fn connive(
             kir::CounterKind::PlusOnePlusOne,
             Amount::Count {
                 set: SetExpr::Past {
-                    of: kir::Past::Kept { id: discarded },
+                    of: kir::Past::Step { id: discarded },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::isnt(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             },
         )),
@@ -532,20 +547,22 @@ pub(super) fn monstrosity(
     cx: &mut StepCx<'_>,
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    use kir::{Cond, Node, ObjectDesignation};
+    use kir::{Cond, MarkName, Node};
     let on = SetExpr::One {
         object: Ref::Source,
     };
-    let designation = ObjectDesignation::Monstrous;
     let amount = match amount {
-        ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
+        ast::Amount::X(_) => cx.bound_x()?.unwrap_or_else(Amount::announced_x),
         fixed => Amount::Fixed {
             value: fixed_positive_amount(fixed)?,
         },
     };
     let already = Cond::Satisfies {
         object: Ref::Source,
-        filter: Pred(vec![Atom::Designated { designation }]),
+        filter: Pred(vec![Atom::Marked {
+            name: MarkName::Monstrous,
+            is: None,
+        }]),
     };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
@@ -559,10 +576,78 @@ pub(super) fn monstrosity(
                     kir::CounterKind::PlusOnePlusOne,
                     amount,
                 )),
-                Node::Do(Verb::DesignateObjects { on, designation }),
+                Node::Do(Verb::give_mark(on, MarkName::Monstrous)),
             ])),
             otherwise: None,
         },
+    })
+}
+
+/// CR 709.5f-g: unlock a locked half of a Room, or, where `lock` says so,
+/// lock an unlocked one. The player chooses which as it resolves.
+pub(super) fn turn_door(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    lock: bool,
+) -> Result<Instruction, Failure> {
+    use kir::{ChoiceBy, ChoiceDomain, MarkChange, MarkIs, MarkName, Node, SplitHalf};
+    const HALVES: [SplitHalf; 2] = [SplitHalf::Left, SplitHalf::Right];
+    let you = PlayerExpr::you(cx.context);
+    let halves = |on: &SetExpr| {
+        let change = |change| {
+            Node::Do(Verb::Mark {
+                on: kir::MarkHolder::Objects(on.clone()),
+                name: MarkName::Unlocked,
+                change,
+            })
+        };
+        let locks = HALVES.iter().filter(|_| lock).copied();
+        (HALVES.map(MarkChange::Unlock).into_iter())
+            .chain(locks.map(MarkChange::Lock))
+            .map(change)
+            .collect()
+    };
+    let node = match what {
+        ast::ObjectRef::Filter(room) if !lock => {
+            let mut set = cx.set(&room.filter, None)?;
+            let SetExpr::Matching { filter, .. } = &mut set else {
+                return Err(operand("object", "unlock-door"));
+            };
+            let locked = |half| {
+                Pred(vec![Atom::isnt(Atom::Marked {
+                    name: MarkName::Unlocked,
+                    is: Some(MarkIs::Half(half)),
+                })])
+            };
+            filter.0.push(Atom::AnyOf {
+                alternatives: HALVES.map(locked).to_vec(),
+            });
+            let chosen = cx.vars.bind();
+            let var = chosen.id();
+            let on = SetExpr::Pool {
+                pool: Ref::BoundVar { id: var },
+            };
+            Node::Choose {
+                var,
+                chooser: ChoiceBy::decision(you.clone()),
+                domain: ChoiceDomain::Objects {
+                    set,
+                    minimum: Amount::fixed(1),
+                    maximum: Amount::fixed(1),
+                    together: None,
+                },
+                body: Box::new(super::choices::either(cx, you, halves(&on))),
+                keep: None,
+            }
+        }
+        _ => {
+            let on = super::named::acts_on(cx, what, TargetRequirement::Permanent)?;
+            super::choices::either(cx, you, halves(&on))
+        }
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node,
     })
 }
 
@@ -576,6 +661,7 @@ fn one_token(controller: PlayerExpr, token: TokenRecipe) -> kir::Node {
         tapped: false,
         attacking: None,
         counters: vec![],
+        attached: None,
     })
 }
 
@@ -649,7 +735,7 @@ pub(super) fn blight(
     who: &ast::PlayerRef,
     amount: &ast::Amount,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, who)?;
+    let players = cx.doer(who)?;
     let amount = cx.number(amount)?;
     let member = cx.vars.bind();
     let chosen = cx.vars.bind();
@@ -676,6 +762,7 @@ pub(super) fn blight(
                 ])),
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(kir::Node::Do(Verb::put_counters(
                 SetExpr::Pool {
@@ -715,11 +802,11 @@ pub(super) fn recruit(cx: &mut StepCx<'_>) -> kir::Node {
         kir::Node::If {
             condition: kir::Cond::Exists {
                 set: SetExpr::Past {
-                    of: kir::Past::Kept { id: discarded },
+                    of: kir::Past::Step { id: discarded },
                     reached: None,
-                    filter: Pred(vec![Atom::NotType {
+                    filter: Pred(vec![Atom::isnt(Atom::Type {
                         kind: CardKind::Land,
-                    }]),
+                    })]),
                 },
             },
             then: Box::new(one_token(you, soldier)),
@@ -736,20 +823,113 @@ pub(super) fn airbend(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Inst
         return Err(step("airbend", "what"));
     }
     let exiled = cx.free_name();
-    let cast = Verb::GrantPlay {
-        what: SetExpr::Past {
-            of: kir::Past::Kept { id: exiled },
-            reached: Some(kir::ZoneExpr::Exile),
-            filter: Pred::default(),
+    let cards = SetExpr::Past {
+        of: kir::Past::Step { id: exiled },
+        reached: Some(kir::ZoneExpr::Exile),
+        filter: Pred::default(),
+    };
+    let you = PlayerExpr::you(cx.context);
+    let cast = Verb::Permit {
+        permit: kir::Permit {
+            who: kir::PermitHolder::Owner,
+            price: Some(kir::PlayPrice::instead(ManaCost::new(2, vec![]))),
+            ..kir::Permit::new(cards, you, kir::PlayAction::Cast)
         },
-        action: kir::PlayAction::Cast,
-        holder: kir::PlayHolder::Owner,
-        cost: Some(kir::PlayPrice::instead(ManaCost::new(2, vec![]))),
-        spend: None,
         until: kir::Until::Indefinite,
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Seq(vec![node.keep(exiled), kir::Node::Do(cast)]),
         source_block,
+    })
+}
+
+/// CR 701.66a: "target land you control becomes a 0/0 land creature with
+/// haste in addition to its other types. Put N +1/+1 counters on it. When
+/// that land dies or is put into exile, return it to the battlefield tapped
+/// under your control."
+pub(super) fn earthbend(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    amount: &ast::Amount,
+) -> Result<Instruction, Failure> {
+    use kir::{Change, EventPattern, Node};
+    let slot = printed_target(cx, what, TargetRequirement::Permanent)?;
+    let land = || SetExpr::One {
+        object: Ref::Target { slot, member: None },
+    };
+    let amount = cx.number(amount)?;
+    let zero = || Some(Amount::fixed(0));
+    let becomes = Verb::Continuous(kir::Lasting {
+        hold: kir::Fixed {
+            what: land(),
+            until: kir::Until::Indefinite,
+        },
+        changes: vec![
+            Change::AddTypes {
+                kinds: vec![CardKind::Land, CardKind::Creature],
+            },
+            Change::AddKeywords {
+                keywords: vec![KeywordAbility::Haste.into()],
+            },
+            Change::SetPowerToughness {
+                power: zero(),
+                toughness: zero(),
+            },
+        ],
+    });
+    let it = || {
+        Pred(vec![Atom::Is {
+            object: Ref::kept(0, kir::StepRole::Objects),
+        }])
+    };
+    let gone = EventPattern::AnyOf {
+        first: Box::new(EventPattern::Dies { object: it() }),
+        second: Box::new(EventPattern::LeavesBattlefield {
+            object: it(),
+            without_dying: false,
+            to: Some(kir::HistoryZone::Exile),
+        }),
+    };
+    let back = Verb::Move {
+        what: SetExpr::One {
+            object: Ref::EventObject {
+                role: kir::EventObjectRole::ZoneChangeSuccessor,
+            },
+        },
+        to: kir::Destination::Battlefield {
+            controller: PlayerExpr::you(Context::Triggered),
+            tapped: true,
+            counters: vec![],
+            attacking: None,
+            face: Default::default(),
+            attached: None,
+            changes: vec![],
+        },
+    };
+    let returns =
+        SpellProgram::instructions(SpellTiming::Instant).with_instructions([Instruction::Kernel {
+            source_block: cx.source_block,
+            node: Node::Do(back),
+        }]);
+    let watch = Node::Delayed {
+        ability: Box::new(TriggeredAbility::created(gone, returns)),
+        waits: kir::Waits::next(),
+        take: vec![kir::Take {
+            id: 0,
+            from: kir::Past::Target { slot, member: None },
+            is: Pred::default(),
+        }],
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: Node::Seq(vec![
+            Node::Do(becomes),
+            Node::Do(Verb::put_counters(
+                land(),
+                kir::CounterKind::PlusOnePlusOne,
+                amount,
+            )),
+            watch,
+        ]),
     })
 }

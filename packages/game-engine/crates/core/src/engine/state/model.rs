@@ -3,6 +3,7 @@
 use crate::engine::*;
 use mtg_contracts::kir::{PlayerCounterKind, PlayerCounters};
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectId {
@@ -65,11 +66,21 @@ impl StepCounts {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Player {
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
+    /// CR 702.179d: the turn whose loss of life last raised their speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_rose: Option<u64>,
     #[serde(default, skip_serializing_if = "tokens::quantity_is_zero")]
     pub temptations: Quantity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dungeon: Option<mtg_contracts::dungeons::Dungeon>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub completed: std::collections::BTreeMap<mtg_contracts::dungeons::DungeonName, u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub counters: PlayerCounters,
     #[serde(default, skip_serializing_if = "StepCounts::is_empty")]
@@ -110,6 +121,17 @@ impl Player {
     }
 }
 
+impl RulesTxn {
+    pub(in crate::engine) fn player(&self, player: PlayerId) -> &Player {
+        &self.state.rules.players[usize::from(player.0)]
+    }
+
+    pub(in crate::engine) fn player_mut(&mut self, player: PlayerId) -> &mut Player {
+        &mut self.rules_mut().players[usize::from(player.0)]
+    }
+}
+
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Card {
@@ -197,22 +219,27 @@ pub struct Object {
     /// spell's from its declaration.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bestowed: bool,
+    /// CR 702.151b: it was attached as an Equipment with reconfigure, so it
+    /// isn't a creature until it becomes unattached.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconfigured: bool,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
-    /// CR 702.109a, 608.3: haste granted to this incarnation by the resolving spell.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(in crate::engine) entry_haste: bool,
+    /// CR 608.3, 614.1c, 702.109a: the keywords this incarnation entered
+    /// with, or its resolving spell gave it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(in crate::engine) entered_with: BTreeSet<KeywordAbility>,
     pub attack_ready: bool,
     pub id: ObjectId,
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
+    /// CR 613.7: when it became suspected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspected_at: Option<u64>,
     pub tapped: bool,
 }
 impl StackInstance {
@@ -226,6 +253,7 @@ impl StackInstance {
 }
 /// CR 708.2a: how a face-down spell or permanent came to be face down,
 /// which decides how it may be turned face up.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceDown {
@@ -240,12 +268,16 @@ pub enum FaceDown {
     /// cost if it is a creature card (CR 701.40b) or for a printed
     /// face-down cost (CR 701.40c).
     Manifested,
+    /// CR 708.2a: turned or put face down by an effect that lists no values
+    /// and is neither manifest nor cloak.
+    Turned,
     /// CR 708.2: index into the game's immutable compiled listings.
     Listed(u32),
 }
 
 /// CR 122.1, 613.7c: every counter of one kind other than +1/+1 on a
 /// permanent shares the timestamp of the latest one put on it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterStack {
@@ -392,10 +424,6 @@ impl Object {
         }
         Ok(self.remove_counters(kind, amount))
     }
-    /// CR 701.54e: the effective designation does not depend on creature type.
-    pub(in crate::engine) fn ring_bearer(&self) -> bool {
-        self.present_on_battlefield() && self.designations.ring_bearer
-    }
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()
     }
@@ -444,6 +472,7 @@ impl StackDeparture {
 }
 
 /// CR 106.6a: one entry-counter rider, once per unit spent.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaEntryCounters {
@@ -452,6 +481,7 @@ pub struct ManaEntryCounters {
     pub units: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaidPermanent {
@@ -463,9 +493,13 @@ pub(in crate::engine) struct PaidPermanent {
 /// What a paid cost did that nothing else on the entry keeps. Chosen
 /// objects stay in `chosen_payment`, convoke in `convoked_by`, an announced
 /// counter removal in `counter_removal`; life and loyalty are the locked terms.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct StackPaymentReceipt {
+    /// CR 607.2q: the exile incarnations paid by this spell and their actual moves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exiles: Vec<(ObjectId, crate::engine::OccurrenceId)>,
     /// CR 702.126a: the artifacts tapped to improvise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub improvised: Vec<PaidPermanent>,
@@ -480,10 +514,14 @@ pub(in crate::engine) struct StackPaymentReceipt {
 
 impl StackPaymentReceipt {
     pub(in crate::engine) fn is_empty(&self) -> bool {
-        self.improvised.is_empty() && self.waterbent.is_empty() && self.counters.is_empty()
+        self.exiles.is_empty()
+            && self.improvised.is_empty()
+            && self.waterbent.is_empty()
+            && self.counters.is_empty()
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::engine) struct PaidCounters {
@@ -498,6 +536,7 @@ pub(in crate::engine) struct PaidCounters {
     pub on: Option<PaidPermanent>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackInstance {

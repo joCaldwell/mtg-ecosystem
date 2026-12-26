@@ -194,7 +194,8 @@ impl RulesTxn {
                         },
                         loyalty_used_turn: None,
                         counters: vec![],
-                        designations: Default::default(),
+                        marks: Default::default(),
+                        suspected_at: None,
                         transforms: 0,
                         exile_permission: None,
                         face_down: None,
@@ -202,9 +203,10 @@ impl RulesTxn {
                         copy_ends: None,
                         merged: Vec::new(),
                         bestowed: false,
+                        reconfigured: false,
                         marked_damage: Quantity::zero(),
                         deathtouch_damage: false,
-                        entry_haste: false,
+                        entered_with: BTreeSet::new(),
                         attack_ready: c.zone == Zone::Battlefield,
                         id: ObjectId {
                             face: Default::default(),
@@ -240,10 +242,14 @@ impl RulesTxn {
                 room: capacities::ROOMS[0],
                 players: (seating.all())
                     .map(|player| Player {
+                        marks: Marks::default(),
                         temptations: Quantity::zero(),
+                        dungeon: None,
+                        completed: Default::default(),
                         counters: BTreeMap::new(),
                         steps: StepCounts::default(),
                         failed_draw: false,
+                        speed_rose: None,
                         life: prepared.config.initial_life(player),
                         mana: ManaUnits::new(),
                         status: PlayerStatus::Live,
@@ -267,7 +273,6 @@ impl RulesTxn {
                 next_event_sequence: 0,
                 cold: Shared::new(ColdRules {
                     turn_order: TurnOrder::from_seat(PlayerId(0)),
-                    mana_ability_uses: Shared::default(),
                     activation_uses: Shared::default(),
                     trigger_uses: Shared::default(),
                     action_uses: Shared::default(),
@@ -318,10 +323,8 @@ impl RulesTxn {
                     simultaneous_losses: false,
                     losing_players: vec![],
                     cards: Arc::new(cards),
-                    monarch: None,
                     day_night: None,
                     previous_turn_owner: None,
-                    citys_blessing: BTreeSet::new(),
                     cast_uses: seating.seats(|_| vec![]),
                     commanders: Shared::new(CommanderLedger::new()),
                     commander_returns: BTreeSet::new(),
@@ -378,7 +381,7 @@ impl RulesTxn {
             board::load(&mut game, &loaded)?;
             day_night::follow(&mut game)?;
         }
-        game.grant_ascend()?;
+        marks::grant_automatic(&mut game)?;
         game.refresh_visibility()?;
         Ok(game)
     }

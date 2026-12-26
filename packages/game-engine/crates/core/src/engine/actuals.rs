@@ -28,6 +28,7 @@ pub(super) use publish::unordered_visibility_order;
 
 /// One semantic member of an occurrence. Member indices carry no public
 /// order; they only distinguish simultaneous members of one occurrence.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EventId {
@@ -114,26 +115,25 @@ pub struct Origin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplacementKey {
-    /// A printed static ability or an effect an instruction installed.
+    /// A static ability or an effect an instruction installed.
     Effect { effect: EffectKey },
     /// A game rule about a zone change.
     Rule { rule: MoveRule },
 }
 
 impl ReplacementKey {
-    pub fn static_ability(source: ObjectId, ability: u32) -> Self {
+    pub fn static_ability(ability: StaticKey) -> Self {
         Self::Effect {
-            effect: EffectKey::StaticAbility { source, ability },
+            effect: EffectKey::StaticAbility { ability },
         }
     }
 
-    /// The permanent or card whose static ability this is, and its index
-    /// among that object's current static abilities.
-    pub fn as_static(&self) -> Option<(ObjectId, u32)> {
+    /// The static ability this is.
+    pub fn as_static(&self) -> Option<StaticKey> {
         match self {
             Self::Effect {
-                effect: EffectKey::StaticAbility { source, ability },
-            } => Some((*source, *ability)),
+                effect: EffectKey::StaticAbility { ability },
+            } => Some(*ability),
             _ => None,
         }
     }
@@ -176,19 +176,22 @@ pub enum CounterHolder {
 }
 
 /// The operation that proved the placer of a committed counter addition.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CounterPlacementRoute {
     Instruction,
     MainPhaseLore,
     Entry,
-    Megamorph,
+    /// CR 614.1e, 702.37b: put as the permanent turned face up.
+    TurnUp,
     Cost,
     Damage,
 }
 
 /// The settled change of one kind on one holder. The prior is zero on
 /// entry (CR 122.6, 400.7); the entry link names the new incarnation's event.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CounterChange {
@@ -224,6 +227,7 @@ impl CounterChange {
 
 /// A settled life change. Damage and lifelink retain their cause on the
 /// containing member, and each lifelink source produces its own gain.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifeChange {
@@ -263,6 +267,7 @@ impl LifeChange {
 pub enum DrawStatus {
     Completed,
     Replaced,
+    /// The library was empty, or a rule says the player can't draw.
     Failed,
 }
 
@@ -463,6 +468,7 @@ impl ActualRef {
 
 /// Exact history rows produced by committed actuals, also used by CR 734.1
 /// to remove only the history made by a reversed payment.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LedgerDelta {

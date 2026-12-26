@@ -189,7 +189,7 @@ fn partition_operands<'txn>(
                 amount,
                 destination,
             },
-        )) = verb.evaluated()
+        )) = verb.row().evaluated
     {
         return Ok((player, amount, destination));
     }

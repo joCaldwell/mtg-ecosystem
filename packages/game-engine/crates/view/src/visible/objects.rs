@@ -1,70 +1,11 @@
 use super::*;
 
-/// Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).
-#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ObjectDesignations {
-    /// CR 717.2b,d: absent is level one, never a copiable value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub class_level: Option<u8>,
-    pub monstrous: bool,
-    /// CR 723.3a: the permanent has the prepared designation.
-    pub prepared: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ring_bearer: bool,
-    pub goaders: Vec<PlayerId>,
-    /// CR 701.43a: the players who exerted it, sorted. It won't untap during
-    /// the next untap step of each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub exerted: Vec<PlayerId>,
-    /// CR 709.5c: the Room's unlocked doors, sorted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unlocked: Vec<DoorHalf>,
-}
-
-impl ObjectDesignations {
-    pub fn is_empty(&self) -> bool {
-        self.class_level.is_none()
-            && !self.monstrous
-            && !self.prepared
-            && !self.ring_bearer
-            && self.goaders.is_empty()
-            && self.exerted.is_empty()
-            && self.unlocked.is_empty()
-    }
-    pub fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> bool {
-        use mtg_contracts::kir::Cmp;
-        let current = self.class_level.unwrap_or(1);
-        match cmp {
-            Cmp::Exactly => current == level,
-            Cmp::AtLeast => current >= level,
-            Cmp::AtMost => current <= level,
-        }
-    }
-    pub fn has(&self, designation: mtg_contracts::kir::ObjectDesignation) -> bool {
-        use mtg_contracts::kir::ObjectDesignation::*;
-        match designation {
-            Monstrous => self.monstrous,
-            Prepared => self.prepared,
-            RingBearer => self.ring_bearer,
-            Goaded => !self.goaders.is_empty(),
-            Unlocked { half } => self.unlocked.contains(&DoorHalf::from(half)),
-            // A permanent is not in exile.
-            Exiled { .. } => false,
-        }
-    }
-    pub fn valid(&self, zone: Zone, seats: usize) -> bool {
-        (zone == Zone::Battlefield || self.is_empty())
-            && !matches!(self.class_level, Some(0 | 1))
-            && [&self.goaders, &self.exerted].into_iter().all(|players| {
-                players.windows(2).all(|p| p[0] < p[1])
-                    && players.iter().all(|p| (p.0 as usize) < seats)
-            })
-            && self.unlocked.windows(2).all(|h| h[0] < h[1])
-    }
-}
+/// What a permanent or a player has become.
+pub type Mark = mtg_contracts::marks::Mark<PlayerId>;
+pub type Marks = mtg_contracts::marks::Marks<PlayerId>;
 
 /// CR 122.1: how many counters of one kind a permanent has.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCounter {
@@ -129,6 +70,7 @@ pub struct VisibleChoice {
 
 /// The printed parts of a double-faced, adventurer or split card. Available
 /// only when the viewer can identify the card (CR 712.4-5).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleFaces {
@@ -143,6 +85,7 @@ pub struct VisibleFaces {
 
 /// CR 702.143a, 716.3d: the designation an exiled card carries and the
 /// player it lets play the card; public to every seat.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleExilePermission {
@@ -153,6 +96,7 @@ pub struct VisibleExilePermission {
     pub after_turn: Option<u64>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleKeywordChanges {
@@ -202,7 +146,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// CR 602.5b, 702.177a: the activated abilities, mana abilities
     /// included, this permanent has now that can be used only once while it
     /// is this permanent, used or not, and any other it can't use again this
-    /// turn. Public to every player.
+    /// turn; then the modes that can be chosen only once, by the same rule.
+    /// Public to every player.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limited_abilities: Vec<VisibleLimitedAbility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,8 +184,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
     /// CR 604.1: this battlefield permanent's printed static abilities that
     /// function there, one row per printed line; public like its text. A row
-    /// says the line is printed, not that its condition holds. None for any
-    /// other zone, or a face-down, phased-out or ability-less permanent.
+    /// says the line is printed; its `holds`, whether its condition holds.
+    /// None for any other zone, or a face-down, phased-out or ability-less permanent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statics: Vec<VisibleStatic>,
     /// CR 707.9a: activated abilities this permanent's copiable values
@@ -322,8 +267,9 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     pub owner: PlayerId,
     pub controller: PlayerId,
     pub zone: Zone,
-    #[serde(default, skip_serializing_if = "ObjectDesignations::is_empty")]
-    pub designations: ObjectDesignations,
+    /// CR 701.15, 701.37, 707.2: what it has become, which is no copiable value.
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     pub tapped: bool,
 }
 
@@ -347,7 +293,7 @@ impl<H, E> VisibleObject<H, E> {
             CounterKind::PlusOnePlusOne => self.plus_one_counters.clone(),
             CounterKind::Loyalty => self.loyalty_counters.clone(),
             _ => {
-                let label = counter_kind_label(kind);
+                let label = kind.name();
                 self.counters
                     .iter()
                     .find(|c| c.kind == label)
@@ -415,7 +361,7 @@ impl<H, E> VisibleObject<H, E> {
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
-            designations: self.designations,
+            marks: self.marks,
             tapped: self.tapped,
         }
     }
@@ -472,7 +418,7 @@ impl<H, E> VisibleObject<H, E> {
             owner: self.owner,
             controller: self.controller,
             zone: self.zone,
-            designations: self.designations.clone(),
+            marks: self.marks.clone(),
             tapped: self.tapped,
         }
     }
@@ -496,6 +442,7 @@ pub struct VisibleEmblem {
 /// CR 605.3b, 611.3a: what the whole text of a permanent's copiable values
 /// may change about the mana a payment makes, whether or not that text is
 /// active now.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManaText {
@@ -531,11 +478,17 @@ pub struct VisibleToken {
 
 /// One printed static line of an object: `index` is the first of the
 /// object's static abilities that line printed (`EffectKey::StaticAbility`).
+/// CR 611.3a: `holds` says whether its "as long as" holds now. Absent for a
+/// line with no condition or more than one, and where the answer could tell
+/// this viewer something hidden from them (CR 400.2, 708.5).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleStatic {
     pub index: u32,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds: Option<bool>,
 }
 
 /// CR 707.9a: where a copy-gained ability is defined on its face.
@@ -563,11 +516,17 @@ pub enum LimitedAbilityId {
     Activated { index: u32 },
     /// The index of `ActivatedAbilityIdentity::Gained`.
     Gained { index: u32 },
+    /// CR 602.5c: the index in this viewer's list of granted abilities.
+    Granted { index: u32 },
     /// The index of `ManaAbilityIdentity::Printed`.
     Mana { index: u32 },
+    /// CR 607.2d: a mode, from zero as printed, of the modal ability that
+    /// keeps what it chose under `link`.
+    Mode { link: u32, index: u32 },
 }
 
-/// CR 602.5b, 702.177a: an ability with a limit on how often it is used.
+/// CR 602.5b, 607.2d, 702.177a: an ability or mode with a limit on how often it is used.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleLimitedAbility {
@@ -577,7 +536,8 @@ pub struct VisibleLimitedAbility {
     pub once: bool,
     /// Whether it can't be used again within its limit.
     pub used: bool,
-    /// The line it is printed in, without its reminder text.
+    /// The line it is printed in, without its reminder text; for a mode, its
+    /// own line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }

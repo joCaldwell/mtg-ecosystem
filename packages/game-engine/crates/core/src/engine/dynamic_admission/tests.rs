@@ -1,5 +1,7 @@
 //! Dynamic admission witnesses; test-only, outside the engine build identity.
 use super::*;
+use mtg_contracts::format::{FormatId, formats};
+use std::sync::LazyLock;
 
 fn facts(types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {
     named("Fixture", types, text, kws)
@@ -7,7 +9,8 @@ fn facts(types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {
 fn named(name: &str, types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {
     let j = serde_json::json!({
         "name": name, "layout": "normal", "type_line": types, "oracle_text": text,
-        "keywords": kws, "color_identity": ["W"], "legalities": {"commander": "legal"},
+        "keywords": kws, "color_identity": ["W"],
+        "legalities": formats().iter().map(|row| (&row.legality, "legal")).collect::<BTreeMap<_, _>>(),
     });
     BulkCardFacts::from_source(&j).unwrap()
 }
@@ -92,10 +95,10 @@ fn mixed_roster() -> DynamicPodTemplate<'static> {
         .retain(|d| rows.iter().flatten().any(|r| r.oracle_id == d.oracle_id));
     DynamicPodTemplate::new_for_test(
         &ART,
+        cfg.format,
         decks,
         ValidatedCatalog::new(proj).unwrap(),
         "test-bulk".into(),
-        policy().unwrap().digest.clone(),
     )
 }
 
@@ -175,31 +178,17 @@ fn dynamic_pairing_and_headless_tier_policy() {
         facts("Creature — Time Lord Doctor", "", &[]),
     ];
     assert!(bad.iter().all(|b| pairing(&comp, b).is_none()));
-    let dig = policy().unwrap().digest.clone();
-    assert_eq!(
-        dig,
-        digest(&(ADMISSION_DOMAIN, POLICY_SHA256, HEADLESS_TIER)).unwrap()
-    );
-    assert_ne!(
-        dig,
-        digest(&(
-            "commander-dynamic-pair-admission-v3",
-            POLICY_SHA256,
-            HEADLESS_TIER
-        ))
-        .unwrap()
-    );
     let cat = Catalog::read(include_str!(
         "../../../../../tests/fixtures/expected-composition-ir.json"
     ))
     .unwrap();
-    let (names, mut below) = (BTreeMap::new(), 0);
+    let mut below = 0;
     for def in &cat.definitions {
         let tiers = mtg_contracts::kir::definition_tiers(def).unwrap();
         assert!(tiers.admits(HEADLESS_TIER));
         below += usize::from(!tiers.admits(mtg_contracts::kir::ExecutionTier::HeadlessQualified));
         let mut issues = vec![];
-        inspect_definition(def, None, 1, &names, &mut issues);
+        inspect_definition(def, None, &mut issues);
         assert!(
             issues
                 .iter()
@@ -321,7 +310,7 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
     let mut rev = rows.clone();
     rev.iter_mut().for_each(|d| d.reverse());
     let open = |r: &Seats<Vec<DynamicDeckEntry>>| {
-        let pod = DynamicPodTemplate::admit(&art, r)
+        let pod = DynamicPodTemplate::admit(&art, FormatId::of_fixed_profiles(), r)
             .unwrap()
             .prepare(c0, [0; 32], 0)
             .unwrap();
@@ -335,11 +324,11 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
     let mut gap = rows.clone();
     gap[3][1].oracle_id = "00000000-0000-0000-0000-000000000000".into();
     assert!(matches!(
-        DynamicPodTemplate::admit(&art, &gap),
+        DynamicPodTemplate::admit(&art, FormatId::of_fixed_profiles(), &gap),
         Err(DynamicAdmissionError::DeckGaps { .. })
     ));
 
-    let base = DynamicPodTemplate::admit(&art, &rows).unwrap();
+    let base = DynamicPodTemplate::admit(&art, FormatId::of_fixed_profiles(), &rows).unwrap();
     let rm = &rows[0]
         .iter()
         .find(|r| r.role == DeckRole::Main && r.quantity == 1)
@@ -485,7 +474,7 @@ fn a_board_is_inspected_against_the_compiled_archive() {
     let board = |top: &str| -> BoardStart {
         let seat = serde_json::json!({
             "life": Quantity::from(40), "starting_life": Quantity::from(40),
-            "counters": {}, "mana": {}, "citys_blessing": false,
+            "counters": {}, "mana": {}, "marks": none,
             "ring_temptations": zero, "commanders": none, "hand": none,
             "library": [], "graveyard": none, "exile": none, "command": none, "unexplained": none,
         });
@@ -498,7 +487,7 @@ fn a_board_is_inspected_against_the_compiled_archive() {
         }
         serde_json::from_value(serde_json::json!({
             "seats": seats, "active": 0, "turn": 1, "round": 1, "step": TurnStep::PrecombatMain,
-            "lands_played": 0, "monarch": null, "battlefield": none, "unexplained": none,
+            "lands_played": 0, "battlefield": none, "unexplained": none,
         }))
         .unwrap()
     };

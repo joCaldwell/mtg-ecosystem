@@ -144,11 +144,10 @@ fn agitator_ant_goads_what_each_player_chose_to_grow() {
         "ctr 0:+1=0; ctr 2:+1=2; ctr 3:+1=0; ctr 4:+1=2; hand 0=0",
     );
     let goaded = |g: &Game, card| {
-        !g.current(g.obj(card))
+        g.current(g.obj(card))
             .unwrap()
-            .designations
-            .goaders
-            .is_empty()
+            .marks
+            .has(mtg_core::testkit::MarkName::Goaded)
     };
     assert_eq!(
         [0, 2, 3, 4].map(|card| goaded(&g, card)),
@@ -188,8 +187,8 @@ fn promise_of_loyalty_binds_each_kept_creature_while_it_has_its_counter() {
         theirs.target_handles = ours.target_handles.clone();
     });
     let elsewhere = forge(&|g| {
-        if let ResolvedEffectKind::Combat { rules, .. } = &mut g.state.rules.effects[1].kind
-            && let CombatRule::Declare { other, .. } = &mut rules[0]
+        if let ResolvedEffectKind::Rule { bound, .. } = &mut g.state.rules.effects[1].kind
+            && let CombatRule::Declare { other, .. } = &mut bound.combat[0]
         {
             *other = CombatOther::player(BoundPlayer::Is(PlayerId(2)));
         }

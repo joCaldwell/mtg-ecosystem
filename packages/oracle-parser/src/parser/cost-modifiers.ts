@@ -6,13 +6,11 @@ import type { Amount, Condition, CostModification, CostModificationOccurrence, C
 import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { Cursor } from "./cursor.ts";
-import { isPluralPlayerRef, isTargetedPlayerRef, parseAmount, parseCondition, parseCounterSpec, parseDuration, parseObjectRef, parsePlayerRef, parsePossessivePlayer, parseZoneRef } from "./refs.ts";
-import { parseCommanderCastUnit, parseEnergySpentUnit, parseHistoryUnit, parseTimesCastUnit } from "./history-amounts.ts";
-import { parseUnitQuantity } from "./quantities.ts";
-import { parseAttackedPlayerUnit, parseOpponentUnit } from "./player-counts.ts";
+import { isTargetedPlayerRef, parseAmount, parseCondition, parseDuration, parseObjectRef, parsePlayerRef, parseZoneRef } from "./refs.ts";
+import { parseUnit } from "./units.ts";
 import { parseTargetedUnit, parseTargetedValue } from "./cost-target-units.ts";
 import { parseEligibleCardRef } from "./permissions.ts";
-import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
+import { looksBackAtCombat } from "./happened.ts";
 
 type Modifier = Extract<StaticEffect, { static: "cost-modification" }>;
 
@@ -225,45 +223,14 @@ function parseEachMultiplier(c: Cursor, payee: TargetCountOwner, ownCost = false
       return { amount: "target-count", of: payee, ...(beyond ? { beyond: 1 } : {}) };
     });
     if (targets) return targets;
-    // CR 700.8a: the game computes the size of a party (zero to four); it is
-    // not a count of the Clerics, Rogues, Warriors, and Wizards you control.
-    const party = c.attempt((c): Amount | null => c.words("each", "creature", "in", "your", "party")
-      ? { amount: "party-size", who: { player: "you" } } : null);
-    const aggregate = party ?? c.attempt(c => c.word("each") !== null
-      ? parseAggregateCount(c, { parseObjectRef }, { singular: true }) : null);
-    const counterCount = aggregate ? null : c.attempt((c): Amount | null => {
-      if (c.word("each") === null || c.isWord("different", "kind", "type", "color")) return null;
-      const counter = c.isWord("counter", "counters") ? "any" : parseCounterSpec(c);
-      if (!counter || c.word("counter", "counters") === null) return null;
-      if (c.words("you", "have")) return { amount: "counter-count", counter, on: { player: "you" } };
-      // "for each counter removed this way": the counters an additional cost
-      // of this same spell removed (CR 118.8, 601.2f).
-      if (ownCost && c.words("removed", "this", "way")) return { amount: "event-quantity", event: "counter-removal", counter, scope: "this-way" };
-      // "Each counter among <group>": one unit per counter over the whole
-      // group (CR 122.1); counters sit on permanents and on players.
-      if (c.word("among") !== null) {
-        if (c.words("players", "and", "permanents")) return { amount: "plus", a: { amount: "counter-count", counter, on: { player: "each-player" }, total: true },
-          b: { amount: "counter-count", counter, on: { ref: "each", filter: { cls: "permanent" } } } };
-        const among = parseObjectRef(c);
-        return among && (among.ref === "each" || among.ref === "all") ? { amount: "counter-count", counter, on: among } : null;
-      }
-      if (c.word("on") === null) return null;
-      const on = parsePlayerRef(c) ?? parseObjectRef(c);
-      return on ? { amount: "counter-count", counter, on } : null;
-    });
-    // Units that are not current objects: what players did this turn, life
-    // gained or lost (one unit per 1 life), and the number of opponents.
-    const history = aggregate || counterCount ? null : c.attempt((c): Amount | null => {
-      if (c.word("each") === null) return null;
-      if (c.words("opponent", "you", "have")) return { amount: "opponent-count", who: { player: "you" } };
-      return parseAttackedPlayerUnit(c) ?? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) ?? parseHistoryUnit(c) ?? parseCommanderCastUnit(c) ?? parseEnergySpentUnit(c) ?? parseTimesCastUnit(c, false, { ref: "affected-object" }) ?? parseUnitQuantity(c, { parseObjectRef, parsePlayerRef, parsePossessivePlayer, isPluralPlayerRef });
-    });
-    const each = aggregate || counterCount || history ? null : parseEligibleCardRef(c, { distributive: true });
+    const unit = c.attempt(c => c.word("each") !== null ? parseUnit(c, { it: { ref: "affected-object" } }) : null);
+    // "For each counter removed this way": the counters an additional cost of
+    // this same spell removed (CR 118.8, 601.2f).
+    if (unit?.amount === "event-quantity" && unit.event === "counter-removal" && !ownCost) return null;
+    const each = unit ? null : parseEligibleCardRef(c, { distributive: true });
     let result: Amount;
-    if (aggregate) result = aggregate;
-    else if (counterCount) result = counterCount;
-    else if (history) result = history;
-    else if (each?.ref === "each" && !hasCombatHistory(each.filter)) result = { amount: "count", of: each.filter };
+    if (unit) result = unit;
+    else if (each?.ref === "each" && !looksBackAtCombat(each.filter)) result = { amount: "count", of: each.filter };
     else return null;
     if (c.attempt(c => c.word("and") !== null && c.isWord("each") ? true : null)) {
       const next = parseEachMultiplier(c, payee, ownCost);
@@ -297,10 +264,10 @@ function parseCostModificationSentence(c: Cursor, mode: SentenceMode): ParsedSen
     let condition: Condition | undefined;
     if (mode !== "effect" && c.words("during", "your", "turn")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "your-turn" };
+      condition = { condition: "turn", who: { player: "you" } };
     } else if (mode !== "effect" && c.words("during", "turns", "other", "than", "yours")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "not-your-turn" };
+      condition = { condition: "not", of: { condition: "turn", who: { player: "you" } } };
     }
     const start = c.pos;
     let marker = start;
@@ -363,7 +330,7 @@ function parseCostModificationSentence(c: Cursor, mode: SentenceMode): ParsedSen
       scope = parseScope(subject, action, mode === "effect", mode === "static" ? turn : undefined);
       if (scope && turn.yourTurn) {
         if (condition) return null;
-        condition = { condition: "your-turn" };
+        condition = { condition: "turn", who: { player: "you" } };
       }
     }
     if (!scope) return null;
@@ -419,7 +386,7 @@ function parseCostModificationSentence(c: Cursor, mode: SentenceMode): ParsedSen
         continue;
       }
       if (c.words("during", "your", "turn")) {
-        const next: Condition = { condition: "your-turn" };
+        const next: Condition = { condition: "turn", who: { player: "you" } };
         condition = condition ? { condition: "all-of", conditions: [condition, next] } : next;
         continue;
       }
@@ -614,6 +581,7 @@ function parseOwnCostModifications(c: Cursor, mode: "activation" | "additional-c
     })) {
       // Several adjustments stated together each apply on their own.
       const split = splitStatedAdjustments(c, mode);
+      const start = c.pos;
       const runs = split ? split.parts.map(part => new Cursor(part)) : [c];
       for (const run of runs) {
         const parsed = parseCostModificationSentence(run, mode)?.effect;
@@ -622,9 +590,12 @@ function parseOwnCostModifications(c: Cursor, mode: "activation" | "additional-c
         const effect = parsed.static === "conditional" ? parsed.effect : parsed;
         if (effect.static !== "cost-modification") return null;
         const { static: _static, scope: _scope, ...adjustment } = effect;
-        modifications.push({ ...adjustment, ...(condition ? { condition } : {}) });
+        modifications.push(c.mark({ ...adjustment, ...(condition ? { condition } : {}) }, start));
       }
-      if (split) c.pos = split.end;
+      if (split) {
+        c.pos = split.end;
+        for (const adjustment of modifications) c.mark(adjustment, start);
+      }
     }
     return modifications.length ? modifications : null;
   });

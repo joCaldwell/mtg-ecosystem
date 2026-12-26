@@ -5,6 +5,7 @@ use crate::query::production::{mana_text, may_change_itself};
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GrantedRow {
+    pub(super) limited: Option<(bool, bool)>,
     pub(super) kind: mtg_view::GrantedAbilityKind,
     pub(super) text: Option<String>,
     pub(super) grantor_oracle_id: Option<String>,
@@ -23,7 +24,7 @@ pub(super) struct ObjectCore {
     pub(super) printed_abilities_lost: bool,
     pub(super) basic_land_types_set: bool,
     pub(super) granted: Vec<(ability_layers::GrantKey, GrantedRow)>,
-    pub(super) statics: Vec<mtg_view::VisibleStatic>,
+    pub(super) statics: Vec<static_rows::StaticRow>,
     pub(super) restrictions: Vec<mtg_view::VisibleCreatureRestriction>,
     pub(super) activation_bans: Vec<mtg_view::VisibleActivationBan>,
     pub(super) token: Option<VisibleToken>,
@@ -35,7 +36,7 @@ pub(super) struct ObjectCore {
     pub(super) limited_abilities: Vec<mtg_view::VisibleLimitedAbility>,
     pub(super) characteristics: mtg_view::VisibleCharacteristics,
     pub(super) names: Vec<String>,
-    pub(super) designations: mtg_view::ObjectDesignations,
+    pub(super) marks: Marks,
 }
 
 impl RulesTxn {
@@ -186,7 +187,6 @@ pub(super) fn visible_components(
     if object.merged.is_empty() {
         return Ok(vec![]);
     }
-    let face_down = object.face_down_component();
     let copy = txn.effective_copy(object);
     let host = (object.id.card, object.face());
     // CR 613.2a: a later copy effect leaves no component its own values.
@@ -203,7 +203,7 @@ pub(super) fn visible_components(
         (!labels.text.is_empty()).then(|| labels.text.clone())
     };
     let row = |id: &ObjectId| {
-        let face_down = face_down == Some(*id);
+        let face_down = object.hides(*id);
         let named = !face_down || txn.component_visible(viewer, object);
         let rules = &txn.state.rules;
         let card = rules.cards.get(&id.card).ok_or("missing component")?;
@@ -370,6 +370,24 @@ fn quality_difference(left: &[Pred], right: &[Pred]) -> Vec<Pred> {
     difference
 }
 
+/// CR 708.2, 708.5: a face-down token says only that it is one to a player
+/// who may not look at it.
+pub(super) fn shown_token(
+    object: &Object,
+    token: Option<VisibleToken>,
+    identified: bool,
+) -> Option<VisibleToken> {
+    token.map(|token| match object.face_down {
+        Some(_) if !identified => VisibleToken {
+            name: String::new(),
+            keywords: vec![],
+            predefined: None,
+            creator_oracle_id: None,
+        },
+        _ => token,
+    })
+}
+
 fn object_core(
     txn: &RulesTxn,
     object: &Object,
@@ -482,7 +500,7 @@ fn object_core(
         };
         let fmt_q = |qs: &[Pred]| -> Vec<String> {
             qs.iter()
-                .map(|q| effects::display::quality_phrase(q).unwrap_or_default())
+                .map(|q| mtg_contracts::kir::nouns::quality(q).unwrap_or_default())
                 .collect()
         };
         let changes = mtg_view::VisibleKeywordChanges {
@@ -565,9 +583,26 @@ fn object_core(
             .granted_abilities(object.id, static_sources)?
             .into_iter()
             .filter_map(|(grant, ability)| {
-                Some((grant, effects::display::granted_ability_meta(ability)?))
+                let limit = match ability {
+                    ability_layers::GrantedRef::Activated(a) => a.limit(),
+                    ability_layers::GrantedRef::Mana(a) => a.limit,
+                    _ => None,
+                };
+                Some((
+                    grant,
+                    limit,
+                    effects::display::granted_ability_meta(ability)?,
+                ))
             })
-            .map(|(grant, (kind, mana_reads_pt, mana_tap_trigger))| {
+            .map(|(grant, limit, (kind, mana_reads_pt, mana_tap_trigger))| {
+                let limited = if let Some(limit) = limit
+                    && object.present_on_battlefield()
+                {
+                    let first = txn.first_granted_use(object.id, grant)?;
+                    visible_limit(txn, first, limit)
+                } else {
+                    None
+                };
                 let own = ability_layers::grant_source(txn, grant) == Some(object.id);
                 let (grantor_oracle_id, grantor_face) = match grant {
                     GrantedAbilityId::Static { grantor, .. } => {
@@ -583,38 +618,47 @@ fn object_core(
                             .unwrap_or_default();
                         (oracle, face)
                     }
-                    // CR 607.2a: printed on the front face of the card it is
-                    // borrowed from.
-                    GrantedAbilityId::Borrowed { member, .. } => (
-                        txn.key_oracle_id(copiable_identity::ValuesKey::of_card(member))
-                            .ok()
-                            .flatten(),
-                        mtg_view::ViewCardFace::Front,
-                    ),
+                    GrantedAbilityId::Borrowed { .. } => ability_layers::grant_origin(txn, grant)
+                        .map(|(key, _)| {
+                            (
+                                txn.key_oracle_id(key).ok().flatten(),
+                                mtg_view::ViewCardFace::from(key.face()),
+                            )
+                        })
+                        .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                     GrantedAbilityId::Effect { effect, .. } => match effect {
-                        EffectKey::Resolved { id } => txn
+                        GrantEffect::Resolved { id } => txn
                             .effect_row(id)
-                            .map(|(e, _)| {
+                            .and_then(|(e, _)| {
                                 let oracle = txn
-                                    .key_oracle_id(e.origin.source_key)
+                                    .key_oracle_id(e.origin.source_key.face()?)
                                     .ok()
                                     .flatten()
                                     .or_else(|| {
-                                        txn.visible_ability_oracle_id(e.origin.source)
+                                        txn.visible_ability_oracle_id(e.origin.source?)
                                             .ok()
                                             .filter(|s| !s.is_empty())
                                             .map(str::to_owned)
                                     });
-                                let face = mtg_view::ViewCardFace::from(e.origin.face_key().face());
-                                (oracle, face)
+                                let face =
+                                    mtg_view::ViewCardFace::from(e.origin.face_key()?.face());
+                                Some((oracle, face))
                             })
                             .unwrap_or((None, mtg_view::ViewCardFace::Front)),
-                        _ => (None, mtg_view::ViewCardFace::Front),
+                        GrantEffect::Emblem { .. } => ability_layers::grant_origin(txn, grant)
+                            .map(|(key, _)| {
+                                (
+                                    txn.key_oracle_id(key).ok().flatten(),
+                                    mtg_view::ViewCardFace::from(key.face()),
+                                )
+                            })
+                            .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                     },
                 };
-                (
+                Ok::<_, String>((
                     grant,
                     GrantedRow {
+                        limited,
                         kind,
                         text: txn.granted_line(grant, None, own),
                         grantor_oracle_id,
@@ -622,9 +666,9 @@ fn object_core(
                         mana_reads_pt,
                         mana_tap_trigger,
                     },
-                )
+                ))
             })
-            .collect(),
+            .collect::<Result<_, _>>()?,
         statics: if printed_active {
             static_rows::project(txn, object, definition)?
         } else {
@@ -642,12 +686,24 @@ fn object_core(
         characteristics: txn
             .characteristics_with_sources(object.id, static_sources)?
             .into(),
-        designations: txn.object_designations_with_sources(object, static_sources)?,
+        marks: marks::effective(txn, object, static_sources)?,
     })
 }
 
+/// CR 602.5b, 702.177a: show permanent limits and spent turn limits.
+fn visible_limit(
+    txn: &RulesTxn,
+    first: stack_costs::ActivationUse,
+    limit: Limit,
+) -> Option<(bool, bool)> {
+    let used = txn.activation_use_count(first) >= limit.uses();
+    let once = limit == Limit::Once {};
+    (once || used).then_some((once, used))
+}
+
 /// CR 602.5b: the object's abilities that can be used only once while it is
-/// this object, used or not, and those it can't use again this turn. The
+/// this object, used or not, and those it can't use again this turn; and
+/// CR 607.2d: its modes that can be chosen only once, by the same rule. The
 /// caller has made sure that the object has its printed abilities.
 fn limited_abilities(
     txn: &RulesTxn,
@@ -667,12 +723,11 @@ fn limited_abilities(
         .map(|(index, _)| Id::Mana { index });
     let mut rows = vec![];
     for ability in activated.chain(copied).chain(mana) {
-        let (key, at, limit, used) = match ability {
+        let first = match ability {
+            Id::Mode { .. } | Id::Granted { .. } => continue,
             Id::Mana { index } => {
                 let slot = mana_permanents::ManaSlot::Printed(index);
-                let row = txn.mana_use_key(object.id, slot)?;
-                let used = txn.mana_slot_used(object.id, slot);
-                (row.key, row.index, txn.mana_limit(&row), used)
+                txn.first_mana_use(object.id, slot)?
             }
             Id::Activated { index } | Id::Gained { index } => {
                 let named = match ability {
@@ -687,27 +742,28 @@ fn limited_abilities(
                 {
                     continue;
                 }
-                let (key, origin) = txn.activated_origin(object.id, named)?;
-                let Some(at) = origin.printed_index() else {
-                    continue;
-                };
-                let limit = txn.activation_limit(key, at)?;
-                let used = limit.is_some_and(|limit| {
-                    txn.activation_use_count(object.id, key, at) >= limit.uses()
-                });
-                (key, at, limit, used)
+                let origin = txn.activated_origin(object.id, named)?;
+                match stack_costs::ActivationUse::first(object.id, origin) {
+                    Some(first) => first,
+                    None => continue,
+                }
             }
         };
-        let once = limit == Some(Limit::Once {});
-        if !once && !used {
+        let Some((once, used)) = txn
+            .activation_limit(&first)
+            .and_then(|limit| visible_limit(txn, first.clone(), limit))
+        else {
             continue;
-        }
-        let text = (txn.face_definition(key)?.source_labels.as_ref()).and_then(|labels| {
-            let blocks = match ability {
-                Id::Mana { .. } => &labels.mana,
-                _ => &labels.activated,
+        };
+        let text = (txn.face_definition(first.key)?.source_labels.as_ref()).and_then(|labels| {
+            let block = match first.ability {
+                stack_costs::UsedAbility::Mana { index } => labels.mana.get(index as usize),
+                stack_costs::UsedAbility::Activated { index } => {
+                    labels.activated.get(index as usize)
+                }
+                stack_costs::UsedAbility::Given { .. } => None,
             };
-            let line = decision_context::block_line(labels, None, *blocks.get(at as usize)?)?;
+            let line = decision_context::block_line(labels, None, *block?)?;
             // CR 207.2: reminder text has no effect on play.
             let bare = line
                 .strip_suffix(')')
@@ -720,6 +776,21 @@ fn limited_abilities(
             used,
             text,
         });
+    }
+    for (modal, rule) in modal::limited_modals(definition) {
+        let kept = txn.kept_modes(object.id, rule);
+        rows.extend((0..).zip(&modal.labels).filter_map(|(index, line)| {
+            let used = kept & (1 << index) != 0;
+            (used || !rule.this_turn).then(|| VisibleLimitedAbility {
+                ability: Id::Mode {
+                    link: rule.link,
+                    index,
+                },
+                once: !rule.this_turn,
+                used,
+                text: Some(line.clone()),
+            })
+        }));
     }
     Ok(rows)
 }

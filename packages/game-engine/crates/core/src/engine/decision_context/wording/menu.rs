@@ -4,13 +4,13 @@
 use super::{PROMPT_LIMIT, choices, colour, counter_name, nouns, offers, title};
 use crate::engine::{CreatureRestriction, Quantity, TargetSpec};
 use mtg_contracts::kir::{
-    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, ColorsValue, CombatAct,
-    CombatObstacle, CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, DayNight,
-    Domain, EventChange, Fixed, InspectSource, InspectVisibility, InstallableRule, KeywordAction,
-    Lasting, LibraryPartitionDestination, ManaChange, Node, ObjectDesignation, PlayAction,
-    PlayerCounterKind, PlayerDesignation, PlayerExpr, PlayerResult, Ref, ReplacedEvent, SetExpr,
-    SpellRuleGift, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart, ValueDomain, Verb,
-    ZoneExpr,
+    Amount, Atom, CardPick, Change, ChoiceDomain, ClearedStatus, Cmp, CombatAct, CombatObstacle,
+    CombatOther, CombatRule, CombatSays, Cond, CostChange, CounterKind, CounterPick, DayNight,
+    Deed, Domain, EventChange, Fixed, InspectSource, InspectVisibility, KeywordAction, Lasting,
+    LibraryPartitionDestination, ManaChange, MarkChange, MarkHolder, MarkName, Node, PlayAction,
+    PlayerCounterKind, PlayerExpr, PlayerResult, Ref, ReplacedEvent, Rule, SearchZone, SetExpr,
+    SpellRuleGift, Subject, SubtypeFamily, SubtypesValue, TokenPart, TokenSpec, TurnPart,
+    ValueDomain, Verb, Whom, ZoneExpr,
 };
 use mtg_view::{keyword_name, keyword_text};
 
@@ -74,16 +74,15 @@ fn given(change: &Change) -> Option<Vec<String>> {
     Some(match change {
         Change::PowerToughness { power, toughness } => vec![size_change(power, toughness)?],
         Change::AddKeywords { keywords } => keywords.iter().map(keyword_text).collect(),
-        Change::ColorProtection {
-            colors: ColorsValue::Listed { .. },
-        } => change
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::Qualities(_),
+            ..
+        } if change.grants_keywords() => change
             .possible_keywords()
             .into_iter()
             .map(keyword_name)
             .collect(),
-        Change::ColorProtection { .. }
-        | Change::QualityProtection { .. }
-        | Change::PlayerProtection { .. } => {
+        Change::Protection { .. } => {
             vec!["protection".into()]
         }
         _ => return None,
@@ -192,6 +191,7 @@ fn player_action(
         PlayerExpr::Is {
             who: Ref::AttachedPlayer,
         } => "Enchanted player",
+        PlayerExpr::Targets { .. } => "Each target player",
         PlayerExpr::Is {
             who: Ref::Target { slot, .. },
         } => {
@@ -239,6 +239,9 @@ pub(super) fn action_words(step: &Node, targets: &[TargetSpec], limit: usize) ->
     if let Some(verb) = step.verb() {
         return verb_words(verb, targets, limit);
     }
+    if let Some(zones) = step.searched_zones() {
+        return Some(search_words(zones));
+    }
     let pick = step.card_pick()?;
     let to = choices::destination(pick.to?);
     let words = chosen_cards(&pick, to).into_iter().flatten().flatten();
@@ -248,6 +251,25 @@ pub(super) fn action_words(step: &Node, targets: &[TargetSpec], limit: usize) ->
             .find(|words| words.chars().count() <= limit)
             .unwrap_or_else(|| to.into()),
     )
+}
+
+/// CR 701.23a: a search names every zone it looks through, as two that differ
+/// only there may be offered side by side.
+fn search_words(zones: &[SearchZone]) -> String {
+    let names = [
+        (SearchZone::Graveyard, "graveyard"),
+        (SearchZone::Hand, "hand"),
+        (SearchZone::Library, "library"),
+    ];
+    let named: Vec<_> = (names.iter())
+        .filter(|(zone, _)| zones.contains(zone))
+        .map(|(_, name)| *name)
+        .collect();
+    match named.split_last() {
+        Some((last, [])) => format!("Search {last}"),
+        Some((last, first)) => format!("Search {} and {last}", first.join(", ")),
+        None => "Search".into(),
+    }
 }
 
 /// The menu words for one instruction, or `None` when no short words are
@@ -331,6 +353,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::CreateEmblem { .. } => "Create emblem".into(),
         Verb::AddPhases { .. } => "Add phases".into(),
         Verb::EndTurn {} => "End the turn".into(),
+        Verb::Venture { into, .. } => format!(
+            "Venture into {}",
+            into.map_or("the dungeon", |name| name.title())
+        ),
         Verb::SetDayNight { to } => match to {
             DayNight::Day => "Make it day".into(),
             DayNight::Night => "Make it night".into(),
@@ -375,6 +401,7 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Untap { what } => objects("Untap", what),
         Verb::PhaseOut { what } => objects("Phase out", what),
         Verb::ClearStatus { what, status } => match status {
+            ClearedStatus::Attachment => objects("Unattach", what),
             ClearedStatus::Damage => objects("Remove damage from", what),
             ClearedStatus::Combat => format!("{} from combat", objects("Remove", what)),
         },
@@ -400,7 +427,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::CreateTokens { .. } => "Create tokens".into(),
         Verb::Mill { player, .. } => player_action(player, targets, "Mill", "mills")?,
         Verb::ExileLibraryTop { .. } => "Exile from library".into(),
-        Verb::GrantPlay { action, .. } | Verb::Play { action, .. } => match action {
+        Verb::LetLook { .. } => "Look at the exiled cards".into(),
+        Verb::Permit { permit, .. } | Verb::Play { permit } => match permit.action {
             PlayAction::Play => "Play",
             PlayAction::Cast => "Cast",
         }
@@ -409,15 +437,18 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
         Verb::Sacrifice { player, .. } => player_action(player, targets, "Sacrifice", "sacrifices")
             .unwrap_or_else(|| "Make a player sacrifice".into()),
         Verb::AddMana { .. } => "Add mana".into(),
-        Verb::Search { .. } => "Search library".into(),
-        Verb::Counter { what } => match what {
+        Verb::Counter { what, .. } => match what {
             Ref::Target { slot, .. } => target("Counter", *slot),
             _ => None,
         }
         .unwrap_or_else(|| "Counter".into()),
-        Verb::AdditionalLandPlays { .. } => "Play extra lands".into(),
         Verb::Attach { what, to } => match (what, to) {
-            (Ref::Target { slot, .. }, _) => target("Attach", *slot),
+            (
+                SetExpr::One {
+                    object: Ref::Target { slot, .. },
+                },
+                _,
+            ) => target("Attach", *slot),
             (_, Ref::Target { slot, .. }) => target("Attach to", *slot),
             _ => None,
         }
@@ -458,7 +489,10 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 Some(named.unwrap_or(gives))
             });
         }
-        Verb::SetCombatRules { rules, .. } => match CombatRule::restrictions(rules).next() {
+        Verb::InstallRule {
+            rule: Rule::Combat { rules, .. },
+            ..
+        } => match CombatRule::restrictions(rules).next() {
             Some(CreatureRestriction::CantAttack) => "Can't attack",
             Some(CreatureRestriction::CantBlock) => "Can't block",
             Some(CreatureRestriction::CantAttackOrBlock) => "Can't attack or block",
@@ -546,8 +580,16 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         }
         .into(),
-        Verb::ChangeFace { what } => objects("Transform", what),
-        Verb::SetClassLevel { level } => format!("Level {level}"),
+        Verb::ChangeFace { what, to } => match to {
+            mtg_contracts::kir::FaceTurn::Other => objects("Transform", what),
+            mtg_contracts::kir::FaceTurn::Up => objects("Turn face up", what),
+            mtg_contracts::kir::FaceTurn::Down(_) => objects("Turn face down", what),
+        },
+        Verb::Mark {
+            name: MarkName::Level,
+            change: MarkChange::Set(level),
+            ..
+        } => format!("Level {level}"),
         Verb::Shuffle { .. } => "Shuffle".into(),
         Verb::PartitionLibraryTop {
             player,
@@ -563,29 +605,42 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
                 None => action.into(),
             }
         }
-        Verb::SetDesignation {
-            designation: PlayerDesignation::Monarch,
-            holder,
-        } if holder.is_you() => "Become the monarch".into(),
-        Verb::DesignateObjects { on, designation } => match (designation, on) {
-            (ObjectDesignation::Goaded, _) => objects("Goad", on),
+        Verb::Mark {
+            on: MarkHolder::Player(player),
+            name: MarkName::Initiative,
+            ..
+        } if player.is_you() => "Take the initiative".into(),
+        Verb::Mark {
+            on: MarkHolder::Player(player),
+            name: MarkName::Monarch,
+            ..
+        } if player.is_you() => "Become the monarch".into(),
+        Verb::Mark {
+            on: MarkHolder::Objects(on),
+            name,
+            ..
+        } => match (name, on) {
+            (MarkName::Goaded, _) => objects("Goad", on),
             (
-                ObjectDesignation::Prepared,
+                MarkName::Prepared,
                 SetExpr::One {
                     object: Ref::Source,
                 },
             ) => "Become prepared".into(),
-            (ObjectDesignation::Prepared, _) => objects("Prepare", on),
+            (MarkName::Prepared, _) => objects("Prepare", on),
             _ => return None,
         },
         Verb::InstallRule { rule, .. } => match rule {
-            InstallableRule::UntapSkip {
-                affects,
-                next: true,
-                ..
+            Rule::AdditionalLandPlays { .. } => "Play extra lands".into(),
+            Rule::Cant {
+                who:
+                    Whom::Things {
+                        things: Subject::Held { what: affects },
+                    },
+                deed: Deed::UntapInStep { next: true, .. },
             } => named("Skip the next untap of", affects)
                 .unwrap_or_else(|| "Skip the next untap".into()),
-            InstallableRule::SpellRule(rule) if rule.caster.is_you() => match &rule.gives {
+            Rule::SpellAbility(rule) if rule.caster.is_you() => match &rule.gives {
                 SpellRuleGift::AsThoughFlash => "Cast as though with flash",
                 SpellRuleGift::CantBeCountered => "Next spell can't be countered",
                 SpellRuleGift::Cost(CostChange {
@@ -598,7 +653,8 @@ pub(super) fn verb_words(verb: &Verb, targets: &[TargetSpec], limit: usize) -> O
             _ => return None,
         },
         // No short words are true of these yet.
-        Verb::SetDesignation { .. }
+        Verb::Mark { .. }
+        | Verb::MarkExiled { .. }
         | Verb::GameResult { .. }
         | Verb::PartitionLibraryTop { .. } => return None,
     })
@@ -733,16 +789,21 @@ pub(super) fn compound_words(node: &Node, targets: &[TargetSpec], limit: usize) 
                     },
                 },
                 InspectSource::LibraryTop { .. } => format!("{action} cards from library"),
-                InspectSource::Objects { .. } => return None,
+                InspectSource::Outside { .. }
+                | InspectSource::Objects { .. }
+                | InspectSource::Search { .. } => return None,
             }
         }
         Node::Perform { action, body, .. } => match action {
             KeywordAction::Connive => "Connive".into(),
             KeywordAction::Explore => "Explore".into(),
+            KeywordAction::Venture => "Venture into the dungeon".into(),
+            KeywordAction::CompleteDungeon => "Complete a dungeon".into(),
             KeywordAction::Tempt => "The Ring tempts you".into(),
             KeywordAction::ManifestDread => "Manifest dread".into(),
             KeywordAction::Surveil
             | KeywordAction::Exert
+            | KeywordAction::Exploit
             | KeywordAction::Behold
             | KeywordAction::Scry
             | KeywordAction::Shuffle
@@ -773,6 +834,8 @@ fn token_words(part: &TokenPart, tapped: bool) -> Option<String> {
         size,
         (!colours.is_empty()).then(|| and_list(&colours)),
         Some(name.strip_suffix("Token").unwrap_or(&name).trim().into()),
+        // CR 111.10j: "a Royal Role token".
+        (token.subtypes.iter().any(|s| s == "Role")).then(|| "Role".into()),
         Some("token".into()),
     ];
     let noun = (words.into_iter().flatten())
@@ -815,13 +878,13 @@ pub(super) fn counted_words(verb: &Verb, targets: &[TargetSpec]) -> Option<Strin
             Some(format!("Put {}", and_list(&kinds)))
         }
         Verb::RemoveCounters {
-            counter: Some(kind),
+            counter: CounterPick::Named(kind),
             amount,
             ..
         } => {
             let kind = counter_name(kind);
             Some(match amount {
-                Some(n) => format!("Remove {}", counters(&kind, n.to_u32()?)),
+                Some(n) => format!("Remove {}", counters(&kind, number(n)?)),
                 None => format!("Remove all {kind} counters"),
             })
         }

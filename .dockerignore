@@ -7,6 +7,11 @@
 !packages/deck-builder/scripts/check-runtime.mjs
 !packages/game/scripts/check-sdk-runtime.mjs
 !packages/deck-builder/src/**
+!packages/oracle-parser/src/deck-limit.ts
+!packages/oracle-parser/src/lexer.ts
+!packages/oracle-parser/src/vocab.ts
+!packages/oracle-parser/src/parser/cursor.ts
+!packages/oracle-parser/src/printed/capture.ts
 !packages/multiverse/package.json
 !packages/multiverse/tsconfig.json
 !packages/multiverse/vite.config.ts
@@ -18,6 +23,9 @@
 !packages/game/web/src/**
 !packages/game/server/**
 !packages/game/shared/**
+!packages/game/data/bot-decks.json
+!packages/game/data/NOTICE
+!packages/game-engine/crates/contracts/formats.json
 !packages/game-engine/rl/data/poolb-decks.json
 !packages/game-engine/rl/data/NOTICE*
 !packages/game-server/sdk/package.json
@@ -31,8 +39,6 @@
 !packages/game-server/sdk/scripts/numeric-formats.mjs
 !packages/game-server/sdk/scripts/protocol-schema.mjs
 !packages/game-server/sdk/scripts/standalone.mjs
-!packages/game-server/tools/client-artifacts.ts
-!packages/game-server/tools/presentation.schema.json
 packages/multiverse/web/dist/
 packages/multiverse/web/node_modules/
 **/.env

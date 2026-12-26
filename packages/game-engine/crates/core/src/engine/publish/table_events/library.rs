@@ -2,6 +2,7 @@
 //! Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::engine::LibraryOrdering;
 
 /// CR 401.4, 401.7: where a card put into a library went.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,32 +98,37 @@ pub(super) fn beats(
 }
 
 /// CR 401.4: cards already in a library put on one end, from a placement
-/// or a scry's bottom (701.22a). Each seat gets the oracle ids of only the
-/// cards it was already shown, sorted. The owner, who arranges them, gets the
-/// order they went in when it was not random and hides no card from them.
+/// or a scry's bottom (701.22a). Knowing a card's old position does not
+/// reveal a private selection. Only the owner who arranged the cards
+/// gets their order, and only if they can see every card.
 fn placement(
     before: &RulesTxn,
     facts: &OccurrenceResult,
     mover: impl Fn(ObjectId) -> Option<PlayerId>,
 ) -> Option<Beat> {
     let change = facts.actual.library.as_ref()?;
-    let (owner, end, cards, random) = match (&facts.proposed, &change.placed) {
-        (ProposedEvent::PlaceInLibrary { owner, .. }, Some(placed)) => {
-            (*owner, placed.end, &placed.cards, placed.random)
+    let (owner, end, cards, arranged) = match (&facts.proposed, &change.placed) {
+        (ProposedEvent::PlaceInLibrary { owner, order, .. }, Some(placed)) => {
+            let arranged = *order == LibraryOrdering::Owner;
+            (*owner, placed.end, &placed.cards, arranged)
         }
         (ProposedEvent::PartitionLibraryTop { player, .. }, None) if !change.bottom.is_empty() => {
-            (*player, LibraryEnd::Bottom, &change.bottom, false)
+            (*player, LibraryEnd::Bottom, &change.bottom, true)
         }
         _ => return None,
     };
     let mut ordered = false;
     let names = before.seating().seats(|seat| {
+        // CR 701.20d–e, 701.22a: only the player scrying sees the partition.
+        if seat != owner && matches!(facts.proposed, ProposedEvent::PartitionLibraryTop { .. }) {
+            return vec![];
+        }
         let mut names: Vec<_> = cards
             .iter()
-            .filter(|&&id| shown(before, seat, id))
+            .filter(|&&id| shown(before, seat, id, cards))
             .filter_map(|id| Some(before.card_definition(id.card).ok()?.oracle_id.clone()))
             .collect();
-        if seat == owner && !random && names.len() > 1 && names.len() == cards.len() {
+        if seat == owner && arranged && names.len() > 1 && names.len() == cards.len() {
             ordered = true;
         } else {
             names.sort();
@@ -141,10 +147,15 @@ fn placement(
     ))
 }
 
-/// CR 701.20a, 701.20e: a library card this seat sees now (an inspection,
-/// its own scry or search, a visible top), or one revealed to it or looked
-/// at by it that it still knows in place.
-fn shown(before: &RulesTxn, seat: PlayerId, id: ObjectId) -> bool {
+/// CR 701.20a, 701.20e, 701.23a: a search or private selection names
+/// cards only to those shown the choice, even with a visible library top.
+fn shown(before: &RulesTxn, seat: PlayerId, id: ObjectId, placed: &[ObjectId]) -> bool {
+    if before
+        .active_kernel_task()
+        .is_some_and(|task| task.searches_for(id) || task.private_subset(id, placed))
+    {
+        return before.inspection_visible(seat, id);
+    }
     let known = &before.state.knowledge.visibility[seat.0 as usize];
     known.public_tucked_cards.contains(&id)
         || known.looked_library.contains(&id)

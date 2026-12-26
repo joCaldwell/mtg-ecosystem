@@ -23,6 +23,8 @@ const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const THUNDERFOOT_BALOTH: &str = record!("f55334d9-1ec2-4667-bf28-5a0384d6f053");
 const ANGELIC_FIELD_MARSHAL: &str = record!("502575f4-7c56-44bc-a77f-ae28d66c8e1f");
 
+const HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
+
 mod affected_set;
 mod attached_statics;
 mod durations;
@@ -94,8 +96,15 @@ fn continuous_layers_expiry_control_protection_and_lieutenants() {
             "lieutenants follow control of commander across steal and return",
             &[THUNDERFOOT_BALOTH, ANGELIC_FIELD_MARSHAL, ACT_OF_TREASON],
             "profile=lieutenants; 0B Thunderfoot Baloth; 0B Angelic Field Marshal; 0B Grizzly Bears; 0B! Isamaru, Hound of Konda; 1H Act of Treason; 1B Mountain*3; libs Forest*6",
-            "chk pt 0=7/7; chk pt 1=7/7; chk pt 2=4/4; chk pt 3=4/4; chk has_kw 2=trample; chk has_kw 2=vigilance; to_main 1; play 4 t=3 pay=5..=7 check; chk ctrl 3=1; chk pt 0=5/5; chk pt 1=3/3; chk pt 2=2/2; chk pt 3=2/2; chk no_kw 2=trample; chk no_kw 2=vigilance; next_turn",
+            "chk pt 0=7/7; chk pt 1=7/7; chk statics 0=0+; chk statics 0@1=0+; chk pt 2=4/4; chk pt 3=4/4; chk has_kw 2=trample; chk has_kw 2=vigilance; to_main 1; play 4 t=3 pay=5..=7 check; chk ctrl 3=1; chk statics 0=0-; chk statics 0@1=0-; chk pt 0=5/5; chk pt 1=3/3; chk pt 2=2/2; chk pt 3=2/2; chk no_kw 2=trample; chk no_kw 2=vigilance; next_turn",
             "ctrl 3=0; pt 0=7/7; pt 1=7/7; pt 2=4/4; pt 3=4/4; has_kw 2=trample; has_kw 2=vigilance",
+        ),
+        (
+            "a face-down permanent may be the commander, so only its controller is told if a lieutenant's condition holds (CR 708.5)",
+            &[THUNDERFOOT_BALOTH, HERMIT],
+            "any; 0B Thunderfoot Baloth; 0C! Thelonite Hermit; 0B Forest*8; libs Forest*6",
+            "chk statics 0@1=0-; cast_down 1; pay 2..=4; settle_stack; chk statics 0=0+; chk statics 0@1=0?; face_up 1; pay 5..=9; settle_stack",
+            "statics 0@1=0+",
         ),
         (
             "mirror entity base-setter keeps earlier glorious charge pump",

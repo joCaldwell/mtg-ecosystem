@@ -1,4 +1,4 @@
-//! Library verbs: search, shuffle, scry and surveil (CR 701.22-701.25),
+//! Library verbs: shuffle, scry and surveil (CR 701.22-701.25),
 //! mill and exile from the top.
 //!
 //! A library is a hidden zone (CR 401.2). Only the player who searches,
@@ -15,19 +15,11 @@ pub(super) struct Library;
 impl VerbDesc for Library {
     fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
-            // CR 607.2a: only an ability of the source exiles cards with it.
-            Verb::ExileLibraryTop { linked: true, .. }
-                if !walk.scan
-                    && !matches!(walk.env.context, Context::Activated | Context::Triggered) =>
-            {
-                unaudited("linked library exile outside an ability of its object")
-            }
             // CR 701.57a, 702.85a: the found cards are counted.
             Verb::ExileLibraryTop {
                 player,
                 amount,
                 until: Some(until),
-                linked: _,
             } => {
                 walk.player(player)?;
                 walk.amount(amount)?;
@@ -41,19 +33,15 @@ impl VerbDesc for Library {
                 player,
                 amount,
                 until: None,
-                linked: _,
             }
             | Verb::PartitionLibraryTop { player, amount, .. } => {
                 walk.player(player)?;
                 walk.amount(amount)
             }
-            Verb::Search { player, search } => {
+            Verb::Shuffle { player, except } => {
                 walk.player(player)?;
-                walk.pred(&search.filter)?;
-                walk.amount(&search.maximum)?;
-                walk.search_destination(search)
+                except.as_ref().map_or(Ok(()), |except| walk.set(except))
             }
-            Verb::Shuffle { player } => walk.player(player),
             _ => foreign(verb),
         }
     }
@@ -71,12 +59,8 @@ impl VerbDesc for Library {
             Evaluated::PlayerAmount { player, amount } => {
                 walk.audit_player_amount(signature.verb, player, amount)
             }
-            Evaluated::Shuffle { player } => {
-                walk.audit_shuffle(player)?;
-                Ok(Tiers::EXECUTES)
-            }
-            Evaluated::Search { player, search } => {
-                walk.audit_search(player, search)?;
+            Evaluated::Shuffle { player, except } => {
+                walk.audit_shuffle(player, except)?;
                 Ok(Tiers::EXECUTES)
             }
             Evaluated::PartitionLibrary { player, amount, .. } => {
@@ -102,13 +86,7 @@ impl VerbDesc for Library {
                     Capability::FixedMillProgramV1
                 });
             }
-            Verb::Search { search, .. } if search.to.is_top() => {
-                out.insert(Capability::SearchLibraryTopV1);
-            }
-            Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
-                out.insert(Capability::SearchSplitBasicLandsV1);
-            }
-            Verb::Search { .. } | Verb::PartitionLibraryTop { .. } | Verb::Shuffle { .. } => {}
+            Verb::PartitionLibraryTop { .. } | Verb::Shuffle { .. } => {}
             _ => foreign(verb),
         }
     }
@@ -134,9 +112,23 @@ impl Walk<'_, '_> {
             // CR 101.4: each player, or each of your opponents, acts on
             // their own library.
             PlayerExpr::EachPlayer => Ok(false),
+            PlayerExpr::Targets { .. } => Ok(true),
             PlayerExpr::OpponentsOf { player } if player.is_you() => Ok(false),
             // CR 608.2c: the members of such a group that meet a condition.
             PlayerExpr::Where { players, .. } if players.is_group() => self.library_player(players),
+            // CR 701.23a: whoever searched their library in an earlier step.
+            PlayerExpr::Is {
+                who:
+                    Ref::Past {
+                        of: Past::Step { id },
+                        role: StepRole::Player,
+                        ..
+                    },
+            } if self.producer(*id).is_some_and(StepProducer::searched) => Ok(false),
+            // CR 608.2h: the controller of the object a loop is at.
+            PlayerExpr::ControllerOf {
+                object: Ref::BoundVar { .. },
+            } if self.names(player).is_ok() => Ok(true),
             _ => unaudited("library player"),
         }
     }
@@ -149,6 +141,9 @@ impl Walk<'_, '_> {
                 object: Ref::Target { slot, .. },
             } => self.target_records_controller(*slot),
             // CR 603.7c, 608.2h: the controller a departed target had.
+            PlayerExpr::ControllerOf {
+                object: Ref::BoundVar { .. },
+            } => self.names(chooser).is_ok(),
             PlayerExpr::ControllerOf { object } => self.took_controller(object),
             _ => false,
         }
@@ -160,111 +155,16 @@ impl Walk<'_, '_> {
         self.target(slot).is_ok_and(TargetSpec::is_player)
     }
 
-    /// Every verb of `node` searches or shuffles `player`'s own library.
-    pub(super) fn own_library(node: &Node, player: &PlayerExpr) -> bool {
-        match node {
-            Node::Seq(nodes) => nodes.iter().all(|node| Self::own_library(node, player)),
-            Node::Do(Verb::Search { player: p, .. } | Verb::Shuffle { player: p }) => p == player,
-            _ => false,
-        }
-    }
-
-    /// CR 701.23a-e: a player searches their own library for up to
-    /// `maximum` cards with the stated qualities, may reveal them, and puts
-    /// them into one destination. CR 701.23b, d: with no stated quality
-    /// ("a card") the player must find as many as possible; with one they
-    /// may find fewer. A counted maximum ("up to X basic land cards, where X
-    /// is ...") is read once when the search begins (CR 608.2h); it is
-    /// admitted for one ungrouped search for a stated quality, so finding
-    /// fewer stays the searcher's choice. The shuffle that follows is its
-    /// own verb.
-    fn audit_search(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
-        // CR 122.6: no search route gives its entrants counters.
-        if !search.to.entry_counters().is_empty() {
-            return unaudited("entry counters on a search");
-        }
-        let target_controller = self.library_player(player)?;
-        // Only the search's main filter is measured. Separate slots and
-        // other card choices still require printed, fixed comparisons.
-        self.reads_cards(&search.filter)?;
-        if search.maximum.as_fixed().is_some() {
-            Self::fixed_at_least(&search.maximum, 1, "search maximum")?;
-        } else if search.group.is_some() || search.filter.0.is_empty() {
-            return unaudited("computed search maximum");
-        }
-        if search
-            .maximum
-            .as_fixed()
-            .is_some_and(|max| max.to_u32().is_none())
-        {
-            return kind("search maximum exceeds the card bound");
-        }
-        if let Some(group) = &search.group {
-            if !matches!(
-                search.to,
-                Destination::Battlefield { .. }
-                    | Destination::OwnerHand
-                    | Destination::OwnerGraveyard
-            ) {
-                return unaudited("grouped search destination");
-            }
-            match group {
-                SearchGroup::DifferentNames | SearchGroup::SharedLandType
-                    if !search.filter.0.is_empty() => {}
-                SearchGroup::Separate { slots }
-                    if (2..=8).contains(&slots.len())
-                        && search.filter.0.is_empty()
-                        && search.maximum.as_fixed()
-                            == Some(&Quantity::from(slots.len() as i64))
-                        && slots.iter().all(|slot| !slot.0.is_empty()) =>
-                {
-                    (slots.iter()).try_for_each(|slot| described(&Plain::CARD, slot))?;
-                }
-                _ => return unaudited("grouped search selection"),
-            }
-        }
-        match &search.to {
-            // CR 110.2: the searching player puts the card onto the
-            // battlefield, under their own control.
-            Destination::Battlefield { controller, .. } if controller == player => {}
-            Destination::OwnerHand | Destination::OwnerGraveyard => {}
-            Destination::OneTappedRestOwnerHand
-                if !target_controller
-                    && matches!(self.env.context, Context::Spell | Context::Activated)
-                    && search.maximum.as_fixed() == Some(&Quantity::from(2))
-                    && search.reveal
-                    && matches!(
-                        &search.filter.0[..],
-                        [
-                            Atom::BASIC,
-                            Atom::Type {
-                                kind: CardKind::Land
-                            }
-                        ] | [
-                            Atom::Type {
-                                kind: CardKind::Land
-                            },
-                            Atom::BASIC
-                        ]
-                    ) =>
-            {
-                return Ok(());
-            }
-            // CR 701.24b: this search includes the shuffle of everything
-            // except its one found card, followed by positioning that card.
-            Destination::Library {
-                at: LibraryPlace::Top,
-                ..
-            } if !target_controller && search.maximum.as_fixed() == Some(&Quantity::from(1)) => {
-                return Ok(());
-            }
-            _ => return unaudited("search destination"),
-        }
-        Ok(())
-    }
-
     /// CR 701.24a: a player shuffles their own library.
-    fn audit_shuffle(&self, player: &PlayerExpr) -> Result<(), KirError> {
+    fn audit_shuffle(&self, player: &PlayerExpr, except: Option<&SetExpr>) -> Result<(), KirError> {
+        // CR 701.24b: the found cards, which the searcher puts back.
+        if let Some(except) = except
+            && !(except.shown_cards())
+                .and_then(|shown| self.inspected_zone(shown.var))
+                .is_some_and(|zone| zone.player == *player && !zone.hand)
+        {
+            return unaudited("cards left out of a shuffle");
+        }
         match player {
             // CR 108.3, 701.24a: an object put into its owner's library has
             // that library shuffled, whoever controlled the object.
@@ -305,14 +205,9 @@ pub(super) fn moves_every_revealed_card(var: u32, body: &Node, to: &Destination)
                     .all(|step| bound_reads(step).is_some_and(|reads| !reads.contains(&var)))
         }),
         Node::Do(Verb::Move {
-            what:
-                SetExpr::Revealed {
-                    var: moved,
-                    filter,
-                    except: None,
-                },
+            what,
             to: destination,
-        }) => *moved == var && filter.is_empty() && destination == to,
+        }) => what.shown_cards().is_some_and(|shown| shown.all_of(var)) && destination == to,
         _ => false,
     }
 }

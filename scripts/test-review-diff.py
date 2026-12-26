@@ -64,10 +64,10 @@ class ListingTests(unittest.TestCase):
                                '$defs': {'CommandEnvelope': {'properties': {'verb': {'$ref': '#/$defs/Amount'}}},
                                          'Amount': {'oneOf': tags}}},
                     'bootstrap': {'properties': {'seat': {'enum': ['a', 'b']}}}}
-        names = rd.sdk_names(export(), {})
+        names = rd.sdk_names(export())
         self.assertLessEqual({'root:command', 'root:command.verb', 'CommandEnvelope', 'Amount', 'Amount.kind', 'Amount.kind=fixed',
-                              'Amount.amount', 'root:bootstrap.seat=a', 'root:presentation'}, names)
-        new = rd.sdk_names(export('var', field='value'), {})
+                              'Amount.amount', 'root:bootstrap.seat=a'}, names)
+        new = rd.sdk_names(export('var', field='value'))
         self.assertEqual((sorted(new - names), sorted(names - new)),
                          (['Amount.kind=var', 'Amount.value'], ['Amount.amount']))
 
@@ -105,8 +105,6 @@ class MergeBaseTests(unittest.TestCase):
             try:
                 rd.ROOT = repo
                 rd.git = lambda *a, cwd=repo, check=True: orig_git(*a, cwd=repo, check=check)
-                (repo / 'packages/game-server/tools').mkdir(parents=True)
-                (repo / 'packages/game-server/tools/presentation.schema.json').write_text('{}\n')
                 self.assertEqual(rd.sdk_changes('HEAD', Path('/nonexistent/stale-mtg-server'),
                                                 head_export=rd.worktree_tracked_export(cwd=repo), persist=False), ([], []))
                 self.assertFalse(cache.exists())

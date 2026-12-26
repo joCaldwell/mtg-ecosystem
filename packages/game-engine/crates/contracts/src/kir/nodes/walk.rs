@@ -1,6 +1,7 @@
 //! Tree walking, child addressing, and continuation provenance for [`Cond`] and [`Node`].
 use crate::kir::{
-    Domain, Verb, distributes_object_actions, distributes_player_actions, reads_past,
+    Domain, PlayerExpr, Ref, Verb, distributes_object_actions, distributes_player_actions,
+    reads_past,
 };
 
 use super::{ChoiceBy, ChoiceDomain, Cond, Edges, Node};
@@ -20,7 +21,8 @@ impl Cond {
             | Self::Among { .. }
             | Self::Exists { .. }
             | Self::Satisfies { .. }
-            | Self::Designated { .. }
+            | Self::CompletedDungeon { .. }
+            | Self::Marked { .. }
             | Self::Past { .. }
             | Self::DeclaredAttackers { .. }
             | Self::CurrentPhase { .. }
@@ -63,7 +65,7 @@ macro_rules! node_children {
     ($node:expr, $edges:expr, $iter:ident, $programs:ident, $visit:expr) => {{
         let mut visit = $visit;
         match $node {
-            Node::Do(_) | Node::Pay(_) => {}
+            Node::Do(_) | Node::Pay(_) | Node::Read { .. } => {}
             Node::Seq(nodes) => {
                 for node in nodes.$iter() {
                     visit(node)?;
@@ -133,15 +135,58 @@ impl Node {
     /// The entry this node saves ([`Self::Keep`]).
     pub fn kept(&self) -> Option<u32> {
         match self {
-            Self::Keep { id, .. } => Some(*id),
+            Self::Keep { id, .. } => *id,
             _ => None,
+        }
+    }
+
+    /// CR 607.2a: the source's link for the result of this instruction.
+    pub fn link(&self) -> Option<u32> {
+        match self {
+            Self::Keep { link, .. } => *link,
+            _ => None,
+        }
+    }
+
+    /// CR 607.1: one player affected by the instruction on entry.
+    pub fn affects_target_player(&self) -> bool {
+        matches!(
+            self.unnamed(),
+            Self::Do(
+                Verb::LoseLife {
+                    player: PlayerExpr::Is {
+                        who: Ref::Target { .. }
+                    },
+                    ..
+                } | Verb::GainLife {
+                    player: PlayerExpr::Is {
+                        who: Ref::Target { .. }
+                    },
+                    ..
+                }
+            )
+        )
+    }
+
+    /// Keep this result on the source as well as under any local name.
+    pub fn share(&mut self, number: u32) {
+        if let Self::Keep { link, .. } = self {
+            *link = Some(number);
+        } else {
+            let node = Box::new(std::mem::replace(self, Self::Seq(vec![])));
+            *self = Self::Keep {
+                id: None,
+                link: Some(number),
+                node,
+            };
         }
     }
 
     /// Names this node `id` ([`Self::Keep`]).
     pub fn keep(self, id: u32) -> Self {
         Self::Keep {
-            id,
+            id: Some(id),
+            link: None,
             node: Box::new(self),
         }
     }
@@ -384,7 +429,7 @@ impl Node {
     /// action that reads an entry.
     pub fn uses_continuation(&self) -> bool {
         match self {
-            Self::Seq(_) | Self::Keep { .. } | Self::BindObjects { .. } => true,
+            Self::Seq(_) | Self::Keep { .. } | Self::BindObjects { .. } | Self::Read { .. } => true,
             Self::Optional { .. }
             | Self::Attempt { .. }
             | Self::If { .. }

@@ -90,7 +90,7 @@ if (!isAbsolute(executable) || !existsSync(executable)) fail(`No game engine at 
 // A download hosts the profile it was built with; a checkout hosts real
 // decks, from the catalog at MULTIVERSE_CATALOG_DIR.
 let profile: { catalog_sha256: string; profile: string; engine_build_id: string; server_build_id: string };
-try { profile = JSON.parse(execFileSync(executable, ["lifecycle-profile", packaged?.identity.profile ?? "commander-dynamic"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 })); }
+try { profile = JSON.parse(execFileSync(executable, ["lifecycle-profile", packaged?.identity.profile ?? "dynamic"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 })); }
 catch { fail(packaged ? `${executable} could not load its game catalog. Download it again.` : "No card catalog for this engine. Build one with: sh scripts/engine-env.sh target/engine/release/mtg-sim catalog build-ir <scryfall oracle cards> --out <dir>, then set MULTIVERSE_CATALOG_DIR=<dir>."); }
 const identity: GameIdentity = { catalog_sha256: profile.catalog_sha256, profile: profile.profile, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
 if (packaged && (Object.keys(identity) as (keyof GameIdentity)[]).some(key => identity[key] !== packaged.identity[key])) fail(`${executable} is not the engine this download was built with. Download it again.`);

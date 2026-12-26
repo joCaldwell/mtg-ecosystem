@@ -1,8 +1,9 @@
 //! CR 608.2b, 701.6: counter the announced stack instance, leaving paid
 //! costs and cast history intact. CR 702.34a still applies to stack departure.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::described::Binder;
 use super::*;
-use mtg_contracts::kir::{Node, Ref, Verb};
+use mtg_contracts::kir::{Destination, Node, Pred, Ref, StackPlace, Verb};
 
 impl RulesTxn {
     #[inline]
@@ -10,9 +11,29 @@ impl RulesTxn {
         &mut self,
         frame: Resolving,
         what: Ref,
+        to: Option<Destination>,
         source_block: u32,
     ) -> Result<(), String> {
-        execute_counter(self, frame, what, source_block)
+        execute_counter(self, frame, what, to, source_block)
+    }
+
+    /// Whether the stack object `what` names is a spell that is `only`.
+    pub(super) fn counters_described(
+        &self,
+        frame: &Resolving,
+        what: Ref,
+        only: &Pred,
+    ) -> Result<bool, String> {
+        let operand = self.stack_operand(frame, what)?;
+        let Some(entry) = self.live_stack_operand(&operand) else {
+            return Ok(false);
+        };
+        Binder::resolving(self, frame, None)?.is_stack_object(
+            self,
+            entry,
+            &StackPlace::SPELLS,
+            only,
+        )
     }
 
     #[inline]
@@ -40,6 +61,7 @@ fn execute_counter(
     txn: &mut RulesTxn,
     frame: Resolving,
     what: Ref,
+    to: Option<Destination>,
     source_block: u32,
 ) -> Result<(), String> {
     let operand = txn.stack_operand(&frame, what)?;
@@ -54,6 +76,7 @@ fn execute_counter(
             ProposedEvent::CounterStackObject {
                 target,
                 countering: frame.stack_id,
+                to,
             },
             txn.instruction_cause(&frame, source_block)?,
         )? {
@@ -75,7 +98,12 @@ fn execute_counter(
 }
 fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> Result<(), String> {
     let EventGroup::Occurrence {
-        proposed: ProposedEvent::CounterStackObject { target, countering },
+        proposed:
+            ProposedEvent::CounterStackObject {
+                target,
+                countering,
+                to,
+            },
     } = group
     else {
         return Err("counter requires a resolving instruction and single occurrence".into());
@@ -87,13 +115,19 @@ fn authorize_counter(txn: &RulesTxn, cause: &BatchCause, group: &EventGroup) -> 
         }
         _ => txn.active_kernel_node()?,
     };
-    let Node::Do(Verb::Counter { what }) = node else {
+    let Node::Do(Verb::Counter {
+        what,
+        to: stated,
+        only,
+    }) = node
+    else {
         return Err("counter requires a counter instruction".into());
     };
     let operand = txn.stack_operand(frame, *what)?;
     if *countering != frame.stack_id
         || operand.id != *target
         || txn.live_stack_operand(&operand).is_none()
+        || !(to == stated || to.is_none() && only.is_some())
         || *cause != txn.instruction_cause(frame, block)?
     {
         return Err("counter occurrence does not match resolution".into());
@@ -169,7 +203,7 @@ fn validate_counter_outcome(
                 || origin.instruction != cursor
                 || !recipients
                 || bound(from) != Some(receipt.transfer.from)
-                || matches!(counter,mtg_contracts::kir::CounterSelection::Named(kind) if credits.iter().any(|credit| credit.counter != *kind))
+                || matches!(counter,mtg_contracts::kir::CounterPick::Named(kind) if credits.iter().any(|credit| credit.counter != *kind))
             {
                 return Err("invalid retained transfer".into());
             }
@@ -213,7 +247,7 @@ fn validate_counter_outcome(
             let Instruction::Kernel { node, .. } = instruction;
             let mut references = Vec::new();
             mtg_contracts::kir::visit_verbs(node, &mut |verb| {
-                if let Verb::Counter { what } = verb {
+                if let Verb::Counter { what, .. } = verb {
                     references.push(*what);
                 }
             });
@@ -264,7 +298,7 @@ fn validate_counter_outcome(
                     holds.spells
                         && spell == Some(m.previous)
                         && m.from == Zone::Stack
-                        && matches!(m.destination, Zone::Graveyard { .. } | Zone::Exile)
+                        && m.destination != Zone::Battlefield
                 }
                 None => spell.is_none() && holds.abilities(),
             };

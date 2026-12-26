@@ -1,17 +1,20 @@
 import { useId, type KeyboardEvent } from "react";
 import type { DeckCard } from "../../../api/client.ts";
 import { ManaCost, Price, useCardHover, useCardInspect } from "../../../mtg/index.ts";
+import type { CardMark } from "../../../domain/marks.ts";
 import { useDeckUi } from "../DeckUi.tsx";
+import { Marks } from "./Mark.tsx";
 import styles from "./MaybeRow.module.css";
 
-export function MaybeRow({ card, filterMatch, importNote = false }: { card: DeckCard; filterMatch?: boolean; importNote?: boolean }) {
+/** A card outside the deck: on the maybe list, or `quantity` copies in the sideboard. */
+export function MaybeRow({ card, quantity = 1, mark, filterMatch, importNote = false }: { card: DeckCard; quantity?: number; mark?: CardMark; filterMatch?: boolean; importNote?: boolean }) {
   const noteId = useId();
   const ui = useDeckUi();
   const hover = useCardHover();
   const inspect = useCardInspect();
   const open = ui.openCard?.oracleId === card.oracle_id;
 
-  // Maybe cards open details without joining bulk actions that assume deck
+  // These cards open details without joining bulk actions that assume deck
   // membership. Main-list modifier selection keeps its existing contract.
   function onClick() {
     ui.openCardPanel(open ? null : { oracleId: card.oracle_id, name: card.name });
@@ -33,14 +36,14 @@ export function MaybeRow({ card, filterMatch, importNote = false }: { card: Deck
         type="button"
         className={styles.hit}
         data-filter-match={filterMatch || undefined}
-        aria-label={card.name}
+        aria-label={quantity > 1 ? `${card.name}, ${quantity} copies` : card.name}
         aria-describedby={importNote ? noteId : undefined}
         aria-current={open || undefined}
         onClick={onClick}
         onKeyDown={onKeyDown}
         {...hover(card)}
       />
-      <span className={styles.name}>{card.name}</span>
+      <span className={styles.name}>{card.name}{quantity > 1 && <span className={styles.quantity}> ×{quantity}</span>}{mark && <span className={styles.marks}><Marks mark={mark} /></span>}</span>
       <span className={styles.mana}><ManaCost cost={card.mana_cost} /></span>
       <span className={styles.price}><Price currency={card.currency} cents={card.cents} column /></span>
       {importNote && <span id={noteId} className="visually-hidden">{card.maybe_note}</span>}

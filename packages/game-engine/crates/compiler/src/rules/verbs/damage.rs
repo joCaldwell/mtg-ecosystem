@@ -6,7 +6,26 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     damage: &ast::EffectDamage,
 ) -> Result<Instruction, Failure> {
-    lower_damage(cx, damage)
+    let mut lowered = lower_damage(cx, damage)?;
+    if damage.unpreventable.is_some() {
+        let Instruction::Kernel { node, .. } = &mut lowered;
+        cant_be_prevented(node)?;
+    }
+    Ok(lowered)
+}
+
+/// CR 615.12: "The damage can't be prevented" is said of all the step deals.
+fn cant_be_prevented(node: &mut kir::Node) -> Result<(), Failure> {
+    match node {
+        kir::Node::Do(Verb::Damage { unpreventable, .. }) => {
+            *unpreventable = true;
+            Ok(())
+        }
+        kir::Node::ForEach { body: node, .. } | kir::Node::Optional { node, .. } => {
+            cant_be_prevented(node)
+        }
+        _ => Err(step("damage", "unpreventable")),
+    }
 }
 
 /// CR 603.12, 608.2h, 614.15: choose the damage amount using the
@@ -31,7 +50,7 @@ pub(super) fn replacement(
     {
         return Err(step("damage", "replacement_subject"));
     }
-    let filter = crate::operands::lower_object_filter(&test.filter, PlayerExpr::you(cx.context))?;
+    let filter = cx.permanents(&test.filter, None)?;
     let Instruction::Kernel { node, source_block } = lower_step(cx, original)?;
     let mut doubled = node.clone();
     let kir::Node::Do(Verb::Damage { hits, .. }) = &mut doubled else {
@@ -97,7 +116,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         source,
         amount,
         to,
-        unpreventable,
+        unpreventable: _,
         excess_to,
         excess_condition,
     } = damage;
@@ -105,7 +124,6 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         || for_each_beyond.is_some()
         || for_each_vote.is_some()
         || duration.is_some()
-        || unpreventable.is_some()
         || excess_to.is_some()
         || excess_condition.is_some()
         || (decided_by.is_some()
@@ -133,13 +151,16 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             slot: printed_target(cx, source, TargetRequirement::Permanent)?,
             member: None,
         },
-        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
+        ast::ObjectRef::It(_) | ast::ObjectRef::That(_) | ast::ObjectRef::AmassedArmy(_) => {
+            referent::damage_source(cx, source)?
+        }
         ast::ObjectRef::Each(_) => Ref::BoundVar {
             id: crate::references::path(source)
                 .and_then(|path| cx.vars.named(&path))
                 .ok_or_else(|| step("damage", "source"))?,
         },
-        _ => return Err(step("damage", "source")),
+        _ => attached_host(cx, source, TargetRequirement::Permanent)?
+            .ok_or_else(|| step("damage", "source"))?,
     };
     // CR 608.2c: "they control" in a count can refer to the single
     // explicitly targeted recipient. Only declare the recipient early
@@ -152,25 +173,29 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             ) && (for_each.as_deref().is_some_and(names_controller)
                 || count_reads_recipient(amount, &to.r#ref)) =>
         {
-            Some(pilot_player(cx, &to.r#ref)?)
+            Some(cx.doer(&to.r#ref)?)
         }
         _ => None,
     };
-    // CR 608.2c: "its" in the amount is the object dealing the damage.
-    cx.subject = Some(source);
-    let amount = if let Some(filter) = for_each {
-        pilot_each_filter(cx, filter, amount, relative.as_ref())
-    } else {
-        cx.number_of(amount, relative.as_ref())
+    let number = |cx: &mut StepCx<'_>| {
+        // CR 608.2c: "its" in the amount is the object dealing the damage.
+        cx.subject = Some(source);
+        let amount = match for_each {
+            Some(filter) => pilot_each_filter(cx, filter, amount, relative.as_ref()),
+            None => cx.number_of(amount, relative.as_ref()),
+        };
+        cx.subject = None;
+        amount
     };
-    cx.subject = None;
-    let amount = amount?;
     if let ast::DamageTarget::Object(to) = to.as_ref()
-        && let Some(set) = referent::taken(cx, &to.r#ref)
+        && !is_set(&to.r#ref)
+        && let Some(set) = named::live(cx, &to.r#ref)?
+        && set.kept_id().is_some_and(|id| cx.kept(id).is_none())
     {
         if optional.is_some() {
             return Err(step("damage", "optional_taken_recipient"));
         }
+        let amount = number(cx)?;
         // CR 120.1, 603.7c: the incarnation it took supplies at most one
         // recipient. The directed damage checks its current eligibility.
         let member = cx.vars.bind();
@@ -187,7 +212,33 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
             source_block: cx.source_block,
         });
     }
-    let to = match to.as_ref() {
+    let (hit, amount) = cx.then_number(|cx| recipients(cx, to, relative.as_ref()), number)?;
+    let verb = Verb::Damage {
+        source,
+        hits: vec![kir::DamageHit { to: hit, amount }],
+        unpreventable: false,
+    };
+    if optional.is_some() {
+        Ok(Instruction::Kernel {
+            node: kir::Node::Optional {
+                chooser: PlayerExpr::you(cx.context),
+                up_to: false,
+                node: Box::new(kir::Node::Do(verb)),
+            },
+            source_block: cx.source_block,
+        })
+    } else {
+        Ok(cx.act(verb))
+    }
+}
+
+/// What `to` says is dealt the damage; `relative` when it already names it.
+fn recipients(
+    cx: &mut StepCx<'_>,
+    to: &ast::DamageTarget,
+    relative: Option<&PlayerExpr>,
+) -> Result<Vec<kir::DamageTo>, Failure> {
+    Ok(match to {
         ast::DamageTarget::AnyTarget(target) if target.random.is_none() => {
             vec![kir::DamageTo::Ref {
                 who: Ref::Target {
@@ -215,42 +266,25 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         }
         ast::DamageTarget::Object(to) => vec![recipient_object(cx, &to.r#ref)?],
         ast::DamageTarget::Player(to) => vec![match relative {
-            Some(players) => player_recipient(players),
-            None => recipient_player(cx, &to.r#ref)?,
+            Some(players) => player_recipient(players.clone()),
+            None => player_recipient(cx.doer(&to.r#ref)?),
         }],
         // CR 608.2c: the printed "them" is no player node the block account
         // resolves.
-        ast::DamageTarget::Them(_) => return Err(operand("damage_recipient", "them")),
         ast::DamageTarget::Each(to) => {
-            use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+            use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
             let parts = to
                 .refs
                 .iter()
                 .map(|part| match part {
-                    PlayerRef(player) => recipient_player(cx, player),
+                    PlayerRef(player) => cx.doer(player).map(player_recipient),
                     ObjectRef(object) => recipient_object(cx, object),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             fold_parts(parts)?
         }
         to => return Err(operand("damage_recipient", variant(to))),
-    };
-    let verb = Verb::Damage {
-        source,
-        hits: vec![kir::DamageHit { to, amount }],
-    };
-    if optional.is_some() {
-        Ok(Instruction::Kernel {
-            node: kir::Node::Optional {
-                chooser: PlayerExpr::you(cx.context),
-                up_to: false,
-                node: Box::new(kir::Node::Do(verb)),
-            },
-            source_block: cx.source_block,
-        })
-    } else {
-        Ok(cx.act(verb))
-    }
+    })
 }
 
 /// CR 120.2: "N damage to each of A and B" is one hit. Parts of one kind
@@ -362,14 +396,19 @@ fn recipient_object(
             None => pilot_object(cx, object)?,
         },
     };
+    // CR 400.7j, 608.2c: what an earlier step made or acted on, still there.
+    if matches!(
+        who,
+        Ref::Past {
+            of: kir::Past::Step { .. },
+            role: kir::StepRole::Objects,
+            ..
+        }
+    ) && let Some(set) = named::live(cx, object)?
+    {
+        return Ok(kir::DamageTo::Objects { set });
+    }
     Ok(kir::DamageTo::Ref { who })
-}
-
-fn recipient_player(
-    cx: &mut StepCx<'_>,
-    player: &ast::PlayerRef,
-) -> Result<kir::DamageTo, Failure> {
-    Ok(player_recipient(pilot_player(cx, player)?))
 }
 
 /// CR 120.1: one player is one recipient, written as a reference for

@@ -38,6 +38,7 @@ mod declared_this_turn;
 mod detain;
 mod dice_and_random_picks;
 mod doubled_pt;
+mod dungeons;
 mod ended_turns;
 mod energy;
 mod entry_costs;
@@ -49,6 +50,7 @@ mod extra_turns;
 mod face_down;
 mod faces;
 mod filter_terms;
+mod given_statics;
 mod granted_activated;
 mod granted_cast_keywords;
 mod granted_costs;
@@ -65,12 +67,14 @@ mod library;
 mod library_exile_until;
 mod mana_production;
 mod mana_spent;
+mod marks;
 mod modal_double_faced;
 mod modes;
 mod move_replacements;
 mod moved_reads;
 mod names;
 mod next_step_permissions;
+mod noun_readings;
 mod observe_tests;
 mod payment_advice;
 mod per_part_damage;
@@ -309,7 +313,7 @@ fn placed_on_creature(g: &mtg_core::testkit::Game, seat: u8) -> bool {
     let query = HistoryQuery {
         window: kir::HistoryWindow::Turn,
         player: HistoryPlayer::Controller,
-        event: HistoryEvent::CountersPlaced {
+        event: HistoryEvent::CountersChanged {
             counter: None,
             holder: kir::Pred(vec![kir::Atom::Type {
                 kind: mtg_contracts::CardKind::Creature,

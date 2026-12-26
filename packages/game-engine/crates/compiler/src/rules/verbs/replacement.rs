@@ -3,7 +3,7 @@
 //! ([`stated_replacement`]); a move that ends in exile is read here.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::{Stated, stated_replacement, uncast_entry, with_body};
+use crate::rules::statics::{Replacing, stated_replacement, uncast_entry, with_body};
 use kir::{EventRecipients, Replacement, ReplacementUses, Scope, ZoneExpr};
 
 /// The subjects proved for an exile-on-move replacement (CR 614.1a).
@@ -30,8 +30,8 @@ pub(crate) fn move_replaced<'a>(
     replacement: &'a ast::ReplacementInstruction,
     duration: Option<&ast::Duration>,
 ) -> Result<MoveExile<'a>, &'static str> {
-    use ast::ObjectFilterZoneChangeHistoryFrom as From;
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ObjectRelationZoneChangeFrom as From;
+    use ast::ZoneRefOwner as Owner;
     let ast::ReplacementInstruction {
         event,
         occurrence,
@@ -105,7 +105,7 @@ pub(crate) fn move_replaced<'a>(
         && to.is_some()
         && duration.is_none()
         && matches!(owner, None | Some(Owner::Your | Owner::Any))
-        && play_card::names_cast_spell(what)
+        && play_card::is_cast_spell(what)
     {
         return Ok(MoveExile::CastSpell);
     }
@@ -134,7 +134,7 @@ pub(crate) fn move_replaced<'a>(
     match &**what {
         ast::ObjectRef::That(that) if that.plural.is_none() => Ok(MoveExile::Named(what)),
         ast::ObjectRef::It(_) => Ok(MoveExile::Named(what)),
-        ast::ObjectRef::Filter(f) if one(f) => match f.filter.damage_history.as_deref() {
+        ast::ObjectRef::Filter(f) if one(f) => match f.filter.happened {
             None => Ok(MoveExile::Matching(&f.filter)),
             Some(_) => referent::dealt_this_way(&f.filter)
                 .map(MoveExile::DealtThisWay)
@@ -164,21 +164,6 @@ fn plain(
     Some((replacement, duration.as_deref()))
 }
 
-/// Whether the block's instructions may create this replacement effect.
-pub(crate) fn creates_replacement(effect: &ast::EffectCreateReplacement) -> bool {
-    use ast::ReplacementEvent as E;
-    plain(effect).is_some_and(|(replacement, _)| match &*replacement.event {
-        E::MoveZone(_) => move_exile(effect).is_ok(),
-        E::Damage(_)
-        | E::PutCounters(_)
-        | E::Draw(_)
-        | E::Variant4(_)
-        | E::Variant9(_)
-        | E::CreateToken(_) => true,
-        _ => false,
-    })
-}
-
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCreateReplacement,
@@ -203,22 +188,23 @@ fn lower_move(
     effect: &ast::EffectCreateReplacement,
     event: &ast::ReplacementEventMoveZone,
 ) -> Result<Instruction, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFrom::Anywhere;
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your;
+    use ast::ObjectRelationZoneChangeFrom::Anywhere;
+    use ast::ZoneRefOwner::Your;
     let reject = |code: &str| step("create-replacement", code);
     let subject = move_exile(effect).map_err(reject)?;
     let mut cause = None;
     let object = match subject {
-        MoveExile::CastSpell => return play_card::lower_graveyard_exile(cx),
+        MoveExile::CastSpell => return play_card::exile_cast_spells(cx),
         MoveExile::Matching(filter) => {
-            let mut filter = filter.clone();
-            if filter.cls == Some(ast::ObjectFilterCls::Card) {
-                filter.cls = None;
-            }
-            let mut filter = crate::operands::lower_declaration_filter(&filter)?;
+            let thing = match filter.cls {
+                Some(ast::ObjectFilterCls::Card) => Thing::Card(None),
+                _ => Thing::Permanent,
+            };
+            let mut at = Printed::rule();
+            let mut filter = describe(filter, thing, &mut at)?;
             // CR 111.1, 111.7: a token is no card.
             if matches!(event.from.as_deref(), Some(Anywhere)) {
-                filter.0.push(Atom::NotToken);
+                filter.0.push(Atom::isnt(Atom::Token));
             }
             Scope::matching(filter)
         }
@@ -227,19 +213,27 @@ fn lower_move(
             Scope::matching(move_subject(filter, false).ok_or_else(|| reject("move_subject"))?)
         }
         MoveExile::DealtThisWay(filter) => {
-            let members = referent::damaged_members(cx, filter)?
-                .ok_or_else(|| reject("move_subject:damage_result"))?;
-            Scope::matching(members)
+            Scope::matching(card_result::among_this_way(cx, filter)?)
         }
         // CR 400.7, 608.2c: the permanent an earlier instruction put onto
         // the battlefield, or one the text already named.
-        MoveExile::Named(what) => Scope::one(match named::live(cx, what)? {
-            Some(set) => Ref::kept(
-                (set.kept_id()).ok_or_else(|| reject("move_subject:result"))?,
-                kir::StepRole::Objects,
-            ),
-            None => referent::permanent(cx, what).map_err(|_| reject("move_subject:ambiguous"))?,
-        }),
+        MoveExile::Named(what) => {
+            let object = referent::permanent(cx, what)?;
+            let any_target = |slot| {
+                (cx.program.targets.iter().filter(|spec| spec.slot == slot))
+                    .any(|spec| spec.things.len() > 1)
+            };
+            match (object, what) {
+                // CR 115.4: "any target" is "that creature" only while it is
+                // a creature.
+                (Ref::Target { slot, .. }, ast::ObjectRef::That(that)) if any_target(slot) => {
+                    let mut is = describe(&that.filter, Thing::Permanent, &mut Printed::rule())?;
+                    is.0.insert(0, Atom::Is { object });
+                    Scope::matching(is)
+                }
+                _ => Scope::one(object),
+            }
+        }
     };
     let (from, to) = match cause {
         Some(_) => (None, Some(ZoneExpr::Battlefield)),
@@ -277,7 +271,7 @@ fn lower_move(
 
 /// CR 611.2c: an instruction's effect names its players and objects as it is
 /// created.
-impl Stated for StepCx<'_> {
+impl Replacing for StepCx<'_> {
     fn uses(
         &self,
         occurrence: ast::EffectCreateDelayedTriggerOccurrence,
@@ -285,16 +279,40 @@ impl Stated for StepCx<'_> {
         Some(prevention::each_or_next(occurrence))
     }
 
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        prevention::watched_player(self, who, &|detail| step("create-replacement", detail))
+    fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(self.at(None))
     }
 
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-        prevention::objects(self, what, &|detail| step("create-replacement", detail))
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        prevention::object(self, what).map(Scope::one)
     }
 
-    fn recipients(&mut self, to: &[ast::AmountCounterCountOn]) -> Result<EventRecipients, Failure> {
-        prevention::recipients(self, to, &|detail| step("create-replacement", detail))
+    /// CR 609.7b: a description is checked as the damage would be dealt, so
+    /// its "you" is the effect's own controller. Whose the things are is
+    /// known as the effect is created.
+    fn place(&mut self, filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_> {
+        let whose = filter.controlled_by.is_some()
+            || filter.control == Some(ast::ObjectFilterControl::ThatPlayer);
+        match whose {
+            true => Box::new(self.at(None)),
+            false => Box::new(Printed::rule().lasting_if(false)),
+        }
+    }
+
+    fn announced(&mut self, to: &ast::ObjectRef) -> Result<Option<EventRecipients>, Failure> {
+        let slot = match to {
+            ast::ObjectRef::Target(target) => {
+                let player =
+                    target.filter.or_player.is_some() || target.filter.or_opponent.is_some();
+                let requirement = match player {
+                    true => TargetRequirement::DamageRecipient,
+                    false => TargetRequirement::Permanent,
+                };
+                Some(printed_target(self, to, requirement)?)
+            }
+            to => prevention::any_target(self, to)?,
+        };
+        Ok(slot.map(|slot| EventRecipients::target(slot, &self.program.targets[slot as usize])))
     }
 
     fn body(

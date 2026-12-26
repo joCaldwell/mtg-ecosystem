@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { usePlay } from './play-context.ts';
+import { settledBox } from './bar-flow.ts';
 import type { PlayCard } from './play-model.ts';
 import { PlayFaceView, useTextFace } from './PlayCardFace.tsx';
 import { PlayImg, seatTone } from './PlayPanel.tsx';
@@ -24,6 +25,7 @@ export interface PlayCast {
 /** What other players cast since the viewer last chose: a readable row while
  * a player's turn shows, then a list by player beside the hand. */
 export interface PlayCasts {
+  readonly log?: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly row: {
     readonly key: string; readonly name: string; readonly tone: number;
     /** "cast", "used", or both, after the player's name. */
@@ -48,7 +50,7 @@ function Face({ card }: { card: PlayCard }) {
 }
 
 /** The row and the list over the table's layout. */
-export function PlayCastsView({ casts: { row, groups, flight }, layout, onDismiss }: {
+export function PlayCastsView({ casts: { row, groups, flight, log }, layout, onDismiss }: {
   casts: PlayCasts; layout: RefObject<HTMLDivElement | null>; onDismiss?: (() => void) | undefined;
 }) {
   const rowRef = useRef<HTMLDivElement>(null), layer = useRef<HTMLDivElement>(null), list = useRef<HTMLElement>(null);
@@ -90,7 +92,7 @@ export function PlayCastsView({ casts: { row, groups, flight }, layout, onDismis
     </div>}
     <div ref={layer} className={styles.row} aria-hidden="true" />
     <div className={styles.said} role="status">{groups.map((g) => `${g.name}: ${said(g.casts)}`).join('. ')}</div>
-    {groups.length > 0 && <CastList ref={list} groups={groups} layout={layout} onDismiss={onDismiss} />}
+    {groups.length > 0 && <CastList ref={list} groups={groups} log={log} layout={layout} onDismiss={onDismiss} />}
   </>;
 }
 
@@ -117,11 +119,12 @@ function leave(row: HTMLElement, layer: HTMLElement, list: HTMLElement | null, m
 }
 
 /** Row heights in the list, in px: a name's largest and smallest, a heading (the list's or a player's), and the gap under a player or the list's heading. */
-const LIST = { name: 28, least: 18, head: 20, gap: 8, wide: 230, narrow: 120, side: 14 };
-/** The least height with room for the headings and two names. */
-const LEAST = 2 * LIST.head + LIST.gap + 2 * LIST.least;
+const LIST = { name: 28, least: 26, head: 20, gap: 8, wide: 230, narrow: 120, side: 14 };
+/** The least height for a title, earlier actions, a player and one name. */
+const LEAST = 3 * LIST.head + 2 * LIST.gap + LIST.least;
+const BAR = '[data-play-prompt] [data-play-keep]';
 
-function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
+function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log']; ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
   const play = usePlay();
   // Placed from its first paint: the first row's cards are already on their way to it.
   const [room, setRoom] = useState(() => layout.current && listRoom(layout.current, null));
@@ -137,24 +140,49 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
     if (!frame) return;
     // The hand, the board and the decision bar each move what is free.
     const observer = new ResizeObserver(() => measure.current());
-    for (const element of [frame, ...frame.querySelectorAll('[data-play-hand], [data-play-field], [data-play-prompt]')]) observer.observe(element);
+    for (const element of [frame, ...frame.querySelectorAll(`[data-play-hand], [data-play-field], [data-home] [data-play-slot], [data-home-label], [data-play-prompt], ${BAR}`)]) observer.observe(element);
     return () => observer.disconnect();
-  }, [layout]);
+  }, [layout, play.cards]);
   const total = groups.reduce((n, g) => n + g.casts.length, 0);
-  const fixed = (groups.length + 1) * LIST.head + groups.length * LIST.gap;
-  const least = room ? Math.max(1, Math.floor((room.height - fixed) / LIST.least)) : total;
-  // The oldest go first, and the list says so.
   const none = room?.height === 0;
-  let hidden = none ? total : total > least ? total - least + 1 : 0;
-  const line = room ? Math.min(LIST.name, Math.max(LIST.least, Math.floor((room.height - fixed) / (total - hidden + (hidden ? 1 : 0))))) : LIST.name;
-  const more = hidden;
-  const kept = groups.flatMap((g) => { const cut = Math.min(hidden, g.casts.length); hidden -= cut; return cut < g.casts.length ? [{ ...g, casts: g.casts.slice(cut) }] : []; });
+  // Count the title and each player's heading with its grid gap. When the
+  // oldest names give way, their empty groups give back their headings too.
+  const heading = LIST.head + LIST.gap;
+  const kept = groups.slice();
+  let available = (room?.height ?? Infinity) - LIST.head - groups.length * heading;
+  let more = 0;
+  if (total * LIST.least > available) {
+    available -= heading; // "earlier, in the log"
+    while (kept.length && (total - more) * LIST.least > available) {
+      const first = kept[0]!;
+      const cut = total - more - Math.floor(available / LIST.least);
+      if (cut < first.casts.length) {
+        kept[0] = { ...first, casts: first.casts.slice(cut) };
+        more += cut;
+        break;
+      }
+      more += first.casts.length;
+      kept.shift();
+      available += heading;
+    }
+  }
+  const line = kept.length ? Math.min(LIST.name, Math.floor(available / (total - more))) : LIST.name;
+  const told = more > 0 && !kept.length && room ? toldShort(groups, room.across, room.byBar) : null;
+  if (none && !told) return null;
+  const title = room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn';
   const show = (card: PlayCard, element: HTMLElement) => play.hover(card, element, true);
   return <section ref={ref} className={styles.list} aria-label="Actions since your last turn" data-cast-list=""
     style={{ inlineSize: room?.width, insetBlockEnd: room?.bottom, visibility: room ? undefined : 'hidden', '--game-cast-line': `${line}px` } as CSSProperties}
     onKeyDown={(e: KeyboardEvent) => { if (e.key === ' ') e.stopPropagation(); }}>
-    {!none && <p className={styles.title} aria-hidden="true">{room && room.width < 170 ? 'Since your turn' : 'Actions since your last turn'}</p>}
-    {more > 0 && <p className={styles.more}>{more} {none ? 'cast' : 'earlier'}, in the log</p>}
+    {more > 0 && !told
+      ? <button type="button" className={styles.log} disabled={!log} aria-controls={log?.id} aria-expanded={log?.open} onClick={log?.onToggle}>
+        <span>{title}</span><span>{more} earlier, in the log</span>
+      </button>
+      : <>
+        {!none && !told?.long && <p className={styles.title} aria-hidden="true">{title}</p>}
+        {told && <p className={styles.more} data-over={none || undefined} data-long={told.long || undefined}
+          style={room?.byBar ? { '--game-cast-room': `${room.across}px` } as CSSProperties : { maxInlineSize: room?.across }}>{told.text}</p>}
+      </>}
     {kept.map((g) => <div key={g.name} role="group" aria-label={g.name} style={seatTone(g.tone)}>
       <p className={styles.head}><b>{g.name}</b></p>
       {g.casts.map((cast) => {
@@ -169,6 +197,26 @@ function CastList({ ref, groups, layout, onDismiss }: { ref: RefObject<HTMLEleme
       })}
     </div>)}
   </section>;
+}
+
+/** Who did what, where no name has a row of its own: each player's latest, as many as fit one line of
+ * `width`, and how many more. Beside the bar, give way instead of wrapping. */
+function toldShort(groups: PlayCasts['groups'], width: number, byBar: boolean) {
+  const limit = (width - (byBar ? 10 : 0)) / 7; // allow for the plate's padding
+  const kept = groups.map((g) => g.casts.length);
+  const action = (cast: PlayCast) => [cast.name.split(',')[0]!, ...words(cast)].join(' ');
+  const line = () => groups.map((g, i) => {
+    const from = g.casts.length - kept[i]!, rest = g.casts.slice(0, from).reduce((n, cast) => n + cast.count, 0);
+    return `${g.name}: ${g.casts.slice(from).map(action).join(', ')}${rest ? ` and ${rest} more` : ''}`;
+  }).join(' · ');
+  while (line().length > limit && Math.max(...kept) > 1) kept[kept.indexOf(Math.max(...kept))]!--;
+  const text = line();
+  if (!byBar || text.length <= limit) return { text, long: text.length > limit };
+  for (const group of groups.toReversed()) {
+    const one = `${group.name}: ${action(group.casts.at(-1)!)}`;
+    if (one.length <= limit) return { text: one, long: false };
+  }
+  return null;
 }
 
 /** A name whole in its row: a legend goes by its short name, then the size gives way. */
@@ -195,10 +243,17 @@ function listRoom(frame: HTMLElement, was: { readonly width: number; readonly be
   const foot = fits ? outer.height - LIST.side : Math.min(outer.height, hand ? hand.getBoundingClientRect().top - outer.top - RISE - 6 : outer.height);
   // A bar with no room under it is what the list stands on.
   const floor = Math.min(foot, ...bars.filter((b) => b.bottom > foot - LEAST).map((b) => b.top));
-  const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
+  const top = Math.max(0, ...[...over('[data-play-field] [data-play-card], [data-play-seats], [data-home-label]'), ...bars].filter((b) => b.top < floor).map((b) => b.bottom));
   // With no room for a name the one line that says so goes right over the hand.
   const none = floor - top < LEAST;
-  return { beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
+  // The line stays at the foot, ending before the piles or the decision
+  // bar's rim. Use the settled bar, not each frame of its width animation.
+  const piles = frame.querySelector('[data-play-field]')?.getBoundingClientRect().right ?? outer.right;
+  const edge = outer.top + foot;
+  const prompts = none ? [...frame.querySelectorAll<HTMLElement>(BAR)].map(settledBox) : [];
+  const end = Math.min(piles, ...prompts.filter((b) => b.top - 10 < edge && b.bottom + 10 > edge - LIST.head).map((b) => b.left - 32));
+  const across = Math.max(0, Math.floor(end - outer.left - LIST.side));
+  return { across, byBar: end < piles, beside: fits, width: Math.floor(width), height: none ? 0 : Math.round(floor - top), bottom: Math.round(outer.height - (none ? foot : floor)) };
 }
 
 /** The left edge the hand's cards come to rest at, whatever slides now, and how far apart they stand. */

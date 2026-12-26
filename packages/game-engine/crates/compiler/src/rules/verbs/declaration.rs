@@ -26,7 +26,7 @@ pub(super) fn announce<'a>(
     {
         return Err(reject());
     }
-    use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+    use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
     let group = match declaration.what.as_ref() {
         // The later instruction acting on “the chosen cards” announces a
         // mandatory counted group.
@@ -59,7 +59,7 @@ pub(super) fn announce<'a>(
         PlayerRef(player) => {
             match &**player {
                 ast::PlayerRef::TargetOpponent(_) | ast::PlayerRef::TargetPlayer(_) => {
-                    pilot_player(cx, player)?;
+                    cx.doer(player)?;
                 }
                 other => return Err(operand("declare_target_player", variant(other))),
             }

@@ -124,6 +124,10 @@ impl<T> Copied<T> {
                     answer: held.answer.clone().filter(|_| unchanged),
                     zone_owner: held.zone_owner.clone().filter(|_| unchanged),
                     distinct_target: held.distinct_target.filter(|_| unchanged),
+                    // Nor does what "this way" names.
+                    paid: held.paid.filter(
+                        |_| matches!(at, Node::Filter(filter) if filter.relation.is_some()),
+                    ),
                     // What "other" excludes does not hang on the other words.
                     other: held.other.clone().filter(
                         |_| matches!(at, Node::Filter(filter) if filter.other == Some(true)),

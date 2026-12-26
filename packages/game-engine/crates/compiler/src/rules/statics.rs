@@ -1,10 +1,11 @@
 //! Static source lowering (CR 604, 611.3, 613, 118.7 and 601.2f).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{
-    ActivationBan, ActivationProhibition, Allowance, Change, Cond, CostChange, GrantedAbility,
-    HandSizeChange, HistoryZone, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
-    Scope, SpellAbilityGrant, StaticRule, UntapStepRule, ZoneExpr,
+    ActivationBan, Allowance, Change, Cond, CostChange, Deed, GameRule, GrantedAbility,
+    HandSizeChange, HistoryZone, ManaChange, Priced, PricedAction, Rule, Scope, SetExpr,
+    SpellCasts, SpellRule, Targeter, TargeterKind, UntapStepRule, Whom, ZoneExpr,
 };
 
 mod body;
@@ -38,59 +39,41 @@ use conditions::*;
 pub(crate) use costs::activation_cost_change;
 pub(super) use costs::{changed, cost_change, one_generic};
 use costs::{cost_modification, own_targets};
-use entry::{as_enters, enters_tapped, enters_with_counters, entry_payment_choice};
+use entry::{as_enters, as_turned_up, enters_tapped, enters_with_counters, entry_payment_choice};
 pub(crate) use entry::{kept_by_trigger, kept_domains};
 use entry_copy::entry_copy;
 pub(crate) use entry_copy::{copy_change, token_copy_change};
-use grants::{hand_size, keyword};
+use grants::hand_size;
+pub(super) use grants::keyword;
 pub(super) use modify::bare_keyword;
 pub(super) use modify::bare_keyword_ability;
 use modify::{modify, negative};
 use move_replacement::{discard_replacement, move_replacement};
 pub(crate) use move_replacement::{entry_gift, move_subject, uncast_entry};
-use numbers::counted_set;
 pub(super) use numbers::number;
 use permissions::{
-    cast_permission, exiled_instead, granted_graveyard_flashback, library_top_look,
-    look_permission, play_or_cast,
+    exile_cast_spells, granted_graveyard_cost, library_top_look, look_permission, play_rules,
 };
+pub(super) use prevention::read_apart;
 use prevention::*;
-pub(super) use prevention::{read_apart, source_filter};
-pub(super) use prohibitions::{activate_prohibition, cast_prohibition, restricted_action};
+pub(super) use prohibitions::{
+    activate_prohibition, banned_abilities, cast_prohibition, restricted_action,
+};
 use prohibitions::{
     additional_triggers, game_prohibition, player_keywords, player_rule, trigger_suppression,
 };
 use protection::granted_protection;
 use replacement::*;
-pub(super) use replacement::{Stated, stated_replacement};
+pub(super) use replacement::{Replacing, stated_replacement};
 use scope::{
-    and, class_alternatives, graveyard_zone, host_filter_fold, matching, player,
-    qualified_condition, same_host, scope, static_filter, zoned_scope,
+    and, graveyard_zone, matching, on_host, qualified_condition, reached, same_host, scope,
 };
+pub(super) use scope::{spells, whom};
 pub(crate) use spell_grants::*;
 use turn_steps::*;
 
-fn gap(code: &str) -> Failure {
+pub(super) fn gap(code: &str) -> Failure {
     unsupported("static", format!("static:{code}"))
-}
-
-/// The printed ability a quoted grant adds to each recipient (CR 113.10a).
-#[derive(Clone)]
-pub(crate) enum QuotedAbility {
-    Mana(ManaAbility),
-    Activated(mtg_contracts::ActivatedAbility),
-    Triggered(mtg_contracts::TriggeredAbility),
-    /// Only an emblem's or a token's creation admits it (CR 114.4, 111.3).
-    Static(Vec<StaticAbility>),
-}
-
-/// CR 113.10a, 604.1: the one quoted static another object can have: a
-/// keyword of its own, under a condition.
-pub(crate) fn held_keywords(statics: Vec<StaticAbility>) -> Option<GrantedAbility> {
-    match <[_; 1]>::try_from(statics) {
-        Ok([ability]) if ability.held_keywords().is_some() => Some(GrantedAbility::Static(ability)),
-        _ => None,
-    }
 }
 
 /// Lowers a granted keyword for the recipients of a scope.
@@ -111,15 +94,16 @@ type SentencesHook<'a> = &'a dyn Fn(
 /// to another lowerer; a new leaf (for example an entry choice) adds a hook
 /// here rather than a branch in the composer.
 pub(crate) struct StaticSite<'a> {
-    /// Lowers the quoted ability at a grant leaf.
-    pub quoted: &'a dyn Fn(&ast::Ability) -> Result<QuotedAbility, Failure>,
+    /// Lowers the quote at a grant leaf: one ability, or each static one of a
+    /// line (CR 113.10a).
+    pub quoted: &'a dyn Fn(&ast::Ability) -> Result<Vec<GrantedAbility>, Failure>,
     /// What a granted keyword gives the recipients of a scope, as its printed
     /// instance has it (CR 113.10); `None` for any other grant.
     pub keyword: KeywordHook<'a>,
     /// The printed block a granted keyword's program is labelled with.
     pub block: u32,
     /// The binders of the block's own instructions.
-    pub vars: &'a crate::compose::vars::VarIds,
+    pub vars: &'a crate::compose::vars::VarIds<'a>,
     /// Lowers the event an additional-triggers static names (CR 603.2d),
     /// through the one trigger-event lowering.
     pub cause: &'a dyn Fn(&ast::Trigger) -> Result<kir::EventPattern, Failure>,
@@ -134,15 +118,11 @@ fn ability(functioning_zone: FunctioningZone, effect: StaticEffect) -> StaticAbi
     }
 }
 
-fn rule(
-    functioning_zone: FunctioningZone,
-    rule: StaticRule,
-    condition: Option<Cond>,
-) -> StaticAbility {
+fn rule(functioning_zone: FunctioningZone, rule: Rule, condition: Option<Cond>) -> StaticAbility {
     ability(functioning_zone, StaticEffect::Rule { rule, condition })
 }
 
-fn fixed_value(n: &ast::Amount) -> Result<i64, Failure> {
+pub(super) fn fixed_value(n: &ast::Amount) -> Result<i64, Failure> {
     match n {
         ast::Amount::Fixed(x) => Ok(x.value),
         _ => Err(gap(&format!("amount:{}", variant(n)))),
@@ -174,8 +154,8 @@ fn lower_conditional(
         if let ast::Condition::IsFilter(is) = x.condition.as_ref()
             && !names_source_subject(&is.what)
         {
-            let mut abilities = host_filter_fold(is, &x.effect, site, false)?;
-            let failed = host_filter_fold(is, otherwise, site, true)?;
+            let mut abilities = on_host(is, &x.effect, site, false)?;
+            let failed = on_host(is, otherwise, site, true)?;
             abilities.extend(same_host(failed, &lower_static(&x.effect, site)?));
             return Ok(abilities);
         }
@@ -193,19 +173,16 @@ fn lower_conditional(
     if let S::EntersTapped(tapped) = &*x.effect {
         return Ok(vec![enters_tapped(tapped, Some(&x.condition))?]);
     }
-    // CR 400.7d, 702.33e: an entry placement may depend on the entrant's
-    // linked caster declaration. Compound entry riders still require their
-    // own entry operations.
-    if let S::EntersWithCounters(counters) = &*x.effect
-        && matches!(
-            &*x.condition,
-            ast::Condition::ManaSpentToCast(_) | ast::Condition::Kicked(_)
-        )
+    // CR 400.7d, 614.12: read as the permanent would enter, or of its cast.
+    let entry = match &*x.effect {
+        S::Group(group) => &group.effects[..],
+        effect => std::slice::from_ref(effect),
+    };
+    if entry
+        .iter()
+        .all(|effect| matches!(effect, S::EntersWithCounters(_) | S::EntersWithAbilities(_)))
     {
-        return Ok(vec![enters_with_counters(
-            (&**counters).into(),
-            Some(&x.condition),
-        )?]);
+        return entry::enters_with(entry, Some(&x.condition));
     }
     if matches!(&*x.condition, ast::Condition::Kicked(_)) {
         return Err(gap("conditional:kicked-entry-rider"));
@@ -215,7 +192,7 @@ fn lower_conditional(
     if let ast::Condition::IsFilter(is) = x.condition.as_ref()
         && !names_source_subject(&is.what)
     {
-        return host_filter_fold(is, &x.effect, site, false);
+        return on_host(is, &x.effect, site, false);
     }
     if let S::Modify(modification) = &*x.effect
         && !crate::references::in_quoted()
@@ -251,7 +228,7 @@ fn lower_conditional(
                 effect:
                     StaticEffect::Rule {
                         rule:
-                            StaticRule::CostChange {
+                            Rule::CostChange {
                                 of:
                                     Priced::Spells {
                                         affects: Scope::Source,
@@ -292,7 +269,7 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             // A cast grant is read as the spell becomes cast; its
             // checker admits no condition.
             StaticEffect::Rule {
-                rule: StaticRule::SpellAbility(_),
+                rule: Rule::SpellAbility(_),
                 ..
             } => return Err(gap("spell-grant:condition")),
             StaticEffect::Continuous(kir::Lasting {
@@ -317,10 +294,11 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
             | StaticEffect::EnterAsCopy { .. } => {
                 return Err(gap("entry-choice:conditional"));
             }
-            StaticEffect::EntersWithCounters { .. } => {
-                return Err(gap("enters-with-counters:conditional"));
+            StaticEffect::EntersWithCounters { condition, .. } => condition,
+            StaticEffect::TurnsUpWithCounters { .. } => {
+                return Err(gap("as-turned-face-up:conditional"));
             }
-            StaticEffect::EntersDesignated { .. } => {
+            StaticEffect::EntersMarked { .. } => {
                 return Err(gap("enters-prepared:conditional"));
             }
             StaticEffect::DayOnEntry {} => return Err(gap("day_night:conditional")),
@@ -332,6 +310,46 @@ fn guarded(mut abilities: Vec<StaticAbility>, guard: &Cond) -> Result<Vec<Static
         *condition = and(condition.take(), Some(guard.clone()));
     }
     Ok(abilities)
+}
+
+/// CR 101.2: "[permanents or spells] can't be ...".
+fn cant(affects: Scope, deed: Deed) -> Rule {
+    Rule::Cant {
+        who: affects.into(),
+        deed,
+    }
+}
+
+/// CR 704.5j: "The 'legend rule' doesn't apply to [permanents]."
+pub(in crate::rules) fn legend_rule_off(affects: kir::Subject) -> Rule {
+    Rule::Off {
+        what: GameRule::LegendRule { affects },
+    }
+}
+
+/// CR 101.2: what a permanent can't do or have done to it, in combat apart.
+pub(crate) fn done_to(action: &ast::CantAction) -> Result<Option<Deed>, Failure> {
+    Ok(match action {
+        ast::CantAction::Transform => Some(Deed::TurnOver),
+        ast::CantAction::Action(x) => {
+            let ast::CantActionAction {
+                action: ast::LitBeTargeted::BeTargeted,
+                by,
+            } = &**x;
+            Some(Deed::BeTargeted {
+                by: prohibitions::targeters(by)?,
+            })
+        }
+        _ => None,
+    })
+}
+
+/// CR 101.2: "[players] can't ...".
+pub(in crate::rules) fn players_cant(player: PlayerExpr, deed: Deed) -> Rule {
+    Rule::Cant {
+        who: Whom::Players { player },
+        deed,
+    }
 }
 
 /// CR 613.6: the changes one sentence makes to the same objects under the
@@ -370,7 +388,7 @@ pub(crate) fn lower_static(
             let mut abilities = Vec::new();
             for effect in &x.effects {
                 if let S::Replacement(x) = effect
-                    && let Some(folded) = exiled_instead(&x.replacement, &mut abilities)
+                    && let Some(folded) = exile_cast_spells(&x.replacement, &mut abilities)
                 {
                     folded?;
                     continue;
@@ -386,8 +404,8 @@ pub(crate) fn lower_static(
                 Err(refused) => {
                     return Ok(vec![rule(
                         Battlefield,
-                        StaticRule::Combat {
-                            affects: scope(&x.what, false)?,
+                        Rule::Combat {
+                            affects: scope(&x.what, false)?.into(),
                             rules: against_defenders(x).ok_or(refused)??,
                         },
                         None,
@@ -402,22 +420,21 @@ pub(crate) fn lower_static(
                 } else {
                     Battlefield
                 };
-                rule(zone, StaticRule::CantBeCountered { affects }, condition)
-            } else if *x.action == ast::CantAction::Transform {
-                let affects = scope(&x.what, false)?;
-                rule(Battlefield, StaticRule::CantTurnOver { affects }, condition)
+                rule(zone, cant(affects, Deed::BeCountered), condition)
+            } else if let Some(deed) = done_to(&x.action)? {
+                rule(Battlefield, cant(scope(&x.what, false)?, deed), condition)
             } else {
                 rule(
                     Battlefield,
-                    StaticRule::Combat {
-                        affects: scope(&x.what, false)?,
+                    Rule::Combat {
+                        affects: scope(&x.what, false)?.into(),
                         rules: prohibition(&x.action)?,
                     },
                     condition,
                 )
             }
         }
-        S::CombatRule(x) => combat_rule(&x.what, &x.rule)?,
+        S::CombatRule(x) => combat_rule(&x.what, &x.rule, site.vars)?,
         S::AdditionalLandPlays(x) => {
             let allowance = match &*x.allowance.additional {
                 ast::LandPlayAllowanceAdditional::Unlimited => Allowance::Unlimited,
@@ -427,8 +444,8 @@ pub(crate) fn lower_static(
             };
             rule(
                 Battlefield,
-                StaticRule::AdditionalLandPlays {
-                    player: player(&x.allowance.who)?,
+                Rule::AdditionalLandPlays {
+                    player: whom(&x.allowance.who)?,
                     allowance,
                 },
                 None,
@@ -436,25 +453,7 @@ pub(crate) fn lower_static(
         }
         S::PlayerRule(x) => player_rule(&x.rule)?,
         S::CostModification(x) => return cost_modification(x),
-        S::CastTiming(x) => {
-            let x = &x.scope;
-            if x.from.is_some() || x.not_from.is_some() || x.occurrence.is_some() {
-                return Err(gap("cast-timing:qualifier"));
-            }
-            rule(
-                Battlefield,
-                StaticRule::CastAsThoughFlash {
-                    affects: scope(&x.spells, true)?,
-                    caster: x
-                        .caster
-                        .as_deref()
-                        .map(player)
-                        .transpose()?
-                        .unwrap_or(PlayerExpr::EachPlayer),
-                },
-                None,
-            )
-        }
+        S::CastTiming(x) => return cast_timing(&x.scope),
         S::LandwalkForBasicLandTypes(_) => return Err(gap("landwalk-for-basic-land-types")),
         S::KeywordActivationLimit(_) => return Err(gap("keyword-activation-limit")),
         S::Group(_) => return Err(gap("group")),
@@ -491,30 +490,35 @@ pub(crate) fn lower_static(
                 let condition = x.replacement.condition.as_deref().map(condition);
                 rule(
                     Battlefield,
-                    StaticRule::Replacement { replacement },
+                    Rule::Replacement { replacement },
                     condition.transpose()?,
                 )
             }
         },
         S::SpellAdditionalCost(_) => return Err(gap("spell-additional-cost")),
         S::AsEnters(x) => return as_enters(x),
-        S::AsTurnedFaceUp(_) => return Err(gap("as-turned-face-up")),
+        S::AsTurnedFaceUp(x) => return as_turned_up(x),
         S::AsTransforms(_) => return Err(gap("as-transforms")),
         S::EntryChoice(x) => entry_payment_choice(x)?,
         S::PreventDamage(x) => static_prevention(&x.prevention, site)?,
-        S::RedirectDamage(x) => static_redirect(&x.redirection)?,
-        S::Prohibit(x) => game_prohibition(&x.prohibition)?,
+        S::RedirectDamage(x) => static_redirect(&x.redirection, site)?,
+        S::Prohibit(x) => game_prohibition(&x.prohibition, site)?,
         S::CastLimit(x) => prohibitions::cast_limit(&x.limit)?,
-        S::LegendRuleExemption(_) => return Err(gap("legend-rule-exemption")),
+        S::LegendRuleExemption(x) => rule(
+            Battlefield,
+            legend_rule_off(match &x.what {
+                Some(what) => scope(what, false)?.into(),
+                None => Scope::matching(Pred::default()).into(),
+            }),
+            None,
+        ),
         S::AdditionalTriggers(x) => additional_triggers(x, site)?,
         S::TriggerSuppression(x) => trigger_suppression(x, site)?,
         S::RetainDamageDuringCleanup(_) => return Err(gap("retain-damage-during-cleanup")),
         S::AlternativeCost(x) => return given_alternative(x),
         S::PlayPermission(x) => {
-            return free_from_hand(&x.permission)
-                .unwrap_or_else(|| cast_permission(&x.permission, site));
+            return play_rules(&x.permission, site);
         }
-        S::PlayPermissionChoice(x) => play_or_cast(x, site)?,
         S::LookPermission(x) => look_permission(&x.permission)?,
         S::CastRestriction(_) => return Err(gap("cast-restriction")),
         S::TargetChoiceRequirement(_) => return Err(gap("target-choice-requirement")),
@@ -533,7 +537,7 @@ pub(crate) fn lower_static(
             ) {
                 return Err(gap("play-revealed:player"));
             }
-            library_top_look(player(&x.who)?, kir::LookAudience::AllPlayers)
+            library_top_look(whom(&x.who)?, kir::LookAudience::AllPlayers)
         }
         S::RevealFirstDraw(_) => return Err(gap("reveal-first-draw")),
         // CR 903.3a, 113.6n: "[This card] can be your commander" modifies
@@ -544,7 +548,7 @@ pub(crate) fn lower_static(
         S::BeginOnBattlefield(_) => return Err(gap("opening-hand:begin-on-battlefield")),
         S::Reveal(_) => return Err(gap("reveal")),
         S::PregameDeckReveal(_) => return Err(gap("pregame-deck-reveal")),
-        S::DeckCopyLimit(_) => return Err(gap("deck-copy-limit")),
+        S::DeckCopyLimit(_) => return Err(gap("construction_rule_outside_root")),
         S::OptionalUntap(x) => optional_untap(x)?,
         S::UntapDuringStep(x) => untap_step_join(x)?,
         S::UntapStepLimit(x) => untap_step_limit(x)?,
@@ -589,13 +593,15 @@ pub(crate) fn lower_static(
         // CR 614.1c, 723.3a: every printing names its own source.
         S::EntersPrepared(x) if crate::references::names_source(&x.what) => ability(
             Battlefield,
-            StaticEffect::EntersDesignated {
-                designation: kir::ObjectDesignation::Prepared,
+            StaticEffect::EntersMarked {
+                name: kir::MarkName::Prepared,
             },
         ),
         S::EntersPrepared(_) => return Err(gap("enters-prepared:what")),
         S::EntersUnderControl(_) => return Err(gap("enters-under-control")),
-        S::EntersWithAbilities(_) => return Err(gap("enters-with-abilities")),
+        S::EntersWithAbilities(_) => {
+            return entry::enters_with(std::slice::from_ref(effect), None);
+        }
         S::UntapStepSuppression(x) => untap_step_skip(x)?,
         S::EntersWithCounters(x) => enters_with_counters((&**x).into(), None)?,
         S::EntersWithCounterChoice(x) => return entry::counters_chosen(x),
@@ -603,7 +609,7 @@ pub(crate) fn lower_static(
         S::PlayerCombatRule(x) => rule(FunctioningZone::Battlefield, declaration_limit(x)?, None),
         S::CrewContribution(x) => rule(
             Battlefield,
-            StaticRule::CostContribution {
+            Rule::CostContribution {
                 contribution: cost_contribution(x)?,
             },
             None,

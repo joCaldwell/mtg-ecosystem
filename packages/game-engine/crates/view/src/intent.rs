@@ -142,7 +142,7 @@ impl<S: TestRulesSpace> Decision<S> {
     }
     pub fn land(&self, card: S::Commander) -> Answer {
         let index = self.candidates.iter().position(
-            |c| matches!(c,Candidate::Action{action:Action::PlayLand{object}} if S::card_id(object)==card),
+            |c| matches!(c,Candidate::Action{action:Action::PlayLand{object, ..}} if S::card_id(object)==card),
         );
         Answer::Pick {
             picks: vec![vec![index.map_or(u32::MAX, |i| i as u32)]],

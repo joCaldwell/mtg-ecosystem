@@ -36,7 +36,7 @@ pub enum Fact<'a> {
         players: &'a PlayerExpr,
     },
     /// CR 726.3, 702.131c: whether one of these players has it.
-    Designated {
+    Marked {
         players: &'a PlayerExpr,
     },
     /// CR 118.12: what was decided at an earlier step.
@@ -62,7 +62,7 @@ impl Fact<'_> {
         match self {
             Self::Is { .. } => "satisfies",
             Self::Among { .. } => "player_membership",
-            Self::Designated { .. } => "designation",
+            Self::Marked { .. } => "designation",
             Self::Decision { .. } => "decision",
             Self::Attackers { .. } => "declared_attackers",
             Self::Phase { .. } => "current_phase",
@@ -137,7 +137,14 @@ fn parts(site: &impl Knows, cond: &Cond, negated: bool) -> Result<(), KirError> 
             Fact::Is { object, is: filter }
         }
         Cond::Among { player, players } => Fact::Among { player, players },
-        Cond::Designated { players, .. } => Fact::Designated { players },
+        Cond::CompletedDungeon { player, .. } => Fact::Marked { players: player },
+        Cond::Marked { players, name, is } => {
+            require(
+                name.of_player() && MarkIs::fits(is.as_ref(), *name),
+                "a player's mark",
+            )?;
+            Fact::Marked { players }
+        }
         Cond::Past { of, is } => {
             let answer = site.states(Fact::Decision { of: *of })?;
             let does = *is == StepDecision::Accepted;
@@ -176,7 +183,14 @@ fn lacks(site: &impl Knows, ask: Ask<'_>) -> bool {
 /// that first read admits on the same event, on any event that is read after
 /// it ([`EventPattern::supports_trigger_gate`]).
 pub fn check_trigger_gate(pattern: &EventPattern, cond: &Cond) -> Result<(), KirError> {
-    require(pattern.supports_trigger_gate(), "trigger gate event")?;
+    // CR 702.169b: what the source has become is no fact of the event, so it
+    // reads the same at any that finds the source where it is.
+    let of_source = matches!(cond, Cond::Satisfies { object: Ref::Source, filter }
+        if matches!(filter.0.as_slice(), [Atom::Marked { .. }]));
+    require(
+        pattern.supports_trigger_gate() || of_source && !pattern.looks_back(),
+        "trigger gate event",
+    )?;
     Asker::trigger(pattern).check(cond)
 }
 
@@ -189,6 +203,18 @@ fn require(ok: bool, what: &str) -> Result<(), KirError> {
 }
 
 impl Cond {
+    /// CR 702.178a, 702.179e: each of `players` has max speed.
+    pub fn max_speed(players: PlayerExpr) -> Self {
+        Self::Marked {
+            name: MarkName::Speed,
+            is: Some(MarkIs::Number {
+                cmp: Cmp::AtLeast,
+                number: super::MAX_SPEED,
+            }),
+            players,
+        }
+    }
+
     /// CR 608.2h: whether this never holds while `target` is absent, and
     /// asks nothing else of a target.
     pub(crate) fn fails_without(&self, target: super::TargetUse) -> bool {

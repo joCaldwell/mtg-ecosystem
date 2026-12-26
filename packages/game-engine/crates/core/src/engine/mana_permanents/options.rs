@@ -7,7 +7,7 @@ use crate::engine::triggers::{
     mana_origin,
     witness::{TapEffects, tap_effects},
 };
-use mtg_contracts::kir::{Cond, PlayerCounterKind};
+use mtg_contracts::kir::PlayerCounterKind;
 use mtg_contracts::mana_spend::ManaUnitRule;
 use mtg_view::{ManaEffect, ManaOption, ManaSteps};
 
@@ -26,7 +26,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         mana_option_identities(self, player, source)
     }
 
@@ -36,7 +36,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+    ) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
         ordered_mana_choices(self, player, source)
     }
 
@@ -58,7 +58,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        identity: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
         paying: Option<(&ManaUse, SourceMarks)>,
     ) -> Result<ManaOption, String> {
         mana_option(self, player, source, identity, paying)
@@ -70,7 +70,7 @@ impl RulesTxn {
         &self,
         player: PlayerId,
         source: ObjectId,
-        identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+        identity: &ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     ) -> Result<bool, String> {
         adds_no_mana(self, player, source, identity)
     }
@@ -92,7 +92,7 @@ fn mana_option_identities(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
     if !txn.is_permanent_mana(source)? {
         return Ok(txn
             .intrinsic_choice_colors(player, source)?
@@ -110,7 +110,7 @@ fn ordered_mana_choices(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::EffectKey>>, String> {
+) -> Result<Vec<ManaAbilityIdentity<ObjectId, crate::GrantEffect>>, String> {
     let mut choices = txn.mixed_mana_choices(player, source)?;
     ability_layers::order_grant_offers(txn, &mut choices, |ability| match ability {
         ManaAbilityIdentity::Granted { grant } => {
@@ -143,7 +143,7 @@ fn mana_option(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    identity: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    identity: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     paying: Option<(&ManaUse, SourceMarks)>,
 ) -> Result<ManaOption, String> {
     let (use_on, asked) = paying.map_or((None, SourceMarks::NONE), |(use_on, asked)| {
@@ -175,6 +175,7 @@ fn mana_option(
                 taps: true,
                 left: None,
                 then: ManaSteps::None,
+                takes: None,
             });
         }
         ManaAbilityIdentity::Printed { index } => ManaSlot::Printed(index),
@@ -199,7 +200,7 @@ fn mana_option(
         Some(Act::Exile) => effects.push(ManaEffect::Exile { source: false }),
         Some(Act::Return) => effects.push(ManaEffect::ReturnToHand { source: false }),
         Some(Act::Discard) => effects.push(ManaEffect::Discard),
-        Some(Act::Reveal | Act::Untap | Act::Exert | Act::Behold) => {
+        Some(Act::Reveal | Act::Untap | Act::Unattach | Act::Exert | Act::Behold) => {
             effects.push(ManaEffect::Other);
         }
         None => {}
@@ -251,7 +252,9 @@ fn mana_option(
     }
     let mut hits = vec![];
     let (then, steps) = step_effects_if(ability.instructions(), &|cond| {
-        holds_once_paid(txn, source, &ability, cond)
+        holds_once_paid(&ability, cond, |kind| {
+            Some(txn.current(source).ok()?.counter_count(kind))
+        })
     });
     for step in steps {
         match step {
@@ -305,13 +308,14 @@ fn mana_option(
         },
         then,
         effects,
+        takes: None,
     })
 }
 fn adds_no_mana(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
-    identity: &ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    identity: &ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
 ) -> Result<bool, String> {
     let slot = match *identity {
         ManaAbilityIdentity::Intrinsic { .. } => return Ok(false),
@@ -323,57 +327,15 @@ fn adds_no_mana(
     Ok(matches!(outputs.as_slice(), [only] if only.is_empty()))
 }
 
-/// CR 602.2h, 608.2c: whether a step's condition on its source's counters holds
-/// once the ability's cost has removed some. `None` for any other condition,
-/// and when the count isn't known yet.
-fn holds_once_paid(
-    txn: &RulesTxn,
-    source: ObjectId,
-    ability: &ManaAbility,
-    condition: &Cond,
-) -> Option<bool> {
-    let Cond::Compare {
-        left:
-            Amount::CountersOn {
-                object: Ref::Source,
-                counter: Some(kind),
-            },
-        cmp,
-        right: Amount::Fixed { value },
-    } = condition
-    else {
-        return None;
-    };
-    if steps_place_counters(ability) {
-        return None;
-    }
-    let mut left = txn.current(source).ok()?.counter_count(kind);
-    for term in ability.cost().terms.iter() {
-        match term {
-            CostTerm::Counters {
-                put: false,
-                on: On::The(Ref::Source),
-                kind: removed,
-                n,
-            } => {
-                if removed.as_ref()? == kind {
-                    left.subtract(n.fixed()?);
-                }
-            }
-            CostTerm::Counters { .. } => return None,
-            _ => {}
-        }
-    }
-    Some(crate::engine::condition::compare(&left, *cmp, value))
-}
 fn mana_outputs(
     txn: &RulesTxn,
     player: PlayerId,
     source: ObjectId,
     ability: &ManaAbility,
 ) -> Result<Vec<Vec<Color>>, String> {
-    // The count of counters to remove is announced with the activation.
-    if ability.production.paid_output().is_some() {
+    // The counters to remove or the permanent to sacrifice is announced with
+    // the activation.
+    if ability.production.paid_output().is_some() || ability.production.reads_paid_object() {
         return Ok(vec![]);
     }
     let reader = ManaReader::of(player, Some(source));
@@ -458,14 +420,14 @@ fn dealt_amount(
             hit.amount = amount;
             let mut settled = true;
             for key in keys.iter().filter(|key| !applied.contains(*key)) {
-                let EffectKey::StaticAbility { source, ability } = *key else {
+                let EffectKey::StaticAbility { ability } = *key else {
                     continue;
                 };
                 if hit.amount <= Quantity::zero() {
                     break;
                 }
                 let Some((after, prevented, moved)) =
-                    txn.static_damage_application(kind, &hit, source, ability)?
+                    txn.static_damage_application(kind, &hit, ability)?
                 else {
                     continue;
                 };

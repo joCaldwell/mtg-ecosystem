@@ -5,7 +5,7 @@
 
 import type { Database } from "./sqlite.ts";
 import { type Actor, requireUi } from "./actor.ts";
-import { creditedArt, isScryfallArtCrop, type CardArt } from "./art.ts";
+import { isScryfallArtCrop, type CardArt } from "./art.ts";
 import { accountInfo } from "./accounts.ts";
 import { imageKey } from "./image-source.ts";
 import { avatar, chosenArt } from "./profile-art.ts";
@@ -14,6 +14,7 @@ import { ServiceError } from "./errors.ts";
 import { containsSlur, PUBLIC_NAME, reservedHandle } from "./handles.ts";
 import { isAdmin, isBlocked, profileWithheld, withheldSql } from "./safety.ts";
 import { publicParent } from "./sharing.ts";
+import { deckFaces } from "./deck/cover.ts";
 import type { DeckCategory } from "./deck/service.ts";
 
 export interface ProfileComment {
@@ -34,6 +35,7 @@ export interface PublicProfile {
     slug: string;
     name: string;
     category: DeckCategory;
+    format: string;
     color_identity: string;
     commanders: string[];
     commander_art: CardArt[];
@@ -57,15 +59,11 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
   if (!user || (!insider && profileWithheld(db, user.id))) throw new ServiceError("There is no one with that handle", 404);
   const listed = insider ? "1" : `NOT ${withheldSql("d", "u")}`;
   const decks = db.prepare(
-    `SELECT d.id, d.slug, d.name, d.category, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
+    `SELECT d.id, d.slug, d.name, d.category, d.format, d.color_identity, d.parent_owner_handle, d.parent_slug, d.parent_name,
             (SELECT TOTAL(quantity) FROM deck_cards dc WHERE dc.deck_id = d.id AND dc.role != 'companion' AND dc.maybe = 0) AS card_count
      FROM decks d JOIN users u ON u.id = d.user_id WHERE d.user_id = ? AND ${PUBLIC_DECK("d", "u")} AND ${listed} ORDER BY d.name`,
-  ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
-  const commanders = db.prepare(
-    `SELECT c.oracle_id, c.name, c.image_art_crop, c.artist FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
-     WHERE dc.deck_id = ? AND dc.role = 'commander' AND dc.maybe = 0 ORDER BY c.name`,
-  );
-  const art = (deckId: number) => (commanders.all(deckId) as unknown as CardArt[]);
+  ).all(user.id) as unknown as Array<{ id: number; slug: string; name: string; category: DeckCategory; format: string; color_identity: string; card_count: number; parent_owner_handle: string | null; parent_slug: string | null; parent_name: string | null }>;
+  const faces = deckFaces(db, decks.map(d => d.id));
   return {
     handle: user.handle,
     display_name: user.display_name,
@@ -73,22 +71,21 @@ export function publicProfile(db: Database, viewer: Actor | null, handle: string
     banner: chosenArt(db, user.id, "banner"),
     avatar: avatar(db, user.id),
     decks: decks.map(d => {
-      const cards = art(d.id);
+      const { commanders, commander_art } = faces(d.id);
       return {
-        slug: d.slug, name: d.name, category: d.category, color_identity: d.color_identity, card_count: d.card_count,
-        commanders: cards.map(c => c.name),
-        commander_art: cards.map(creditedArt).filter((c): c is CardArt => c !== null),
+        slug: d.slug, name: d.name, category: d.category, format: d.format, color_identity: d.color_identity, card_count: d.card_count,
+        commanders, commander_art,
         parent: publicParent(db, d.parent_slug && d.parent_owner_handle ? { owner_handle: d.parent_owner_handle, slug: d.parent_slug, name: d.parent_name ?? "" } : null),
       };
     }),
-    comments: viewer?.via === "agent" ? null : profileComments(db, viewer, user.id, art),
+    comments: viewer?.via === "agent" ? null : profileComments(db, viewer, user.id),
   };
 }
 
 /** Their comments that anyone may read on a Public deck: not hidden by
  * reports, not on a deck with comments off, a hidden deck or a withheld
  * owner's. None for a viewer who blocked them (§19.2). */
-function profileComments(db: Database, viewer: Actor | null, userId: number, art: (deckId: number) => CardArt[]): ProfileComment[] {
+function profileComments(db: Database, viewer: Actor | null, userId: number): ProfileComment[] {
   if (viewer && isBlocked(db, viewer.user_id, userId)) return [];
   const rows = db.prepare(`SELECT c.id, c.body, c.created_at, d.id AS deck_id, d.slug, d.name, u.handle AS owner_handle
     FROM deck_comments c JOIN decks d ON d.id = c.deck_id JOIN users u ON u.id = d.user_id
@@ -96,10 +93,9 @@ function profileComments(db: Database, viewer: Actor | null, userId: number, art
       AND NOT EXISTS (SELECT 1 FROM comments_off o WHERE o.deck_id = d.id)
       AND NOT EXISTS (SELECT 1 FROM moderation_targets t WHERE t.kind = 'comment' AND t.ref = c.id AND t.hidden_at IS NOT NULL)
     ORDER BY c.id DESC LIMIT ${COMMENT_LIMIT}`).all(userId) as Array<{ id: number; body: string; created_at: string; deck_id: number; slug: string; name: string; owner_handle: string }>;
-  const arts = new Map<number, CardArt[]>();
+  const faceOf = deckFaces(db, rows.map(r => r.deck_id));
   return rows.map(r => {
-    if (!arts.has(r.deck_id)) arts.set(r.deck_id, art(r.deck_id).map(creditedArt).filter((c): c is CardArt => c !== null));
-    return { id: r.id, body: r.body, created_at: r.created_at, deck: { slug: r.slug, name: r.name, owner_handle: r.owner_handle, commander_art: arts.get(r.deck_id)! } };
+    return { id: r.id, body: r.body, created_at: r.created_at, deck: { slug: r.slug, name: r.name, owner_handle: r.owner_handle, commander_art: faceOf(r.deck_id).commander_art } };
   });
 }
 

@@ -1,23 +1,22 @@
 //! Checked slots for the verbs using the resolving evaluator.
 //!
-//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family, `SearchSpec` helpers, and `producer_signature`.
-//! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`), and `Verb::evaluated`.
-//! - `actions`: distributed player/object action checks, `kept_step`, and reflexive `performed_producer`.
-//! - `feasible`: `optional_feasible`, `attempt_feasible`, and recorded decision helpers.
+//! - `slots`: `OperandSlot` and `VerbSignature` constants per verb family.
+//! - `evaluated`: `Evaluated` operands enum, slot classification (`classes`).
+//! - `actions`: distributed player/object action checks and `kept_step`.
+//! - `decisions`: which steps leave a decision.
 use super::*;
 
 mod actions;
+mod decisions;
 mod evaluated;
-mod feasible;
-mod slots;
+pub(in crate::kir) mod slots;
 
 pub use actions::{
-    PerformedRejection, asks_each_player, distributes_object_actions, distributes_player_actions,
-    group_movement_player, kept_step, performed_movement, performed_producer,
+    asks_each_player, distributes_object_actions, distributes_player_actions,
+    group_movement_player, kept_step,
 };
+pub use decisions::{decided_step, plays, records_decision};
 pub use evaluated::Evaluated;
-pub use feasible::{attempt_feasible, decided_step, optional_feasible, records_decision};
-pub use slots::producer_signature;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,8 +35,10 @@ pub enum EvaluatedVerb {
     Mill,
     /// CR 401.2, 406.3: the top cards of a library move to exile face up.
     ExileLibraryTop,
+    /// CR 406.3: a look at cards exiled face down.
+    LetLook,
     /// CR 611.2a-b: a permission to play exact exiled cards.
-    GrantPlay,
+    Permit,
     /// CR 608.2g: cast or play exact cards during resolution.
     Play,
     CreateTokens,
@@ -45,7 +46,6 @@ pub enum EvaluatedVerb {
     CopyCard,
     /// CR 400.3, 400.7: a zone change.
     Move,
-    AdditionalLandPlays,
     TapStatus,
     /// CR 702.26b, d, g, h.
     PhaseOut,
@@ -55,15 +55,14 @@ pub enum EvaluatedVerb {
     Counter,
     Destroy,
     ChangeFace,
-    Search,
     Shuffle,
     PartitionLibrary,
     /// CR 611.2c: a resolved continuous effect. Its step result is the set
     /// it captured; the evaluator does not perform it.
     Continuous,
-    /// CR 701.15a: permanents given a designation. Its step result is the
-    /// set designated; the evaluator does not perform it.
-    Designate,
+    /// CR 701.15a: permanents given a mark. Its step result is the set
+    /// marked; the evaluator does not perform it.
+    Mark,
     /// CR 122.1, 609.3: counters taken off one object. Its step result is
     /// the number removed; the evaluator does not perform it.
     RemoveCounters,
@@ -103,22 +102,30 @@ impl OperandClass {
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
-            Ref::AttachedPlayer | Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => {
+            Ref::AttachedPlayer
+            | Ref::ActivePlayer
+            | Ref::Recipient
+            | Ref::PickPlayer
+            | Ref::Described => {
                 return None;
             }
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             // CR 400.7f: the source's successor is found through the
             // triggering event, like an event object.
-            Ref::EventObject { .. } | Ref::SourceSuccessor => Self::EventObject,
+            Ref::EventObject { .. } => Self::EventObject,
             Ref::EventStackObject => Self::EventStackObject,
             Ref::EventAmount => Self::EventAmount,
             Ref::BoundVar { .. } | Ref::Answer { .. } => Self::Bound,
             Ref::AnnouncedX => Self::AnnouncedX,
             Ref::DividedShare { .. } => Self::DividedShare,
             Ref::Past { of, .. } => match of {
-                Past::Kept { .. } => Self::StepResult,
-                Past::Cost => Self::CostResult,
+                Past::Step { .. } => Self::StepResult,
+                Past::Cost { .. } => Self::CostResult,
+                Past::Event { .. } | Past::Next { .. } => Self::EventObject,
+                Past::Shown { .. } => Self::Bound,
+                Past::Linked { .. } => Self::StepResult,
+                Past::Target { .. } => Self::Target,
             },
             Ref::ChosenOpponent => Self::CostResult,
         })
@@ -137,9 +144,12 @@ impl OperandClass {
             PlayerExpr::Where { players, .. } => Self::player(players),
             PlayerExpr::Union { members } => match members.as_slice() {
                 [player] => Self::player(player),
+                _ if !player.is_group() => Some(Self::TargetRelation),
                 _ => Some(Self::PlayerDomain),
             },
-            PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } => Some(Self::PlayerDomain),
+            PlayerExpr::EachPlayer
+            | PlayerExpr::OpponentsOf { .. }
+            | PlayerExpr::Targets { .. } => Some(Self::PlayerDomain),
         }
     }
 
@@ -159,11 +169,13 @@ impl OperandClass {
             SetExpr::Matching { .. } | SetExpr::DamageSources { .. } => Some(Self::Measure),
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
-            SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Past { .. } | SetExpr::LinkedExile { .. } | SetExpr::TappedFor { .. } => {
-                Some(Self::StepResult)
-            }
-            SetExpr::Revealed { .. } => Some(Self::Bound),
+            SetExpr::Past { of, .. } => Self::reference(&Ref::Past {
+                of: *of,
+                role: StepRole::Objects,
+                side: None,
+            }),
+            SetExpr::TappedFor { .. } => Some(Self::StepResult),
+            SetExpr::Without { from, .. } => Self::set(from),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,
         }
@@ -190,12 +202,6 @@ pub enum QuantityDomain {
     Positive,
     /// CR 107.1b: a life total can be set to a negative number.
     Signed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ObjectUse {
-    ActOnLiveIncarnation,
-    ReadCurrentOrLastKnown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,6 +262,4 @@ pub struct VerbSignature {
     pub verb: EvaluatedVerb,
     pub slots: &'static [OperandSlot],
     pub distribution: Distribution,
-    pub object_result_read: ObjectUse,
-    pub projections: &'static [StepRole],
 }

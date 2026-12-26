@@ -69,7 +69,7 @@ pub(super) fn lower(
     let Some(starting) = starting else {
         return Err(reject("starting"));
     };
-    let player = pilot_player(cx, starting)?;
+    let player = cx.doer(starting)?;
     if !player.is_you() {
         return Err(reject("starting_player"));
     }
@@ -218,6 +218,7 @@ fn for_objects(
                 set,
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(body),
             keep: None,

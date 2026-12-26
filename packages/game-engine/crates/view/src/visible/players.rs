@@ -1,6 +1,7 @@
 use super::*;
 use mtg_contracts::kir::PlayerCounters;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCommanderReturnChoice {
@@ -17,10 +18,13 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// CR 701.54d: completed temptations, including those without a choice.
     #[serde(default, skip_serializing_if = "is_zero_quantity")]
     pub temptations: Quantity,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub monarch: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub citys_blessing: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dungeon: Option<mtg_contracts::dungeons::Dungeon>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub completed: std::collections::BTreeMap<mtg_contracts::dungeons::DungeonName, u32>,
+    /// CR 702.131c, 726.1: what this player has become.
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
     /// Public viewer handles, grouped by physical owner (CR406.1–3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exile: Vec<O>,
@@ -63,12 +67,13 @@ impl<O> VisiblePlayer<O> {
     }
     pub fn convert_ref<T: for<'a> From<&'a O>>(&self) -> VisiblePlayer<T> {
         VisiblePlayer {
-            monarch: self.monarch,
-            citys_blessing: self.citys_blessing,
+            marks: self.marks.clone(),
             exile: self.exile.iter().map(T::from).collect(),
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             temptations: self.temptations.clone(),
+            dungeon: self.dungeon,
+            completed: self.completed.clone(),
             counters: self.counters.clone(),
             player: self.player,
             status: self.status,
@@ -84,12 +89,13 @@ impl<O> VisiblePlayer<O> {
     }
     pub fn convert<T: for<'a> From<&'a O>>(self) -> VisiblePlayer<T> {
         VisiblePlayer {
-            monarch: self.monarch,
-            citys_blessing: self.citys_blessing,
+            marks: self.marks,
             exile: self.exile.iter().map(T::from).collect(),
             graveyard: self.graveyard.iter().map(T::from).collect(),
             library_shuffles: self.library_shuffles,
             temptations: self.temptations,
+            dungeon: self.dungeon,
+            completed: self.completed,
             counters: self.counters,
             player: self.player,
             status: self.status,
@@ -119,6 +125,7 @@ pub struct VisibleCommander {
 
 /// CR 708.9: a face-down card revealed as its owner left the game, named by
 /// the viewer's handle for that spell or permanent just before it left.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevealedFaceDown {
@@ -130,6 +137,7 @@ pub struct RevealedFaceDown {
 
 /// A remembered public tuck. Position is one-based; memory gives no object
 /// handle or authority to inspect or target a card in a hidden library.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KnownLibraryPosition {
@@ -151,6 +159,7 @@ pub enum Zone {
     Stack,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderHistory {
@@ -200,6 +209,7 @@ where
     deserializer.deserialize_map(PlayerQuantities)
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerStatus {
@@ -208,6 +218,7 @@ pub enum PlayerStatus {
 }
 
 /// CR 104.3: why a player lost the game.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayerLossReason {

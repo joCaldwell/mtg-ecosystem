@@ -1,14 +1,16 @@
 //! Board, permanent-control, status, object-filter, extremum, and amount-comparison clauses.
 
+use crate::operands::{Printed, Thing};
 use mtg_contracts::kir::{self, Atom, Cmp, Cond, PlayerExpr, Ref};
 
-use super::players::{OneOf, one_of, player, those};
+use super::players::{one_of, player, those};
 use super::{
     Read, Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, public_set, require,
     source,
 };
 use crate::ast;
 use crate::compose::{Failure, present_fields};
+use crate::operands::Who;
 
 pub(super) fn compare(
     site: &Site<'_>,
@@ -16,6 +18,17 @@ pub(super) fn compare(
     compare: &ast::ConditionCompare,
 ) -> Result<Cond, Failure> {
     let ast::ConditionCompare { value, comparison } = compare;
+    // CR 102.2-102.3: "an opponent controls two or more" is said of one.
+    if let ast::Amount::Count(count) = value.as_ref()
+        && let Some(who) = &count.who
+    {
+        let at = format!("{path}/value");
+        return if super::players::whole_hand(&count.of).is_some_and(|owner| owner.is_none()) {
+            super::players::cards_in_hand(site, &at, who, comparison)
+        } else {
+            control_count(site, &at, who, &count.of, comparison)
+        };
+    }
     let (cmp, n) = match compared(site, comparison) {
         Ok(fixed) => fixed,
         Err(refused) => return between(site, path, compare).map_err(|_| refused),
@@ -121,13 +134,13 @@ pub(super) fn controls_subset(
     those(site, controller(site, path, who)?, &|who| {
         let set = kir::SetExpr::battlefield(board_pred(site, of, Some(who))?);
         let most = match constraint {
-            ast::GroupConstraint::SharedValue(shared)
+            ast::Compared::Shares(shared)
                 if let Some(sharing) = crate::operands::characteristic(shared.characteristic) =>
             {
                 kir::Amount::MostAlike { set, sharing }
             }
-            ast::GroupConstraint::PairwiseDifferent(distinct)
-                if distinct.property == ast::GroupConstraintPairwiseDifferentProperty::Power =>
+            ast::Compared::Differs(distinct)
+                if distinct.characteristic == ast::ComparedDiffersCharacteristic::Power =>
             {
                 kir::Amount::Distinct {
                     set,
@@ -181,7 +194,11 @@ pub(super) fn about(
     let mut set = (site.set)(&some.filter, None)?;
     match &mut set {
         kir::SetExpr::Matching { zone, filter } if !zone.hidden() => filter.0.extend(is.0),
-        kir::SetExpr::LinkedExile { filter } => filter.0.extend(is.0),
+        kir::SetExpr::Past {
+            of: kir::Past::Linked { .. },
+            filter,
+            ..
+        } => filter.0.extend(is.0),
         _ => return Err((site.reject)("some_object")),
     }
     Ok(Cond::Exists { set })
@@ -223,7 +240,7 @@ pub(super) fn is_filter(
                 }
                 // CR 301.5a: the source has a host matching the printed quality.
                 ["attached_to"]
-                    if let Some(ast::DamageHistoryPredicateSourceTo::ObjectRef(node)) =
+                    if let Some(ast::ObjectFilterAttachedTo::ObjectRef(node)) =
                         filter.attached_to.as_deref()
                         && let Some(host) = crate::operands::one_filter(node) =>
                 {
@@ -240,10 +257,17 @@ pub(super) fn is_filter(
             }
         }
     }
-    let is = match filter.cls {
-        Some(ast::ObjectFilterCls::Card) => crate::operands::lower_card_filter(filter)?,
-        _ => crate::operands::lower_object_filter(filter, site.you.clone())?,
-    };
+    // CR 608.2c: "that creature" after "if enchanted Equipment is attached to
+    // a creature" is the one it is attached to, which no reference names.
+    if !matches!(**what, ast::ObjectRef::Filter(_))
+        && let Some(ast::ObjectFilterAttachedTo::ObjectRef(host)) = filter.attached_to.as_deref()
+        && crate::operands::one_filter(host).is_some()
+    {
+        return Err((site.reject)("attached_host"));
+    }
+    let is = Printed::by(site.you.clone())
+        .naming(site.vars)
+        .describe(filter, Thing::said(filter))?;
     // CR 607.2d: "if it's controlled by the chosen player".
     if let [Atom::ControlledBy { player }] = is.0.as_slice()
         && player.answer_link().is_some()
@@ -261,33 +285,38 @@ pub(super) fn is_filter(
 /// CR 201.2a, 205.2a, 205.3m, 105.2: "if it shares a creature type with this
 /// creature", "if it doesn't have the same name as another creature you
 /// control": what the thing has in common with the others, all read now.
-pub(super) fn characteristic_relation(
+pub(super) fn compared_with(
     site: &Site<'_>,
     path: &str,
-    relation: &ast::ConditionCharacteristicRelation,
+    said: &ast::ConditionCompared,
 ) -> Result<Cond, Failure> {
-    use ast::CharacteristicRelation as Relation;
-    let reject = || (site.reject)("characteristic_relation");
-    let ast::ConditionCharacteristicRelation { what, test } = relation;
-    let (at, shared, denied) = match test.as_ref() {
-        Relation::SharedValue(shared) => (format!("{path}/test"), shared, false),
-        Relation::Not(inner) if let Relation::SharedValue(shared) = inner.of.as_ref() => {
-            (format!("{path}/test/of"), shared, true)
+    use ast::Compared;
+    let reject = || (site.reject)("compared");
+    let ast::ConditionCompared { what, is } = said;
+    let (at, shared, denied) = match is.as_ref() {
+        Compared::Shares(shared) => (format!("{path}/is"), shared, false),
+        Compared::Not(inner) if let Compared::Shares(shared) = inner.of.as_ref() => {
+            (format!("{path}/is/of"), shared, true)
+        }
+        Compared::Extremum(strict) if let Some(object) = site.object => {
+            let what = object(&format!("{path}/what"), what, Read::Now)?;
+            return strict_extremum(site, what, strict);
         }
         _ => return Err(reject()),
     };
-    require(site, shared.among.is_none(), "characteristic_relation")?;
+    require(site, shared.among.is_none(), "compared")?;
     let characteristic =
         crate::operands::characteristic(shared.characteristic).ok_or_else(reject)?;
-    let inspected = crate::references::inspection(what);
+    let inspected = crate::references::shown(what);
     let object = match inspected {
         Some(_) => None,
         None => Some(named(site, &format!("{path}/what"), what, Read::Now)?),
     };
     let set = |filter: &ast::ObjectFilter| (site.set)(filter, None);
     let sets = match shared.with.as_ref() {
-        ast::CharacteristicOperand::Object(_) => {
-            let with = crate::operands::compared_object(&shared.with)?;
+        ast::CharacteristicOperand::Object(with)
+            if let ast::CharacteristicOperandObjectWhat::ObjectRef(with) = with.what.as_ref() =>
+        {
             let object = named(site, &format!("{at}/with/what"), with, Read::Now)?;
             vec![kir::SetExpr::One { object }]
         }
@@ -317,12 +346,8 @@ pub(super) fn characteristic_relation(
     };
     let does = match (inspected, object) {
         // CR 701.20e: with no card looked at, nothing is shared.
-        (Some((var, _)), _) => Cond::Exists {
-            set: kir::SetExpr::Revealed {
-                var,
-                filter,
-                except: None,
-            },
+        (Some(crate::references::Shown { var, .. }), _) => Cond::Exists {
+            set: kir::SetExpr::shown(var, filter),
         },
         (None, Some(object)) => Cond::Satisfies { object, filter },
         (None, None) => return Err(reject()),
@@ -399,7 +424,7 @@ pub(super) fn control_one(
             if filter.commander.is_some() {
                 // CR 903.3, 903.3d: the permanent's controller and its
                 // designation as a commander are independent.
-                let designation = crate::operands::lower_event_filter(filter)?;
+                let designation = Printed::event().describe(filter, Thing::Permanent)?;
                 if !matches!(who, ast::PlayerRef::You(_))
                     || designation.0
                         != [Atom::CommanderOf {
@@ -420,9 +445,6 @@ pub(super) fn control_one(
                 });
             }
             those(site, controller(site, path, who)?, &|who| {
-                if let Some(greatest) = crate::operands::greatest_among(filter)? {
-                    return controls_greatest(site, &greatest, who);
-                }
                 Ok(Cond::Exists {
                     set: (site.set)(filter, Some(who))?,
                 })
@@ -460,48 +482,26 @@ pub(super) fn control_one(
     }
 }
 
-/// CR 208.1, 202.3, 603.4: "if you control the [kind] with the greatest
-/// [stat]", among the entire population, the controller's own permanents
-/// included. Ties qualify; a player with none has no such permanent.
-fn controls_greatest(
-    site: &Site<'_>,
-    greatest: &crate::operands::GreatestAmong<'_>,
-    who: PlayerExpr,
-) -> Result<Cond, Failure> {
-    greatest.check_population()?;
-    let population = public_set(&greatest.population(), &site.you, None, || {
-        (site.reject)("control")
-    })?;
-    let mut set = (site.set)(&greatest.rest, Some(who))?;
-    let kir::SetExpr::Matching { filter, .. } = &mut set else {
-        return Err((site.reject)("control"));
-    };
-    let member = site.vars.bind();
-    filter.0.push(greatest.compare(member.id(), population)?);
-    Ok(Cond::Exists { set })
-}
-
 /// CR 208.3, 608.2h: "if its power is greater than each other creature's
 /// power": the object is a creature, and no other member of the printed set
 /// matches or passes its stat. The first part also answers no when the
 /// object is missing, which the negated part alone would not.
-pub(super) fn strict_extremum(
+fn strict_extremum(
     site: &Site<'_>,
     object: kir::Ref,
-    strict: &ast::ConditionStrictAttributeExtremum,
+    strict: &ast::ComparedExtremum,
 ) -> Result<Cond, Failure> {
-    use ast::ConditionStrictAttributeExtremumAttribute as Attribute;
-    let reject = || (site.reject)("strict_attribute_extremum");
-    let ast::ConditionStrictAttributeExtremum {
-        what: _,
+    use ast::ComparedRanksAttribute as Attribute;
+    let reject = || (site.reject)("compared:extremum");
+    let ast::ComparedExtremum {
         attribute,
-        extremum: ast::AmountAttributeExtremumExtremum::Maximum,
+        extremum: ast::ComparedExtremumExtremum::Maximum,
         among,
     } = strict
     else {
         return Err(reject());
     };
-    let mut others = public_set(among, &site.you, None, reject)?;
+    let mut others = public_set(among, &site.you, None, site.vars)?;
     let kir::SetExpr::Matching { filter, .. } = &mut others else {
         return Err(reject());
     };
@@ -522,6 +522,10 @@ pub(super) fn strict_extremum(
                 cmp,
                 value: stat(kir::Stat::Toughness),
                 base: false,
+            },
+            Attribute::ManaValue => Atom::ManaValue {
+                cmp,
+                value: stat(kir::Stat::ManaValue),
             },
         },
     ]);
@@ -572,10 +576,10 @@ pub(super) fn control_count(
 }
 
 /// Whose permanents: "your opponents control" is of them all together.
-fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<OneOf, Failure> {
+fn controller(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Who, Failure> {
     let path = format!("{path}/who");
     Ok(match one_of(site, &path, who)? {
-        OneOf::Each(players) => OneOf::Is(players),
+        Who::Each(players) => Who::One(players),
         one => one,
     })
 }
@@ -609,17 +613,25 @@ impl crate::operands::Place for At<'_> {
         let path = crate::references::path(what).unwrap_or_default();
         named(self.0, &path, what, Read::Now)
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
         let path = crate::references::player_path(who).unwrap_or_default();
-        player(self.0, &path, who)
+        Ok(Some(player(self.0, &path, who)?))
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<kir::Amount, Failure> {
-        Ok(match crate::compose::moves_this_turn(of)? {
-            Some(moves) => moves,
-            None => kir::Amount::Count {
-                set: (self.0.set)(of, None)?,
-            },
-        })
+        if let Some(moves) = crate::compose::moves_this_turn(of)? {
+            return Ok(moves);
+        }
+        let set = match of.controlled_by.as_deref() {
+            None => (self.0.set)(of, None)?,
+            Some(who) => {
+                let who = player(self.0, "", who)?;
+                let mut held = of.clone();
+                held.controlled_by = None;
+                let held = crate::references::copied(of, held);
+                (self.0.set)(&held, Some(who))?
+            }
+        };
+        Ok(kir::Amount::Count { set })
     }
 }
 
@@ -674,19 +686,20 @@ pub(super) fn source_status(status: &ast::ConditionStatus) -> Option<Atom> {
     status_atom(status)
 }
 
+fn marked(name: kir::MarkName) -> Atom {
+    Atom::Marked { name, is: None }
+}
+
 /// CR 110.5, 506.4, 509.1g-h, 701.27h: a permanent's status, its part in
 /// combat, or what is attached to it.
 pub(crate) fn status_atom(status: &str) -> Option<Atom> {
     Some(match status {
-        "monstrous" => Atom::Designated {
-            designation: kir::ObjectDesignation::Monstrous,
-        },
-        "goaded" => Atom::Designated {
-            designation: kir::ObjectDesignation::Goaded,
-        },
-        "prepared" => Atom::Designated {
-            designation: kir::ObjectDesignation::Prepared,
-        },
+        "monstrous" => marked(kir::MarkName::Monstrous),
+        "goaded" => marked(kir::MarkName::Goaded),
+        "prepared" => marked(kir::MarkName::Prepared),
+        "renowned" => marked(kir::MarkName::Renowned),
+        "suspected" => marked(kir::MarkName::Suspected),
+        "saddled" => marked(kir::MarkName::Saddled),
         "attacking" => Atom::Attacking { defender: None },
         "blocking" => Atom::Blocking { attacker: None },
         "blocked" => Atom::Blocked { by: None },

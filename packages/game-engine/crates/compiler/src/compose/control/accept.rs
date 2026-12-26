@@ -5,6 +5,7 @@
 //! Each player it asks answers in APNAP order; those who said yes are dealt
 //! the damage together, and the instruction then reads whether anyone was.
 use super::*;
+use crate::operands::Printed;
 
 impl Site<'_> {
     pub(super) fn accepts(
@@ -36,10 +37,7 @@ impl Site<'_> {
                 value: crate::operands::fixed_positive_amount(fixed)?,
             },
             amount => crate::operands::lower_number(
-                &mut crate::operands::Printed {
-                    context: self.context,
-                    vars: self.vars,
-                },
+                &mut Printed::within(self.context, self.vars),
                 amount,
             )?,
         };
@@ -56,6 +54,7 @@ impl Site<'_> {
                 }],
                 amount,
             }],
+            unpreventable: false,
         });
         let choice = Node::Choose {
             var: accepted.id(),

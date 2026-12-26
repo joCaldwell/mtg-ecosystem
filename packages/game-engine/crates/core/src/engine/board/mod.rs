@@ -39,7 +39,7 @@ pub struct LoadedBoard {
 struct LoadedLink {
     source: CardId,
     exiled: CardId,
-    linked_ability: bool,
+    until_leaves: bool,
 }
 
 impl LoadedBoard {
@@ -60,14 +60,14 @@ impl LoadedBoard {
         &self,
         source: ObjectId,
         exiled: ObjectId,
-        linked_ability: bool,
+        until_leaves: bool,
     ) -> bool {
         source.incarnation == 0
             && exiled.incarnation == 0
             && self.links.contains(&LoadedLink {
                 source: source.card,
                 exiled: exiled.card,
-                linked_ability,
+                until_leaves,
             })
     }
 }
@@ -361,6 +361,7 @@ impl BoardPermanentKind {
 /// own text returns it transformed.
 fn enters_back_up(card: &Definition) -> bool {
     card.layout == FaceLayout::ModalDoubleFaced
+        || card.layout.prototype()
         || (card.keywords).has(mtg_contracts::KeywordAbility::Daybound)
         || card.transformed_cast().is_some()
         || inspect::lasting_faces(card, card, false)
@@ -414,19 +415,7 @@ fn copied_by(txn: &RulesTxn, copier: CardId, key: ValuesKey) -> Result<CopiedVal
 /// CR 122.1: the counter `name` stands for, unless it is the generic one or
 /// its rules don't execute.
 fn counter_kind(name: &str) -> Option<CounterKind> {
-    match name {
-        "generic" => None,
-        "loyalty" => Some(CounterKind::Loyalty),
-        name => CounterKind::printed(name),
-    }
-}
-
-/// The name [`counter_kind`] reads back as `kind`.
-fn counter_name(kind: &CounterKind) -> String {
-    match kind {
-        CounterKind::Keyword { keyword } => keyword.name().to_owned(),
-        kind => mtg_view::counter_kind_label(kind),
-    }
+    CounterKind::printed(name).filter(|_| name != "generic")
 }
 
 fn prepare(
@@ -441,7 +430,10 @@ fn prepare(
     let mut tokens = vec![];
     for token in tokens::loaded(&board, &held_by(&catalog))? {
         if !token.copied {
-            cards.insert(token.handle.clone(), token.identity.source.card);
+            cards.insert(
+                token.handle.clone(),
+                token.identity.source.ok_or("missing board token")?.card,
+            );
         }
         tokens.push(token);
     }
@@ -463,12 +455,12 @@ fn prepare(
             continue;
         };
         let kind = inspect::exile_memory(permanent, &held_by(&catalog)).kind();
-        let linked_ability = kind.ok_or("board permanent remembers no exiled card")?;
+        let until_leaves = kind.ok_or("board permanent remembers no exiled card")?;
         for exiled in exiled {
             loaded.links.push(LoadedLink {
                 source: loaded.row(&permanent.handle)?,
                 exiled: loaded.card(exiled)?,
-                linked_ability,
+                until_leaves,
             });
         }
     }
@@ -549,7 +541,7 @@ fn physical_config(
         initial.libraries.insert(owner, library);
     }
     ScenarioConfig::of(
-        Mode::CommanderMatch,
+        Mode::Match,
         BOARD_PROFILE.into(),
         initial,
         commanders,

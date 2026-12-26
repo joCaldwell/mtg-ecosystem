@@ -31,6 +31,8 @@ enum Told {
     /// Who got it, who controls its source, that card, the mana and the batch
     /// that carries it.
     Mana(u8, u8, Option<String>, Vec<(Color, Quantity)>, char),
+    /// Who chose what as an effect resolved, and whether in secret.
+    Chose(bool, Vec<(u8, VisibleAnswer)>),
     /// A created token's name.
     Token(Option<String>),
 }
@@ -68,6 +70,12 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         } => Some(Told::Placed(end, count, cards)),
         E::Shuffled { player } => Some(Told::Shuffled(player.0, under)),
         E::TapChanged { objects, tapped } => Some(Told::Tap(objects.len(), tapped)),
+        E::ChoicesMade { secretly, choices } => Some(Told::Chose(
+            secretly,
+            (choices.into_iter())
+                .map(|row| (row.player.0, row.answer))
+                .collect(),
+        )),
         E::TokenCreated { name, .. } => Some(Told::Token(name)),
         E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
         E::KeywordAction {
@@ -116,7 +124,10 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 19] = [
+    let rows: [Row; 20] = [
+        // Tidal Visionary's color is chosen in the open as its ability resolves.
+        (&[record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28")], "any; 0B Tidal Visionary; 1B Grizzly Bears".into(), "act 0; t 1; choice; col U; settle",
+            "col 1=U", vec![Told::Tap(1, true), Told::Chose(false, vec![(0, VisibleAnswer::Color { color: Color::U })])]),
         // Ether Well: a red creature may go to the bottom instead of the top.
         (&[ETHER_WELL], format!("{well} Kamahl, Pit Fighter"), "play 0 t=6 pay=1..=4 prio; to_choice; recover; flag y; settle",
             "lib_order 1=5,6", vec![Told::End(Some(LibraryEnd::Bottom))]),
@@ -144,7 +155,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         // Oreskos Explorer shuffles even with nothing found; Devoted Druid's mana {T} is silent, its untap is not.
         (&[record!("a3055ae8-990d-495a-9cb5-971407990cfa"), record!("cb814e16-acf7-41d5-a357-1323dcc369f3")],
             "any; empty; 0H Oreskos Explorer; 0B Plains*2; 1B Island*2; 0L Plains*3; 0B Devoted Druid".into(),
-            "play 0 pay=1,2 prio; settle; mana 8; req; act 8; req; settle",
+            "play 0 pay=1,2 prio; choice; pickc -; settle; mana 8; req; act 8; req; settle",
             "hand 0=0; lib 0=3; shuffles 0=1; tap 8=n", vec![Told::Shuffled(0, 'r'), Told::Tap(1, false)]),
         // Opt: the count looked at, never the card kept on top.
         (&[record!("713332c1-5bd8-400f-bfff-c1ca0697a043")],
@@ -233,8 +244,8 @@ fn no_opponent_is_told_a_merged_permanents_library_order() {
 #[test]
 fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     use VisibleTableEvent as E;
-    let told = |card, board: &str, script: &str| {
-        let mut g = setup(&[card], board);
+    let told = |cards: &[&str], board: &str, script: &str| {
+        let mut g = setup(cards, board);
         g.capture_table_events(|g| exec(g, script)).map(|events| {
             let kept = |e: &E| matches!(e, E::LibraryPlaced { .. } | E::LookedAt { .. });
             let looked = |e: &E| matches!(e, E::Revealed { looked: true, .. });
@@ -248,28 +259,75 @@ fn an_order_and_a_look_reach_only_the_seat_that_may_know_them() {
     };
     // Goblin Ringleader shows four cards to all; its controller arranges them.
     let seats = told(
-        record!("4100e486-0d27-436c-8429-76bc2c1a26ab"),
+        &[record!("4100e486-0d27-436c-8429-76bc2c1a26ab")],
         "any; empty; 0H Goblin Ringleader; 0B Mountain*4; 0L Swamp; 0L Forest; 0L Island; 0L Plains",
         "play 0 pay=1..=4 prio; to_choice; orderc 8,5,7,6; settle",
     );
     let (owner, others) = seats.split_first().unwrap();
-    let placed = |cards, ordered| {
+    let placed = |count, cards, ordered| {
         vec![E::LibraryPlaced {
             owner: PlayerId(0),
             end: LibraryEnd::Bottom,
-            count: 4,
+            count,
             cards,
             ordered,
             actor: None,
         }]
     };
     let mut cards = ids(&["Plains", "Swamp", "Island", "Forest"]);
-    assert_eq!(*owner, placed(cards.clone(), true));
+    assert_eq!(*owner, placed(4, cards.clone(), true));
     cards.sort();
-    assert_eq!(others, [(); 3].map(|()| placed(cards.clone(), false)));
+    assert_eq!(others, [(); 3].map(|()| placed(4, cards.clone(), false)));
+    let ebb = record!("30cc8f7b-3c28-40f5-8f8f-157e8212280b");
+    // CR 701.22a: knowing the old top does not reveal the scry selection.
+    let scry = record!("ac641490-ca14-48d7-8cc4-b69ce984befa");
+    let board =
+        "any; empty; 0H Preordain; 0H Time Ebb; 0B Island*4; 0B Grizzly Bears; 0L Forest; 0L Swamp";
+    for (bottom, name) in [(6, "Grizzly Bears"), (7, "Forest")] {
+        let script = format!("play 1 t=6 pay=2..=4; cast 0; pay 5; choice; pickc {bottom}; settle");
+        let seats = told(&[scry, ebb], board, &script);
+        assert_eq!(seats[0], placed(1, ids(&[name]), false));
+        assert_eq!(seats[1..], [(); 3].map(|()| placed(1, vec![], false)));
+    }
+    // CR 401.4: Portent reorders the entire known pair, hiding only the order.
+    let portent = record!("e744dbb6-2d56-462a-8d49-d79c73944048");
+    for owner in [0, 1] {
+        let board = format!(
+            "any; empty; 0H Portent; 0H Time Ebb*2; 0B Island*7; {owner}B Grizzly Bears; {owner}B Colossal Dreadmaw"
+        );
+        let script = format!(
+            "play 1 t=10 pay=3..=5; play 2 t=11 pay=6..=8; play 0 t=p{owner} pay=9 prio; choice; orderc 10,11; choice"
+        );
+        let seats = told(&[portent, ebb], &board, &script);
+        let placed = |e: &E| matches!(e, E::LibraryPlaced { cards, ordered, .. } if cards.len() == 2 && *ordered == (owner == 0));
+        assert!(seats[owner].iter().any(placed));
+    }
+    // Cards picked from a private look are revealed without the order they lay in.
+    let revealed = [
+        "Grizzly Bears; 0L Colossal Dreadmaw",
+        "Colossal Dreadmaw; 0L Grizzly Bears",
+    ];
+    let revealed = revealed.map(|library| {
+        let mut g = setup(
+            &[record!("ea91be73-40f5-461a-bb39-d60216829a53")],
+            &format!("any; empty; 0H Lead the Stampede; 0B Forest*3; 0L {library}"),
+        );
+        let script = "cast 0; pay 1..=3; choice; pickc 4,5; settle";
+        let seats = g.capture_table_events(|g| exec(g, script));
+        let shown = |e: &E| match e {
+            E::Revealed {
+                looked: false,
+                cards,
+                ..
+            } => Some(cards.clone()),
+            _ => None,
+        };
+        seats[1].iter().find_map(shown).expect("a reveal")
+    });
+    assert_eq!(revealed[0], revealed[1]);
     // Extortion's controller looks at a hand.
     let seats = told(
-        record!("8841fdb9-0565-4ef5-814c-293c14242741"),
+        &[record!("8841fdb9-0565-4ef5-814c-293c14242741")],
         "empty; 0H Extortion; 0B Swamp*5; 1H Forest",
         "cast 0; t p1; pay 1..=5; choice",
     );

@@ -49,7 +49,7 @@ impl RulesTxn {
 }
 
 fn classify_search_root(txn: &RulesTxn, viewer: PlayerId) -> Result<(), SearchRejection> {
-    if txn.prepared.config.mode != Mode::CommanderMatch || txn.prepared.match_config().is_none() {
+    if txn.prepared.config.mode != Mode::Match || txn.prepared.match_config().is_none() {
         return Err(unsupported(
             "requires an admitted search-enabled Commander profile",
         ));
@@ -253,7 +253,8 @@ fn capture_unit(
             engine_build_id: build_id().into(),
             catalog_digest: txn.prepared.catalog_digest.clone(),
             rules_digest: RULES_SHA256.into(),
-            commander_policy_digest: policy_digest(&config.profile).map_err(invariant)?,
+            commander_policy_digest: policy_digest(&config.profile, config.format)
+                .map_err(invariant)?,
             match_profile: config.profile.clone(),
             decks: config.decks.clone(),
             starting_player: config.starting_player,

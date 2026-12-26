@@ -12,7 +12,7 @@ import type { Token } from "../lexer.ts";
 import { CARD_TYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
 import { parseLandPlayEffect } from "./casting-rules.ts";
-import { parsePermissionRider } from "./permission-riders.ts";
+import { parsePlayRider } from "./permission-riders.ts";
 import { parseCopyResultRef } from "./card-copy.ts";
 import { isPluralObjectRef } from "./quantified-selections.ts";
 import { parseCostList } from "./costs.ts";
@@ -27,6 +27,8 @@ export interface PlayInstructionOptions {
   optionalConsumed?: boolean;
   /** Must be supplied before choosing immediate action vs duration grant. */
   leadingDuration?: Duration;
+  /** The player of the action this one is the alternative to. */
+  who?: PlayerRef;
 }
 
 interface ParsedPlay {
@@ -57,8 +59,21 @@ function parseManaCostPhrase(c: Cursor): boolean {
 /** Casting uses the source zone, whether Oracle puts "from" after a self
  * reference or inside a target/filter. Do not retain a spell-in-graveyard
  * predicate in place of the zone from which a card will be cast. */
+/** "Spells with mana value less than or equal to the number of creatures you
+ * control from your hand": creatures you control are on the battlefield, so
+ * the zone is the spells'. */
+function sourceOfCount(what: ObjectRef): { what: ObjectRef; from: ZoneRef } | null {
+  if (!("filter" in what) || what.filter.properties?.length !== 1) return null;
+  const [property] = what.filter.properties;
+  const value = "comparison" in property ? property.comparison.value : undefined;
+  if (value?.amount !== "count" || !("control" in value.of) || !value.of.control || !value.of.zone || value.of.zone.zone === "battlefield") return null;
+  const { zone: from, ...of } = value.of;
+  const bound = { ...property, comparison: { ...property.comparison, value: { ...value, of } } } as typeof property;
+  return { what: { ...what, filter: { ...what.filter, properties: [bound] } }, from };
+}
+
 function separateSource(what: ObjectRef): { what: ObjectRef; from?: ZoneRef; fromAmong?: ObjectRef } {
-  if (!("filter" in what) || (!what.filter.zone && !what.filter.fromAmong)) return { what };
+  if (!("filter" in what) || (!what.filter.zone && !what.filter.fromAmong)) return sourceOfCount(what) ?? { what };
   const { zone: from, fromAmong, ...filter } = what.filter;
   return { what: { ...what, filter }, ...(from ? { from } : {}), ...(fromAmong ? { fromAmong } : {}) };
 }
@@ -241,17 +256,22 @@ function parsePlay(c: Cursor, options: PlayInstructionOptions): ParsedPlay | nul
       const condition = parseCondition(clause);
       // Summon: Brynhildr: "During any turn you put a lore counter on this
       // Saga" is the same kind of recurring test of the current turn.
-      if (!condition || !clause.done() || !(condition.condition === "attacked" || condition.condition === "player-action-history")
-          || condition.during !== "this-turn") return null;
+      if (!condition || !clause.done() || condition.condition !== "happened" || condition.of.during !== "this-turn") return null;
       c.pos = comma + 1;
       return condition;
     });
+    // Aminatou's Augury: "for each nonland card type, you may cast a spell of
+    // that type": each type has its own use, and a spell of several types
+    // takes just one of them (CR 205.2b, 601.3e).
+    // https://magic.wizards.com/en/news/feature/commander-2018-edition-release-notes-2018-07-27
+    const perType = leadingDuration && !options.optionalConsumed && c.attempt((c) =>
+      c.words("for", "each", "nonland", "card", "type") && c.punct(",") ? true : null);
     let optional = options.optionalConsumed === true;
     const prefix = optional ? c.tokens[c.pos - 2] : undefined;
     const may = c.tokens[c.pos - 1];
-    let who: PlayerRef = prefix?.kind === "word" && prefix.value === "you" && may?.kind === "word" && may.value === "may"
+    let who: PlayerRef = options.who ?? (prefix?.kind === "word" && prefix.value === "you" && may?.kind === "word" && may.value === "may"
       ? c.mark({ player: "you" }, c.pos - 2, c.pos - 1)
-      : c.imperativeController();
+      : c.imperativeController());
     const explicitPlayer = c.attempt((c): PlayerRef | null => {
       // "Any player may": every player has the permission; nobody is chosen.
       if (c.words("any", "player", "may")) return { player: "each-player" };
@@ -266,6 +286,7 @@ function parsePlay(c: Cursor, options: PlayInstructionOptions): ParsedPlay | nul
     // CR 707.12: a copy of a card is cast, never played as a land.
     const ref = (action === "cast" ? parseCopyResultRef(c) : null) ?? parseEligibleCardRef(c);
     if (!ref) return null;
+    if (perType && !c.words("of", "that", "type")) return null;
     const { what, from, fromAmong } = separateSource(ref);
     const instruction: CardPlayInstruction = { who, action: action as "cast" | "play", what,
       ...(from ? { from } : {}), ...(fromAmong ? { fromAmong } : {}) };
@@ -365,8 +386,8 @@ function parsePlay(c: Cursor, options: PlayInstructionOptions): ParsedPlay | nul
     // permissions from the activation's once-per-turn limit.
     // https://magic.wizards.com/en/news/feature/commander-2019-edition-release-notes-2019-08-09
     if (duration && instruction.what.ref === "filter") {
-      instruction.useLimit = { maximum: instruction.what.count, period: "permission" };
-    }
+      instruction.useLimit = { maximum: instruction.what.count, period: "permission", ...(perType ? { perType: "nonland" } : {}) };
+    } else if (perType) return null;
     let durationScope: ParsedPlay["durationScope"];
     if (duration?.duration === "as-long-as" && duration.condition.condition === "remains" && duration.condition.zone.zone === "exile") {
       const number = what.ref === "related" ? what.number : what.ref === "them" ? "plural"
@@ -449,7 +470,7 @@ function parseAlternativePlays(c: Cursor, options: PlayInstructionOptions): Pars
     const results = [first];
     while (c.attempt((c) => {
       if (c.word("or") === null || !c.isWord("cast", "play")) return null;
-      const next = parsePlay(c, { optionalConsumed: first.optional, leadingDuration: options.leadingDuration });
+      const next = parsePlay(c, { optionalConsumed: first.optional, leadingDuration: options.leadingDuration, who: first.instruction.who });
       if (!next) return null;
       results.push(next);
       return true;
@@ -457,6 +478,25 @@ function parseAlternativePlays(c: Cursor, options: PlayInstructionOptions): Pars
     if (results.length < 2) return null;
     shareFinalQualifiers(results);
     return results;
+  });
+}
+
+/** "Play a land or cast a spell from …" with one use for both is one
+ * permission to play a card that is a land or would be such a spell. What a
+ * spell pays concerns the spell alone (CR 116.2a, 601.3). */
+function parseEitherPlay(c: Cursor): ParsedPlay | null {
+  return c.attempt((c) => {
+    const plays = parseAlternativePlays(c, {});
+    if (plays?.length !== 2) return null;
+    const [land, spell] = plays;
+    const { action, what, ...where } = land.instruction;
+    const { action: cast, what: spells, alternativeCost: _, additionalCosts: __, manaPayment: ___, ...cards } = spell.instruction;
+    if (action !== "play" || cast !== "cast" || what.ref !== "filter" || spells.ref !== "filter"
+      || !what.filter.types?.includes("land") || spells.filter.cls !== "spell"
+      || JSON.stringify([what.count, where]) !== JSON.stringify([spells.count, cards])
+      || JSON.stringify([land.optional, land.duration]) !== JSON.stringify([spell.optional, spell.duration])) return null;
+    return { ...spell, instruction: { ...spell.instruction, action: "play",
+      what: { ...what, filter: { anyOf: [what.filter, spells.filter] } } } };
   });
 }
 
@@ -513,41 +553,16 @@ function parseLookAndPlay(c: Cursor, options: PlayInstructionOptions): Effect[] 
   });
 }
 
-/** Each cast spends one available slot for one of the nonland card types
- * of the spell being cast (CR 205.2b, 601.3e). A multitype spell can use
- * either slot; a cast neither spends all its types nor recasts an exiled card.
- * https://magic.wizards.com/en/news/feature/commander-2018-edition-release-notes-2018-07-27 */
-function parsePerTypeExilePermission(c: Cursor, duration: Duration | undefined): Effect | null {
-  return c.attempt(c => {
-    if (duration?.duration !== "end-of-turn" || !c.words("for", "each", "nonland", "card", "type") ||
-      !c.punct(",") || !c.words("you", "may", "cast", "a", "spell", "of", "that", "type", "from", "among")) return null;
-    const fromAmong = parseObjectRef(c);
-    if (fromAmong?.ref !== "related" || fromAmong.number !== "plural" || fromAmong.filter?.cls !== "card" ||
-      fromAmong.relation.relation !== "event-result" || fromAmong.relation.event !== "exile" ||
-      !c.words("without", "paying", "its", "mana", "cost") || (!c.done() && !c.isPunct("."))) return null;
-    return { effect: "grant-play-permission", duration, permission: {
-      who: { player: "you" }, action: "cast", fromAmong,
-      what: { ref: "filter", filter: { cls: "spell" }, count: { amount: "fixed", value: 1 } },
-      alternativeCost: { cost: "without-mana-cost" },
-      useLimit: { maximum: 1, period: "permission", per: "nonland-card-type" },
-    } };
-  });
-}
-
 /** Use before generic optional/duration decoration, or provide those consumed
  * values explicitly. A duration grant is mandatory creation of a permission;
  * "may" describes the later choice and must not become optional:true here. */
 export function parsePlayInstruction(c: Cursor, options: PlayInstructionOptions = {}): Effect[] | null {
-  if (!options.optionalConsumed && options.leadingDuration) {
-    const perType = parsePerTypeExilePermission(c, options.leadingDuration);
-    if (perType) return [perType];
-  }
   if (!options.optionalConsumed && !options.leadingDuration) {
     const mandatory = c.attempt((c): Effect | null => {
       if (!c.words("the", "player", "casts", "it", "without", "paying", "its", "mana", "cost", "if", "able")) return null;
       return { effect: "play-card", instruction: {
         who: { player: "the-player" }, action: "cast", what: { ref: "it" },
-        alternativeCost: { cost: "without-mana-cost" }, requiredIfAble: true,
+        alternativeCost: { cost: "without-mana-cost" }, must: true,
       } };
     });
     if (mandatory) return [mandatory];
@@ -636,38 +651,7 @@ export function parsePermissionSpellAbilities(c: Cursor, permission: CardPlayIns
  * Dazzling Sphinx), whereas self-casting and unrestricted plural spell/land
  * sets describe a static permission (Gravecrawler, Omniscience, Yeva). */
 export function parsePlayPermissionStatic(c: Cursor): StaticEffect | null {
-  return parseActivePlayersLinkedExile(c) ?? parseStaticPermission(c, true);
-}
-
-/** One shared use of the active player's permission per turn. CR 607.2a
- * links the card pool, CR 609.4b limits the mana permission to that cast,
- * and the rider triggers on the actual play of a card with this permission.
- * https://magic.wizards.com/en/news/feature/adventures-forgotten-realms-release-notes-2021-07-09 */
-function parseActivePlayersLinkedExile(c: Cursor): StaticEffect | null {
-  return c.attempt(c => {
-    if (c.word("during") === null || c.word("each") === null || c.possessive("player") === null
-      || c.word("turn") === null || !c.punct(",") || !c.words("that", "player", "may", "play", "a", "land", "or",
-        "cast", "a", "spell", "from", "among")) return null;
-    const fromAmong = parseObjectRef(c);
-    if (fromAmong?.ref !== "related" || fromAmong.relation.relation !== "linked-exile"
-      || fromAmong.number !== "plural" || !c.punct(",")
-      || !c.words("and", "they", "may", "spend", "mana", "as", "though", "it", "were", "mana", "of", "any", "color", "to", "cast", "that", "spell")
-      || !c.punct(".") || !c.words("when", "they", "do") || !c.punct(",")
-      || !c.words("exile", "the", "top", "card", "of", "their", "library") || !c.punct(".") || !c.done()) return null;
-    const permission = (action: "play" | "cast"): CardPlayInstruction => ({
-      who: { player: "active-player" }, action,
-      what: { ref: "filter", count: { amount: "fixed", value: 1 },
-        filter: action === "play" ? { types: ["land"] } : { cls: "spell" } },
-      fromAmong,
-      ...(action === "cast" ? { manaPayment: "any-color" as const } : {}),
-      riders: [{ rider: "use-trigger", event: action, effects: [{ steps: [{
-        effect: "exile", what: { ref: "library-cards", position: "top", count: { amount: "fixed", value: 1 },
-          of: { zone: "library", owner: "their" } },
-      }] }] }],
-    });
-    return { static: "play-permission-choice", permissions: [permission("play"), permission("cast")],
-      useLimit: { maximum: 1, period: "turn", during: "active-player" } };
-  });
+  return parseStaticPermission(c, true);
 }
 
 /** The permission and its riders, leaving any following sentence unread. */
@@ -689,30 +673,41 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
   return c.attempt((c): StaticEffect | null => {
     let condition: Condition | undefined;
     let useLimit: CardPlayInstruction["useLimit"];
+    let activePlayer = false;
     if (c.words("once", "during", "each", "of", "your", "turns")) {
       if (!c.punct(",")) return null;
       useLimit = { maximum: 1, period: "turn", during: "your" };
     } else if (c.words("once", "each", "turn")) {
       if (!c.punct(",")) return null;
       useLimit = { maximum: 1, period: "turn", during: "any" };
+    } else if (c.attempt((c) => c.words("during", "each") && c.possessive("player") !== null && c.words("turn") ? true : null)) {
+      if (!c.punct(",")) return null;
+      activePlayer = true;
     } else if (c.words("during", "your", "turn") || c.words("during", "each", "of", "your", "turns")) {
       if (!c.punct(",")) return null;
-      condition = { condition: "your-turn" };
+      condition = { condition: "turn", who: { player: "you" } };
     }
     // "During each of your turns, you may play a land and cast a spell from
     // …": each counted action is its own allowance for each of your turns.
-    const perTurn = condition?.condition === "your-turn";
+    const perTurn = condition?.condition === "turn";
     if (c.word("if") !== null) {
       const value = parseCondition(c);
       if (!value || !c.punct(",")) return null;
       condition = joinConditions(condition, value);
     }
-    // A once-per-turn bound on a choice between actions is shared, not
-    // multiplied into one use for each action (Hauken's Insight).
-    const alternatives = useLimit ? parseAlternativePlays(c, {}) : null;
-    const results = alternatives ?? parseCoordinatedPlays(c, {});
+    // A once-per-turn bound on a choice between actions is one use for all of
+    // them (Hauken's Insight).
+    const either = useLimit || activePlayer ? parseEitherPlay(c) : null;
+    const results = either ? [either] : parseCoordinatedPlays(c, {});
     if (!results || results.some(result => !result.optional)) return null;
-    if (results.length > 1 && useLimit && !alternatives) return null;
+    if (results.length > 1 && useLimit) return null;
+    if (activePlayer) {
+      // Share the Spoils: "that player" is whose turn it is, and "a land or
+      // … a spell" is one play each turn (CR 607.2a).
+      if (!either || either.instruction.who.player !== "that-player") return null;
+      either.instruction.who = { player: "active-player" };
+      useLimit = { maximum: 1, period: "turn", during: "any" };
+    }
     const effects: Extract<StaticEffect, { static: "play-permission" }>[] = [];
     for (const result of results) {
       const permission = result.instruction;
@@ -731,7 +726,7 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
         guard = joinConditions(guard, result.duration.condition);
       }
       if (guard) permission.condition = joinConditions(permission.condition, guard);
-      if (useLimit && !alternatives) permission.useLimit = useLimit;
+      if (useLimit) permission.useLimit = useLimit;
       if (counted !== undefined) permission.useLimit = { maximum: counted, period: "turn", during: "your" };
       effects.push({ static: "play-permission", permission });
     }
@@ -740,13 +735,12 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       // "If you do, it enters …" needs the one card "it" can be: this card.
       const ownCard = effects.length === 1 && ["self", "this"].includes(effects[0].permission.what.ref);
       // A choice is used for one card at a time, which "it" then names.
-      const permissions = parsePermissionRider(c, effects.map(effect => effect.permission),
-        alternatives ? { allowIfYouDo: true, choice: true } : { allowIfYouDo: ownCard });
+      const permissions = parsePlayRider(c, effects.map(effect => effect.permission),
+        either ? { allowIfYouDo: true, choice: true } : { allowIfYouDo: ownCard });
       if (!permissions) break;
       effects.forEach((effect, index) => { effect.permission = permissions[index]; });
     }
     if (complete && !c.done()) return c.fail("complete static cast/play permission");
-    if (alternatives && useLimit) return { static: "play-permission-choice", permissions: effects.map(effect => effect.permission), useLimit };
     return effects.length === 1 ? effects[0] : { static: "group", effects };
   });
 }

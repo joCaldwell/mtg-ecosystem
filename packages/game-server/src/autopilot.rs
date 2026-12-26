@@ -2,30 +2,36 @@
 //! decisions costs the client no round trip: running a spell's payment from
 //! the client's plan or core's payment advice (auto-pay), and the passes and
 //! empty combat declarations its priority stops, yields and Always pass
-//! rules make. This is the only place that decides them; the client sends
+//! rules make, and the yes or no it always gives a trigger's question. This is the only place that decides them; the client sends
 //! the settings and draws `PilotStatus`. Never a pass that loses mana the
-//! seat could still use unless the seat asks (`answer`). Volatile host memory: a
+//! seat could still use unless the seat asks (`answer`). Among people no pass
+//! depends on what a hand holds, since how fast it comes would tell (`install`).
+//! Volatile host memory: a
 //! restarted worker forgets it and reports no status until the client sends
 //! the stops again. Every answer goes through the seat's own validated
 //! command path.
 use crate::protocol::{
     AbilityKey, DeclareWhy, PassRule, PassStops, PassYield, PilotAbility, PilotNamed, PilotPass,
-    PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, ReservePick, RuleWhose,
-    StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
+    PilotQuestion, PilotStackEntry, PilotStatus, PilotVerdict, PilotWhy, PlannedMana, ReservePick,
+    RuleWhose, StackRule, StopWhy, TriggerKey, TriggerQuestion, Verdict, YieldUntil,
 };
 use mtg_contracts::{Color, HybridOutcome, HybridPayment};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, surely_made};
 use mtg_core::{
-    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision, DecisionToken,
-    Flag, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle, Observation, PayAnswer, PayStep,
-    PaymentAnchor, PermittedView, PlayerId, Reason, Shape, Staging, TapPick, TurnStep, Viewer,
-    VisibleEffectKind, VisibleStackEntry, VisibleStackTarget, VisibleTriggerAbility,
+    Action, ActivatedAbilityIdentity, Answer, BorrowedPosition, Candidate, Decision,
+    DecisionSourceKind, DecisionToken, Flag, GrantedAbilityId, ManaHint, ManaRun, ObjectHandle,
+    Observation, PayAnswer, PayStep, PaymentAnchor, PermittedView, PlayerId, Reason, Shape,
+    Staging, TapPick, TurnStep, Viewer, VisibleEffectKind, VisibleStackEntry, VisibleStackTarget,
+    VisibleTriggerAbility,
 };
 use std::collections::VecDeque;
 
 #[derive(Default)]
 pub struct Autopilot {
     pub stops: Option<PassStops>,
+    /// Somebody else at the table is a person too, who can see how fast this
+    /// seat passes. Set by the host with the stops, never by the client.
+    pub company: bool,
     /// The decision open when the stops arrived: the player may be
     /// answering it, so only `asked` answers it.
     pub skip: Option<DecisionToken>,
@@ -40,6 +46,8 @@ pub struct Autopilot {
     pub passed: Vec<PilotPass>,
     /// The seat took a cost announcement back: it makes the next one.
     pub backed: bool,
+    /// The questions triggers asked the seat this game.
+    pub asks: Vec<PilotQuestion>,
 }
 /// The yields the safety valve paused and the stack items that targeted
 /// the seat there: a paused yield passes nothing until none of those items
@@ -126,6 +134,13 @@ fn shown(decision: &Decision<Viewer>, step: &PlannedMana) -> Option<Shown> {
 }
 
 impl Autopilot {
+    /// Takes the seat's stops. Among people (`company`) an idle skip would tell
+    /// them that the seat holds nothing to play, so it is off whatever was sent.
+    pub fn install(&mut self, stops: PassStops, company: bool) {
+        let idle = stops.idle && !company;
+        self.stops = Some(PassStops { idle, ..stops });
+        self.company = company;
+    }
     /// The answer the seat asked for at this observation, if any, and the
     /// pass to log once it is accepted. A payment it cannot continue ends
     /// the auto-pay and leaves the decision to the seat.
@@ -139,6 +154,7 @@ impl Autopilot {
         {
             return None;
         }
+        let question = self.note(observation);
         if let Some(paying) = &mut self.pay {
             // CR 605.4a: a tap may ask for a color. The seat picks one that
             // can matter to it, then the run goes on.
@@ -168,6 +184,14 @@ impl Autopilot {
         if let Some(answer) = decline(self.stops.as_ref()?, decision) {
             return Some((answer, Some(logged(observation, PilotWhy::Unpaid))));
         }
+        if let Some(question) = question {
+            let stops = self.stops.as_ref()?;
+            let rule = (stops.answers.iter()).find(|rule| rule.question == question)?;
+            let answer = flag_answer(decision, rule.accept).filter(|_| !stops.full)?;
+            let accept = rule.accept;
+            let why = PilotWhy::Answer { question, accept };
+            return Some((answer, Some(logged(observation, why))));
+        }
         let why = match self.judge(observation, decision)? {
             Verdict::Pass { why } if asked || !self.floating(observation, decision) => why,
             // A yield taken at a forced stop passes that decision.
@@ -191,6 +215,25 @@ impl Autopilot {
         };
         Some((answer, Some(logged(observation, why))))
     }
+    /// The question a trigger asks the seat now, noted as asked. One trigger
+    /// asking anew, after a step back, is no second time.
+    fn note(&mut self, observation: &Observation) -> Option<TriggerQuestion> {
+        let (question, id) = question(observation)?;
+        match self.asks.iter_mut().find(|ask| ask.question == question) {
+            Some(ask) => ask.again |= ask.by != id,
+            None => {
+                if self.asks.len() == LOGGED {
+                    self.asks.remove(0);
+                }
+                self.asks.push(PilotQuestion {
+                    question: question.clone(),
+                    by: id,
+                    again: false,
+                });
+            }
+        }
+        Some(question)
+    }
     fn judge(&mut self, observation: &Observation, decision: &Decision<Viewer>) -> Option<Verdict> {
         verdict(
             self.stops.as_mut()?,
@@ -200,7 +243,8 @@ impl Autopilot {
         )
     }
     /// Whether passing loses mana the seat could still use: the step ends with
-    /// it, and something offered is more than `only_pass_offered`. The one rule.
+    /// it, and something offered is more than `only_pass_offered`. Among people
+    /// what is offered would tell, so any mana a pass can lose counts. The one rule.
     fn floating(&self, observation: &Observation, decision: &Decision<Viewer>) -> bool {
         let view = &observation.view;
         let mutes = self.stops.as_ref().map_or(&[][..], |stops| &stops.mutes);
@@ -208,7 +252,11 @@ impl Autopilot {
         matches!(decision.reason, Reason::Priority)
             && (players.find(|player| player.player == view.viewer))
                 .is_some_and(|player| player.mana.iter().any(|mana| mana.emptying))
-            && !only_pass_offered(decision, view, mutes)
+            && if self.company {
+                view.stack.is_empty()
+            } else {
+                !only_pass_offered(decision, view, mutes)
+            }
     }
     /// Drops the yields whose condition ended in this view, so none
     /// revives at a later decision, and resumes paused ones whose
@@ -228,6 +276,14 @@ impl Autopilot {
                 attack == other
             }
             (PilotWhy::Declare { .. }, _) | (_, PilotWhy::Declare { .. }) => false,
+            (
+                PilotWhy::Answer { question, accept },
+                PilotWhy::Answer {
+                    question: other,
+                    accept: said,
+                },
+            ) => question == other && accept == said,
+            (PilotWhy::Answer { .. }, _) | (_, PilotWhy::Answer { .. }) => false,
             // A trigger passed, then not paid for, is no second refusal.
             (PilotWhy::Unpaid, why) | (why, PilotWhy::Unpaid) if *why != PilotWhy::Unpaid => false,
             _ => a.object == b.object && (a.object.is_some() || a.step == b.step),
@@ -258,6 +314,11 @@ impl Autopilot {
                 floating: self.floating(observation, decision),
             })
         });
+        self.stops.as_ref()?;
+        if let Some(observation) = observation {
+            self.note(observation);
+        }
+        let questions = self.asks.clone();
         let stops = self.stops.as_mut()?;
         let Some(observation) = observation else {
             return Some(PilotStatus {
@@ -266,6 +327,7 @@ impl Autopilot {
                 run: None,
                 open: None,
                 abilities: vec![],
+                questions,
                 passed: self.passed.clone(),
             });
         };
@@ -290,6 +352,7 @@ impl Autopilot {
             run,
             open,
             abilities: abilities(observation),
+            questions,
             passed: (self.passed.iter())
                 .filter(|p| p.turn == view.turn.number)
                 .cloned()
@@ -343,7 +406,9 @@ pub(crate) fn named(entry: &VisibleStackEntry, view: &PermittedView) -> PilotNam
         named.source_name = t.source_name.clone();
         named.creator_oracle_id = t.creator_oracle_id.clone();
         match &t.ability {
-            VisibleTriggerAbility::Rule { label } => named.label = Some(label.clone()),
+            VisibleTriggerAbility::Rule { .. } | VisibleTriggerAbility::Room { .. } => {
+                named.label = t.ability.trigger_name();
+            }
             VisibleTriggerAbility::Emblem { label } => named.emblem = Some(label.clone()),
             VisibleTriggerAbility::Intrinsic { .. } if t.oracle_id.is_none() => {
                 named.label = t.text.clone();
@@ -492,6 +557,17 @@ fn pay(
         matches!(decision.candidates.get(offer.candidate as usize),
             Some(Candidate::Action { action: Action::ActivateMana { object } }) if *object == next.source)
     })?;
+    // What the seat picked for the source's cost must still be offered.
+    let takes = (next.takes.iter())
+        .map(|object| {
+            let object = object.clone();
+            decision.index(&Candidate::Object { object })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    if !takes.is_empty() {
+        let option = offered.options.get(next.option as usize)?;
+        option.takes.as_ref().filter(|offer| offer.admits(&takes))?;
+    }
     paying.mana.activated(&next.source);
     paying.announcing = (!next.hybrid.is_empty()).then_some(next.hybrid);
     Some(Answer::Pay {
@@ -499,6 +575,7 @@ fn pay(
             source: offered.candidate,
             option: Some(next.option),
             output: next.output,
+            takes,
         },
     })
 }
@@ -568,7 +645,11 @@ pub fn plan(
         }
         let mana = match Staging::new(decision, &plan, &taps, reserve.as_deref(), &made) {
             Some(staging) => ManaRun::new(&staging),
-            None if reserve.is_none() && plan.iter().all(|step| step.pays.is_none()) => unpicked,
+            None if reserve.is_none()
+                && (plan.iter()).all(|step| step.pays.is_none() && step.takes.is_empty()) =>
+            {
+                unpicked
+            }
             None => return None,
         };
         return Some(Paying::new(anchor.clone(), plan, taps, mana, observation));
@@ -860,7 +941,25 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                 oracle: card(member)?,
                 index: *index,
             },
-            BorrowedPosition::Mana { .. } | BorrowedPosition::Intrinsic { .. } => return None,
+            BorrowedPosition::Given {
+                place,
+                change,
+                inner: None,
+            } => match place {
+                mtg_core::GivenPlace::Static(index) => AbilityKey::Granted {
+                    oracle: card(member)?,
+                    static_ability: *index,
+                    change: *change,
+                },
+                mtg_core::GivenPlace::Effect(step) => AbilityKey::Effect {
+                    oracle: card(member)?,
+                    step: *step,
+                    change: *change,
+                },
+            },
+            BorrowedPosition::Given { inner: Some(_), .. }
+            | BorrowedPosition::Mana { .. }
+            | BorrowedPosition::Intrinsic { .. } => return None,
         },
         ActivatedAbilityIdentity::Granted {
             grant:
@@ -868,6 +967,7 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     grantor,
                     static_ability,
                     change,
+                    inner: None,
                 },
         } => AbilityKey::Granted {
             oracle: card(grantor)?,
@@ -880,6 +980,7 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
                     effect,
                     step,
                     change,
+                    inner: None,
                 },
         } => AbilityKey::Effect {
             oracle: view.effects.iter().find_map(|e| {
@@ -889,6 +990,8 @@ fn candidate_key(candidate: &Candidate<Viewer>, view: &PermittedView) -> Option<
             step: *step,
             change: *change,
         },
+        // A quote inside a quote has no key of its own.
+        ActivatedAbilityIdentity::Granted { .. } => return None,
     };
     let (AbilityKey::Printed { oracle, .. }
     | AbilityKey::Granted { oracle, .. }
@@ -934,6 +1037,55 @@ fn decline(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Answer> {
     };
     let alone = !stops.full && !decision.cancel && decision.back.is_none();
     (alone && decision.check(&answer).is_ok()).then_some(answer)
+}
+
+/// CR 608.2d: the bare yes or no a trigger on top of the stack asks the seat,
+/// and that trigger's id. Not one about its targets or with a price, nor one
+/// another object asks meanwhile.
+fn question(observation: &Observation) -> Option<(TriggerQuestion, Option<String>)> {
+    let (view, decision) = (&observation.view, observation.decision.as_ref()?);
+    let context = observation.decision_context.as_ref()?;
+    let (entry, source) = (view.stack.last()?, context.source.as_ref()?);
+    let asks = decision.player == view.viewer
+        && matches!(decision.reason, Reason::OptionalEffect)
+        && !decision.cancel
+        && decision.back.is_none()
+        && decision.candidates.len() == 2
+        && entry.targets.is_empty()
+        && source.kind == DecisionSourceKind::Triggered
+        && (entry.triggered.as_ref()?.oracle_id.as_ref()).is_none_or(|o| *o == source.oracle_id);
+    if !asks {
+        return None;
+    }
+    let label = |flag| {
+        let at = (decision.candidates.iter())
+            .position(|c| matches!(c, Candidate::Flag { flag: offered } if *offered == flag))?;
+        context.candidates.get(at)
+    };
+    let (yes, no) = (label(Flag::Accept)?, label(Flag::Decline)?);
+    if yes.priced {
+        return None;
+    }
+    // A granted trigger's key names its grantor, not the card that has it.
+    let key = trigger_key(entry, view).filter(|k| matches!(k, TriggerKey::Intrinsic { .. }))?;
+    let question = TriggerQuestion {
+        key,
+        prompt: context.prompt.clone(),
+        yes: yes.text.clone(),
+        no: no.text.clone(),
+    };
+    Some((question, item_id(entry)))
+}
+
+/// The yes or the no of a yes-or-no question.
+fn flag_answer(decision: &Decision<Viewer>, accept: bool) -> Option<Answer> {
+    let said = if accept { Flag::Accept } else { Flag::Decline };
+    let at = (decision.candidates.iter())
+        .position(|c| matches!(c, Candidate::Flag { flag } if *flag == said))?;
+    let answer = Answer::Pick {
+        picks: vec![vec![u32::try_from(at).ok()?]],
+    };
+    decision.check(&answer).is_ok().then_some(answer)
 }
 
 /// An empty attack or block declaration, only where declaring none is
@@ -1009,11 +1161,17 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             oracle: t.oracle_id.clone()?,
             index: *index,
         }),
-        VisibleTriggerAbility::Rule { label } => Some(TriggerKey::Rule {
+        VisibleTriggerAbility::Rule { label, .. } => Some(TriggerKey::Rule {
             label: label.clone(),
         }),
         VisibleTriggerAbility::Granted {
-            grant: GrantedAbilityId::Effect { step, change, .. },
+            grant:
+                GrantedAbilityId::Effect {
+                    step,
+                    change,
+                    inner: None,
+                    ..
+                },
             installer,
         } => Some(TriggerKey::Effect {
             oracle: oracle_of(installer.as_ref()?)?,
@@ -1026,6 +1184,7 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
                     grantor,
                     static_ability,
                     change,
+                    inner: None,
                 },
             ..
         } => Some(TriggerKey::Granted {
@@ -1033,14 +1192,14 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             static_ability: *static_ability,
             change: *change,
         }),
-        // Only activated abilities are borrowed.
-        VisibleTriggerAbility::Granted {
-            grant: GrantedAbilityId::Borrowed { .. },
-            ..
-        } => None,
+        // Only activated abilities are borrowed, and a quote inside a quote
+        // has no key of its own.
+        VisibleTriggerAbility::Granted { .. } => None,
         // The public label identifies the creating line, not a unique
         // trigger on it: no pass key.
-        VisibleTriggerAbility::Followup { .. } | VisibleTriggerAbility::Emblem { .. } => None,
+        VisibleTriggerAbility::Followup { .. }
+        | VisibleTriggerAbility::Room { .. }
+        | VisibleTriggerAbility::Emblem { .. } => None,
     }
 }
 fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Option<&'a PassRule> {

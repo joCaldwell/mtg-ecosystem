@@ -1,6 +1,5 @@
-import type { Observation, VisibleTableEvent } from '@multiverse/game-server-sdk';
+import type { Observation, PrintedCard, PrintedFace, VisibleTableEvent } from '@multiverse/game-server-sdk';
 import type { PlayCard, PlayFace } from '@multiverse/game-ui';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
  * layer keeps a copy (decisions/table-choice.ts); a test pins them equal. */
@@ -8,9 +7,13 @@ export function seatHandle(player: number): string {
   return `seat:${player}`;
 }
 
-/** CR 113.7a, 708.2: an anonymous intrinsic trigger keeps its public line
- * even when its source turns up or leaves. */
-export function anonymousTrigger(trigger: View['stack'][number]['triggered']): string | null {
+/** A trigger named without looking up a card. CR 309.4c: the room that
+ * triggered can belong to a dungeon that has already left. */
+export function triggerTitle(trigger: View['stack'][number]['triggered']): string | null {
+  const ability = trigger?.ability;
+  if (ability?.origin === 'room') return `${ability.room} — ${ability.dungeon}`;
+  if (ability?.origin === 'rule') return ability.name;
+  // CR 708.2: keep the public line even when the source turns up or leaves.
   return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
 }
 
@@ -20,7 +23,6 @@ export type View = Observation['view'];
 export type VisibleObject = View['objects'][number];
 export type VisibleKeyword = NonNullable<VisibleObject['keywords']>[number];
 export type ZoneName = VisibleObject['zone']['zone'];
-export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
 
 /** A token printing the deck-builder's `/api/token-printings` returns:
  * Scryfall Related Card Objects of a card, resolved by printing id
@@ -44,7 +46,7 @@ export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
 export const NO_TOKENS: TokenPrintings = new Map();
 
 export interface Printings {
-  readonly cards: ReadonlyMap<string, Printed>;
+  readonly cards: ReadonlyMap<string, PrintedCard>;
   readonly tokens: TokenPrintings;
   readonly looks?: Observation['card_looks'];
 }
@@ -65,8 +67,8 @@ export function emblemName(label: string, emblems: View['emblems'], printed: Pri
   return maker ? `${maker} emblem` : 'Emblem';
 }
 
-export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS, looks?: Observation['card_looks']): Printings {
-  return { cards: new Map(metadata?.cards.map((card) => [card.oracle_id, card])), tokens, looks };
+export function printedCards(cards: readonly PrintedCard[], tokens: TokenPrintings = NO_TOKENS, looks?: Observation['card_looks']): Printings {
+  return { cards: new Map(cards.map((card) => [card.oracle_id, card])), tokens, looks };
 }
 
 /** Printed faces without a current object, using the private-zone image rule. */
@@ -148,12 +150,12 @@ const SCRYFALL_IMAGE = new RegExp(`^https://cards\\.scryfall\\.io/(?:normal|smal
 const LOOK = new RegExp(`^(${UUID})@([0-9]{1,12})(?:@([0-9]{1,12}))?$`);
 
 /** Only the physical card identified in this observation has this printing. */
-export function printingImage(printed: Printings, object: VisibleObject, face: Printed['faces'][number], images: CardImages) {
+export function printingImage(printed: Printings, object: VisibleObject, face: PrintedFace, images: CardImages) {
   const normal = face.image_url ? images(face.image_url, object.zone.zone) : null;
   const look = object.oracle_id && !object.token && !object.copied_oracle_id && printed.looks?.[object.handle];
   const match = look && LOOK.exec(look);
   if (!match) return { image: normal };
-  const back = face.face_index === 1 && match[3];
+  const back = object.oracle_id && printed.cards.get(object.oracle_id)?.faces[1] === face && match[3];
   const image = images(`/api/card-images/private/grid/${back ? 'back' : 'front'}/${match[1]}@${back || match[2]}`, object.zone.zone);
   return image && image !== normal ? { image, fallbackImage: normal } : { image: normal };
 }
@@ -194,13 +196,13 @@ export interface PrintedSource {
   readonly text?: string | null;
 }
 
-/** Single-face printed cards from producer metadata, for a decision source
+/** Single-face printed cards the seat has seen, for a decision source
  * the viewer is permitted by `oracle_id` without an object handle. A
  * multi-face card is left out: which face applies is unknown without its
  * object. With no object the zone is unknown too, so the image follows the
  * private-zone rule. */
-export function printedSources(metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
-  return new Map((metadata?.cards ?? []).flatMap((card) => {
+export function printedSources(cards: readonly PrintedCard[], images: CardImages = textOnlyImages, zone: ZoneName = 'hand'): ReadonlyMap<string, PrintedSource> {
+  return new Map(cards.flatMap((card) => {
     const face = card.faces.length === 1 ? card.faces[0] : undefined;
     return face ? [[card.oracle_id, { oracle_id: card.oracle_id, name: face.name, image: face.image_url ? images(face.image_url, zone) : null, text: face.oracle_text }] as const] : [];
   }));

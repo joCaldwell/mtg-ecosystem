@@ -26,7 +26,8 @@ mod move_zone;
 mod movement;
 mod numbers;
 mod payment;
-mod play;
+mod permit;
+pub(in crate::kir) use permit::{Stands, permit};
 mod player;
 mod queries;
 mod reads;
@@ -40,32 +41,32 @@ mod union;
 
 use amount::public_event_object;
 pub(crate) use counters::counter_capabilities;
+pub use filter::excludes_source;
 pub(in crate::kir) use filter::names_object;
-pub use filter::{cost_characteristic_predicate, excludes_source};
 use kept::StepProducer;
 pub use kept::{Names, check_next};
-pub(crate) use mana::{
-    check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
-};
+pub(crate) use mana::{check_printed_mana, immediate_trigger_mana_output, mana_steps};
 pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
 use numbers::Read;
 use queries::scan_env;
 pub use queries::{
-    amount_reads_past, bound_reads, counts_its_uses, member_amount, node_capabilities, past_reads,
-    reads_past, references_moved_object, requires_target, target_slots, target_uses, uses_links,
-    visit_verbs,
+    amount_past, amount_reads_past, bound_reads, counts_its_uses, member_amount, moves_object,
+    node_capabilities, past_reads, reads_past, references_moved_object, requires_target,
+    target_slots, target_uses, uses_links, visit_verbs,
 };
 pub(crate) use queries::{
-    announced, reads_linked_cards, reads_source, source_free_condition, target_free_condition,
+    announced, reads_linked_cards, reads_recipient, reads_source, source_free_condition,
+    target_free_condition,
 };
 pub use reads::{
-    CostRead, EventReads, cost_reads, event_players, event_reads, reads_event_subject,
+    CostRead, EventReads, acts_without_source, cost_reads, event_players, event_reads,
+    reads_event_subject,
 };
 use scope::{AbsentRead, event_supplies};
 pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;
-use union::union_shape;
+pub(super) use union::union_shape;
 
 // ---------------------------------------------------------------------------
 // Checking
@@ -86,9 +87,9 @@ pub struct Env<'a> {
     pub targets: &'a [TargetSpec],
     /// The event of a triggered ability (CR 603.2).
     pub event: Option<&'a EventPattern>,
-    /// CR 601.2h, 602.2b, 118.8: the invocation's cost records exactly one
-    /// object, which `Ref::CostResult` reads.
-    pub single_cost_object: bool,
+    /// CR 601.2h, 602.2b, 118.8: what the invocation's cost records, which
+    /// `Past::Cost { .. }` reads.
+    pub paid: PaidObjects,
     /// CR 113.7a, 608.2h: this activation exiles its own source as a cost.
     pub exiles_source: bool,
     /// CR 601.2b/h, 602.2b: the invocation has one checked chosen
@@ -112,7 +113,7 @@ pub struct Env<'a> {
     /// with.
     pub links: Links,
     /// CR 303.4: the source face is an Aura, so its host-departure trigger
-    /// may read [`Ref::SourceSuccessor`]. So may an activated ability whose
+    /// may read [`Ref::NEXT_OF_SOURCE`]. So may an activated ability whose
     /// cost exiled its permanent (CR 400.7j).
     pub aura: bool,
 }
@@ -233,6 +234,77 @@ fn check_step(
     Ok(walk.out)
 }
 
+/// The objects a cost records as paid, by the terms that take chosen ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaidObjects {
+    Terms {
+        count: u8,
+        /// A bit for each term that takes exactly one.
+        single: u32,
+        /// CR 400.7j: a bit for each term that puts what it takes into a
+        /// public zone, where the invocation finds it.
+        found: u32,
+    },
+    /// Admission of the whole definition decides it.
+    Undecided,
+}
+
+impl PaidObjects {
+    #[allow(non_upper_case_globals)]
+    pub const None: Self = Self::Terms {
+        count: 0,
+        single: 0,
+        found: 0,
+    };
+
+    pub(crate) fn of<'c>(costs: impl Iterator<Item = &'c crate::kir::Things>) -> Self {
+        use crate::kir::Act;
+        let (mut count, mut single, mut found) = (0, 0, 0);
+        for cost in costs {
+            single |= u32::from(cost.single()) << count;
+            let public = matches!(cost.act, Act::Sacrifice | Act::Discard | Act::Exile);
+            found |= u32::from(public) << count;
+            count += 1;
+        }
+        Self::Terms {
+            count,
+            single,
+            found,
+        }
+    }
+
+    /// CR 601.2h: whether it records what `term` took, and whether that is
+    /// one object. A cost of one term has no need to say which.
+    fn took(self, term: Option<u8>) -> Option<bool> {
+        match (self, term) {
+            (Self::Undecided, _) => Some(true),
+            (
+                Self::Terms {
+                    count: 1, single, ..
+                },
+                None,
+            ) => Some(single == 1),
+            (Self::Terms { count, single, .. }, Some(term)) if count > 1 && term < count => {
+                Some(single >> term & 1 == 1)
+            }
+            _ => None,
+        }
+    }
+
+    fn one(self, term: Option<u8>) -> bool {
+        self.took(term) == Some(true)
+    }
+
+    /// CR 400.7j: whether the invocation finds what `term` took.
+    fn finds(self, term: Option<u8>) -> bool {
+        self.took(term).is_some()
+            && match self {
+                Self::Undecided => true,
+                Self::Terms { found, .. } => found >> term.unwrap_or(0) & 1 == 1,
+            }
+    }
+}
+
 /// CR 608.2d: cards taken from a hand, a graveyard, the command zone or what
 /// an earlier step moved, so not permanents.
 struct CardPool {
@@ -241,6 +313,8 @@ struct CardPool {
     hand: bool,
     /// CR 408.3: they are in the command zone.
     command: bool,
+    /// An earlier step exiled them.
+    exiled: bool,
     /// CR 110.2a: the one player who took them.
     taker: Option<PlayerExpr>,
     /// The one player whose zone they came from.
@@ -254,8 +328,12 @@ struct CardPool {
 struct InspectedZone {
     var: u32,
     player: PlayerExpr,
+    /// CR 400.11: the private supply and its selected card.
+    outside: bool,
     /// Their hand, not their library.
     hand: bool,
+    /// CR 701.23a: every card of the zones, in no order.
+    searched: bool,
     /// The one player who sees them; `None` when every player does.
     viewer: Option<PlayerExpr>,
 }
@@ -269,7 +347,7 @@ struct Walk<'a, 'e> {
     /// Scan only: a body read a card linked to its source, or a value its
     /// source's other abilities chose or recorded ([`uses_links`]).
     reads_links: bool,
-    /// Scan only: a body read [`SetExpr::LinkedExile`] ([`reads_linked_cards`]).
+    /// Scan only: a body read [`Past::Linked`] ([`reads_linked_cards`]).
     linked_cards: bool,
     /// Scan only: a body read [`Cond::DeclaredAttackers`].
     reads_declaration: bool,
@@ -350,6 +428,9 @@ struct Walk<'a, 'e> {
     /// address (`Node::performed_once_at`), so it is admitted outside such
     /// bodies only.
     iterated: bool,
+    /// The number being walked is read once for each thing its instruction
+    /// acts on.
+    recipient: bool,
     /// Inside a repeat's body (CR 608.2c): every pass performs the same
     /// nodes, so only a fixed token recipe there has one durable address.
     repeated: bool,
@@ -393,18 +474,13 @@ trait VerbDesc: Sync {
         Ok(())
     }
 
-    /// Inside a control body, after the audit.
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        nested_default(verb)
-    }
-
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>);
 }
 
 fn verb_desc(verb: &Verb) -> &'static dyn VerbDesc {
     match verb.family() {
         VerbFamily::Player => &player::Player,
-        VerbFamily::Play => &play::Play,
+        VerbFamily::Play => &permit::Play,
         VerbFamily::Stack => &counter::Stack,
         VerbFamily::Damage => &damage::Damage,
         VerbFamily::Destroy => &destroy::Destroy,
@@ -421,16 +497,6 @@ fn verb_desc(verb: &Verb) -> &'static dyn VerbDesc {
 /// A verb that [`Verb::family`] gives another family's descriptor.
 fn foreign(verb: &Verb) -> ! {
     unreachable!("{:?} is described by its own family", verb.family())
-}
-
-/// A nested verb with no limit of its own runs where an evaluated
-/// signature does.
-fn nested_default(verb: &Verb) -> Result<(), KirError> {
-    if verb.is_evaluated() {
-        Ok(())
-    } else {
-        unaudited("nested verb requires an evaluated signature")
-    }
 }
 
 fn scope<T>(detail: impl Into<String>) -> Result<T, KirError> {
@@ -484,6 +550,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             direct_sequence_member: false,
             member_steps: false,
             iterated: false,
+            recipient: false,
             repeated: false,
             random_value: false,
             value_choice: None,
@@ -502,6 +569,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// Walks a number an instruction may read for each thing it acts on.
+    fn per_recipient<R>(&mut self, walk: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.recipient, true);
+        let result = walk(self);
+        self.recipient = outer;
+        result
+    }
+
     fn program(&mut self, program: &SpellProgram) -> Result<(), KirError> {
         let outer = self.names.kept();
         let count = program.instructions.len();
@@ -514,6 +589,34 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
+        if let Some(link) = node.link() {
+            let valid = match link {
+                0 => {
+                    matches!(self.env.context, Context::Activated | Context::Triggered)
+                        && node.any_along(
+                            crate::kir::Edges::RESOLUTION,
+                            &mut |n| matches!(n, Node::Do(v) if v.exiles_cards()),
+                        )
+                }
+                1 => {
+                    self.env.context == Context::Triggered
+                        && node.affects_target_player()
+                        && self.env.event == Some(&crate::kir::EventPattern::self_enters())
+                }
+                _ => false,
+            };
+            if !self.scan && (!valid || self.env.granted) {
+                return unaudited("unbound ability link");
+            }
+            self.out
+                .capabilities
+                .insert(crate::Capability::LinkedZoneReturnV1);
+        }
+        let node = if node.link().is_some() && node.kept().is_none() {
+            node.unnamed()
+        } else {
+            node
+        };
         self.departs = last && node.spell_departure().is_some();
         if self.gathers(node) {
             self.gathering(node)?;
@@ -537,7 +640,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     self.out.tiers = self.out.tiers.meet(self.check_verb(desc, verb)?);
                     if in_control {
-                        desc.nested(self, verb)?;
+                        self.may_nest(verb)?;
                     }
                     desc.capabilities(verb, &mut self.out.capabilities);
                 }
@@ -547,10 +650,17 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Seq(nodes) => self.sequence(nodes, in_control, None),
             // CR 608.2c: only a sequence or a program names its members
             // ([`Walk::member`]).
-            Node::Keep { id, node } if self.scan => {
+            Node::Keep {
+                id: Some(id), node, ..
+            } if self.scan => {
                 self.names.given.insert(*id);
                 self.node(node, in_control)
             }
+            Node::Keep {
+                id: None,
+                link: Some(_),
+                node,
+            } if self.scan => self.node(node, in_control),
             Node::Keep { .. } => scope("a name outside a sequence"),
             Node::Repeat { body, again, more } => {
                 self.repeat(node, body, again, more.as_ref(), in_control)
@@ -596,6 +706,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => self.inspect(*var, viewer, source, *visibility, body),
             Node::Choose { .. } => self.choose(node, in_control),
             Node::Pay(pay) => self.pay(pay),
+            Node::Read { amount } => self.amount(amount).map(|_| ()),
             Node::Delayed {
                 ability,
                 waits,
@@ -610,7 +721,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// attached only after those requirements are proved.
     /// An evaluated verb's slots and quantity, then its family's audit.
     fn check_verb(&self, desc: &dyn VerbDesc, verb: &Verb) -> Result<Tiers, KirError> {
-        let evaluated = verb.evaluated();
+        let evaluated = verb.row().evaluated;
         if let Some((signature, operands)) = evaluated {
             self.check_signature(signature, operands)?;
         }

@@ -2,11 +2,12 @@
 //!
 //! - `predicates`: `Holder`, `StaticObject`, `static_predicate`, and declaration/scope matching.
 //! - `counts`: `static_members`, devotion, and entry readers.
-//! - `changes`: battlefield static enumeration, rule gating, and per-layer continuous changes.
+//! - `changes`: rule gating and per-layer continuous changes.
 //! - `rules`: untap step set, activation bans, player restrictions/keywords, hand size, land plays, and skips.
 //! - `spells`: spell and activation static rules (cost changes, uncounterable, split-second, flash).
 use super::*;
 use crate::query::PlayerView;
+use ability_layers::Maker;
 
 mod changes;
 mod counts;
@@ -14,18 +15,12 @@ mod predicates;
 mod rules;
 mod spells;
 
-pub(in crate::engine) use changes::live_battlefield_rules;
+pub(in crate::engine) use changes::StaticChange;
 pub(crate) use predicates::Holder;
 pub(in crate::engine) use predicates::{Facts, ReadAt};
-pub(in crate::engine) use rules::UntapStepSet;
+pub(in crate::engine) use rules::{TargetedBy, UntapStepSet};
 
 impl RulesTxn {
-    /// CR 613.7m: the APNAP rank a static source's timestamp was given.
-    #[inline]
-    pub(in crate::engine) fn source_rank(&self, source: ability_layers::StaticSource) -> u8 {
-        source_rank(self, source)
-    }
-
     /// CR 611.2c, 400.7: each change of a resolved continuous effect on
     /// `object`, with the effect's timestamp, while `object` is the captured
     /// incarnation on the battlefield.
@@ -65,15 +60,6 @@ fn resolved_changes(
     resolved_effect_changes(txn, object).map(|(effect, _, change)| (effect.timestamp, change))
 }
 
-fn source_rank(txn: &RulesTxn, source: ability_layers::StaticSource) -> u8 {
-    // An emblem's timestamp is its own (CR 613.7a), so it ties nothing.
-    source
-        .object()
-        .ok()
-        .and_then(|source| txn.current(source).ok())
-        .map_or(0, |o| o.keyword_rank)
-}
-
 fn resolved_effect_changes(
     txn: &RulesTxn,
     object: ObjectId,
@@ -110,13 +96,16 @@ fn static_player(txn: &RulesTxn, expr: &PlayerExpr, view: PlayerView, player: Pl
         expr if expr.is_opponents_of_you() || expr.is_each_other_than_you() => {
             player != controller && txn.is_live(player)
         }
+        PlayerExpr::Is {
+            who: Ref::AttachedPlayer,
+        } => view.enchanted_player == Some(player),
         _ => *expr == PlayerExpr::static_controller() && player == controller,
     }
 }
 
 /// CR 614.12: the entrant's own statics can affect the entrant during
 /// lookahead; they are not yet in effect for other objects.
-fn enters_apart(txn: &RulesTxn, source: &Object, target: &Object) -> bool {
-    (txn.prospective_entry.as_ref()).is_some_and(|entry| entry.entrant == source.id)
-        && source.id != target.id
+fn enters_apart(txn: &RulesTxn, source: Maker<'_>, target: &Object) -> bool {
+    (txn.prospective_entry.as_ref()).is_some_and(|entry| source.is(entry.entrant))
+        && !source.is(target.id)
 }

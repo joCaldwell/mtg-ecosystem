@@ -85,7 +85,7 @@ pub(super) fn late_until(
 /// source is never on the battlefield, so its bound can't read it. A
 /// mention of what the effect captures ([`names_recipient`]) is read as
 /// [`Ref::Recipient`].
-pub(super) fn as_long_as(
+pub(in crate::rules) fn as_long_as(
     cx: &mut StepCx<'_>,
     condition: &ast::Condition,
     recipient: Option<&SetExpr>,
@@ -111,6 +111,8 @@ pub(super) fn as_long_as(
     use crate::compose::condition::Read;
 
     let reject = || step("duration", "as_long_as");
+    let you = PlayerExpr::you(context);
+    let vars = crate::compose::vars::VarIds::default();
     let cx = std::cell::RefCell::new(cx);
     let object = |_: &str, what: &ast::ObjectRef, read: Read| {
         (read != Read::Was
@@ -119,16 +121,18 @@ pub(super) fn as_long_as(
         .ok_or_else(reject)
     };
     let site = crate::compose::condition::Site {
-        you: PlayerExpr::you(context),
+        you: you.clone(),
         resolved: None,
         event_pattern: None,
-        set: &|_, _| Err(reject()),
+        set: &|filter, controller| {
+            crate::compose::condition::public_set(filter, &you, controller, &vars)
+        },
         amount: None,
         reject: &|_| reject(),
         object: recipient.is_some().then_some(&object),
         asker: None,
         leaf: None,
-        vars: &crate::compose::vars::VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     crate::compose::condition::lower(&site, "duration/condition", condition).ok()
@@ -143,26 +147,15 @@ fn names_recipient(cx: &mut StepCx<'_>, mention: &ast::ObjectRef, recipient: &Se
             pool: Ref::BoundVar { .. },
         } => crate::operands::names_chosen(mention),
         SetExpr::One { object } => referent::permanent(cx, mention).is_ok_and(|o| o == *object),
-        SetExpr::Past { .. } => {
-            named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient))
-        }
+        SetExpr::Past {
+            of: kir::Past::Step { .. },
+            ..
+        } => named::live(cx, mention).is_ok_and(|set| set.as_ref() == Some(recipient)),
         _ => false,
     }
 }
 
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    if is_set(what) {
-        return referent::board_set(cx, what);
-    }
-    if crate::references::names_source(what) && cx.context != Context::Spell {
-        return Ok(SetExpr::source());
-    }
-    if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        return Ok(SetExpr::One { object });
-    }
-    if let Some(set) = referent::pronoun(cx, what)? {
-        return Ok(set);
-    }
     // A plain creature mention of an already announced occurrence uses
     // that slot's filter, including any printed qualifiers on its declaration.
     if let Ok((filter, selection)) = target_occurrence(what)
@@ -174,7 +167,7 @@ fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failur
     }
     // CR 611.2c, 109.2b, 400.7a: a resolved change can reach a spell; the checker
     // admits which changes may.
-    printed_set(cx, what, TargetRequirement::Object)
+    named::acts_on(cx, what, TargetRequirement::Permanent)
 }
 
 pub(super) fn control(
@@ -261,9 +254,7 @@ fn gain_controller(
             )?),
             _ => return Err(step("gain-control", "qualified_player")),
         },
-        ast::PlayerRef::TargetPlayer(_) => {
-            lower_player_ref(cx.program, cx.slots, who.clone(), cx.context)?
-        }
+        ast::PlayerRef::TargetPlayer(_) => cx.doer(who)?,
         ast::PlayerRef::EachPlayer(_) => return Ok(None),
         // CR 608.2h: a player named through the event, an earlier word or
         // an object, read as the effect is applied.
@@ -272,7 +263,7 @@ fn gain_controller(
         | ast::PlayerRef::ThatPlayer(_)
         | ast::PlayerRef::They(_)
         | ast::PlayerRef::AttackingPlayer(_)
-        | ast::PlayerRef::DefendingPlayer(_) => pilot_player(cx, who)?,
+        | ast::PlayerRef::DefendingPlayer(_) => cx.doer(who)?,
         other => {
             return Err(step(
                 "gain-control",
@@ -313,7 +304,7 @@ fn owners_regain(
     };
     Ok(Instruction::Kernel {
         node: kir::Node::Do(effect(
-            SetExpr::battlefield(board_filter(&filter, cx.context, cx.x.is_none())?),
+            SetExpr::battlefield(cx.permanents(&filter, None)?),
             vec![Change::Controller {
                 player: PlayerExpr::OwnerOf {
                     object: Ref::Recipient,
@@ -364,16 +355,14 @@ pub(super) fn lower_become(
                 }
             }
         }
-        // CR 115.3: "becomes a copy of another target" names the target
-        // printed before it.
-        if let (ast::ObjectRef::Target(_), ast::ObjectRef::Target(copied)) =
-            (what, original.as_ref())
-            && copied.filter.other.is_some()
-        {
+        // CR 115.3, 601.2c: of two targets the one that changes is printed
+        // first.
+        if let (ast::ObjectRef::Target(_), ast::ObjectRef::Target(_)) = (what, original.as_ref()) {
             printed_target(cx, what, TargetRequirement::Permanent)?;
         }
-        let of = super::tokens::copied_object(cx, original, "become")?;
-        return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
+        return super::tokens::copying(cx, original, "become", |cx, of| {
+            setter(cx, what, vec![Change::Copy { of, exceptions }], duration)
+        });
     }
     let ast::BecomeSpec {
         copy_of: None,
@@ -531,9 +520,9 @@ pub(super) fn modify(
                 let mut granted = vec![];
                 for ability in &m.abilities {
                     match ability {
-                        ast::GainedAbility::Quoted(grant) => quoted.push(
-                            gain_abilities::quoted_grant(&grant.ability, "modify-characteristics")?,
-                        ),
+                        ast::GainedAbility::Quoted(grant) => {
+                            quoted.extend(gain_abilities::quoted_grant(&grant.ability)?)
+                        }
                         _ => {
                             let recipe = gain_abilities::keyword(ability, cx.source_block)?;
                             let (names, abilities) = recipe.given()?;
@@ -594,7 +583,7 @@ pub(super) fn on_entry(
                     kir::Fixed {
                         what:
                             SetExpr::Past {
-                                of: kir::Past::Kept { id },
+                                of: kir::Past::Step { id },
                                 reached: Some(kir::ZoneExpr::Battlefield),
                                 ..
                             },
@@ -607,16 +596,21 @@ pub(super) fn on_entry(
     else {
         return Err(gap());
     };
-    let Some(Instruction::Kernel {
-        node: moved,
-        source_block: block,
-    }) = (program.instructions.last_mut())
-        .filter(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+    // CR 611.2e: a sentence between the move and this statement
+    // can still read the successor, so preserve its binding in that case.
+    let Some(index) = program
+        .instructions
+        .iter()
+        .rposition(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
     else {
         return Err(gap());
     };
-    // This one reader becomes part of the Move, so its name goes.
-    if let kir::Node::Keep { node, .. } = moved {
+    let last = index + 1 == program.instructions.len();
+    let Instruction::Kernel {
+        node: moved,
+        source_block: block,
+    } = &mut program.instructions[index];
+    if last && let kir::Node::Keep { node, .. } = moved {
         *moved = std::mem::replace(&mut **node, kir::Node::Seq(Vec::new()));
     }
     if *block != source_block {
@@ -649,7 +643,8 @@ pub(crate) fn same_but_entry(step: &kir::Node, whole: &kir::Node) -> bool {
 fn entering(node: &mut kir::Node) -> Option<&mut kir::Destination> {
     match node {
         kir::Node::Do(Verb::Move { to, .. }) => Some(to),
-        kir::Node::Optional { node, .. }
+        kir::Node::Keep { node, .. }
+        | kir::Node::Optional { node, .. }
         | kir::Node::Choose { body: node, .. }
         | kir::Node::ForEach { body: node, .. } => entering(node),
         _ => None,
@@ -797,7 +792,7 @@ pub(super) fn lose_abilities(
         ast::AbilityRemoval::Choice(choice) if matches!(&*choice.count, ast::Amount::Fixed(one) if one.value == 1) =>
         {
             let announced = cx.program.targets.len();
-            let chooser = pilot_player(cx, &choice.who)?;
+            let chooser = cx.doer(&choice.who)?;
             return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
                 let keywords = vec![bare_keyword_ability(keyword)?];
                 setter(
@@ -856,9 +851,14 @@ pub(super) fn land_plays(
     if count.value <= 0 {
         return Err(operand("land_play_allowance", "nonpositive"));
     }
-    Ok(cx.act(Verb::AdditionalLandPlays {
-        player: PlayerExpr::you(cx.context),
-        amount: Amount::fixed(count.value),
+    Ok(cx.act(Verb::InstallRule {
+        rule: kir::Rule::AdditionalLandPlays {
+            player: PlayerExpr::you(cx.context),
+            allowance: kir::Allowance::Additional {
+                count: count.value.into(),
+            },
+        },
+        until: kir::Until::EndOfTurn,
     }))
 }
 

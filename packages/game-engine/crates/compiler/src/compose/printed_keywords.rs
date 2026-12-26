@@ -82,10 +82,16 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     } else {
         text
     };
-    if matches!(keywords.as_slice(), [keyword] if keyword.keyword == "for mirrodin!"
-        && keywords::alone(keyword).is_some())
-    {
-        return Ok(text == "For Mirrodin!");
+    // Names the keyword lexer does not read whole.
+    for (name, printed) in [
+        ("for mirrodin!", "For Mirrodin!"),
+        ("start your engines!", "Start your engines!"),
+    ] {
+        if matches!(keywords.as_slice(), [keyword] if keyword.keyword == name
+            && keywords::alone(keyword).is_some())
+        {
+            return Ok(text == printed);
+        }
     }
     // CR 107.3: what X is reads as in any other sentence.
     if let [keyword] = keywords.as_slice()
@@ -146,6 +152,10 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
 /// for any other instance (a non-mana cost, a quality outside the forms
 /// below, or any further field), which is declined.
 pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
+    if keyword.keyword == "prototype" {
+        let printed = prototype(keyword, 0)?;
+        return Some(printed.line().replacen("Prototype", "prototype", 1));
+    }
     if keyword.enchant_player == Some(ast::KeywordInstanceEnchantPlayer::Player) {
         return super::keywords::enchant(keyword, "Enchant player")
             .ok()
@@ -224,6 +234,26 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
                 _ => return None,
             }
         }
+        // CR 702.72a: "champion a[n] [quality]", for one type or subtype.
+        (None, None, Some(filter), None) if name == "champion" => {
+            let one = |filter: &ast::ObjectFilter| {
+                let fields = present_fields(filter);
+                match (&*fields, strings(&filter.types), strings(&filter.subtypes)) {
+                    (["types"], [quality], _) | (["subtypes"], _, [quality]) => {
+                        Some(quality.clone())
+                    }
+                    _ => None,
+                }
+            };
+            let quality = match (fields?, filter.all_of.as_deref()) {
+                (["all_of"], Some([either])) if present_fields(either) == ["any_of"] => {
+                    let of = either.any_of.as_deref()?.iter().map(one);
+                    of.collect::<Option<Vec<_>>>()?.join(" or ")
+                }
+                _ => one(filter)?,
+            };
+            format!("{name} {} {quality}", kir::nouns::article(&quality))
+        }
         // CR 702.77a: "Reinforce 3—{3}{G}".
         (Some(ast::KeywordInstanceAmount::Number(count @ 0..)), None, None, Some(mana))
             if name == "reinforce" =>
@@ -289,6 +319,33 @@ pub(super) fn phrase(keyword: &ast::KeywordInstance) -> Option<String> {
     Some(match mana {
         Some(mana) => format!("{printed} {mana}{after}"),
         None => printed,
+    })
+}
+
+/// CR 719.2: exactly one mana cost followed by a fixed pair of stats.
+pub(super) fn prototype(keyword: &ast::KeywordInstance, block: u32) -> Option<PrototypeBox> {
+    if keywords::parameters(keyword) != ["cost", "prototype"] {
+        return None;
+    }
+    let [ast::Cost::Mana(mana)] = keyword.cost.as_deref()? else {
+        return None;
+    };
+    let stats = keyword.prototype.as_ref()?;
+    let (ast::Amount::Fixed(power), ast::Amount::Fixed(toughness)) =
+        (&*stats.power, &*stats.toughness)
+    else {
+        return None;
+    };
+    let text = mana_cost(keyword.cost.as_deref()?)?;
+    let cost = crate::ingest::mana_cost(&text).ok()?;
+    if cost.symbols() != text || mana.multiplier.is_some() {
+        return None;
+    }
+    Some(PrototypeBox {
+        block,
+        cost,
+        power: power.value,
+        toughness: toughness.value,
     })
 }
 

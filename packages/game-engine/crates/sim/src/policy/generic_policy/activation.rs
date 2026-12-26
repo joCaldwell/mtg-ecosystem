@@ -63,7 +63,7 @@ impl Strategy<'_> {
         if s.controller != v.viewer
             && bought(p, block).any(|(pay, paid, node)| {
                 let ours = match node {
-                    kir::Node::Do(kir::Verb::Counter { what }) => match what {
+                    kir::Node::Do(kir::Verb::Counter { what, .. }) => match what {
                         kir::Ref::EventStackObject => true,
                         kir::Ref::Target { slot, .. } => aims_at_ours(v, s, *slot),
                         _ => false,
@@ -155,13 +155,14 @@ impl Strategy<'_> {
         let action = PaymentAction::Activate(o.handle.clone(), ability);
         let used = &self.memory.payment.used[usize::from(v.viewer.0)];
         if !in_zone
-            || used.iter().filter(|used| **used == action).count() >= MAX_USES
+            || used.iter().filter(|(used, _)| *used == action).count() >= MAX_USES
             || self
                 .memory
                 .offered_activations
                 .as_ref()
                 .is_some_and(|actions| !actions.contains(&offered))
             || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&action)
+            || self.memory.payment.changed_nothing(v, &action)
             // An X ability's readiness is judged at the X it announces.
             || (a.cost().xs() == 0 && !self.program_ready(v, d, &a.program))
         {
@@ -320,7 +321,7 @@ impl Strategy<'_> {
         self.memory.payment.reserved_energy = terms.energy().cloned();
         self.memory.payment.exclude = (tap || sac).then(|| o.handle.clone());
         self.memory.payment.announced_cost = Some(cost);
-        self.memory.payment.used[usize::from(v.viewer.0)].push(action.clone());
+        self.memory.payment.used[usize::from(v.viewer.0)].push((action.clone(), v.clone()));
         self.memory.payment.action = Some(action);
         Some(Action::ActivateAbility {
             object: o.handle.clone(),

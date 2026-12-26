@@ -3,8 +3,8 @@
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{
-    Destination, EventChange, EventPattern, LibraryPlace, MoveCause, ObjectDesignation, Pred,
-    ReplacedEvent, ReplacedKind, Replacement, Scope, StaticRule, ZoneExpr,
+    Destination, EventChange, EventPattern, LibraryPlace, MoveCause, Pred, ReplacedEvent,
+    ReplacedKind, Replacement, Rule, Scope, ZoneExpr,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +16,7 @@ pub struct MoveOffer {
     pub proposed: Zone,
     pub applied: Vec<ReplacementKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    printed: Option<PrintedStatic>,
+    printed: Option<StaticOrigin>,
     pub commander_declined: bool,
     pub commander_consent: bool,
     /// CR 903.9c: the merged permanent's component the consent is about.
@@ -38,7 +38,7 @@ pub struct MoveCandidate {
     pub key: ReplacementKey,
     pub destination: Zone,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    printed: Option<PrintedStatic>,
+    printed: Option<StaticOrigin>,
     #[serde(default, skip_serializing_if = "MoveExtra::is_none")]
     extra: MoveExtra,
 }
@@ -54,6 +54,7 @@ enum MoveExtra {
     More,
     /// The player may play the card from there, at once or later.
     Play,
+    Shuffle,
 }
 
 impl MoveExtra {
@@ -148,11 +149,11 @@ impl MoveCandidate {
     ) -> (
         bool,
         u8,
-        Option<ObjectId>,
-        Option<PrintedStatic>,
+        Option<StaticSource>,
+        Option<StaticOrigin>,
         ReplacementKey,
     ) {
-        let source = self.key.as_static().map(|(source, _)| source);
+        let source = self.key.as_static().map(|key| key.source);
         let group = match self.key {
             ReplacementKey::Effect { .. } => u8::from(source.is_none()),
             ReplacementKey::Rule { .. } => 2,
@@ -165,6 +166,7 @@ impl MoveCandidate {
         ReplacementOption::Move {
             destination: self.destination,
             grants_play: self.extra == MoveExtra::Play,
+            shuffles: self.extra == MoveExtra::Shuffle,
             effect: match self.key {
                 ReplacementKey::Effect { effect } => Some(effect),
                 ReplacementKey::Rule { .. } => None,
@@ -265,7 +267,7 @@ pub(in crate::engine) struct EntryRules {
     pub tapped: bool,
     pub givers: Vec<EntryGiver>,
     /// CR 723.3a: settled once the entrant is live (`tokens::settle_entry`).
-    pub prepared: bool,
+    pub marks: Vec<Mark>,
 }
 
 /// CR 614.12, 616.1c, 707.5: cards and tokens share one lookahead,
@@ -282,22 +284,33 @@ pub(in crate::engine) fn entry_rules(
     // CR 614.12: the entrant's own rule must affect only itself.
     // Other rules must already function in the common prior, even
     // when this event brings several permanents in simultaneously.
-    let external = txn
-        .battlefield_static_sources(None)
-        .filter(|source| source.id.card != draft.id.card)
-        .map(|source| txn.copiable_definition(source.id).map(|d| (source, d)));
-    let sources = std::iter::once(Ok((draft, own))).chain(external);
+    let own = (0..)
+        .zip(&own.static_abilities)
+        .map(|(index, ability)| HeldStatic {
+            key: StaticKey::printed(draft.id, index),
+            maker: draft.into(),
+            time: 0,
+            ability,
+        });
+    let external = txn.statics_where(None, |held| {
+        matches!(
+            held.effect(),
+            StaticEffect::EntersTapped { .. }
+                | StaticEffect::EntersWithCounters { .. }
+                | StaticEffect::EntersMarked { .. }
+        ) && held.maker.id().is_none_or(|id| id.card != draft.id.card)
+    })?;
     let mut lookahead = None;
-    for source in sources {
-        let (source, definition) = source?;
-        let self_entry = source.id == draft.id;
-        for (index, ability) in definition.static_abilities.iter().enumerate() {
+    {
+        for held in own.chain(external) {
+            let (source, ability) = (held.maker, held.ability);
+            let self_entry = source.is(draft.id);
             let affects = match &ability.effect {
                 StaticEffect::EntersTapped { affects, .. } if !draft.tapped && !rules.tapped => {
                     affects
                 }
                 StaticEffect::EntersWithCounters { affects, .. } => affects,
-                StaticEffect::EntersDesignated { .. } => &Scope::Source,
+                StaticEffect::EntersMarked { .. } => &Scope::Source,
                 _ => continue,
             };
             if self_entry != matches!(affects, Scope::Source) {
@@ -307,8 +320,7 @@ pub(in crate::engine) fn entry_rules(
                 Some(view) => view,
                 None => {
                     let preview = battlefield_entry::entry_preview(txn, draft, token)?;
-                    let characteristics =
-                        preview.structural_characteristics(draft.id)?.into_owned();
+                    let characteristics = preview.color_layer(draft.id)?.into_owned();
                     let controller = preview
                         .derived_controllers()?
                         .get(&draft.id)
@@ -319,10 +331,13 @@ pub(in crate::engine) fn entry_rules(
             };
             // CR 614.12: as the permanent would be on the battlefield.
             let entering =
-                effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Type)
+                effects::Facts::draft(draft, characteristics, mtg_contracts::kir::Layer::Color)
                     .under(*controller);
             if !preview.static_matches(affects, source, &entering)?
-                || preview.printed_abilities_lost(source.id)?
+                || match (held.key.at, source.id()) {
+                    (StaticAt::Printed { .. }, Some(id)) => preview.printed_abilities_lost(id)?,
+                    _ => false,
+                }
             {
                 continue;
             }
@@ -333,46 +348,58 @@ pub(in crate::engine) fn entry_rules(
                         None => true,
                     };
                 }
-                StaticEffect::EntersWithCounters { kind, amount, .. } => {
+                StaticEffect::EntersWithCounters {
+                    kind,
+                    amount,
+                    condition,
+                    ..
+                } => {
                     // Own amounts and recipient filters must agree on "you".
                     if *controller != draft.controller {
                         return Err("entry counter controller differs from the proposal".into());
                     }
                     if !self_entry {
+                        // CR 614.12: the giver asks of itself, as it stands.
+                        let now = effects::ReadAt::Now;
+                        if let Some(condition) = condition
+                            && !txn.static_condition(source, condition, now)?
+                        {
+                            continue;
+                        }
                         let count = match amount {
-                            mtg_contracts::kir::Amount::History { query } => txn.read_history(
-                                query,
-                                history_query::HistoryContext {
-                                    cast,
-                                    entrant: Some(draft),
-                                    ..history_query::HistoryContext::for_controller(
-                                        draft.controller,
-                                    )
-                                },
-                            )?,
-                            _ => (amount.as_fixed().cloned())
-                                .ok_or("nonfixed external entry addition")?,
+                            mtg_contracts::kir::Amount::History { query }
+                                if query.cast_number() =>
+                            {
+                                txn.read_history(
+                                    query,
+                                    history_query::HistoryContext {
+                                        cast,
+                                        entrant: Some(draft),
+                                        ..history_query::HistoryContext::for_controller(
+                                            draft.controller,
+                                        )
+                                    },
+                                )?
+                            }
+                            amount => Binder::holding(source, now).amount(txn, amount)?,
                         };
-                        if count == Quantity::zero() {
+                        if count <= Quantity::zero() {
                             continue;
                         }
                         rules.givers.push(EntryGiver {
-                            key: ReplacementKey::static_ability(source.id, index as u32),
+                            key: ReplacementKey::static_ability(held.key),
                             kind: kind.clone(),
                             amount: count,
                         });
                     }
                 }
-                StaticEffect::EntersDesignated { designation } => {
+                StaticEffect::EntersMarked { name } => {
                     // CR 723.3c: the exile copy's controller is the
                     // entrant's, settled at insertion.
                     if *controller != draft.controller {
-                        return Err("entry designation controller differs from the proposal".into());
+                        return Err("entry mark controller differs from the proposal".into());
                     }
-                    if *designation != ObjectDesignation::Prepared {
-                        return Err("unadmitted entry designation".into());
-                    }
-                    rules.prepared = true;
+                    rules.marks.push(Mark::flag(*name));
                 }
                 _ => unreachable!(),
             }
@@ -500,7 +527,19 @@ fn move_candidates(
             printed: None,
             // CR 702.88a, 716.3d: these exile the card to be cast again.
             extra: match rule {
-                MoveRule::Adventure { .. } | MoveRule::Rebound { .. } => MoveExtra::Play,
+                MoveRule::Inset {
+                    finish: mtg_contracts::Finish::ExileAndPlayFront,
+                    ..
+                } if txn.state.rules.tokens.contains_key(&subject.id.card) => MoveExtra::None,
+                MoveRule::Inset {
+                    finish: mtg_contracts::Finish::ExileAndPlayFront,
+                    ..
+                }
+                | MoveRule::Rebound { .. } => MoveExtra::Play,
+                MoveRule::Inset {
+                    finish: mtg_contracts::Finish::ShuffleOwner,
+                    ..
+                } => MoveExtra::Shuffle,
                 MoveRule::StackDeparture { .. }
                 | MoveRule::Buyback { .. }
                 | MoveRule::Finality
@@ -528,8 +567,18 @@ fn move_candidates(
             add(MoveRule::StackDeparture { stack: entry.id }, Zone::Exile);
         }
         if to_graveyard && context.completing_spell == Some(entry.id) {
-            if txn.cast_as_adventure(entry)? {
-                add(MoveRule::Adventure { stack: entry.id }, Zone::Exile);
+            if let Some(finish) = txn.inset_finish(entry)? {
+                let destination = match finish {
+                    mtg_contracts::Finish::ExileAndPlayFront => Zone::Exile,
+                    mtg_contracts::Finish::ShuffleOwner => Zone::Library { owner },
+                };
+                add(
+                    MoveRule::Inset {
+                        stack: entry.id,
+                        finish,
+                    },
+                    destination,
+                );
             }
             // CR 702.88a, 707.10: only a card cast from its controller's hand
             // rebounds; a copy was never cast.
@@ -537,7 +586,7 @@ fn move_candidates(
                 == Some(Zone::Hand {
                     owner: entry.controller,
                 })
-                && txn.stack_definition(entry)?.rebound.is_some()
+                && txn.has_keyword(subject.id, KeywordAbility::Rebound)?
             {
                 add(MoveRule::Rebound { stack: entry.id }, Zone::Exile);
             }
@@ -598,18 +647,19 @@ fn printed_moves(
     entrant: Option<&Object>,
     rules: &mut Vec<MoveCandidate>,
 ) -> Result<(), String> {
-    // The checker admits only a static that replaces a move to a graveyard or
-    // an entry.
-    if !matches!(destination, Zone::Graveyard { .. } | Zone::Battlefield) {
+    // The checker admits only a static that replaces a move to a graveyard,
+    // an entry or a permanent leaving.
+    if subject.zone != Zone::Battlefield
+        && !matches!(destination, Zone::Graveyard { .. } | Zone::Battlefield)
+    {
         return Ok(());
     }
     let txn = mover.txn;
-    let mut add = |source: ObjectId, index: u32, replacement: &Replacement, extra: MoveExtra| {
-        let (key, ability) = txn.static_origin(source, index)?;
+    let mut add = |key: StaticKey, replacement: &Replacement, extra: MoveExtra| {
         rules.push(MoveCandidate {
-            key: ReplacementKey::static_ability(source, index),
+            key: ReplacementKey::static_ability(key),
             destination: instead(replacement, mover.owner)?,
-            printed: Some(PrintedStatic { key, ability }),
+            printed: Some(txn.static_origin(key)?),
             extra,
         });
         Ok::<_, String>(())
@@ -622,7 +672,7 @@ fn printed_moves(
     };
     for (index, ability) in (0u32..).zip(&own.static_abilities) {
         let StaticEffect::Rule {
-            rule: StaticRule::Replacement { replacement },
+            rule: Rule::Replacement { replacement },
             condition: None,
         } = &ability.effect
         else {
@@ -647,14 +697,14 @@ fn printed_moves(
             } else {
                 MoveExtra::of(replacement)
             };
-            add(subject.id, index, replacement, extra)?;
+            add(StaticKey::printed(subject.id, index), replacement, extra)?;
         }
     }
     for live in live_replacements(txn, &[ReplacedKind::Move])? {
         let own = matches!(&live.replacement.event, ReplacedEvent::Move { object, .. } if *object == Scope::Source);
-        if !own && mover.meets_static(live.replacement, Some(live.holder), destination)? {
+        if !own && mover.meets_static(live.replacement, Some(live.maker), destination)? {
             let extra = MoveExtra::of(live.replacement);
-            add(live.source, live.ability, live.replacement, extra)?;
+            add(live.ability, live.replacement, extra)?;
         }
     }
     Ok(())
@@ -668,7 +718,10 @@ fn instead(replacement: &Replacement, owner: PlayerId) -> Result<Zone, String> {
     Ok(match to {
         Destination::Exile { .. } => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
-        to if to.is_top() => Zone::Library { owner },
+        Destination::Library {
+            at: LibraryPlace::Top,
+            ..
+        } => Zone::Library { owner },
         Destination::Battlefield { .. } => Zone::Battlefield,
         _ => return Err("unchecked move replacement destination".into()),
     })
@@ -812,10 +865,10 @@ impl<'a> Mover<'a> {
     fn meets_static(
         &self,
         replacement: &Replacement,
-        holder: Option<&Object>,
+        holder: Option<Maker<'_>>,
         to: Zone,
     ) -> Result<bool, String> {
-        let you = holder.map(|holder| holder.controller);
+        let you = holder.map(Maker::you);
         let Some((
             Scope::Matching {
                 filter,
@@ -941,19 +994,17 @@ fn paid_step(
                 _ => return Ok(None),
             },
             ReplacementKey::Effect {
-                effect: EffectKey::StaticAbility { source, .. },
+                effect: EffectKey::StaticAbility { ability },
             } => {
                 // CR 113.7a, 707.2: the static ability of the values the source
                 // had as it applied, a copied one's included.
-                let Some(PrintedStatic { key, ability }) = redirect.printed else {
+                let Some(origin) = &redirect.printed else {
                     return Ok(None);
                 };
-                let Some(StaticEffect::Rule {
-                    rule: StaticRule::Replacement { replacement },
+                let StaticEffect::Rule {
+                    rule: Rule::Replacement { replacement },
                     ..
-                }) = (txn.face_definition(key)?.static_abilities)
-                    .get(ability as usize)
-                    .map(|ability| &ability.effect)
+                } = &txn.static_text(origin)?.effect
                 else {
                     return Ok(None);
                 };
@@ -962,7 +1013,7 @@ fn paid_step(
                     Some((Scope::Source, _))
                 );
                 let met = if own {
-                    *source == before.object
+                    ability.source.object() == Some(before.object)
                 } else {
                     mover.meets_static(replacement, None, at)?
                 };

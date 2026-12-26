@@ -3,7 +3,7 @@ import { commanderTaxMark } from '@multiverse/game-ui/badges';
 import type { PlayCard, PlayFace, PlayStackInfo, PlayStackTarget, PlayZone } from '@multiverse/game-ui';
 import { COLOR_WORDS, faceOf } from './live-faces.ts';
 import { costText } from '../mana/cost.ts';
-import { anonymousTrigger, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
+import { triggerTitle, artOf, departedSource, emblemName, namedApart, seatHandle, sourceOracle, type CardImages, type Printings, type View, type VisibleObject } from './live-printings.ts';
 import { MAX_NAMES } from './log-lines.ts';
 
 type CostChoiceAction = NonNullable<NonNullable<View['stack'][number]['bound']>['action']>;
@@ -84,7 +84,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
     const modes = modesOf(entry, spell ? faceOf(spell, printed, images).text : entry.ability?.text ?? entry.triggered?.text);
     const ability = entry.triggered?.ability, source = sourceFace(entry, byHandle, printed, images);
     // Core's text lists every mode; the chosen ones have their own lines.
-    const does = entry.chosen_mode_labels?.length ? undefined : triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
+    const does = entry.chosen_mode_labels?.length ? undefined
+      : ability?.origin === 'room' || ability?.origin === 'rule' ? ability.label
+      : triggerDoes(ability?.origin === 'emblem' ? ability.label : withReminder(entry.triggered?.text, source?.text), source?.name);
     return {
       ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
       targets: targetsOf(entry), casting: announcing(entry), copy: Boolean(entry.copy),
@@ -99,9 +101,9 @@ export function buildStack({ view, cursor, byHandle, printed, images, tones, nam
   };
 }
 
-/** A trigger's text as its source prints it: core sends a keyword's bare name, whose reminder text is on the card. */
+/** An ability's text as its source prints it: core sends a keyword's bare name and cost, whose reminder text is on the card. */
 export function withReminder<T extends string | null | undefined>(text: T, printed: string | null | undefined): T | string {
-  return text && /^[A-Z][a-z' -]+$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
+  return text && /^[A-Z][a-z' -]+(?: (?:\{[^}]+\})+)?$/.test(text) && printed?.split('\n').find((line) => line.startsWith(`${text} (`)) || text;
 }
 
 /** What a trigger does, without what set it off (CR 603.1): "draw a card". A keyword leads its reminder text's
@@ -130,6 +132,33 @@ export function sentenceTargets(text: string | null | undefined, targets: number
   return rows.length > 1 && seen === targets ? rows : undefined;
 }
 
+/** What a target may be: "nonblack creature you control", "artifact card". */
+const KIND = '(?:(?:non-?[a-z]+|basic|legendary|attacking|blocking|tapped|untapped|white|blue|black|red|green|colorless|multicolored|activated|triggered|creature|artifact|enchantment|land|planeswalker|instant|sorcery) )*'
+  + "(?:creature|artifact|enchantment|land|planeswalker|permanent|token|player|opponent|spell|ability|instant|sorcery)(?: (?:spell|card|token))?(?: (?:you control|you don't control|an opponent controls))?";
+/** An ability as its payment names it, once its targets are chosen: "Dispeller's Capsule: destroy Midnight Clock". Its
+ * price stays out, which the payment shows beside it. A sentence too long for the bar, or whose targets
+ * don't each stand for one printed "target", gives way to the names alone. */
+export function abilitySays(source: string, text: string, targets: readonly string[]): string {
+  const said = (effect: string) => `${source}: ${effect.startsWith(source.split(/[ ,]/)[0]!) ? effect[0] : effect[0]!.toLowerCase()}${effect.slice(1)}`;
+  const aimed = targets.length ? `${source} → ${targets.join(', ')}` : source;
+  const plain = text.replace(/ ?\([^)]*\)/g, '').trim();
+  const effect = /^(?:[A-Z][^{}:"(—]* — )?[^:"]+: (.+)$/s.exec(plain)?.[1];
+  // A keyword's line, as "Equip {1}" or "Cycling {2}".
+  if (!effect) return /^[A-Z][A-Za-z' ]+?(?: ?—)?(?: ?\{[^{}]+\})+\.?$/.test(plain) ? [said(plain.replace(/ ?—?(?: ?\{[^{}]+\})+\.?$/, '')), ...targets].join(' ') : aimed;
+  const sentence = effect.split(/(?<=\.)\s+/)[0]!.replace(/\.$/, '');
+  if (/["\n—]/.test(sentence)) return aimed;
+  let seen = 0, plainly = true;
+  // Only words known to say what a target is: one that isn't may be the verb, and what narrows it further is left whole.
+  const phrase = new RegExp(`\\b(?:any (?:other )?target|(?:another |up to one (?:other )?)?target ${KIND}(?:(?:,? (?:and/)?or |, )${KIND})*)(?!,? (?:or|that|whose|with|without|named|of|other than)\\b)(?![\\w/-])`, 'gi');
+  const named = sentence.replace(phrase, (_, at: number) => {
+    const name = targets[seen++];
+    if (!name || name === 'You' && !/\b(?:to|on)\s$/i.test(sentence.slice(0, at))) plainly = false;
+    return name === 'You' ? 'you' : name ?? '';
+  });
+  if (!plainly || seen !== targets.length || /\btargets?\b/i.test(named) || source.length + named.length > 76) return aimed;
+  return /^target|^another|^any|^up to/i.test(sentence) ? `${source}: ${named}` : said(named);
+}
+
 /** A chosen mode, as the log words it. */
 /** "Mode: …", or who chose it where that was an opponent (CR 700.2e). */
 const modeLine = (label: string, chooser: string | null) => `${chooser ? `${chooser} chose the mode` : 'Mode'}: ${label.replace(/\.$/, '')}`;
@@ -137,7 +166,7 @@ const modeLine = (label: string, chooser: string | null) => `${chooser ? `${choo
 function triggerLabel(entry: View['stack'][number], emblems: View['emblems'], printed: Printings): string | null {
   const ability = entry.triggered?.ability;
   if (ability?.origin === 'emblem') return emblemName(ability.label, emblems, printed);
-  return ability?.origin === 'rule' ? ability.label : anonymousTrigger(entry.triggered);
+  return triggerTitle(entry.triggered);
 }
 
 /** Group repeated payments by their public name at payment, including departed tokens. */
@@ -160,7 +189,7 @@ function paidLine(verb: string, names: readonly (string | null)[], unnamed: stri
 const paidVerb: Record<Exclude<PaidAction, { exile: unknown }>, [string, string]> = {
   convoke: ['Convoked by', ''], improvise: ['Improvised with', ''], waterbend: ['Waterbent with', ''], discard: ['Discarded', ''], reveal: ['Revealed', ''],
   return_to_hand: ['Returned', ' to hand'], sacrifice: ['Sacrificed', ''], tap: ['Tapped', ''],
-  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''],
+  untap: ['Untapped', ''], exert: ['Exerted', ''], behold: ['Beheld', ''], unattach: ['Unattached', ''],
 };
 /** What only pays mana: no cost of its own. */
 const PAYS_MANA = ['convoke', 'improvise', 'waterbend'] as const;
@@ -202,6 +231,7 @@ function boundLine(action: CostChoiceAction | null | undefined, names: string): 
       case 'untap': return `Untapped ${names}`;
       case 'exert': return `Exerted ${names}`;
       case 'behold': return `Beheld ${names}`;
+      case 'unattach': return `Unattached ${names}`;
       default: return action satisfies never;
     }
   }
@@ -356,7 +386,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     art: artOf(source?.image),
     typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
     // Core's line for the ability as it was put on the stack; else its source's text.
-    text: entry.ability?.text ?? withReminder(entry.triggered?.text, source?.text) ?? (trigger?.origin === 'emblem' ? trigger.label : source?.text) ?? null,
+    text: entry.ability?.text ?? withReminder(entry.triggered?.text, source?.text) ?? (trigger && 'label' in trigger ? trigger.label : source?.text) ?? null,
   };
   return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}),
     onStack: { ...info, ...(source && !rule ? { name: source.name, kind } : {}), ...said, run: run(face) } };
@@ -374,7 +404,13 @@ function announcing(entry: View['stack'][number]): string | undefined {
  * names its active face; once it has gone or become a copy of another card
  * (`namedApart`), what the entry kept (`departedSource`). */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: Printings, images: CardImages): PlayFace | null {
-  if (anonymousTrigger(entry.triggered)) return null;
+  // CR 727.2. The initiative has no source object. Show its reference
+  // card (reverse of Undercity in the pinned Scryfall Default Cards).
+  const rule = entry.triggered?.ability;
+  if (rule?.origin === 'rule' && rule.designation === 'initiative') return {
+    name: rule.name, image: images('https://cards.scryfall.io/normal/back/2/c/2c65185b-6cf0-451d-985e-56aa45d9a57d.jpg?1788840929', 'stack'),
+  };
+  if (triggerTitle(entry.triggered)) return null;
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;

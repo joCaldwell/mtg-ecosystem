@@ -11,10 +11,10 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
-    DamageEvent, DamageKindFilter, EventChange, EventRecipients, PlayerExpr, Pred,
-    PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Scope, StaticRule,
+    DamageEvent, DamageKindFilter, EventChange, EventRecipients, GameRule, PlayerExpr, Pred,
+    PreventionAmount, Ref, ReplacedEvent, Replacement, ReplacementUses, Rule, Scope,
 };
-use replacement::{Bindings, Bound, LiveRule, Reader, unnamed_rest};
+use replacement::{Bindings, Bound, Reader, unnamed_rest};
 
 fn kind_matches(filter: DamageKindFilter, kind: DamageKind) -> bool {
     match filter {
@@ -41,20 +41,18 @@ pub(super) fn static_prevented(
 }
 
 impl RulesTxn {
-    /// The live static damage replacement at `index` of a battlefield
-    /// permanent's static abilities, if its condition holds (CR 604.1,
-    /// 611.3a).
+    /// The live static damage replacement `key`, if its condition holds
+    /// (CR 604.1, 611.3a).
     #[inline]
     pub(super) fn live_damage_rule(
         &self,
-        source: ObjectId,
-        index: u32,
-    ) -> Result<Option<(&Object, &Replacement)>, String> {
-        live_damage_rule(self, source, index)
+        key: StaticKey,
+    ) -> Result<Option<(Maker<'_>, &Replacement)>, String> {
+        live_damage_rule(self, key)
     }
 
     #[inline]
-    fn live_damage_rules(&self) -> Result<Vec<LiveRule<'_>>, String> {
+    fn live_damage_rules(&self) -> Result<Vec<HeldRule<'_>>, String> {
         live_damage_rules(self)
     }
 
@@ -65,16 +63,45 @@ impl RulesTxn {
         static_damage_keys(self)
     }
 
-    /// CR 609.7a: each public object that `you` may choose as a source of
-    /// damage that is `filter`, with the departed incarnations of its card it
-    /// stands for: those the stack or a waiting effect still refers to.
-    #[inline]
+    /// CR 609.7a, 400.7: choose each source by its own incarnation.
     pub(super) fn damage_sources(
         &self,
         filter: &Pred,
         you: PlayerId,
-    ) -> Result<BTreeMap<ObjectId, Vec<ObjectId>>, String> {
+    ) -> Result<Vec<ObjectId>, String> {
         damage_sources(self, filter, you)
+    }
+
+    /// CR 113.7a, 608.2h: only facts of the old, publicly named object.
+    pub(super) fn departed_source(&self, id: ObjectId) -> Option<&ObjectBefore> {
+        last_known::departed(self, id)
+            .or_else(|| {
+                self.state.rules.stack.iter().find_map(|entry| {
+                    entry
+                        .source_facts
+                        .as_ref()
+                        .filter(|facts| facts.object == id)
+                        .or_else(|| {
+                            let StackKind::Triggered {
+                                binding, witness, ..
+                            } = &entry.kind
+                            else {
+                                return None;
+                            };
+                            binding
+                                .named_sources(witness)
+                                .find_map(|(object, facts)| facts.filter(|_| object == id))
+                        })
+                })
+            })
+            .or_else(|| {
+                resolution_triggers::named_objects(self)
+                    .find_map(|(object, facts)| facts.filter(|_| object == id))
+            })
+            .filter(|facts| {
+                !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
+                    && facts.exiled_face_down.is_none()
+            })
     }
 
     /// CR 615.12: a live static says this damage can't be prevented.
@@ -94,10 +121,9 @@ impl RulesTxn {
         &self,
         kind: DamageKind,
         d: &PreparedDamage,
-        source: ObjectId,
-        ability: u32,
+        key: StaticKey,
     ) -> Result<Option<DamageChange>, String> {
-        static_damage_application(self, kind, d, source, ability)
+        static_damage_application(self, kind, d, key)
     }
 
     /// CR 614.9, 615.1, 615.7: what an installed damage effect makes of `d`.
@@ -120,40 +146,50 @@ impl RulesTxn {
     }
 }
 
-fn is_damage_rule(rule: &StaticRule) -> bool {
+fn is_damage_rule(rule: &Rule) -> bool {
     match rule {
-        StaticRule::Replacement { replacement } => {
+        Rule::PlayerKeywords {
+            protection: Some(_),
+            ..
+        } => true,
+        Rule::Replacement { replacement } => {
             matches!(replacement.event, ReplacedEvent::Damage(_))
         }
-        rule => matches!(rule, StaticRule::DamageCantBePrevented { .. }),
+        rule => matches!(
+            rule,
+            Rule::Off {
+                what: GameRule::Prevention { .. }
+            }
+        ),
     }
 }
 fn live_damage_rule(
     txn: &RulesTxn,
-    source: ObjectId,
-    index: u32,
-) -> Result<Option<(&Object, &Replacement)>, String> {
-    Ok(match replacement::live_rule(txn, source, index)? {
-        Some(LiveRule {
-            holder,
-            rule: rule @ StaticRule::Replacement { replacement },
+    key: StaticKey,
+) -> Result<Option<(Maker<'_>, &Replacement)>, String> {
+    Ok(match replacement::live_rule(txn, key)? {
+        Some(HeldRule {
+            maker,
+            rule: rule @ Rule::Replacement { replacement },
             ..
-        }) if is_damage_rule(rule) => Some((holder, replacement)),
+        }) if is_damage_rule(rule) => Some((maker, replacement)),
         _ => None,
     })
 }
-fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<LiveRule<'_>>, String> {
+fn live_damage_rules(txn: &RulesTxn) -> Result<Vec<HeldRule<'_>>, String> {
     replacement::live_rules(txn, is_damage_rule)
 }
 fn static_damage_keys(txn: &RulesTxn) -> Result<Vec<EffectKey>, String> {
     Ok(txn
         .live_damage_rules()?
         .into_iter()
-        .filter(|live| matches!(live.rule, StaticRule::Replacement { .. }))
-        .map(|live| EffectKey::StaticAbility {
-            source: live.holder.id,
-            ability: live.ability,
+        .filter(|live| {
+            matches!(
+                live.rule,
+                Rule::Replacement { .. } | Rule::PlayerKeywords { .. }
+            )
         })
+        .map(|live| live.effect())
         .collect())
 }
 fn damage_fact_matches(
@@ -163,19 +199,48 @@ fn damage_fact_matches(
     holder: Option<ObjectId>,
     fact: &ObjectBefore,
 ) -> bool {
-    crate::query::matches_pred(&txn.before_facts(fact, holder), you, filter).is_yes()
+    let dealer = Dealer {
+        facts: txn.before_facts(fact, holder),
+        you,
+        holder,
+    };
+    crate::query::try_matches_pred(&dealer, you.into(), filter).is_ok_and(crate::query::Tri::is_yes)
 }
 
-fn damage_sources(
-    txn: &RulesTxn,
-    filter: &Pred,
+/// CR 609.7a: a source of damage or its recipient, with what the turn's
+/// history says of it.
+struct Dealer<'a> {
+    facts: object_facts::BeforeFacts<'a>,
     you: PlayerId,
-) -> Result<BTreeMap<ObjectId, Vec<ObjectId>>, String> {
+    holder: Option<ObjectId>,
+}
+
+impl<'a> crate::query::TryObjectFacts for Dealer<'a> {
+    type Error = std::convert::Infallible;
+    type Facts = object_facts::BeforeFacts<'a>;
+
+    fn facts(&self) -> &object_facts::BeforeFacts<'a> {
+        &self.facts
+    }
+    fn try_history(
+        &self,
+        query: &mtg_contracts::kir::HistoryQuery,
+    ) -> Result<Option<Quantity>, Self::Error> {
+        Ok(crate::query::ObjectFacts::did(
+            &self.facts,
+            query,
+            self.you,
+            self.holder,
+        ))
+    }
+}
+
+fn damage_sources(txn: &RulesTxn, filter: &Pred, you: PlayerId) -> Result<Vec<ObjectId>, String> {
     let rules = &txn.state.rules;
     let matches = |facts: &ObjectBefore| {
         filter.is_empty() || { damage_fact_matches(txn, filter, you, None, facts) }
     };
-    let mut sources: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+    let mut sources = BTreeSet::new();
     for card in rules.objects.outside_libraries() {
         let Some(object) = rules.objects.get(card) else {
             continue;
@@ -187,45 +252,38 @@ fn damage_sources(
             _ => false,
         };
         if offered && matches(&txn.current_source_facts(object.id)?) {
-            sources.insert(object.id, vec![]);
+            sources.insert(object.id);
         }
     }
     // What the stack, a waiting effect or a delayed trigger refers to.
-    let mut named: BTreeMap<ObjectId, Option<&ObjectBefore>> = BTreeMap::new();
+    let mut named = BTreeSet::new();
     for entry in &rules.stack {
-        named.extend(entry.targets.objects().map(|id| (id, None)));
-        if let Some(source) = entry.source {
-            named.insert(source, entry.source_facts.as_ref());
+        named.extend(entry.targets.objects());
+        named.extend(entry.source);
+        if let StackKind::Triggered {
+            binding, witness, ..
+        } = &entry.kind
+        {
+            named.extend(binding.named_sources(witness).map(|(id, _)| id));
         }
     }
     for effect in &rules.effects {
         if let ResolvedEffectKind::Replacement { bound, .. } = &effect.kind {
-            named.extend(bound.objects().into_iter().map(|id| (id, None)));
+            named.extend(bound.objects());
         }
     }
-    named.extend(resolution_triggers::named_objects(txn));
-    for (id, kept) in named {
+    named.extend(resolution_triggers::named_objects(txn).map(|(id, _)| id));
+    for id in named {
         if let Ok(facts) = txn.current_source_facts(id) {
             let hidden = matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. });
             if !hidden && !txn.is_face_down(id) && matches(&facts) {
-                sources.entry(id).or_default();
+                sources.insert(id);
             }
-            continue;
-        }
-        let Some(facts) = kept.or_else(|| last_known::departed(txn, id)) else {
-            continue;
-        };
-        let card = rules.objects.get(&id.card).filter(|card| match card.zone {
-            Zone::Hand { .. } | Zone::Library { .. } => false,
-            _ => !txn.is_face_down(card.id),
-        });
-        if let Some(card) = card
-            && matches(facts)
-        {
-            sources.entry(card.id).or_default().push(id);
+        } else if txn.departed_source(id).is_some_and(matches) {
+            sources.insert(id);
         }
     }
-    Ok(sources)
+    Ok(sources.into_iter().collect())
 }
 
 /// What a damage effect reads besides what every replacement does.
@@ -236,13 +294,13 @@ impl Reader<'_> {
             |filter: &Pred, holder| damage_fact_matches(txn, filter, self.you(), holder, facts);
         match self {
             Self::Static(holder) => match scope {
-                Scope::Source => same_incarnation(object, holder.id),
+                Scope::Source => (holder.id()).is_some_and(|id| same_incarnation(object, id)),
                 Scope::Matching { filter, .. } if filter.reads_kept_answer() => {
                     let kept = txn.kept(holder);
                     let filter = filter.with_kept(&|link| kept.value(link).cloned());
-                    fits(&filter, Some(holder.id))
+                    fits(&filter, holder.id())
                 }
-                Scope::Matching { filter, .. } => fits(filter, Some(holder.id)),
+                Scope::Matching { filter, .. } => fits(filter, holder.id()),
             },
             Self::Installed { bound, .. } => {
                 let named = |of: &Ref| match bound.get(of) {
@@ -260,13 +318,12 @@ impl Reader<'_> {
         }
     }
 
+    /// CR 609.7a: a source is wherever it is, but a spell is on the stack.
     fn source_in(self, txn: &RulesTxn, scope: &Scope, d: &PreparedDamage) -> Result<bool, String> {
-        Ok(self.reads(
-            txn,
-            scope,
-            d.source.object,
-            &txn.damage_source_appearance(d)?,
-        ))
+        let facts = txn.damage_source_appearance(d)?;
+        let there =
+            scope.zone() != Some(&mtg_contracts::kir::ZoneExpr::Stack) || facts.zone == Zone::Stack;
+        Ok(there && self.reads(txn, scope, d.source.object, &facts))
     }
 
     fn permanent_in(self, txn: &RulesTxn, scope: &Scope, object: ObjectId) -> Result<bool, String> {
@@ -281,7 +338,10 @@ impl Reader<'_> {
     /// CR 301.5f, 303.4m, 614.9: whom a redirection names.
     fn destination(self, to: &Ref) -> Option<DamageRecipient> {
         match self {
-            Self::Static(holder) => redirect_recipient(to, holder.id, holder.attached_to),
+            Self::Static(maker) => {
+                let holder = maker.object()?;
+                redirect_recipient(to, holder.id, holder.attached_to)
+            }
             Self::Installed { bound, .. } => bound_destination(to, bound),
         }
     }
@@ -328,25 +388,30 @@ fn damage_event_matches(
         Some(scope) => Ok(permanent(Some(scope))? || reader.source_in(txn, scope, d)?),
     }
 }
-/// CR 615.12: whether a static or resolved rule says this damage can't be
-/// prevented. Both forms are read here and nowhere else.
+/// CR 615.12: whether what deals this damage, or a static or resolved rule,
+/// says it can't be prevented. All forms are read here and nowhere else.
 fn damage_unpreventable(
     txn: &RulesTxn,
     kind: DamageKind,
     d: &PreparedDamage,
 ) -> Result<bool, String> {
-    for LiveRule { holder, rule, .. } in txn.live_damage_rules()? {
-        if let StaticRule::DamageCantBePrevented { event } = rule
-            && damage_event_matches(txn, event, Reader::Static(holder), kind, d)?
+    if d.unpreventable {
+        return Ok(true);
+    }
+    for HeldRule { maker, rule, .. } in txn.live_damage_rules()? {
+        if let Rule::Off {
+            what: GameRule::Prevention { event },
+        } = rule
+            && damage_event_matches(txn, event, Reader::Static(maker), kind, d)?
         {
             return Ok(true);
         }
     }
     // CR 611.2a: a resolved rule watches every damage event of its kind
-    // until it ends (KIR checker `audit_installed_rule`).
+    // until it ends (`Rule::admits`).
     Ok(txn.state.rules.effects.iter().any(|effect| {
-        matches!(effect.kind, ResolvedEffectKind::DamageCantBePrevented { kind: filter }
-            if kind_matches(filter, kind))
+        matches!(effect.rule(), Some((Rule::Off { what: GameRule::Prevention { event } }, _))
+            if kind_matches(event.kind, kind))
     }))
 }
 /// The new amount of one damage event, how much of it was prevented, and its
@@ -465,13 +530,12 @@ fn static_damage_application(
     txn: &RulesTxn,
     kind: DamageKind,
     d: &PreparedDamage,
-    source: ObjectId,
-    ability: u32,
+    key: StaticKey,
 ) -> Result<Option<DamageChange>, String> {
-    let Some((holder, replacement)) = txn.live_damage_rule(source, ability)? else {
+    let Some((maker, replacement)) = txn.live_damage_rule(key)? else {
         return Ok(None);
     };
-    damage_change(txn, replacement, Reader::Static(holder), None, kind, d)
+    damage_change(txn, replacement, Reader::Static(maker), None, kind, d)
 }
 fn installed_damage_application(
     txn: &RulesTxn,

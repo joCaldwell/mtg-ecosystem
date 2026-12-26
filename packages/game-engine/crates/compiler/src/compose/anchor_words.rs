@@ -17,6 +17,8 @@ pub(super) enum Anchor {
     Option { choice: usize, word: usize },
     /// CR 607.2h: the trigger that refers only to the cost at block `cost`.
     CostPaid { cost: usize },
+    /// An ability the permanent has only while the gate holds.
+    Gated(super::gated::Gate),
 }
 
 /// A face's typed abilities, `None` when they do not decode, and what an
@@ -36,16 +38,13 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
     let typed = mtg_contracts::check_unique_json(face.abilities.get())
         .ok()
         .and_then(|()| ast::decode_abilities_str(face.abilities.get()).ok());
-    let typed = typed
-        .map(|abilities| super::class::split(face, abilities))
-        .transpose()?;
-    let unsplit = |typed| SplitFace {
-        anchors: vec![None; face.lines.len()],
-        typed,
-    };
     let Some(abilities) = typed else {
-        return Ok(unsplit(None));
+        return Ok(SplitFace {
+            typed: None,
+            anchors: vec![None; face.lines.len()],
+        });
     };
+    let (abilities, gates) = super::gated::split(face, abilities)?;
     if !face.ok
         || face.lines.iter().any(|line| !line.ok)
         || abilities.len() != face.lines.len()
@@ -55,13 +54,23 @@ pub(super) fn split(face: &mut ParseResult) -> Result<SplitFace, Failure> {
             _ => false,
         })
     {
-        return Ok(unsplit(Some(abilities)));
+        return Ok(SplitFace {
+            typed: Some(abilities),
+            anchors: gates,
+        });
     }
     let mut typed = Vec::new();
     let mut lines = Vec::new();
     let mut anchors = Vec::new();
-    for (ability, line) in abilities.into_iter().zip(std::mem::take(&mut face.lines)) {
+    let blocks = abilities.into_iter().zip(gates);
+    for ((ability, gate), line) in blocks.zip(std::mem::take(&mut face.lines)) {
         let anchor = match ability {
+            ability if gate.is_some() => {
+                typed.push(ability);
+                lines.push(line);
+                anchors.push(gate);
+                continue;
+            }
             ast::Ability::AnchorWords(anchor) => anchor,
             ast::Ability::ExertOnAttack(exert) if exert.reflexive.is_some() => {
                 let cost = typed.len();
@@ -221,6 +230,9 @@ pub(super) fn part_line(
             .iter()
             .filter_map(|(key, at)| Some((rooted(key)?, *at)))
             .collect(),
+        stops: (line.stops.range(offset..=offset + text.len()))
+            .filter_map(|(at, owner)| Some((*at - offset, rooted(owner)?)))
+            .collect(),
         reminders: line.reminders.clone(),
         printed_names: line
             .printed_names
@@ -309,10 +321,17 @@ pub(super) fn nested_line(
     shift: usize,
     prefix: &str,
 ) -> Result<SourceLine, Failure> {
-    let part = part_line(line, text, shift, |key| {
+    let rooted = |key: &str| {
         let rest = key.strip_prefix(prefix)?;
         (rest.is_empty() || rest.starts_with('/')).then(|| rest.to_owned())
-    });
+    };
+    let mut part = part_line(line, text, shift, rooted);
+    part.recorded_costs = (line.recorded_costs.iter())
+        .filter_map(|(key, at)| {
+            let at = at.start.checked_sub(shift)?..at.end.checked_sub(shift)?;
+            Some((rooted(key)?, at))
+        })
+        .collect();
     shifted(part, shift)
 }
 

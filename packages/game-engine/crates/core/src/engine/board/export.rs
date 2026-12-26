@@ -57,20 +57,20 @@ fn renumber(
         round: _,
         step: _,
         lands_played: _,
-        monarch,
         day_night: _,
         battlefield,
         unexplained: _,
     } = board;
     here(active)?;
-    monarch.iter_mut().try_for_each(here)?;
     for BoardPlayer {
         life: _,
         starting_life: _,
         counters: _,
         mana: _,
-        citys_blessing: _,
+        marks: _,
         ring_temptations: _,
+        dungeon: _,
+        completed: _,
         commanders,
         hand,
         library,
@@ -97,7 +97,12 @@ fn renumber(
     for permanent in battlefield {
         here(&mut permanent.owner)?;
         here(&mut permanent.controller)?;
-        permanent.goaded_by.iter_mut().try_for_each(here)?;
+        let marks = permanent.marks.iter().map(|mark| {
+            let mut mark = *mark;
+            mark.by.iter_mut().try_for_each(here)?;
+            Ok(mark)
+        });
+        permanent.marks = marks.collect::<Result<_, String>>()?;
         if let Some(BoardHost::Player(player)) = &mut permanent.attached_to {
             here(player)?;
         }
@@ -252,7 +257,6 @@ impl Export<'_> {
         } = &*txn.state.rules;
         let ColdRules {
             turn_order,
-            mana_ability_uses,
             activation_uses,
             trigger_uses,
             action_uses,
@@ -261,12 +265,10 @@ impl Export<'_> {
             emblems,
             effects,
             pending_effects,
-            monarch,
             day_night,
             // The next turn that begins sets it before anything reads it.
             previous_turn_owner: _,
             // By `player`.
-            citys_blessing: _,
             libraries: _,
             graveyards: _,
             commanders: _,
@@ -358,12 +360,11 @@ impl Export<'_> {
             .filter(|object| object.loyalty_used_turn == Some(*number))
             .map(|object| object.id)
             .collect();
-        used.extend(mana_ability_uses.iter().map(|used| used.source));
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
         used.extend(ability_uses.iter().map(|used| used.source));
-        used.extend((cast_uses.iter().flatten()).map(|used| used.limited.source));
+        used.extend((cast_uses.iter().flatten()).filter_map(|used| used.limited.source.object()));
         for id in used {
             if let Some(at) = self.row(id) {
                 let source = self.oracle_id(id.card)?;
@@ -383,7 +384,6 @@ impl Export<'_> {
             round: *round,
             step: *step,
             lands_played: *lands_played,
-            monarch: *monarch,
             day_night: *day_night,
             battlefield,
             unexplained: vec![],
@@ -393,12 +393,16 @@ impl Export<'_> {
     fn player(&mut self, seat: PlayerId, facts: &Player) -> Result<BoardPlayer, String> {
         let txn = self.txn;
         let Player {
+            marks,
             temptations,
+            dungeon,
+            completed,
             counters,
             life,
             mana,
             // `ready` tells what it is compared with (CR 702.30a).
             steps: _,
+            speed_rose,
             // The check before priority reads it (CR 704.5b).
             failed_draw: _,
             // Live, by the caller.
@@ -411,6 +415,9 @@ impl Export<'_> {
             }
         }
         let mana = mana.only(|kind| kind.rule.is_none()).by_color();
+        if *speed_rose == Some(txn.state.rules.turn.number) {
+            self.drop_fact(At::Player(seat), None, DropKind::UsedThisTurn);
+        }
 
         let rules = &txn.state.rules;
         let mut commanders = vec![];
@@ -451,8 +458,10 @@ impl Export<'_> {
             starting_life: txn.prepared.config.initial_life(seat),
             counters: counters.clone(),
             mana,
-            citys_blessing: rules.citys_blessing.contains(&seat),
+            marks: marks.clone(),
             ring_temptations: temptations.clone(),
+            dungeon: *dungeon,
+            completed: completed.clone(),
             commanders,
             hand: self.cards(owned(Zone::Hand { owner: seat }))?,
             library: self.cards(library)?,
@@ -503,13 +512,13 @@ impl Export<'_> {
             battlefield_entry_turn,
             transforms,
             marked_damage,
-            entry_haste,
+            entered_with,
             attack_ready,
             id,
             controller,
             // By `held`.
             default_controller: _,
-            designations,
+            marks,
             tapped,
             // By `counters`.
             plus_one_counters: _,
@@ -520,7 +529,9 @@ impl Export<'_> {
             keyword_timestamp: _,
             keyword_rank: _,
             attachment_timestamp: _,
-            // The haste it dates is `entry_haste`, dropped by kind.
+            // By `ability_order`.
+            suspected_at: _,
+            // What it dates is `entered_with`, dropped by kind.
             battlefield_entry_timestamp: _,
             // `attack_ready` tells it (CR 702.30a).
             control_upkeeps: _,
@@ -530,6 +541,7 @@ impl Export<'_> {
             completion_costs: _,
             // `attached_to` tells it (CR 702.103f).
             bestowed: _,
+            reconfigured: _,
             // By `component_face_down` and `components`.
             face_down: _,
             merged: _,
@@ -543,16 +555,6 @@ impl Export<'_> {
             exile_permission: _,
             zone: _,
         } = object;
-        let mtg_view::ObjectDesignations {
-            class_level,
-            monstrous,
-            prepared,
-            ring_bearer,
-            goaders,
-            exerted,
-            unlocked,
-        } = designations;
-
         let top = object.top();
         let row = self.handles.get(&top.card).ok_or("no permanent handle")?;
         let at = At::Card(row.clone());
@@ -578,7 +580,7 @@ impl Export<'_> {
                 transforms: if first { *transforms } else { 0 },
                 face_down: None,
                 copy: copied,
-                lock: Some(rooms::LockState::of(designations)),
+                lock: Some(rooms::LockState::of(marks)),
             })?;
             let kind = self.kind(part, copied, &values)?;
             if inexact.is_none() {
@@ -617,7 +619,7 @@ impl Export<'_> {
                 let at = At::Card(handle.clone());
                 self.drop_fact(at, part_id, DropKind::RememberedPayment);
             }
-            if let Some(FaceDown::Listed(_)) = face_down {
+            if let Some(FaceDown::Turned | FaceDown::Listed(_)) = face_down {
                 self.drop_fact(At::Card(handle.clone()), None, DropKind::FaceDownKind);
             }
             let owner = txn.state.rules.cards.get(&part.card);
@@ -631,23 +633,32 @@ impl Export<'_> {
                     FaceDown::Disguised => BoardFaceDown::Disguise,
                     FaceDown::Cloaked => BoardFaceDown::Cloak,
                     FaceDown::Manifested => BoardFaceDown::Manifest,
-                    FaceDown::Listed(_) => BoardFaceDown::Unknown,
+                    FaceDown::Turned | FaceDown::Listed(_) => BoardFaceDown::Unknown,
                 }),
             });
         }
         // A copy's row can say only what its named card allows.
         let is_copy = |part: &BoardComponent| matches!(part.kind, BoardPermanentKind::Copy { .. });
         let copies = face_down.is_none() && parts.iter().any(is_copy);
-        let allowed = inspect::allowed(&shown, *class_level);
-        let prepared = *prepared && (phased_out.is_some() || self.has_prepare_copy(*id));
-        let withheld = |has: bool, allowed: bool| has && copies && !allowed;
-        let no_level = withheld(class_level.is_some(), allowed.class_level);
-        let no_doors = withheld(!unlocked.is_empty(), allowed.unlocked);
-        let not_prepared = withheld(prepared, allowed.prepared);
-        let not_monstrous = withheld(*monstrous, allowed.monstrous);
+        let mut inexact_mark = false;
+        let kept_marks: Marks = (marks.iter().copied())
+            .filter(|mark| {
+                if mark.name == MarkName::Prepared
+                    && phased_out.is_none()
+                    && !self.has_prepare_copy(*id)
+                {
+                    return false;
+                }
+                let withheld = copies && !inspect::allowed(&shown, mark);
+                inexact_mark |= withheld;
+                // CR 800.4m: one a departed player gave lasts until their
+                // turn would have begun.
+                !withheld && mark.by.is_none_or(|giver| txn.is_live(giver))
+            })
+            .collect();
         // CR 702.103b: a bestowed Aura can be a copy of what never attaches.
-        let not_attached = withheld(attached_to.is_some(), shown[0].face.attaches());
-        if no_level || no_doors || not_prepared || not_monstrous || not_attached {
+        let not_attached = attached_to.is_some() && copies && !shown[0].face.attaches();
+        if inexact_mark || not_attached {
             inexact = inexact.or(Some(None));
         }
         if let Some(source) = inexact {
@@ -671,11 +682,13 @@ impl Export<'_> {
         if choices.len() > remembered.len() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        if *entry_haste {
+        if !entered_with.is_empty() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
-        // CR 800.4m: it lasts until that player's turn would have begun.
-        if !exerted.is_empty() || goaders.iter().any(|goader| !txn.is_live(*goader)) {
+        if marks
+            .iter()
+            .any(|mark| mark.by.is_some_and(|giver| !txn.is_live(giver)))
+        {
             self.drop_fact(at, None, DropKind::TemporaryEffect);
         }
         let attached_to = match attached_to {
@@ -688,7 +701,7 @@ impl Export<'_> {
             },
         };
         let exiled_with = (memory.kind())
-            .map(|linked_ability| self.exiled_with(*id, &memory, linked_ability))
+            .map(|until_leaves| self.exiled_with(*id, &memory, until_leaves))
             .transpose()?;
         let merged = parts.split_off(1);
         let BoardComponent {
@@ -709,22 +722,11 @@ impl Export<'_> {
             damage: marked_damage.clone(),
             counters: counters(object),
             attached_to,
-            class_level: class_level.filter(|_| !no_level),
-            unlocked: (unlocked.iter())
-                .filter(|_| !no_doors)
-                .map(|&half| half.into())
-                .collect(),
-            prepared: prepared && !not_prepared,
-            monstrous: Some(*monstrous && !not_monstrous),
-            goaded_by: goaders
-                .iter()
-                .copied()
-                .filter(|goader| txn.is_live(*goader))
-                .collect(),
+            marks: kept_marks,
+            unknown_marks: vec![],
             back_face,
             face_down,
             phased_out: phased_out.is_some(),
-            ring_bearer: *ring_bearer,
             remembered,
             nothing_chosen: !entered.is_empty() && choices.is_empty(),
             // One that is running is dropped by its own kind.
@@ -740,13 +742,13 @@ impl Export<'_> {
         &self,
         source: ObjectId,
         memory: &inspect::ExileMemory,
-        linked_ability: bool,
+        until_leaves: bool,
     ) -> Result<Vec<BoardHandle>, String> {
         let txn = self.txn;
         let mut named = vec![];
-        for (by, exiled, linked) in txn.exile_links() {
+        for (by, exiled, until) in txn.exile_links() {
             let its_own = by.card == source.card && by.incarnation == source.incarnation;
-            if !its_own || linked != linked_ability {
+            if !its_own || until != until_leaves {
                 continue;
             }
             let card = txn.state.rules.cards.get(&exiled.card);
@@ -836,7 +838,9 @@ impl Export<'_> {
                 && effect.duration.until != Until::Indefinite
         });
         if let Some(effect) = ending {
-            return self.key_id(effect.origin.face_key()).map(Some);
+            return self
+                .key_id(effect.origin.face_key().ok_or("missing copy face")?)
+                .map(Some);
         }
         let mut inexact = object.copy_ends.is_some();
         for _ in 1..object.components().len() {
@@ -916,10 +920,13 @@ impl Export<'_> {
             return Ok(None);
         }
         let maker = own_token.and_then(|token| token.origin.as_ref());
-        maker.map_or(Ok(Some(None)), |origin| self.key_id(origin.key).map(Some))
+        maker
+            .and_then(|o| o.key.face())
+            .map_or(Ok(Some(None)), |key| self.key_id(key).map(Some))
     }
 
-    /// CR 613.7: loading gives a keyword counter its permanent's time, and a
+    /// CR 613.7: loading gives a keyword counter and what being suspected
+    /// brings their permanent's time, and a
     /// card that grants from a graveyard one before every permanent's.
     fn ability_order(&mut self, permanents: &[&Object]) -> Result<(), String> {
         let is_keyword = |stack: &CounterStack| matches!(stack.kind, CounterKind::Keyword { .. });
@@ -927,7 +934,11 @@ impl Export<'_> {
             object.keyword_timestamp.is_some() && matches!(object.zone, Zone::Graveyard { .. })
         };
         let mut objects = self.txn.state.rules.objects.values();
-        if !objects.any(|object| grants(object) || object.counters.iter().any(is_keyword)) {
+        if !objects.any(|object| {
+            grants(object)
+                || object.suspected_at.is_some()
+                || object.counters.iter().any(is_keyword)
+        }) {
             return Ok(());
         }
         // The effects are dropped by their own kinds.
@@ -940,6 +951,7 @@ impl Export<'_> {
                 object.keyword_timestamp = Some(0);
             }
             if let Some(time) = object.keyword_timestamp {
+                object.suspected_at = object.suspected_at.map(|_| time);
                 let counters = object.counters.iter_mut();
                 counters
                     .filter(|stack| is_keyword(stack))
@@ -982,6 +994,7 @@ impl Export<'_> {
             if txn.lost_host(object) {
                 object.attached_to = None;
                 object.bestowed = false;
+                object.reconfigured = false;
             }
         }
         load::load_held(&mut loaded, &held)?;
@@ -1011,16 +1024,21 @@ impl Export<'_> {
             (ResolvedEffectKind::Copy { .. }, _) => return Ok(()),
             // CR 611.2f: it has given what it gives.
             (
-                ResolvedEffectKind::SpellRule {
+                ResolvedEffectKind::Rule {
                     spent_by: Some(_), ..
                 },
                 _,
             ) => return Ok(()),
-            (ResolvedEffectKind::PlayPermission { .. }, _) => DropKind::PlayPermission,
+            (ResolvedEffectKind::Permit { .. }, _) => DropKind::PlayPermission,
             (_, Until::AsLongAs { .. } | Until::Indefinite) => DropKind::LastingEffect,
             _ => DropKind::TemporaryEffect,
         };
-        let source = self.key_id(effect.origin.face_key())?;
+        let source = effect
+            .origin
+            .face_key()
+            .map(|key| self.key_id(key))
+            .transpose()?
+            .flatten();
         for at in self.affected(effect) {
             self.drop_fact(at, source.clone(), kind);
         }
@@ -1036,17 +1054,13 @@ impl Export<'_> {
         };
         match (&*effect.kind.bound_objects(), &effect.kind) {
             // It names no card, only which ones may be played.
-            ([], Kind::PlayPermission { .. }) => players(&[effect.origin.controller]),
+            ([], Kind::Permit { players: named, .. }) => players(named),
             (objects, Kind::Continuous { .. }) => {
                 objects.iter().filter_map(|id| self.row(*id)).collect()
             }
             (objects @ [_, ..], _) => objects.iter().filter_map(|id| self.row(*id)).collect(),
             ([], kind) => match kind {
-                Kind::PlayerRestriction { players: named, .. }
-                | Kind::PlayerKeywords { players: named, .. }
-                | Kind::MaximumHandSize { players: named, .. } => players(named),
-                Kind::SpellRule { caster, .. } => players(&[*caster]),
-                Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
+                Kind::Rule { bound, .. } if !bound.players.is_empty() => players(&bound.players),
                 Kind::Replacement {
                     replacement, bound, ..
                 } => match replacement.event.players().next() {
@@ -1201,7 +1215,7 @@ fn copy_of<'a>(
 fn counters(object: &Object) -> Vec<(String, Quantity)> {
     let kinds = object.counter_kinds();
     kinds
-        .map(|kind| (counter_name(&kind), object.counter_count(&kind)))
+        .map(|kind| (kind.name(), object.counter_count(&kind)))
         .collect()
 }
 

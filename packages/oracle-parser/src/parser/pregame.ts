@@ -4,7 +4,7 @@
 // sentence is matched as a whole and anything else stays unparsed.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRef, Sentence, StaticEffect } from "../ast.ts";
-import { wordNumber } from "../vocab.ts";
+import { parseDeckCopyLimit } from "../deck-limit.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseObjectRef } from "./refs.ts";
 
@@ -44,27 +44,6 @@ function parseRevealFromOpeningHand(c: Cursor, parseBody: (c: Cursor) => Sentenc
     let effects: Sentence[] | null;
     try { effects = parseBody(c); } finally { c.pregame = false; }
     return effects && c.done() ? { static: "opening-hand-action", what, who: { player: "you" }, action: "reveal", effects } : null;
-  });
-}
-
-/** CR 100.2a / 113.6n: a named exception to the four-copy limit. */
-function parseDeckCopyLimit(c: Cursor): StaticEffect | null {
-  return c.attempt((c): StaticEffect | null => {
-    if (!c.words("a", "deck", "can", "have")) return null;
-    let maximum: number | undefined;
-    if (!c.words("any", "number", "of")) {
-      if (!c.words("up", "to")) return null;
-      const token = c.next();
-      const value = token?.kind === "number" ? token.value : token?.kind === "word" && !token.possessive ? wordNumber(token.value) : undefined;
-      if (value === undefined || value < 1) return null;
-      maximum = value;
-    }
-    if (!c.words("cards", "named")) return null;
-    const name = c.next();
-    if (name?.kind !== "card-name") return null;
-    c.punct(".");
-    if (!c.done()) return null;
-    return { static: "deck-copy-limit", name: { name: "literal", value: name.value }, ...(maximum === undefined ? {} : { maximum }), during: "deck-construction" };
   });
 }
 

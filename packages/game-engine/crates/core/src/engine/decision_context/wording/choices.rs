@@ -1,20 +1,19 @@
 //! Library search/order/partition, selection/value prompts, and movement/route helpers.
 
-use super::{
-    PROMPT_LIMIT, PickRoute, Prompt, both, counted, kind_name, menu, nouns, offers, replacement,
-    title,
-};
+use super::{PROMPT_LIMIT, Prompt, both, counted, menu, nouns, offers, replacement, title};
 use crate::engine::decision_context::{
     identified_candidate_object, object_candidate_text, player_name,
 };
+use crate::engine::kir::Task;
 use crate::engine::{
     Candidate, Decision, DecisionContext, ObjectId, OrderDirection, PlayerId, Quantity, Reason,
     RulesTxn, Shape, Slot, Space, Viewer, VisiblePickFate, Zone,
 };
 use mtg_contracts::kir::{
-    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, LibraryPlace, Node, PlayerExpr, Pred, Ref,
-    SearchGroup, SetExpr, Verb, ZoneExpr,
+    Atom, ChoiceBy, ChoiceDomain, Destination, Domain, InspectSource, LibraryPlace, Node,
+    PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr,
 };
+use mtg_contracts::{Compared, Together};
 use mtg_view::{ChooseValueKind, LibraryPartitionEnd};
 use std::borrow::Cow;
 
@@ -40,7 +39,7 @@ pub(super) fn noun(filter: &Pred, fallback: &str, single: bool) -> String {
         .0
         .iter()
         .find_map(|atom| match atom {
-            Atom::Type { kind } => Some(kind_name(kind)),
+            Atom::Type { kind } => Some(nouns::kind_word(*kind)),
             _ => None,
         })
         .unwrap_or(fallback)
@@ -49,7 +48,7 @@ pub(super) fn noun(filter: &Pred, fallback: &str, single: bool) -> String {
 
 pub(super) fn reveal_types(filter: &Pred) -> Option<String> {
     match filter.0.as_slice() {
-        [Atom::Type { kind }] => Some(kind_name(kind).into()),
+        [Atom::Type { kind }] => Some(nouns::kind_word(*kind).into()),
         [Atom::Subtype { subtype }] => Some(subtype.clone()),
         [Atom::AnyOf { alternatives }] if !alternatives.is_empty() => Some(
             alternatives
@@ -80,14 +79,12 @@ pub(super) fn destination(to: &Destination) -> &'static str {
         },
         OwnerGraveyard => "Put into the graveyard",
         Command => "Put into the command zone",
-        OneTappedRestOwnerHand => "Put one into play tapped and the rest into hand",
         Battlefield { tapped: true, .. } => "Put into play tapped",
         Battlefield { .. } => "Put into play",
-        ExileLinkedToSource { face_down: true }
-        | Exile {
+        Exile {
             face_down: true, ..
         } => "Exile face down",
-        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Exile",
+        Exile { .. } | ExileUntilSourceLeaves => "Exile",
     }
 }
 
@@ -126,17 +123,37 @@ pub(super) fn unmoved(to: &Destination) -> &'static str {
         },
         OwnerGraveyard => "Don't put into the graveyard",
         Command => "Don't put into the command zone",
-        OneTappedRestOwnerHand | Battlefield { .. } => "Don't put into play",
-        Exile { .. } | ExileUntilSourceLeaves | ExileLinkedToSource { .. } => "Don't exile",
+        Battlefield { .. } => "Don't put into play",
+        Exile { .. } | ExileUntilSourceLeaves => "Don't exile",
     }
 }
 
-/// CR 608.2c, 614.1a: where a pick is instructed to go: a search's own
-/// destination, a verb's own pick, or a choice whose first unconditional
-/// step moves exactly the chosen cards. Any other first step (a reveal, a
+/// CR 608.2c, 614.1a: where a pick is instructed to go: a verb's own pick, or
+/// a choice whose first unconditional step moves exactly the chosen cards,
+/// once they are revealed and the rest shuffled. Any other first step (a
 /// condition, another object) gives none, so no later step is guessed.
 pub(super) fn movement(node: &Node) -> Option<&Destination> {
     if let Node::Choose { var, body, .. } = node {
+        let mut body = body.as_ref();
+        if let Node::Inspect {
+            source: InspectSource::Objects { set },
+            body: revealed,
+            ..
+        } = body
+            && moves_chosen(set, *var)
+        {
+            body = revealed;
+        }
+        let steps = offers::steps(body);
+        let apart = |step: &&Node| {
+            matches!(step.verb(), Some(Verb::Shuffle { except: Some(set), .. })
+                if moves_chosen(set, *var))
+        };
+        if let [first, then, ..] = steps[..]
+            && apart(&first)
+        {
+            body = then;
+        }
         return match offers::first_step(body) {
             // The chosen cards one at a time (CR 701.40e).
             Node::ForEach {
@@ -160,7 +177,6 @@ pub(super) fn movement(node: &Node) -> Option<&Destination> {
         };
     }
     match offers::first_step(node).verb()? {
-        Verb::Search { search, .. } => Some(&search.to),
         Verb::Move { to, .. } => Some(to),
         _ => None,
     }
@@ -168,11 +184,7 @@ pub(super) fn movement(node: &Node) -> Option<&Destination> {
 
 fn moves_chosen(what: &SetExpr, var: u32) -> bool {
     match what {
-        SetExpr::Revealed {
-            var: v,
-            filter,
-            except: None,
-        } => *v == var && filter.0.is_empty(),
+        what if let Some(shown) = what.shown_cards() => shown.all_of(var),
         SetExpr::Pool {
             pool: Ref::BoundVar { id },
         } => *id == var,
@@ -207,7 +219,7 @@ fn attached(txn: &RulesTxn, viewer: PlayerId, node: &Node) -> Option<String> {
                 },
         } if moves_chosen(host, *var) => object,
         Verb::Attach {
-            what,
+            what: SetExpr::One { object: what } | SetExpr::Pool { pool: what },
             to: Ref::BoundVar { id },
         } if id == var => what,
         _ => return None,
@@ -258,27 +270,22 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
 fn left(txn: &RulesTxn, node: &Node) -> Option<String> {
     let Node::Choose {
         var: picked,
-        domain:
-            ChoiceDomain::Objects {
-                set: SetExpr::Revealed { var: shown, .. },
-                ..
-            },
+        domain: ChoiceDomain::Objects { set, .. },
         body,
         ..
     } = node
     else {
         return None;
     };
+    let pool = set.shown_cards()?.var;
     let unpicked = |step: &Node, beside| match step.verb()? {
-        Verb::Move {
-            what:
-                SetExpr::Revealed {
-                    var,
-                    filter,
-                    except,
-                },
-            to,
-        } if var == shown && filter.is_empty() && *except == beside => Some(destination(to)),
+        Verb::Move { what, to }
+            if what.shown_cards().is_some_and(|shown| {
+                shown.var == pool && shown.filter.is_empty() && shown.except == beside
+            }) =>
+        {
+            Some(destination(to))
+        }
         _ => None,
     };
     let to = (offers::steps(body).into_iter())
@@ -370,8 +377,7 @@ fn counted_action(node: &Node, min: u32, max: u32) -> Option<String> {
             Destination::Exile {
                 face_down: false, ..
             }
-            | Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { face_down: false } => ("Exile", what),
+            | Destination::ExileUntilSourceLeaves => ("Exile", what),
             _ => return None,
         },
         Verb::Untap { what } => ("Untap", what),
@@ -420,15 +426,11 @@ fn one_place(txn: &RulesTxn, d: &Decision<Viewer>) -> Option<String> {
 pub(super) fn pick_route<'a, S: Space>(
     node: Option<&'a Node>,
     reason: &Reason<S>,
-) -> Option<PickRoute<'a>> {
+) -> Option<&'a Destination> {
     use Destination::*;
     let node = node?;
     let chooser = match (reason, node) {
         (Reason::SearchLibrary, _) => None,
-        (Reason::SearchSplitBattlefield, _) => {
-            let split = movement(node)? == &OneTappedRestOwnerHand;
-            return split.then_some(PickRoute::TappedRestHand);
-        }
         (
             Reason::ChooseInspected | Reason::SeparatePiles,
             Node::Choose {
@@ -440,13 +442,7 @@ pub(super) fn pick_route<'a, S: Space>(
     };
     let to = movement(node)?;
     let whole = match to {
-        OwnerHand
-        | OwnerGraveyard
-        | Command
-        | OneTappedRestOwnerHand
-        | Exile { .. }
-        | ExileUntilSourceLeaves
-        | ExileLinkedToSource { .. } => true,
+        OwnerHand | OwnerGraveyard | Command | Exile { .. } | ExileUntilSourceLeaves => true,
         // A search's entrant is always the searcher's (check/library.rs).
         Battlefield {
             controller,
@@ -466,14 +462,7 @@ pub(super) fn pick_route<'a, S: Space>(
         Battlefield { .. } => false,
         Library { at, .. } => !matches!(at, LibraryPlace::Nth { .. }),
     };
-    whole.then_some(PickRoute::To(to))
-}
-
-pub(super) fn route_text(route: Option<PickRoute>) -> Option<&'static str> {
-    match route? {
-        PickRoute::To(to) => Some(destination(to)),
-        PickRoute::TappedRestHand => Some("Put the other land into your hand."),
-    }
+    whole.then_some(to)
 }
 
 /// CR 101.4: how many a choice takes of its domain's one card type, if it
@@ -510,7 +499,7 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
         .into_iter()
         .flat_map(|filter| &filter.0)
         .filter_map(|atom| match atom {
-            Atom::Type { kind } => Some(kind_name(kind)),
+            Atom::Type { kind } => Some(nouns::kind_word(*kind)),
             _ => None,
         });
     // "A creature or planeswalker": one permanent of either type.
@@ -519,8 +508,8 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
         .find_map(|atom| match atom {
             Atom::AnyType { kinds } if kinds.len() == 2 && max <= 1 => Some(format!(
                 "{} or {}",
-                kind_name(&kinds[0]),
-                kind_name(&kinds[1])
+                nouns::kind_word(kinds[0]),
+                nouns::kind_word(kinds[1])
             )),
             _ => None,
         });
@@ -539,6 +528,20 @@ fn chosen_kinds(node: Option<&Node>, min: u32, max: u32, fits: impl Fn(&str) -> 
     } else {
         nouns::Noun::plain(bare).between(min, max)
     }
+}
+
+/// What a search looks for, apart from whose zone it is in.
+fn found_by(node: &Node) -> Option<Pred> {
+    let Node::Choose {
+        domain: ChoiceDomain::Objects { set, .. },
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let quality = |atom: &&Atom| !matches!(atom, Atom::OwnedBy { .. });
+    let atoms = set.shown_cards()?.filter.0.iter();
+    Some(Pred(atoms.filter(quality).cloned().collect()))
 }
 
 /// CR 608.2d: the question of a choice between printed words that is no vote.
@@ -618,13 +621,13 @@ fn placed_card(txn: &RulesTxn, viewer: PlayerId, body: &Node) -> Option<ObjectId
     let moved = steps.iter().filter_map(|step| match step {
         Node::If { then, .. } => match then.verb()? {
             Verb::Move {
-                what: what @ SetExpr::Revealed { .. },
+                what,
                 to:
                     Destination::Library {
                         at: LibraryPlace::Bottom,
                         ..
                     },
-            } => txn.control_objects(task, what).ok(),
+            } if what.shown_cards().is_some() => txn.control_objects(task, what).ok(),
             _ => None,
         },
         _ => None,
@@ -635,15 +638,10 @@ fn placed_card(txn: &RulesTxn, viewer: PlayerId, body: &Node) -> Option<ObjectId
 }
 
 /// What ties the cards of a search that asks for them one at a time.
-fn found_so_far(
-    txn: &RulesTxn,
-    player: PlayerId,
-    group: Option<&SearchGroup>,
-    so_far: Option<(&[ObjectId], u32)>,
-) -> Option<String> {
-    match group? {
-        SearchGroup::DifferentNames => {
-            let names: Vec<_> = (so_far?.0.iter())
+fn found_so_far(txn: &RulesTxn, together: &Together, found: &[ObjectId]) -> Option<String> {
+    match together {
+        Together::Different { by: Compared::Name } => {
+            let names: Vec<_> = (found.iter())
                 .filter_map(|&card| txn.object_names(txn.current(card).ok()?).ok())
                 .flatten()
                 .collect();
@@ -653,21 +651,25 @@ fn found_so_far(
                 format!("With a name other than {}", names.join(" or "))
             })
         }
-        SearchGroup::SharedLandType => Some("Sharing a land type".into()),
-        SearchGroup::Separate { slots } => {
-            let found = so_far?.0;
+        Together::Same {
+            by: Compared::LandType,
+            ..
+        } => Some("Sharing a land type".into()),
+        Together::Each { of: slots } => {
+            let task = txn.active_kernel_task()?;
             let open = (0..slots.len()).filter(|&open| {
                 // Every card found has a slot of its own without this one.
                 let mut others = slots.clone();
                 others.remove(open);
-                let others = SearchGroup::Separate { slots: others };
-                (txn.search_group_matches(player, &others, found)).unwrap_or_default()
+                let others = Together::Each { of: others };
+                txn.found_fit(task, &others, found).unwrap_or_default()
             });
             let words = open
                 .map(|open| Some(nouns::object_noun(&slots[open], "card")?.one(false)))
                 .collect::<Option<Vec<_>>>()?;
             (!words.is_empty()).then(|| format!("Still to find: {}", words.join(", ")))
         }
+        _ => None,
     }
 }
 
@@ -699,7 +701,7 @@ fn describe_library(
     let viewer = d.player;
     let commit;
     let mut empty = None;
-    let mut verb = None;
+    let verb = None;
     let mut direction = None;
     let mut place = None;
     // CR 401.4: another player's library is named when an effect tells the
@@ -765,7 +767,10 @@ fn describe_library(
             commit = Some("Find");
             empty = Some("Find nothing");
             let mut full = None;
-            let so_far = txn.grouped_search_progress();
+            let together = node.and_then(Node::found_together);
+            let so_far = (txn.active_kernel_task())
+                .and_then(Task::found_so_far)
+                .filter(|_| together.is_some());
             let find = |noun: &nouns::Noun| match so_far {
                 Some((found, most)) => {
                     let one = noun.one(!found.is_empty());
@@ -773,13 +778,13 @@ fn describe_library(
                 }
                 None => format!("Find {}", noun.between(min, n)),
             };
-            let noun = if let Some(Verb::Search { search, .. }) = node.and_then(Node::verb) {
+            let noun = if let Some(filter) = node.and_then(found_by) {
                 // CR 107.3a, 701.23a: the limit the search itself uses.
                 let measured = (txn.active_kernel_task())
-                    .and_then(|task| txn.measured_filter(task, &search.filter).ok());
+                    .and_then(|task| txn.measured_filter(task, &filter).ok());
                 let filter = match &measured {
                     Some(mtg_contracts::kir::Resolved::Present(filter)) => filter,
-                    _ => &search.filter,
+                    _ => &filter,
                 };
                 let types = reveal_types(filter);
                 let compound = n > 0 && !filter.0.is_empty() && types.is_none();
@@ -788,7 +793,7 @@ fn describe_library(
                     .then(|| nouns::object_noun(filter, "card"))
                     .flatten()
                     .map(|noun| (find(&noun), noun.label()));
-                let separate = matches!(search.group, Some(SearchGroup::Separate { .. }));
+                let separate = matches!(together, Some(Together::Each { .. }));
                 // A condition without words leaves the printed instruction,
                 // as do cards that must each fill a slot of their own.
                 let printed = (ctx.instruction.as_ref())
@@ -798,7 +803,9 @@ fn describe_library(
                 let detail = types
                     .filter(|_| n != 1 && !typed)
                     .or(long.map(|(_, label)| label));
-                let tied = found_so_far(txn, d.player, search.group.as_ref(), so_far);
+                let tied = together
+                    .zip(so_far)
+                    .and_then(|(together, (found, _))| found_so_far(txn, together, found));
                 ctx.detail = match printed {
                     Some(printed) => both(tied, Some(printed)),
                     None => both(both(detail, tied), caption.map(Into::into)),
@@ -814,12 +821,6 @@ fn describe_library(
                 None => counted(if min == n { "Find" } else { "Find up to" }, n, &noun),
             };
             ("Library", prompt)
-        }
-        SearchSplitBattlefield => {
-            verb = Some("Put into play");
-            commit = verb;
-            ctx.detail = caption.map(Into::into);
-            ("Library", "Which land enters tapped?".into())
         }
         _ => unreachable!("non-library reason routed to choices::describe_library"),
     };
@@ -930,6 +931,10 @@ fn describe_selection(
             }
             let rest = node.and_then(|node| rest(node).or_else(|| left(txn, node)));
             ctx.detail = both(ctx.detail.take(), rest);
+            let tied = (node.and_then(Node::found_together))
+                .zip((txn.active_kernel_task()).and_then(Task::found_so_far))
+                .and_then(|(together, (found, _))| found_so_far(txn, together, found));
+            ctx.detail = both(tied, ctx.detail.take());
             // CR 608.2c-d: say which of your zones the cards come from.
             let put: Vec<_> = (node.and_then(Node::card_pick))
                 .filter(|_| action == "Put into play")
@@ -1006,11 +1011,9 @@ pub(super) fn describe(
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
     match &d.reason {
-        OrderLibraryTop
-        | OrderLibraryBottom
-        | LibraryPartition { .. }
-        | SearchLibrary
-        | SearchSplitBattlefield => describe_library(txn, d, ctx, node, caption, (min, n), name),
+        OrderLibraryTop | OrderLibraryBottom | LibraryPartition { .. } | SearchLibrary => {
+            describe_library(txn, d, ctx, node, caption, (min, n), name)
+        }
         ChooseForEach { .. }
         | ResolveObjectChoice
         | ResolveEntityChoice
@@ -1077,6 +1080,8 @@ pub(super) fn describe(
                     }
                     None => "Choose an outcome",
                 },
+                ChooseValueKind::Dungeon => "Choose a dungeon",
+                ChooseValueKind::Room => "Choose the next room",
                 ChooseValueKind::Word if ctx.vote.is_some() => "Vote for an outcome",
                 ChooseValueKind::Word => {
                     words = word_question(txn, viewer, ctx, node);

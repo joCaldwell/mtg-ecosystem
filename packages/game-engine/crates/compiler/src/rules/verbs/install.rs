@@ -5,10 +5,10 @@
 //! instruction.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::rules::statics::{activate_prohibition, cast_prohibition, restricted_action};
-use kir::{
-    DamageEvent, HistoryZone, InstallableRule, PlayerRestriction, SpellRule, SpellRuleGift, Until,
+use crate::rules::statics::{
+    activate_prohibition, banned_abilities, cast_prohibition, players_cant, restricted_action,
 };
+use kir::{DamageEvent, HistoryZone, Rule, SpellCasts, SpellRule, SpellRuleGift, Until};
 
 pub(super) enum PlayerRule<'a> {
     Rule(&'a ast::PlayerRule),
@@ -21,45 +21,34 @@ pub(super) fn player_rule(
     duration: &Option<Box<ast::Duration>>,
     printed: PlayerRule<'_>,
 ) -> Result<Instruction, Failure> {
-    use crate::rules::statics::grants::{hand_size, player_grant};
+    use crate::rules::statics::grants::{hand_size, player_grants};
     let duration = required("player-rule", duration)?;
     let until = continuous::until(cx, Some(duration), None)
         .ok_or_else(|| operand("duration", variant(duration)))?;
+    let vars = cx.vars;
+    let mut fresh = None;
     let mut players = |who: &ast::PlayerRef| {
-        let player = pilot_player(cx, who)?;
+        let player = cx.doer(who)?;
         if reads_game_state(&player) {
             return Err(step("player-rule", "conditional_players"));
         }
         Ok(player)
     };
     let rule = match printed {
-        PlayerRule::Rule(ast::PlayerRule::MaximumHandSize(x)) => InstallableRule::MaximumHandSize {
+        PlayerRule::Rule(ast::PlayerRule::MaximumHandSize(x)) => Rule::MaximumHandSize {
             player: players(&x.who)?,
             change: hand_size(x)?,
         },
         PlayerRule::Rule(rule) => {
             let (who, action) =
                 restricted_action(rule).map_err(|code| step("player-rule", &code))?;
-            InstallableRule::Player(PlayerRestriction {
-                player: players(who)?,
-                action,
-            })
+            players_cant(players(who)?, action)
         }
-        PlayerRule::Grant(e) => {
-            let mut keywords = e
-                .abilities
-                .iter()
-                .map(player_grant)
-                .collect::<Result<Vec<_>, _>>()?;
-            keywords.sort_unstable();
-            keywords.dedup();
-            InstallableRule::PlayerKeywords {
-                player: players(&e.who)?,
-                keywords,
-            }
-        }
+        PlayerRule::Grant(e) => player_grants(players(&e.who)?, &e.abilities, |from| {
+            gain_abilities::protection_changes(vars, from, &mut fresh)
+        })?,
     };
-    lasting(cx, rule, until)
+    gain_abilities::with_choice(cx, lasting(cx, rule, until)?, fresh)
 }
 
 /// CR 502.3, 611.2a-b: "[that permanent] doesn't untap during its
@@ -75,15 +64,6 @@ pub(super) fn untap_skip(
         e.step.occurrence,
         ast::EffectCreateDelayedTriggerOccurrence::Next
     ) && e.duration.is_none();
-    let yours = match &*e.step.owner {
-        ast::UntapStepWindowOwner::EachAffectedObjectsController => false,
-        ast::UntapStepWindowOwner::PlayerRef(player)
-            if next && matches!(player.as_ref(), ast::PlayerRef::You(_)) =>
-        {
-            true
-        }
-        _ => return Err(step(NAME, "owner")),
-    };
     let affects = if next
         && cx.context == kir::Context::Activated
         && crate::references::names_source(&e.what)
@@ -91,10 +71,10 @@ pub(super) fn untap_skip(
         SetExpr::One {
             object: Ref::Source,
         }
-    } else if let Some(set) = referent::target_group(cx, &e.what)? {
-        set
     } else if let Some(set) = named::live(cx, &e.what)? {
         set
+    } else if let ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) = &*e.what {
+        return untap_skip_class(cx, e);
     } else {
         let object = match &*e.what {
             ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
@@ -109,6 +89,10 @@ pub(super) fn untap_skip(
         }
         SetExpr::One { object }
     };
+    let of = step_of(cx, &e.step.owner)?;
+    if of.is_some() && !next {
+        return Err(step(NAME, "owner"));
+    }
     let (next, until) = match (&e.step.occurrence, e.duration.as_deref()) {
         (ast::EffectCreateDelayedTriggerOccurrence::Next, None) => (true, Until::Indefinite),
         (
@@ -123,13 +107,100 @@ pub(super) fn untap_skip(
         (_, None) => return Err(step(NAME, "occurrence")),
     };
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::UntapSkip {
-            affects,
-            next,
-            yours,
+        rule: Rule::Cant {
+            who: kir::Whom::Things {
+                things: kir::Subject::Held { what: affects },
+            },
+            deed: kir::Deed::UntapInStep { next, of },
         },
         until,
     }))
+}
+
+/// CR 502.3: whose untap step a printed window names, unless it is that of
+/// each permanent's controller.
+fn step_of(
+    cx: &mut StepCx<'_>,
+    owner: &ast::UntapStepWindowOwner,
+) -> Result<Option<PlayerExpr>, Failure> {
+    let ast::UntapStepWindowOwner::PlayerRef(player) = owner else {
+        return Ok(None);
+    };
+    let player = cx.doer(player)?;
+    if player.is_group() {
+        return Err(step("untap-step-suppression", "owner"));
+    }
+    Ok(Some(player))
+}
+
+/// CR 502.3, 611.2c: "creatures [target player controls] don't untap during
+/// [that player's] next untap step": read as that step begins. Only what
+/// its player controls untaps then, so whose they are says no more.
+fn untap_skip_class(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectUntapStepSuppression,
+) -> Result<Instruction, Failure> {
+    let refused = || step("untap-step-suppression", "class");
+    if e.duration.is_some() || e.step.occurrence != ast::EffectCreateDelayedTriggerOccurrence::Next
+    {
+        return Err(refused());
+    }
+    let mut things = combat::affected(cx, &e.what)?;
+    let owner = step_of(cx, &e.step.owner)?.ok_or_else(refused)?;
+    if let kir::Subject::Live { of, .. } = &mut things
+        && of.take().is_some_and(|of| of != owner)
+    {
+        return Err(refused());
+    }
+    let deed = kir::Deed::UntapInStep {
+        next: true,
+        of: Some(owner),
+    };
+    lasting(cx, things_cant(things, deed), Until::Indefinite)
+}
+
+fn things_cant(things: kir::Subject, deed: kir::Deed) -> Rule {
+    Rule::Cant {
+        who: kir::Whom::Things { things },
+        deed,
+    }
+}
+
+/// CR 101.2, 611.2c: "[permanents] can't be [done something to] this turn".
+pub(super) fn done_to(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    deed: kir::Deed,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let things = combat::affected(cx, what)?;
+    let until = until_of(cx, &things, Some(duration))?;
+    lasting(cx, things_cant(things, deed), until)
+}
+
+/// CR 704.5j, 611.2c: "The 'legend rule' doesn't apply to [permanents] this
+/// turn."
+pub(super) fn legend_rule_off(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    duration: &ast::Duration,
+) -> Result<Instruction, Failure> {
+    let things = combat::affected(cx, what)?;
+    let until = until_of(cx, &things, Some(duration))?;
+    lasting(cx, crate::rules::statics::legend_rule_off(things), until)
+}
+
+fn until_of(
+    cx: &mut StepCx<'_>,
+    things: &kir::Subject,
+    duration: Option<&ast::Duration>,
+) -> Result<Until, Failure> {
+    let named = match things {
+        kir::Subject::Held { what } => Some(what),
+        kir::Subject::Live { .. } => None,
+    };
+    continuous::until(cx, duration, named)
+        .ok_or_else(|| operand("duration", duration.map_or_else(String::new, variant)))
 }
 
 /// CR 611.2c: a resolving effect that changes no object's characteristics
@@ -144,6 +215,7 @@ fn reads_game_state(player: &PlayerExpr) -> bool {
         PlayerExpr::Is { .. }
         | PlayerExpr::ControllerOf { .. }
         | PlayerExpr::OwnerOf { .. }
+        | PlayerExpr::Targets { .. }
         | PlayerExpr::EachPlayer => false,
         PlayerExpr::OpponentsOf { player } => reads_game_state(player),
         PlayerExpr::Union { members } => members.iter().any(reads_game_state),
@@ -169,6 +241,22 @@ pub(super) fn prohibit(
     cx: &mut StepCx<'_>,
     e: &ast::EffectProhibit,
 ) -> Result<Instruction, Failure> {
+    // CR 602.5, 611.2c: "its activated abilities can't be activated".
+    if let ast::GameProhibition::Activate(x) = &*e.prohibition
+        && x.who.is_none()
+        && x.when.is_none()
+    {
+        let (abilities, source) = banned_abilities(x)
+            .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
+        let source = source.ok_or_else(|| step("prohibit", "activate:unsourced"))?;
+        let things = combat::affected(cx, source)?;
+        let until = until_of(cx, &things, e.duration.as_deref())?;
+        let deed = kir::Deed::Activate {
+            abilities,
+            sources: None,
+        };
+        return lasting(cx, things_cant(things, deed), until);
+    }
     let when = match &*e.prohibition {
         ast::GameProhibition::Variant0(x) => x.when.as_deref(),
         ast::GameProhibition::Activate(x) => x.when.as_deref(),
@@ -201,8 +289,10 @@ pub(super) fn prohibit(
             if x.when.is_some() || x.by.is_some() || x.to.is_some() {
                 return Err(step("prohibit", "prevent-damage:qualified"));
             }
-            InstallableRule::DamageCantBePrevented {
-                event: DamageEvent::new(prevention::damage_kind(x.kind)),
+            Rule::Off {
+                what: kir::GameRule::Prevention {
+                    event: DamageEvent::new(prevention::damage_kind(x.kind)),
+                },
             }
         }
         // CR 101.2, 611.2c: "[players] can't cast spells this turn"; the
@@ -210,23 +300,22 @@ pub(super) fn prohibit(
         ast::GameProhibition::Variant0(x) => {
             let (who, action) = cast_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
-            InstallableRule::Player(PlayerRestriction { player, action })
+            players_cant(player, action)
         }
         // CR 602.5, 611.2c: "[players] can't activate [abilities] this
-        // turn". A ban with no player restricts one permanent's abilities
-        // (Trickbind, the object rule) and rejects by name below.
+        // turn".
         ast::GameProhibition::Activate(x) if x.who.is_some() => {
             let (who, action) = activate_prohibition(x)
                 .map_err(|code| step("prohibit", code.trim_start_matches("prohibit:")))?;
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             if reads_game_state(&player) {
                 return Err(step("prohibit", "conditional_players"));
             }
-            InstallableRule::Player(PlayerRestriction { player, action })
+            players_cant(player, action)
         }
         other => return Err(step("prohibit", &variant(other))),
     };
@@ -234,8 +323,8 @@ pub(super) fn prohibit(
 }
 
 /// `Until::admits` says which durations an installed rule can have.
-fn lasting(cx: &StepCx<'_>, rule: InstallableRule, until: Until) -> Result<Instruction, Failure> {
-    if !until.admits(&kir::Lasts::Rule(&rule)) {
+fn lasting(cx: &StepCx<'_>, rule: Rule, until: Until) -> Result<Instruction, Failure> {
+    if !rule.admits(&until) {
         return Err(step("duration", "rule"));
     }
     Ok(cx.act(Verb::InstallRule { rule, until }))
@@ -253,11 +342,11 @@ pub(super) fn grant_cast_keyword(
     let ability = crate::compose::keywords::cast_keyword_trigger(name, cx.source_block)
         .ok_or_else(|| step("grant-cast-keyword", &format!("keyword:{name}")))?;
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::SpellRule(SpellRule {
+        rule: Rule::SpellAbility(SpellRule {
             caster: PlayerExpr::you(cx.context),
             spells: kir::Pred::default(),
             from: Some(HistoryZone::OwnHand),
-            next: false,
+            casts: SpellCasts::Every,
             gives: SpellRuleGift::Trigger { ability },
         }),
         until: Until::EndOfTurn,
@@ -274,12 +363,9 @@ fn covered(
     let ast::ObjectRef::Each(each) = spells else {
         return Err(step(name, "spells"));
     };
-    let mut filter = (*each.filter).clone();
-    if filter.cls.take() != Some(ast::ObjectFilterCls::Spell) {
-        return Err(step(name, "spells"));
-    }
-    let spells = crate::operands::lower_static_filter(&filter)?;
-    let caster = pilot_player(cx, caster.ok_or_else(|| step(name, "caster"))?)?;
+    let mut at = Printed::rule();
+    let spells = describe(&each.filter, Thing::Spell, &mut at)?;
+    let caster = cx.doer(caster.ok_or_else(|| step(name, "caster"))?)?;
     if reads_game_state(&caster) {
         return Err(step(name, "conditional_players"));
     }
@@ -306,16 +392,16 @@ pub(super) fn cost_modification(
     if scope.from.is_some() || scope.not_from.is_some() {
         return Err(step(S, "from"));
     }
-    let next = match scope.occurrence.as_deref() {
-        None => false,
-        Some(ast::CostModificationOccurrence::Next(_)) => true,
+    let casts = match scope.occurrence.as_deref() {
+        None => SpellCasts::Every,
+        Some(ast::CostModificationOccurrence::Next(_)) => SpellCasts::Next,
         Some(_) => return Err(step(S, "occurrence")),
     };
     let (caster, spells) = covered(cx, S, &scope.spells, scope.caster.as_deref())?;
     let (change, multiplier) = match (e.change.symbols.as_slice(), e.multiplier.as_deref()) {
         ([x], None) if x == "X" => (
             changed(e.change.direction, one_generic()),
-            Some(cx.bound_x().unwrap_or_else(kir::Amount::announced_x)),
+            Some(cx.bound_x()?.unwrap_or_else(kir::Amount::announced_x)),
         ),
         (_, None) => (cost_change(&e.change)?, None),
         (_, Some(_)) => return Err(step(S, "multiplier")),
@@ -324,69 +410,105 @@ pub(super) fn cost_modification(
         caster,
         spells,
         from: None,
-        next,
+        casts,
         gives: SpellRuleGift::Cost(kir::CostChange::of(change, multiplier)),
     };
     if !rule.admitted() {
         return Err(step(S, "spells"));
     }
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::SpellRule(rule),
+        rule: Rule::SpellAbility(rule),
         until,
     }))
 }
 
-/// CR 601.3b, 611.2a: "you may cast [the next] [spells] this turn as though
-/// they had flash". `None` for any other permission.
-pub(super) fn flash(
+/// CR 118.9, 601.3b, 611.2a: "you may cast [the next] [spells] [from your hand]
+/// this turn [as though they had flash] [without paying their mana costs]",
+/// with what else becomes of that spell, each a rule of its own that the same
+/// next spell spends. It opens no zone. `None` for any other permission.
+pub(super) fn given_to_casts(
     cx: &mut StepCx<'_>,
     permission: &ast::CardPlayInstruction,
     until: Until,
 ) -> Option<Result<Instruction, Failure>> {
+    use crate::rules::{permits, statics};
     let ast::CardPlayInstruction {
         who,
         action: ast::CardPlayInstructionAction::Cast,
         what,
-        from: None,
+        from,
         from_among: None,
-        alternative_cost: None,
-        optional_alternative_cost: None,
-        required_if_able: None,
+        alternative_cost,
+        must: None,
         additional_costs: None,
         spell_abilities: None,
-        timing: Some(_),
+        timing,
         using_keyword: None,
         as_adventure: None,
         occurrence,
         condition: None,
         use_limit: None,
         mana_payment: None,
-        riders: None,
+        riders,
     } = permission
     else {
         return None;
     };
     const S: &str = "play_permission";
-    if !matches!(&**what, ast::ObjectRef::Each(_)) || until != Until::EndOfTurn {
+    let from = match from.as_deref() {
+        None => None,
+        Some(from) if statics::own_hand(from) => Some(HistoryZone::OwnHand),
+        Some(_) => return None,
+    };
+    let spells_only = matches!(&**what, ast::ObjectRef::Each(each)
+        if each.filter.cls == Some(ast::ObjectFilterCls::Spell));
+    if !spells_only || until != Until::EndOfTurn || timing.is_none() && alternative_cost.is_none() {
         return None;
     }
-    let covered = covered(cx, S, what, Some(who));
-    Some(covered.and_then(|(caster, spells)| {
-        let rule = SpellRule {
-            caster,
-            spells,
-            from: None,
-            next: occurrence.is_some(),
-            gives: SpellRuleGift::AsThoughFlash,
-        };
-        if !rule.admitted() {
-            return Err(step(S, "spells"));
+    Some((|| {
+        let (caster, spells) = covered(cx, S, what, Some(who))?;
+        let flash = timing.map(|_| mtg_contracts::CastTiming::Flash);
+        let mut gifts = vec![match alternative_cost.as_deref() {
+            None => SpellRuleGift::AsThoughFlash,
+            Some(cost) => statics::instead(statics::play_cost(cost)?, None, flash),
+        }];
+        for rider in riders.iter().flatten() {
+            gifts.push(match rider {
+                ast::PlayRider::CantBeCountered(_) => SpellRuleGift::CantBeCountered,
+                rider => {
+                    let then = permits::rider_then(&permits::Place::Lasting(cx), rider, &spells)?;
+                    if !then.spell.is_empty() {
+                        return Err(step(S, "rider:applies-to"));
+                    }
+                    SpellRuleGift::Follows { does: then.does }
+                }
+            });
         }
-        Ok(cx.act(Verb::InstallRule {
-            rule: InstallableRule::SpellRule(rule),
-            until,
+        let mut rules = vec![];
+        for gives in gifts {
+            let rule = SpellRule {
+                caster: caster.clone(),
+                spells: spells.clone(),
+                from,
+                casts: match occurrence {
+                    None => SpellCasts::Every,
+                    Some(_) => SpellCasts::Next,
+                },
+                gives,
+            };
+            if !rule.admitted() {
+                return Err(step(S, "spells"));
+            }
+            rules.push(kir::Node::Do(Verb::InstallRule {
+                rule: Rule::SpellAbility(rule),
+                until: until.clone(),
+            }));
+        }
+        Ok(cx.act_node(match <[kir::Node; 1]>::try_from(rules) {
+            Ok([rule]) => rule,
+            Err(rules) => kir::Node::Seq(rules),
         }))
-    }))
+    })())
 }
 
 /// CR 611.2f, 113.10, 601.2a, 101.2: "the next [spells] [caster] casts
@@ -459,10 +581,10 @@ pub(super) fn modify_spells_cast(
         caster,
         spells,
         from: None,
-        next: true,
+        casts: SpellCasts::Next,
         gives,
     };
-    lasting(cx, InstallableRule::SpellRule(rule), until)
+    lasting(cx, Rule::SpellAbility(rule), until)
 }
 
 /// The keyword a cast-keyword grant prints.

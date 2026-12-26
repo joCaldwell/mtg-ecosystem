@@ -13,6 +13,8 @@ pub(super) struct PatternFacts<'a> {
     pub(super) player: Option<&'a PlayerExpr>,
     /// The objects its text can name, besides a move's successor.
     objects: [Option<ObjectFact<'a>>; 2],
+    /// The object both events of a union happened to, whatever each calls it.
+    subject: Option<ObjectFact<'a>>,
     /// CR 400.7e, 603.6c: the move names its card's public zone.
     successor: bool,
     players: Players,
@@ -80,6 +82,7 @@ impl<'a> PatternFacts<'a> {
             object: None,
             player: None,
             objects: [None; 2],
+            subject: None,
             successor: false,
             players: Players::default(),
             amount: false,
@@ -131,11 +134,21 @@ impl<'a> PatternFacts<'a> {
     }
 
     fn object_fact(&self, role: EventObjectRole) -> Option<ObjectFact<'a>> {
-        (self.objects.into_iter().flatten()).find(|fact| fact.role == role)
+        (self.objects.into_iter().chain([self.subject]).flatten()).find(|fact| fact.role == role)
     }
 
-    /// CR 603.2c: what an ability observing either event can read.
+    /// The object the event happened to.
+    fn own_object(&self) -> Option<ObjectFact<'a>> {
+        self.subject.or_else(|| {
+            self.objects[0].filter(|fact| fact.pred.is_some() && fact.pred == self.object)
+        })
+    }
+
+    /// CR 603.2c: what an ability observing either event can read. The object
+    /// of "attacks or blocks" is one thing, though each event has its own
+    /// name for it.
     fn or(self, other: &Self, groups: &'static [EventGroupBy]) -> Self {
+        let subject = self.own_object().zip(other.own_object());
         let both = |fact: ObjectFact<'a>| {
             let second = other.object_fact(fact.role)?;
             Some(ObjectFact {
@@ -149,6 +162,11 @@ impl<'a> PatternFacts<'a> {
             object: None,
             player: None,
             objects: self.objects.map(|fact| fact.and_then(both)),
+            subject: subject.map(|(first, second)| ObjectFact {
+                role: EventObjectRole::Subject,
+                pred: None,
+                battlefield: first.battlefield && second.battlefield,
+            }),
             successor: self.successor && other.successor,
             players: Players(self.players.0 & other.players.0),
             amount: self.amount && other.amount,
@@ -161,7 +179,7 @@ impl<'a> PatternFacts<'a> {
     }
 
     /// CR 603.2c: "one or more" of these events, by `by`.
-    fn grouped(self, by: EventGroupBy, damage: bool) -> Self {
+    fn grouped(self, by: EventGroupBy, uncounted: bool) -> Self {
         let dealer = |fact: ObjectFact<'a>| {
             (by == EventGroupBy::Source && fact.role == EventObjectRole::DealtDamage)
                 .then_some(ObjectFact { pred: None, ..fact })
@@ -171,6 +189,7 @@ impl<'a> PatternFacts<'a> {
             object: None,
             player: None,
             objects: self.objects.map(|fact| fact.and_then(dealer)),
+            subject: None,
             successor: false,
             players: Players::default().with(
                 EventPlayerRole::DamagedPlayer,
@@ -179,9 +198,9 @@ impl<'a> PatternFacts<'a> {
             // CR 603.2c: "that many" cards or permanents; a source's total,
             // or all the damage dealt to one player.
             amount: match by {
-                EventGroupBy::Event => !damage,
+                EventGroupBy::Event => !uncounted,
                 EventGroupBy::Source => true,
-                EventGroupBy::Recipient => self.object.is_some_and(Pred::is_empty),
+                EventGroupBy::Recipient => true,
             },
             zone: Some(FunctioningZone::Battlefield),
             groups: &[],
@@ -205,18 +224,22 @@ impl EventPattern {
         type Facts<'a> = PatternFacts<'a>;
         let controller = Players::of(&[Who::ControllerOfEventObject]);
         match self {
-            Self::CounterThreshold { object, .. } => {
-                Facts::of("counter_threshold", Role::Subject, object)
-            }
-            Self::CountersPlaced {
+            Self::CountersChanged {
                 object,
                 counter,
-                placer,
+                by,
+                occurs,
                 ..
             } => Facts {
-                player: placer.as_ref(),
-                amount: counter.is_some(),
-                ..Facts::of("counters_placed", Role::Subject, object)
+                player: by.as_ref(),
+                amount: counter.named().is_some()
+                    && !matches!(occurs, CounterOccurrence::Reaching(_)),
+                groups: if *occurs == CounterOccurrence::Together {
+                    BY_EVENT
+                } else {
+                    NOT_GROUPED
+                },
+                ..Facts::of("counters_changed", Role::Subject, object)
             },
             Self::Enters { object, from, .. } => Facts {
                 successor: true,
@@ -264,6 +287,12 @@ impl EventPattern {
                 };
                 Facts::of("becomes_status", role, object)
             }
+            Self::MarkGained { subject, .. } => match subject {
+                ActionSubject::Player(player) => {
+                    Facts::by("mark_gained", Who::ActingPlayer, player)
+                }
+                ActionSubject::Object(object) => Facts::of("mark_gained", Role::Subject, object),
+            },
             Self::Attacks { attacker, .. } => Facts {
                 players: controller
                     .with(Who::AttackingPlayer, true)
@@ -281,18 +310,11 @@ impl EventPattern {
                 let attacked = (defender.as_ref())
                     .filter(|test| *per_defender && test.planeswalker_controller.is_none())
                     .and_then(|test| test.player.as_ref());
-                let host = PlayerExpr::Is {
-                    who: Ref::AttachedPlayer,
-                };
                 Facts {
                     object: Some(attackers),
                     amount: including.is_none(),
                     players: Players::of(&[Who::AttackingPlayer])
-                        .with(Who::DefendingPlayer, attacked.is_some())
-                        .with(
-                            Who::AttackingOpponent,
-                            matches!(attacked, Some(AttackPlayerTest::Player { who }) if *who == host),
-                        ),
+                        .with(Who::DefendingPlayer, attacked.is_some()),
                     ..Facts::by("attack_declaration", Who::AttackingPlayer, player).in_combat()
                 }
             }
@@ -305,7 +327,7 @@ impl EventPattern {
             Self::AttacksWithGreaterPower { attacker } => {
                 Facts::of("attacks_with_greater_power", Role::Attacked, attacker).in_combat()
             }
-            Self::AttacksUnblocked { attacker } => Facts {
+            Self::AttacksUnblocked { attacker, .. } => Facts {
                 players: controller.with(Who::DefendingPlayer, true),
                 ..Facts::of("attacks_unblocked", Role::Attacked, attacker).in_combat()
             },
@@ -329,11 +351,20 @@ impl EventPattern {
                 gate: false,
                 ..Facts::of("copy", Role::CastSpell, spell)
             },
-            Self::Activates { player, source, .. } => Facts {
-                object: Some(source),
-                gate: false,
-                ..Facts::by("activates", Who::ActivatingPlayer, player)
-            },
+            Self::Activates { player, source, .. } => {
+                let mut facts = Facts {
+                    object: Some(source),
+                    players: controller.with(Who::ActivatingPlayer, true),
+                    gate: false,
+                    ..Facts::by("activates", Who::ActivatingPlayer, player)
+                        .supplying(Role::AbilitySource, source)
+                };
+                // CR 113.6: an ability of a card elsewhere can be activated.
+                if let Some(source) = &mut facts.objects[0] {
+                    source.battlefield = false;
+                }
+                facts
+            }
             Self::ManaSpent { spell } => Facts {
                 players: Players::default(),
                 ..Facts::of("mana_spent", Role::CastSpell, spell)
@@ -373,7 +404,7 @@ impl EventPattern {
                 amount: true,
                 ..Facts::by("loses_life", Who::ActingPlayer, player)
             },
-            Self::Sacrifices { player, object } => Facts {
+            Self::Sacrifices { player, object, .. } => Facts {
                 player: Some(player),
                 players: controller.with(Who::ActingPlayer, true),
                 ..Facts::of("sacrifices", Role::Sacrificed, object).back()
@@ -433,7 +464,7 @@ impl EventPattern {
                     successor: to.is_some_and(HistoryZone::is_graveyard),
                     // CR 603.2c, 603.10a: one card filter and one observer
                     // view.
-                    groups: if not_from.is_none() && object.0.contains(&Atom::NotToken) {
+                    groups: if not_from.is_none() && object.asks_nontoken() {
                         BY_EVENT
                     } else {
                         NOT_GROUPED
@@ -475,7 +506,9 @@ impl EventPattern {
                 Facts {
                     object: Some(object),
                     players: Players::default().with(Who::ControllerOfEventObject, of_attacker),
-                    ..Facts::of("blocking_pair", Role::CombatCounterpart, other).in_combat()
+                    ..Facts::of("blocking_pair", Role::Subject, object)
+                        .supplying(Role::CombatCounterpart, other)
+                        .in_combat()
                 }
             }
             Self::IsDealtDamage { object, kind } => Facts {
@@ -544,9 +577,14 @@ impl EventPattern {
                 }
             }
             Self::Grouped { pattern, by } => {
-                let damage =
-                    (pattern.alternatives()).any(|leaf| matches!(leaf, Self::DealsDamage { .. }));
-                pattern.facts().grouped(*by, damage)
+                // Its members are no count of damage or of counters.
+                let uncounted = (pattern.alternatives()).any(|leaf| {
+                    matches!(
+                        leaf,
+                        Self::DealsDamage { .. } | Self::CountersChanged { .. }
+                    )
+                });
+                pattern.facts().grouped(*by, uncounted)
             }
             Self::AnyOf { first, second } => {
                 let groups = if self

@@ -3,15 +3,18 @@
 //! `manifest.json` is that profile's `catalog_sha256`.
 use crate::start::MatchStart;
 use mtg_contracts::{
-    Catalog, Color, Sha256Sink, SourceProvenance,
+    Catalog, Color, Sha256Sink,
     bulk_catalog::{
         ARCHIVE_MAX_RECORDS, BulkArtifact, BulkManifest, MANIFEST_MAX_BYTES, ProvenanceText,
         read_bulk_file, read_card_names,
     },
     card_names::CardNames,
+    format::FormatId,
     strict_read,
 };
-use mtg_core::{DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
+use mtg_core::{
+    CardGapCode, DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -60,10 +63,14 @@ pub fn card_names() -> Result<&'static CardNames, String> {
 }
 
 /// Each deck passes the dynamic inspection: every card executes, and the deck
-/// is Commander-legal.
-fn admissible(artifact: &BulkArtifact, decks: &mtg_core::Seats<Decklist>) -> Result<(), String> {
+/// is legal in the format.
+fn admissible(
+    artifact: &BulkArtifact,
+    format: FormatId,
+    decks: &mtg_core::Seats<Decklist>,
+) -> Result<(), String> {
     for (seat, deck) in decks.iter().enumerate() {
-        let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
+        let inspection = inspect_dynamic_deck(artifact, format, &rows(deck, &[]));
         if !inspection.admissible() {
             return Err(format!(
                 "seat {seat} deck is not admissible: {} cards, {} deck issues",
@@ -91,21 +98,45 @@ pub fn project(pin: Option<&str>, start: &MatchStart) -> Result<Catalog, String>
     projection(&load(&directory, pin)?, &directory, start)
 }
 
-/// A bot's precon: each main-deck card the engine cannot play becomes a basic
-/// land of the commander's colour identity, taking the colours in turn in
-/// WUBRG order, or Wastes for a colourless commander. A deck whose commander
-/// cannot be inspected is left for admission to refuse.
-pub fn fill(artifact: &BulkArtifact, deck: &mut Decklist) -> Result<(), String> {
-    let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
-    let Some(identity) = inspection.commander_color_identity else {
-        return Ok(());
+/// A bot's deck: each main-deck card that is legal but the engine cannot play
+/// becomes a basic land of the commanders' colour identity, or of the colours
+/// of the deck's own cards where the format has no commanders, taking the
+/// colours in turn in WUBRG order, or Wastes for none. An illegal card stays
+/// for admission to refuse, as does a deck whose commander cannot be inspected
+/// and a card in more copies than the format's number: only a compiled card
+/// tells whether its text allows them (CR 100.2a). A sideboard only loses such
+/// cards: nothing has to take their place.
+pub fn fill(
+    artifact: &BulkArtifact,
+    format: FormatId,
+    deck: &mut Decklist,
+    sideboard: &mut Vec<DeckEntry>,
+) -> Result<(), String> {
+    let inspection = inspect_dynamic_deck(artifact, format, &rows(deck, sideboard));
+    let identity = match (&format.commanders, inspection.commander_color_identity) {
+        (None, _) => {
+            let known = deck
+                .cards
+                .iter()
+                .filter_map(|c| artifact.lookup(&c.oracle_id));
+            known
+                .flat_map(|row| row.facts.color_identity.clone())
+                .collect()
+        }
+        (Some(_), Some(identity)) => identity,
+        (Some(_), None) => return Ok(()),
     };
     let removed = inspection
         .card_gaps
         .iter()
-        .filter(|gap| gap.role == DeckRole::Main)
+        .filter(|gap| {
+            matches!(gap.role, DeckRole::Main | DeckRole::Sideboard)
+                && gap.quantity <= u64::from(format.copies)
+                && gap.issues.iter().all(|issue| only_unplayable(issue.code))
+        })
         .map(|gap| gap.oracle_id.as_str())
         .collect::<BTreeSet<_>>();
+    sideboard.retain(|row| !removed.contains(row.oracle_id.as_str()));
     let mut count = 0;
     let mut cards = BTreeMap::new();
     for row in &deck.cards {
@@ -155,18 +186,35 @@ pub fn fill(artifact: &BulkArtifact, deck: &mut Decklist) -> Result<(), String> 
     Ok(())
 }
 
-pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
-    deck.cards
-        .iter()
-        .map(|row| DynamicDeckEntry {
-            oracle_id: row.oracle_id.clone(),
-            quantity: row.count,
-            role: if deck.commanders.contains(&row.oracle_id) {
-                DeckRole::Commander
-            } else {
-                DeckRole::Main
-            },
-        })
+/// The card doesn't compile, or is newer than the catalog; its deck is legal with it.
+fn only_unplayable(code: CardGapCode) -> bool {
+    use CardGapCode as C;
+    matches!(
+        code,
+        C::ArchiveMissing
+            | C::ArchiveExcluded
+            | C::Unparsed
+            | C::CompilerUnsupported
+            | C::CompilerInvalid
+            | C::CopyCapacityUnreviewed
+    )
+}
+
+pub fn rows(deck: &Decklist, sideboard: &[DeckEntry]) -> Vec<DynamicDeckEntry> {
+    let entry = |row: &DeckEntry, role| DynamicDeckEntry {
+        oracle_id: row.oracle_id.clone(),
+        quantity: row.count,
+        role,
+    };
+    let main = deck.cards.iter().map(|row| {
+        let role = if deck.commanders.contains(&row.oracle_id) {
+            DeckRole::Commander
+        } else {
+            DeckRole::Main
+        };
+        entry(row, role)
+    });
+    main.chain(sideboard.iter().map(|row| entry(row, DeckRole::Sideboard)))
         .collect()
 }
 
@@ -196,7 +244,7 @@ pub fn projection_indexed(
     let bulk = artifact.catalog().catalog();
     let mut catalog = match start {
         MatchStart::Decks { config, .. } => {
-            admissible(artifact, &config.decks)?;
+            admissible(artifact, config.format, &config.decks)?;
             let rows = config.decks.iter().flat_map(|deck| &deck.cards);
             let ids: BTreeSet<_> = rows.map(|row| row.oracle_id.as_str()).collect();
             let definitions = ids
@@ -295,26 +343,7 @@ impl ProvenanceIndex {
                 .map_err(|e| format!("provenance read failed: {e}"))?;
             let slice = std::str::from_utf8(&buf).map_err(|_| "invalid provenance UTF-8")?;
             let text: ProvenanceText = strict_read(slice)?;
-            let faces = 1 + usize::from(definition.back_face.is_some());
-            if text.oracle_id != definition.oracle_id || text.abilities_json.len() != faces {
-                return Err(format!(
-                    "bulk provenance does not match {}",
-                    definition.oracle_id
-                ));
-            }
-            let mut abilities = text.abilities_json.into_iter();
-            let mut fill = |p: &mut SourceProvenance| {
-                if !p.source_json.is_empty() || !p.abilities_json.is_empty() {
-                    return Err("bulk catalog definition is not detached".to_owned());
-                }
-                p.source_json.clone_from(&text.source_json);
-                p.abilities_json = abilities.next().unwrap_or_default();
-                Ok(())
-            };
-            fill(&mut definition.provenance)?;
-            if let Some(back) = &mut definition.back_face {
-                fill(&mut back.provenance)?;
-            }
+            text.attach(definition)?;
         }
         Ok(())
     }

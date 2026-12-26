@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { liveSelection, type PlayMenuItem, type PlayMenuTarget, type PlaySettings } from './play-adapter.ts';
 import type { PlayTipAt } from './play-context.ts';
 import { QUIET_FROM, useDragControl } from './play-drag.tsx';
-import { markGroups, type PlayEffect } from './play-effect-model.ts';
-import { attachmentTree } from './play-groups.ts';
+import { markGroups, effectSources, type PlayEffect } from './play-effect-model.ts';
+import { attachmentTree, decodeHandles } from './play-groups.ts';
 import type { PlayCard, PlaySeat, PlayTableModel } from './play-model.ts';
 import { preloadFaces } from './PlayCardFace.tsx';
 import type { PreviewDock } from './PlayPreview.tsx';
@@ -99,9 +99,10 @@ export function useTableControls({ model, view, actable, selected, onSelectionCh
 }
 
 /** Hover preview timing, pointer-focus handoff, drag control and post-menu refocus. */
-export function useTableHover({ root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver }: {
+export function useTableHover({ root, model, cards, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver }: {
   root: RefObject<HTMLDivElement | null>;
   model: PlayTableModel;
+  cards: ReadonlyMap<string, PlayCard>;
   settings: PlaySettings;
   setShown: (shown: Hovered | null) => void;
   timer: RefObject<ReturnType<typeof setTimeout> | null>;
@@ -114,9 +115,9 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
   // The element the host's hotkey target came from, so a target that leaves
   // the table (or a grouped slot that changes handle) stops being one.
   const target = useRef<{ id: string; element: HTMLElement } | null>(null);
-  // The seat a pointed-at or focused attacker attacks, or that a card is
-  // attached to, lights at once.
-  const [lit, setLit] = useState<string | null>(null);
+  // The seats a pointed-at or focused stack of attackers attacks, or that a card is
+  // attached to, light at once.
+  const [lit, setLit] = useState<readonly string[] | null>(null);
   const textCards = useRef(settings.textCards);
   textCards.current = settings.textCards;
   // Where the pointer lay still while something else came under it (a bar
@@ -149,10 +150,11 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     for (const type of types) win.addEventListener(type, heard, true);
     return () => { for (const type of types) win.removeEventListener(type, heard, true); };
   }, []);
-  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number) => {
+  const hover = useCallback((card: PlayCard | null, element: HTMLElement | null, reference?: boolean, covered?: number, seats?: readonly string[]) => {
     if (timer.current) clearTimeout(timer.current);
     waiting.current = null;
-    setLit(card?.attack?.seat ?? card?.enchanting?.seat ?? null);
+    const seat = card?.attack?.seat ?? card?.enchanting?.seat;
+    setLit(seats?.length ? seats : seat === undefined ? null : [seat]);
     target.current = card && element ? { id: card.id, element } : null;
     hoverChange.current?.(card?.id ?? null);
     const close = () => {
@@ -164,7 +166,7 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
     if (!textCards.current) preloadFaces(card);
     // A card that came under a still pointer shows once the pointer moves; one with focus, or in the shown one's place, at once.
     if (still.current && element !== shownRef.current?.element && !(element.closest('[data-play-slot]') ?? element).contains(element.ownerDocument.activeElement)) {
-      waiting.current = () => hover(card, element, reference, covered);
+      waiting.current = () => hover(card, element, reference, covered, seats);
       return close();
     }
     const crossing = element !== shownRef.current?.element && behindChips(root.current, element);
@@ -212,6 +214,11 @@ export function useTableHover({ root, model, settings, setShown, timer, showing,
       hoverChange.current?.(null);
       setLit(null);
       setShown(null);
+    } else if (t && lit) {
+      // A stack keeps its element as a token leaves it.
+      const stack = decodeHandles(t.element.closest<HTMLElement>('[data-play-slot]')?.dataset.playIds).flatMap((id) => cards.get(id) ?? []);
+      const seats = [...new Set(stack.flatMap((card) => card.attack?.seat ?? card.enchanting?.seat ?? []))];
+      if (stack.length && seats.join() !== [...new Set(lit)].join()) setLit(seats.length ? seats : null);
     }
   });
 
@@ -247,7 +254,7 @@ export function useTableEffects({ root, model, settings, highlight }: {
   const effectLit = useMemo(() => {
     if (!lighting) return undefined;
     const roles = new Map<string, 'source' | 'target'>((lighting.cards ?? []).map((id) => [id, 'target']));
-    if (lighting.source.id) roles.set(lighting.source.id, 'source');
+    for (const id of effectSources(lighting)) roles.set(id, 'source');
     return (id: string) => roles.get(id);
   }, [lighting]);
   // Effect marks, while the host shows them: per card and per seat. A

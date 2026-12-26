@@ -144,7 +144,12 @@ fn viewer_reason(
         Reason::Replacement { affected } => Reason::Replacement {
             affected: affected.and_then(|entity| txn.player_entity(viewer, entity).ok()),
         },
-        Reason::AttackDestination => Reason::AttackDestination,
+        Reason::AttackDestination { token, previous } => Reason::AttackDestination {
+            token,
+            previous: (previous.into_iter())
+                .filter_map(|defender| txn.player_entity(viewer, defender).ok())
+                .collect(),
+        },
         Reason::OrderTriggers => Reason::OrderTriggers,
         Reason::OrderCosts => Reason::OrderCosts,
         Reason::OpeningHand {
@@ -159,7 +164,7 @@ fn viewer_reason(
         Reason::Sacrifice => Reason::Sacrifice,
         Reason::SacrificeCost => Reason::SacrificeCost,
         Reason::ChosenObjectCost { action } => Reason::ChosenObjectCost {
-            action: action.map_counter(|c| mtg_view::counter_kind_label(&c)),
+            action: action.map_counter(|c| c.name()),
         },
         Reason::ForcedSacrifice => Reason::ForcedSacrifice,
         Reason::ChooseForEach { member, types } => Reason::ChooseForEach {
@@ -171,7 +176,7 @@ fn viewer_reason(
         Reason::AnnounceX => Reason::AnnounceX,
         Reason::CounterRemovalCost { source, counter } => Reason::CounterRemovalCost {
             source: object(source)?,
-            counter: mtg_view::counter_kind_label(&counter),
+            counter: counter.name(),
         },
         Reason::LegendRule { previous } => Reason::LegendRule {
             previous: previous.into_iter().map(object).collect::<Result<_, _>>()?,
@@ -196,7 +201,6 @@ fn viewer_reason(
         },
         Reason::ResolveDiscard => Reason::ResolveDiscard,
         Reason::SearchLibrary => Reason::SearchLibrary,
-        Reason::SearchSplitBattlefield => Reason::SearchSplitBattlefield,
         Reason::ChooseInspected => Reason::ChooseInspected,
         Reason::SeparatePiles => Reason::SeparatePiles,
         Reason::ResolveCardChoice => Reason::ResolveCardChoice,
@@ -215,6 +219,10 @@ fn viewer_candidate(
     candidate: Candidate<Rules>,
 ) -> Result<Candidate<Viewer>, String> {
     let handle = |o| txn.handle_for(viewer, o);
+    let named = |under: Option<mtg_view::Under<ObjectId>>| {
+        let mapped = under.map(|under| under.try_map(|id| handle(*id)));
+        mapped.transpose()
+    };
     Ok(match candidate {
         Candidate::Object { object } => Candidate::Object {
             object: handle(object)?,
@@ -248,10 +256,12 @@ fn viewer_candidate(
                 ReplacementOption::Move {
                     destination,
                     grants_play,
+                    shuffles,
                     effect,
                 } => ReplacementOption::Move {
                     destination,
                     grants_play,
+                    shuffles,
                     effect: (effect.map(|effect| txn.effect_handle(viewer, &effect)))
                         .transpose()?,
                 },
@@ -266,7 +276,7 @@ fn viewer_candidate(
         Candidate::LandType { kind } => Candidate::LandType { kind },
         Candidate::Parity { odd } => Candidate::Parity { odd },
         Candidate::CounterKind { counter } => Candidate::CounterKind {
-            counter: mtg_view::counter_kind_label(&counter),
+            counter: counter.name(),
         },
         Candidate::CardType { kind } => Candidate::CardType {
             kind: mtg_view::card_type_name_label(kind),
@@ -282,7 +292,8 @@ fn viewer_candidate(
                 }
                 ManaAbilityIdentity::Printed { index } => ManaAbilityIdentity::Printed { index },
                 ManaAbilityIdentity::Granted { grant } => ManaAbilityIdentity::Granted {
-                    grant: grant.try_map_handles(handle, |e| txn.effect_handle(viewer, &e))?,
+                    grant: grant
+                        .try_map_handles(handle, |e| txn.effect_handle(viewer, &e.into()))?,
                 },
             },
         },
@@ -310,8 +321,9 @@ fn viewer_candidate(
                 Action::Cast { card } => Action::Cast {
                     card: handle(card)?,
                 },
-                Action::PlayLand { object } => Action::PlayLand {
+                Action::PlayLand { object, under } => Action::PlayLand {
                     object: handle(object)?,
+                    under: named(under)?,
                 },
                 Action::CastBackFace { card } => Action::CastBackFace {
                     card: handle(card)?,
@@ -319,13 +331,14 @@ fn viewer_candidate(
                 Action::CastFused { card } => Action::CastFused {
                     card: handle(card)?,
                 },
-                Action::CastGranted { card, face, source } => Action::CastGranted {
+                Action::CastGranted { card, face, under } => Action::CastGranted {
                     card: handle(card)?,
                     face,
-                    source: source.map(handle).transpose()?,
+                    under: named(under)?,
                 },
-                Action::CastFaceDown { card } => Action::CastFaceDown {
+                Action::CastFaceDown { card, under } => Action::CastFaceDown {
                     card: handle(card)?,
+                    under: named(under)?,
                 },
                 Action::TurnFaceUp { object, route } => Action::TurnFaceUp {
                     object: handle(object)?,
@@ -338,15 +351,17 @@ fn viewer_candidate(
                     permanent: handle(permanent)?,
                     half,
                 },
-                Action::PlayLandBackFace { object } => Action::PlayLandBackFace {
+                Action::PlayLandBackFace { object, under } => Action::PlayLandBackFace {
                     object: handle(object)?,
+                    under: named(under)?,
                 },
                 Action::ActivateMana { object } => Action::ActivateMana {
                     object: handle(object)?,
                 },
                 Action::ActivateAbility { object, ability } => Action::ActivateAbility {
                     object: handle(object)?,
-                    ability: ability.try_map_handles(handle, |e| txn.effect_handle(viewer, &e))?,
+                    ability: ability
+                        .try_map_handles(handle, |e| txn.effect_handle(viewer, &e.into()))?,
                 },
             },
         },

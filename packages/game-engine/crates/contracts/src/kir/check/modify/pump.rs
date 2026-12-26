@@ -1,6 +1,6 @@
 //! Resolving power/toughness pumps, base-stat reads, and P/T switches.
 use crate::kir::check::{KirError, Read, Tiers, Walk, unaudited};
-use crate::kir::{Amount, Context, EventObjectRole, Ref, SetExpr, ZoneExpr};
+use crate::kir::{Amount, Context, EventObjectRole, Past, Ref, SetExpr, ZoneExpr};
 
 impl Walk<'_, '_> {
     /// CR 208.3a, 611.2c, 613.4c, 514.2: a signed P/T change captures the
@@ -33,8 +33,12 @@ impl Walk<'_, '_> {
                     true => Ok(Tiers::ALL),
                     false => unaudited("pump target domain"),
                 },
-                SetExpr::EventMembers {
-                    role: EventObjectRole::Attacked,
+                SetExpr::Past {
+                    of:
+                        Past::Event {
+                            role: EventObjectRole::Attacked,
+                        },
+                    ..
                 } => Ok(Tiers::EXECUTES),
                 // CR 608.2b: each announced permanent still legal as the
                 // effect begins ("they each get").
@@ -55,6 +59,7 @@ impl Walk<'_, '_> {
                     self.reads(&ZoneExpr::Battlefield, filter)
                         .map(|()| Tiers::EXECUTES)
                 }
+                set if self.earlier_permanents(set) => Ok(Tiers::EXECUTES),
                 _ => unaudited("pump set"),
             };
         }

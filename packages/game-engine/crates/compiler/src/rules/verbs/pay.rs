@@ -2,7 +2,8 @@
 //! that later words read.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::compose::control::{any_player, printed_price};
+use crate::compose::control::asked;
+use crate::compose::costs::resolving;
 use crate::references::PrintedX;
 
 pub(super) fn lower(
@@ -14,46 +15,28 @@ pub(super) fn lower(
         return any_mana(cx, s, pay);
     }
     let refused = |detail| step("pay-cost", detail);
-    reads_only(
-        s,
-        &[
-            "who",
-            "optional",
-            "decidedBy",
-            "costs",
-            "variableConstraints",
-            "times",
-        ],
-    )?;
+    reads_besides_offer(s, &["who", "costs", "variableConstraints", "times"])?;
     if pay.decided_by.as_ref().is_some_and(|by| *by != pay.who) {
         return Err(refused("decider"));
     }
     let who = payer(cx, &pay.who)?;
-    // CR 107.3: the payment's X, and the name under which the sentence that
-    // reads it finds it.
-    let named = price_x(cx, s)?;
-    let (id, x) = named.unzip();
+    let x = price_x(cx, s)?;
     let mut times = None;
     let price = if pay.times.is_some() {
         // CR 107.3f: the payer's X is how often it is paid.
         let x = x.ok_or_else(|| refused("times"))?;
         times = Some(kir::CostN::X);
-        let mut price = printed_price(&pay.costs, None)?;
+        let mut price = resolving(&mut at(cx), &pay.costs, None, None)?;
         price.0.iter_mut().for_each(|cost| cost.x = Some(x.clone()));
         price
     } else if x.is_none()
-        && let Some(bound) = cx.x.clone()
+        && let Some(bound) = cx.bound_x()?
     {
-        cx.x_consumed = true;
-        printed_price(&pay.costs, Some(kir::CostX::Is(bound)))?
+        resolving(&mut at(cx), &pay.costs, None, Some(kir::CostX::Is(bound)))?
     } else {
-        match pay.costs.as_slice() {
-            [ast::Cost::Sacrifice(cost)] if x.is_none() => sacrifice(cx, &cost.what)?,
-            costs => printed_price(costs, x)?,
-        }
+        resolving(&mut at(cx), &pay.costs, None, x)?
     };
-    // CR 118.3c: no one is made to pay mana.
-    let must = pay.optional.is_none() && price.0.iter().all(|cost| cost.mana.is_none());
+    let must = pay.optional.is_none();
     let node = kir::Node::Pay(kir::Pay {
         who,
         price,
@@ -62,10 +45,7 @@ pub(super) fn lower(
         first: false,
     });
     Ok(Instruction::Kernel {
-        node: match id {
-            Some(id) => node.keep(id),
-            None => node,
-        },
+        node,
         source_block: cx.source_block,
     })
 }
@@ -96,9 +76,17 @@ pub(super) fn object(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction
 }
 
 fn payer(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-    match any_player(who, cx.context) {
+    match asked(who, cx.context) {
         Some(group) => Ok(group),
-        None => pilot_player(cx, who),
+        None => cx.doer(who),
+    }
+}
+
+fn at<'a, 'b>(cx: &'a mut StepCx<'b>) -> super::amounts::Step<'a, 'b> {
+    super::amounts::Step {
+        cx,
+        subject: None,
+        mover: None,
     }
 }
 
@@ -109,10 +97,8 @@ fn sacrifice(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<kir::Price, F
         return source(cx, kir::Act::Sacrifice, what);
     }
     let what = Box::new(what.clone());
-    printed_price(
-        &[ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }))],
-        None,
-    )
+    let cost = ast::Cost::Sacrifice(Box::new(ast::CostSacrifice { what }));
+    resolving(&mut at(cx), &[cost], None, None)
 }
 
 /// CR 400.7: the source itself, while it is on the battlefield.
@@ -129,31 +115,25 @@ fn source(
 }
 
 /// CR 107.3c, 107.3f, 608.2h: the X the payment `s` prints, for the sentence
-/// after it. That operand announces no target and reads no earlier step.
-fn price_x(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<(u32, kir::CostX)>, Failure> {
+/// after it. That operand announces no target.
+fn price_x(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<kir::CostX>, Failure> {
     let Some(printed) = crate::references::printed_x(s) else {
         return Ok(None);
     };
     let targets = cx.program.targets.len();
     let mut lower = |amount: &ast::Amount| {
         let lowered = cx.number(amount)?;
-        if kir::amount_reads_past(&lowered) {
-            return Err(operand("price_x", "linked_result_lifetime"));
-        }
         if contains_x(&lowered) || cx.program.targets.len() != targets {
             return Err(operand("price_x", variant(amount)));
         }
         Ok(lowered)
     };
-    let value = match printed {
+    Ok(Some(match printed {
         PrintedX::Chosen(most) => kir::CostX::Chosen {
             most: most.map(|most| lower(&most)).transpose()?,
         },
         PrintedX::Is(amount) => kir::CostX::Is(lower(&amount)?),
-    };
-    let id = cx.vars.names.next();
-    crate::references::keep_x(s, id);
-    Ok(Some((id, value)))
+    }))
 }
 
 /// CR 107.3f, 608.2c: "[Starting with you, each player | you] may pay any
@@ -164,10 +144,7 @@ fn any_mana(
     pay: &ast::EffectPayCost,
 ) -> Result<Instruction, Failure> {
     let refused = |detail| step("pay-cost", detail);
-    reads_only(
-        s,
-        &["who", "optional", "decidedBy", "startingWith", "costs"],
-    )?;
+    reads_besides_offer(s, &["who", "startingWith", "costs"])?;
     let [ast::Cost::ManaAmount(mana)] = pay.costs.as_slice() else {
         return Err(refused("cost"));
     };
@@ -182,11 +159,11 @@ fn any_mana(
     }
     let from_you = match pay.starting_with.as_deref() {
         None => false,
-        Some(who) if pilot_player(cx, who)?.is_you() => true,
+        Some(who) if cx.doer(who)?.is_you() => true,
         Some(_) => return Err(refused("starting_with")),
     };
     let payment = |payer| kir::Node::Pay(kir::Pay::any_mana(payer));
-    let node = match pilot_player(cx, &pay.who)? {
+    let node = match cx.doer(&pay.who)? {
         you if you.is_you() && !from_you => payment(you),
         players @ PlayerExpr::EachPlayer => {
             let member = cx.vars.bind();
@@ -223,7 +200,7 @@ pub(super) fn paid(
         .map(|(at, _)| at)
         .ok_or_else(refused)?;
     // What each payer paid alone is not kept.
-    if paid.who.is_some() || paid.scope != ast::AmountVariantLifeChangeScope::ThisWay {
+    if paid.who.is_some() || paid.scope != ast::ObjectRelationEventResultScope::ThisWay {
         return Err(refused());
     }
     Ok(Amount::Var {

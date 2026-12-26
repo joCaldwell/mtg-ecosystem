@@ -4,16 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mtg_contracts::{
     Definition, Duration, KeywordAbility, KeywordList, StaticAbility,
-    kir::{Amount, ChoiceBy, Cond, CounterKind, PermissionRider, Scope, StaticEffect},
+    kir::{Amount, ChoiceBy, Cond, CounterKind, Scope, StaticEffect},
 };
 
 use super::{CopyAdditions, EntryCopy, EntryModifiers, ProspectiveEntry, ProspectiveEntryState};
 use crate::engine::{
     Binder, CopiedValues, CopyEnd, FaceDown, Object, ObjectId, PlayerId, Quantity, ResolvedChange,
     ResolvedEffectKind, RuleError, RulesTxn, StackInstance, TargetEntity, Zone, condition,
-    copiable_identity, effects, history_query, kir, replacement, spell_gifts, tokens,
+    copiable_identity, effects, history_query, kir, replacement, tokens,
 };
-use crate::query::GrantedRef;
 
 impl RulesTxn {
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
@@ -294,16 +293,14 @@ fn apply_entry_replacements(
             .copied_definition(entrant.id, None, entrant.copy.as_ref())?
             .characteristics()?;
         for row in extra {
-            if copied.has_type(row.if_type) {
+            let is = (row.only.as_ref())
+                .is_none_or(|only| only.matches_characteristics(&copied) == Some(true));
+            if is {
                 let amount = row
-                    .entry
                     .amount
                     .as_fixed()
                     .ok_or("entry-copy counters are a fixed count")?;
-                counters
-                    .entry(row.entry.counter.clone())
-                    .or_default()
-                    .add(amount);
+                counters.entry(row.counter.clone()).or_default().add(amount);
             }
         }
         entrant.tapped |= tapped;
@@ -311,7 +308,9 @@ fn apply_entry_replacements(
     let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
     let rules = replacement::entry_rules(txn, entrant, token, definition, cast)?;
     entrant.tapped |= rules.tapped;
-    entrant.designations.prepared |= rules.prepared;
+    for mark in rules.marks {
+        entrant.marks.give(mark);
+    }
     // CR 306.5b: intrinsic loyalty is independent of printed abilities.
     if let Some(loyalty) = &definition.characteristics.loyalty {
         counters
@@ -321,7 +320,17 @@ fn apply_entry_replacements(
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
-    for (kind, count) in modifiers.counters.iter().chain(&modifiers.given) {
+    let given = match modifiers.counted {
+        Some(only) if !modifiers.counters.is_empty() => {
+            let entering = txn.prospective_entry(entrant, token)?.characteristics;
+            match only.matches_characteristics(&entering) {
+                Some(true) => modifiers.counters,
+                _ => &[],
+            }
+        }
+        _ => modifiers.counters,
+    };
+    for (kind, count) in given.iter().chain(&modifiers.given) {
         counters.entry(kind.clone()).or_default().add(count);
     }
     // CR 400.7d, 707.10: only the cast spell that became this permanent
@@ -333,17 +342,14 @@ fn apply_entry_replacements(
             ));
         }
         // CR 614.1c: what its permission says of the spell cast.
-        for rider in (spell.permission()).map_or(&[][..], |id| txn.permission_riders(id)) {
-            if let PermissionRider::EntryCounters {
-                counter,
-                count,
-                spell: filter,
-            } = rider
-                && spell_gifts::SpellCast::of(txn, spell)?
-                    .is_some_and(|cast| cast.reaches(None, filter))
-            {
-                (counters.entry(counter.clone()).or_default())
-                    .add(&Quantity::from(i64::from(*count)));
+        for does in crate::engine::casting::follows(txn, spell)? {
+            entrant.tapped |= does.tapped();
+            for given in does.counters() {
+                let amount = given
+                    .amount
+                    .as_fixed()
+                    .ok_or("a fixed number of counters")?;
+                (counters.entry(given.counter.clone()).or_default()).add(amount);
             }
         }
         // CR 106.6a, 614.12: each rider of the mana spent to cast it is
@@ -432,17 +438,15 @@ fn given_entry_statics(
                     && changes.iter().any(|c| matches!(c, ResolvedChange::GrantAbility { .. })))
         })
     };
-    if !summary.unresolved && !summary.grants_entry && !of_spell() {
+    if !summary.unresolved && !summary.gives_statics && !of_spell() {
         return Ok(vec![]);
     }
     let preview = entry_preview(txn, entrant, token)?;
-    let given = preview.granted_abilities(entrant.id, None)?;
-    Ok(given
+    Ok(preview
+        .given_to_entrant(entrant)?
         .into_iter()
-        .filter_map(|(_, ability)| match ability {
-            GrantedRef::Static(a) if a.held_keywords().is_none() => Some(a.clone()),
-            _ => None,
-        })
+        .filter(|held| held.effect().replaces_only_own_entry())
+        .map(|held| held.ability.clone())
         .collect())
 }
 
@@ -462,7 +466,7 @@ pub(in crate::engine) fn entry_counter_asks(
                 ability.effect,
                 StaticEffect::EntersWithCounters {
                     affects: Scope::Source,
-                    otherwise: Some(_),
+                    instead: true,
                     ..
                 }
             )
@@ -537,7 +541,7 @@ fn own_entry_statics(
             // CR 702.104a: or the player just chosen.
             let chooser = match &choice.chooser {
                 ChoiceBy::Decision { player, .. } if let Some(link) = player.answer_link() => {
-                    (txn.kept(entrant).player(link)).ok_or("no player was chosen on entry")?
+                    (txn.kept(&*entrant).player(link)).ok_or("no player was chosen on entry")?
                 }
                 _ => entrant.controller,
             };
@@ -553,16 +557,17 @@ fn own_entry_statics(
         false => &definition.static_abilities,
     };
     for (instance, ability) in printed.iter().chain(&given).enumerate() {
-        let instead;
+        let gained;
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
                 affects: Scope::Source,
                 kind,
                 amount,
                 condition,
-                otherwise,
+                keywords,
+                instead,
             } => {
-                instead = otherwise.as_ref();
+                gained = (keywords, *instead);
                 // CR 400.7d, 614.12: only this entrant's spell can supply a
                 // cast. Spell copies carry choices without a cast.
                 let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
@@ -577,14 +582,17 @@ fn own_entry_statics(
                     )
                 };
                 if let Some(Cond::ChoseWord { of, word }) = condition {
-                    if !txn.kept(entrant).has_word(of, word) {
+                    if !txn.kept(&*entrant).has_word(of, word) {
                         continue;
                     }
                 } else if let Some(condition) = condition {
-                    let (query, cmp, value, positive) = condition
-                        .entry_history_test()
-                        .ok_or("invalid entry counter condition")?;
-                    if condition::compare(&history(query)?, cmp, value) != positive {
+                    let holds = match condition.entry_history_test() {
+                        Some((query, cmp, value, positive)) => {
+                            condition::compare(&history(query)?, cmp, value) == positive
+                        }
+                        None => txn.entry_condition(entrant, condition)?,
+                    };
+                    if !holds {
                         continue;
                     }
                 }
@@ -607,32 +615,34 @@ fn own_entry_statics(
                         count.multiply(factor);
                         count
                     }
-                    _ => Binder::holding(entrant, effects::ReadAt::Now).amount(txn, amount)?,
+                    _ => Binder::holding(&*entrant, effects::ReadAt::Now).amount(txn, amount)?,
                 };
                 (kind, count)
             }
             _ => continue,
         };
         // CR 614.12a, 702.136b: each such ability asks before it enters.
-        if let Some(otherwise) = instead {
+        let (keywords, instead) = gained;
+        let mut taken = None;
+        if instead {
             let question = kir::EntryQuestion::Counters {
                 entrant: previous,
                 counter: kind.clone(),
                 count: count.clone(),
-                otherwise: otherwise.clone(),
+                otherwise: keywords.clone(),
                 instance: u32::try_from(instance).map_err(|_| "entry static limit")?,
             };
-            let kir::EntryAnswer::Counters { taken } =
+            let kir::EntryAnswer::Counters { taken: answer } =
                 txn.token_entry_answer(previous, entrant.controller, question)?
             else {
                 return Err("expected an answer about entry counters".into());
             };
-            if !taken {
-                entrant.entry_haste |= otherwise.has(KeywordAbility::Haste);
-                continue;
-            }
+            taken = Some(answer);
         }
-        if count > Quantity::zero() {
+        if taken != Some(true) {
+            entrant.entered_with.extend(keywords.iter().map(|k| k.name));
+        }
+        if taken != Some(false) && count > Quantity::zero() {
             counters.entry(kind.clone()).or_default().add(&count);
         }
     }

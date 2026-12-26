@@ -1,19 +1,24 @@
-//! CR 611.2a-c: a rule a resolving instruction installs (`Verb::InstallRule`)
-//! becomes one resolved effect per affected member. Its players are fixed as it is installed.
+//! CR 611.2a-c: a rule a resolving instruction makes (`Verb::InstallRule`)
+//! becomes one resolved effect, or one for each permanent it holds. What it
+//! names is fixed as it is made.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
+use crate::engine::combat::{BoundPlayer, LiveRule};
+use crate::engine::effects::RuleBound;
 use mtg_contracts::kir::{
-    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SetExpr, SpellRule,
-    SpellRuleGift, Until, Verb,
+    CombatRule, CombatSays, GameRule, PlayerExpr, Ref, Rule, Scope, SetExpr, SpellCasts,
+    SpellRuleGift, Subject, Until, Verb,
 };
 
 impl RulesTxn {
+    /// The stored effects a resolving `InstallRule` makes: none, one, or one
+    /// for each permanent it holds or player it waits for.
     #[inline]
     pub(in crate::engine) fn installed_rule_kinds(
         &self,
         frame: &Resolving,
         task: Option<&Task>,
-        rule: &InstallableRule,
+        rule: &Rule,
         until: &Until,
     ) -> Result<Vec<ResolvedEffectKind>, String> {
         installed_rule_kinds(self, frame, task, rule, until)
@@ -35,11 +40,12 @@ impl RulesTxn {
     pub(in crate::engine) fn kernel_install_rule(
         &mut self,
         frame: Resolving,
-        rule: &InstallableRule,
+        rule: &Rule,
         until: &Until,
         source_block: u32,
     ) -> Result<(), String> {
-        kernel_install_rule(self, frame, rule, until, source_block)
+        let kinds = self.installed_rule_kinds(&frame, None, rule, until)?;
+        self.commit_rule_effects(frame, kinds, until, source_block)
     }
 }
 
@@ -67,201 +73,243 @@ fn commit_rule_effects(
     }
 }
 
-/// CR 608.2h, 800.4a: a player rule affects the players its expression
-/// denotes now, in seat order, among those still in the game; with none,
-/// nothing is installed. A rules-changing effect is not locked to its
-/// first players (CR 611.2c), so the compiler admits only sets no game
-/// event can grow (`compiler/src/rules/verbs/install.rs`), where reading
-/// them once equals reading them live.
+/// CR 608.2h, 800.4a: a rule affects the players its expression denotes now,
+/// in seat order, among those still in the game; with none, nothing is made.
+/// A rules-changing effect is not locked to its first players (CR 611.2c),
+/// so the compiler admits only sets no game event can grow
+/// (`compiler/src/rules/verbs/install.rs`), where reading them once equals
+/// reading them live.
 fn installed_players(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,
-    player: &mtg_contracts::kir::PlayerExpr,
-) -> Result<Option<Vec<PlayerId>>, String> {
+    player: &PlayerExpr,
+) -> Result<Vec<PlayerId>, String> {
     let denoted = match control::denoted_players_in_frame(txn, frame, task, player)? {
-        mtg_contracts::kir::Resolved::Present(players) => players,
-        mtg_contracts::kir::Resolved::Absent(_) => vec![],
+        Resolved::Present(players) => players,
+        Resolved::Absent(_) => vec![],
     };
-    let players: Vec<PlayerId> = (txn.seating().all())
+    Ok((txn.seating().all())
         .filter(|player| denoted.contains(player) && txn.is_live(*player))
-        .collect();
-    Ok((!players.is_empty()).then_some(players))
+        .collect())
 }
 
 fn installed_rule_kinds(
     txn: &RulesTxn,
     frame: &Resolving,
     task: Option<&Task>,
-    rule: &InstallableRule,
+    printed: &Rule,
     until: &Until,
 ) -> Result<Vec<ResolvedEffectKind>, String> {
-    let kind = match rule {
-        InstallableRule::Player(PlayerRestriction { player, action }) => {
-            let players = installed_players(txn, frame, task, player)?.unwrap_or_default();
-            let kind = |players: &[PlayerId]| ResolvedEffectKind::PlayerRestriction {
-                players: players.to_vec(),
-                action: action.clone(),
-            };
-            // "During that player's next turn": each waits for their own.
-            let at_once = match until {
-                Until::DuringNextTurn => 1,
-                _ => players.len().max(1),
-            };
-            return Ok(players.chunks(at_once).map(kind).collect());
+    if !printed.admits(until) {
+        return Err("unaudited installed rule".into());
+    }
+    let (mut rule, mut bound) = (printed.clone(), RuleBound::default());
+    if let Some(player) = printed.player() {
+        bound.players = installed_players(txn, frame, task, player)?;
+        if bound.players.is_empty() {
+            return Ok(vec![]);
         }
-        InstallableRule::PlayerKeywords { player, keywords } => {
-            installed_players(txn, frame, task, player)?.map(|players| {
-                ResolvedEffectKind::PlayerKeywords {
-                    players,
-                    keywords: keywords.clone(),
-                }
-            })
-        }
-        InstallableRule::MaximumHandSize { player, change } => {
-            installed_players(txn, frame, task, player)?.map(|players| {
-                ResolvedEffectKind::MaximumHandSize {
-                    players,
-                    change: change.clone(),
-                }
-            })
-        }
-        InstallableRule::DamageCantBePrevented { event } => {
-            Some(ResolvedEffectKind::DamageCantBePrevented { kind: event.kind })
-        }
-        // CR 608.2b, 400.7, 701.35a: the saved legality is the printed
-        // filter's recheck as resolution starts, and the bound incarnation
-        // must still be on the battlefield; the ban then follows that
-        // incarnation whoever controls it.
-        InstallableRule::Activation(ActivationProhibition {
-            affects: Ref::Target { slot, member },
-            abilities,
-        }) => {
-            let entry = txn.entry(frame.stack_id)?;
-            let Some(object) = frame.legal_object(entry, TargetUse::of(slot, member)) else {
+    }
+    // CR 608.2d, 611.2d: keep the chosen quality, not the choice variable.
+    if let Rule::PlayerKeywords {
+        protection: Some(from),
+        ..
+    } = &mut rule
+        && let mtg_contracts::kir::ProtectionFrom::ChosenColors(of) = from
+    {
+        let Some(mtg_contracts::kir::PickedValue::Colors { colors }) =
+            task.and_then(|t| t.answer(of))
+        else {
+            return Err("missing chosen protection color".into());
+        };
+        *from = mtg_contracts::kir::ProtectionFrom::colors(colors.iter().copied());
+    }
+    match printed {
+        Rule::Combat { rules, .. } => {
+            bound.combat = combat_rules(txn, frame, task, rules)?;
+            if bound.combat.is_empty() {
                 return Ok(vec![]);
-            };
-            txn.is_battlefield_object(object)
-                .then_some(ResolvedEffectKind::ActivationProhibition {
-                    target: object,
-                    abilities: *abilities,
-                })
-        }
-        InstallableRule::Activation(_) => return Err("unaudited activation ban scope".into()),
-        // CR 608.2h, 611.2a, 800.4a: the caster is the one player the
-        // expression denotes now, while still in the game.
-        InstallableRule::SpellRule(rule @ SpellRule { caster, .. }) if rule.admitted() => {
-            let denoted = match control::denoted_players_in_frame(txn, frame, task, caster)? {
-                mtg_contracts::kir::Resolved::Present(players) => players,
-                mtg_contracts::kir::Resolved::Absent(_) => vec![],
-            };
-            match denoted.as_slice() {
-                [caster] if txn.is_live(*caster) => Some(ResolvedEffectKind::SpellRule {
-                    caster: *caster,
-                    spells: rule.spells.clone(),
-                    from: rule.from,
-                    next: rule.next,
-                    gives: match &rule.gives {
-                        SpellRuleGift::Trigger { .. } => SpellGift::Trigger {
-                            step: txn.grant_step(frame.stack_id, |step| {
-                                matches!(step, Verb::InstallRule {
-                                    rule: InstallableRule::SpellRule(own), ..
-                                } if own == rule)
-                            })?,
-                        },
-                        SpellRuleGift::CantBeCountered => SpellGift::CantBeCountered,
-                        SpellRuleGift::TapPayment { keyword } => {
-                            SpellGift::TapPayment { keyword: *keyword }
-                        }
-                        SpellRuleGift::AsThoughFlash => SpellGift::AsThoughFlash,
-                        SpellRuleGift::Cost(change) => SpellGift::Cost {
-                            change: change.by.clone(),
-                            times: (change.for_each.as_ref())
-                                .map(|by| Binder::resolving(txn, frame, None)?.amount(txn, by))
-                                .transpose()?
-                                .map(|times| times.max(Quantity::zero())),
-                        },
-                        SpellRuleGift::Option(_) => {
-                            return Err("unaudited installed cast option".into());
-                        }
-                    },
-                    spent_by: None,
-                }),
-                [_] | [] => None,
-                _ => return Err("installed spell grant names several casters".into()),
             }
         }
-        InstallableRule::SpellRule(_) => return Err("unaudited installed spell rule".into()),
-        // CR 608.2b-c, 400.7, 502.3: an announced permanent still legal, or
-        // the event's object or a member of an earlier step's set still on
-        // the battlefield, binds as installed; a departed one installs
-        // nothing.
-        InstallableRule::UntapSkip {
-            affects,
-            next,
-            yours,
+        Rule::Off {
+            what: GameRule::Replacement { event },
         } => {
-            let objects = match affects {
-                SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
-                SetExpr::One {
-                    object: Ref::Target { slot, member },
-                } => (frame.legal_object(txn.entry(frame.stack_id)?, TargetUse::of(slot, member)))
-                    .into_iter()
-                    .collect(),
-                SetExpr::One {
-                    object: Ref::EventObject { role },
-                } => txn
-                    .entry(frame.stack_id)?
-                    .kind
-                    .event_binding()?
-                    .live_object(txn, *role)?
-                    .into_iter()
-                    .collect(),
-                // CR 109.5, 400.7: the source as it was when activated.
-                SetExpr::One {
-                    object: Ref::Source,
-                } => vec![txn.entry(frame.stack_id)?.source_id()?],
-                SetExpr::Pool {
-                    pool: Ref::BoundVar { .. },
-                }
-                | SetExpr::Past { .. } => {
-                    let task = task.ok_or("missing acted objects")?;
-                    match txn.evaluated_objects(task, affects)? {
-                        mtg_contracts::kir::Resolved::Present(objects) => objects,
-                        mtg_contracts::kir::Resolved::Absent(_) => vec![],
-                    }
-                }
-                _ => return Err("unaudited untap skip scope".into()),
+            let named = replacement::bind(txn, frame, task, event.named(), event)?;
+            let Some(named) = named else {
+                return Ok(vec![]);
             };
-            let you = txn.entry(frame.stack_id)?.controller;
-            return Ok(objects
-                .into_iter()
-                .filter(|object| txn.is_battlefield_object(*object))
-                .map(|target| ResolvedEffectKind::UntapSkip {
-                    target,
-                    next: *next,
-                    of: yours.then_some(you),
+            bound.names = named;
+        }
+        Rule::SpellAbility(own) => match &own.gives {
+            SpellRuleGift::Trigger { .. } | SpellRuleGift::Option(_) => {
+                bound.step = Some(txn.grant_step(
+                    frame.stack_id,
+                    |step| matches!(step, Verb::InstallRule { rule, .. } if rule == printed),
+                )?);
+            }
+            SpellRuleGift::Cost(change) => {
+                bound.times = (change.for_each.as_ref())
+                    .map(|by| Binder::resolving(txn, frame, None)?.amount(txn, by))
+                    .transpose()?
+                    .map(|times| times.max(Quantity::zero()));
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+    let kind = |rule: &Rule, bound| ResolvedEffectKind::Rule {
+        rule: Box::new(rule.clone()),
+        bound: Box::new(bound),
+        spent_by: None,
+    };
+    match rule.subject_mut() {
+        Some(Subject::Live { scope, except, .. }) => {
+            // CR 608.2h: with the excepted creature gone, all are others.
+            bound.except = match except {
+                Some(object) => held_object(txn, frame, object)?,
+                None => None,
+            };
+            if let Scope::Matching { filter, .. } = scope {
+                *filter = txn.told_in_frame(frame, task, filter)?;
+            }
+        }
+        // CR 601.2c, 608.2b, 611.2c: each legal member still on the
+        // battlefield is bound alone.
+        Some(Subject::Held { what }) => {
+            let held = held_objects(txn, frame, task, what)?;
+            return Ok((held.into_iter())
+                .map(|object| {
+                    kind(
+                        printed,
+                        RuleBound {
+                            object: Some(object),
+                            ..bound.clone()
+                        },
+                    )
                 })
                 .collect());
         }
-        InstallableRule::CantBeReplaced { event } => {
-            let bound = crate::engine::replacement::bind(txn, frame, task, event.named(), event)?;
-            bound.map(|bound| ResolvedEffectKind::CantBeReplaced {
-                event: event.clone(),
-                bound,
-            })
-        }
-    };
-    Ok(kind.into_iter().collect())
+        None => {}
+    }
+    // "During that player's next turn", "the next spell": each has their own.
+    let apart = *until == Until::DuringNextTurn
+        || matches!(&rule, Rule::SpellAbility(own) if own.casts == SpellCasts::Next);
+    if !apart || bound.players.len() < 2 {
+        return Ok(vec![kind(&rule, bound)]);
+    }
+    let each = std::mem::take(&mut bound.players).into_iter();
+    Ok(each
+        .map(|player| {
+            kind(
+                &rule,
+                RuleBound {
+                    players: vec![player],
+                    ..bound.clone()
+                },
+            )
+        })
+        .collect())
 }
 
-fn kernel_install_rule(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    rule: &InstallableRule,
-    until: &Until,
-    source_block: u32,
-) -> Result<(), String> {
-    let kinds = txn.installed_rule_kinds(&frame, None, rule, until)?;
-    txn.commit_rule_effects(frame, kinds, until, source_block)
+/// CR 608.2b, 608.2h: the combat rules with what they name. One about a
+/// player or permanent that is gone, or was an illegal target, says nothing.
+fn combat_rules(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    rules: &[CombatRule],
+) -> Result<Vec<LiveRule>, String> {
+    let one_player =
+        |one: &PlayerExpr| match control::denoted_players_in_frame(txn, frame, task, one)
+            .map_err(Some)?
+        {
+            Resolved::Present(players) => match players.as_slice() {
+                [player] => Ok(*player),
+                [] => Err(None),
+                _ => Err(Some("one player expected in a combat rule".to_owned())),
+            },
+            Resolved::Absent(_) => Err(None),
+        };
+    let mut live = vec![];
+    for rule in rules {
+        let bound = rule.bind(
+            |player| BoundPlayer::bind(player, one_player),
+            |object| held_object(txn, frame, object).map_err(Some)?.ok_or(None),
+        );
+        let mut rule = match bound {
+            Ok(rule) => rule,
+            Err(None) => continue,
+            Err(Some(error)) => return Err(error),
+        };
+        if let CombatRule::Declare {
+            says: CombatSays::Price {
+                mana, multiplier, ..
+            },
+            ..
+        } = &mut rule
+            && let Some(by) = multiplier.take()
+        {
+            // CR 107.3a, 608.2h: the announced X is fixed now, and a price
+            // of {0} is no price.
+            *mana = mana.times(&Binder::resolving(txn, frame, None)?.amount(txn, &by)?)?;
+            if mana.is_zero() {
+                continue;
+            }
+        }
+        live.push(rule);
+    }
+    Ok(live)
+}
+
+/// CR 400.7, 608.2b-c: the permanents a held set names now: announced ones
+/// still legal, the event's, or those of an earlier step or choice.
+fn held_objects(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    task: Option<&Task>,
+    what: &SetExpr,
+) -> Result<Vec<ObjectId>, String> {
+    let mut objects = match what {
+        SetExpr::One { object } => held_object(txn, frame, object)?.into_iter().collect(),
+        SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
+        SetExpr::Pool {
+            pool: Ref::BoundVar { .. },
+        }
+        | SetExpr::Past {
+            of: Past::Step { .. },
+            ..
+        } => match txn.evaluated_objects(task.ok_or("missing acted objects")?, what)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
+        _ => return Err("unaudited objects of a rule".into()),
+    };
+    objects.retain(|object| txn.is_battlefield_object(*object));
+    Ok(objects)
+}
+
+/// CR 611.2c, 400.7: the one permanent an instruction names, while that
+/// incarnation remains on the battlefield. It is fixed now; whether it is a
+/// creature is read when it would attack or block (CR 508.1a, 509.1a).
+fn held_object(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    object: &Ref,
+) -> Result<Option<ObjectId>, String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let object = match object {
+        // CR 608.2b: the saved legality is the printed filter's recheck as
+        // resolution starts.
+        Ref::Target { slot, member } => frame.legal_object(entry, TargetUse::of(slot, member)),
+        // CR 109.5, 400.7: the source as it was when activated.
+        Ref::Source => Some(entry.source_id()?),
+        // CR 301.5f, 303.4m, 608.2h: the host the source is attached to, or
+        // was attached to when it left.
+        Ref::AttachedTo => txn.source_host(entry)?,
+        // CR 603.2: the permanent the trigger's event names.
+        Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role)?,
+        _ => return Err("unaudited object of a rule".into()),
+    };
+    Ok(object.filter(|object| txn.is_battlefield_object(*object)))
 }

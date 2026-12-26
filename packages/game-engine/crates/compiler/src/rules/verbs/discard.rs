@@ -28,16 +28,16 @@ pub(super) fn lower(
     {
         return Err(step("discard", "qualified"));
     }
-    let player = pilot_player(cx, who)?;
+    let player = cx.doer(who)?;
     // CR 701.9a-b: "that player discards that card": the cards a choice
     // of this block named, discarded by the player whose hand they are in.
     if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()
-        && let Some((set, owner)) = referent::inspection(object)
+        && let Some(shown) = referent::inspection(object)
     {
         if random.is_some() || for_each.is_some() {
             return Err(step("discard", "card_selection"));
         }
-        if player != owner {
+        if player != shown.owner {
             return Err(step("discard", "named_card_owner"));
         }
         return Ok(cx.act(Verb::Discard {
@@ -45,7 +45,22 @@ pub(super) fn lower(
             amount: None,
             up_to: false,
             random: false,
-            what: Some(set),
+            what: Some(shown.set()),
+        }));
+    }
+    // CR 701.20a: "discards each nonland card revealed this way".
+    if let ast::CostDiscardWhat::ObjectRef(object) = what.as_ref()
+        && random.is_none()
+        && for_each.is_none()
+        && let Some(every) = selection::every(cx, object)?
+        && every.pool.owner == player
+    {
+        return Ok(cx.act(Verb::Discard {
+            player,
+            amount: None,
+            up_to: false,
+            random: false,
+            what: Some(every.set),
         }));
     }
     let random = *random == Some(true);
@@ -54,7 +69,7 @@ pub(super) fn lower(
         ast::CostDiscardWhat::Hand => None,
         ast::CostDiscardWhat::ObjectRef(object) => match object.as_ref() {
             ast::ObjectRef::Filter(cards)
-                if card_result::bare_card_filter(&cards.filter)
+                if hand_card(cx, who, &player, object, &cards.filter)?
                     && cards.group_constraints.is_none()
                     && cards.random.is_none() =>
             {
@@ -81,11 +96,7 @@ pub(super) fn lower(
             {
                 let var = crate::references::shown_hand(&player)
                     .ok_or_else(|| step("discard", "whole_hand_filter"))?;
-                let what = Some(SetExpr::Revealed {
-                    var,
-                    filter: crate::operands::lower_card_filter(&cards.filter)?,
-                    except: None,
-                });
+                let what = Some(SetExpr::shown(var, cx.cards(&cards.filter)?));
                 return Ok(cx.act(Verb::Discard {
                     player,
                     amount: None,
@@ -115,6 +126,43 @@ pub(super) fn lower(
                 }
                 None
             }
+            // CR 701.9a-b: "discard a land card": its player, or chance, picks
+            // it among those of their hand. CR 121.1, 608.2c-d: "discard one
+            // of them", among the cards an earlier step put there.
+            _ if for_each.is_none() && !player.is_group() => {
+                let refused = || step("discard", "card_selection");
+                let (chooser, domain) = match object.as_ref() {
+                    ast::ObjectRef::Filter(cards)
+                        if cards.filter.zone.is_none() && cards.filter.from_among.is_none() =>
+                    {
+                        moving::from_hand(cx, player.clone(), cards, random)?.ok_or_else(refused)?
+                    }
+                    ast::ObjectRef::FromPool(pick)
+                        if pick.group_constraints.is_none() && pick.random.is_none() && !random =>
+                    {
+                        let set = named::live(cx, &pick.pool)?.ok_or_else(refused)?;
+                        let count = (&*pick.count, pick.up_to.is_some());
+                        (
+                            kir::ChoiceBy::decision(player.clone()),
+                            choose_object::selected(cx, set, Some(count), None)?,
+                        )
+                    }
+                    _ => return Err(refused()),
+                };
+                let var = cx.vars.bind().hold();
+                return Ok(Instruction::Kernel {
+                    node: moving::choice(var, chooser, domain, |what| {
+                        kir::Node::Do(Verb::Discard {
+                            player,
+                            amount: None,
+                            up_to: false,
+                            random: false,
+                            what: Some(what),
+                        })
+                    }),
+                    source_block: cx.source_block,
+                });
+            }
             _ => return Err(step("discard", "card_selection")),
         },
     };
@@ -128,4 +176,29 @@ pub(super) fn lower(
         random,
         what: None,
     }))
+}
+
+/// CR 701.9a: whether `filter`, of `object`, says no more than a card of the
+/// hand of `who`. "Another card" is any of those left after a discard.
+fn hand_card(
+    cx: &mut StepCx<'_>,
+    who: &ast::PlayerRef,
+    player: &PlayerExpr,
+    object: &ast::ObjectRef,
+    filter: &ast::ObjectFilter,
+) -> Result<bool, Failure> {
+    let mut plain = filter.clone();
+    if plain.other.is_some()
+        && matches!(cx.program.instructions.last().and_then(Instruction::verb),
+            Some(Verb::Discard { player: before, .. }) if before == player)
+        && references::other(filter).is_none_or(|one| one.past().is_some())
+    {
+        plain.other = None;
+    }
+    if let Some(zone) = plain.zone.take()
+        && (zone.zone != ast::Zone::Hand || !referent::mover_matches(cx, who, player, object)?)
+    {
+        return Ok(false);
+    }
+    Ok(card_result::bare_card_filter(&plain))
 }

@@ -1,7 +1,7 @@
-import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
+import { attackedBadge, attackedShort, blockedBadge, blockingBadge, castCostMark, commanderShort, costCutMark, exertedBadge, groupCards, linesCrowded, spokenMana } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayLane, PlayPile, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
-import { COMBAT_STEPS, type AbilityMute, type PassRule } from '../../decisions/priority-stops.ts';
+import { COMBAT_STEPS, type AbilityMute, type TriggerRule } from '../../decisions/priority-stops.ts';
 import { seatHandle, namedSlots, type TableDraft, type TablePick } from '../../decisions/table-choice.ts';
 import { draftedPairs, dropped, dropTablePairs, pairCharge, pairPrice, pairTablePick, subjectSlots, type PairSlot, type TablePairing } from '../../decisions/table-pairing.ts';
 import type { BeatSpeed } from '../../presentation/live-beats.ts';
@@ -10,6 +10,7 @@ import type { View } from '../../presentation/live-printings.ts';
 import { words } from '../../presentation/live-faces.ts';
 import { isType } from '../../presentation/log-lines.ts';
 import type { TrailStep } from '../../session/read-state.ts';
+import { seatAim } from '../../presentation/seat-names.ts';
 import { pickMarks } from './choosing.ts';
 
 /** The live stack's resolution beats: the session's committed views with
@@ -32,8 +33,8 @@ export interface LiveBeats {
 /** Trigger rules as the host keeps them, every game's and this game's, and
  * this game's ability mutes. */
 export interface TableRules {
-  readonly every: readonly PassRule[];
-  readonly game: readonly PassRule[];
+  readonly every: readonly TriggerRule[];
+  readonly game: readonly TriggerRule[];
   readonly mutes: readonly AbilityMute[];
 }
 
@@ -174,8 +175,8 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     const c = asked.candidates[partner.index];
     if (pairing.role === 'attack') {
       const seat = c?.candidate === 'player' ? seatHandle(c.player) : partner.handle ? seatOf.get(partner.handle) : undefined;
-      const short = `→ ${c?.candidate === 'player' ? c.player + 1 : walkers.get(partner.handle ?? '') ?? commanderShort(partner.label)}`;
-      at(subject).attack = { seat: seat ?? '', short, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
+      const aim = c?.candidate === 'player' ? seatAim(c.player) : { short: `→ ${walkers.get(partner.handle ?? '') ?? commanderShort(partner.label)}` };
+      at(subject).attack = { seat: seat ?? '', ...aim, label: `Will attack ${partner.label}`, tone: seat ? tones.get(seat) ?? 0 : 0, ...(c?.candidate === 'object' ? { planeswalker: true } : {}) };
       if (exerted.includes(subject)) at(subject).marks.push(exertedBadge(['you']));
     } else if (pairing.role === 'block') blocked.set(subject, [...blocked.get(subject) ?? [], partner.label]);
     else {
@@ -218,7 +219,7 @@ export function withPairs(model: PlayTableModel, pairing: TablePairing, asked: D
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({ ...seat, cards: seat.cards.map(card), ...(seat.battlefield ? { battlefield: rows(seat.battlefield) } : {}) })) } : {}) };
 }
 
-/** The table with each creature whose fight has its other end on a board not in
+/** The table with each blocker whose attacker is on a board not in
  * `shown`, where no line can go, naming it on its mark. The front row
  * (withFront) is on the viewer's board, and its lines are there until damage. */
 export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, shown: ReadonlySet<string>): PlayTableModel {
@@ -227,25 +228,25 @@ export function withAway(model: PlayTableModel, view: View, cards: ReadonlyMap<s
   const front = new Set(model.fronted && model.blocks?.length && !crowded && shown.has(seatHandle(view.viewer)) ? model.battlefield[0]!.flatMap((lane) => lane.cards.map((card) => card.id)) : []);
   const away = (id: string) => { const seat = cards.get(id)?.seat; return seat !== undefined && !shown.has(seat) && !front.has(id); };
   const names = (ids: readonly string[]) => ids.map((id) => cards.get(id)?.face.name ?? 'a card');
-  for (const { attacker, blockers } of view.combat) {
-    if (blockers.some(away)) badges.set(attacker, blockedBadge(names(blockers), false, true));
-    if (crowded || away(attacker)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
-  }
+  for (const { attacker, blockers } of view.combat) if (crowded || away(attacker)) for (const id of blockers) blocking.set(id, [...blocking.get(id) ?? [], attacker]);
   for (const [id, attackers] of blocking) badges.set(id, blockingBadge(names(attackers), true));
   return badges.size ? mapCards(model, (card) => { const badge = badges.get(card.id); return badge ? { ...card, marks: card.marks?.map((mark) => mark.key === badge.key ? badge : mark) ?? [] } : card; }) : model;
 }
 
-/** What decides a fight, as the attackers and blockers show it. */
-const FIGHTS = ['menace', 'first strike', 'double strike', 'deathtouch', 'trample', 'indestructible'];
+/** What decides a fight's damage, as the attackers and blockers show it. */
+const FIGHTS = ['double strike', 'first strike', 'deathtouch', 'trample', 'indestructible', 'protection'];
+/** What decides who can block an attacker. */
+const EVASIONS = ['flying', 'menace'];
 
 /** The table with each attacker's and blocker's keywords that decide a fight,
- * as core says it has them now, and those that decide who can block while the
- * viewer chooses (`blocking`). One a mark or counter already names stays with that. */
+ * as core says it has them now, those that decide its damage first; then what decides
+ * who can block an attacker, flying only while the viewer chooses (`blocking`). One a mark or counter already names stays with that. */
 export function withFights(model: PlayTableModel, view: View, blocking: boolean): PlayTableModel {
+  const attackers = new Set(view.combat.map((attack) => attack.attacker));
   const fighting = new Set([...view.combat.flatMap((attack) => [attack.attacker, ...attack.blockers]), ...(model.blocks ?? []).map((pair) => pair.blocker)]);
   if (!fighting.size) return model;
   const has = new Map(view.objects.flatMap(({ handle, keywords }) => {
-    const names = fighting.has(handle) && keywords ? (blocking ? ['flying', ...FIGHTS, 'reach'] : FIGHTS).flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
+    const names = fighting.has(handle) && keywords ? [...FIGHTS, ...attackers.has(handle) ? EVASIONS.slice(blocking ? 0 : 1) : []].flatMap((name) => keywords.filter((k) => k.name === name).map((k) => words(k.text))) : [];
     return names.length ? [[handle, names] as const] : [];
   }));
   return !has.size ? model : mapCards(model, (card) => {
@@ -347,6 +348,30 @@ export function sharedBoard(ids: readonly (string | null | undefined)[], boards:
   return one !== focus && ids.length && ids.every((id) => id && foes.has(id)) ? null : one;
 }
 
+/** Where each card of these rows stands, counted in the piles they show as. */
+function standsAt(rows: PlayTableModel['battlefield']): Map<string, number> {
+  return new Map(rows.flat().flatMap((lane) => groupCards(lane.cards)).flatMap(({ ids }, i) => ids.map((id) => [id, i] as const)));
+}
+
+/** The table with the blocked copies of each pile that attacks the viewer, on their board or its
+ * own, in the order of their blockers, so that lines onto alike attackers don't cross. */
+export function withUncrossed(model: PlayTableModel): PlayTableModel {
+  if (!model.blocks?.length) return model;
+  const blockers = new Map<string, string[]>(), front = model.battlefield[0]?.some((lane) => lane.id === 'attackers') ? 1 : 0, own = model.battlefield.slice(front);
+  for (const { attacker, blocker } of model.blocks) blockers.set(attacker, [...blockers.get(attacker) ?? [], blocker]);
+  const stand = standsAt(own);
+  // Blockers in one pile share a line.
+  const at = ({ id }: PlayCard) => { const all = [...new Set(blockers.get(id)!.map((blocker) => stand.get(blocker) ?? 0))]; return all.reduce((sum, place) => sum + place, 0) / all.length; };
+  const order = (rows: PlayTableModel['battlefield']) => rows.map((row) => row.map((lane) => {
+    const alike = new Map<string, PlayCard[]>();
+    for (const card of lane.cards) if (card.stackKey && blockers.has(card.id)) alike.set(card.stackKey, [...alike.get(card.stackKey) ?? [], card]);
+    for (const copies of alike.values()) copies.sort((a, b) => at(a) - at(b));
+    return { ...lane, cards: lane.cards.map((card) => card.stackKey && blockers.has(card.id) ? alike.get(card.stackKey)!.shift()! : card) };
+  }));
+  return { ...model, battlefield: [...order(model.battlefield.slice(0, front)), ...own],
+    ...(model.opponents ? { opponents: model.opponents.map((seat) => seat.battlefield ? { ...seat, battlefield: order(seat.battlefield) } : seat) } : {}) };
+}
+
 /** The creatures attacking the viewer, or blocking the viewer's own attackers,
  * as a front row on their board, so that each fight has both its ends there.
  * They keep their controller's seat: only core's offers act on them. One on
@@ -357,12 +382,7 @@ export function sharedBoard(ids: readonly (string | null | undefined)[], boards:
  * the viewer's own turn nothing moves until there are blocks. */
 export function withFront(model: PlayTableModel, view: View, cards: ReadonlyMap<string, PlayCard>, visibleSeats?: readonly string[], places: Map<string, number> = new Map()): PlayTableModel {
   const blocked = view.turn_owner === view.viewer, foes = new Map<string, number>();
-  // A pile stands where its first card does.
-  const piles = new Map<string, number>(), stand = new Map(model.battlefield.flat().flatMap((lane) => lane.cards).map((card, i, all) => {
-    const pile = card.stackKey ?? card.id;
-    if (!piles.has(pile)) piles.set(pile, i);
-    return [card.id, piles.get(pile)! + i / all.length];
-  }));
+  const stand = standsAt(model.battlefield);
   // By the first of a blocker's attackers on the board; those that share it as core has them on it.
   const at = (attacker: string | undefined) => stand.get(attacker ?? '') ?? 0, combat = [...view.combat].sort((a, b) => at(a.attacker) - at(b.attacker));
   for (const [id, attackers] of foesOf({ ...view, combat }, cards)) foes.set(id, at(attackers[0]));
@@ -457,6 +477,21 @@ export function withTapped(model: PlayTableModel, ids: ReadonlySet<string>, held
     return { ...c, ...(attachments && { attachments }), ...(held && c.tapped && !held.has(c.id) && { tapped: false, committed: true }) };
   };
   return { ...model, battlefield: model.battlefield.map((row) => row.map((lane) => ({ ...lane, cards: lane.cards.map(card) }))) };
+}
+
+/** The viewer's cards that a source used for the payment gives up or taps, marked with the word for it. A stack
+ * with free copies left says how many go, for its face is one of those. */
+export function withGivenUp(model: PlayTableModel, given: ReadonlyMap<string, { readonly word: string; readonly label: string }>): PlayTableModel {
+  if (!given.size) return model;
+  const { opponents: _, ...own } = model, going = new Map<string, number>();
+  const stack = (c: PlayCard) => JSON.stringify([c.stackKey, given.get(c.id)?.label]);
+  own.battlefield.flat(2).flatMap(({ cards }) => cards).forEach((c) => { if (c.stackKey && given.has(c.id)) going.set(stack(c), (going.get(stack(c)) ?? 0) + 1); });
+  const uses = [...new Map([...given.values()].map((use) => [use.label, use])).values()];
+  return { ...model, ...mapCards(own, (c) => {
+    const use = given.get(c.id), marks = use ? [{ key: 'given', short: use.word, label: use.label, choice: true }]
+      : c.stackKey ? uses.flatMap(({ word, label }, i) => { const n = going.get(JSON.stringify([c.stackKey, label])); return n ? [{ key: `given:${i}`, short: `${word} ×${n}`, label: `${n} ${label.charAt(0).toLowerCase()}${label.slice(1)}`, choice: true }] : []; }) : [];
+    return marks.length ? { ...c, marks: [...marks, ...c.marks ?? []] } : c;
+  }) };
 }
 
 /** Handles a click on the visible table reaches: cards that take a choice

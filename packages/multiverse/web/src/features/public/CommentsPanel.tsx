@@ -11,7 +11,7 @@ import { ago } from "../../domain/time.ts";
 import { Button, Checkbox, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Text, TextArea, useToast } from "../../ui/index.ts";
 import { Avatar } from "../../mtg/index.ts";
 import { PostBody } from "../playgroups/post.tsx";
-import { ReportDialog } from "../safety/SafetyMenu.tsx";
+import { BlockDialog, ReportDialog } from "../safety/SafetyMenu.tsx";
 import styles from "./CommentsPanel.module.css";
 
 type Open = { report: DeckComment } | { block: string } | { remove: DeckComment } | null;
@@ -74,7 +74,7 @@ export function CommentsPanel({ slug, onCount }: { slug: string; onCount: (count
       </ol>}
     {open && "report" in open && <ReportDialog target={{ kind: "comment", id: open.report.id, handle: open.report.author!.handle }} onClose={() => setOpen(null)}
       onReported={() => { setOpen(null); toast("Reported. An admin will review it."); }} />}
-    {open && "block" in open && <BlockComment handle={open.block} onClose={() => setOpen(null)} onBlocked={() => { setOpen(null); toast(`Blocked @${open.block}.`); reload(); }} />}
+    {open && "block" in open && <BlockDialog handle={open.block} onClose={() => setOpen(null)} onBlocked={() => { setOpen(null); toast(`Blocked @${open.block}.`); reload(); }} />}
     {open && "remove" in open && <DeleteComment comment={open.remove} onClose={() => setOpen(null)} onDeleted={() => { setOpen(null); toast("Comment deleted."); reload(); }} />}
   </div>;
 }
@@ -133,19 +133,6 @@ function Comment({ comment: c, signedIn, onReply, onCopy, onReport, onBlock, onD
     </div>
     {menu.length > 0 && <Menu icon="more" label="Comment actions" variant="ghost" size="sm" align="end" items={menu} />}
   </li>;
-}
-
-function BlockComment({ handle, onClose, onBlocked }: { handle: string; onClose: () => void; onBlocked: () => void }) {
-  const phone = useIsPhone();
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  async function block() {
-    setBusy(true); setError(null);
-    try { await api.block(handle); onBlocked(); } catch (e) { setError(`Couldn't block @${handle}. ${errorWords(e)}`); setBusy(false); }
-  }
-  return <ConfirmDialog title={`Block @${handle}?`} tone="danger" confirmLabel="Block" cancelLabel="Keep unblocked" busy={busy} sheet={phone} onConfirm={() => void block()} onClose={onClose}>
-    <Text as="p">They aren't told. You stop seeing their comments, and they can't comment on your decks, invite you or sit at your table.</Text>
-    {error && <ErrorLine>{error}</ErrorLine>}
-  </ConfirmDialog>;
 }
 
 function DeleteComment({ comment, onClose, onDeleted }: { comment: DeckComment; onClose: () => void; onDeleted: () => void }) {

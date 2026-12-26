@@ -7,9 +7,9 @@ use crate::engine::triggers::{
     spent_on, step_pattern_holds, tap_payment_holds, type_comparison_sets,
 };
 use crate::engine::{
-    CardKind, CounterChange, CounterHolder, EventId, ManaProductionFacts, ObjectBefore, ObjectId,
-    PlayerId, Quantity, RulesTxn, TriggeredAbility, TurnState, Zone, chosen_cost, spell_copy,
-    tokens,
+    CardKind, CounterChange, CounterHolder, EventId, ManaProductionFacts, Mark, ObjectBefore,
+    ObjectId, PlayerId, Quantity, RulesTxn, TriggeredAbility, TurnState, Zone, chosen_cost,
+    spell_copy, tokens,
 };
 use crate::query::{PlayerView, player_in};
 use mtg_contracts::kir::{self, EventPattern};
@@ -118,7 +118,7 @@ pub(super) fn validate_counter_changed(
         && ordinal.is_some() == pattern.matches_each_counter_placed()
         && matches!(change.holder, CounterHolder::Object { object, controller }
             if object == holder.object && txn.seating().has(controller)
-                && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.admitted()))
+                && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.valid()))
                 && (change.current > change.previous || controller == holder.controller))
         && !change.previous.is_negative()
         && !change.current.is_negative()
@@ -154,8 +154,9 @@ pub(super) fn validate_ability_activated(
 ) -> Result<bool, String> {
     let controller = players.you;
     Ok(valid_activation_facts(txn, activation)?
-        && matches!(pattern, EventPattern::Activates { player, source: pred, from }
+        && matches!(pattern, EventPattern::Activates { player, source: pred, from, sort }
             if player_in(player, Some(activation.player), players)
+                && activation.is(*sort)
                 && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), controller))
                 && holds(pred, Some(&branch_frozen(txn, &activation.source)), players, activation.source.object, &branch_identity(source, activation.source.object)))
         && death_controller.is_none())
@@ -455,4 +456,50 @@ pub(super) fn validate_became_status(
                 && holds(pred, Some(&branch_frozen(txn, object)), players, object.object,
                     &branch_identity(source, object.object)))
         && death_controller.is_none())
+}
+
+pub(super) fn validate_mark_gained(
+    txn: &RulesTxn,
+    source: Referents<'_>,
+    players: PlayerView,
+    pattern: &EventPattern,
+    (object, player): (Option<&ObjectBefore>, Option<PlayerId>),
+    (mark, by): (&Mark, PlayerId),
+) -> Result<bool, String> {
+    let EventPattern::MarkGained {
+        subject,
+        name,
+        is,
+        by: giver,
+    } = pattern
+    else {
+        return Ok(false);
+    };
+    if let Some(object) = object {
+        txn.validate_fact_identity(object)?;
+    }
+    let seated = |player| txn.seating().has(player);
+    Ok(mark.formed()
+        && mark.gained(*name, is.as_ref())
+        && seated(by)
+        && giver
+            .as_ref()
+            .is_none_or(|giver| player_in(giver, Some(by), players))
+        && match (subject, object, player) {
+            (kir::ActionSubject::Player(who), None, Some(player)) => {
+                seated(player) && player_in(who, Some(player), players)
+            }
+            (kir::ActionSubject::Object(pred), Some(object), None) => {
+                object.zone == Zone::Battlefield
+                    && object.marks.contains(mark)
+                    && holds(
+                        pred,
+                        Some(&branch_frozen(txn, object)),
+                        players,
+                        object.object,
+                        &branch_identity(source, object.object),
+                    )
+            }
+            _ => false,
+        })
 }

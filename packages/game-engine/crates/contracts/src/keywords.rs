@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::{
     Capability, CardKind, Quantity,
-    kir::{Atom, Pred, Supertype},
+    kir::{Atom, Pred},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de, ser::SerializeStruct};
@@ -95,6 +95,18 @@ macro_rules! keywords {
         }
 
         impl KeywordAbility {
+    /// CR 113.6k: whether an effect may give it to a card that is neither a
+    /// permanent nor a spell.
+    pub fn given_to_cards(self) -> bool {
+        use KeywordAbility::*;
+        matches!(
+            self,
+            Embalm | Encore | Escape | Eternalize | Flashback | Foretell | Harmonize
+                | JumpStart | Madness | Mayhem | Miracle | Plot | Retrace | Scavenge
+                | Unearth | Warp
+        )
+    }
+
             pub const ALL: &'static [Self] = &[$(Self::$name,)*];
 
             pub const fn name(self) -> &'static str {
@@ -126,13 +138,20 @@ macro_rules! keywords {
 
 keywords! {
     /// CR 702.131b: static ascend on a permanent.
-    Ascend "ascend" whole(Permanent, PlayerDesignationV1);
+    Ascend "ascend" printed(Permanent, PlayerDesignationV1);
+    /// CR 702.195a: any time you control three artifacts, Sagas and legendary
+    /// permanents.
+    Storied "storied" printed(Permanent, PlayerDesignationV1);
+    /// CR 702.179a: a player who controls one and has no speed gets speed 1.
+    StartYourEngines "start your engines!" printed(Permanent, PlayerDesignationV1);
     /// CR 702.145: day and night turn these permanents over.
     Daybound "daybound" printed(Permanent, DayNightV1);
     Nightbound "nightbound" printed(Permanent, DayNightV1);
     /// It never works on the battlefield.
     Flash "flash" printed(Permanent, FlashV1);
     Hexproof "hexproof" counter(Permanent, AttachmentsV1);
+    /// CR 502.1, 702.26a: the active player's phasing event.
+    Phasing "phasing" whole(Permanent, PhaseOutV1);
     Shroud "shroud" whole(Permanent, AttachmentsV1);
     Defender "defender" whole(Creature, DefenderV1);
     Flying "flying" counter(Creature, FlyingV1);
@@ -156,7 +175,7 @@ keywords! {
     Mountainwalk "mountainwalk" whole(Creature, BasicLandwalkV1);
     Forestwalk "forestwalk" whole(Creature, BasicLandwalkV1);
     /// CR 702.16a,g: one colour each; given only as
-    /// [`crate::kir::Change::ColorProtection`].
+    /// [`crate::kir::Change::Protection`].
     ProtectionFromWhite "protection_from_white" printed(Creature, FixedColorProtectionV1);
     ProtectionFromBlue "protection_from_blue" printed(Creature, FixedColorProtectionV1);
     ProtectionFromBlack "protection_from_black" printed(Creature, FixedColorProtectionV1);
@@ -176,6 +195,8 @@ keywords! {
     Decayed "decayed" KeywordFacts { capability: Some(DecayedV1), ..made() };
     /// CR 702.155a: its Saga's chapters read the name the turn it enters.
     ReadAhead "read ahead" printed(Permanent, SagaV1);
+    /// CR 702.160: the printed box supplies alternate characteristics.
+    Prototype "prototype" card();
     /// CR 702.62b: "suspended" reads the name in exile.
     Suspend "suspend" KeywordFacts { capability: Some(SuspendV1), ..card() };
     /// CR 702.164a-c, 120.3g: combat damage reads the total number.
@@ -188,14 +209,18 @@ keywords! {
 
     Afflict "afflict" made();
     Afterlife "afterlife" made();
+    Amplify "amplify" made();
     Annihilator "annihilator" made();
+    Backup "backup" made();
     BattleCry "battle cry" made();
     Bloodthirst "bloodthirst" made();
     /// Boast, exhaust and power-up label one activated ability.
     Boast "boast" card();
     Bushido "bushido" made();
+    Champion "champion" made();
     Craft "craft" made();
     Crew "crew" made();
+    Station "station" made();
     /// CR 702.29f: typecycling abilities are cycling abilities.
     Cycling "cycling" made();
     Dethrone "dethrone" made();
@@ -208,6 +233,7 @@ keywords! {
     Evolve "evolve" made();
     Exalted "exalted" made();
     Exhaust "exhaust" card();
+    Exploit "exploit" made();
     Extort "extort" made();
     Fabricate "fabricate" made();
     ForMirrodin "for mirrodin!" made();
@@ -227,9 +253,11 @@ keywords! {
     Prowess "prowess" made();
     Rampage "rampage" made();
     Ravenous "ravenous" made();
+    Reconfigure "reconfigure" made();
+    Recover "recover" made();
     Reinforce "reinforce" made();
+    Renown "renown" made();
     Riot "riot" made();
-    /// Named beside crew by what helps pay; no saddle ability is made.
     Saddle "saddle" made();
     Scavenge "scavenge" made();
     Soulshift "soulshift" made();
@@ -273,6 +301,7 @@ keywords! {
     Devoid "devoid" card();
     Disguise "disguise" card();
     Disturb "disturb" card();
+    Dredge "dredge" card();
     Emerge "emerge" card();
     Enchant "enchant" card();
     Entwine "entwine" card();
@@ -341,6 +370,8 @@ impl KeywordAbility {
                 Self::Cycling => self == Self::Typecycling,
                 // CR 702.33c.
                 Self::Kicker => self == Self::Multikicker,
+                // CR 702.37b.
+                Self::Morph => self == Self::Megamorph,
                 _ => false,
             }
     }
@@ -422,9 +453,9 @@ impl Keyword {
                         Atom::Supertype { supertype } => {
                             before.push_str(&format!("{} ", supertype.word()));
                         }
-                        Atom::NotSupertype {
-                            supertype: Supertype::Basic,
-                        } => before.push_str("nonbasic "),
+                        atom if atom.denied() == Some(&Atom::BASIC) => {
+                            before.push_str("nonbasic ");
+                        }
                         Atom::Type {
                             kind: CardKind::Artifact,
                         } => before.push_str("artifact "),
@@ -434,7 +465,7 @@ impl Keyword {
                 }
                 format!("{before}{land}walk")
             }
-            (None, Some(quality)) => format!("{name} {}", quality.quality_words()?),
+            (None, Some(quality)) => format!("{name} {}", crate::kir::nouns::quality(quality)?),
         })
     }
 }

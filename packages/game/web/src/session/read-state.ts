@@ -1,4 +1,4 @@
-import type { Observation, SeatBootstrap, SeatResume, StreamPage, ResolvedPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
+import type { Observation, PrintedCard, SeatBootstrap, SeatResume, StreamPage, ResolvedPage, VisibleTableEvent } from '@multiverse/game-server-sdk';
 
 /** Capability-free authorization identity. Never pass the imported file to views. */
 export type ReadBinding = Readonly<Omit<SeatBootstrap, 'capability' | 'bootstrap_version'>>;
@@ -9,7 +9,16 @@ export class SessionFailure extends Error {
 }
 
 /** These are intentionally tested read/display capabilities, not gameplay coverage. */
-export const READ_PROFILES = ['commander-foundations-v1', 'commander-dynamic', 'commander-board'] as const;
+export const READ_PROFILES = ['commander-foundations-v1', 'dynamic', 'commander-board'] as const;
+
+/** Every card the seat has seen this far: each answer brings the ones it names.
+ * The same list when `more` brings none that are new. */
+export function withCards(seen: readonly PrintedCard[], more: readonly PrintedCard[] | undefined): readonly PrintedCard[] {
+  if (!more?.length) return seen;
+  const known = new Set(seen.map((card) => card.oracle_id));
+  const added = more.filter((card) => !known.has(card.oracle_id));
+  return added.length ? [...seen, ...added] : seen;
+}
 
 export function immutable<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -20,7 +29,7 @@ export function immutable<T>(value: T): T {
 }
 
 function sameIdentity(binding: ReadBinding, value: SeatResume): void {
-  for (const key of ['protocol_version', 'match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
+  for (const key of ['protocol_version', 'match_id', 'engine_build_id', 'server_build_id'] as const) {
     if (value[key] !== binding[key]) throw new SessionFailure('incompatible');
   }
 }
@@ -37,8 +46,9 @@ function checkObservation(binding: ReadBinding, observation: Observation): void 
 const goingOn = (lifecycle: SeatResume['lifecycle']) => lifecycle?.status === 'running';
 
 /** A resume is installed atomically. Pending/lifecycle-only reads cannot erase a
- * previously committed view in the same authorization. No command disposition is inferred. */
-export function resumeRead(binding: ReadBinding, previous: SeatResume | null, incoming: SeatResume): SeatResume {
+ * previously committed view in the same authorization. No command disposition is inferred.
+ * Its cards join the session's own list (`withCards`), not the read. */
+export function resumeRead(binding: ReadBinding, previous: SeatResume | null, { cards: _, ...incoming }: SeatResume): SeatResume {
   sameIdentity(binding, incoming);
   if (!READ_PROFILES.some(profile => profile === incoming.profile)) throw new SessionFailure('incompatible');
   if (incoming.viewer !== binding.viewer || (previous && BigInt(incoming.next) < BigInt(previous.next))) throw new SessionFailure('incompatible');

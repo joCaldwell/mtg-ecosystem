@@ -23,12 +23,21 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
  * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
-  readonly recap?: (winner: number | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
+  readonly rematch?: { note: string; busy: boolean; join(): void } | undefined;
+  readonly recap?: (result: number | 'draw' | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
-  readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null) => Promise<boolean>;
+  readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null, options?: { final?: boolean }) => Promise<boolean>;
+  /** Loads this player's own stored replay checkpoint in the background after a reload. */
+  readonly loadReplay?: (signal: AbortSignal) => Promise<ReturnType<typeof import('../../presentation/replay.ts').unpackReplay>>;
+  /** The match this is a game of: the score by seat before it, and the way on
+   * to the next game, there until the match is known to be over. */
+  readonly match?: { readonly title: string; readonly number: number; readonly length: number; readonly wins: readonly number[]; readonly sideboard?: () => void } | undefined;
   readonly label: string;
   readonly href?: string | undefined;
   readonly go: () => void;
+  readonly leave?: { readonly words: string; readonly go: () => Promise<string | null> } | undefined;
+  /** Set by the table: saves the replay and rounds as far as this tab saw them, also once the seat is gone. */
+  readonly keep?: { current: (() => Promise<unknown> | undefined) | undefined; restoring?: Promise<void> | undefined } | undefined;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: () => void } | undefined;
@@ -182,13 +191,40 @@ export function LiveStartingBar({ stops, status, busy = true, starting = false, 
     </>} />;
 }
 
+/** Fit the name and its suffix as one line. Two boxes leave a partial letter's gap after the ellipsis. */
+function TurnOwner({ name, turn }: { name: string; turn: string }) {
+  const line = useRef<HTMLElement>(null);
+  const [text, setText] = useState(name + turn);
+  useLayoutEffect(() => {
+    const box = line.current!;
+    const context = document.createElement('canvas').getContext('2d')!;
+    const fit = () => {
+      const style = getComputedStyle(box);
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const width = box.clientWidth;
+      const letters = Array.from(name);
+      let label = name + turn;
+      while (letters.length && context.measureText(label).width > width) {
+        letters.pop();
+        label = letters.join('') + '…' + turn;
+      }
+      setText(label);
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [name, turn]);
+  return <small ref={line} className={styles.owner} aria-label={name + turn}>{text}</small>;
+}
+
 /** The live table's one top bar, built like the playtester's: the way back;
  * the turn with its steps, whose dots mark the stops on your turn and on
  * others', and Combat ▾ with combat's steps; the
  * primary command with its stack context; then the stack, Log, Effects, Settings.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, setup, firstStrike, combatNumber, toCome, without, stops, onStopsChange, rules, primary, passIdle, passed, notice, warning, stack, full, onCancelFull,
-  back, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt, readOnly = false }: {
+  back, score, layout, stackSlot, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuAt, readOnly = false }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -232,6 +268,8 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   /** Ends Full control this turn: the chip is then its button. */
   readonly onCancelFull?: (() => void) | null | undefined;
   readonly back?: LiveBack | undefined;
+  /** Which game of a match this is, and the games won, yours first. */
+  readonly score?: { number: number; wins: readonly number[]; title: string } | undefined;
   readonly layout?: { active: boolean; toggle: () => void; limit: number; mats: number; onMatsChange: (count: number) => void } | undefined;
   /** Receives the stack button's room, for PlayTable to fill. */
   readonly stackSlot: (element: HTMLElement | null) => void;
@@ -239,7 +277,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
   readonly log: { readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly effects: { readonly count: number; readonly open: boolean; readonly id: string; readonly onToggle: () => void };
   readonly manaWarning: boolean;
-  readonly onManaWarningChange: (on: boolean) => void;
+  readonly onManaWarningChange: ((on: boolean) => void) | undefined;
   readonly effectMarks: boolean;
   readonly onEffectMarksChange?: ((on: boolean) => void) | undefined;
   /** Battlefield rows: auto, or always 2 or 3. */
@@ -341,7 +379,8 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
       start={<>{back && <LiveBackControl back={back} />}
         {layout && <TableBarButton icon="panorama" label={layout.active ? 'Switch to focused view (V)' : 'Switch to panoramic view (V)'}
-          aria-keyshortcuts="V" onClick={layout.toggle} />}</>}
+          aria-keyshortcuts="V" onClick={layout.toggle} />}
+        {score && <TableBarLabel><span title={score.title}>Game <b>{score.number}</b>, <b>{score.wins.join("–")}</b></span></TableBarLabel>}</>}
       lead={<>
         {back?.practice && <TableBarChip title="Practice line from a recorded decision; original game unchanged">Practice</TableBarChip>}
         {full && (onCancelFull
@@ -358,7 +397,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
         <TableBarDayNight value={dayNight} />
         <TableBarLabel><span className={styles.turn} role="group" title={owner.title}>
           <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span>
-          <small className={styles.owner}><span>{owner.name}</span><span>{owner.turn}</span></small>
+          <TurnOwner name={owner.name} turn={owner.turn} />
         </span></TableBarLabel>
       </>}
       center={readOnly
@@ -401,7 +440,7 @@ export function LiveBar({ turn, round = null, dayNight, owner, next, step, own, 
               onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
           ]}
           gameplay={readOnly ? [] : [
-            { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, onToggle: () => onManaWarningChange(!manaWarning) },
+            { kind: 'switch', id: 'mana-warning', label: 'Warn before losing mana', checked: manaWarning, disabled: !onManaWarningChange, onToggle: () => onManaWarningChange?.(!manaWarning) },
             { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
             ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
               onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),

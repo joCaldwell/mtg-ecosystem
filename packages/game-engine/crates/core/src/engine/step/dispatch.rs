@@ -52,10 +52,10 @@ fn step(txn: &mut RulesTxn) -> Result<(), RuleError> {
         let frame = txn.working_frame();
         txn.step_frame(frame)?;
     }
-    // Direct changes (e.g. designation changes) can restore an ability
+    // Direct changes (e.g. marks) can restore an ability
     // without a batch to publish. CR 702.131b.
     if txn.step_first_batch == Some(txn.state.rules.next_batch_id) {
-        txn.grant_ascend()?;
+        marks::grant_automatic(txn)?;
     }
     if day_night::follow(txn)? {
         txn.stabilize()?;
@@ -121,16 +121,23 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 Action::ActivateAbility { object, ability } => {
                     txn.activate_ability(input.player, input.decision_id, object, ability)?
                 }
-                Action::PlayLand { object } => {
+                Action::PlayLand { object, under } => {
                     txn.play_land(
                         input.player,
                         input.decision_id,
                         object.card,
                         CardFace::Front,
+                        under,
                     )?;
                 }
-                Action::PlayLandBackFace { object } => {
-                    txn.play_land(input.player, input.decision_id, object.card, CardFace::Back)?;
+                Action::PlayLandBackFace { object, under } => {
+                    txn.play_land(
+                        input.player,
+                        input.decision_id,
+                        object.card,
+                        CardFace::Back,
+                        under,
+                    )?;
                 }
                 Action::ActivateMana { object } => {
                     txn.begin_payment_mana(&input, object, Frame::Priority)?;
@@ -160,7 +167,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 }
                 Action::UnlockDoor { permanent, half } => {
                     txn.begin_special_action(
-                        face_down::SpecialActionKind::Unlock { half: half.into() },
+                        face_down::SpecialActionKind::Unlock { half },
                         input.player,
                         permanent,
                     )?;
@@ -216,6 +223,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     let object = input.mana_source(*source)?;
                     txn.begin_payment_mana(&input, object, Frame::Mana { cast })?;
                 }
+                Answer::Pay {
+                    pay: PayAnswer::Announce { halves },
+                } => txn.announce_again(cast, halves.clone())?,
                 Answer::Pay {
                     pay: PayAnswer::Finish { undo_on_failure },
                 } => {

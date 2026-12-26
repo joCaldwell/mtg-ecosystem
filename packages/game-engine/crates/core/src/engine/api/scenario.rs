@@ -1,6 +1,7 @@
 //! Scenario and pod admission: the configuration a game is prepared from.
 use crate::engine::*;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardSetup {
@@ -10,12 +11,14 @@ pub struct CardSetup {
     pub controller: PlayerId,
     pub zone: Zone,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Scenario,
-    CommanderMatch,
+    Match,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioConfig {
@@ -27,6 +30,7 @@ pub struct ScenarioConfig {
     pub initial: ScenarioInitial,
 }
 /// Scenario inputs; these facts do not enable or disable rules.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioInitial {
@@ -40,7 +44,8 @@ pub struct ScenarioInitial {
     pub seed: Option<[u8; 32]>,
 }
 impl ScenarioInitial {
-    /// CR 103.4, 903.7: every player at 40 life, with an empty library.
+    /// Every player at 40 life, with an empty library. A match takes its life
+    /// from its format, a board from the board.
     pub fn new(seating: Seating) -> Self {
         Self {
             life: seating.seats(|_| Quantity::from(40)),

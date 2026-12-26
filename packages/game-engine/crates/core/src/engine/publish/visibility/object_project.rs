@@ -111,11 +111,11 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
                         txn.current(id)?,
                         Some(&index),
                         Some(&cores),
-                        (handle, |key: EffectKey| {
-                            txn.effect_handle_id(viewer, &key).cloned()
+                        (handle, |key: GrantEffect| {
+                            txn.effect_handle_id(viewer, &key.into()).cloned()
                         }),
                     )?;
-                    let key = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
+                    let key = mtg_contracts::compact_json_vec(&row)?;
                     Ok(((rank, key), id))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -159,7 +159,7 @@ where
         cores,
         (
             |id| txn.object_handle_id(viewer, id).map(H::from),
-            |key: EffectKey| txn.effect_handle_id(viewer, &key).map(E::from),
+            |key: GrantEffect| txn.effect_handle_id(viewer, &key.into()).map(E::from),
         ),
     )
 }
@@ -228,7 +228,7 @@ pub(super) fn project_or_reuse_stored_object(
         owner,
         controller,
         zone,
-        designations,
+        marks,
         tapped,
     } = &old.0.value;
     let turn_number = txn.state.rules.turn.number;
@@ -251,7 +251,7 @@ pub(super) fn project_or_reuse_stored_object(
         && counters
             .iter()
             .zip(&object.counters)
-            .all(|(a, b)| a.kind == mtg_view::counter_kind_label(&b.kind) && a.count == b.count);
+            .all(|(a, b)| a.kind == b.kind.name() && a.count == b.count);
     if !object_fields_match {
         let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
             txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
@@ -272,18 +272,22 @@ pub(super) fn project_or_reuse_stored_object(
         && *merged == object_core::visible_components(txn, viewer, object)?
         && *mana_ability_used == core.mana_ability_used
         && *limited_abilities == core.limited_abilities
+        && !core
+            .granted
+            .iter()
+            .any(|(_, grant)| grant.limited.is_some())
         && *keywords == core.keywords
         && *face_down_abilities == core.face_down_abilities
         && *protection_qualities == core.protection_qualities
         && *keyword_changes == core.keyword_changes
         && *printed_abilities_lost == core.printed_abilities_lost
         && *basic_land_types_set == core.basic_land_types_set
-        && *statics == core.statics
+        && *statics == static_rows::visible(txn, viewer, object, &core.statics)
         && *restrictions == core.restrictions
         && *activation_bans == core.activation_bans
-        && *token == core.token
+        && *token == object_core::shown_token(object, core.token.clone(), identified)
         && *mana_text == core.mana_text
-        && *designations == core.designations
+        && *marks == core.marks
         && characteristics.as_ref() == Some(&core.characteristics)
         && (if identified {
             *faces == core.faces
@@ -336,7 +340,8 @@ pub(super) fn project_or_reuse_stored_object(
         } else {
             granted_abilities.len() == core.granted.len() && {
                 let handle = |id| txn.object_handle_id(viewer, id).cloned();
-                let effect_handle = |key: EffectKey| txn.effect_handle_id(viewer, &key).cloned();
+                let effect_handle =
+                    |key: GrantEffect| txn.effect_handle_id(viewer, &key.into()).cloned();
                 let mut offered = core
                     .granted
                     .iter()
@@ -446,7 +451,7 @@ fn project_exiled_face_down<H, E>(
         permission_used_this_turn: false,
         counters: vec![],
         attack_ready: false,
-        designations: Default::default(),
+        marks: Default::default(),
         tapped: false,
         phased_out: false,
     })
@@ -460,7 +465,7 @@ fn project_visible_object<H: Clone + Ord, E>(
     cores: Option<&ObjectCores>,
     (handle, effect_handle): (
         impl Fn(ObjectId) -> Result<H, String>,
-        impl Fn(EffectKey) -> Result<E, String>,
+        impl Fn(GrantEffect) -> Result<E, String>,
     ),
 ) -> Result<VisibleObject<H, E>, String> {
     let physical = txn
@@ -523,7 +528,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         mana_ability_used,
         characteristics,
         names,
-        designations,
+        marks,
     } = match cores {
         Some(cores) => {
             let mut cores = cores.borrow_mut();
@@ -548,6 +553,17 @@ fn project_visible_object<H: Clone + Ord, E>(
         Some((*grant, id.grantor().cloned()))
     });
     let identified = txn.object_identity_visible(viewer, object);
+    // CR 602.5c: indices must follow the order in this viewer's list.
+    let mut limited_abilities = limited_abilities;
+    limited_abilities.extend((0..).zip(&offered).filter_map(|(index, (_, _, grant))| {
+        let (once, used) = grant.limited?;
+        Some(mtg_view::VisibleLimitedAbility {
+            ability: mtg_view::LimitedAbilityId::Granted { index },
+            text: grant.text.clone(),
+            once,
+            used,
+        })
+    }));
     // CR 607.2a, 610.3, 406.3: a face-up exiled card names the permanent it is
     // linked to; a face-down or unidentified row leaks nothing.
     let link = (object.zone == Zone::Exile && object.face_down.is_none() && identified)
@@ -583,10 +599,10 @@ fn project_visible_object<H: Clone + Ord, E>(
                 mana_tap_trigger: meta.mana_tap_trigger,
             })
             .collect(),
-        statics,
+        statics: static_rows::visible(txn, viewer, object, &statics),
         restrictions,
         activation_bans,
-        token,
+        token: object_core::shown_token(object, token, identified),
         mana_text,
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
@@ -607,7 +623,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             .counters
             .iter()
             .map(|stack| mtg_view::VisibleCounter {
-                kind: mtg_view::counter_kind_label(&stack.kind),
+                kind: stack.kind.name(),
                 count: stack.count.clone(),
             })
             .collect(),
@@ -626,7 +642,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         owner: physical.owner,
         controller: object.controller,
         zone: object.zone,
-        designations,
+        marks,
         tapped: object.tapped,
     })
 }

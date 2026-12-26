@@ -2,27 +2,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::HybridPayment;
-use crate::kir::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, Pay, Things};
+use crate::kir::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Pay, Things};
 
 impl Walk<'_, '_> {
-    /// CR 608.2d, 118.12: the one named player who decides an optional
-    /// action or a payment, checked by [`Self::control_player`] or
-    /// [`Self::payer`].
-    /// CR 608.2b: a target player decides only as the program's one
-    /// required target, so an illegal one leaves nothing to resolve; core
-    /// records a departed decider as unable (CR 800.4a).
-    pub(super) fn decider(&self, player: &PlayerExpr) -> Result<(), KirError> {
-        match player {
-            PlayerExpr::Is {
-                who: Ref::Target { .. },
-            } if !matches!(self.env.targets, [only] if only.number.is_one()) => {
-                unaudited("target decider beside other targets")
-            }
-            PlayerExpr::Is { .. } => Ok(()),
-            _ => unaudited("optional choice on behalf of another player"),
-        }
-    }
-
     /// CR 118.12a, 702.21a: who pays: a player, or the one controller of a
     /// spell or ability on the stack.
     fn payer(&mut self, who: &PlayerExpr) -> Result<(), KirError> {
@@ -48,10 +30,10 @@ impl Walk<'_, '_> {
 
     /// CR 118.12a: the payer pays with objects an activation cost could name.
     /// CR 400.2: a hand payment offers the payer's own hand, privately.
-    fn chosen_payment(&self, who: &PlayerExpr, things: &Things) -> Result<(), KirError> {
+    fn chosen_payment(&self, things: &Things) -> Result<(), KirError> {
         let permanents = things.only_from(CostCardZone::Battlefield);
-        if !things.valid()
-            || !matches!(things.total(), None | Some((Stat::ManaValue, _)))
+        if !(things.valid() || things.valid_taking_all())
+            || !matches!(things.total(), None | Some((Stat::ManaValue | Stat::Power, _)))
             || matches!(things.act, Act::Behold | Act::Untap)
             // "Another" excludes the source of a permanent action only.
             || things.excludes_source() && !permanents
@@ -59,12 +41,7 @@ impl Walk<'_, '_> {
         {
             return unaudited("unsupported resolution object payment");
         }
-        match who {
-            PlayerExpr::ControllerOf { .. }
-            | PlayerExpr::EachPlayer
-            | PlayerExpr::OpponentsOf { .. } => Ok(()),
-            who => self.decider(who),
-        }
+        Ok(())
     }
 
     /// CR 107.3c, 107.3f, 608.2h: what gives a payment its X. A maximum is
@@ -119,7 +96,10 @@ impl Walk<'_, '_> {
             first,
         } = pay;
         // CR 101.4: each of a group is asked in turn.
-        let group = matches!(who, PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. });
+        let group = matches!(
+            who,
+            PlayerExpr::EachPlayer | PlayerExpr::OpponentsOf { .. } | PlayerExpr::Targets { .. }
+        );
         match group {
             true => self.control_player(who, false),
             false => self.payer(who),
@@ -166,7 +146,7 @@ impl Walk<'_, '_> {
             let plain = mana.as_ref().is_some_and(|mana| mana.hybrid.is_empty());
             let fits = match x {
                 CostX::Chosen { .. } => plain && (who.is_you() || pay.any_amount()),
-                CostX::Is(_) => plain || who.is_you(),
+                CostX::Is(_) => plain || mana.is_none() || who.is_you(),
             };
             if !fits {
                 return unaudited("resolution payment X");
@@ -193,14 +173,18 @@ impl Walk<'_, '_> {
         if mana.is_none() && terms.is_empty() || terms.len() > 4 {
             return unaudited("unsupported resolution payment");
         }
+        if !Things::totals_first(terms.all_things()) {
+            return unaudited("weighted payment after a competing cost");
+        }
         // CR 601.2h, 701.9b: drawn cards are the whole cost.
         let random = |term: &CostTerm| term.things().is_some_and(|things| things.random);
         if terms.iter().any(random) && (mana.is_some() || terms.len() > 1) {
             return unaudited("random card beside another payment");
         }
         if let Some(mana) = mana {
-            // "If you can't" has no mana window to fail in.
-            if *must {
+            // CR 118.3c: whether the pool covers it is asked of one plain
+            // price, with no half to choose and nothing beside it.
+            if *must && (pay.price.0.len() > 1 || !terms.is_empty() || !mana.hybrid.is_empty()) {
                 return unaudited("unsupported required resolution payment");
             }
             self.mana_payment(who, mana)?;
@@ -264,10 +248,21 @@ impl Walk<'_, '_> {
                     false => unaudited("unsupported source payment"),
                 }
             }
+            CostTerm::Counters {
+                put: false,
+                on: On::The(Ref::Source),
+                kind: CounterPick::Named(_),
+                n,
+            } if !must && who.is_you() && n.fixed().is_some_and(Quantity::is_positive) => {
+                match self.env.source_zone {
+                    FunctioningZone::Battlefield => Ok(()),
+                    _ => unaudited("payment:source_not_on_battlefield"),
+                }
+            }
             CostTerm::Things(things) if *must && things.act != Act::Sacrifice => {
                 unaudited("unsupported required resolution payment")
             }
-            CostTerm::Things(things) => self.chosen_payment(who, things),
+            CostTerm::Things(things) => self.chosen_payment(things),
             _ => unaudited("unsupported resolution payment"),
         }
     }
@@ -301,6 +296,7 @@ impl Walk<'_, '_> {
                 Some(EventPattern::Sacrifices {
                     player: pay.who.clone(),
                     object: part.filter.clone(),
+                    during: None,
                 })
             }
             // CR 603.12: only a sacrifice's object has a reader.

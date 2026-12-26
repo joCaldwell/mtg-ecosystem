@@ -2,6 +2,7 @@
 
 use super::super::{Failure, PlayerExpr, Ref, StepCx, Verb, ast, kir, operand, references};
 use super::keep;
+use crate::compose::turn_facts::happened;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlayerResultRead {
@@ -9,6 +10,8 @@ pub(crate) enum PlayerResultRead {
     Unable,
     /// CR 608.2c, 608.2d: the members of a group "may" who said yes.
     Performed,
+    /// CR 701.23a: the players who searched their library.
+    Searched,
 }
 
 pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<PlayerResultRead> {
@@ -19,9 +22,17 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
     let preceding = (crate::operands::player_filter_fields(filter) == ["precedingAction"])
         .then_some(filter.preceding_action)
         .flatten();
-    if preceding == Some(ast::PlayerFilterPrecedingAction::Unable) {
+    if crate::operands::player_filter_fields(filter) == ["happened"] {
+        let [said] = filter.happened.as_deref()? else {
+            return None;
+        };
+        matches!(happened::searched(said)?, (ast::HappenedWho::Candidate, ast::ZoneRef {
+            zone: ast::Zone::Library, position: None, depth: None, owner: Some(owner),
+        }) if matches!(**owner, ast::ZoneRefOwner::Their))
+        .then_some(PlayerResultRead::Searched)
+    } else if preceding == Some(ast::ConditionPrecedingActionOutcome::Unable) {
         Some(PlayerResultRead::Unable)
-    } else if preceding == Some(ast::PlayerFilterPrecedingAction::Performed) {
+    } else if preceding == Some(ast::ConditionPrecedingActionOutcome::Performed) {
         Some(PlayerResultRead::Performed)
     } else if reads_draw_players(filter) {
         Some(PlayerResultRead::Drew)
@@ -34,24 +45,20 @@ pub(crate) fn player_result_read(filtered: &ast::PlayerRefFiltered) -> Option<Pl
 fn reads_draw_players(filter: &ast::PlayerFilter) -> bool {
     let ast::PlayerFilter {
         all_of: None,
-        damage_history: None,
+        happened: None,
+        being_attacked: None,
         hand_size: None,
         life_total: None,
         counter_constraints: None,
         controls: None,
-        life_change: None,
         chose_option: None,
-        cast_history: None,
-        attack_history: None,
         other_than: None,
         other: None,
         attacking_player: None,
         preceding_action: None,
         event_results: Some(result),
         friend_or_foe: None,
-        searched: None,
         voted_for: None,
-        zone_change_history: None,
     } = filter
     else {
         return false;
@@ -78,7 +85,7 @@ pub(in super::super) fn reported_players(
     filtered: &ast::PlayerRefFiltered,
     read: PlayerResultRead,
 ) -> Result<PlayerExpr, Failure> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
 
     let unproved = || operand("player_result", "unproved");
     let Some(references::Resolved {
@@ -87,19 +94,24 @@ pub(in super::super) fn reported_players(
     else {
         return Err(unproved());
     };
-    let ResolvedRef::StepResult(producer) = row.r#ref.as_ref() else {
+    let ResolvedRef::Past(Past::Player(producer)) = row.r#ref.as_ref() else {
         return Err(unproved());
     };
-    if producer.role != StepResultRole::Player {
-        return Err(unproved());
-    }
     let base = match filtered.base.as_ref() {
         ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
         ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(cx.context),
         _ => return Err(unproved()),
     };
     let instructions = &cx.program.instructions;
-    let from = references::instruction_of(&producer.step).ok_or_else(unproved)?;
+    let searches = |instruction: &mtg_contracts::Instruction| {
+        let mtg_contracts::Instruction::Kernel { node, .. } = instruction;
+        node.searches_library()
+    };
+    let from = match read {
+        PlayerResultRead::Searched => instructions.iter().rposition(searches),
+        _ => references::instruction_of(producer),
+    }
+    .ok_or_else(unproved)?;
     let Some(instruction) = instructions.get(from) else {
         return Err(unproved());
     };
@@ -109,7 +121,8 @@ pub(in super::super) fn reported_players(
         // The account proved the producer is the group's "may", which the
         // block's control wraps after it lowers (`compose::control`); the
         // kernel checker proves the wrapped step projects its players.
-        (PlayerResultRead::Performed, Some(_)) => true,
+        (PlayerResultRead::Performed, _) => true,
+        (PlayerResultRead::Searched, _) => true,
         _ => false,
     };
     if from < cx.floor.instructions || instruction.source_block() != cx.source_block || !compatible
@@ -121,7 +134,7 @@ pub(in super::super) fn reported_players(
         who: Ref::kept(id, kir::StepRole::Player),
     };
     Ok(match read {
-        PlayerResultRead::Drew | PlayerResultRead::Performed => actual,
+        PlayerResultRead::Drew | PlayerResultRead::Performed | PlayerResultRead::Searched => actual,
         PlayerResultRead::Unable => {
             let member = cx.vars.bind();
             let var = member.id();

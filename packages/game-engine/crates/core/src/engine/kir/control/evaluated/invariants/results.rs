@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use mtg_contracts::kir::{
-    self, Destination, EvaluatedVerb, Fixed, Lasting, Node, Past, PlayerExpr, Ref, SetExpr,
+    self, Change, Destination, EvaluatedVerb, Fixed, Lasting, Node, Past, PlayerExpr, Ref, SetExpr,
     StepRole, Until, Verb, ZoneExpr,
 };
 
 use super::super::super::{REPEAT_LIMIT, Stage, Task};
-use super::super::StepResult;
+use super::super::{StepResult, operands::added_subtypes};
 use crate::engine::{
     Frame, OccurrenceId, Quantity, ResolvedEffectKind, RulesTxn, Zone, history_query,
 };
@@ -140,11 +140,12 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
     // CR 118.12: a payment's events, and its number if the price has one.
     if let Node::Pay(pay) = node {
         let known = |id: &OccurrenceId| batches.contains(&id.batch);
+        let mut seats = txn.apnap_seats();
         if !result
             .events
             .iter()
             .all(|id| known(id) && events.insert(id.clone()))
-            || !result.players.is_empty()
+            || !(result.players.iter()).all(|p| pay.each_decides() && seats.any(|seat| seat == *p))
             || result.amount.is_some() != pay.has_number()
             || result.objects.len() > result.events.len()
         {
@@ -168,15 +169,15 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
         return Ok(());
     }
     let verb = node.verb().ok_or("result does not name a verb")?;
-    let signature =
-        kir::producer_signature(verb).ok_or("result does not name an evaluated step")?;
-    if !signature.projections.contains(&StepRole::Objects) && !result.objects.is_empty() {
+    let row = verb.row();
+    let kind = row.kind.ok_or("result does not name a recorded step")?;
+    if !row.tells(StepRole::Objects) && !result.objects.is_empty() {
         return Err("step result has objects outside its projection".into());
     }
     if result.events.iter().any(|id| !events.insert(id.clone())) {
         return Err("duplicate step event".into());
     }
-    txn.validate_result(result, batches, signature.verb)?;
+    txn.validate_result(result, batches, kind)?;
     validate_battlefield_result(txn, address, verb, result)?;
     let group = kir::group_movement_player(verb).or_else(|| match verb {
         Verb::Draw { player, .. }
@@ -187,9 +188,9 @@ pub(in crate::engine::kir::control::evaluated) fn validate_step_result(
         _ => None,
     });
     if let Some(group) = group {
-        validate_reported_players(txn, group, signature.verb, result)?;
+        validate_reported_players(txn, group, kind, result)?;
     }
-    if signature.verb == EvaluatedVerb::Discard
+    if kind == EvaluatedVerb::Discard
         && let Some((_, domain)) = txn.player_action_scope(address)?
     {
         validate_member_discard(txn, address, domain, result)?;
@@ -205,6 +206,12 @@ fn validate_number(
 ) -> Result<(), String> {
     if !result.events.is_empty() || !result.objects.is_empty() || !result.players.is_empty() {
         return Err("numeric projection contains unrelated results".into());
+    }
+    if node.reads_number() {
+        return match result.amount {
+            Some(_) => Ok(()),
+            None => Err("a read number without a number".into()),
+        };
     }
     let amount = result
         .amount
@@ -257,28 +264,12 @@ fn validate_battlefield_result(
     let rules = &txn.state.rules;
     let count = result.objects.len();
     match verb {
-        Verb::Search { player, search } => {
-            let maximum = search.maximum.as_fixed().filter(|_| !player.is_group());
-            if search.result_zone().is_none()
-                || maximum.is_some_and(|max| Quantity::from(count as i64) > *max)
-                || !(result.players.iter())
-                    .all(|p| result.objects.iter().any(|o| o.controller_before == *p))
-                || result.objects.iter().any(|o| {
-                    o.public_card.is_some()
-                        || o.last_known.is_some()
-                        || !result.players.contains(&o.controller_before)
-                        || rules.cards[&o.prior.card].owner != o.controller_before
-                })
-            {
-                return Err("invalid searched battlefield result".into());
-            }
-        }
         Verb::Move {
             what,
             to: Destination::Battlefield { .. },
         } => match what {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: Some(ZoneExpr::Exile),
                 ..
             } => {
@@ -316,8 +307,8 @@ fn validate_battlefield_result(
         },
         Verb::Continuous(Lasting {
             hold: Fixed { until, .. },
-            ..
-        }) => return validate_captured_result(txn, task, until, result),
+            changes,
+        }) => return validate_captured_result(txn, task, (until, changes), result),
         _ => return Ok(()),
     }
     if result.events.len() != count || result.amount != Some(Quantity::from(count as i64)) {
@@ -341,7 +332,7 @@ fn validate_battlefield_result(
 fn validate_captured_result(
     txn: &RulesTxn,
     task: &Task,
-    until: &Until,
+    (until, changes): (&Until, &[Change]),
     result: &StepResult,
 ) -> Result<(), String> {
     let frame = txn.kernel_root()?;
@@ -364,7 +355,8 @@ fn validate_captured_result(
             .copied()
             .eq(result.objects.iter().map(|o| o.prior)),
         // A bound can already have ended during the same resolution.
-        None => matches!(until, Until::AsLongAs { .. }),
+        // CR 701.47c: what already was one didn't have to become one.
+        None => matches!(until, Until::AsLongAs { .. }) || added_subtypes(changes).is_some(),
         _ => false,
     };
     if !matches
@@ -544,7 +536,6 @@ fn validate_result(
             | EvaluatedVerb::Mill
             | EvaluatedVerb::ExileLibraryTop
             | EvaluatedVerb::Move
-            | EvaluatedVerb::Search
             | EvaluatedVerb::Destroy
     );
     // CR 701.26a: a tap counts only those whose status it changed.
@@ -555,7 +546,7 @@ fn validate_result(
         }
         (_, amount) => *amount == Some(named),
     };
-    if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Designate)
+    if matches!(verb, EvaluatedVerb::TapStatus | EvaluatedVerb::Mark)
         && (!counted
             || !result
                 .objects
@@ -573,7 +564,12 @@ fn validate_result(
             .events
             .windows(2)
             .all(|pair| (&pair[0].batch, &pair[0].path) < (&pair[1].batch, &pair[1].path))
-        || result.amount.as_ref().is_none_or(Quantity::is_negative)
+        || result
+            .amount
+            .as_ref()
+            .is_none_or(|amount| amount.is_negative() || result.named_excess > *amount)
+        || result.named_excess.is_negative()
+        || verb != EvaluatedVerb::Damage && !result.named_excess.is_zero()
         || result.players.iter().collect::<BTreeSet<_>>().len() != result.players.len()
         || result.players.iter().any(|p| !txn.seating().has(*p))
         || result.objects.iter().any(|object| {

@@ -1,55 +1,54 @@
 use super::*;
 
-type DeferredX<'a> = (&'a ast::Amount, Failure);
-
-/// Resolves the sentence's X binding (`bound` and any deferred `result_x`)
-/// and validates reread stability.
-fn resolve_sentence_x<'a>(
+/// The X the steps of `sentence` read: the number it says X is, or the one the
+/// account says an earlier step left (CR 107.3f, 608.2h). None when no step
+/// reads it, or it was announced.
+fn sentence_x<'a>(
     cx: &mut StepCx<'_>,
     sentence: &'a ast::Sentence,
-    x_readers: &[bool],
-) -> Result<(Option<Amount>, Option<DeferredX<'a>>), Failure> {
-    let bound = sentence_x(cx, sentence);
-    // CR 608.2c, 608.2h: an X that counts an earlier step's result
-    // ("where X is the number of creatures destroyed this way") is
-    // read by each later step that prints it.
-    let (bound, result_x) = match bound {
-        Ok(bound) => (bound, None),
-        Err(failure) => match (
-            sentence.bindings.as_deref(),
-            x_readers.iter().rposition(|r| *r),
-        ) {
-            (Some([binding]), Some(_)) => (None, Some((&*binding.value, failure))),
-            _ => return Err(failure),
-        },
-    };
-    // CR 107.3: an X this sentence reads from its optional payment is the
-    // number the payment keeps.
-    let bound = match bound {
-        None if result_x.is_none()
-            && x_readers.contains(&true)
-            // CR 603.12: "When you do" is an ability of its own, which has
-            // that X as a spell has its announced one.
-            && !matches!(
-                sentence.steps.as_slice(),
-                [ast::Effect::CreateReflexiveTrigger(_)]
-            ) =>
-        {
-            crate::references::kept_x(sentence).map(|id| Amount::Var {
-                of: Ref::kept(id, kir::StepRole::Amount),
-            })
+    readers: usize,
+) -> Result<Option<SentenceX<'a>>, Failure> {
+    let bindings = sentence.bindings.as_deref().unwrap_or_default();
+    match (crate::operands::printed_x(bindings)?, readers) {
+        (_, 0) => Ok(None),
+        (Some(printed), readers) => {
+            let several = references::reads_again(&sentence.steps[0], readers);
+            Ok(Some(SentenceX::printed(printed, several)))
         }
-        bound => bound,
-    };
-    // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
-    // reads goes to that payment.
-    if let Some(x) = &bound
-        && !(x_readers.iter().all(|reads| !reads)
-            && crate::references::defer_x_to_payment(sentence, x))
-    {
-        stable_rereads(&sentence.steps, x_readers, x)?;
+        (None, _) => Ok(earlier_x(cx, sentence)?.map(SentenceX::is)),
     }
-    Ok((bound, result_x))
+}
+
+/// The number of the earlier step the account says is the X of `sentence`.
+fn earlier_x(cx: &mut StepCx<'_>, sentence: &ast::Sentence) -> Result<Option<Amount>, Failure> {
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
+    let mut from = None;
+    for step in &sentence.steps {
+        // CR 603.12: "When you do" is an ability of its own, which has that X
+        // as a spell has its announced one.
+        if matches!(step, ast::Effect::CreateReflexiveTrigger(_)) {
+            continue;
+        }
+        step.visit_operands(|_, node| {
+            if let ast::AbilityNode::Amount(x @ ast::Amount::X(_)) = node
+                && let Some(crate::references::Resolved {
+                    entry: RefEntry::Ref(row),
+                }) = crate::references::amount(x)
+                && let ResolvedRef::Past(Past::Number(step)) = *row.r#ref
+            {
+                from = Some(step);
+            }
+        });
+    }
+    let own = (sentence.steps.iter())
+        .any(|step| from.is_some() && crate::references::step_path(step) == from);
+    let Some(from) = from.filter(|_| !own) else {
+        return Ok(None);
+    };
+    let index = named::instruction(cx, &from).ok_or_else(|| operand("amount", "x_scope"))?;
+    Ok(Some(Amount::Var {
+        of: Ref::kept(card_result::keep(cx, index), kir::StepRole::Amount),
+    }))
 }
 
 /// CR 701.47a: creation, choice, counters and the additive type change
@@ -58,19 +57,8 @@ fn lower_amass(
     cx: &mut StepCx<'_>,
     s: &ast::Effect,
     amass: &ast::EffectAmass,
-    reads_step: bool,
-    bound: Option<&Amount>,
-    result_x: Option<&DeferredX<'_>>,
 ) -> Result<[Instruction; 2], Failure> {
     reads_only(s, &["subtype", "amount"])?;
-    // CR 701.47a, 608.2h: the shared step reader, so "amass X,
-    // where X is ..." reads the sentence's bound X once.
-    if reads_step {
-        if let Some((_, original)) = result_x {
-            return Err(original.clone());
-        }
-        cx.x = bound.cloned();
-    }
     let amount = cx.number(&amass.amount)?;
     if cx.x.is_some() && !cx.x_consumed {
         return Err(unsupported("bindings", "unconsumed count binding"));
@@ -120,6 +108,7 @@ fn lower_amass(
                     tapped: false,
                     attacking: None,
                     counters: vec![],
+                    attached: None,
                 })),
                 otherwise: None,
             },
@@ -133,6 +122,7 @@ fn lower_amass(
                     set: armies,
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(kir::Node::Seq(vec![
                     kir::Node::Do(Verb::put_counters(
@@ -194,6 +184,7 @@ pub(crate) fn append_spell_effects(
     // CR 701.20a, 701.20e: an inspection's id is held for the rest of the
     // block, whose readers fold into its body.
     let _inspections = vars.scope();
+    let base = program.instructions.len();
     let mut sentences = effects.iter().peekable();
     let mut declared = declaration::announce(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
@@ -231,6 +222,15 @@ pub(crate) fn append_spell_effects(
             vars,
         )?;
     }
+    // CR 608.2c: scope each referenced placement group over its readers.
+    for step in effects.iter().flat_map(|s| &s.steps).rev() {
+        if let ast::Effect::PutCounters(put) = step
+            && let Some(path) = references::path(&put.on)
+            && let Some(var) = vars.named(&path)
+        {
+            crate::compose::control::bind_snapshot(&mut program.instructions, base, &path, var)?;
+        }
+    }
     // A declaration no instruction announced (a measured prefix) leaves its
     // slots unbound; the target proof then rejects the block (CR 601.2c).
     Ok(())
@@ -250,23 +250,32 @@ fn lower_sentence_steps<'a>(
     vars: &VarIds,
 ) -> Result<(), Failure> {
     let x_readers: Vec<bool> = sentence.steps.iter().map(reads_x).collect();
-    let (bound, result_x) = resolve_sentence_x(
+    let readers = x_readers.iter().filter(|reads| **reads).count();
+    let bound = sentence_x(
         &mut StepCx::new(program, slots, scope, context, source_block, vars),
         sentence,
-        &x_readers,
+        readers,
     )?;
     let reads = |range| {
-        (bound.is_some() || result_x.is_some())
+        bound.is_some()
             && x_readers
                 .get(range)
                 .is_some_and(|r: &[bool]| r.contains(&true))
     };
-    let member_sequence = card_result::member_quantity_sequence(sentence);
-    let mut members = None;
-    let mut deferred_x: Option<Amount> = None;
     let mut at = 0;
-    while let Some(s) = sentence.steps.get(at) {
+    let mut start = program.instructions.len();
+    while at <= sentence.steps.len() {
+        if let Some(x) = &bound {
+            x.place(program, start, source_block, vars);
+        }
+        let Some(s) = sentence.steps.get(at) else {
+            break;
+        };
+        start = program.instructions.len();
         let mut cx = StepCx::new(program, slots, scope, context, source_block, vars);
+        if reads(at..at + 1) {
+            cx.x = bound.as_ref();
+        }
         let taken = piles::lower(
             &mut cx,
             s,
@@ -281,48 +290,37 @@ fn lower_sentence_steps<'a>(
             at += taken;
             continue;
         }
-        if let Some((range, subjects)) = &member_sequence
-            && at == *range.start()
-        {
-            let players = pilot_player(&mut cx, subjects[0])?;
-            let member = vars.bind();
-            for who in subjects {
-                let path = crate::references::player_path(who)
-                    .ok_or_else(|| operand("ref", "member_unplaced"))?;
-                member.name(&path);
-            }
-            members = Some((players, member, cx.program.instructions.len()));
-        }
-        // CR 701.23a, 701.24a: a search run spans its reveal, move and
-        // shuffle steps. Only its count ("up to X ...") reads a bound X.
-        if matches!(s, ast::Effect::Search(_)) {
-            if reads(at..at + 1) {
-                cx.x = match &result_x {
-                    // CR 608.2h: read once, as the search begins.
-                    Some((value, original)) => {
-                        Some(cx.number(value).map_err(|_| original.clone())?)
-                    }
-                    None => bound.clone(),
-                };
-            }
-            let consumed = search_run::lower(&mut cx, sentence, at, sentences)?;
-            if (cx.x.is_some() && !cx.x_consumed) || reads(at + 1..at + consumed) {
-                return Err(unsupported("bindings", "unconsumed count binding"));
-            }
-            at += consumed;
-            continue;
-        }
         // CR 705.1-705.2: a flip's printed outcomes lower inside the
         // coin's scope, each as its own sentences.
         if matches!(s, ast::Effect::FlipCoin(_)) {
-            let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
             let _names = vars.names.scope();
-            let instruction = coin::lower(&mut cx, s, last, |branch, slots, effects| {
+            let instruction = coin::lower(&mut cx, s, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
+            program.instructions.push(instruction);
+            crate::references::lowered(s, program.instructions.len() - 1);
+            at += 1;
+            continue;
+        }
+        // CR 608.2c, 608.2f: a loop whose body has sentences of its own.
+        if let ast::Effect::ForEach(e) = s
+            && (for_each::by_member(e).is_some() || for_each::by_player(e).is_some())
+        {
+            if reads(at..at + 1) {
+                return Err(unsupported("bindings", "unconsumed count binding"));
+            }
+            let _names = vars.names.scope();
+            let body = |p: &mut _, slots: &mut _, effects: &[_]| {
+                append_spell_effects(p, effects, block, slots, scope, context, vars)
+            };
+            let instruction = match (for_each::by_member(e), for_each::by_player(e)) {
+                (Some(each), _) => for_each::members(&mut cx, each, &e.effects, body)?,
+                (_, Some(who)) => for_each::per_player(&mut cx, who, &e.effects, body)?,
+                _ => unreachable!("a loop's domain"),
+            };
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
@@ -345,19 +343,23 @@ fn lower_sentence_steps<'a>(
         // CR 608.2d: the later sentences of the block read each word.
         if let ast::Effect::ChooseFriendOrFoe(choice) = s {
             reads_only(s, &["who", "players"])?;
-            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
-                return Err(step("choose-friend-or-foe", "following_steps"));
+            if bound.is_some() {
+                return Err(unsupported("bindings", "unconsumed count binding"));
             }
-            let rest = &effects[effects.len() - sentences.len()..];
+            let rest = later(
+                sentence,
+                at + 1,
+                &effects[effects.len() - sentences.len()..],
+            );
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
             let instruction =
-                choices::friend_or_foe(&mut cx, choice, rest, |branch, slots, effects| {
+                choices::friend_or_foe(&mut cx, choice, &rest, |branch, slots, effects| {
                     append_spell_effects(branch, effects, block, slots, scope, context, vars)
                 })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
-            at += 1;
+            at = sentence.steps.len();
             continue;
         }
         // CR 101.4: the later sentences act on what was chosen in secret.
@@ -365,46 +367,53 @@ fn lower_sentence_steps<'a>(
             && choice.secret.is_some()
         {
             reads_only(s, &["who", "options", "secret"])?;
-            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
-                return Err(step("secret-choice", "following_steps"));
+            if bound.is_some() {
+                return Err(unsupported("bindings", "unconsumed count binding"));
             }
-            let rest = &effects[effects.len() - sentences.len()..];
+            let rest = later(
+                sentence,
+                at + 1,
+                &effects[effects.len() - sentences.len()..],
+            );
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
-            let instruction = choices::secret(&mut cx, choice, rest, |branch, slots, effects| {
+            let instruction = choices::secret(&mut cx, choice, &rest, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
-            at += 1;
+            at = sentence.steps.len();
             continue;
         }
         // CR 701.38a: a vote encloses every later sentence of its
         // block, the readers of its tally.
         if matches!(s, ast::Effect::Vote(_)) {
-            if at + 1 != sentence.steps.len() || reads(at..at + 1) {
-                return Err(step("vote", "following_steps"));
+            if bound.is_some() {
+                return Err(unsupported("bindings", "unconsumed count binding"));
             }
-            let rest = &effects[effects.len() - sentences.len()..];
+            let rest = later(
+                sentence,
+                at + 1,
+                &effects[effects.len() - sentences.len()..],
+            );
             sentences.by_ref().for_each(drop);
             let _names = vars.names.scope();
-            let instruction = vote::lower(&mut cx, s, rest, |branch, slots, effects| {
+            let instruction = vote::lower(&mut cx, s, &rest, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
             crate::references::lowered(s, program.instructions.len() - 1);
-            at += 1;
+            at = sentence.steps.len();
             continue;
         }
         // CR 706.3a: a roll's result table lowers inside the die's
         // scope, each row as its own sentences.
         if matches!(s, ast::Effect::RollDice(roll) if roll.table.is_some()) {
-            let last = at + 1 == sentence.steps.len() && sentences.peek().is_none();
             if reads(at..at + 1) {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
             let _names = vars.names.scope();
-            let instruction = random::table(&mut cx, s, last, |branch, slots, effects| {
+            let instruction = random::table(&mut cx, s, |branch, slots, effects| {
                 append_spell_effects(branch, effects, block, slots, scope, context, vars)
             })?;
             program.instructions.push(instruction);
@@ -413,15 +422,9 @@ fn lower_sentence_steps<'a>(
             continue;
         }
         if let ast::Effect::Amass(amass) = s {
-            let instructions = lower_amass(
-                &mut cx,
-                s,
-                amass,
-                reads(at..at + 1),
-                bound.as_ref(),
-                result_x.as_ref(),
-            )?;
+            let instructions = lower_amass(&mut cx, s, amass)?;
             program.instructions.extend(instructions);
+            crate::references::lowered(s, program.instructions.len() - 1);
             at += 1;
             continue;
         }
@@ -434,12 +437,7 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
-        // A number the sentence binds is read once for the whole group.
-        let group_x = reads(at..at + 1).then(|| bound.clone()).flatten();
-        cx.x = group_x;
-        if (!reads(at..at + 1) || cx.x.is_some() && result_x.is_none())
-            && let Some(instructions) = target_group::lower(&mut cx, s)?
-        {
+        if let Some(instructions) = target_group::lower(&mut cx, s)? {
             if cx.x.is_some() && !cx.x_consumed {
                 return Err(unsupported("bindings", "unconsumed count binding"));
             }
@@ -462,45 +460,6 @@ fn lower_sentence_steps<'a>(
             at += 1;
             continue;
         }
-        let mut target_x = None;
-        if reads(at..at + 1) {
-            cx.x = match &result_x {
-                Some((value, original)) => {
-                    // Deferring only admits a binding that reads a result.
-                    let targets = cx.program.targets.len();
-                    match cx.number(value) {
-                        Ok(amount)
-                            if kir::amount_reads_past(&amount)
-                                && !contains_x(&amount)
-                                && cx.program.targets.len() == targets =>
-                        {
-                            Some(amount)
-                        }
-                        Err(_)
-                            if cx.program.targets.len() == targets
-                                && let Some((named, amount)) = own_target_stat(&cx, s, value) =>
-                        {
-                            target_x = Some((named, targets));
-                            Some(amount)
-                        }
-                        _ => return Err(original.clone()),
-                    }
-                }
-                None => bound.clone(),
-            };
-            // CR 107.3i, 608.2h: every reader of a deferred X reads the
-            // number its first reader does.
-            if let (Some((_, original)), Some(x)) = (&result_x, &cx.x) {
-                match &deferred_x {
-                    None => {
-                        stable_rereads(&sentence.steps, &x_readers, x)?;
-                        deferred_x = Some(x.clone());
-                    }
-                    Some(first) if first != x => return Err(original.clone()),
-                    Some(_) => {}
-                }
-            }
-        }
         if let ast::Effect::SetPt(setter) = s
             && let Some(next @ ast::Effect::ModifyCharacteristics(modify)) =
                 sentence.steps.get(at + 1)
@@ -516,22 +475,6 @@ fn lower_sentence_steps<'a>(
             }
             program.instructions.push(instruction);
             at += 2;
-            continue;
-        }
-        // CR 701.20a, 401.4, 608.2c: a reveal "until" and the words after
-        // it, in its sentence and the next ones, that move its cards.
-        if !reads(at..sentence.steps.len())
-            && let Some(put) = reveal::until_put(
-                &mut cx,
-                s,
-                &sentence.steps[at + 1..],
-                &sentences.clone().collect::<Vec<_>>(),
-            )
-        {
-            let (instruction, taken) = put?;
-            program.instructions.push(instruction);
-            sentences.by_ref().take(taken).for_each(drop);
-            at = sentence.steps.len();
             continue;
         }
         let taken = try_lower_resolution_choice(
@@ -552,81 +495,62 @@ fn lower_sentence_steps<'a>(
         // CR 614.15: an alternative lowers as though its original never
         // happened, since only one of them does; the original's own
         // instruction then precedes it again.
-        if cx.x.is_none() && reads_x(s) && !matches!(s, ast::Effect::Variant104(_)) {
-            cx.x = tap::result_x(&mut cx, s)?;
-        }
         let original = set_aside_original(&mut cx, s);
         let instruction = lower_step(&mut cx, s);
         cx.program.instructions.extend(original);
-        let instruction = instruction?;
+        let mut instruction = instruction?;
         if cx.x.is_some() && !cx.x_consumed {
             return Err(unsupported("bindings", "unconsumed count binding"));
         }
-        // The step announced exactly the target its X was read from.
-        if let (Some((named, slot)), Some((_, original))) = (target_x, &result_x)
-            && (cx.program.targets.len() != slot + 1
-                || referent::resolve(&mut cx, named).ok()
-                    != u32::try_from(slot)
-                        .ok()
-                        .map(|slot| Ref::Target { slot, member: None }))
+        // CR 611.2c: coordinated changes to one printed subject form
+        // one effect. Capture before any part changes the selector's
+        // membership. Both steps name that same result.
+        let index = program.instructions.len().saturating_sub(1);
+        if at > 0
+            && let Instruction::Kernel {
+                node: kir::Node::Do(Verb::Continuous(next)),
+                ..
+            } = &mut instruction
+            && let Some(Instruction::Kernel {
+                node: kir::Node::Do(Verb::Continuous(first)),
+                ..
+            }) = program.instructions.last_mut()
+            && matches!(first.hold.what, SetExpr::Matching { .. })
+            && first.hold == next.hold
+            && references::shares_subject(&sentence.steps[at - 1], s, index)
         {
-            return Err(original.clone());
-        }
-        let Instruction::Kernel { node, .. } = &instruction;
-        let read = kir::past_reads(node).unwrap_or_default();
-        push_step_instruction(program, s, instruction)?;
-        if let Some((range, _)) = &member_sequence
-            && at == *range.end()
-        {
-            let (players, member, start) = members.take().expect("started member sequence");
-            // Its amount is what this member did, no earlier step's.
-            let made: Vec<_> = (program.instructions[start..].iter())
-                .filter_map(|Instruction::Kernel { node, .. }| node.kept())
-                .collect();
-            if read.is_empty()
-                || !read
-                    .iter()
-                    .all(|of| of.kept_id().is_some_and(|id| made.contains(&id)))
-            {
-                return Err(operand("amount", "quantity_member_scope"));
-            }
-            let nodes = (program.instructions.drain(start..))
-                .map(|Instruction::Kernel { node, .. }| node)
-                .collect();
-            crate::references::enclosed(start);
-            program.instructions.push(Instruction::Kernel {
-                node: kir::Node::ForEach {
-                    var: member.id(),
-                    over: kir::Domain::players(players),
-                    body: Box::new(kir::Node::Seq(nodes)),
-                },
-                source_block,
-            });
+            first.changes.append(&mut next.changes);
+            references::lowered(s, index);
+        } else {
+            push_step_instruction(program, s, instruction)?;
         }
         at += 1;
+    }
+    if readers == 0 && !sentence.bindings.as_deref().unwrap_or_default().is_empty() {
+        return Err(unsupported("bindings", "unused X"));
     }
     Ok(())
 }
 
-/// CR 601.2c, 608.2h: "put X +1/+1 counters on target creature, where X is
-/// that creature's power": the stat of the target `step` announces itself,
-/// and the mention that must name it once the step has lowered.
-fn own_target_stat<'a>(
-    cx: &StepCx<'_>,
-    step: &ast::Effect,
-    value: &'a ast::Amount,
-) -> Option<(&'a ast::ObjectRef, Amount)> {
-    let (named @ (ast::ObjectRef::It(_) | ast::ObjectRef::That(_)), stat) =
-        crate::operands::measured_attribute(value)?
-    else {
-        return None;
-    };
-    if !crate::step_shape::is_evaluated(step) {
-        return None;
+/// What the block says after step `at` of `sentence`, whose later sentences
+/// are `sentences`.
+fn later(
+    sentence: &ast::Sentence,
+    at: usize,
+    sentences: &[ast::Sentence],
+) -> crate::references::Copied<Vec<ast::Sentence>> {
+    let steps = &sentence.steps[at..];
+    let own = (!steps.is_empty()).then(|| compose::core_sentence(steps.to_vec(), None));
+    let from = usize::from(own.is_some());
+    let all: Vec<_> = own.into_iter().chain(sentences.iter().cloned()).collect();
+    let mut copy = crate::references::Copied::new(all);
+    for (index, step) in steps.iter().enumerate() {
+        copy.register(step, |copy| &copy[0].steps[index]);
     }
-    let slot = u32::try_from(cx.program.targets.len()).ok()?;
-    let object = Ref::Target { slot, member: None };
-    Some((named, Amount::StatOf { object, stat }))
+    for (index, sentence) in sentences.iter().enumerate() {
+        copy.register(sentence, |copy| &copy[from + index]);
+    }
+    copy
 }
 
 /// The original's own instruction, set aside while its printed "instead"
@@ -642,9 +566,20 @@ fn set_aside_original(cx: &mut StepCx<'_>, step: &ast::Effect) -> Option<Instruc
     cx.program.instructions.pop()
 }
 
-/// CR 608.2c-d: scope each resolution choice to its own action. If
-/// the action lowered its own "may", choose only after accepting it.
+/// CR 608.2c-d: scope each resolution choice to its own action. A "may" the
+/// sentence control doesn't peel (a mode, a for-each body) is asked first.
 pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failure> {
+    let printed = s.modifiers();
+    if printed.optional && !compose::control::asks_itself(s) {
+        let decider = match printed.decided_by {
+            Some(who) => cx.doer(who)?,
+            None => PlayerExpr::you(cx.context),
+        };
+        let bare = crate::references::copied(s, s.take_offer().1);
+        let Instruction::Kernel { node, source_block } = lower_step(cx, &bare)?;
+        let node = compose::control::offer(cx.vars, decider, node)?;
+        return Ok(Instruction::Kernel { node, source_block });
+    }
     if let Some(instruction) = super::choices::tied(cx, s)? {
         return Ok(instruction);
     }
@@ -657,24 +592,14 @@ pub(super) fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruc
         return instruction;
     };
     let Instruction::Kernel { node, source_block } = instruction?;
-    let choose = |body| kir::Node::Choose {
-        var,
-        chooser: kir::ChoiceBy::decision(chooser),
-        domain,
-        body,
-        keep: None,
-    };
-    let node = match node {
-        kir::Node::Optional {
-            chooser,
-            up_to,
-            node,
-        } => kir::Node::Optional {
-            chooser,
-            up_to,
-            node: Box::new(choose(node)),
+    Ok(Instruction::Kernel {
+        source_block,
+        node: kir::Node::Choose {
+            var,
+            chooser: kir::ChoiceBy::decision(chooser),
+            domain,
+            body: Box::new(node),
+            keep: None,
         },
-        node => choose(Box::new(node)),
-    };
-    Ok(Instruction::Kernel { source_block, node })
+    })
 }

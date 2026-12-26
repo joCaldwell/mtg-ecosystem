@@ -20,6 +20,8 @@ const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
 const CLOUDSHIFT: &str = record!("6879f5ce-7a1b-4606-bad1-885779b0d456");
 const EXPANSION_ALGORITHM: &str = record!("afbc348a-7b27-4577-8c24-cd6d5b894dc1");
 const TIDUS: &str = record!("e8fbcafd-3617-4cd7-b55d-457fb7b60162");
+const AVEN: &str = record!(witness_only "83c0c648-f000-470d-bcc3-9ec81257d0cd");
+const SKULL_SKAAB: &str = record!(witness_only "c73839bf-7500-4fd4-aa2b-e2e2e157784d");
 const RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 
 #[test]
@@ -77,6 +79,16 @@ fn keyword_actions_table() {
             "ctr 1:+1=1; zone 5=G0; gy 0=2; hand 0=1; life 0=41; life 1=39",
         ),
         (
+            "to connive a counted 0 is no event",
+            &[
+                record!("69ddca4b-5cc0-45f3-b2e6-a047c8d601be"),
+                record!("182baad0-ec6e-4e93-9dfc-7c80b37005de"),
+            ],
+            "any; 0B Spymaster's Vault; 0B Glorious Purpose; 0B Grizzly Bears; 0B Swamp; libs Forest*8",
+            "act 0; t 2; pay 3; settle",
+            "tap 0=y; ctr 2:+1=0; ctr 1:plan=0",
+        ),
+        (
             "convoking creatures connive in chosen order; phased-out skipped, destroyed draws only",
             &[
                 LETHAL_SCHEME,
@@ -97,6 +109,27 @@ fn keyword_actions_table() {
             "any; 0H Venerated Loxodon; 0B Grizzly Bears*4; 0H Unsummon; 0H Cloudshift*2; 0B Island; 0B Plains*3; libs Forest*8",
             "cast 0; reserve 1,2,3,4; pay 9; req; pass 4; req; chk stack=1; cast 5; t 1; pay 8; pass 4; req; cast 6; t 2; pay 10; pass 4; req; recover; settle; chk ctr 0:+1=0; chk ctr 3:+1=1; cast 7; t 0; pay 11; settle",
             "zone 1=H0; ctr 2:+1=0; ctr 3:+1=1; ctr 4:+1=1",
+        ),
+        (
+            "exploit sacrifices one creature, and both watchers see it",
+            &[AVEN, SKULL_SKAAB],
+            "any; 0H Vulturous Aven; 0B Skull Skaab; 0B Grizzly Bears; 0B Swamp*4; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 0; pay 3..=6; choice; recover; pickc 2; to_pending; recover; settle_order",
+            "zone 2=G0; hand 0=3; life 0=38; tok 0:Zombie Token=1",
+        ),
+        (
+            "a creature that exploits itself still exploits a creature (CR 603.10a)",
+            &[AVEN, SKULL_SKAAB],
+            "any; 0H Vulturous Aven; 0B Skull Skaab; 0B Grizzly Bears; 0B Swamp*4; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 0; pay 3..=6; choice; pickc 0; settle_order; recover",
+            "zone 0=G0; hand 0=3; life 0=38; tok 0:Zombie Token=1",
+        ),
+        (
+            "a creature that left first exploits nothing",
+            &[AVEN, SKULL_SKAAB],
+            "any; 0H Vulturous Aven; 0B Skull Skaab; 0B Grizzly Bears; 0B Swamp*4; 0H Unsummon; 0B Island; libs Forest*8",
+            "cast 0; pay 3..=6; pass 4; req; play 7 t=0 pay=8 prio; pass 4; choice; pickc 2; settle_order; recover",
+            "zone 0=H0; zone 2=G0; hand 0=1; tok 0:Zombie Token=0",
         ),
         (
             "investigate clue token sacrifices and draws",

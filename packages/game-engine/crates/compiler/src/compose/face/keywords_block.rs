@@ -13,6 +13,21 @@ pub(super) fn lower_keywords_block(
     let label = block.label;
     let holder = keywords::Holder::of(&face.card);
     let mana_value = definition.characteristics.printed_mana_value();
+    // CR 702.131a: on an instant or sorcery ascend is a step of its own, in
+    // printed order.
+    if face.spell_kind
+        && let [one] = ability.keywords.as_slice()
+        && one.keyword == "ascend"
+    {
+        let program = definition.spell.as_mut();
+        let program = program.filter(|_| line.text.starts_with("Ascend") && paid.is_none());
+        let program = program.ok_or_else(|| unsupported("keyword", "keyword:ascend:source"))?;
+        program.instructions.push(Instruction::Kernel {
+            node: kir::Node::ascend(),
+            source_block: label,
+        });
+        return Ok(());
+    }
     for keyword in &ability.keywords {
         keywords::expand(&keywords::Instance {
             keyword,
@@ -80,6 +95,17 @@ fn lower_casting_keyword(
     let text = &line.text;
     let spell_kind = face.spell_kind;
     match one.keyword.as_str() {
+        "prototype" => {
+            let printed = printed_keywords::prototype(one, label)
+                .filter(|p| {
+                    p.line() == *text
+                        && face.card_source.layout.prototype()
+                        && face.part == 0
+                        && definition.prototype.is_none()
+                })
+                .ok_or_else(|| unsupported("keyword", "invalid prototype box"))?;
+            definition.prototype = Some(printed);
+        }
         "changeling" => changeling(definition)?,
         // CR 702.102a: fuse is the card's fused definition
         // (`fuse`), not an ability of either half.
@@ -105,13 +131,19 @@ fn lower_casting_keyword(
                 .ok_or_else(|| unsupported("keyword", "keyword:enchant:source"))?;
             spell.targets.push(keywords::enchant(one, text)?);
         }
+        // CR 702.187c: a land's mayhem has no cost and plays it.
+        "mayhem" if definition.characteristics.kind == CardKind::Land => {
+            definition
+                .static_abilities
+                .push(keywords::land_mayhem(one, text)?);
+            labels.statics.push(label);
+        }
         "overload" | "cleave" | "mutate" | "bestow" | "spectacle" | "disturb" | "prowl"
         | "surge" | "freerunning" | "web-slinging" | "sneak" | "mayhem" | "emerge" => {
             let source = match one.keyword.as_str() {
                 "overload" | "cleave" => face.spell_kind,
                 "mutate" | "bestow" => definition.characteristics.kind == CardKind::Creature,
                 "disturb" => face.card_source.layout == FaceLayout::Transforming && face.part == 0,
-                // CR 702.187c: a land's mayhem has no cost and plays it.
                 "mayhem" => definition.spell.is_some() && !definition.can_cast_from_graveyard(),
                 _ => true,
             };
@@ -299,9 +331,6 @@ fn lower_casting_keyword(
             if !spell_kind || text != "Rebound" {
                 return Err(unsupported("keyword", "keyword:rebound:source"));
             }
-            definition
-                .rebound
-                .get_or_insert_with(|| kir::Node::rebound(label));
         }
         // CR 702.35a, 702.94a: madness and miracle are a
         // hand static and the trigger linked to it.
@@ -311,18 +340,16 @@ fn lower_casting_keyword(
             let (Some(_), Ok(ability)) = (&definition.spell, ability) else {
                 return Err(unsupported("keyword", format!("keyword:{name}:source")));
             };
-            let (rule, trigger) = if name == "madness" {
-                let mana = keywords::madness(one, text)?;
-                (
+            let cost = keywords::later_cost(one, line, definition.announces_x())?;
+            let (rule, trigger) = match name {
+                "madness" => (
                     StaticAbility::madness(),
-                    TriggeredAbility::madness(ability, mana, label),
-                )
-            } else {
-                let mana = keywords::miracle(one, text)?;
-                (
+                    TriggeredAbility::madness(ability, cost, label),
+                ),
+                _ => (
                     StaticAbility::miracle(),
-                    TriggeredAbility::miracle(ability, mana, label),
-                )
+                    TriggeredAbility::miracle(ability, cost, label),
+                ),
             };
             definition.static_abilities.push(rule);
             labels.statics.push(label);

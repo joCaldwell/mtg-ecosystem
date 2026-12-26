@@ -3,12 +3,14 @@
 //! - `walk`: tree walking, child addressing, and continuation provenance for `Cond` and `Node`.
 //! - `helpers`: helper methods and pattern queries on control nodes and choice types.
 use super::*;
-use crate::{ModalSpell, SpellProgram, TriggeredAbility};
+use crate::{ModalSpell, SpellProgram, Together, TriggeredAbility};
 
 mod helpers;
+mod search;
 mod walk;
 
 pub use helpers::{CardPick, colors_within};
+pub use search::Search;
 
 // ---------------------------------------------------------------------------
 // Control
@@ -38,11 +40,19 @@ pub enum Cond {
         object: Ref,
         filter: Pred,
     },
+    /// CR 309.7. Completions belong to a player for the whole game.
+    CompletedDungeon {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<crate::dungeons::DungeonName>,
+    },
     /// CR 726.3, 702.131c, 702.195b: some player in `players` holds
-    /// `designation`. A membership test over the holder set, which may be
+    /// the mark. A membership test over the holder set, which may be
     /// empty (CR 726.1); the reader never sees it absent.
-    Designated {
-        designation: PlayerDesignation,
+    Marked {
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
         players: PlayerExpr,
     },
     /// CR 118.12: "If [a player] does, doesn't or can't" after an earlier
@@ -204,6 +214,9 @@ pub enum ChoiceDomain {
         set: SetExpr,
         minimum: Amount,
         maximum: Amount,
+        /// What the picked objects have to have in common.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        together: Option<Together>,
     },
     /// CR 608.2d: between `minimum` and `maximum` of the live players
     /// `players` denotes, chosen together and bound as one set.
@@ -243,7 +256,7 @@ pub enum ChoiceDomain {
     /// member receiving at least one. The chosen members are bound as one
     /// set, each with its share, read through [`super::Amount::Share`].
     Division {
-        among: SetExpr,
+        among: Divided,
         total: Amount,
         #[serde(default, skip_serializing_if = "is_false")]
         up_to: bool,
@@ -255,12 +268,28 @@ pub enum ChoiceDomain {
     Words { words: Vec<String> },
 }
 
+/// What a resolution division gives shares to.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Divided {
+    Objects(SetExpr),
+    /// CR 122.1: the kinds of counter on this permanent, or the `only` one,
+    /// each getting no more than there are.
+    Kinds {
+        of: Ref,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<CounterKind>,
+    },
+}
+
 /// The kinds of value a resolution choice names.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ValueDomain {
-    /// CR 122.5: existing kinds that the enclosed transfer can move.
+    /// CR 122.5: existing kinds that the enclosed transfer can move, or
+    /// the enclosed removal can take.
     CounterKind,
     /// CR 205.3m: one creature type: any, or one of the types the card lists,
     /// and none of `except` ("other than Wall").
@@ -419,10 +448,28 @@ pub enum InspectSource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<RevealUntil>,
     },
+    /// CR 400.11: registered cards outside the game are not a zone.
+    Outside { owner: PlayerExpr },
     /// The whole hand of one player.
     Hand { player: PlayerExpr },
     /// Cards an enclosing inspection already bound ("reveal it").
     Objects { set: SetExpr },
+    /// CR 701.23a: every card of these zones of the player, or of each
+    /// player of a group, who then each see only their own.
+    Search {
+        of: PlayerExpr,
+        zones: Vec<SearchZone>,
+    },
+}
+
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchZone {
+    Library,
+    Hand,
+    Graveyard,
 }
 
 /// CR 701.20a, 701.20e: who an [`Node::Inspect`] shows its cards to.
@@ -447,10 +494,15 @@ pub enum Node {
     Seq(Vec<Node>),
     /// CR 608.2c: performs `node` and saves what happened as the entry
     /// `id`, which later instructions of the resolution read through
-    /// [`Past::Kept`]. It names a member of a sequence or an instruction of
+    /// [`Past::Step`]. It names a member of a sequence or an instruction of
     /// the program, adds no node address, and is unique in the program.
     Keep {
-        id: u32,
+        /// The name within this resolution, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
+        /// CR 607.2a: this instruction leaves a result on its source.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<u32>,
         node: Box<Node>,
     },
     /// CR 608.2h, 400.7: snapshot the objects counted by the body's
@@ -528,6 +580,11 @@ pub enum Node {
     /// entry's decision, which "if you do", "unless" and "when you do" read
     /// as the steps after it ([`Node::bought`]).
     Pay(Pay),
+    /// CR 107.3i, 608.2h: reads `amount` once and does nothing else. Its
+    /// entry's number is what every later step that prints it uses.
+    Read {
+        amount: Amount,
+    },
     /// CR 603.7: create a triggered ability that waits for its event. It sits
     /// on no card, so it functions from the command zone.
     Delayed {
@@ -568,43 +625,24 @@ pub enum Node {
 }
 
 /// CR 603.7c: one entry a created trigger takes as it is created. Its text
-/// reads the entry like one of its own steps', as `Past::Kept { id }`.
+/// reads the entry like one of its own steps', as `Past::Step { id }`. With
+/// `is`, "when you discard one or more nonland cards this way", it takes only
+/// such objects of a step, and "that many" is how many they are.
 #[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Take {
     pub id: u32,
-    pub from: TakeFrom,
-}
-
-/// Where the creator finds what the trigger takes.
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "take", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TakeFrom {
-    /// The objects an earlier step made or moved (CR 400.7j), those of every
-    /// pass of a loop (CR 111.1).
-    Past { of: Past },
-    /// The enclosing trigger's object in this role.
-    Event { role: EventObjectRole },
-    /// The creator's announced target in this slot.
-    Target {
-        slot: u32,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        member: Option<u32>,
-    },
-    /// The card the enclosing trigger's Aura became ([`Ref::SourceSuccessor`]).
-    #[serde(deserialize_with = "no_operands")]
-    SourceSuccessor,
-    /// The object this resolving spell becomes (CR 400.7a, 608.3a).
-    #[serde(deserialize_with = "no_operands")]
-    Became,
+    pub from: Past,
+    #[serde(default, skip_serializing_if = "Pred::is_empty")]
+    pub is: Pred,
 }
 
 /// CR 603.12, 603.12a: the step saved as `of` was performed: its result
-/// amount is positive ([`super::performed_producer`]), or its price was paid
+/// amount is positive ([`super::you_did`]), or its price was paid
 /// (CR 118.12). A move's destination is its own verb's. With a `filter`,
-/// "When you discard a nonland card this way": its one object was such a card.
+/// "When you discard a nonland card this way": one of its objects was such a
+/// card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReflexiveWhen {

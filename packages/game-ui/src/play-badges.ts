@@ -1,5 +1,6 @@
 import { playerAttachments, type PlayEffect } from './play-effect-model.ts';
 import { commanderShort, spokenMana, type PlayAmount, type PlayBadge, type PlayCard, type PlayFace, type PlayLimited, type PlayTableModel } from './play-model.ts';
+export { groupCards } from './play-groups.ts';
 export { attachedKind, attackedShort, commanderShort, MANA_NAMES, spokenMana } from './play-model.ts';
 
 /** Badges and faces both tables build the same way; each host supplies its
@@ -50,17 +51,14 @@ export function damageBadge(value: PlayAmount, adjustable = false): PlayBadge {
  * pointed-at creature's show then. Those onto one or two attackers always can. */
 export const linesCrowded = (attackers: readonly string[]) => attackers.length > 8 && new Set(attackers).size > 2;
 
-/** Names a fight's other end where the screen doesn't show it: the one's name, else how many. */
-const awayWords = (word: string, names: readonly string[]) => ({ short: `${word} ${names.length === 1 ? commanderShort(names[0]!) : names.length}`, wraps: true });
-
 /** The attackers a permanent blocks, by name (CR 509.1a); `away` while one of them is on a board not shown, or its line isn't. */
 export function blockingBadge(names: readonly string[], away = false): PlayBadge {
-  return { key: 'blocking', ...(away ? { ...awayWords('Blocks', names), choice: true } : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent' };
+  return { key: 'blocking', ...(away ? { short: `Blocks ${names.length === 1 ? commanderShort(names[0]!) : names.length}`, wraps: true } : { short: 'Blocks' }), label: `Blocking ${names.join(', ')}`, tone: 'accent', choice: true };
 }
 
-/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted, `away` while one of them is on a board not shown. */
-export function blockedBadge(names: readonly string[], will = false, away = false): PlayBadge {
-  return { key: 'blocked', ...(names.length && away ? awayWords('Blocked by', names) : { short: names.length ? `Blocked ×${names.length}` : 'Blocked' }), tone: 'bad', choice: true,
+/** An attacker's blockers by name (CR 509.1h: it stays blocked with none left); `will` while the block is still drafted. */
+export function blockedBadge(names: readonly string[], will = false): PlayBadge {
+  return { key: 'blocked', short: names.length > 1 ? `Blocked ×${names.length}` : 'Blocked', tone: 'bad', choice: true,
     label: `${will ? 'Will be blocked' : 'Blocked'}${names.length ? ` by ${names.join(', ')}` : ''}` };
 }
 
@@ -89,6 +87,20 @@ export function exertedBadge(names: readonly string[]): PlayBadge {
   return { key: 'exerted', short: 'Exerted', label: `Exerted by ${names.join(', ')}` };
 }
 
+/** What a permanent has become, one badge for each name core's marks give it.
+ * A Room's doors show on its art instead. */
+export function markBadges(marks: readonly { readonly name: string; readonly number?: number | null; readonly by?: number | null }[] = [], who: (player: number) => string): PlayBadge[] {
+  const givers = new Map<string, string[]>();
+  for (const { name, by } of marks) givers.set(name, [...givers.get(name) ?? [], ...(by == null ? [] : [who(by)])]);
+  return [...givers].flatMap(([name, by]) => {
+    const badge = name === 'level' ? classLevelMark(marks.find((mark) => mark.name === name)!.number!)
+      : name === 'goaded' ? goadedBadge(by) : name === 'exerted' ? exertedBadge(by) : FLAGS[name];
+    return badge ? [badge] : [];
+  });
+}
+const FLAGS: Readonly<Record<string, PlayBadge>> = { monstrous: MONSTROUS, prepared: PREPARED, ring_bearer: RING_BEARER, ...Object.fromEntries(
+  ['Solved', 'Renowned', 'Suspected', 'Saddled'].map((label) => [label.toLowerCase(), { key: label.toLowerCase(), short: label, label }])) };
+
 /** Whether an ability can be used now, within its limit alone. */
 export const limitedState = ({ used, once }: PlayLimited) => !used ? 'Ready' : once ? 'Used' : 'Used this turn';
 /** The ability's own line, without its full stop. */
@@ -108,7 +120,7 @@ export function usedMarks(abilities: readonly PlayLimited[] = []): PlayBadge[] {
 
 /** What both logs say as a permanent is goaded (before its name) or becomes
  * monstrous (after it). */
-export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', plotted: ' became plotted' } as const;
+export const DESIGNATED = { goaded: 'Goaded', monstrous: ' became monstrous', solved: ' became solved', renowned: ' became renowned', suspected: ' became suspected', saddled: ' became saddled', plotted: ' became plotted' } as const;
 
 /** CR 717.2b: a Class above level 1 (level 1 is what the card prints). */
 export function classLevelMark(level: number): PlayBadge {
@@ -120,10 +132,14 @@ export function temptationsBadge(value: PlayAmount, adjustable = false): PlayBad
   return { key: 'temptations', short: 'Ring', label: 'Times tempted by the Ring', value, adjustable };
 }
 
-/** CR 702.131c. A public designation shared by live and manual seats. */
-export function citysBlessingBadge(active: boolean) {
-  return { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' as const, active };
-}
+/** What a player has become, as both tables' seats say it. */
+export const PLAYER_MARKS: Readonly<Record<string, PlayBadge>> = {
+  monarch: { key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' },
+  initiative: { key: 'initiative', short: 'Initiative', label: 'Has the initiative', icon: 'initiative' },
+  citys_blessing: { key: 'citys_blessing', short: "City's blessing", label: "The city's blessing", icon: 'citys_blessing' },
+  enduring_story: { key: 'enduring_story', short: 'Enduring story', label: 'An enduring story' },
+  speed: { key: 'speed', short: 'Speed', label: 'Speed' },
+};
 
 /** CR 708.2: public abilities in the supplied values, including on face-up copies. */
 export function faceDownAbilityMarks(lines: readonly string[] = []): PlayBadge[] {

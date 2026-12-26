@@ -25,6 +25,7 @@ import { compareDeckSources, recordOwnership } from "../deck/sourcing.ts";
 import { exportDeck, fillFromList } from "../deck/interop.ts";
 import { cardHistories, listLog, markReviewed, unreviewedCount } from "../deck/log.ts";
 import { type Change, applyChanges } from "../deck/membership.ts";
+import { DEFAULT_FORMAT, FORMAT_IDS, findFormat, formatOf, legalitySql, sizeText, type Legality } from "../formats.ts";
 import { createProposal, getProposal, listProposals, amendProposal, withdrawProposal } from "../deck/proposals.ts";
 import {
   createDeck,
@@ -174,7 +175,7 @@ const proposalItem = z.strictObject({
   printings: allocations.optional().describe("Required for printing. Only for cards already in the deck."),
   card: cardRef, reason: z.string().trim().min(1),
   slot: z.string().optional(), secondary_slots: z.array(z.string()).optional(),
-  to_maybe: z.boolean().optional(), group: z.string().optional(),
+  sideboard: z.boolean().optional(), to_maybe: z.boolean().optional(), group: z.string().optional(),
 });
 function documentChanges(db: Database, actor: Actor, changes: z.infer<typeof documentChange>[]) {
   return changes.map(c => ({ kind: c.kind, reason: c.reason, payload: {
@@ -187,7 +188,7 @@ function documentChanges(db: Database, actor: Actor, changes: z.infer<typeof doc
 function myDecksFor(db: Database, actor: Actor, oracleIds: string[], exceptDeck?: number): Map<string, string[]> {
   const stmt = db.prepare(
     `SELECT d.name FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
-     WHERE dc.oracle_id = ? AND dc.maybe = 0 AND dc.deck_id != ? AND d.user_id = ? ORDER BY d.name`,
+     WHERE dc.oracle_id = ? AND dc.maybe = 0 AND dc.quantity > 0 AND dc.deck_id != ? AND d.user_id = ? ORDER BY d.name`,
   );
   const out = new Map<string, string[]>();
   for (const id of new Set(oracleIds)) {
@@ -209,14 +210,19 @@ function contextFor(
   const ids = cards.map((c) => c.oracle_id);
   const memories = memoriesForCards(db, actor, ids, deck);
   const decisions = deck === undefined ? new Map() : cardHistories(db, actor, deck, ids);
+  const format = deck === undefined ? DEFAULT_FORMAT : formatOf(requireDeck(db, actor, deck).format);
+  const status = new Map((db.prepare(`SELECT oracle_id, ${legalitySql(format)} AS legality FROM cards WHERE oracle_id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify(ids)) as { oracle_id: string; legality: Legality | null }[]).map((row) => [row.oracle_id, row.legality]));
   const mine = includeMyDecks ? myDecksFor(db, actor, ids, deck) : new Map<string, string[]>();
   return (card: CardRow) => {
     const row = deck === undefined ? undefined : findDeckCard(db, actor, deck, card.oracle_id);
+    const legality = status.get(card.oracle_id);
     return {
+      legality: legality === "legal" ? undefined : legality ? `${legality.replace("_", " ")} in ${format.name}` : `${format.name} card data isn't loaded yet`,
       memories: memories.get(card.oracle_id),
       decisions: decisions.get(card.oracle_id),
       myDecks: mine.get(card.oracle_id),
-      membership: row ? (row.maybe ? "on this deck's maybe list" : "already in this deck") : undefined,
+      membership: row ? (row.maybe ? "on this deck's maybe list" : !row.side ? "already in this deck" : row.quantity ? `${row.quantity} already in this deck and ${row.side} in its sideboard` : "in this deck's sideboard") : undefined,
     };
   };
 }
@@ -440,9 +446,9 @@ export const TOOLS: ToolDef[] = [
       't:creature (type), o:"draw a card" (oracle text), fo: (text including reminder text), ' +
       "mv<=2 or cmc>=5, c:rg (colours, at least these), id<=wub (colour identity within), " +
       "pow>=4, tou<3, loy=3, usd<=2 or eur<=2 (cheapest playable printing in that currency, at your chosen store or lowest), is:commander, " +
-      "f:commander, banned:commander. Combine with spaces (AND), " +
-      "'or', '-' or 'not', and parentheses. With a deck named, results are limited to that deck's colour " +
-      "identity, marked if already in it, and carry the owner's prior decisions on each card in that deck; " +
+      `f:pioneer (legal there), banned:modern, restricted:vintage (formats: ${FORMAT_IDS.join(", ")}). Combine with spaces (AND), ` +
+      "'or', '-' or 'not', and parentheses. With a deck named, results are limited to its colour " +
+      "identity if its format has commanders, say when a card is not legal in its format, are marked if already in it, and carry the owner's prior decisions on each card in that deck; " +
       "slot:ramp, slot:none and tag:name then filter to that deck's own cards. Memories linked to a card " +
       "are always attached. Results come back alphabetically, 20 at a time: make several narrow searches " +
       "rather than one broad one.",
@@ -478,7 +484,7 @@ export const TOOLS: ToolDef[] = [
         if (e instanceof SearchError)
           throw new ServiceError(
             `That search could not be read: ${e.message}. Supported keys: t, o, fo, mv/cmc, c, id, pow, tou, loy, usd, eur, ` +
-              `is:commander, f:commander, banned:commander, and with a deck: slot:, tag:. Quote phrases: o:"draw a card".`,
+              `is:commander, f:, banned: or restricted: with a format (${FORMAT_IDS.join(", ")}), and with a deck: slot:, tag:. Quote phrases: o:"draw a card".`,
           );
         throw e;
       }
@@ -658,11 +664,12 @@ export const TOOLS: ToolDef[] = [
     title: "Create a Theorycrafted deck",
     readOnly: false,
     description:
-      "Create a Theorycrafted deck, whose cards you can edit directly with edit_cards. Optionally set " +
-      "commanders or paste a whole list. A supplied thesis becomes a proposed brief edit for the owner’s approval. " +
+      "Create a Theorycrafted deck, whose cards you can edit directly with edit_cards. Name its format: ask the owner " +
+      "rather than guess from a list. Optionally set commanders (in a format that has them) or paste a whole list. A supplied thesis becomes a proposed brief edit for the owner’s approval. " +
       "Only the owner changes lifecycle. If any card name does not resolve, nothing is created.",
     input: {
       name: z.string().describe("A name not already used by one of your decks."),
+      format: z.enum(FORMAT_IDS).describe("What the deck is built for; it sets size, copies, commanders and legality."),
       commanders: z.array(cardRef).max(2).optional().describe("One commander, or two that may be paired."),
       list: z
         .string()
@@ -676,10 +683,11 @@ export const TOOLS: ToolDef[] = [
     run: ({ db, actor }, a) => {
       const commanders = resolveCards(db, a.commanders ?? []);
       let thesisProposal: number | null = null;
+      let importNotes: string[] = [];
       const id = withTransaction(db, () => {
         if (process.env.DECKBUILDER_MODE === "hosted") spendAction(db, actor, "deck"); // §19.5, as over HTTP
-        const deck = createDeck(db, actor, a.name);
-        if (a.list?.trim()) fillFromList(db, actor, deck, a.list);
+        const deck = createDeck(db, actor, a.name, { format: a.format });
+        if (a.list?.trim()) importNotes = fillFromList(db, actor, deck, a.list).diff.notes;
         const changes: Change[] = commanders.map((c) => {
           const row = findDeckCard(db, actor, deck, c.oracle_id);
           return row && !row.maybe
@@ -693,7 +701,7 @@ export const TOOLS: ToolDef[] = [
         }
         return deck;
       });
-      return done(`Created Theorycrafted deck ${id} "${a.name.trim()}" (lifecycle ${requireDeck(db, actor, id).category}).\n${thesisProposal != null ? `Initial thesis proposed as edit #${thesisProposal}; awaiting the owner.\n` : ""}${afterWrite(db, actor, id)}`, { deck_id: id, thesis_edit_id: thesisProposal });
+      return done(`Created Theorycrafted deck ${id} "${a.name.trim()}" (lifecycle ${requireDeck(db, actor, id).category}).\n${importNotes.length ? `${importNotes.join("\n")}\n` : ""}${thesisProposal != null ? `Initial thesis proposed as edit #${thesisProposal}; awaiting the owner.\n` : ""}${afterWrite(db, actor, id)}`, { deck_id: id, thesis_edit_id: thesisProposal });
     },
   },
   {
@@ -734,7 +742,7 @@ export const TOOLS: ToolDef[] = [
     title: "Edit Theorycrafted cards",
     readOnly: false,
     description:
-      "Change a Theorycrafted deck’s cards directly: add and remove cards or set commanders. " +
+      "Change a Theorycrafted deck’s cards directly: add and remove cards, move copies between the deck and its sideboard, set commanders or change the format. " +
       "Everything in one call lands together as one logged change, or none of it does. On a Paper deck " +
       "use propose_changes; Archived is read-only. Brief changes always use propose_brief_edit. " +
       "Returns the new counts and check results.",
@@ -745,6 +753,7 @@ export const TOOLS: ToolDef[] = [
           z.strictObject({
             card: cardRef,
             quantity: z.number().int().min(1).max(MAX_COPIES).optional().describe("Copies to add (default 1)."),
+            sideboard: z.boolean().optional().describe("Add them to the sideboard, in a format that has one."),
             slot: z.string().optional().describe("An existing primary purpose slot."),
             secondary_slots: z.array(z.string()).optional().describe("Additional purpose slots; omit to retain a maybe card's assignments."),
           }),
@@ -759,10 +768,17 @@ export const TOOLS: ToolDef[] = [
               .int()
               .min(1)
               .optional()
-              .describe("Copies to remove. Omit to remove the card entirely."),
+              .describe("Copies to remove. Omit to remove all of them."),
+            sideboard: z.boolean().optional().describe("Remove them from the sideboard instead of the deck."),
             to_maybe: z.boolean().optional().describe("Move it to the maybe list instead of out of the deck."),
           }),
         )
+        .optional(),
+      move: z
+        .array(z.strictObject({
+          card: cardRef, to: z.enum(["deck", "sideboard"]),
+          quantity: z.number().int().min(1).max(MAX_COPIES).optional().describe("Copies to move (default 1)."),
+        }))
         .optional(),
       commanders: z
         .array(cardRef)
@@ -772,16 +788,20 @@ export const TOOLS: ToolDef[] = [
           "Replace the command zone with exactly these cards (added if not in the deck). A former " +
             "commander stays in the deck as an ordinary card unless you also remove it.",
         ),
+      format: z.enum(FORMAT_IDS).optional().describe(
+        "Rebuild the deck for this format. Every card stays; without commanders there, they become ordinary cards. The checks name what is not legal."),
       printings: z.array(z.strictObject({ card: cardRef, copies: allocations })).optional(),
       note: z.string().optional().describe("One line for the log saying what this edit was."),
     },
     run: ({ db, actor }, a) => {
       const deck = deckId(db, actor, a.deck, true);
       requireDirectCardEdit(db, actor, deck);
-      const adds = (a.add ?? []) as Array<{ card: string; quantity?: number; slot?: string; secondary_slots?: string[] }>;
-      const removes = (a.remove ?? []) as Array<{ card: string; quantity?: number; to_maybe?: boolean }>;
+      const adds = (a.add ?? []) as Array<{ card: string; quantity?: number; sideboard?: boolean; slot?: string; secondary_slots?: string[] }>;
+      const removes = (a.remove ?? []) as Array<{ card: string; quantity?: number; sideboard?: boolean; to_maybe?: boolean }>;
+      const moves = (a.move ?? []) as Array<{ card: string; to: "deck" | "sideboard"; quantity?: number }>;
       const addCards = resolveCards(db, adds.map((x) => x.card));
       const removeCards = resolveCards(db, removes.map((x) => x.card));
+      const moveCards = resolveCards(db, moves.map((x) => x.card));
       const commanders = a.commanders === undefined ? null : resolveCards(db, a.commanders);
 
       const changes: Change[] = [];
@@ -791,11 +811,13 @@ export const TOOLS: ToolDef[] = [
           if (c.role === "commander" && !c.maybe && !keep.has(c.oracle_id))
             changes.push({ action: "role", oracle_id: c.oracle_id, role: "card" });
       }
+      moves.forEach((m, i) => changes.push({ action: "move", oracle_id: moveCards[i].oracle_id, side: m.to === "sideboard", quantity: m.quantity ?? 1 }));
       removes.forEach((r, i) =>
         changes.push({
           action: "cut",
           oracle_id: removeCards[i].oracle_id,
           quantity: r.quantity ?? "all",
+          side: r.sideboard,
           park: r.to_maybe,
         }),
       );
@@ -803,6 +825,7 @@ export const TOOLS: ToolDef[] = [
         changes.push({
           action: "add",
           oracle_id: addCards[i].oracle_id,
+          side: x.sideboard,
           quantity: x.quantity,
           slot_id: x.slot ? requireSlotByName(db, actor, deck, x.slot).id : undefined,
           secondary_slot_ids: x.secondary_slots?.map(name => requireSlotByName(db, actor, deck, name).id),
@@ -822,16 +845,18 @@ export const TOOLS: ToolDef[] = [
       withTransaction(db, () => {
         const printings = new Map<string, Allocation[]>();
         for (const p of a.printings ?? []) printings.set(resolveCard(db, p.card).oracle_id, p.copies);
-        if (changes.length || printings.size)
-          logId = applyChanges(db, actor, deck, changes, { kind: "edit", printings, summary: a.note?.trim() || undefined });
+        if (changes.length || printings.size || a.format)
+          logId = applyChanges(db, actor, deck, changes, { kind: "edit", printings, format: findFormat(a.format), summary: a.note?.trim() || undefined });
       });
       const did = [
         adds.length ? `added ${adds.length}` : null,
         removes.length ? `removed ${removes.length}` : null,
+        moves.length ? `moved ${moves.length}` : null,
         commanders ? "set commanders" : null,
+        a.format ? `format ${formatOf(a.format).name}` : null,
         a.printings?.length ? "set printings" : null,
       ].filter(Boolean);
-      if (!did.length) throw new ServiceError("Nothing to do: give cards to add or remove, commanders, or printings");
+      if (!did.length) throw new ServiceError("Nothing to do: give cards to add, remove or move, commanders, a format, or printings");
 
       return done(`Done (${did.join(", ")}).\n${afterWrite(db, actor, deck)}`, { log_id: logId });
     },
@@ -914,7 +939,7 @@ export const TOOLS: ToolDef[] = [
     readOnly: false,
     description:
       "Put cards on a deck's maybe list, or take them off it, on Paper or Theorycrafted decks; needs no decision. The maybe list " +
-      "is outside the 100: use it to park candidates worth considering, each with a note saying why. " +
+      "is outside the deck: use it to park candidates worth considering, each with a note saying why. " +
       "Moving a card from the deck itself to the maybe list is a cut and goes through edit_cards or " +
       "propose_changes.",
     input: {
@@ -1063,7 +1088,8 @@ export const TOOLS: ToolDef[] = [
       "many items as the request calls for. Every item needs its own reason (write cards as [[Card Name]], " +
       "and quote the oracle text you rely on). Give items that only make sense together the same group " +
       "so they are accepted or rejected as a unit. A cut removes the card from the deck; set to_maybe on " +
-      "a cut to move it to the maybe list instead, when it is worth keeping in view. The result shows " +
+      "a cut to move it to the maybe list instead, when it is worth keeping in view. To move a copy to the sideboard, " +
+      "cut it from the deck and add it with sideboard set, in one group. The result shows " +
       "what the deck would become and any prior decisions and memories on the cards involved.",
     input: {
       deck: deckRef,
@@ -1078,6 +1104,7 @@ export const TOOLS: ToolDef[] = [
             reason: z.string().describe("Why. The owner reads this when deciding."),
             slot: z.string().optional().describe("For an add: an existing primary purpose slot."),
             secondary_slots: z.array(z.string()).optional().describe("For an add: additional purpose slots; omit to retain a maybe card's assignments."),
+            sideboard: z.boolean().optional().describe("The add goes to, or the cut comes from, the sideboard."),
             to_maybe: z
               .boolean()
               .optional()
@@ -1096,6 +1123,7 @@ export const TOOLS: ToolDef[] = [
         reason: string;
         slot?: string;
         secondary_slots?: string[];
+        sideboard?: boolean;
         to_maybe?: boolean;
         group?: string;
       }>;
@@ -1109,6 +1137,7 @@ export const TOOLS: ToolDef[] = [
           reason: i.reason,
           slot_id: i.slot ? requireSlotByName(db, actor, deck, i.slot).id : undefined,
           secondary_slot_ids: i.secondary_slots?.map(name => requireSlotByName(db, actor, deck, name).id),
+          side: i.sideboard,
           to_maybe: i.to_maybe,
           group: i.group,
         })),
@@ -1117,7 +1146,7 @@ export const TOOLS: ToolDef[] = [
 
 
       const view = getDeck(db, actor, deck);
-      const c = view.computed;
+      const c = view.computed, size = sizeText(formatOf(view.deck.format));
       const ids = cards.map((x) => x.oracle_id);
       const decisions = cardHistories(db, actor, deck, ids);
       const memories = memoriesForCards(db, actor, ids, deck);
@@ -1133,8 +1162,8 @@ export const TOOLS: ToolDef[] = [
       return done(
         [
           `Proposal #${id} is waiting for the owner's decision in the app (${proposal.items.length} item(s)).`,
-          `The deck is ${c.card_count}/100. Awaiting decision across all proposals: +${c.pending.adds} / −${c.pending.cuts}; ` +
-            `if all were accepted it would be ${c.pending.projected_count}/100.`,
+          `The deck is ${c.card_count}/${size}. Awaiting decision across all proposals: +${c.pending.adds} / −${c.pending.cuts}; ` +
+            `if all were accepted it would be ${c.pending.projected_count}/${size}.`,
           context.length
             ? `What the app already knows about these cards. If your reasons did not account for it, tell the owner now:\n${context.join("\n")}`
             : null,
@@ -1205,7 +1234,7 @@ export const TOOLS: ToolDef[] = [
       if (!old) throw new ServiceError(`Proposal ${a.id} not found`, 404);
       if (!a.items) throw new ServiceError("A card amendment needs the complete replacement items");
       lintProse(db, a.reason);
-      const items = (a.items as z.infer<typeof proposalItem>[]).map(i => ({ ...i,
+      const items = (a.items as z.infer<typeof proposalItem>[]).map(i => ({ ...i, side: i.sideboard,
         oracle_id: resolveCard(db, i.card).oracle_id,
         slot_id: i.slot ? requireSlotByName(db, actor, old.deck_id, i.slot).id : undefined,
         secondary_slot_ids: i.secondary_slots?.map(name => requireSlotByName(db, actor, old.deck_id, name).id),

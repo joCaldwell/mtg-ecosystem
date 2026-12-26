@@ -135,9 +135,10 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     let sources = index.map(|index| index.static_sources.as_slice());
     let unspent = emptying::Unspent::of(txn, player, false)?;
     Ok(VisiblePlayer {
-        monarch: txn.state.rules.monarch == Some(player),
-        citys_blessing: txn.state.rules.citys_blessing.contains(&player),
+        marks: p.marks.clone(),
         temptations: p.temptations.clone(),
+        dungeon: p.dungeon,
+        completed: p.completed.clone(),
         counters: p.counters.clone(),
         exile: vec![],
         graveyard: txn
@@ -168,7 +169,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         library_count: checked_count(library_count)?,
         cant_lose_life: txn
             .player_restrictions_with_sources(player, sources)?
-            .contains(&mtg_contracts::kir::PlayerAction::LoseLife),
+            .contains(&mtg_contracts::kir::Deed::LoseLife),
         keywords: txn
             .player_keywords(player, sources)?
             .into_iter()
@@ -217,17 +218,23 @@ fn view_choosing<O: for<'a> From<&'a HandleId<b'o'>>>(
             member,
             fate: choice.fate.filter(|_| !picks.is_empty()).map(Into::into),
             answers: choice.answers,
+            named: choice.named,
             picks,
             paying,
         })
     };
     kernel().or_else(|| {
         let decider = decider.filter(|_| txn.state.rules.frame.announces_decider())?;
+        let picks = (txn.paying().into_iter())
+            .flat_map(|payment| payment.public_picks(txn))
+            .filter_map(|(p, o)| Some((p, O::from(txn.object_handle_id(viewer, o).ok()?))))
+            .collect();
         Some(VisibleChoosing {
             chooser: decider.player,
             member: decider.player,
             answers: vec![],
-            picks: vec![],
+            named: vec![],
+            picks,
             fate: None,
             paying,
         })
@@ -255,7 +262,6 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
     Ok(PermittedView {
         known_searched_hand: txn.known_hand_rows(viewer)?,
         known_library_positions: txn.known_library_positions(viewer)?,
-        revealed_library_cards: txn.revealed_library_cards()?,
         revealed_face_down: txn.state.knowledge.visibility[viewer.0 as usize]
             .revealed_face_down
             .clone(),
@@ -269,6 +275,7 @@ fn view_header_with<O: for<'a> From<&'a HandleId<b'o'>>>(
             .rules
             .emblems
             .iter()
+            .filter(|e| !matches!(e.source, emblems::EmblemSource::Dungeon(_)))
             .map(|emblem| emblems::visible(txn, emblem))
             .collect::<Result<_, String>>()?,
         combat: txn
@@ -421,7 +428,7 @@ fn row_has_no_foreign_handles(row: &VisibleObject<HandleId<b'o'>, HandleId<b'e'>
         owner: _,
         controller: _,
         zone: _,
-        designations: _,
+        marks: _,
         tapped: _,
     } = row;
     exiled_by.is_none()

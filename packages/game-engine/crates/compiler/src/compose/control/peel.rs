@@ -123,10 +123,7 @@ pub(in super::super) fn peel_triggered(
 
 /// [`peel`] for sentences at `root` in the block's tree: a quoted ability's
 /// sentences are read where the static's account certified them.
-pub(in super::super) fn peel_at<'e>(
-    effects: &'e [ast::Sentence],
-    root: &str,
-) -> Result<Peeled<'e>, Failure> {
+pub(crate) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Peeled<'e>, Failure> {
     peel_capped(effects, root, None, None)
 }
 
@@ -140,15 +137,7 @@ fn peel_capped<'e>(
     if repeat.is_some() && effects.iter().any(|s| s.otherwise.is_some()) {
         return reject("repeat:sentence_shape");
     }
-    if crate::rules::reveal::until_asks(effects) {
-        direct_sentences(effects)?;
-        return Ok(Peeled {
-            sentences: crate::references::copied_sentences(effects, effects.to_vec()),
-            wraps: vec![],
-            repeat,
-        });
-    }
-    let prefixes = prefix_inspections(effects);
+    let groups = shown_groups(effects);
     let mut sentences = Vec::with_capacity(effects.len());
     // Each core sentence's printed sentence, and each core step's printed
     // step, by core position.
@@ -181,17 +170,16 @@ fn peel_capped<'e>(
         let next = printed.peek().map(|(_, next)| *next);
         // CR 107.3: the "If you do" sentence reads the payment's X.
         let mut defined = false;
+        // CR 107.3c: "unless they pay {X}, where X is ..." asks before the
+        // sentence's own steps are taken.
+        let mut asked = None;
         if let Some((step, x)) = pays_x(sentence, next) {
             let x = match &cap {
                 Some((at, x)) if *at == (index, step) => x.clone(),
                 _ => x,
             };
             defined = matches!(x, PrintedX::Is(_));
-            crate::references::payment_binds_x(
-                format!("{root}/effects/{}", index + 1),
-                format!("{root}/effects/{index}/steps/{step}"),
-                x,
-            );
+            crate::references::payment_binds_x(format!("{root}/effects/{index}/steps/{step}"), x);
         }
         let object = next.and_then(|next| object_payment(sentence, next));
         if object.is_some() {
@@ -205,11 +193,10 @@ fn peel_capped<'e>(
             steps: sentence_steps,
             otherwise,
             bindings,
-            after_conditional,
+            after_conditional: _,
         } = sentence;
         let governed = match governor.take() {
             Some((wrap, first)) => governs(effects, root, (first, index))?.then_some((wrap, first)),
-            None if after_conditional.is_some() => return reject("afterConditional"),
             None => None,
         };
         let decided = branch
@@ -290,7 +277,7 @@ fn peel_capped<'e>(
                 core_index,
                 &mut steps,
                 &mut wraps,
-                &prefixes,
+                &groups,
                 branch,
             )?;
         }
@@ -314,7 +301,7 @@ fn peel_capped<'e>(
                     core_index,
                     &mut steps,
                     &mut wraps,
-                    &prefixes,
+                    &groups,
                     branch,
                 )?;
             }
@@ -350,7 +337,7 @@ fn peel_capped<'e>(
                 core_index,
                 &mut steps,
                 &mut wraps,
-                &prefixes,
+                &groups,
                 branch,
             )?;
             wraps[may].end = steps.len();
@@ -365,14 +352,8 @@ fn peel_capped<'e>(
             .iter()
             .any(|step| matches!(step, ast::Effect::CreateReflexiveTrigger(_)))
         {
-            let producer = match reflexive_reader(sentence) {
-                Some(Performed::Before) => index
-                    .checked_sub(1)
-                    .filter(|before| sole_action(&effects[*before], governed.is_some()))
-                    .map(|before| (before, 0)),
-                Some(Performed::ThisWay(verb)) => action_this_way(&effects[..index], verb),
-                None => None,
-            };
+            let before: Vec<_> = effects[..index].iter().collect();
+            let producer = reflexive_producer(sentence, &before, governed.is_some());
             let Some((before, step)) = producer else {
                 return Err(unsupported(
                     "effects.steps",
@@ -419,23 +400,18 @@ fn peel_capped<'e>(
             let path = format!("{root}/effects/{index}/condition");
             let kind = match condition {
                 ast::Condition::Pays(condition) => {
-                    if condition
-                        .multiplier
-                        .as_deref()
-                        .is_some_and(|amount| !matches!(amount, ast::Amount::Count(_)))
-                    {
-                        return reject("payment_shape");
-                    }
-                    if bindings.as_ref().is_some_and(|bound| !bound.is_empty())
-                        && reads_x(&condition.cost)
-                    {
-                        crate::references::payment_reads_x(format!("{root}/effects/{index}"));
+                    if reads_x(&condition.cost) {
+                        asked =
+                            crate::operands::printed_x(bindings.as_deref().unwrap_or_default())?;
+                        defined |= asked.is_some()
+                            && !sentence_steps.iter().any(crate::step_shape::reads_x);
                     }
                     Kind::Asks {
                         path,
                         condition,
                         unless,
                         otherwise: otherwise.is_some(),
+                        x: asked,
                     }
                 }
                 ast::Condition::HasDamageDealt(condition) => {
@@ -528,22 +504,12 @@ fn governs(
                 .is_some_and(|rest| rest.starts_with('/'))
         })
     };
-    // "The rest" are left of the group a sentence inside looked at.
-    let rest = || {
-        !prefix_inspections(&effects[first..index]).is_empty()
-            && crate::references::names_remainder(sentence)
-    };
-    if reflexive_reader(sentence).is_some()
-        || crate::references::names_result(sentence, made)
-        || rest()
-    {
-        Ok(true)
-    } else if sentence.after_conditional.is_none() || effects[first].condition_position.is_some() {
-        Ok(false)
-    } else if crate::references::names_target_of(sentence, &effects[first..index]) {
+    if reflexive_reader(sentence).is_some() || crate::references::names_result(sentence, made) {
         Ok(true)
     } else {
-        reject("afterConditional")
+        Ok(sentence.after_conditional.is_some()
+            && effects[first].condition_position.is_none()
+            && crate::references::names_target_of(sentence, &effects[first..index]))
     }
 }
 
@@ -634,32 +600,45 @@ fn choice_reader(sentence: &ast::Sentence) -> bool {
         && sentence.steps.len() == 1
 }
 
-/// The account paths of the block's inspections of a library's top cards
-/// (CR 401.2, 701.20a, 701.20e).
-fn prefix_inspections(effects: &[ast::Sentence]) -> Vec<String> {
-    effects
-        .iter()
-        .flat_map(|sentence| &sentence.steps)
-        .filter(|step| match step {
-            ast::Effect::LookAt(looked) => {
-                matches!(looked.what.as_ref(), ast::EffectLookAtWhat::LookTop(_))
-            }
-            ast::Effect::Reveal(shown) => {
-                matches!(shown.what.as_ref(), ast::ObjectRef::LibraryCards(_))
-            }
-            _ => false,
+/// Where the account finds the cards each of the block's steps shows of a
+/// library or a search finds (CR 401.2, 701.20a, 701.20e, 701.23a).
+fn shown_groups(effects: &[ast::Sentence]) -> Vec<String> {
+    (effects.iter().flat_map(|sentence| &sentence.steps))
+        .filter_map(|step| {
+            let field = match step {
+                ast::Effect::LookAt(looked)
+                    if matches!(looked.what.as_ref(), ast::EffectLookAtWhat::LookTop(_)) =>
+                {
+                    ""
+                }
+                ast::Effect::Reveal(shown)
+                    if matches!(shown.what.as_ref(), ast::ObjectRef::LibraryCards(_)) =>
+                {
+                    ""
+                }
+                ast::Effect::ScanLibrary(scan)
+                    if scan.operation == ast::EffectScanLibraryOperation::Reveal =>
+                {
+                    ""
+                }
+                ast::Effect::Search(_) => "/for",
+                _ => return None,
+            };
+            Some(crate::references::step_path(step)? + field)
         })
-        .filter_map(crate::references::step_path)
         .collect()
 }
 
-/// CR 608.2d: `step` chooses among the cards of one of the block's library
-/// prefix inspections (`prefixes`). Its printed "may" is the choice's own
+/// CR 608.2d: `step` chooses among the cards of one of the groups the block
+/// shows (`groups`). Its printed "may" is the choice's own
 /// lower bound (`rules::selection`), not a control wrap.
-fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
+fn shown_choice(step: &ast::Effect, groups: &[String]) -> bool {
     let what = match step {
         ast::Effect::MoveZone(movement) if movement.decided_by.is_none() => &movement.what,
         ast::Effect::Reveal(shown) => &shown.what,
+        ast::Effect::Simultaneous(both) if both.decided_by.is_none() => {
+            return (both.steps.iter()).all(|step| shown_choice(step, groups));
+        }
         _ => return false,
     };
     let pool = match what.as_ref() {
@@ -671,8 +650,11 @@ fn prefix_choice(step: &ast::Effect, prefixes: &[String]) -> bool {
         },
         _ => None,
     };
-    pool.and_then(crate::references::objects_step)
-        .is_some_and(|pool| prefixes.contains(&pool))
+    pool.and_then(crate::references::step_result)
+        .is_some_and(|pool| {
+            pool.objects()
+                .is_some_and(|at| groups.iter().any(|group| group == at))
+        })
 }
 
 /// CR 118.12, 608.2c: the one step of `sentence`, a sacrifice or an exile, as
@@ -716,7 +698,9 @@ pub(crate) fn object_payment<'e>(
                     .is_none_or(|chooser| chooser == sacrifice.who.as_ref())
                 && (sacrifice.decided_by.as_ref()).is_none_or(|by| *by == sacrifice.who)
                 && step
-                    .first_unread_field(&["who", "optional", "decidedBy", "what", "chosenBy"])
+                    .take_offer()
+                    .1
+                    .first_unread_field(&["who", "what", "chosenBy"])
                     .is_none()
                 && match outcome {
                     Outcome::Unable => !optional,
@@ -822,10 +806,27 @@ fn reflexive_reader(sentence: &ast::Sentence) -> Option<Performed> {
     }
 }
 
+/// The sentence and step among `before` whose doing is the event of `reader`,
+/// "When you do, ..." or "When you [verb] ... this way, ..." (CR 603.12);
+/// `governed` when one condition governs `reader` and the sentence before it.
+pub(in crate::compose) fn reflexive_producer(
+    reader: &ast::Sentence,
+    before: &[&ast::Sentence],
+    governed: bool,
+) -> Option<(usize, usize)> {
+    match reflexive_reader(reader)? {
+        Performed::Before => {
+            let at = before.len().checked_sub(1)?;
+            sole_action(before[at], governed).then_some((at, 0))
+        }
+        Performed::ThisWay(verb) => action_this_way(before, verb),
+    }
+}
+
 /// The sentence and step of the one action in `effects` that is `verb`, in
 /// a sentence without a condition (CR 608.2c).
 fn action_this_way(
-    effects: &[ast::Sentence],
+    effects: &[&ast::Sentence],
     verb: ast::ObjectRelationEventResultEvent,
 ) -> Option<(usize, usize)> {
     use ast::ObjectRelationEventResultEvent as Event;
@@ -869,11 +870,19 @@ fn peel_step<'e>(
     sentence: usize,
     steps: &mut Vec<(ast::Effect, &'e ast::Effect)>,
     wraps: &mut Vec<Wrap<'e>>,
-    prefixes: &[String],
+    groups: &[String],
     branch: Option<Branch>,
 ) -> Result<(), Failure> {
     let start = steps.len();
     match step {
+        // CR 400.11: the optional reveal and its import are one selection.
+        ast::Effect::OptionalGroup(group)
+            if matches!(group.steps.first(), Some(ast::Effect::Reveal(reveal))
+                if matches!(&*reveal.what, ast::ObjectRef::Filter(pick)
+                    if pick.filter.outside_game.is_some())) =>
+        {
+            steps.push((step.clone(), step));
+        }
         // CR 608.2d, 701.20a: "you may reveal a [filter] card from among
         // them and put it into your hand" is one choice among a library
         // prefix's cards with a minimum of zero, revealed, then the moves of
@@ -883,14 +892,14 @@ fn peel_step<'e>(
                 && group.optional.is_none()
                 && group.decided_by.is_none()
                 && group.steps.first().is_some_and(|first| {
-                    matches!(first, ast::Effect::Reveal(_)) && prefix_choice(first, prefixes)
+                    matches!(first, ast::Effect::Reveal(_)) && shown_choice(first, groups)
                 })
                 && group.steps[1..]
                     .iter()
                     .all(|step| matches!(step, ast::Effect::MoveZone(_))) =>
         {
             let [first, rest @ ..] = group.steps.as_slice() else {
-                unreachable!("a prefix choice is the group's first step");
+                unreachable!("a pick is the group's first step");
             };
             let mut core = first.clone();
             if let ast::Effect::Reveal(shown) = &mut core {
@@ -904,7 +913,7 @@ fn peel_step<'e>(
                     sentence,
                     steps,
                     wraps,
-                    prefixes,
+                    groups,
                     branch,
                 )?;
             }
@@ -948,7 +957,7 @@ fn peel_step<'e>(
                     sentence,
                     steps,
                     wraps,
-                    prefixes,
+                    groups,
                     branch,
                 )?;
             }
@@ -971,7 +980,7 @@ fn peel_step<'e>(
             } {
                 let path = crate::references::step_path(child)
                     .ok_or_else(|| unsupported("compose.control", "cost_program_shape"))?;
-                peel_step(child, &path, sentence, steps, wraps, prefixes, branch)?;
+                peel_step(child, &path, sentence, steps, wraps, groups, branch)?;
             }
         }
         // CR 614.15: select the event before applying either alternative.
@@ -980,13 +989,14 @@ fn peel_step<'e>(
                 original,
                 alternatives,
                 choice,
+                offered,
             } = instead(replacement)?;
             let split = start + original.len();
             steps.extend(
                 original
                     .into_iter()
                     .chain(alternatives)
-                    .map(|step| (step.clone(), step)),
+                    .map(|step| (step.take_offer().1, step)),
             );
             wraps.push(Wrap {
                 sentence,
@@ -998,6 +1008,7 @@ fn peel_step<'e>(
                     path: format!("{path}/condition"),
                     condition: &replacement.condition,
                     choice,
+                    offered,
                 },
             });
             // Each printed branch of several steps is one sequence.
@@ -1014,12 +1025,13 @@ fn peel_step<'e>(
                 }
             }
         }
-        _ if prefix_choice(step, prefixes) => steps.push((step.clone(), step)),
+        _ if shown_choice(step, groups) => steps.push((step.clone(), step)),
         _ => {
             let mut core = step.clone();
             // CR 608.2c: "you may play [it] ... if [condition]" is checked
             // as the instruction is performed, as a printed "if" sentence is.
             if let (ast::Effect::PlayCard(play), ast::Effect::PlayCard(printed)) = (&mut core, step)
+                && !crate::rules::permits::asks_spell(&printed.instruction)
                 && let Some(condition) = printed.instruction.condition.as_deref()
             {
                 play.instruction.condition = None;
@@ -1037,7 +1049,17 @@ fn peel_step<'e>(
                     },
                 });
             }
-            if let Some(who) = peel_may(&mut core, path) {
+            if !asks_itself(step)
+                && let (Some(offer), mut bare) = core.take_offer()
+            {
+                let who = offer.who.is_some().then(|| format!("{path}/decidedBy"));
+                // CR 115.1, 601.2c: a chooser that is a target player is
+                // announced with the other targets as the step lowers
+                // ([`announced_decider`]).
+                if let Some(target) = offer.who.filter(|who| target_chooser(who)) {
+                    bare = bare.named_beside(Some(target));
+                }
+                core = bare;
                 wraps.push(Wrap {
                     sentence,
                     last: sentence,
@@ -1053,40 +1075,6 @@ fn peel_step<'e>(
     Ok(())
 }
 
-/// CR 608.2d: a typed action's printed "may" and its chooser: `Some(None)`
-/// is decided by the action's own subject.
-pub(crate) fn may_decider(step: &ast::Effect) -> Option<Option<&ast::PlayerRef>> {
-    let (optional, chooser) =
-        may_fields!(step, effect => (&effect.optional, effect.decided_by.as_deref()), return None);
-    optional.as_ref()?;
-    Some(chooser)
-}
-
-/// CR 608.2d: peel the generic may from the typed actions that reach the
-/// shared resolution-control check. Destroy, draw, life changes and mill
-/// keep their own typed optional rows.
-///
-/// CR 115.1, 601.2c: a chooser that is a target player is announced with
-/// the spell's other targets, so the peeled step keeps it for
-/// [`announced_decider`] to bind before the step lowers.
-///
-/// "Each player may put a counter on a creature they control" keeps its may:
-/// it is each player's own choice of none.
-fn peel_may(step: &mut ast::Effect, path: &str) -> Option<Option<String>> {
-    if matches!(step, ast::Effect::PutCounters(put) if crate::rules::member_placement(put).is_some())
-    {
-        return None;
-    }
-    let (optional, chooser) =
-        may_fields!(step, effect => (&mut effect.optional, &mut effect.decided_by), return None);
-    optional.take()?;
-    let decider = chooser.is_some().then(|| format!("{path}/decidedBy"));
-    if !chooser.as_deref().is_some_and(target_chooser) {
-        *chooser = None;
-    }
-    Some(decider)
-}
-
 fn target_chooser(player: &ast::PlayerRef) -> bool {
     match player {
         ast::PlayerRef::TargetOpponent(target) => target.selection_id.is_some(),
@@ -1095,19 +1083,13 @@ fn target_chooser(player: &ast::PlayerRef) -> bool {
     }
 }
 
-/// The target chooser a peeled optional step still carries (its may is
-/// gone, its `decidedBy` kept by [`peel_may`]), with a copy of the step
-/// without it for the step's own lowerer. The parser sets `decidedBy` only
-/// together with `optional` (oracle-parser `EffectBase.decidedBy`), so an
-/// optional-less step with a target chooser is one [`peel_may`] peeled.
+/// The target chooser a peeled optional step still carries, with a copy of
+/// the step without it for the step's own lowerer. The parser sets `decidedBy`
+/// only together with `optional` (oracle-parser `EffectBase.decidedBy`), so an
+/// optional-less step with a chooser is one [`peel_step`] peeled.
 pub(crate) fn announced_decider(step: &ast::Effect) -> Option<(&ast::PlayerRef, ast::Effect)> {
-    let (optional, chooser) = may_fields!(
-        step,
-        effect => (effect.optional.is_some(), effect.decided_by.as_deref()),
-        return None
-    );
-    let chooser = chooser.filter(|chooser| !optional && target_chooser(chooser))?;
-    let mut copy = step.clone();
-    may_fields!(&mut copy, effect => effect.decided_by = None, ());
-    Some((chooser, copy))
+    let printed = step.modifiers();
+    let chooser =
+        (printed.decided_by).filter(|chooser| !printed.optional && target_chooser(chooser))?;
+    Some((chooser, step.clone().named_beside(None)))
 }

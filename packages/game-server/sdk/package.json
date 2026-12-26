@@ -30,13 +30,8 @@
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"
     },
-    "./policies": "./src/policies.ts",
-    "./presentation-producer": {
-      "node": {
-        "types": "./dist/presentation-producer.d.ts",
-        "import": "./dist/presentation-producer.js"
-      }
-    }
+    "./dungeons": "./generated/dungeons.ts",
+    "./policies": "./src/policies.ts"
   },
   "types": "./dist/browser.d.ts",
   "files": [

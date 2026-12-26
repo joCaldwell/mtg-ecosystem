@@ -28,16 +28,8 @@ pub(super) fn entry_copy(
     if !you(&choose.who) || optional.as_ref().is_some_and(|o| !you(&o.who)) {
         return Err(gap("entry-copy:who"));
     }
-    let mut filter = (*choose.filter).clone();
     // CR 707.5: the choice is among permanents, as the AST's zone says.
-    if filter
-        .zone
-        .take()
-        .is_some_and(|zone| zone.zone != ast::Zone::Battlefield)
-    {
-        return Err(gap("entry-copy:zone"));
-    }
-    let choices = static_filter(&filter)?;
+    let choices = Printed::rule().describe(&choose.filter, Thing::Permanent)?;
     let duration = match duration.as_deref() {
         None => None,
         Some(ast::Duration::EndOfTurn(_)) => Some(mtg_contracts::Duration::UntilEndOfTurn),
@@ -171,15 +163,12 @@ pub(crate) fn copy_change(
                 }
                 // As for a resolving grant, a further copy has no live grantor.
                 let ability =
-                    match crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))? {
-                        QuotedAbility::Activated(a) => GrantedAbility::Activated(a),
-                        QuotedAbility::Triggered(a) => GrantedAbility::Triggered(a),
-                        QuotedAbility::Mana(_) => return Err(refuse("ability:mana")),
-                        QuotedAbility::Static(_) => return Err(refuse("ability:static")),
-                    };
-                exceptions.push(kir::CopyException::Ability {
-                    ability: Box::new(ability),
-                });
+                    crate::references::resolving_quoted(|| (site.quoted)(&quote.ability))?;
+                exceptions.extend((ability.into_iter()).map(|ability| {
+                    kir::CopyException::Ability {
+                        ability: Box::new(ability),
+                    }
+                }));
             }
             if !keywords.is_empty() {
                 exceptions.push(kir::CopyException::Keywords { keywords });
@@ -338,7 +327,7 @@ fn copy_power_toughness(
 /// on it if it's a [type]".
 fn entry_copy_counter(
     item: &ast::StaticEffectEntryCopyEntryExceptionsItem,
-) -> Result<kir::EntryCopyCounter, Failure> {
+) -> Result<kir::EntryCounter, Failure> {
     use ast::StaticEffectEntryCopyEntryExceptionsItemEntrantType as Entrant;
     let if_type = match item.entrant_type {
         Some(Entrant::Creature) => CardKind::Creature,
@@ -348,15 +337,10 @@ fn entry_copy_counter(
     let count = crate::operands::fixed_count(&item.count)
         .filter(|count| *count > 0)
         .ok_or_else(|| gap("entry-copy:counter-count"))?;
-    let counter = match item.counter.r#type.as_str() {
-        "loyalty" => kir::CounterKind::Loyalty,
-        name => crate::operands::object_counter_kind(name)?,
-    };
-    Ok(kir::EntryCopyCounter {
-        entry: kir::EntryCounter {
-            counter,
-            amount: kir::Amount::fixed(i64::from(count)),
-        },
-        if_type,
+    let counter = crate::operands::object_counter_kind(&item.counter.r#type)?;
+    Ok(kir::EntryCounter {
+        counter,
+        amount: kir::Amount::fixed(i64::from(count)),
+        only: Some(Pred(vec![kir::Atom::Type { kind: if_type }])),
     })
 }

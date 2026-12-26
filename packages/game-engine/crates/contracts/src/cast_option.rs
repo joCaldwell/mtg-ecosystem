@@ -4,11 +4,12 @@
 use crate::kir::{Act, Cost, CostTerm, LockedCost, Price, Terms, Things};
 use crate::{CardFace, Quantity, SpellProgram, kir};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// CR 702: the keyword that prints a [`CastOption`]. Only a condition about
 /// another spell ("if that spell was kicked", [`PaidOptions::Keyword`])
 /// reads it as a rule; a card's own rules name [`CastOptionKey`]s.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -113,6 +114,7 @@ impl CastKeyword {
 
 /// Which of a face's [`CastOption`]s: a stored choice, and a card's own
 /// condition on it (CR 607.2i, 702.33f).
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -145,6 +147,7 @@ impl CastOptionKey {
 }
 
 /// The paid options a condition asks about.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -157,6 +160,7 @@ pub enum PaidOptions {
 }
 
 /// Whether an option replaces the mana cost or adds to the total.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum CastRole {
@@ -173,6 +177,7 @@ pub enum CastRole {
 }
 
 /// A zone a card can be cast from.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -201,6 +206,7 @@ pub enum CastForm {
 }
 
 /// Where a spell cast with an option goes.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CastDeparture {
@@ -211,6 +217,7 @@ pub enum CastDeparture {
 }
 
 /// CR 603.7c, 608.3: effects on the battlefield incarnation produced by the spell.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PermanentCompletion {
@@ -226,6 +233,7 @@ pub struct PermanentCompletion {
 
 /// CR 601.3b, 702.8a: when an option lets a spell be cast that its card's own
 /// timing doesn't.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CastTiming {
@@ -239,6 +247,7 @@ pub enum CastTiming {
 
 /// CR 601.2f: what the objects chosen for an option take off the generic
 /// mana of the spell's cost.
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PaidReduction {

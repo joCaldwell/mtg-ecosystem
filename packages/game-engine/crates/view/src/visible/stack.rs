@@ -81,8 +81,18 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         about: Vec<O>,
     },
-    Rule {
+    /// CR 309.4c: the room that triggered, even after the dungeon has left.
+    Room {
+        dungeon: String,
+        room: String,
         label: String,
+    },
+    Rule {
+        name: String,
+        label: String,
+        /// CR 726–727: the designation whose inherent ability triggered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        designation: Option<mtg_contracts::marks::MarkName>,
     },
     /// CR 114.4: the original emblem ability or its anonymous grant line.
     Emblem {
@@ -91,38 +101,48 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
 }
 
 impl<O, E> VisibleTriggerAbility<O, E> {
+    /// Public title for a room or inherent rule, separate from its effect.
+    pub fn trigger_name(&self) -> Option<String> {
+        match self {
+            Self::Room { dungeon, room, .. } => Some(format!("{room} — {dungeon}")),
+            Self::Rule { name, .. } => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnMut(O) -> T,
+        mut convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {
             Self::Gained { ability } => VisibleTriggerAbility::Gained { ability },
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
-            Self::Granted {
-                grant:
-                    GrantedAbilityId::Effect {
-                        effect: id,
-                        step,
-                        change,
-                    },
-                installer,
-            } => VisibleTriggerAbility::Granted {
-                grant: GrantedAbilityId::Effect {
-                    effect: effect(id),
-                    step,
-                    change,
-                },
-                installer: installer.map(convert),
-            },
-            Self::Granted { grant, .. } => VisibleTriggerAbility::Granted {
+            Self::Granted { grant, installer } => VisibleTriggerAbility::Granted {
+                installer: installer.map(&mut convert),
                 grant: grant.map_handles(convert, effect),
-                installer: None,
             },
             Self::Followup { about } => VisibleTriggerAbility::Followup {
                 about: about.into_iter().map(convert).collect(),
             },
-            Self::Rule { label } => VisibleTriggerAbility::Rule { label },
+            Self::Room {
+                dungeon,
+                room,
+                label,
+            } => VisibleTriggerAbility::Room {
+                dungeon,
+                room,
+                label,
+            },
+            Self::Rule {
+                name,
+                label,
+                designation,
+            } => VisibleTriggerAbility::Rule {
+                name,
+                label,
+                designation,
+            },
             Self::Emblem { label } => VisibleTriggerAbility::Emblem { label },
         }
     }
@@ -173,6 +193,7 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisiblePendingTrigger {
@@ -274,6 +295,7 @@ pub enum PlayerTargetEntity {
 }
 
 /// CR 601.2h, 701.67a, 702.51a, 702.126a: how one object paid a cost.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PaidAction {
@@ -289,6 +311,7 @@ pub enum PaidAction {
     Untap,
     Exert,
     Behold,
+    Unattach,
 }
 
 impl PaidAction {
@@ -305,6 +328,7 @@ impl PaidAction {
             A::Untap => Self::Untap,
             A::Exert => Self::Exert,
             A::Behold => Self::Behold,
+            A::Unattach => Self::Unattach,
         }
     }
 }
@@ -439,6 +463,7 @@ enum PlainJson {
 }
 
 /// CR 601.2b: one option the spell was announced with.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclaredOption {

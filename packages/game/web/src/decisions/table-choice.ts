@@ -199,23 +199,44 @@ export function pickProgress(request: Decision, draft: TableDraft, asked: string
   return range && !/\d|\b(any|up to|at least|or more|or both)\b/i.test(asked) ? `${progress}, ${range}` : progress;
 }
 
-/** What a trigger asking for its targets does (CR 603.3d), its mode's line if it has
- * modes: unlike a spell, the player didn't just pick it. */
+/** The printed lines of a spell or activated ability that say what becomes of its targets, without its cost: for an Aura,
+ * what it gives (CR 303.4a), and for a keyword its reminder. Null where they only say that the target is hit. */
+function aimedText(text: string, spell: boolean): string | null {
+  const aura = spell && /^Enchant /m.test(text), lines = text.split('\n').map((line) => {
+    const bare = line.replace(/\s*\([^)]*\)/g, '').trim(), said = spell || /\btarget/i.test(bare) ? bare : /\(([^)]*)\)/.exec(line)?.[1] ?? bare;
+    return spell ? said : said.replace(/^[^"“]*?: /, '').replace(/ (?:Activate|\p{Lu}[\p{L} ]*) only as a sorcery\.$/u, '');
+  }).filter((line) => !spell || aura || !/^(?:When|Whenever|At the|As an additional cost)|^[^"“]*: /.test(line));
+  const aimed = lines.filter((line) => aura ? /\benchanted\b/i.test(line) : /\b(?:target|(?:that|those) (?:creature|permanent|player|card|spell)s?)\b/i.test(line));
+  const plainly = aimed.length === 1 && /^(?:(?:Destroy|Exile|Counter|Tap|Untap) (?:up to \w+ )?target [^.,]+|[^.,]+ deals (?:\d+|X) damage to (?:any target|target [^.,]+))\.$/.test(aimed[0]!)
+    && !/\b(?:until|unless|if|then|and|equal|where)\b/.test(aimed[0]!);
+  return !plainly && (aura || aimed.some((line) => /\btarget/i.test(line))) && aimed.join(' ') || null;
+}
+
+/** What a spell or ability asking for its targets does with them (CR 601.2c, 603.3d), its mode's line if it has modes. */
 export function targetNote(request: Decision, { source, slots }: Pick<DecisionContext, 'source' | 'slots'>): string | null {
-  return request.reason.reason === 'targets' && source?.kind === 'triggered' ? slots?.[0]?.mode ?? source.text : null;
+  if (request.reason.reason !== 'targets' || !source) return null;
+  if (source.kind === 'triggered') return slots?.[0]?.mode ?? source.text;
+  return slots?.some((slot) => slot.mode || slot.original) ? null : aimedText(source.text, source.kind === 'spell');
 }
 
 /** What the line a resolving spell or ability is at says about the choice it asks for: core's `detail`
  * where that settles it, which a look's only does by saying what becomes of the cards left; else the printed
  * line, without the question it opens with. Null for one that only sets an order or places looked-at cards
  * by name (scry), and for a line that says no more than the question. */
-function resolvingNote(request: Decision, { prompt, detail, instruction }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+function resolvingNote(request: Decision, { prompt, detail, instruction, slots }: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'slots'>): string | null {
   const { reason: { reason }, shape } = request, line = instruction?.text, asked = askedPrompt(request, { prompt, detail: detail ?? null });
   const said = detailNote({ prompt: asked, detail: detail ?? null });
-  if (!line || shape?.shape === 'order' || reason === 'library_partition') return null;
-  if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) return said;
+  if (!line || shape?.shape === 'order' || reason === 'library_partition' || slots?.some((slot) => slot.original)) return null;
+  if (said && (reason !== 'choose_inspected' || /\b(rest|other)\b/i.test(said))) {
+    // Leaving a card can do something more (Dihada, Binder of Wills): the printed sentence that says so follows.
+    const after = /^The (?:rest|other)/.test(said) ? line.split(/(?<=\.)\s+/).filter((part) => /\bthis way\b/i.test(part) && !said.includes(part)) : [];
+    return after.length ? `${said.replace(/\.$/, '')}. ${after.join(' ')}` : said;
+  }
   const question = [prompt, asked].find((q) => line.startsWith(`${q}. `));
   if (question) return line.slice(question.length + 2);
+  // Wishclaw Talisman: the ability's cost and what it did before are behind the player who is asked for an opponent.
+  const asks = prompt === 'Choose an opponent' ? line.split(/(?<=\.) /) : [], at = asks.findIndex((part) => /^(then )?an opponent\b/i.test(part));
+  if (at > 0) return asks.slice(at).filter((part) => !part.startsWith('Activate only ')).join(' ');
   return !/[.;] /.test(line) && [prompt, asked].some((q) => plain(line).endsWith(plain(q))) ? null : line;
 }
 
@@ -234,7 +255,7 @@ export const keepsWords = (context: Pick<DecisionContext, 'prompt' | 'detail' | 
 /** What a choice does, to read beside its question: for an offer (an accept,
  * or plays or cards to pay with beside a decline, as ward's sacrifice) core's `detail`, unless that only repeats the
  * question or `shown` elsewhere, after why a decline is all there is; for exerting attackers (CR 701.43a), what it costs;
- * for a trigger's targets, its `targetNote`; for a cost, what its card decides; for who chooses modes, the modes; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
+ * for targets, their `targetNote`; for a cost, what its card decides; for who chooses modes, the modes; for a vote, what each outcome does; for any other choice as something resolves, its `resolvingNote`. */
 export function choiceNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'among' | 'source' | 'slots' | 'vote'>, shown = false): string | null {
   const flag = (name: 'accept' | 'decline') => request.candidates.some((c) => c.candidate === 'flag' && c.flag === name);
   const over = context.among?.length ?? 0, plays = request.candidates.some((c) => c.candidate === 'action');
@@ -261,7 +282,7 @@ export function pilePrompt({ reason: { reason } }: Decision, { prompt, candidate
 }
 
 /** What the Gallery or a list of choices says above what it offers, so the bar needn't: the choice's `resolvingNote`, else core's `detail`. */
-export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction'>): string | null {
+export function listNote(request: Decision, context: Pick<DecisionContext, 'prompt' | 'detail' | 'instruction' | 'slots'>): string | null {
   return resolvingNote(request, context) ?? context.detail ?? null;
 }
 
@@ -681,14 +702,14 @@ export function stepProgress(progress: DecisionContext['progress'], picked: stri
 
 /** The context with each modal target slot named by the mode it belongs to
  * (CR 601.2c, 700.2c), `modes` being the announced modes' printed lines; a
- * mode with several slots keeps core's name after its own. A trigger's
+ * mode with several slots keeps core's name after its own. The source's
  * text is then its mode's line, or empty beside several slots, whose names say it. */
 export function modeSlotNames(context: DecisionContext | null, request: Decision | null, modes: readonly string[] | undefined): DecisionContext | null {
   if (!context?.slots || !modes?.length || request?.reason.reason !== 'targets' || request.shape.shape !== 'pick') return context;
   const { specs } = request.reason;
   const at = request.shape.slots.map(({ role }) => role.role === 'target' ? specs.find((spec) => spec.slot === role.spec)?.mode ?? null : null);
   const lines = at.map((mode, i) => mode == null || context.slots![i]?.original ? null : modes[mode] ?? null), { source } = context;
-  return { ...context, ...(source?.kind === 'triggered' && lines[0] ? { source: { ...source, text: lines.length > 1 ? '' : lines[0] } } : {}), slots: context.slots.map((slot, i) => {
+  return { ...context, ...(source && lines[0] ? { source: { ...source, text: lines.length > 1 ? '' : lines[0] } } : {}), slots: context.slots.map((slot, i) => {
     const line = lines[i]?.replace(/\.$/, '');
     return line ? { ...slot, name: at.filter((other) => other === at[i]).length > 1 ? `${line} · ${slot.name}` : line } : slot;
   }) };

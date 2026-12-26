@@ -8,7 +8,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 
 fn reject(detail: &str) -> Failure {
     step("manifest", detail)
@@ -23,6 +23,7 @@ fn face_down(controller: PlayerExpr, ward: bool) -> Destination {
         counters: vec![],
         face: kir::EntryFace::FaceDown(kir::FaceDownEntry {
             listing: None,
+            mana_turn_up: true,
             ward,
         }),
         attached: None,
@@ -59,7 +60,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
         return Err(reject("library_prefix"));
     };
     let ast::ObjectRefLibraryCards {
-        position: ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition::Top,
+        position: ast::ZoneRefPosition::Top,
         count,
         of,
     } = prefix.as_ref()
@@ -86,7 +87,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             (you, referent::answer(cx, &owner)?)
         }
         (who @ ast::PlayerRef::Controller(_), Owner::Their) => {
-            let player = pilot_player(cx, who)?;
+            let player = cx.doer(who)?;
             (player.clone(), player)
         }
         _ => return Err(reject("library_owner")),
@@ -107,11 +108,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
             body: Box::new(kir::Node::ForEach {
                 var: member.id(),
                 over: kir::Domain::Objects {
-                    set: SetExpr::Revealed {
-                        var,
-                        filter: kir::Pred(vec![]),
-                        except: None,
-                    },
+                    set: SetExpr::shown(var, kir::Pred(vec![])),
                 },
                 body: Box::new(kir::Node::Do(Verb::Move {
                     what: SetExpr::One {
@@ -145,7 +142,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     };
     let participant = match dread.who.as_ref() {
         ast::PlayerRef::You(_) => Ref::controller(cx.context),
-        who @ ast::PlayerRef::Controller(_) => match pilot_player(cx, who)? {
+        who @ ast::PlayerRef::Controller(_) => match cx.doer(who)? {
             PlayerExpr::ControllerOf {
                 object: object @ Ref::Target { .. },
             } => object,
@@ -160,11 +157,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let player = PlayerExpr::Is {
         who: Ref::BoundVar { id: actor.id() },
     };
-    let revealed = |var| SetExpr::Revealed {
-        var,
-        filter: kir::Pred(vec![]),
-        except: None,
-    };
+    let revealed = |var| SetExpr::shown(var, kir::Pred(vec![]));
     let entry = Node::ForEach {
         var: member.id(),
         over: Domain::Objects {
@@ -194,6 +187,7 @@ pub(super) fn dread(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
                     set: revealed(pool.id()),
                     minimum: Amount::fixed(1),
                     maximum: Amount::fixed(1),
+                    together: None,
                 },
                 body: Box::new(entry),
                 keep: None,

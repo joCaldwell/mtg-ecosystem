@@ -96,7 +96,10 @@ pub(in crate::engine) enum Beat {
     KeptTapped(PlayerId, Vec<ObjectId>),
     Token(PlayerId, ObjectId),
     PrepareCopy(PlayerId, ObjectId, ObjectId),
-    Designated(PlayerId, ObjectId, mtg_contracts::kir::ObjectDesignation),
+    /// Who gave which mark to whom, or took it from them.
+    Marked(PlayerId, AttachmentHost, Mark, bool),
+    /// CR 702.170c.
+    Plotted(PlayerId, ObjectId),
     Counters(CounterChange),
     Damage(Box<ActualDamage>, DamageKind),
     /// CR 615.1a: one hit's summed prevented amount, to that recipient.
@@ -108,6 +111,8 @@ pub(in crate::engine) enum Beat {
     /// CR 708.8, 701.27a.
     Face(ObjectId, mtg_view::VisibleFaceChange),
     /// CR 732.1.
+    Ventured(PlayerId, mtg_contracts::dungeons::Dungeon),
+    CompletedDungeon(PlayerId, mtg_contracts::dungeons::DungeonName),
     DayNight(mtg_contracts::kir::DayNight),
     Phased(Vec<ObjectId>, bool),
     /// CR 707.2: a resolved copy effect's recipient and the values it took.
@@ -124,6 +129,8 @@ pub(in crate::engine) enum Beat {
         Vec<VisibleAddedMana>,
     ),
     Reveal(Reveal),
+    /// CR 701.23a.
+    Searched(PlayerId, Vec<Zone>),
     /// CR 701.1: who completed the action, and the objects it names.
     KeywordAction(
         PlayerId,
@@ -133,8 +140,8 @@ pub(in crate::engine) enum Beat {
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
     PileChosen(PlayerId, u8),
-    /// Who chose, and what they had chosen in secret.
-    ChoicesRevealed(Vec<RevealedChoice>),
+    /// Whether in secret, who chose, and what.
+    ChoicesMade(bool, Vec<RevealedChoice>),
     /// The declaration, and the mana and life it cost.
     Attacks(
         Vec<(ObjectId, PlayerId, Option<ObjectId>)>,
@@ -231,6 +238,27 @@ pub(in crate::engine) fn push_reveal(
     Ok(())
 }
 
+/// CR 701.23a: that `player` searches these zones is no secret.
+pub(in crate::engine) fn push_search(
+    txn: &mut RulesTxn,
+    player: PlayerId,
+    owners: &[PlayerId],
+    zones: &[mtg_contracts::kir::SearchZone],
+) {
+    use mtg_contracts::kir::SearchZone;
+    let zone = |owner, zone: &SearchZone| match zone {
+        SearchZone::Library => Zone::Library { owner },
+        SearchZone::Hand => Zone::Hand { owner },
+        SearchZone::Graveyard => Zone::Graveyard { owner },
+    };
+    if let Some(events) = &mut txn.table_events {
+        let searched = owners
+            .iter()
+            .flat_map(|&owner| zones.iter().map(move |z| zone(owner, z)));
+        events.push(Beat::Searched(player, searched.collect()));
+    }
+}
+
 /// CR 700.3a,c,d: keep each pile in look order, including an empty pile.
 pub(in crate::engine) fn push_piles(
     txn: &mut RulesTxn,
@@ -262,18 +290,17 @@ pub(in crate::engine) fn push_piles(
     Ok(())
 }
 
-/// Tells every seat what players chose in secret.
-pub(in crate::engine) fn choices_revealed(txn: &mut RulesTxn, answers: &[kir::ChoiceAnswer]) {
-    let shown = |answer: &kir::ChoiceAnswer| {
-        Some(RevealedChoice {
-            player: answer.for_,
-            answer: kept::answer_shown(&answer.picked)?,
-        })
-    };
-    if let Some(events) = &mut txn.table_events {
-        events.push(Beat::ChoicesRevealed(
-            answers.iter().filter_map(shown).collect(),
-        ));
+/// Tells every seat what players chose; objects show for themselves.
+pub(in crate::engine) fn choices_made(
+    txn: &mut RulesTxn,
+    secretly: bool,
+    answers: &[kir::ChoiceAnswer],
+) {
+    let choices = kept::choices_shown(answers);
+    if let Some(events) = &mut txn.table_events
+        && !choices.is_empty()
+    {
+        events.push(Beat::ChoicesMade(secretly, choices));
     }
 }
 
@@ -441,27 +468,27 @@ impl TableEvents {
                     push(Beat::EffectStarted);
                 }
             }
-            if let ProposedEvent::DesignateObject {
-                controller,
-                object,
-                designation,
-            } = facts.proposed
-            {
-                use mtg_contracts::kir::ObjectDesignation::*;
-                match designation {
-                    Unlocked { .. } | Goaded | Monstrous => {
-                        push(Beat::Designated(controller, object, designation));
-                    }
-                    // CR 702.170c. A warped card's exile is told already.
-                    Exiled {
-                        designation: mtg_contracts::ExileDesignation::Plotted,
-                    } => push(Beat::Designated(controller, object, designation)),
-                    Exiled { .. } => {}
-                    // CR 701.54a: Tempt names the chosen creature.
-                    RingBearer => {}
-                    // CR 723.3c: PrepareCopyCreated names the prepared permanent.
-                    Prepared => {}
+            match facts.proposed {
+                ProposedEvent::Venture {
+                    player,
+                    destination,
+                } => push(Beat::Ventured(player, destination)),
+                ProposedEvent::CompleteDungeon { player, dungeon } => {
+                    push(Beat::CompletedDungeon(player, dungeon))
                 }
+                ProposedEvent::Mark { holder, mark, by } => {
+                    push(Beat::Marked(by, holder, mark, false))
+                }
+                ProposedEvent::Unmark { holder, mark, by } => {
+                    push(Beat::Marked(by, holder, mark, true))
+                }
+                // A warped card's exile is told already.
+                ProposedEvent::MarkExiled {
+                    object,
+                    designation: mtg_contracts::ExileDesignation::Plotted,
+                    by,
+                } => push(Beat::Plotted(by, object)),
+                _ => {}
             }
             if let ProposedEvent::SetDayNight { to } = facts.proposed {
                 push(Beat::DayNight(to));
@@ -470,7 +497,8 @@ impl TableEvents {
                 push(Beat::Face(
                     object,
                     match change {
-                        FaceChange::RevealFront => mtg_view::VisibleFaceChange::TurnedFaceUp,
+                        FaceChange::TurnUp => mtg_view::VisibleFaceChange::TurnedFaceUp,
+                        FaceChange::TurnDown { .. } => mtg_view::VisibleFaceChange::TurnedFaceDown,
                         FaceChange::OtherPrintedFace => mtg_view::VisibleFaceChange::Transformed,
                     },
                 ));
@@ -933,6 +961,11 @@ impl Beat {
                 player,
                 change: change.clone(),
             },
+            Self::Ventured(player, destination) => Event::Ventured {
+                player,
+                destination,
+            },
+            Self::CompletedDungeon(player, dungeon) => Event::CompletedDungeon { player, dungeon },
             Self::DayNight(to) => Event::DayNightChanged { to },
             Self::Push(id) => {
                 let handle = after.stack_handle_for(seat, id).ok()?;
@@ -1080,10 +1113,20 @@ impl Beat {
                 object: new(id)?,
                 source: new(source)?,
             },
-            Self::Designated(player, id, designation) => Event::ObjectDesignated {
+            Self::Marked(player, holder, mark, lost) => Event::Marked {
+                lost,
+                player,
+                holder: match holder {
+                    AttachmentHost::Player { player } => PlayerTargetEntity::Player { player },
+                    AttachmentHost::Object(object) => PlayerTargetEntity::Object {
+                        object: new(object).or_else(|| old(object))?,
+                    },
+                },
+                mark,
+            },
+            Self::Plotted(player, id) => Event::Plotted {
                 player,
                 object: new(id).or_else(|| old(id))?,
-                designation: designation.into(),
             },
             Self::Counters(ref c) => Event::CountersChanged {
                 holder: match c.holder {
@@ -1092,7 +1135,7 @@ impl Beat {
                         object: new(object).or_else(|| old(object))?,
                     },
                 },
-                counter: mtg_view::counter_kind_label(&c.counter),
+                counter: c.counter.name(),
                 previous: c.previous.clone(),
                 current: c.current.clone(),
             },
@@ -1241,12 +1284,13 @@ impl Beat {
                 Event::PilesSeparated { player, piles }
             }
             Self::PileChosen(player, pile) => Event::PileChosen { player, pile },
-            Self::ChoicesRevealed(ref choices) => Event::ChoicesRevealed {
+            Self::ChoicesMade(secretly, ref choices) => Event::ChoicesMade {
+                secretly,
                 choices: choices.clone(),
             },
             Self::Reveal(ref r) => {
                 match r.audience {
-                    kir::Shown::Nobody => return None,
+                    kir::Shown::Nobody | kir::Shown::Own => return None,
                     // CR 701.20e: that a player looks is no secret; what they see is.
                     kir::Shown::Only(viewer) if viewer != seat => {
                         return Some(Event::LookedAt {
@@ -1278,6 +1322,10 @@ impl Beat {
                     looked: matches!(r.audience, kir::Shown::Only(_)),
                 }
             }
+            Self::Searched(player, ref zones) => Event::Searched {
+                player,
+                zones: zones.clone(),
+            },
             // CR 701.17a: in this seat's handle order, never the library's.
             Self::KeywordAction(player, action, ref ids, ref receipt) => {
                 let mut objects: Vec<_> = ids
@@ -1332,7 +1380,7 @@ fn move_reason(
             MoveRule::Commander => return VisibleMoveReason::Commander,
             MoveRule::StackDeparture { .. }
             | MoveRule::Buyback { .. }
-            | MoveRule::Adventure { .. }
+            | MoveRule::Inset { .. }
             | MoveRule::Rebound { .. } => None,
         },
         ReplacementKey::Effect { effect } => Some(effect),

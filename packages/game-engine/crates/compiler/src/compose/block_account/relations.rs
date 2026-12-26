@@ -30,15 +30,14 @@ pub(super) enum Pregame {
     /// An opening-hand reveal, whose delayed trigger may name the game's
     /// first turn (CR 103.6b).
     OpeningHand,
-    /// "[This card] can be your commander", which functions during deck
-    /// construction (CR 903.3a, 113.6n).
-    CommanderPermission,
+    /// CR 903.3a, 113.6n: commander permission or a named copy limit.
+    DeckConstruction,
 }
 
 pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
     match (field, word) {
         ("turn", "first") if pregame == Pregame::OpeningHand => Relation::Unrelated,
-        ("during", "deck-construction") if pregame == Pregame::CommanderPermission => {
+        ("during", "deck-construction") if pregame == Pregame::DeckConstruction => {
             Relation::Unrelated
         }
         ("control" | "controller" | "own", "you")
@@ -61,7 +60,7 @@ pub(super) fn relation(field: &str, word: &str, pregame: Pregame) -> Relation {
         (
             "during",
             "any" | "this-combat" | "this-turn" | "this-game" | "last-turn" | "own-last-turn"
-            | "turn" | "next-turn",
+            | "own-cast" | "own-entry" | "object-lifetime" | "turn" | "next-turn",
         )
         // CR 500.1: a step or phase of the turn.
         | (
@@ -125,7 +124,7 @@ pub(super) fn keyword_cost(keyword: &str) -> KeywordCost {
         | "foretell" | "kicker" | "madness" | "miracle" | "multikicker" | "mutate" | "bestow"
         | "offspring" | "overload" | "replicate" | "spectacle" | "squad" | "disturb" | "prowl"
         | "surge" | "freerunning" | "blitz" | "warp" | "web-slinging" | "sneak" | "mayhem"
-        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" => {
+        | "emerge" | "harmonize" | "impending" | "awaken" | "cleave" | "prototype" => {
             KeywordCost::Payer(ControllerRole::ProspectiveCaster)
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
@@ -188,6 +187,11 @@ impl Walker<'_> {
             Relation::Derived(relation) => {
                 let of = controller(you);
                 self.derive(path.to_owned(), relation, of);
+            }
+            // CR 608.2c: "each player who searched their library" is each
+            // one's own.
+            Relation::Their if path.ends_with("/filter/happened/0/zone/owner") => {
+                self.evaluated(path.to_owned());
             }
             Relation::Their => self.player_anaphor(path, Pronoun::Personal),
             Relation::ThatPlayer => self.player_anaphor(path, Pronoun::Demonstrative),

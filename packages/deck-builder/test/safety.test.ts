@@ -7,7 +7,7 @@ import { setVisibility } from "../src/sharing.ts";
 import { listPublicDecks } from "../src/discover.ts";
 import { handleProblem } from "../src/handles.ts";
 import { blockUser, isBlocked, listBlocked, moderate, moderationQueue, report, spendAction, unblockUser } from "../src/safety.ts";
-import { accountInfo, createInvite, deleteAccount } from "../src/accounts.ts";
+import { accountInfo, createInvite, deleteAccount, exportAccount } from "../src/accounts.ts";
 import { commentInbox, deckComments, deleteComment, postComment, setCommentsOff } from "../src/comments.ts";
 import { createArtPrintings, displayNameProblem, publicProfile, updateProfile } from "../src/profiles.ts";
 import { createPlaygroup } from "../src/playgroups.ts";
@@ -212,4 +212,43 @@ test("a ban ends the session and refuses every linked sign-in and the email", as
     await assert.rejects(ctx.internalAdapter.createUser({ name: "Again", email: "Banned-Auth@test.invalid", emailVerified: true }, { method: "oauth" }), refused);
     await assert.rejects(ctx.internalAdapter.linkAccount({ providerId: "discord", accountId: "discord-42", userId: "someone-else" }), refused);
   } finally { await f.close(); }
+});
+
+test("playing together: a block, a ban and a deleted account take people out of lobbies and unfinished games", () => {
+  const db = testDb();
+  try {
+    const [host, ann, bo, cy] = ["host", "ann", "bob", "cyd"].map(h => person(db, h)) as [Actor, Actor, Actor, Actor];
+    const all = [host, ann, bo, cy];
+    db.prepare("INSERT INTO game_servers(id,user_id,name,key_hash,platform,version) VALUES('home',?,'Home','k','linux','1')").run(host.user_id);
+    db.prepare("INSERT INTO game_lobbies(id,user_id,server_id,players,code,code_expires_at,request_id,used_at) VALUES('lobby',?,'home',4,'secret-code',9,'r',1)").run(host.user_id);
+    for (const [id, state] of [["now", "active"], ["over", "completed"]] as const) {
+      db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,'h',?)").run(id, host.user_id, id, JSON.stringify({ id, state, shared: true, modes: all.map(() => "person"), private: "every deck" }));
+      all.forEach((who, seat) => db.prepare("INSERT INTO game_people(game_id,seat,user_id,handle) VALUES(?,?,?,?)").run(id, seat, who.user_id, `p${seat}`));
+    }
+    const sit = () => all.forEach((who, seat) => db.prepare("INSERT OR IGNORE INTO lobby_seats(lobby_id,seat,user_id,precon) VALUES('lobby',?,?,1)").run(seat, who.user_id));
+    const sitting = () => db.prepare("SELECT seat FROM lobby_seats ORDER BY seat").all().map(r => r.seat);
+    const playing = (id: string) => db.prepare("SELECT seat FROM game_grants WHERE game_id=? ORDER BY seat").all(id).map(r => r.seat);
+    sit();
+    // Of two guests the blocker goes; of a guest and the host, the guest.
+    blockUser(db, ann, "bob");
+    assert.deepEqual([sitting(), playing("now"), playing("over")], [[0, 2, 3], [0, 2, 3], [0, 1, 2, 3]]);
+    blockUser(db, host, "cyd");
+    assert.deepEqual([sitting(), playing("now"), playing("over")], [[0, 2], [0, 2], [0, 1, 2, 3]]);
+    // An export holds one's own seats, never the link or the game's record.
+    const exported = JSON.stringify(exportAccount(db, host));
+    assert.deepEqual([exported.includes("secret-code"), exported.includes("every deck")], [false, false]);
+    assert.deepEqual(exportAccount(db, bo).tables.game_people.map(r => r.seat), [2, 2]);
+    // The others still see that someone sat there.
+    deleteAccount(db, bo, accountInfo(db, bo).handle);
+    assert.deepEqual([sitting(), playing("now"), playing("over")], [[0], [0], [0, 1, 3]]);
+    assert.deepEqual(db.prepare("SELECT handle, revoked_at IS NULL AS stayed FROM game_people WHERE seat=2 ORDER BY game_id").all().map(r => [r.handle, r.stayed]), [["deleted_account", 0], ["deleted_account", 1]]);
+    assert.throws(() => db.exec("UPDATE game_launches SET record_json=json_remove(record_json,'$.shared') WHERE id='now'"));
+    db.prepare("UPDATE users SET standing='banned' WHERE id=?").run(host.user_id);
+    assert.deepEqual([sitting(), playing("now"), db.prepare("SELECT count(*) n FROM game_lobbies").get()!.n], [[], [], 0]);
+    // A game that goes with its host's account ends in everybody else's record.
+    db.prepare("INSERT INTO game_records(user_id,game_id,seat,facts) VALUES(?,'now',1,'{}')").run(ann.user_id);
+    db.prepare("DELETE FROM users WHERE id=?").run(host.user_id);
+    const { result, done_at } = db.prepare("SELECT result, done_at FROM game_records").get() as { result: string; done_at: number };
+    assert.deepEqual([db.prepare("SELECT count(*) n FROM game_launches").get()!.n, JSON.parse(result).state, done_at > 0], [0, "interrupted", true]);
+  } finally { db.close(); }
 });

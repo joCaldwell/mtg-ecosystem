@@ -15,13 +15,15 @@ mod attach;
 mod choosing;
 mod divide;
 mod execution;
+mod finding;
 mod in_turn;
 mod inspect;
 mod mana;
 mod queries;
 mod transfer;
 use mtg_contracts::kir::{
-    ChoiceBy, ChoiceDomain, Cond, Domain, Past, PickedValue, Resolved, StepDecision, ValueDomain,
+    ChoiceBy, ChoiceDomain, Cond, Domain, MarkChange, MarkHolder, Past, PickedValue, Resolved,
+    StepDecision, ValueDomain,
 };
 mod evaluated;
 pub(in crate::engine) use answers::{Asked, ChoiceAnswer, Picked};
@@ -99,6 +101,8 @@ pub(in crate::engine) struct PublicChoice {
     /// None when the instruction acts on what was picked.
     pub fate: Option<mtg_contracts::PickFate>,
     pub answers: Vec<(PlayerId, bool)>,
+    /// The values named so far; none of a secret choice.
+    pub named: Vec<RevealedChoice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,6 +123,9 @@ enum Binding {
     Inspected {
         cards: Vec<ObjectId>,
         shown_to: Shown,
+        /// CR 701.23a: a search shows them, in no order anyone may know.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        searched: bool,
     },
     /// CR 705.1-705.2: a coin flip's result, read as a number.
     Coin(CoinFlip),
@@ -129,7 +136,7 @@ enum Binding {
     Number(Quantity),
     /// CR 608.2d: a resolution division's chosen members, in offer order,
     /// each with its share of at least one.
-    Shares(Vec<(ObjectId, Quantity)>),
+    Shares(Vec<(Candidate<Rules>, Quantity)>),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -182,8 +189,23 @@ pub(in crate::engine) enum Shown {
     All,
     /// Looked at by this player only.
     Only(PlayerId),
+    /// CR 701.23a: each looked at by its owner only, as players search their
+    /// own libraries at once.
+    Own,
     /// CR 701.40a, 701.40e: bound without being shown to anyone.
     Nobody,
+}
+
+impl Shown {
+    /// Whether `viewer` sees a card `owner` owns.
+    pub(in crate::engine) fn to(self, viewer: PlayerId, owner: PlayerId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(player) => player == viewer,
+            Self::Own => owner == viewer,
+            Self::Nobody => false,
+        }
+    }
 }
 
 /// The value an enclosing choice gave for `of`; an error for one it should
@@ -204,20 +226,26 @@ pub(in crate::engine) fn bound_number(task: &Task, id: u32) -> Result<Quantity, 
     }
 }
 
-/// CR 608.2d: the share the division bound to `id` gave `object`.
+/// CR 608.2d: the share the division bound to `id` gave `member`.
 pub(in crate::engine) fn bound_share(
     task: &Task,
     id: u32,
-    object: ObjectId,
+    member: &Candidate<Rules>,
 ) -> Result<Quantity, String> {
+    shared(task, id, member)?.ok_or_else(|| "recipient has no divided share".into())
+}
+
+/// The same, where a member can have been left out.
+pub(in crate::engine) fn shared(
+    task: &Task,
+    id: u32,
+    member: &Candidate<Rules>,
+) -> Result<Option<Quantity>, String> {
     let Some(Binding::Shares(shares)) = task.bindings.get(&id) else {
         return Err("amount variable has no division binding".into());
     };
-    shares
-        .iter()
-        .find(|(member, _)| *member == object)
-        .map(|(_, share)| share.clone())
-        .ok_or_else(|| "recipient has no divided share".into())
+    let share = shares.iter().find(|(shared, _)| shared == member);
+    Ok(share.map(|(_, share)| share.clone()))
 }
 
 /// CR 608.2h: the one member a player filter bound to `id`.
@@ -298,12 +326,14 @@ enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
 enum AskKind {
+    Route {
+        chooser: PlayerId,
+    },
     Optional {
         chooser: PlayerId,
     },
-    /// CR 101.4, 121.2c: finish every optional draw choice, as the count
-    /// each player chose, before performing any player's draws in APNAP
-    /// order. A single "up to N" chooser asks here too (CR 107.1c).
+    /// CR 101.4, 107.1c, 121.2c: "may draw up to N": every count is chosen
+    /// before any player draws, in APNAP order.
     OptionalDraws {
         remaining: Vec<PlayerId>,
         choices: Vec<(PlayerId, Quantity)>,
@@ -328,7 +358,7 @@ enum AskKind {
     /// first names the total, from 0 to `total`.
     Divide {
         chooser: PlayerId,
-        candidates: Vec<ObjectId>,
+        candidates: Vec<Candidate<Rules>>,
         total: Quantity,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         up_to: bool,
@@ -344,6 +374,9 @@ enum AskKind {
         remaining: Vec<ObjectId>,
         minimum: usize,
         maximum: usize,
+        /// Cards found so far that must fit together, asked one at a time.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        picked: Vec<ObjectId>,
     },
     /// CR 700.3, 701.20e: one subset of a public reveal for a pile or of
     /// a private look. Ask once even when no privately seen card qualifies.
@@ -594,7 +627,7 @@ impl Task {
             .filter_map(|record| match (&record.id, &record.fact) {
                 (
                     history_query::HistoryId::Actual(id),
-                    history_query::HistoryFact::CountersPlaced {
+                    history_query::HistoryFact::CountersChanged {
                         action: Some(parent),
                         ..
                     },
@@ -677,13 +710,18 @@ impl Task {
                 remaining,
                 minimum,
                 maximum,
+                ..
             }) => Some((*chooser, remaining, *minimum, *maximum)),
             _ => None,
         }
     }
 
-    /// CR 118.12: the next instruction, only if it follows this step not being accepted.
-    pub(in crate::engine) fn on_decline<'a>(&self, txn: &'a RulesTxn) -> Option<&'a Node> {
+    /// CR 118.12: the next instruction if it depends on this exact answer.
+    pub(in crate::engine) fn on_answer<'a>(
+        &self,
+        txn: &'a RulesTxn,
+        yes: bool,
+    ) -> Option<&'a Node> {
         let frame = txn.kernel_root().ok()?;
         let program = txn.program_for(txn.entry(frame.stack_id).ok()?).ok()?;
         let Instruction::Kernel { node, .. } = program.instructions.get(frame.cursor as usize)?;
@@ -702,18 +740,27 @@ impl Task {
             }
         };
         let Node::If {
-            condition: Cond::Not { condition },
+            condition,
             then,
-            otherwise: None,
+            otherwise,
         } = next.unnamed()
         else {
             return None;
         };
         let accepted = Cond::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             is: StepDecision::Accepted,
         };
-        (**condition == accepted).then_some(then.as_ref())
+        let take = match condition {
+            Cond::Not { condition } if **condition == accepted => !yes,
+            condition if *condition == accepted => yes,
+            _ => return None,
+        };
+        if take {
+            Some(then)
+        } else {
+            otherwise.as_deref()
+        }
     }
 
     /// CR 608.2c: the nearest enclosing pass, only when its total is known.
@@ -776,9 +823,61 @@ impl Task {
             _ => None,
         }
     }
-    fn search_progress(&self) -> Option<&evaluated::SearchProgress> {
+    /// CR 701.23a: whether a search whose body is being performed shows
+    /// `object`.
+    pub(in crate::engine) fn searches_for(&self, object: ObjectId) -> bool {
+        self.bindings.values().any(|binding| {
+            matches!(binding, Binding::Inspected { cards, searched: true, .. }
+                if cards.contains(&object))
+        })
+    }
+    /// CR 701.20e: whether `object` is one of several cards that not everyone
+    /// was shown.
+    pub(in crate::engine) fn looks_among(&self, object: ObjectId) -> bool {
+        self.private_subset(object, &[object])
+    }
+    /// CR 701.20e: a choice within a private look, unlike reordering the entire pool.
+    pub(in crate::engine) fn private_subset(&self, object: ObjectId, placed: &[ObjectId]) -> bool {
+        self.bindings.values().any(|binding| {
+            matches!(binding, Binding::Inspected { cards, shown_to, .. }
+                if *shown_to != Shown::All && cards.contains(&object)
+                    && cards.iter().any(|card| !placed.contains(card)))
+        })
+    }
+    /// The filter by which `set` finds cards among those a search shows.
+    pub(in crate::engine) fn searched<'s>(&self, set: &'s SetExpr) -> Option<&'s kir::Pred> {
+        let shown = set.shown_cards()?;
+        matches!(
+            self.bindings.get(&shown.var),
+            Some(Binding::Inspected { searched: true, .. })
+        )
+        .then_some(shown.filter)
+    }
+    /// CR 701.23a: whether `node` finds cards in a search.
+    pub(in crate::engine) fn finds(&self, node: &Node) -> bool {
+        matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
+            if self.searched(set).is_some())
+    }
+    /// CR 701.20e: whether `node` picks among cards only its player sees.
+    pub(in crate::engine) fn picks_unseen(&self, node: &Node) -> bool {
+        matches!(node, Node::Choose { domain: ChoiceDomain::Objects { set, .. }, .. }
+            if set.shown_cards().is_some_and(|shown| matches!(
+                self.bindings.get(&shown.var),
+                Some(Binding::Inspected { shown_to: Shown::Only(_), searched: false, .. }))))
+    }
+    /// CR 402.3, 701.20e, 701.23a: whether others may not learn from the
+    /// question what `node` has to pick from.
+    pub(in crate::engine) fn picks_hidden(&self, node: &Node) -> bool {
+        self.finds(node)
+            || self.picks_unseen(node)
+            || node.card_pick().is_some_and(|pick| pick.hidden())
+    }
+    /// The cards found so far, of a pick that asks for them one at a time.
+    pub(in crate::engine) fn found_so_far(&self) -> Option<(&[ObjectId], usize)> {
         match &self.stage {
-            Stage::Step(StepProgress::Search { search: progress }) => Some(progress),
+            Stage::Ask(AskKind::Pick {
+                picked, maximum, ..
+            }) => Some((picked, *maximum)),
             _ => None,
         }
     }
@@ -789,18 +888,41 @@ impl Task {
         matches!(self.stage, Stage::Ask(AskKind::Choosing { .. }))
     }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
-        self.private_library_prefix().is_some() || self.search_progress().is_some()
+        self.private_library_prefix().is_some()
     }
     pub(in crate::engine) fn publicly_reveals(&self, object: ObjectId) -> bool {
-        self.inspection_shows(object, Shown::All)
+        self.bindings.values().any(|binding| {
+            matches!(binding, Binding::Inspected { cards, shown_to: Shown::All, .. }
+                if cards.contains(&object))
+        })
     }
     /// CR 701.20a, 701.20e: whether an inspection whose body is being
-    /// performed shows `object` as `shown`.
-    pub(in crate::engine) fn inspection_shows(&self, object: ObjectId, shown: Shown) -> bool {
+    /// performed shows `viewer` the `object` its `owner` owns.
+    pub(in crate::engine) fn inspection_shows(
+        &self,
+        viewer: PlayerId,
+        object: ObjectId,
+        owner: PlayerId,
+    ) -> bool {
         self.bindings.values().any(|binding| {
-            matches!(binding, Binding::Inspected { cards, shown_to }
-                if *shown_to == shown && cards.contains(&object))
+            matches!(binding, Binding::Inspected { cards, shown_to, .. }
+                if shown_to.to(viewer, owner)
+                    && cards.contains(&object)
+                    && (*shown_to != Shown::Own || self.looks_now(viewer, object)))
         })
+    }
+    /// CR 101.4: of players who search one after another, the one asked sees
+    /// their cards, and later each only what they found.
+    fn looks_now(&self, viewer: PlayerId, object: ObjectId) -> bool {
+        match &self.stage {
+            Stage::Ask(AskKind::Choosing { remaining, .. }) => {
+                remaining.first().is_some_and(|asked| asked.by == viewer)
+            }
+            _ => self.bindings.values().any(|binding| {
+                matches!(binding, Binding::Answers { answers, .. }
+                    if answers.iter().any(|answer| answer.picked.objects().contains(&object)))
+            }),
+        }
     }
     /// CR 406.3, 701.20a, 701.20e: the players an inspection whose body is
     /// being performed shows `object` to.
@@ -808,14 +930,17 @@ impl Task {
         &self,
         seating: Seating,
         object: ObjectId,
+        owner: PlayerId,
     ) -> FaceDownExile {
         let mut lookers = FaceDownExile::nobody(seating);
         for binding in self.bindings.values() {
             match binding {
-                Binding::Inspected { cards, shown_to } if cards.contains(&object) => match shown_to
-                {
+                Binding::Inspected {
+                    cards, shown_to, ..
+                } if cards.contains(&object) => match shown_to {
                     Shown::All => lookers = FaceDownExile::everyone(seating),
                     Shown::Only(player) => lookers.allow(*player),
+                    Shown::Own => lookers.allow(owner),
                     Shown::Nobody => {}
                 },
                 _ => {}
@@ -825,14 +950,22 @@ impl Task {
     }
     /// CR 701.20e: the one player who looks at `object` in an inspection whose
     /// body is being performed.
-    pub(in crate::engine) fn sole_looker(&self, object: ObjectId) -> Option<PlayerId> {
+    pub(in crate::engine) fn sole_looker(
+        &self,
+        object: ObjectId,
+        owner: PlayerId,
+    ) -> Option<PlayerId> {
         let mut looker = None;
         for binding in self.bindings.values() {
-            if let Binding::Inspected { cards, shown_to } = binding
+            if let Binding::Inspected {
+                cards, shown_to, ..
+            } = binding
                 && cards.contains(&object)
             {
-                let Shown::Only(player) = *shown_to else {
-                    return None;
+                let player = match *shown_to {
+                    Shown::Only(player) => player,
+                    Shown::Own => owner,
+                    Shown::All | Shown::Nobody => return None,
                 };
                 if looker.is_some_and(|other| other != player) {
                     return None;
@@ -847,10 +980,11 @@ impl Task {
     pub(in crate::engine) fn inspected_by(&self, viewer: PlayerId) -> bool {
         self.bindings.values().any(|binding| {
             matches!(binding, Binding::Inspected { shown_to, .. }
-                if *shown_to == Shown::All || *shown_to == Shown::Only(viewer))
+                if matches!(shown_to, Shown::All | Shown::Own) || *shown_to == Shown::Only(viewer))
         })
     }
     pub(in crate::engine) fn public_choice(&self, node: &Node) -> Option<PublicChoice> {
+        let mut named = vec![];
         let (asked, picks, fate, answers) = match &self.stage {
             Stage::Step(StepProgress::Collect {
                 remaining,
@@ -872,6 +1006,10 @@ impl Task {
                 }
             ) =>
             {
+                let secret = matches!(node, Node::Choose { chooser, .. } if chooser.is_secret());
+                if !secret && !node.projects_players() {
+                    named = kept::answers_shown(answers);
+                }
                 let things = |answer: &ChoiceAnswer| {
                     let member = answer.for_;
                     (answer
@@ -906,9 +1044,9 @@ impl Task {
             ),
             _ => return None,
         };
-        // CR 101.4a: a card picked from a hand stays hidden until every
-        // player has picked; the turn order says who has.
-        let picks = if node.picks_from_hand() {
+        // CR 101.4a: a card picked from a hand or a library stays hidden until
+        // every player has picked; the turn order says who has.
+        let picks = if node.picks_from_hand() || self.picks_hidden(node) {
             vec![]
         } else {
             picks
@@ -919,6 +1057,7 @@ impl Task {
             picks,
             fate,
             answers,
+            named,
         })
     }
 
@@ -1004,9 +1143,6 @@ impl Task {
 
     fn chooser(&self) -> Option<PlayerId> {
         match self.stage {
-            Stage::Step(StepProgress::Search {
-                search: ref progress,
-            }) => Some(progress.chooser),
             Stage::Step(StepProgress::PartitionCaptured { ref captured }) => Some(captured.chooser),
             Stage::Step(StepProgress::Collect { ref remaining, .. }) => remaining.first().copied(),
             Stage::Step(StepProgress::Plays { ref play }) => Some(play.chooser),
@@ -1020,7 +1156,7 @@ impl Task {
             | Stage::Repeat { .. }
             // Worked out each time, from the members left (`in_turn`).
             | Stage::Order { .. } => None,
-            Stage::Ask(AskKind::Optional { chooser })
+            Stage::Ask(AskKind::Route {chooser}) | Stage::Ask(AskKind::Optional { chooser })
             | Stage::Ask(AskKind::Pick { chooser, .. })
             | Stage::Ask(AskKind::PickInspected { chooser, .. })
             | Stage::Ask(AskKind::Divide { chooser, .. })
@@ -1038,10 +1174,15 @@ impl Task {
 impl RulesTxn {
     /// CR 608.2d: a player chooses among the options it is possible to
     /// perform; each option is a checked verb, judged by
-    /// the same feasibility as an optional instruction.
+    /// the same feasibility as an optional instruction, as `by` knows.
     #[inline]
-    fn possible_options(&self, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
-        possible_options(self, task, domain)
+    fn possible_options(
+        &self,
+        task: &Task,
+        domain: &ChoiceDomain,
+        by: Option<PlayerId>,
+    ) -> Result<Vec<u8>, String> {
+        possible_options(self, task, domain, by)
     }
 
     #[inline]
@@ -1084,7 +1225,12 @@ impl RulesTxn {
     }
 }
 
-fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Result<Vec<u8>, String> {
+fn possible_options(
+    txn: &RulesTxn,
+    task: &Task,
+    domain: &ChoiceDomain,
+    by: Option<PlayerId>,
+) -> Result<Vec<u8>, String> {
     let ChoiceDomain::Instructions {
         options,
         may_be_impossible,
@@ -1094,7 +1240,13 @@ fn possible_options(txn: &RulesTxn, task: &Task, domain: &ChoiceDomain) -> Resul
     };
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        if *may_be_impossible || txn.performable(task, option)? {
+        let child = task.child(index as u32 + 1);
+        let possible_now = match by {
+            _ if *may_be_impossible => true,
+            Some(by) => txn.performable_by(&child, option, by)?,
+            None => txn.performable(&child, option)?,
+        };
+        if possible_now {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }
@@ -1129,6 +1281,17 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
         return None;
     };
+    if let Stage::Ask(AskKind::Route { chooser }) = task.stage {
+        let d = *dungeons::destinations(txn, chooser, None).get(usize::from(index))?;
+        return Some(
+            if d.room == 0 {
+                d.name.title()
+            } else {
+                d.current()?.name
+            }
+            .into(),
+        );
+    }
     let (Node::Choose { domain, .. }, _) = txn.node_at(task).ok()? else {
         return None;
     };
@@ -1147,6 +1310,21 @@ fn instruction_option_label(txn: &RulesTxn, index: u8) -> Option<String> {
         if let Some(text) = crate::engine::effects::display::option_text(viewer, &changes) {
             return Some(text);
         }
+    }
+    // CR 709.5j: a door is told by the name of its half.
+    if let Some(Verb::Mark {
+        on: MarkHolder::Objects(on),
+        change: change @ (MarkChange::Unlock(half) | MarkChange::Lock(half)),
+        ..
+    }) = option
+        && let Some(room) = txn.control_objects(task, on).ok()?.first()
+    {
+        let verb = match change {
+            MarkChange::Lock(_) => "Lock",
+            _ => "Unlock",
+        };
+        let door = &rooms::door(txn, *room, *half).ok()?.name;
+        return Some(format!("{verb} {door}"));
     }
     if let Some(Verb::Move {
         to: mtg_contracts::kir::Destination::Library { at, .. },

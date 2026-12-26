@@ -93,7 +93,7 @@ function hasOptionalAction(value: unknown): boolean {
 function parseEffectsBlock(c: Cursor, options: Token[][], stackCopyInput?: StackCopyInputProof, triggered = false, definitions = false, triggerScope?: EffectContext["triggerScope"]): EffectsBlock | null {
   return c.attempt((c): EffectsBlock | null => {
     const ctx: EffectContext = { modalOptions: options, ...(stackCopyInput ? { stackCopyInput } : {}), ...(triggerScope ? { triggerScope } : {}) };
-    const parsed = parseSentences(c, ctx);
+    const parsed = withConditionDifference(undefined, () => parseSentences(c, ctx), true);
     if (!parsed) return null;
     // Only callers that keep it (activated abilities) ask for a definition.
     const variableDefinitions = definitions && !hasInstructionBinding(parsed) ? parseVariableDefinitions(c) : null;

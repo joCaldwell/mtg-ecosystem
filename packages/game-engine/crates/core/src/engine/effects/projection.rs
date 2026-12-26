@@ -147,7 +147,15 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
     let keys = txn.published_effect_keys();
     // A printed keyword is already on the public creature. Only a pending
     // damage occurrence needs a command handle for the affected controller.
-    let mut intrinsic = txn.seating().seats(|_| Vec::<EffectKey>::new());
+    // CR 114.4: an emblem that gives abilities names them, to everyone.
+    let gives = |emblem: &&emblems::Emblem| {
+        let abilities = txn.emblem_abilities(emblem);
+        abilities.is_ok_and(|(_, statics)| statics.iter().any(|a| !a.quotes().is_empty()))
+    };
+    let giving: Vec<_> = (txn.state.rules.emblems.iter().filter(gives))
+        .map(|emblem| EffectKey::from(emblem.grant()))
+        .collect();
+    let mut intrinsic = txn.seating().seats(|_| giving.clone());
     if let Ok(tx) = txn.pending_damage() {
         let statics = txn.static_damage_keys()?;
         for d in &tx.entries {
@@ -312,7 +320,13 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         | EffectKey::IntrinsicProtectionFromQuality { source }
         | EffectKey::IntrinsicProtectionFromPlayer { source, .. }
         | EffectKey::ShieldCounter { object: source }
-        | EffectKey::StaticAbility { source, .. } => (
+        | EffectKey::StaticAbility {
+            ability:
+                StaticKey {
+                    source: StaticSource::Object(source),
+                    ..
+                },
+        } => (
             *source,
             txn.current(*source)?.controller,
             txn.object_handle_id(viewer, *source).map(O::from)?,
@@ -322,10 +336,24 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
         EffectKey::Resolved { id } => {
             let (e, _) = txn.effect_row(*id).ok_or("missing visible effect")?;
             // CR 708.2: a face-down source is not named.
-            let face_up = !txn.is_face_down(e.origin.source);
+            let (Some(source), Some(key)) = (e.origin.source, e.origin.source_key.face()) else {
+                let crate::engine::emblems::ProgramKey::Emblem { grant, index } =
+                    e.origin.source_key
+                else {
+                    return Err("missing effect source".into());
+                };
+                return Ok(VisibleEffectSource {
+                    source: None,
+                    oracle_id: String::new(),
+                    source_oracle_id: None,
+                    source_name: Some(txn.emblem_line(&grant, index)?.into()),
+                    controller: e.origin.controller,
+                });
+            };
+            let face_up = !txn.is_face_down(source);
             let printed = e.origin.granted.is_none() && e.origin.face.is_none() && face_up;
             (
-                e.origin.source,
+                source,
                 e.origin.controller,
                 e.origin
                     .source_handles
@@ -338,18 +366,37 @@ fn effect_origin_view<O: for<'a> From<&'a publish::StoredObjectHandle>>(
                 // granted ability's program is another card's, so its source
                 // keeps its own name.
                 match printed {
-                    true => txn.key_oracle_id(e.origin.source_key)?,
+                    true => txn.key_oracle_id(key)?,
                     false => None,
                 },
                 match e.origin.own_key {
                     Some(own) if face_up => publish::visibility::key_source(txn, own)?,
                     None if printed => publish::visibility::AbilitySource {
                         source_oracle_id: None,
-                        ..publish::visibility::key_source(txn, e.origin.source_key)?
+                        ..publish::visibility::key_source(txn, key)?
                     },
                     _ => Default::default(),
                 },
             )
+        }
+        // CR 114.5: an emblem is no card; the one that made it names it.
+        EffectKey::Emblem { timestamp }
+        | EffectKey::StaticAbility {
+            ability:
+                StaticKey {
+                    source: StaticSource::Emblem(timestamp),
+                    ..
+                },
+        } => {
+            let emblem = txn.emblem(*timestamp)?;
+            let (key, _) = (emblem.source.granted()).ok_or("a rules emblem has no effect")?;
+            return Ok(VisibleEffectSource {
+                source: None,
+                oracle_id: (txn.key_oracle_id(key)?).ok_or("an emblem without a card")?,
+                source_oracle_id: None,
+                source_name: None,
+                controller: emblem.owner,
+            });
         }
         EffectKey::Delayed { .. } => return Err("a delayed trigger has no effect origin".into()),
     };
@@ -462,7 +509,7 @@ fn project_effect<
         return Err("intrinsic prevention is visible on the damage occurrence".into());
     };
     let (e, pending) = txn.effect_row(*id).ok_or("missing effect row")?;
-    let source_obj = txn.current(e.origin.source).ok().map(|o| o.id);
+    let source_obj = e.origin.source.filter(|&s| txn.current(s).is_ok());
     let target_view = |object: ObjectId| -> Result<(Option<ObjectId>, O), String> {
         match txn.object_handle_id(viewer, object) {
             Ok(id) => Ok((Some(object), O::from(id))),
@@ -583,17 +630,17 @@ fn visible_damage_effect_candidate(
             DamageEffectKind::ProtectionFromQuality
         }
         EffectKey::ShieldCounter { .. } => DamageEffectKind::ShieldCounter,
-        EffectKey::Delayed { .. } => return Err("non-damage effect in choice".into()),
-        EffectKey::StaticAbility { source, ability } => match txn
-            .live_damage_rule(source, ability)?
-            .ok_or("missing static damage rule")?
-            .1
-            .change
-        {
-            EventChange::Amount { .. } => DamageEffectKind::ModifyDamage,
-            EventChange::Redirect { .. } => DamageEffectKind::RedirectDamage,
-            _ => DamageEffectKind::PreventDamage,
-        },
+        EffectKey::Delayed { .. } | EffectKey::Emblem { .. } => {
+            return Err("non-damage effect in choice".into());
+        }
+        EffectKey::StaticAbility { ability } => {
+            match txn.live_damage_rule(ability)?.map(|(_, r)| &r.change) {
+                Some(EventChange::Amount { .. }) => DamageEffectKind::ModifyDamage,
+                Some(EventChange::Redirect { .. }) => DamageEffectKind::RedirectDamage,
+                Some(_) => DamageEffectKind::PreventDamage,
+                None => DamageEffectKind::ProtectionFromQuality,
+            }
+        }
         EffectKey::Resolved { id } => match &txn
             .state
             .rules
@@ -615,7 +662,7 @@ fn visible_damage_effect_candidate(
                 }
             }
 
-            ResolvedEffectKind::PlayerKeywords { .. } => DamageEffectKind::ProtectionFromEverything,
+            ResolvedEffectKind::Rule { .. } => DamageEffectKind::ProtectionFromEverything,
             _ => return Err("non-damage effect in choice".into()),
         },
     };
@@ -625,7 +672,7 @@ fn visible_damage_effect_candidate(
         EffectKey::IntrinsicProtectionFromQuality { .. } => a
             .qualification
             .as_deref()
-            .and_then(|q| q.quality.as_ref()?.protection_name())
+            .and_then(|q| mtg_contracts::kir::nouns::quality(q.quality.as_ref()?))
             .map(|name| format!("Protection from {name}")),
         EffectKey::IntrinsicProtectionFromColor { color, .. } => {
             fixed_color_protection::color_name(color).map(|name| format!("Protection from {name}"))

@@ -9,6 +9,7 @@
 //! - `zones`: zone-change, entry, discard, mill, land-play, and sacrifice trigger branches.
 use super::*;
 use crate::engine::kir::Taken;
+use mtg_contracts::kir::Past;
 
 mod actions;
 mod combat;
@@ -66,7 +67,7 @@ impl Referents<'_> {
         match *reference {
             Ref::Source => self.this,
             Ref::Past {
-                of: kir::Past::Kept { id },
+                of: Past::Step { id },
                 role: kir::StepRole::Objects,
                 side: None,
             } => {
@@ -655,7 +656,7 @@ fn validate_trigger_branch(
     }
     // CR 603.10a: exactly the reviewed opponent-death row freezes the
     // dying creature's controller, pending or on the stack alike.
-    if event_object_handle_roles(definition) != *handle_roles {
+    if event_object_handle_roles(definition, witness) != *handle_roles {
         return Err("snapshot event object handles invariant".into());
     }
     let binds_object = handle_roles.contains(&EventObjectRole::Entered);
@@ -706,6 +707,7 @@ fn validate_trigger_branch(
             player,
             attackers,
             per_defender,
+            ..
         } => combat::validate_attack_declared(
             txn,
             source,
@@ -727,7 +729,7 @@ fn validate_trigger_branch(
             pattern,
             witness,
             attacker,
-            *defender,
+            defender,
         )?,
         TriggerEventWitness::AttachmentChanged {
             attachment,
@@ -754,8 +756,9 @@ fn validate_trigger_branch(
             source,
             players,
             pattern,
+            witness,
             attacker,
-            *defender,
+            defender,
             *controller_at_match,
         )?,
         TriggerEventWitness::AbilityActivated { activation } => {
@@ -985,6 +988,7 @@ fn validate_trigger_branch(
         TriggerEventWitness::Sacrificed {
             player,
             object,
+            during,
             controller_at_match,
         } => zones::validate_sacrificed(
             txn,
@@ -994,6 +998,7 @@ fn validate_trigger_branch(
             pattern,
             *player,
             object,
+            during.as_deref(),
             *controller_at_match,
         )?,
         TriggerEventWitness::SpellCast { cast } => actions::validate_spell_cast(
@@ -1066,6 +1071,22 @@ fn validate_trigger_branch(
                 *status,
                 object,
             )?
+        }
+        TriggerEventWitness::MarkGained {
+            object,
+            player,
+            mark,
+            by,
+        } => {
+            death_controller.is_none()
+                && actions::validate_mark_gained(
+                    txn,
+                    source,
+                    players,
+                    pattern,
+                    (object.as_deref(), *player),
+                    (mark, *by),
+                )?
         }
         TriggerEventWitness::Entered { entrant, movement } => zones::validate_entered(
             txn,

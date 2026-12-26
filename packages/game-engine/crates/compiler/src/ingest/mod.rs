@@ -64,6 +64,10 @@ pub(crate) struct SourceLine {
     /// Each recorded node's printed end in `text` (CR 603.7, 113.10 clause spans).
     #[serde(skip)]
     pub(crate) node_ends: std::collections::BTreeMap<String, usize>,
+    /// The archive path of the innermost node each full stop or closing quote
+    /// belongs to, by where it ends in `text`.
+    #[serde(skip)]
+    pub(crate) stops: std::collections::BTreeMap<usize, String>,
     /// CR 207.2: the block's removed reminder texts, as printed.
     #[serde(skip)]
     pub(crate) reminders: Vec<String>,
@@ -134,10 +138,6 @@ fn present_keywords<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Source {
-    pub(crate) fn is_leveler(&self) -> bool {
-        self.layout == "leveler"
-    }
-
     /// Scryfall's `keywords` list, or `None` when the source omits it.
     pub(crate) fn keywords(&self) -> Option<&[String]> {
         self.keywords.as_deref()
@@ -273,15 +273,8 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
     if source.id.is_empty() || source.name.is_empty() {
         return Err(invalid("source", "missing or mismatched card identity"));
     }
-    let layout = match source.layout.as_str() {
-        "normal" | "saga" | "class" | "leveler" | "mutate" => FaceLayout::Single,
-        "modal_dfc" => FaceLayout::ModalDoubleFaced,
-        "transform" => FaceLayout::Transforming,
-        "adventure" => FaceLayout::Adventurer,
-        "prepare" => FaceLayout::Preparation,
-        "split" => FaceLayout::Split,
-        layout => return Err(unsupported("source.layout", format!("layout:{layout}"))),
-    };
+    let layout = FaceLayout::printed(shape)
+        .ok_or_else(|| unsupported("source.layout", format!("layout:{}", source.layout)))?;
     let printed: Vec<SourceFace> = match (
         layout,
         shape.get("card_faces").filter(|faces| !faces.is_null()),
@@ -294,10 +287,10 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
                 "unsupported normal or two-part face shell",
             ));
         }
-        (FaceLayout::Single, None) => {
+        (layout, None) if layout.raw_parts() == 1 => {
             vec![SourceFace::deserialize(shape).map_err(|e| invalid("source", e.to_string()))?]
         }
-        (FaceLayout::Single, Some(_)) | (_, None) => {
+        (FaceLayout::Single | FaceLayout::Inset(Inset::Prototype), Some(_)) | (_, None) => {
             return Err(unsupported(
                 "source.layout",
                 "unsupported normal or two-part face shell",
@@ -331,10 +324,7 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             // CR 709.4b, 716.2, 723.2, 202.2: split and inset parts have no color indicator,
             // and each part's colors follow its own mana cost; double-faced
             // faces print their colors (CR 712.6).
-            let colors_from_cost = matches!(
-                layout,
-                FaceLayout::Adventurer | FaceLayout::Preparation | FaceLayout::Split
-            );
+            let colors_from_cost = matches!(layout, FaceLayout::Inset(_) | FaceLayout::Split);
             if faces.iter().any(|face| {
                 face.colors.is_some() == colors_from_cost
                     || (colors_from_cost && face.color_indicator.is_some())

@@ -19,13 +19,13 @@ type Rows = PlayTableModel['battlefield'];
 
 /** The same slots, grouping, selection and drop targets at either scale. */
 export function Board({ seat, rows, fit, mat = false }: {
-  seat?: PlaySeat | undefined; rows: Rows; fit: Pick<FitResult, 'rows' | 'gaps' | 'attackerGaps' | 'wraps'> | null; mat?: boolean;
+  seat?: PlaySeat | undefined; rows: Rows; fit: Pick<FitResult, 'rows' | 'gaps' | 'attackerGaps' | 'wraps'> & { readonly heights?: readonly number[] } | null; mat?: boolean;
 }) {
   const { adapter, settings } = usePlay();
   const order = rows.flat().map(lane => `${lane.id}=${laneOrder(lane, candidateSplit(adapter))}`).join('|');
   return <Battlefield seat={seat} order={order} mat={mat}>
     {joinRows(rows, fit?.rows ?? (settings.rows === 2 ? 2 : 3)).map((row, r) =>
-      <div key={r} className={styles.row} data-play-row={mat && seat ? r : ''}>
+      <div key={r} className={styles.row} data-play-row={mat && seat ? r : ''} style={fit?.heights && { flexGrow: fit.heights[r] }}>
         {row.map((lane, i) => <LaneView key={lane.id} lane={lane} seat={seat?.id} gap={fit?.gaps[r]?.[i]} attackerGap={fit?.attackerGaps[r]?.[i]} wrap={fit?.wraps[r]} />)}
       </div>)}
   </Battlefield>;
@@ -84,7 +84,7 @@ function Mat({ seat, rows, fronted, opponents, panorama, onHome, dragged }: {
     onDrop={e => { if (accepts) { e.preventDefault(); setOver(false); panorama.swap(seat.id, dragged); } }}>
     <div className={styles.felt} data-seat={seat ? '' : undefined} aria-hidden="true"><Playmat seat={seat ? 'opponent' : 'viewer'} /></div>
     {seat ? <OpponentPicker seat={seat} opponents={opponents} panorama={panorama} />
-      : <button type="button" className={styles.matLabel} aria-label="Show your board" onClick={onHome}>You <TableBarIcon name="focus" /></button>}
+      : <button type="button" className={styles.matLabel} data-home-label="" aria-label="Show your board" onClick={onHome}>You <TableBarIcon name="focus" /></button>}
     <div ref={area} className={styles.matArea} data-opponent-mat={!!seat || undefined}
       data-compact-mat={fit.card < FIT.min || undefined} style={{ '--game-card-w': `${fit.card}px` } as CSSProperties}>
       <Board key={seat?.id} seat={seat} rows={rows} fit={fit} mat />

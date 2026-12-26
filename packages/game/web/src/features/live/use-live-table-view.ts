@@ -1,3 +1,6 @@
+import { voteLines } from '../../presentation/live-log-panel.ts';
+import type { Vote } from '../../presentation/reveal-feed.ts';
+import { seatName as tableName } from '../../presentation/seat-names.ts';
 import { useMemo, useState } from 'react';
 import type { PlayCard, PlayPile, PlayReveal, PlayTableModel } from '@multiverse/game-ui';
 import type { DecisionContext, DecisionRequest } from '../../decisions/controls.ts';
@@ -8,8 +11,11 @@ import { seatForecasts, walkerForecast, type CombatForecast } from '../../presen
 import { heldSeat } from '../../presentation/live-beats.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
-import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withMove, withPairs, withReasons, withSlotMarks, withTapped, type Declaration, type Move } from './live-table-model.ts';
+import { declareStep, mapCards, undeclared, withAway, withCosts, withCurrent, withCuts, withFights, withFront, withGivenUp, withMove, withPairs, withReasons, withSlotMarks, withTapped, withUncrossed, type Declaration, type Move } from './live-table-model.ts';
 import type { LivePayment } from './use-live-payment.ts';
+import type { Company } from './company.ts';
+import type { SeatBubble } from './use-table-signals.ts';
+import { useSeatNotes } from './WaitingBar.tsx';
 
 export interface LiveTableViewInput {
   readonly visibleSeats: readonly string[] | undefined;
@@ -40,17 +46,17 @@ export interface LiveTableViewInput {
   readonly exerted: readonly string[];
   readonly move: Move | null;
   readonly payment: LivePayment;
+  readonly company?: Company | undefined;
+  readonly bubbles?: ReadonlyMap<string, SeatBubble> | undefined;
   readonly acting: number | null;
   readonly passing: boolean;
   readonly beat: { readonly stack: readonly PlayCard[] | null; readonly owed: Parameters<typeof heldSeat>[1]; readonly landing: ReadonlySet<string>; readonly skipRollThrough: number; readonly onRollLand: (id: number) => void };
   readonly ended: boolean;
   readonly forecast: readonly CombatForecast[] | undefined;
-  /** The viewer picks attackers: any seat may come to have a forecast. */
-  readonly attacking: boolean;
   readonly coin?: QueuedCoin | undefined;
   readonly coinSources?: ReadonlyMap<string, PrintedSource> | undefined;
   readonly onCoinDone?: ((id: number) => void) | undefined;
-  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player'> & { readonly player: number }) | undefined;
+  readonly reveal?: (Omit<PlayReveal, 'seat' | 'player' | 'votes'> & { readonly player: number; readonly vote?: Vote }) | undefined;
   readonly onRevealDone?: ((id: number) => void) | undefined;
 }
 
@@ -59,7 +65,7 @@ export interface LiveTableViewInput {
 export function useLiveTableView({
   visibleSeats, focus, own, model, ordered, view, cards, cardAt, aliases, chipNames, seatName, tones,
   request, asked, explanation, current, inFlight, pick, pairing, boardPick, picks, exerted, move, payment,
-  acting, passing, beat, ended, forecast, attacking, coin, coinSources, onCoinDone, reveal, onRevealDone,
+  company, bubbles, acting, passing, beat, ended, forecast, coin, coinSources, onCoinDone, reveal, onRevealDone,
 }: LiveTableViewInput) {
   const bottoming = asked?.reason.reason === 'bottom_opening';
   // Pairs are drawn only while their decision is current.
@@ -98,23 +104,25 @@ export function useLiveTableView({
   const exerting = declaring || current && asked?.reason.reason === 'optional_attack_costs' ? [] : exerted;
 
   const shown = useMemo(() => {
-    const base: PlayTableModel = pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks, exerting)
+    const base: PlayTableModel = withUncrossed(pairs ? withPairs(fronted, pairs.pairing, pairs.asked, pairs.picks, exerting)
       : about ? withCurrent(fronted, about)
       : (() => {
         // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
         const bottom = current && bottoming && pick ? new Set(picks.flat().flatMap((index) => pick.options.filter((o) => o.index === index).map((o) => o.handle))) : null;
         return bottom?.size ? { ...fronted, hand: { ...fronted.hand, cards: fronted.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : fronted;
-      })();
+      })());
     const marked = withSlotMarks(withReasons(withFights(base, view, !!current && pairing?.role === 'block'), choosing ? view : null, done.filter((id) => id !== about)), { view, chipNames, tones, request, current, pick, asked, explanation, picks, aliases });
     const pooled = payment.poolLeft && marked.player.pool ? { ...marked, player: { ...marked.player, pool: payment.poolLeft } } : marked;
     const paying = payment.lines.length ? { ...pooled, funds: payment.lines } : pooled;
-    return withTapped(withMove(paying, move), new Set([...payment.used, ...costTaps, ...payment.tapHeld]), payment.payment?.tapped ?? null);
+    return withTapped(withMove(withGivenUp(paying, payment.givenUp), move), new Set([...payment.used, ...costTaps, ...payment.tapHeld, ...payment.givenUp.keys()]), payment.payment?.tapped ?? null);
   }, [current, fronted, pairing, declared, exerted, asked, picks, bottoming, pick, payment.tapKey, JSON.stringify([payment.poolLeft, payment.lines]), move, payment.payment, aliases, explanation, chipNames, view.choosing, tones, request, choosing, answered]);
 
+  const notes = useSeatNotes(company, ended);
   // The table waits on another seat: its chip says so.
   const table = useMemo(() => {
-    const waits = !shown.opponents ? shown
-      : { ...shown, opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting) })) };
+    const waits = !shown.opponents ? (bubbles?.size ? { ...shown, player: { ...shown.player, bubble: bubbles.get(own) } } : shown)
+      : { ...shown, player: bubbles?.size ? { ...shown.player, bubble: bubbles.get(own) } : shown.player,
+        opponents: shown.opponents.map((seat) => ({ ...seat, acting: acting !== null && seat.id === seatHandle(acting), ...notes.get(seat.id), ...(bubbles?.has(seat.id) ? { bubble: bubbles.get(seat.id) } : {}) })) };
     // Life and hand size a beat has still to land read as they were until then.
     const held = beat.owed.size ? { ...waits, player: heldSeat(waits.player, beat.owed),
       ...(waits.opponents ? { opponents: waits.opponents.map((seat) => heldSeat(seat, beat.owed)) } : {}) } : waits;
@@ -127,14 +135,17 @@ export function useLiveTableView({
     const piled = beat.landing.size ? { ...held, piles: held.piles.map(pile),
       ...(held.opponents ? { opponents: held.opponents.map((seat) => seat.piles ? { ...seat, piles: seat.piles.map(pile) } : seat) } : {}) } : held;
     const said = seatForecasts(ended ? undefined : forecast, model.commanders);
-    const seat = <T extends { readonly id?: string }>(of: T) => ({ ...of, forecast: said.get(of.id ?? own) ?? null });
-    const told = said.size || attacking ? { ...piled, player: seat(piled.player), ...(piled.opponents ? { opponents: piled.opponents.map(seat) } : {}) } : piled;
+    const seat = <T extends { readonly id?: string }>(of: T) => {
+      const forecast = said.get(of.id ?? own);
+      return forecast ? { ...of, forecast } : of;
+    };
+    const told = said.size ? { ...piled, player: seat(piled.player), ...(piled.opponents ? { opponents: piled.opponents.map(seat) } : {}) } : piled;
     const walkers = ended ? [] : forecast?.filter((row) => row.permanent) ?? [];
     const foretold = walkers.length ? mapCards(told, (card) => walkerForecast(card, walkers)) : told;
     // An ended game's stack never resolves: the finished table shows none.
     const stackCards = ended ? [] : beat.stack;
     return stackCards && foretold.stack ? { ...foretold, stack: { ...foretold.stack, cards: stackCards } } : foretold;
-  }, [shown, acting, beat.stack, beat.owed, beat.landing, model.pileCards, ended, forecast, attacking, model.commanders, own]);
+  }, [shown, notes, bubbles, own, acting, beat.stack, beat.owed, beat.landing, model.pileCards, ended, forecast, model.commanders]);
 
   const flip = coin?.outcome;
   const flipSource = flip?.source;
@@ -144,7 +155,7 @@ export function useLiveTableView({
   const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
   const rollNotice = coin && flip && onCoinDone ? {
     outcome: { id: flip.id, instant: flip.id <= beat.skipRollThrough, coins: flip.kind === 'coin' ? flip.coins : [],
-      dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
+      dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? tableName(flip.player),
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),
@@ -152,7 +163,7 @@ export function useLiveTableView({
     clear: current && !passing && (!!pairing || boardPick || !!payment.payment || asked?.shape.shape === 'pay'),
     onLand: beat.onRollLand, onDone: onCoinDone,
   } : null;
-  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player) }, onDone: onRevealDone } : null;
+  const revealNotice = reveal && onRevealDone ? { reveal: { ...reveal, seat: seatHandle(reveal.player), player: seatName(reveal.player), votes: reveal.vote && voteLines(reveal.vote, seatName) }, onDone: onRevealDone } : null;
 
   return { shown, table, rollNotice, revealNotice };
 }

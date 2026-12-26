@@ -1,7 +1,8 @@
 import { GameSurface } from "@multiverse/game-ui";
 import { useRef, useState, type PointerEvent } from "react";
-import type { GameRound } from "../../api/client.ts";
+import type { GameHistoryItem, GameRound } from "../../api/client.ts";
 import type { ReplayLink } from "../../app/game-host.ts";
+import { seatDeck } from "../../domain/gameHistory.ts";
 import { Button, Icon, IconButton, Select } from "../../ui/index.ts";
 import styles from "./Recap.module.css";
 
@@ -9,7 +10,6 @@ export const stats = [
   { value: "damage", label: "Damage dealt" }, { value: "drawn", label: "Cards drawn" },
   { value: "spells", label: "Spells cast" }, { value: "gained", label: "Life gained" },
 ] as const;
-export const seatName = (seat: number) => seat ? `Seat ${seat + 1}` : "You";
 const label = (n: number) => n === 0 ? "Opening" : `Round ${n}`;
 const seatColor = (seat: number) => `var(--game-seat-${seat})`;
 
@@ -29,9 +29,11 @@ function niceTicks(low: number, high: number) {
   }
 }
 
-export function RecapGraph({ rounds, seats, replay }: {
+export function RecapGraph({ rounds, seats, name, replay }: {
   rounds: GameRound[];
-  seats?: readonly { commanders: readonly string[] }[];
+  seats?: GameHistoryItem["seats"];
+  /** What the recap calls a seat. */
+  name(seat: number): string;
   replay?: ReplayLink;
 }) {
   const [metric, setMetric] = useState("life");
@@ -96,7 +98,7 @@ export function RecapGraph({ rounds, seats, replay }: {
       </div>
     </div>
     <div className={styles.plot} role="slider" tabIndex={0} aria-label="Round" aria-valuemin={first} aria-valuemax={last}
-      aria-valuenow={round} aria-valuetext={[label(round), ...series.map(s => seatName(s.seat) + " " + (legendValue(s) ?? "unavailable"))].join(", ")}
+      aria-valuenow={round} aria-valuetext={[label(round), ...series.map(s => name(s.seat) + " " + (legendValue(s) ?? "unavailable"))].join(", ")}
       onPointerDown={e => {
         if (e.pointerType === "mouse") {
           if (e.button !== 0) return;
@@ -151,11 +153,11 @@ export function RecapGraph({ rounds, seats, replay }: {
     <div className={styles.keys}>{series.map(s => {
       const { seat } = s;
       const value = legendValue(s);
-      const commander = seats?.[seat]?.commanders.join(" + ");
-      return <button key={seat} aria-pressed={focus === seat} title={commander || undefined}
+      const deck = seatDeck(seats?.[seat]);
+      return <button key={seat} aria-pressed={focus === seat} title={deck || undefined}
         onClick={() => setFocus(focus === seat ? null : seat)}>
         <i style={{ color: seatColor(seat) }} />
-        <span>{seatName(seat)}{commander && <span className="visually-hidden"> ({commander})</span>}</span>
+        <span>{name(seat)}{deck && <span className="visually-hidden"> ({deck})</span>}</span>
         <strong>{value ?? "—"}</strong>
       </button>;
     })}</div>

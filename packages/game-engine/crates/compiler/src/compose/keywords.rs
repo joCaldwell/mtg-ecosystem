@@ -30,6 +30,7 @@ use super::*;
 
 mod activated;
 mod affinity;
+pub(crate) use affinity::{affinity_count, generic_reduction};
 mod cast_costs;
 mod catalog;
 mod enchant;
@@ -44,18 +45,18 @@ mod triggered_entry;
 mod ward_grants;
 
 use activated::{
-    counter_activation, craft, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reinforce,
-    scavenge, transmute, typecycling, unearth,
+    counter_activation, craft, crew, cycling, encore, equip, graveyard_copy, ninjutsu, reconfigure,
+    reinforce, saddle, scavenge, station, transmute, typecycling, unearth,
 };
 pub(super) use activated::{equip_quality, materials};
 use affinity::{affinity, affinity_atoms, only, split_second, undaunted};
-use cast_costs::{NUMBERS, casualty, suspended, teamwork};
 pub(super) use cast_costs::{
     alternative_cost, cast_option, discard_to_cast, escape, face_down, flashback, foretell,
-    harmonize, keyword_mana, madness, miracle, mode_cost, mode_cost_instance, numbered_alternative,
-    optional_cost, permanent_cost, plot, suspend,
+    harmonize, keyword_mana, land_mayhem, later_cost, mode_cost, mode_cost_instance,
+    numbered_alternative, optional_cost, permanent_cost, plot, suspend,
 };
-pub(crate) use cast_costs::{given_option, printed_mana};
+use cast_costs::{casualty, suspended, teamwork};
+pub(crate) use cast_costs::{escape_exile, given_option, printed_mana};
 use catalog::amount;
 pub(crate) use catalog::parameters;
 pub(super) use catalog::{
@@ -64,20 +65,22 @@ pub(super) use catalog::{
 use enchant::enchant_restriction;
 pub(super) use enchant::{enchant, enchant_form};
 pub(super) use gift::{gift, gift_trigger};
-pub(super) use printed::{LineToken, lex_line, printed};
+use kir::nouns::COUNT_WORDS as NUMBERS;
+pub(super) use printed::{Evidence, LineToken, lex_line};
 pub(crate) use protection::protection;
 use recipes::Piece;
 pub(crate) use recipes::{Instance, Recipe, alone, expand, named};
-pub(super) use recipes::{casts, links_exile, once_each_turn, quality_phrase};
+pub(super) use recipes::{casts, once_each_turn, quality_phrase};
 pub(crate) use triggered_cast::cast_keyword_trigger;
 pub(super) use triggered_cast::paid_copies;
 use triggered_cast::{cast_trigger, own_cast_trigger};
 use triggered_combat::combat_trigger;
-use triggered_death::{cumulative_upkeep, death_trigger, echo};
+use triggered_death::{cumulative_upkeep, death_trigger, echo, recover};
 pub(crate) use triggered_entry::tribute_choices;
 use triggered_entry::{
-    bloodthirst, counters_or, devour, enters_with, entry_trigger, fading, is_x, partner_with,
-    read_ahead, sunburst, token_equipment, tribute, umbra_armor, vanishing,
+    amplify, backup, bloodthirst, champion, counters_or, devour, enters_with, entry_trigger,
+    fading, is_x, partner_with, read_ahead, sunburst, token_equipment, tribute, umbra_armor,
+    vanishing,
 };
 pub(super) use triggered_entry::{final_chapter, paid_tokens, tribute_paid};
 pub(crate) use ward_grants::Holder;
@@ -126,6 +129,7 @@ fn source_copy(
         tapped,
         attacking,
         counters: vec![],
+        attached: None,
     })
 }
 
@@ -161,9 +165,8 @@ fn delayed_created(block: u32, step: BeginningStep, of: u32, verb: Verb) -> Inst
             waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
-                from: kir::TakeFrom::Past {
-                    of: kir::Past::Kept { id: of },
-                },
+                from: kir::Past::Step { id: of },
+                is: kir::Pred::default(),
             }],
         },
         block,

@@ -50,6 +50,10 @@ pub struct VisibleChoosing<O = ObjectHandle> {
     /// being asked and those after them have no answer yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<(PlayerId, bool)>,
+    /// CR 101.4b: what was named for each earlier player of the same choice,
+    /// such as "top", in the order asked. A choice made in secret lists none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<RevealedChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fate: Option<VisiblePickFate>,
     /// CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.
@@ -65,6 +69,7 @@ impl<O> VisibleChoosing<O> {
             member: self.member,
             picks: self.picks.iter().map(|(p, o)| (*p, T::from(o))).collect(),
             answers: self.answers.clone(),
+            named: self.named.clone(),
             fate: self.fate,
             paying: self.paying,
         }
@@ -83,10 +88,6 @@ pub struct PermittedView<O = ObjectHandle> {
     pub known_searched_hand: Vec<(PlayerId, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_library_positions: Vec<KnownLibraryPosition>,
-    /// CR 701.20a: library identities revealed while a spell resolves.
-    /// A reveal gives neither a position nor an object handle.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub revealed_library_cards: Vec<(PlayerId, String)>,
     /// CR 708.9: the face-down cards each departed owner revealed as they
     /// left the game, by owner and Oracle identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

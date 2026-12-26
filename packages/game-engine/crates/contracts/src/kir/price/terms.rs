@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Act, Cost, CostCardZone, CostN, CostTerm, CostX, ManaPrice, On, Part, Things};
 use crate::kir::{
-    Amount, Ask, Atom, CounterKind, FoundOn, Held, KirError, Knows, Math, OfPlayer,
-    PlayerCounterKind, Pred, Ref, Stat, cost_characteristic_predicate, numbered,
+    Acting, Amount, Ask, Atom, CounterKind, CounterPick, FoundOn, Held, KirError, Knows, Math,
+    OfPlayer, PlayerCounterKind, Pred, Ref, Stat, numbered,
 };
 use crate::{ColorHybridSymbol, FunctioningZone, HybridPayment, ManaCost, Quantity, SpendOnly};
 use crate::{Together, x_part};
@@ -417,7 +417,7 @@ impl Things {
             .reaching(Stat::ManaValue, mana_value)
     }
 
-    fn reaching(self, stat: Stat, least: u32) -> Self {
+    pub fn reaching(self, stat: Stat, least: u32) -> Self {
         Self {
             n: CostN::Any,
             together: Some(Together::TotalAtLeast {
@@ -472,6 +472,28 @@ impl Things {
     /// CR 601.2h: it takes every object that matches, asking nobody.
     pub fn takes_all(&self) -> bool {
         matches!(self.n, CostN::All)
+    }
+
+    /// CR 601.2h: later reservations express counts only. A weighted cost
+    /// must precede other choices that can consume its pool.
+    pub(crate) fn totals_first<'a>(costs: impl Iterator<Item = &'a Self>) -> bool {
+        let mut graveyard = false;
+        let mut tapping = false;
+        for cost in costs {
+            if let Some((stat, _)) = cost.total()
+                && (stat == Stat::ManaValue && graveyard || stat == Stat::Power && tapping)
+            {
+                return false;
+            }
+            graveyard |= cost.any_of.iter().any(|part| {
+                matches!(
+                    part.zone,
+                    CostCardZone::Graveyard | CostCardZone::BattlefieldOrGraveyard
+                )
+            });
+            tapping |= cost.act == Act::Tap;
+        }
+        true
     }
 
     /// CR 701.59a, 702.122a: "any number with total [stat] N or greater".
@@ -537,7 +559,9 @@ impl Things {
                 Act::Return => true,
                 Act::Sacrifice | Act::Exile => self.act == Act::Sacrifice,
                 Act::Discard => self.act == Act::Discard,
-                Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Untap => false,
+                Act::Behold | Act::Exert | Act::Reveal | Act::Tap | Act::Unattach | Act::Untap => {
+                    false
+                }
             }
     }
 
@@ -572,7 +596,7 @@ impl Things {
                 return !self.random
                     && parts.iter().all(|part| {
                         part.zone == CostCardZone::Battlefield
-                            && cost_characteristic_predicate(&part.filter, true)
+                            && Acting::Payment { battlefield: true }.reads(&part.filter)
                     });
             }
             [permanent, card] if self.act == Act::Behold && self.together.is_none() => {
@@ -580,7 +604,10 @@ impl Things {
                     let permanent = zone == CostCardZone::Battlefield;
                     part.zone == zone
                         && !part.another
-                        && cost_characteristic_predicate(&part.filter, permanent)
+                        && Acting::Payment {
+                            battlefield: permanent,
+                        }
+                        .reads(&part.filter)
                 };
                 return !self.random
                     && fits(permanent, CostCardZone::Battlefield)
@@ -594,7 +621,7 @@ impl Things {
                 part.zone == CostCardZone::Battlefield
             }
             Act::Exile => true,
-            Act::Behold | Act::Exert => false,
+            Act::Behold | Act::Exert | Act::Unattach => false,
         };
         if !zones
             || part.another && part.zone == CostCardZone::Hand
@@ -603,13 +630,17 @@ impl Things {
             return false;
         }
         match &self.together {
-            None => {
-                cost_characteristic_predicate(&part.filter, part.zone == CostCardZone::Battlefield)
+            None => Acting::Payment {
+                battlefield: part.zone == CostCardZone::Battlefield,
             }
+            .reads(&part.filter),
             Some(_) => {
                 matches!(self.n, CostN::Any)
                     && match (self.act, self.total()) {
                         (Act::Tap, Some((Stat::Power, 1..))) => part.filter == Pred::creatures(),
+                        (Act::Sacrifice, Some((Stat::Power, 1..))) => {
+                            Acting::Payment { battlefield: true }.reads(&part.filter)
+                        }
                         (Act::Exile, Some((Stat::ManaValue, 1..))) => {
                             part.zone == CostCardZone::Graveyard && part.filter.is_empty()
                         }
@@ -630,10 +661,10 @@ impl Things {
             || self.objects_valid() && matches!(self.n, CostN::X | CostN::Any | CostN::UpTo(_))
     }
 
-    /// CR 601.2h: a cost taking every matching hand card or permanent.
+    /// CR 601.2h: a cost taking every matching card or permanent.
     pub(crate) fn valid_taking_all(&self) -> bool {
         self.takes_all()
-            && matches!(self.act, Act::Discard | Act::Sacrifice)
+            && matches!(self.act, Act::Discard | Act::Exile | Act::Sacrifice)
             && !self.random
             && !self.excludes_source()
             && self.together.is_none()
@@ -714,7 +745,7 @@ impl<A> Terms<A> {
             CostTerm::Counters {
                 put: false,
                 on: On::The(Ref::Source),
-                kind: Some(kind),
+                kind: CounterPick::Named(kind),
                 n,
             } => Some((kind, n)),
             _ => None,

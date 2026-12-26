@@ -25,9 +25,9 @@ fn match_resolution_choice(
             ast::PlayerRef::You(_) => kir::ChoiceBy::decision(you),
             // CR 101.4: each player names a value of their own.
             ast::PlayerRef::EachPlayer(_) | ast::PlayerRef::EachOpponent(_) => {
-                kir::ChoiceBy::each(cx.vars.bind().hold(), pilot_player(cx, who)?)
+                kir::ChoiceBy::each(cx.vars.bind().hold(), cx.doer(who)?)
             }
-            ast::PlayerRef::TargetPlayer(_) => kir::ChoiceBy::decision(pilot_player(cx, who)?),
+            ast::PlayerRef::TargetPlayer(_) => kir::ChoiceBy::decision(cx.doer(who)?),
             _ => return Err(step("choose-value", "unlowered")),
         };
         return Ok(Some(ResolutionChoice {
@@ -171,7 +171,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
     let may = matches!(s, ast::Effect::ChooseObject(choice) if choice.optional.is_some());
     let you = PlayerExpr::you(cx.context);
     // CR 608.2c: "if it's a [filter]" tests the thing chosen.
-    let tested = |next: &ast::Sentence, var: u32| -> Result<Option<kir::Cond>, Failure> {
+    let tested = |cx: &mut StepCx<'_>,
+                  next: &ast::Sentence,
+                  var: u32|
+     -> Result<Option<kir::Cond>, Failure> {
         let of = Ref::BoundVar { id: var };
         Ok(match next.condition.as_deref() {
             Some(ast::Condition::YouDo(_)) if may => Some(kir::Cond::Compare {
@@ -184,10 +187,8 @@ pub(super) fn try_lower_resolution_choice<'a>(
             Some(ast::Condition::IsFilter(is)) if !may => Some(kir::Cond::Satisfies {
                 object: of,
                 filter: match is.filter.cls {
-                    Some(ast::ObjectFilterCls::Card) => {
-                        crate::operands::lower_card_filter(&is.filter)?
-                    }
-                    _ => crate::operands::lower_object_filter(&is.filter, you.clone())?,
+                    Some(ast::ObjectFilterCls::Card) => cx.cards(&is.filter)?,
+                    _ => cx.permanents(&is.filter, None)?,
                 },
             }),
             _ => None,
@@ -282,8 +283,10 @@ pub(super) fn try_lower_resolution_choice<'a>(
             .all(|(i, next)| names_value(next) == (i == 0) && (i > 0 || next.bindings.is_none())),
     };
     // "Choose a card of that color from it. That player discards that card."
+    // A search is several steps too.
     let picks = |sentence: &&ast::Sentence| {
-        (sentence.steps.iter()).any(|step| matches!(step, ast::Effect::ChooseObject(_)))
+        (sentence.steps.iter())
+            .any(|step| matches!(step, ast::Effect::ChooseObject(_) | ast::Effect::Search(_)))
     };
     let nearest = nearest && !sentences.peek().is_some_and(picks);
     // Only conditions read a name: `compose::inspection` folds the steps
@@ -305,6 +308,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         return Ok(1);
     }
     let encloses = value && !own && !nearest;
+    let absorbed = std::cell::RefCell::new(None);
     let read = |cx: &mut StepCx<'_>, body: &mut Vec<kir::Node>, next: &ast::Effect| {
         if choosers_place
             && matches!(next, ast::Effect::PutCounters(put) if crate::operands::names_chosen(&put.on))
@@ -314,6 +318,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
         let Instruction::Kernel { node, .. } = lower_step(cx, next)?;
         vars.names.reserve([&node]);
         body.push(node);
+        absorbed.replace(crate::references::step_path(next));
         Ok(())
     };
     let names = |next: &ast::Effect| {
@@ -353,7 +358,7 @@ pub(super) fn try_lower_resolution_choice<'a>(
                 read(cx, &mut body, step)?;
             }
             if next.condition.is_some() {
-                let condition = tested(next, var)?.ok_or_else(|| step(verb, "condition"))?;
+                let condition = tested(cx, next, var)?.ok_or_else(|| step(verb, "condition"))?;
                 let then = kir::Node::Seq(body.drain(from..).collect());
                 for step in next.otherwise.iter().flat_map(|other| &other.steps) {
                     read(cx, &mut body, step)?;
@@ -379,12 +384,14 @@ pub(super) fn try_lower_resolution_choice<'a>(
     drop(scope);
     let reads_placement = |node: &kir::Node| {
         kir::past_reads(node)
-            .is_some_and(|reads| reads.contains(&kir::Past::Kept { id: placement }))
+            .is_some_and(|reads| reads.contains(&kir::Past::Step { id: placement }))
     };
     if body.iter().skip(1).any(reads_placement) {
         let own = body.remove(0);
         body.insert(0, own.keep(placement));
     }
+    // CR 608.2c: a later sentence reads the one instruction it encloses.
+    let only = absorbed.take().filter(|_| body.len() == 1);
     let body = match <[kir::Node; 1]>::try_from(body) {
         Ok([node]) => node,
         Err(members) => kir::Node::Seq(members),
@@ -398,11 +405,15 @@ pub(super) fn try_lower_resolution_choice<'a>(
     };
     // An earlier step's result is proved against the program, which does
     // not hold this body's own steps yet.
-    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.is_empty()) {
+    let proved = |of: &kir::Past| of.kept_id().is_some_and(|id| cx.kept(id).is_some());
+    if !encloses && kir::past_reads(&node).is_none_or(|reads| !reads.iter().all(proved)) {
         return Err(step(verb, "unlowered"));
     }
     let source_block = cx.source_block;
     (cx.program.instructions).push(Instruction::Kernel { node, source_block });
+    if let Some(path) = only {
+        crate::references::lowered_at(path, cx.program.instructions.len() - 1);
+    }
     Ok(taken)
 }
 
@@ -453,6 +464,7 @@ pub(super) fn tied(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Option<Instru
                 set,
                 minimum: Amount::fixed(1),
                 maximum: Amount::fixed(1),
+                together: None,
             },
             body: Box::new(node),
             keep: None,
@@ -522,7 +534,7 @@ pub(super) fn instruction_choice(
         return Err(reject("duration"));
     }
     let announced = cx.program.targets.len();
-    let chooser = pilot_player(cx, &e.who)?;
+    let chooser = cx.doer(&e.who)?;
     choose_one(cx, chooser, announced, &e.options, lower_step)
 }
 
@@ -551,19 +563,24 @@ pub(super) fn choose_one<'c, T>(
     }
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            // The choice binds nothing (its body is empty), so no later
-            // node can read this id and its guard is released at once.
-            var: cx.vars.bind().id(),
-            chooser: kir::ChoiceBy::decision(chooser),
-            domain: kir::ChoiceDomain::Instructions {
-                options,
-                may_be_impossible: false,
-            },
-            body: Box::new(kir::Node::Seq(vec![])),
-            keep: None,
-        },
+        node: either(cx, chooser, options),
     })
+}
+
+/// CR 608.2d: `chooser` performs one of `options`.
+pub(super) fn either(cx: &StepCx<'_>, chooser: PlayerExpr, options: Vec<kir::Node>) -> kir::Node {
+    kir::Node::Choose {
+        // The choice binds nothing (its body is empty), so no later
+        // node can read this id and its guard is released at once.
+        var: cx.vars.bind().id(),
+        chooser: kir::ChoiceBy::decision(chooser),
+        domain: kir::ChoiceDomain::Instructions {
+            options,
+            may_be_impossible: false,
+        },
+        body: Box::new(kir::Node::Seq(vec![])),
+        keep: None,
+    }
 }
 
 /// CR 701.55a, 701.55d: a player faces a villainous choice, or each member of
@@ -577,7 +594,7 @@ pub(super) fn faced(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, &e.who)?;
+    let players = cx.doer(&e.who)?;
     let mut choose = |cx: &mut StepCx<'_>, player| {
         let mut options = vec![];
         for steps in [&e.options.0, &e.options.1] {
@@ -629,7 +646,7 @@ pub(super) fn secret(
         &[ast::Sentence],
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
-    let players = pilot_player(cx, &e.who)?;
+    let players = cx.doer(&e.who)?;
     let (answers, member) = (cx.vars.bind(), cx.vars.bind());
     let words: Vec<String> = [&e.options.0, &e.options.1].map(String::clone).into();
     let scope = crate::operands::open_choice(answers.id(), Named::Word(words.clone()), true);
@@ -669,8 +686,8 @@ pub(super) fn friend_or_foe(
     ) -> Result<(), Failure>,
 ) -> Result<Instruction, Failure> {
     use ast::PlayerFilterFriendOrFoe::{Foe, Friend};
-    let decider = pilot_player(cx, &e.who)?;
-    let players = pilot_player(cx, &e.players)?;
+    let decider = cx.doer(&e.who)?;
+    let players = cx.doer(&e.players)?;
     let (answers, member) = (cx.vars.bind(), cx.vars.bind());
     let words: Vec<String> = [Friend, Foe].map(|word| word.as_str().to_owned()).into();
     let scope = crate::operands::open_choice(answers.id(), Named::Word(words.clone()), true);

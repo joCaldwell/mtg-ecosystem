@@ -35,7 +35,7 @@ fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<Stri
             SpecialActionKind::ExileFromHand => Action::ExileFromHand { card: object },
             SpecialActionKind::Unlock { half } => Action::UnlockDoor {
                 permanent: object,
-                half: half.into(),
+                half,
             },
         }
     } else {
@@ -53,7 +53,7 @@ fn payment_title(txn: &RulesTxn, viewer: PlayerId, frame: &Frame) -> Option<Stri
         let spell = entry.source?;
         let card = txn.handle_for(viewer, spell).ok()?;
         if txn.is_face_down(spell) {
-            Action::CastFaceDown { card }
+            Action::CastFaceDown { card, under: None }
         } else {
             Action::Cast { card }
         }
@@ -382,8 +382,14 @@ fn chosen<C: PartialEq>(
     if let Some(cost) = cost.filter(|c| CostChoiceAction::<C>::from(c) == *action) {
         if cost.together.is_some() {
             let program = txn.top().ok().and_then(|e| txn.entry_activated(e).ok());
-            if program.is_some_and(|p| p.keyword == Some(KeywordAbility::Crew)) {
-                return ("Tap creatures to crew".into(), "Crew", None);
+            match program.and_then(|p| p.keyword) {
+                Some(KeywordAbility::Crew) => {
+                    return ("Tap creatures to crew".into(), "Crew", None);
+                }
+                Some(KeywordAbility::Saddle) => {
+                    return ("Tap creatures to saddle".into(), "Saddle", None);
+                }
+                _ => {}
             }
             return (object_cost_name(&cost), "Tap", None);
         }
@@ -427,6 +433,7 @@ fn chosen<C: PartialEq>(
         ReturnToHand => ("Return a permanent to hand", "Return"),
         Sacrifice => ("Sacrifice a permanent", "Sacrifice"),
         Untap => ("Untap a permanent", "Untap"),
+        Unattach => ("Unattach a permanent", "Unattach"),
         Exert => ("Exert a permanent", "Exert"),
         Behold => ("Behold", "Behold"),
         PlaceCounters { counter, amount } => {
@@ -468,13 +475,13 @@ pub(super) fn term_words(terms: &[LockedTerm]) -> Option<Vec<String>> {
             CostTerm::Life(n) => format!("Pay {n} life"),
             CostTerm::Counters {
                 put: true,
-                kind: Some(CounterKind::MinusOneMinusOne),
+                kind: mtg_contracts::kir::CounterPick::Named(CounterKind::MinusOneMinusOne),
                 n,
                 ..
             } => format!("Blight {n}"),
             CostTerm::Counters {
                 put: true,
-                kind: Some(kind),
+                kind: mtg_contracts::kir::CounterPick::Named(kind),
                 n,
                 ..
             } => format!("Place {n} {} counters", counter_name(kind)),
@@ -554,7 +561,7 @@ pub(in crate::engine::decision_context) fn payment_order(
                     On::The(_) => source(),
                     On::One(_) => chosen(),
                 };
-                let counters = counters(n.fixed()?, kind.as_ref().or(bound.counter.as_ref())?);
+                let counters = counters(n.fixed()?, kind.named().or(bound.counter.as_ref())?);
                 match put {
                     true => format!("Put {counters} on {object}"),
                     false => format!("Remove {counters} from {object}"),
@@ -753,6 +760,7 @@ pub(super) fn object_action(action: Act) -> (&'static str, &'static str) {
         Act::Return => ("Return", "Leave in play"),
         Act::Tap => ("Tap", "Skip tapping"),
         Act::Untap => ("Untap", "Skip untapping"),
+        Act::Unattach => ("Unattach", "Leave attached"),
         Act::Exert => ("Exert", "Skip exerting"),
         Act::Behold => ("Behold", "Skip"),
     }
@@ -925,6 +933,11 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
             act: Act::Untap, ..
         } => "{Q}".into(),
         CostTerm::Top { exile, n } => top_words(*exile, n),
+        // CR 201.5a: the Equipment that granted this ability.
+        CostTerm::The {
+            act,
+            what: mtg_contracts::kir::Ref::Grantor,
+        } => format!("{} the Equipment", object_action(*act).0),
         CostTerm::The { act, .. } => format!("{} this", object_action(*act).0),
         CostTerm::Things(cost) => {
             let mut name = object_cost_name(cost);
@@ -943,8 +956,8 @@ pub(super) fn cost_term_words<A: mtg_contracts::kir::CostNumber>(
             _ => format!("Remove {n} {}", kind.name()),
         },
         CostTerm::Counters { put, on, kind, n } => {
-            let counters = match (n.fixed(), kind) {
-                (Some(n), kind) => counters(n, kind.as_ref()),
+            let counters = match (n.fixed(), kind.named()) {
+                (Some(n), kind) => counters(n, kind),
                 (None, Some(kind)) => {
                     let count = match n {
                         CostN::Any => "one or more",

@@ -52,47 +52,90 @@ pub enum TokenAugmentCount {
     ThatMany,
 }
 
-/// CR 400.6, 614.1a: a zone replacement reads the proposed mover's
-/// current-zone type and card/token status. No choice or member is read.
-pub(in crate::kir) fn move_subject(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } | Atom::Token | Atom::NotToken => true,
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(move_subject)
-        }
-        _ => false,
-    })
-}
-
 /// CR 111.1, 614.12: whether a replaced entry of one that wasn't cast names
 /// only cards; a token's entry is its creation.
 pub(in crate::kir) fn uncast_entrant(filter: &Pred) -> bool {
-    filter.0.contains(&Atom::NotToken) && move_subject(filter)
+    filter.asks_nontoken() && Acting::Mover.reads(filter)
 }
 
-/// CR 111.3-111.4: a proposed token is read by its recipe's types only.
-fn created_kind(atom: &Atom) -> bool {
-    match atom {
-        Atom::Type { .. } | Atom::Subtype { .. } => true,
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty()
-                && alternatives
-                    .iter()
-                    .all(|kind| !kind.0.is_empty() && kind.0.iter().all(created_kind))
+impl crate::StaticAbility {
+    /// CR 702.52a: the library threshold, amount milled and returning
+    /// incarnation belong to the same printed ability.
+    pub fn dredge(n: Quantity) -> Self {
+        let amount = Amount::Fixed { value: n };
+        let you = PlayerExpr::static_controller();
+        Self {
+            functioning_zone: crate::FunctioningZone::Graveyard,
+            effect: StaticEffect::Rule {
+                condition: Some(Cond::Compare {
+                    left: Amount::Count {
+                        set: SetExpr::Matching {
+                            zone: ZoneExpr::Library { of: you.clone() },
+                            filter: Pred(vec![]),
+                        },
+                    },
+                    cmp: Cmp::AtLeast,
+                    right: amount.clone(),
+                }),
+                rule: Rule::Replacement {
+                    replacement: Replacement {
+                        link: None,
+                        event: ReplacedEvent::DrawCard {
+                            player: you,
+                            except_first_in_draw_step: false,
+                        },
+                        change: EventChange::Nothing,
+                        then: Some(Box::new(Node::Seq(vec![
+                            Node::Do(Verb::Mill {
+                                player: PlayerExpr::you(Context::Triggered),
+                                amount,
+                            }),
+                            Node::Do(Verb::Move {
+                                what: SetExpr::One {
+                                    object: Ref::Source,
+                                },
+                                to: Destination::OwnerHand,
+                            }),
+                        ]))),
+                        optional: true,
+                        uses: ReplacementUses::Each,
+                    },
+                },
+            },
         }
-        _ => false,
+    }
+
+    /// CR 702.52a: recover the printed amount only for the complete rule.
+    pub fn dredge_amount(&self) -> Option<&Quantity> {
+        let StaticEffect::Rule {
+            condition: Some(Cond::Compare { right, .. }),
+            ..
+        } = &self.effect
+        else {
+            return None;
+        };
+        let n = right.as_fixed()?;
+        (n.is_positive() && *self == Self::dredge(n.clone())).then_some(n)
     }
 }
 
 /// The replacements a static ability may state.
 pub(super) fn validate_replacement(
     replacement: &Replacement,
-    functioning_zone: crate::FunctioningZone,
+    ability: &crate::StaticAbility,
     condition: Option<&Cond>,
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<bool, String> {
+    let functioning_zone = ability.functioning_zone;
+    if replacement
+        .link
+        .is_some_and(|id| id != 0 || !replacement.exiles_card())
+    {
+        return Ok(false);
+    }
     let Replacement {
+        link: _,
         event,
         change,
         then,
@@ -119,7 +162,7 @@ pub(super) fn validate_replacement(
             ReplacedEvent::Move {
                 object,
                 from,
-                to: Some(to),
+                to,
                 cause,
             },
             EventChange::Destination { to: instead, .. },
@@ -130,7 +173,10 @@ pub(super) fn validate_replacement(
                     counters,
                 } => counters.is_empty(),
                 Destination::OwnerHand => true,
-                to if to.is_top() => true,
+                Destination::Library {
+                    at: LibraryPlace::Top,
+                    ..
+                } => true,
                 // CR 110.2a, 614.12: under the control of the player whose
                 // hand it is in, with a stated number of counters.
                 Destination::Battlefield {
@@ -152,10 +198,11 @@ pub(super) fn validate_replacement(
                 _ => false,
             };
             settled
+                && (on_battlefield || condition.is_none())
                 && move_functions(
                     object,
                     from.as_ref(),
-                    to,
+                    to.as_ref(),
                     cause.as_ref(),
                     functioning_zone,
                     definition,
@@ -173,9 +220,11 @@ pub(super) fn validate_replacement(
                 && (!regeneration || replacement.regenerates_only())
                 && (*object == Scope::Source || action_scope_valid(object, definition))
         }
-        _ => on_battlefield && counted_change(event, change)? && counted_event(event, definition),
+        _ if on_battlefield => counted_change(event, change)? && counted_event(event, definition),
+        (ReplacedEvent::DrawCard { .. }, EventChange::Nothing) => ability.dredge_amount().is_some(),
+        _ => false,
     };
-    if !valid || (condition.is_some() && !on_battlefield) {
+    if !valid {
         return Ok(false);
     }
     match (then, event, change) {
@@ -219,7 +268,7 @@ pub(in crate::kir) fn counted_change(
         }
         (ReplacedEvent::CreateTokens { tokens, .. }, EventChange::Tokens { change }) => {
             validate_token_change(change)?;
-            tokens.iter().all(created_kind)
+            Acting::Recipe.reads(&Pred(tokens.clone()))
         }
         (event, EventChange::Amount { change }) => {
             change.validate().is_ok()
@@ -230,9 +279,9 @@ pub(in crate::kir) fn counted_change(
                     ReplacedEvent::GainLife { .. } => !matches!(change, Q::Subtract { .. }),
                     ReplacedEvent::LoseLife { .. } | ReplacedEvent::Mill { .. } => true,
                     // Counter kinds are object counters (CR 122.1).
-                    ReplacedEvent::PutCounters { counter, .. } => counter
-                        .as_ref()
-                        .is_none_or(|c| c.admitted() || *c == CounterKind::Loyalty),
+                    ReplacedEvent::PutCounters { counter, .. } => {
+                        counter.as_ref().is_none_or(CounterKind::valid)
+                    }
                     _ => false,
                 }
         }
@@ -267,7 +316,7 @@ fn counter_recipients_valid(on: &EventRecipients, definition: &crate::Definition
 }
 
 /// CR 616.1: whether the player `event` affects is always the effect's
-/// controller, who alone says whether an optional replacement applies.
+/// controller (its owner in a graveyard, CR 109.5), who alone may decline.
 fn offered_to_controller(event: &ReplacedEvent) -> bool {
     matches!(event, ReplacedEvent::DrawCard { player, .. } | ReplacedEvent::GainLife { player }
         if *player == PlayerExpr::static_controller())
@@ -279,7 +328,7 @@ fn offered_to_controller(event: &ReplacedEvent) -> bool {
 fn move_functions(
     object: &Scope,
     from: Option<&ZoneExpr>,
-    to: &ZoneExpr,
+    to: Option<&ZoneExpr>,
     cause: Option<&MoveCause>,
     zone: crate::FunctioningZone,
     definition: &crate::Definition,
@@ -292,8 +341,10 @@ fn move_functions(
     };
     // CR 404.1: "a graveyard", or the graveyard of a player the static names.
     let graveyard = match to {
-        ZoneExpr::Graveyards => true,
-        ZoneExpr::Graveyard { of } => player_is_bound(of),
+        Some(ZoneExpr::Graveyards) => true,
+        Some(ZoneExpr::Graveyard { of }) => player_is_bound(of),
+        // CR 603.6c: "would leave the battlefield", wherever to.
+        None => from.is_some_and(ZoneExpr::is_battlefield),
         _ => false,
     };
     match (object, cause) {
@@ -323,7 +374,7 @@ fn move_functions(
                     Some(ZoneExpr::Battlefield) => {
                         object.attachment().is_none() && action_scope_valid(object, definition)
                     }
-                    None => move_subject(filter),
+                    None => Acting::Mover.reads(filter),
                     Some(_) => false,
                 }
         }
@@ -337,7 +388,7 @@ fn move_functions(
         ) => {
             zone == crate::FunctioningZone::Battlefield
                 && from.is_none()
-                && *to == ZoneExpr::Battlefield
+                && to == Some(&ZoneExpr::Battlefield)
                 && uncast_entrant(filter)
         }
         _ => false,

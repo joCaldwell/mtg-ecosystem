@@ -1,18 +1,18 @@
 //! Spell proposal checks, announcement staging, resolution casts, departure rules, and next-spell-rule spending.
 
-use super::permissions::{PlayOrigin, PlayPermission, PlayScope};
+use super::permits::Leave;
 use super::{CastOfferRoute, PlayPermissionId, ResolutionCast, SpellAnnouncement};
 use crate::engine::copiable_identity::CopiableView;
 use crate::engine::proposals::{self, Prices};
 use crate::engine::{
     AnnouncementOrigin, BatchCause, Binder, CardFace, CastDeparture, CastKeyword, CastOption,
-    CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown,
-    FaceLayout, Frame, Object, ObjectBefore, ObjectId, PlayPrice, PlayerId, Quantity,
-    ResolvedEffectKind, RuleError, RulesTxn, SpellTiming, StackDeparture, StackId, StackInstance,
-    StackKind, Zone, attachments, cast, cast_from, costs, history_query, optional_costs,
-    play_window, publish, stack_costs, triggers,
+    CastZone, Casting, Characteristics, ChosenOption, Definition, EffectId, Event, FaceDown, Frame,
+    Object, ObjectBefore, ObjectId, PlayerId, Quantity, ResolvedEffectKind, RuleError, RulesTxn,
+    SpellTiming, StackDeparture, StackId, StackInstance, StackKind, Zone, attachments, cast,
+    cast_from, costs, optional_costs, play_window, publish, spell_gifts, stack_costs,
 };
-use mtg_contracts::kir::{PermissionRider, PlayAction, Pred};
+use mtg_contracts::kir::{CastBy, Follows, Permit, SpellCasts, SpellRuleGift};
+use std::borrow::Cow;
 
 /// CR 601.3, 702.62c: permission to start casting precedes the
 /// proposal's targets, mode choices and payment (CR 601.2b-h). When a player
@@ -23,12 +23,12 @@ pub(in crate::engine) fn begin_cast_values<'a>(
     object: &Object,
     (face, face_down): (CardFace, bool),
     definition: &'a Definition,
-) -> Result<std::borrow::Cow<'a, Characteristics>, RuleError> {
+) -> Result<Cow<'a, Characteristics>, RuleError> {
     definition.spell.as_ref().ok_or("missing cast program")?;
     let printed = &definition.characteristics;
     let values = proposal_values(txn, object, face, face_down, player, printed)?;
     if txn.cast_prohibited(
-        player,
+        (player, object.zone),
         &proposed_names(txn, object, face, face_down)?,
         &values,
     )? {
@@ -131,7 +131,7 @@ pub(in crate::engine) fn proposal_values<'a>(
     face_down: bool,
     player: PlayerId,
     printed: &'a Characteristics,
-) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
+) -> Result<Cow<'a, Characteristics>, String> {
     let spell = Object {
         choices: vec![],
         completion_costs: None,
@@ -156,10 +156,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     let granted = permission_cost.is_some() || in_graveyard && permission.is_some();
     let aftermath = !granted && in_graveyard && definition.only_from_graveyard;
     let keyword = if granted {
-        // CR 702.34a: a permission that exiles the spell is flashback.
-        permission_cost
-            .is_some_and(|cost| cost.exiles())
-            .then_some(CastKeyword::Flashback)
+        permission_cost.and_then(|cost| cost.keyword)
     } else if aftermath {
         None
     } else {
@@ -170,7 +167,7 @@ pub(in crate::engine) fn cast_offer_route<'a>(
     Ok(CastOfferRoute {
         keyword,
         aftermath,
-        terms: txn.route_terms(definition, from, permission).into(),
+        terms: (txn.route_terms(definition, from, permission, cast.price.as_ref())).into(),
     })
 }
 pub(super) fn resolution_spell_announcement(
@@ -178,24 +175,14 @@ pub(super) fn resolution_spell_announcement(
     player: PlayerId,
     (object, face): (ObjectId, CardFace),
     owner: StackId,
-    scope: &[ObjectId],
-    spell: Option<&Pred>,
-    price: Option<PlayPrice>,
+    named: &[ObjectId],
+    permit: &Permit,
 ) -> Result<Option<SpellAnnouncement>, String> {
     let Ok(current) = txn.current(object) else {
         return Ok(None);
     };
-    let permission = PlayPermission {
-        id: PlayPermissionId::Resolution(owner),
-        origin: PlayOrigin::Instruction,
-        action: PlayAction::Cast,
-        scope: spell.map_or(PlayScope::Exact(scope), |spell| {
-            PlayScope::ExactSpell(scope, spell)
-        }),
-        use_limit: None,
-        after_turn: None,
-        main_phase: false,
-    };
+    let id = PlayPermissionId::Resolution(owner);
+    let leave = Leave::named(id, Cow::Borrowed(permit), named, player);
     let root = txn.card_definition(object.card)?;
     // CR 709.3, 712.8b, 716.3: the caster chooses a split half, a modal
     // face or the Adventure. A transforming card is cast front face up
@@ -203,18 +190,13 @@ pub(super) fn resolution_spell_announcement(
     // CR 702.102a: a fused split card too, only from the caster's hand.
     let castable = match face {
         CardFace::Front => true,
-        CardFace::Back => {
-            matches!(
-                root.layout,
-                FaceLayout::ModalDoubleFaced | FaceLayout::Adventurer | FaceLayout::Split
-            ) && root.back_face.is_some()
-        }
+        CardFace::Back => root.layout.selectable_back() && root.back_face.is_some(),
         CardFace::Fused => root.fused.is_some() && current.zone == (Zone::Hand { owner: player }),
     };
     if !castable
         || txn.validate_cast_permission(player).is_err()
         || current.face_down.is_some()
-        || !txn.play_permission_matches(&permission, player, current, face, false)?
+        || !leave.admits(txn, player, current, face, false)?
     {
         return Ok(None);
     }
@@ -228,7 +210,7 @@ pub(super) fn resolution_spell_announcement(
     // CR 702.103d: the same permission read for the Aura it could be instead.
     let as_printed = match attachments::as_bestowed(current, definition) {
         Some(aura) => {
-            let admitted = txn.play_permission_matches(&permission, player, &aura, face, false)?;
+            let admitted = leave.admits(txn, player, &aura, face, false)?;
             !admitted
                 || !lawful(begin_cast_values(
                     txn,
@@ -246,8 +228,12 @@ pub(super) fn resolution_spell_announcement(
         cast_from: current.zone,
         face,
         face_down: false,
-        play_permission: Some(permission.id),
-        price,
+        play_permission: Some(leave.id),
+        price: match permit.by {
+            Some(CastBy::Suspend) => super::permits::suspend_price(root),
+            _ => permit.price.clone(),
+        },
+        then: permit.then.clone(),
         late: false,
         as_printed,
     };
@@ -274,6 +260,7 @@ pub(super) fn begin_spell_announcement(
         face_down,
         play_permission,
         price: asked,
+        then,
         late,
         as_printed,
     } = announcement;
@@ -283,6 +270,20 @@ pub(super) fn begin_spell_announcement(
     // face-down characteristics once it is on the stack.
     let price = |txn: &RulesTxn, source| {
         let permission = play_permission.as_ref();
+        // A required alternative is still to be announced (CR 601.2b).
+        // There is no initial quote for a missing printed price.
+        if !face_down
+            && txn
+                .proposal_definition(source, false)?
+                .characteristics
+                .payable_cost()
+                .is_none()
+        {
+            let base = costs::base_price(txn, source, cast_from, permission, asked.as_ref(), &[])?;
+            if base.is_mana_cost(txn, permission) {
+                return Ok((base, Default::default()));
+            }
+        }
         let announced = Default::default();
         costs::price_cast(
             txn,
@@ -359,6 +360,7 @@ pub(super) fn begin_spell_announcement(
         cast: Some(cast::CastFacts {
             late,
             as_printed,
+            then,
             ..cast::CastFacts::new(cast_from, play_permission, base)
         }),
         effect_source_handles,
@@ -366,9 +368,7 @@ pub(super) fn begin_spell_announcement(
         ..StackInstance::ability(id, player, Some(source), StackKind::Spell)
     };
     entry.departure = txn.printed_departure(&entry);
-    if entry.departure == StackDeparture::Unchanged
-        && (resolution.as_ref().is_some_and(|r| r.graveyard_exile) || exiles_instead(txn, &entry))
-    {
+    if entry.departure == StackDeparture::Unchanged && exiles_instead(txn, &entry)? {
         entry.departure = StackDeparture::ExileInsteadOfGraveyard;
     }
     txn.rules_mut().stack.push(entry);
@@ -439,7 +439,8 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
             [] => vec![],
             [(key, _)]
                 if (key.one_of()
-                    || (txn.required_option(stack)?).is_some_and(|required| key.is(required)))
+                    || (txn.required_option(stack)?)
+                        .is_some_and(|needed| needed.contains(key)))
                     && txn.offered_optional_costs(stack)? == public =>
             {
                 let selected = vec![ChosenOption::once(key.clone())];
@@ -484,12 +485,6 @@ pub(super) fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Res
         stack_costs::target_frame(txn, cast)
     }
 }
-pub(super) fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    Ok(entry.kind.is_spell()
-        && !txn.is_spell_copy(entry)
-        && entry.source_id()?.face == CardFace::Back
-        && txn.physical_definition(entry.source_id()?.card)?.layout == FaceLayout::Adventurer)
-}
 fn graveyard_spell(entry: &StackInstance) -> bool {
     matches!(entry.cast_zone(), Some(Zone::Graveyard { .. }))
 }
@@ -522,9 +517,37 @@ fn exiling_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
 }
 
 /// CR 614.1a: its permission exiles it instead of putting it into a graveyard.
-pub(in crate::engine) fn exiles_instead(txn: &RulesTxn, entry: &StackInstance) -> bool {
-    (entry.permission())
-        .is_some_and(|id| (txn.permission_riders(id)).contains(&PermissionRider::ExileInstead))
+pub(in crate::engine) fn exiles_instead(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+) -> Result<bool, String> {
+    Ok(follows(txn, entry)?.any(|does| *does == Follows::ExiledInstead))
+}
+
+/// CR 400.7h, 614.1: what the permission it was cast with, and each `next`
+/// rule it spent, does to it.
+pub(in crate::engine) fn follows<'t>(
+    txn: &'t RulesTxn,
+    entry: &'t StackInstance,
+) -> Result<impl Iterator<Item = &'t Follows>, String> {
+    let then = entry.cast.as_ref().map_or(&[][..], |cast| &cast.then);
+    let cast = match then.iter().any(|then| !then.spell.is_empty()) {
+        true => spell_gifts::SpellCast::of(txn, entry)?,
+        false => None,
+    };
+    Ok(then
+        .iter()
+        .filter(move |then| {
+            then.spell.is_empty()
+                || (cast.as_ref()).is_some_and(|cast| cast.reaches(None, &then.spell))
+        })
+        .map(|then| &then.does)
+        .chain(
+            spell_gifts::spent(txn, entry.id).filter_map(|rule| match &rule.gives {
+                SpellRuleGift::Follows { does } => Some(does),
+                _ => None,
+            }),
+        ))
 }
 
 pub(super) fn printed_departure(txn: &RulesTxn, entry: &StackInstance) -> StackDeparture {
@@ -567,30 +590,13 @@ fn spend_next_spell_rules(
         .rules
         .effects
         .iter()
-        .filter(|e| match &e.kind {
-            ResolvedEffectKind::SpellRule {
-                caster,
-                spells,
-                from,
-                next: true,
-                spent_by: None,
-                ..
-            } => {
-                *caster == player
-                    && from.is_none_or(|zone| {
-                        history_query::zone_matches(zone, Some(cast_from), player)
-                    })
-                    && triggers::cast_facts_hold(
-                        txn,
-                        spells,
-                        id,
-                        facts,
-                        player.into(),
-                        true,
-                        &|_| None,
-                    )
-            }
-            _ => false,
+        .filter(|e| {
+            (e.spell_rule()).is_some_and(|(rule, bound)| {
+                rule.casts == SpellCasts::Next
+                    && e.spent_by().is_none()
+                    && bound.players.contains(&player)
+                    && spell_gifts::cast_as(txn, rule, id, facts, (player, cast_from))
+            })
         })
         .map(|e| e.id)
         .collect();
@@ -614,9 +620,9 @@ pub(in crate::engine) fn respend_next_spell_rules(
 
 /// Gives back every `next` rule the spell `id` spent.
 pub(super) fn release_next_spell_rules(txn: &mut RulesTxn, id: StackId) {
-    let spent = |kind: &ResolvedEffectKind| matches!(kind, ResolvedEffectKind::SpellRule { spent_by: Some(by), .. } if *by == id);
     let effects = txn.state.rules.effects.iter();
-    let rules: Vec<_> = effects.filter(|e| spent(&e.kind)).map(|e| e.id).collect();
+    let spent = effects.filter(|e| e.spent_by() == Some(id));
+    let rules: Vec<_> = spent.map(|e| e.id).collect();
     set_spell_rules_spent_by(txn, &rules, None);
 }
 
@@ -627,7 +633,7 @@ fn set_spell_rules_spent_by(txn: &mut RulesTxn, rules: &[EffectId], value: Optio
         .iter_mut()
         .filter(|e| rules.contains(&e.id))
     {
-        if let ResolvedEffectKind::SpellRule { spent_by, .. } = &mut effect.kind {
+        if let ResolvedEffectKind::Rule { spent_by, .. } = &mut effect.kind {
             *spent_by = value;
         }
     }

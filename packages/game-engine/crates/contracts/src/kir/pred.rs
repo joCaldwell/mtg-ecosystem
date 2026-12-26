@@ -39,9 +39,6 @@ pub enum Atom {
     Type {
         kind: CardKind,
     },
-    NotType {
-        kind: CardKind,
-    },
     /// Has at least one of the listed card types.
     AnyType {
         kinds: Vec<CardKind>,
@@ -49,14 +46,8 @@ pub enum Atom {
     Subtype {
         subtype: String,
     },
-    NotSubtype {
-        subtype: String,
-    },
     /// CR 205.4b.
     Supertype {
-        supertype: Supertype,
-    },
-    NotSupertype {
         supertype: Supertype,
     },
     /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
@@ -68,15 +59,7 @@ pub enum Atom {
     Named {
         name: String,
     },
-    /// CR 201.2, 708.2a: none of the object's names is this Oracle name; an
-    /// object with no name qualifies.
-    NotNamed {
-        name: String,
-    },
     Color {
-        color: Color,
-    },
-    NotColor {
         color: Color,
     },
     /// CR 607.2d: read the source's linked choice in a continuous scope.
@@ -106,13 +89,11 @@ pub enum Atom {
         characteristic: SharedCharacteristic,
         set: SetExpr,
     },
-    /// CR 717.2a,d: the permanent’s current level.
-    ClassLevel {
-        cmp: Cmp,
-        level: u8,
-    },
-    Designated {
-        designation: ObjectDesignation,
+    /// CR 109.3, 717.2d: what the permanent has become.
+    Marked {
+        name: MarkName,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<MarkIs>,
     },
     #[serde(deserialize_with = "no_operands")]
     Tapped,
@@ -151,12 +132,7 @@ pub enum Atom {
     Unblocked,
     #[serde(deserialize_with = "no_operands")]
     Token,
-    #[serde(deserialize_with = "no_operands")]
-    NotToken,
     Keyword {
-        keyword: KeywordAbility,
-    },
-    NotKeyword {
         keyword: KeywordAbility,
     },
     /// CR 208.4b: with `base`, the value before anything that changes it
@@ -201,6 +177,11 @@ pub enum Atom {
     /// CR 701.27h: "transformed": a double-faced permanent with its back face up.
     #[serde(deserialize_with = "no_operands")]
     BackFaceUp,
+    /// CR 712, 715.2b, 716: how the card it is, or copies, is printed:
+    /// "that has an Adventure", "double-faced".
+    Layout {
+        layout: crate::FaceLayout,
+    },
     /// CR 201.5, 400.7: the referenced object itself. For a move event,
     /// a step's Objects projection denotes any one of those incarnations.
     Is {
@@ -215,6 +196,10 @@ pub enum Atom {
     /// from the other end. "Enchanted" pairs it with `Subtype Aura`.
     AttachedTo {
         host: Ref,
+    },
+    /// CR 301.5, 303.4: attached to a permanent that is all of `to`.
+    Attached {
+        to: Pred,
     },
     /// CR 115.9b-c: a spell or ability that targets one of `things` as it is
     /// now, or, with `only`, that chose no other object or player. A target
@@ -233,11 +218,16 @@ pub enum Atom {
     AnyOf {
         alternatives: Vec<Pred>,
     },
+    /// Isn't such an object. It reads no choice and no computed number: one
+    /// that is missing can't be denied ([`Self::Chosen`] has its own word).
+    Not {
+        is: Pred,
+    },
 }
 
 /// CR 122.1: a nonnegative threshold for a supported kind or for all counters.
 pub(super) fn counter_test_valid(kind: Option<&CounterKind>, value: &Quantity) -> bool {
-    !value.is_negative() && kind.is_none_or(CounterKind::admitted)
+    !value.is_negative() && kind.is_none_or(CounterKind::valid)
 }
 
 /// How a permanent stands to one other permanent.
@@ -290,6 +280,38 @@ impl Atom {
         }
     }
 
+    /// "Isn't": the denial of one term.
+    pub fn isnt(atom: Self) -> Self {
+        Self::Not {
+            is: Pred(vec![atom]),
+        }
+    }
+
+    /// The one term this denies.
+    pub fn denied(&self) -> Option<&Self> {
+        match self {
+            Self::Not { is } => match is.0.as_slice() {
+                [atom] => Some(atom),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The term this asserts, or the one it denies.
+    pub fn stripped(&self) -> &Self {
+        self.denied().unwrap_or(self)
+    }
+
+    /// The descriptions inside this one.
+    pub fn parts(&self) -> &[Pred] {
+        match self {
+            Self::AnyOf { alternatives } => alternatives,
+            Self::Not { is } => std::slice::from_ref(is),
+            _ => &[],
+        }
+    }
+
     /// CR 105.2a: exactly one of the five colors.
     pub fn monocolored() -> Self {
         Atom::AnyOf {
@@ -301,7 +323,7 @@ impl Atom {
                                 if color == only {
                                     Atom::Color { color }
                                 } else {
-                                    Atom::NotColor { color }
+                                    Atom::isnt(Atom::Color { color })
                                 }
                             })
                             .into(),
@@ -352,13 +374,26 @@ impl Atom {
         )
     }
 
+    /// CR 702.38a: "that shares a creature type with it", of the source.
+    pub fn shares_source_type(&self) -> bool {
+        matches!(
+            self,
+            Atom::SharesValue {
+                characteristic: SharedCharacteristic::CreatureType,
+                set: SetExpr::One {
+                    object: Ref::Source
+                }
+            }
+        )
+    }
+
     /// CR 607.2a: comparison with any member of this source's linked exile.
     pub fn shares_linked_name(&self) -> bool {
         matches!(
             self,
             Atom::SharesValue {
                 characteristic: SharedCharacteristic::Name,
-                set: SetExpr::LinkedExile { filter }
+                set: SetExpr::Past { of: Past::Linked { .. }, filter, .. }
             } if filter.is_empty()
         )
     }
@@ -392,16 +427,13 @@ impl Atom {
                     Some(alternative.matches_characteristics(c)? || any)
                 })?
             }
+            Self::Not { is } => !is.matches_characteristics(c)?,
             Self::Type { kind } => c.has_type(*kind),
-            Self::NotType { kind } => !c.has_type(*kind),
             Self::AnyType { kinds } => kinds.iter().any(|kind| c.has_type(*kind)),
             Self::Subtype { subtype } => c.has_subtype(subtype),
-            Self::NotSubtype { subtype } => !c.has_subtype(subtype),
             Self::Supertype { supertype } => supertype.of(c),
-            Self::NotSupertype { supertype } => !supertype.of(c),
             Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
-            Self::NotColor { color } => !c.colors.contains(color),
             _ => return None,
         })
     }
@@ -411,18 +443,15 @@ impl Atom {
     pub fn is_characteristic(&self) -> bool {
         match self {
             Self::Type { .. }
-            | Self::NotType { .. }
             | Self::AnyType { .. }
             | Self::Subtype { .. }
-            | Self::NotSubtype { .. }
             | Self::Color { .. }
-            | Self::NotColor { .. }
             | Self::Supertype { .. }
-            | Self::NotSupertype { .. }
             | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
             }
+            Self::Not { is } => is.characteristics_only(),
             _ => false,
         }
     }
@@ -449,45 +478,14 @@ impl Pred {
         )
     }
 
-    /// CR 105.2c: no color.
-    pub fn colorless() -> Self {
-        Self(COLORS.map(|color| Atom::NotColor { color }).into())
+    /// CR 111.1: whether it names no token outright.
+    pub fn asks_nontoken(&self) -> bool {
+        self.0.contains(&Atom::isnt(Atom::Token))
     }
 
-    /// CR 702.16a: the quality as printed and shown in prevention choices.
-    pub fn protection_name(&self) -> Option<String> {
-        if *self == Self::colorless() {
-            return Some("colorless".into());
-        }
-        let mut words = vec![];
-        let mut atoms = self.0.as_slice();
-        if let [Atom::Type { kind }, rest @ ..] = atoms {
-            let noun = match kind {
-                CardKind::Land => "lands",
-                CardKind::Creature => "creatures",
-                CardKind::Instant => "instants",
-                CardKind::Sorcery => "sorceries",
-                CardKind::Enchantment => "enchantments",
-                CardKind::Artifact => "artifacts",
-                CardKind::Planeswalker => "planeswalkers",
-                CardKind::Kindred => "kindreds",
-            };
-            words.push(noun.to_owned());
-            atoms = rest;
-        }
-        for atom in atoms.iter().rev() {
-            words.push(match atom {
-                Atom::Supertype { supertype } => supertype.word().into(),
-                Atom::Subtype { subtype } if words.is_empty() => subtype_plural(subtype)?,
-                Atom::Subtype { subtype } => subtype.clone(),
-                Atom::NotSubtype { subtype } if !words.is_empty() => format!("non-{subtype}"),
-                Atom::AnyOf { .. } if *atom == Atom::multicolored() => "multicolored".into(),
-                Atom::AnyOf { .. } if *atom == Atom::monocolored() => "monocolored".into(),
-                _ => return None,
-            });
-        }
-        words.reverse();
-        (!words.is_empty()).then(|| words.join(" "))
+    /// CR 105.2c: no color.
+    pub fn colorless() -> Self {
+        Self(COLORS.map(|color| Atom::isnt(Atom::Color { color })).into())
     }
 
     /// CR 702.16a,g: fixed characteristic qualities. A lone color has
@@ -496,7 +494,7 @@ impl Pred {
         !qualities.is_empty()
             && qualities.iter().enumerate().all(|(i, q)| {
                 q.fixed_quality()
-                    && !matches!(q.0.as_slice(), [Atom::Color { .. }])
+                    && !matches!(q.0.as_slice(), [Atom::Color { color: Color::C }])
                     && !qualities[..i].contains(q)
             })
     }
@@ -509,19 +507,19 @@ impl Pred {
                 && pred.0.iter().all(|atom| match atom {
                     Atom::ManaCostX {} => false,
                     Atom::AnyOf { alternatives } => alternatives.iter().all(fixed),
+                    Atom::Not { is } => fixed(is),
                     _ => true,
                 })
         }
         self.told_characteristics() && fixed(self)
     }
 
-    /// CR 702.11d, 702.16a: the words after "from": a colour's name or
-    /// [`Self::protection_name`].
-    pub fn quality_words(&self) -> Option<String> {
-        match self.0.as_slice() {
-            [Atom::Color { color }] => Some(color.word().to_owned()),
-            _ => self.protection_name(),
-        }
+    /// CR 109.3, 406.3a: whether it asks only who owns a card, which is
+    /// known of one exiled face down.
+    pub fn asks_owner(&self) -> bool {
+        self.0
+            .iter()
+            .all(|atom| matches!(atom, Atom::OwnedBy { .. }))
     }
 
     /// True when the predicate has no atoms and admits every object.
@@ -551,8 +549,8 @@ impl Pred {
                     {
                         Box::new(std::iter::once(value))
                     }
-                    Atom::AnyOf { alternatives } => {
-                        Box::new(alternatives.iter().flat_map(Pred::computed_bounds))
+                    Atom::AnyOf { .. } | Atom::Not { .. } => {
+                        Box::new(atom.parts().iter().flat_map(Pred::computed_bounds))
                     }
                     _ => Box::new(std::iter::empty()),
                 }
@@ -574,7 +572,8 @@ impl Pred {
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. }
-                    if value.as_fixed().is_none() =>
+                    // What reads the thing described is read for each one.
+                    if value.as_fixed().is_none() && value.described_stat().is_none() =>
                 {
                     match read(value)? {
                         Some(Resolved::Present(bound)) => *value = Amount::fixed(bound),
@@ -588,6 +587,17 @@ impl Pred {
                             Resolved::Present(fixed) => *alternative = fixed,
                             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
                         }
+                    }
+                }
+                Atom::Not { is } => {
+                    let terms = is.0.len();
+                    match is.measured(read)? {
+                        Resolved::Present(fixed) => *is = fixed,
+                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                    }
+                    // A term not known yet can't be denied.
+                    if is.0.len() < terms {
+                        continue;
                     }
                 }
                 _ => {}
@@ -604,7 +614,7 @@ impl Pred {
             Some(
                 match atom {
                     Atom::Named { name } => names.contains(&name.as_str()),
-                    Atom::NotNamed { name } => !names.contains(&name.as_str()),
+                    Atom::Not { is } => !is.matches_card(names, c)?,
                     Atom::AnyOf { alternatives } if !alternatives.is_empty() => {
                         alternatives.iter().try_fold(false, |any, alternative| {
                             Some(alternative.matches_card(names, c)? || any)
@@ -620,7 +630,7 @@ impl Pred {
     pub fn reads_name(&self) -> bool {
         self.has(&|atom| {
             let what = ValueKind::CardName;
-            matches!(atom, Atom::Named { .. } | Atom::NotNamed { .. })
+            matches!(atom, Atom::Named { .. })
                 || matches!(atom, Atom::Chosen { what: read, .. } if *read == what)
         })
     }
@@ -629,7 +639,8 @@ impl Pred {
     /// value is told.
     pub fn told_card(&self) -> bool {
         (self.0.iter()).all(|atom| match atom {
-            Atom::Chosen { .. } | Atom::Named { .. } | Atom::NotNamed { .. } => true,
+            Atom::Chosen { .. } | Atom::Named { .. } => true,
+            Atom::Not { is } => is.told_card(),
             Atom::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Self::told_card)
             }
@@ -665,8 +676,8 @@ impl Pred {
 
     /// Whether `is` holds of an atom at any depth.
     pub fn has(&self, is: &impl Fn(&Atom) -> bool) -> bool {
-        self.0.iter().any(|atom| match atom {
-            Atom::AnyOf { alternatives } => alternatives.iter().any(|pred| pred.has(is)),
+        (self.0.iter()).any(|atom| match atom {
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(|part| part.has(is)),
             atom => is(atom),
         })
     }
@@ -750,18 +761,6 @@ pub enum SetExpr {
     /// CR 115.3, 608.2b: the still-legal announced objects, acted on
     /// together. A variable occurrence's sole slot supplies every member.
     Targets { slots: Vec<u32> },
-    /// CR 400.7, 603.2c, 608.2c: the matched members in this event role,
-    /// restricted to their original incarnations still on the battlefield.
-    EventMembers { role: EventObjectRole },
-    /// CR 607.2a, 607.3, 400.7: the cards now in exile that the linked
-    /// exile instruction of this object put there, read by the invocation's
-    /// source incarnation; every such card, and none of an earlier object.
-    /// `filter` narrows them by their own characteristics and is read only
-    /// by [`Change::AbilitiesOf`]; every other reader refuses one.
-    LinkedExile {
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        filter: Pred,
-    },
     /// CR 400.7, 702.51c: the exact permanents tapped to pay this cost of
     /// the spell, or of the spell that became this permanent.
     TappedFor { cost: TapCost },
@@ -778,12 +777,10 @@ pub enum SetExpr {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         filter: Pred,
     },
-    /// A public reveal's exact library incarnations, or a choice from them.
-    Revealed {
-        var: u32,
-        filter: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        except: Option<u32>,
+    /// CR 608.2c: what `from` names but `less` does not ("the rest").
+    Without {
+        from: Box<SetExpr>,
+        less: Vec<SetExpr>,
     },
     /// CR 609.7a: the sources of damage a player may choose from, each with
     /// `filter`'s properties (CR 609.7b): permanents, spells on the stack,
@@ -841,8 +838,15 @@ impl Pred {
     /// CR 608.2h: a controller read from the resolving frame must remain
     /// at the top level of its own set. AnyOf tests only candidate facts.
     pub fn needs_controller_binding(&self) -> bool {
-        self.0.iter().any(|atom| matches!(atom, Atom::ControlledBy { player }
-            if !player.is_you() && !player.is_opponents_of_you() && *player != PlayerExpr::EachPlayer))
+        self.0.iter().any(|atom| match atom {
+            Atom::ControlledBy { player } => {
+                !player.is_you()
+                    && !player.is_opponents_of_you()
+                    && *player != PlayerExpr::EachPlayer
+            }
+            Atom::Not { is } => is.needs_controller_binding(),
+            _ => false,
+        })
     }
 
     /// "Lands you control" (CR 205.2a, 109.5).
@@ -873,6 +877,13 @@ impl Pred {
             .any(|atom| matches!(atom, Atom::Subtype { subtype } if subtype == "Vehicle"))
     }
 
+    /// CR 301.5, 303.4: everything the filter admits can be attached.
+    pub fn only_attachments(&self) -> bool {
+        (self.0.iter()).any(|atom| {
+            matches!(atom, Atom::Subtype { subtype } if subtype == "Equipment" || subtype == "Aura")
+        })
+    }
+
     /// CR 115.9b: "that targets this permanent".
     pub fn aims_at_source(&self) -> bool {
         let source = |kind: &TargetKind| {
@@ -891,7 +902,8 @@ impl Pred {
     pub fn reads_targets(&self) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::Targets { .. } => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::reads_targets),
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(Self::reads_targets),
+            Atom::Attached { to } => to.reads_targets(),
             _ => false,
         })
     }
@@ -936,17 +948,43 @@ impl Pred {
     }
     /// "Nonland permanent" (CR 110.1, 205.2a).
     pub fn nonland_permanents() -> Self {
-        Self(vec![Atom::NotType {
+        Self(vec![Atom::isnt(Atom::Type {
             kind: CardKind::Land,
-        }])
+        })])
     }
     /// True when some conjunct names the invocation's controller.
     pub fn names_you(&self) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::ControlledBy { player } | Atom::OwnedBy { player } => player.is_you(),
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::names_you),
+            Atom::AnyOf { .. } | Atom::Not { .. } => atom.parts().iter().any(Self::names_you),
+            Atom::Attached { to } => to.names_you(),
             _ => false,
         })
+    }
+}
+
+/// What [`SetExpr::shown_cards`] reads.
+#[derive(Clone, Copy)]
+pub struct ShownCards<'a> {
+    pub var: u32,
+    pub filter: &'a Pred,
+    /// The pick among them the set leaves out.
+    pub except: Option<u32>,
+}
+
+impl<'a> ShownCards<'a> {
+    /// These, whatever their filter.
+    pub fn any(self) -> Self {
+        static ANY: Pred = Pred(vec![]);
+        Self {
+            filter: &ANY,
+            ..self
+        }
+    }
+
+    /// Every card shown under `var`.
+    pub fn all_of(&self, var: u32) -> bool {
+        self.var == var && self.filter.is_empty() && self.except.is_none()
     }
 }
 
@@ -984,10 +1022,116 @@ impl SetExpr {
             _ => None,
         }
     }
+    /// Everything `of` names, wherever it is.
+    pub fn past(of: Past) -> Self {
+        Self::Past {
+            of,
+            reached: None,
+            filter: Pred::default(),
+        }
+    }
+
+    /// CR 701.20a, 701.20e: the cards of `filter` an enclosing look, reveal
+    /// or pick among them holds under `var`.
+    pub fn shown(var: u32, filter: Pred) -> Self {
+        Self::Past {
+            of: Past::Shown { var },
+            reached: None,
+            filter,
+        }
+    }
+
+    /// CR 608.2c: this set but for `less`, or the whole of it.
+    pub fn without(self, less: impl IntoIterator<Item = SetExpr>) -> Self {
+        let less: Vec<_> = less.into_iter().collect();
+        match less.is_empty() {
+            true => self,
+            false => Self::Without {
+                from: Box::new(self),
+                less,
+            },
+        }
+    }
+
+    /// CR 607.2a: the cards exiled with the source, or all but some of them.
+    pub fn reads_links(&self) -> bool {
+        matches!(
+            self.whole(),
+            Self::Past {
+                of: Past::Linked { .. },
+                ..
+            }
+        )
+    }
+
+    /// The set a remainder is taken from, or the set itself.
+    pub fn whole(&self) -> &SetExpr {
+        match self {
+            Self::Without { from, .. } => from.whole(),
+            set => set,
+        }
+    }
+
+    /// The shown cards this names, or names all of but one pick.
+    pub fn shown_cards(&self) -> Option<ShownCards<'_>> {
+        let (set, except) = match self {
+            Self::Without { from, less } => match less.as_slice() {
+                [
+                    Self::Past {
+                        of: Past::Shown { var },
+                        reached: None,
+                        filter,
+                    },
+                ] if filter.is_empty() => (&**from, Some(*var)),
+                _ => return None,
+            },
+            set => (set, None),
+        };
+        match set {
+            Self::Past {
+                of: Past::Shown { var },
+                reached: None,
+                filter,
+            } => Some(ShownCards {
+                var: *var,
+                filter,
+                except,
+            }),
+            _ => None,
+        }
+    }
+
+    /// CR 607.2a: the cards of `filter` the source's linked ability exiled.
+    pub fn linked(filter: Pred) -> Self {
+        Self::Past {
+            of: Past::Linked { link: 0 },
+            reached: None,
+            filter,
+        }
+    }
+
+    /// CR 603.2c: the members of the event in `role`.
+    pub fn event(role: EventObjectRole) -> Self {
+        Self::past(Past::Event { role })
+    }
+
+    /// CR 400.7e, 603.2c: the cards the members of a grouped event became.
+    pub fn event_cards(&self) -> bool {
+        matches!(
+            self,
+            Self::Past {
+                of: Past::Event {
+                    role: EventObjectRole::ZoneChangeSuccessor
+                },
+                ..
+            }
+        )
+    }
+
     /// The live objects of the saved entry `id`, wherever public they are.
     pub fn kept(id: u32) -> Self {
         Self::Past {
-            of: Past::Kept { id },
+            of: Past::Step { id },
             reached: None,
             filter: Pred::default(),
         }
@@ -998,6 +1142,27 @@ impl SetExpr {
             Self::Past { of, .. } => of.kept_id(),
             _ => None,
         }
+    }
+    /// CR 400.7: one object, only while it is in this zone.
+    pub fn one_in(&self) -> Option<(&ZoneExpr, &Ref)> {
+        match self {
+            Self::Matching { zone, filter } => match filter.0.as_slice() {
+                [Atom::Is { object }] => Some((zone, object)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    /// CR 406.3: the cards an earlier step exiled, while they stay there.
+    pub fn exiled_by_step(&self) -> bool {
+        matches!(
+            self,
+            Self::Past {
+                of: Past::Step { .. },
+                reached: Some(ZoneExpr::Exile),
+                ..
+            }
+        )
     }
     pub fn target(slot: u32) -> Self {
         Self::One {

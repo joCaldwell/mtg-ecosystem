@@ -23,6 +23,14 @@ pub struct ActionBinding {
     pub participant: ObjectBefore,
 }
 
+/// The permanent whose keyword action an event was part of, just before it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionDone {
+    pub action: mtg_contracts::kir::KeywordAction,
+    pub by: ObjectBefore,
+}
+
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +96,8 @@ pub(super) struct MoveContext<'a> {
     /// One timing boundary for library members, independent of replacement authority.
     pub(super) member_time: Option<u64>,
     pub(super) completing_spell: Option<StackId>,
+    /// The completion proposal was settled before constructing an ordered shuffle.
+    pub(super) settled: Option<&'a ZoneRedirect>,
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
     pub(super) hand_exile: Option<PlayerId>,
@@ -140,6 +150,7 @@ impl MoveContext<'_> {
             member: 0,
             member_time: None,
             completing_spell,
+            settled: None,
             hand_exile,
             face_up,
             discard: false,
@@ -177,9 +188,9 @@ pub enum BatchCause {
         source: ObjectId,
         #[serde(default, skip_serializing_if = "CardFace::is_front")]
         face: CardFace,
-        /// See [`casting::land_permission`].
+        /// See [`casting::recorded_land_permission`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        permission: Option<cast_uses::StaticPlace>,
+        permission: Option<casting::PlayPermissionId>,
     },
     TurnProgression,
     UntapStep,
@@ -424,6 +435,9 @@ pub struct ObjectBefore {
     /// CR 702.103b: `Object::bestowed` as last known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bestowed: bool,
+    /// CR 702.151b: `Object::reconfigured` as last known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconfigured: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -436,9 +450,9 @@ pub struct ObjectBefore {
     /// CR 702.30a: `Object::control_upkeeps` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_upkeeps: Option<u64>,
-    /// CR 702.109a: `Object::entry_haste` as last known.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub entry_haste: bool,
+    /// CR 614.1c: `Object::entered_with` as last known.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub entered_with: BTreeSet<KeywordAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<Keyword>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -474,16 +488,14 @@ pub struct ObjectBefore {
     pub controller: PlayerId,
     pub default_controller: PlayerId,
     pub zone: Zone,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub designations: mtg_view::ObjectDesignations,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub effective_designations: mtg_view::ObjectDesignations,
+    /// `Object::suspected_at` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspected_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub marks: Marks,
+    /// Also those a static ability gives.
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub effective_marks: Marks,
     pub tapped: bool,
     pub marked_damage: Quantity,
     pub attack_ready: bool,
@@ -502,8 +514,7 @@ impl ObjectBefore {
             transforms: self.transforms,
             face_down: self.face_down,
             copy: self.copy.as_ref(),
-            lock: (self.zone == Zone::Battlefield)
-                .then(|| rooms::LockState::of(&self.designations)),
+            lock: (self.zone == Zone::Battlefield).then(|| rooms::LockState::of(&self.marks)),
         }
     }
     /// CR 208.4b: these facts with base power and toughness.
@@ -517,6 +528,22 @@ impl ObjectBefore {
         (self.bearing.iter())
             .flat_map(|attached| &attached.characteristics.subtypes)
             .any(|kind| kind == attachment)
+    }
+    /// CR 700.9: an Aura modifies it only under its controller.
+    pub(super) fn modified(&self) -> bool {
+        self.counter_balance(None) > Quantity::zero()
+            || self.bore("Equipment")
+            || (self.bearing.iter()).any(|attached| {
+                attached.controller == self.controller
+                    && attached.characteristics.has_subtype("Aura")
+            })
+    }
+    pub(super) fn counter_kinds(&self) -> Vec<mtg_contracts::kir::CounterKind> {
+        use mtg_contracts::kir::CounterKind;
+        [CounterKind::PlusOnePlusOne, CounterKind::Loyalty]
+            .into_iter()
+            .chain(self.counters.iter().map(|stack| stack.kind.clone()))
+            .collect()
     }
     pub(super) fn counter_balance(
         &self,
@@ -543,8 +570,9 @@ impl ObjectBefore {
             bearing: _,
             base: _,
             attacked: _,
-            designations,
-            effective_designations: _,
+            marks,
+            effective_marks: _,
+            suspected_at,
             choices,
             completion_costs,
             transforms,
@@ -553,12 +581,13 @@ impl ObjectBefore {
             copy_ends,
             merged,
             bestowed,
+            reconfigured,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
             battlefield_entry_timestamp,
             control_upkeeps,
-            entry_haste,
+            entered_with,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
             deathtouch_damage,
@@ -583,7 +612,8 @@ impl ObjectBefore {
             characteristics: _,
         } = self.clone();
         Object {
-            designations,
+            marks,
+            suspected_at,
             choices,
             completion_costs,
             exiled_face_down,
@@ -606,9 +636,10 @@ impl ObjectBefore {
             copy_ends,
             merged,
             bestowed,
+            reconfigured,
             marked_damage,
             deathtouch_damage,
-            entry_haste,
+            entered_with,
             attack_ready,
             id: object,
             controller,
@@ -776,7 +807,6 @@ impl CommittedBatch {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FactKey {
-    ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
     Stack(StackId),
@@ -785,6 +815,7 @@ pub enum FactKey {
     Mana(PlayerId),
     Life(PlayerId),
     PlayerCounters(PlayerId),
+    PlayerDesignation(MarkName),
     CompletedActions(PlayerId),
     CommanderDamage(PlayerId),
     Libraries,
@@ -805,6 +836,8 @@ pub(super) struct EntryOverride<'a> {
     pub(super) accepted: Option<bool>,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    /// CR 614.12: what the entrant must be as it enters to get them.
+    pub(super) counted: Option<&'a mtg_contracts::kir::Pred>,
     /// CR 508.4: the entrant enters attacking.
     pub(super) attacking: Option<EntryAttack>,
     pub(super) face: faces::EnteringFace,
@@ -857,6 +890,7 @@ enum BoundBatch<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum BatchAuthority<'a> {
     Ordinary,
+    Inset(&'a ZoneRedirect),
     SpellToStack {
         player: PlayerId,
         face: CardFace,
@@ -866,9 +900,6 @@ pub(in crate::engine) enum BatchAuthority<'a> {
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
-    DesignateObjects,
-    /// CR 709.5e: the unlock special action designates the door it paid for.
-    Unlock,
     TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
@@ -964,7 +995,7 @@ fn access(
             (read, write)
         }
 
-        ProposedEvent::CreateTokens { spec, .. } => {
+        ProposedEvent::CreateTokens { spec, attached, .. } => {
             let mut reads = BTreeSet::from([FactKey::TokenAllocation]);
             // CR 707.2, 608.2h: a present original's row; a departed one
             // is read from its stack entry's kept facts, not a card row.
@@ -973,6 +1004,7 @@ fn access(
             {
                 reads.insert(FactKey::Object(original.card));
             }
+            reads.extend(attached.map(|host| FactKey::Object(host.card)));
             (reads, BTreeSet::from([FactKey::TokenAllocation]))
         }
         ProposedEvent::GivePlayerCounters { player, .. }
@@ -994,7 +1026,9 @@ fn access(
                 (keys.clone(), keys)
             }
         },
-        ProposedEvent::PlayerActed { player, .. } => {
+        ProposedEvent::Venture { player, .. }
+        | ProposedEvent::CompleteDungeon { player, .. }
+        | ProposedEvent::PlayerActed { player, .. } => {
             let keys = BTreeSet::from([FactKey::CompletedActions(*player)]);
             (keys.clone(), keys)
         }
@@ -1008,14 +1042,16 @@ fn access(
         }
         ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object } => {
             // A token put on a library (Time Ebb) ceases from that library.
-            let mut keys = BTreeSet::from([FactKey::Object(object.card)]);
+            // Several leave in any order, but not while cards are placed.
+            let writes = BTreeSet::from([FactKey::Object(object.card)]);
+            let mut reads = writes.clone();
             if matches!(
                 game.current(*object).map(|o| o.zone),
                 Ok(Zone::Library { .. })
             ) {
-                keys.insert(FactKey::Libraries);
+                reads.insert(FactKey::Libraries);
             }
-            (keys.clone(), keys)
+            (reads, writes)
         }
         ProposedEvent::PlaceInLibrary {
             owner: player,
@@ -1036,13 +1072,11 @@ fn access(
             }
             (read, write)
         }
-        ProposedEvent::RevealFound { objects, .. } => {
+        ProposedEvent::RevealFromHand { objects, .. } => {
             let keys: BTreeSet<_> = objects.iter().map(|o| FactKey::Object(o.card)).collect();
             (keys, BTreeSet::new())
         }
-        ProposedEvent::ShuffleLibrary { .. }
-        | ProposedEvent::ShuffleLibraryToTop { .. }
-        | ProposedEvent::Setup { .. } => {
+        ProposedEvent::ShuffleLibrary { .. } | ProposedEvent::Setup { .. } => {
             let keys = BTreeSet::from([FactKey::Libraries, FactKey::Turn]);
             (keys.clone(), keys)
         }
@@ -1163,8 +1197,7 @@ fn access(
         ProposedEvent::Untap { object }
         | ProposedEvent::Tap { object }
         | ProposedEvent::RevealChoice { object, .. }
-        | ProposedEvent::SetClassLevel { object, .. }
-        | ProposedEvent::DesignateObject { object, .. }
+        | ProposedEvent::MarkExiled { object, .. }
         | ProposedEvent::ChangeFace { object, .. } => {
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)
@@ -1194,6 +1227,14 @@ fn access(
             BTreeSet::from([FactKey::Object(source.card), FactKey::Mana(*player)]),
             BTreeSet::from([FactKey::Mana(*player)]),
         ),
+        ProposedEvent::Mark { holder, .. } | ProposedEvent::Unmark { holder, .. } => {
+            let keys = BTreeSet::from([match holder {
+                AttachmentHost::Object(object) => FactKey::Object(object.card),
+                // CR 726.3: another player can lose it.
+                AttachmentHost::Player { .. } => FactKey::Turn,
+            }]);
+            (keys.clone(), keys)
+        }
         ProposedEvent::SetDayNight { .. } => {
             let keys = BTreeSet::from([FactKey::Turn]);
             (keys.clone(), keys)
@@ -1253,34 +1294,21 @@ fn access(
     // are independent for distinct sources; turn entry clears the current set.
     let keys: Vec<_> = match event {
         ProposedEvent::Move { object, .. } | ProposedEvent::LeaveGame { object, .. } => {
-            vec![
-                FactKey::ManaAbilityUse(object.card),
-                FactKey::ActivationUse(object.card),
-            ]
+            vec![FactKey::ActivationUse(object.card)]
         }
         ProposedEvent::ReverseManaActivation { receipt } => {
-            let mut keys = vec![FactKey::ManaAbilityUse(receipt.source.object.card)];
+            let mut keys = vec![FactKey::ActivationUse(receipt.source.object.card)];
             if let Some(paid) = &receipt.chosen_sacrifice {
-                keys.extend([
-                    FactKey::ManaAbilityUse(paid.object.card),
-                    FactKey::ActivationUse(paid.object.card),
-                ]);
+                keys.push(FactKey::ActivationUse(paid.object.card));
             }
             keys
         }
         ProposedEvent::TurnTransition { .. } => game
             .state
             .rules
-            .mana_ability_uses
+            .activation_uses
             .iter()
-            .map(|k| FactKey::ManaAbilityUse(k.source.card))
-            .chain(
-                game.state
-                    .rules
-                    .activation_uses
-                    .iter()
-                    .map(|k| FactKey::ActivationUse(k.source.card)),
-            )
+            .map(|k| FactKey::ActivationUse(k.source.card))
             .collect(),
         _ => vec![],
     };
@@ -1299,7 +1327,7 @@ fn shuffle_append(game: &RulesTxn, children: &[EventGroup]) -> bool {
     let mut owners = BTreeSet::new();
     for child in rest {
         let EventGroup::Occurrence {
-            proposed: ProposedEvent::ShuffleLibrary { player },
+            proposed: ProposedEvent::ShuffleLibrary { player, .. },
         } = child
         else {
             return false;
@@ -1421,11 +1449,28 @@ fn collect<'a>(
                 _ => None,
             };
             let library_run = matches!(cause, BatchCause::Instruction { .. })
-                && occurrences
-                    .iter()
-                    .all(|e| place(e).is_some() && place(e) == place(&occurrences[0]));
+                && occurrences.iter().any(|e| place(e).is_some())
+                && occurrences.iter().all(|e| match place(e) {
+                    // CR 903.9b: a commander among them goes elsewhere.
+                    None => matches!(e, ProposedEvent::Move { .. }),
+                    at => at == occurrences.iter().find_map(place),
+                });
             if !independent_footprints(occurrences.iter().map(|event| {
                 let (mut reads, mut writes) = access(event, game, entries);
+                // CR 726.4, 727.4: the same departure passes all unique
+                // designations at once. Each changes only its own holder.
+                if matches!(cause, BatchCause::Departure { .. })
+                    && let ProposedEvent::Mark {
+                        holder: AttachmentHost::Player { .. },
+                        mark,
+                        ..
+                    } = event
+                {
+                    let key = FactKey::PlayerDesignation(mark.name);
+                    reads.insert(key);
+                    writes.remove(&FactKey::Turn);
+                    writes.insert(key);
+                }
                 // CR 111.1: batch validation proves every part in order.
                 // Only this pure wave may share the allocation cursor.
                 if creation_wave {

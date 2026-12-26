@@ -1,7 +1,7 @@
 //! CR 118: what something costs, one form for every place that asks for a
 //! payment.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Amount, CounterKind, PlayerCounterKind, PlayerExpr, Pred, Ref};
+use super::{Amount, Cond, CounterPick, PlayerCounterKind, PlayerExpr, Pred, Ref, StepRole};
 use crate::{ColorHybridSymbol, ManaCost, SpendOnly, Together};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,8 @@ pub use terms::{CostNumber, LockedCost, LockedTerm, Terms, life_price, split_sou
 pub struct Pay {
     pub who: PlayerExpr,
     pub price: Price,
-    /// A player who can pay must start to.
+    /// A player who can pay must start to. Mana is due only from the pool:
+    /// no one is made to activate a mana ability (CR 118.3c).
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub must: bool,
     /// CR 702.24a, 107.3f: how often it is paid, all or none, counted as it
@@ -57,6 +58,35 @@ impl Pay {
         Self {
             times: Some(CostN::X),
             ..Self::may(who, one)
+        }
+    }
+
+    /// CR 101.4: every player of a group chooses whether to pay, and what
+    /// with, before any of them does.
+    pub fn each_decides(&self) -> bool {
+        self.who.is_group() && !self.first
+    }
+
+    /// CR 118.12a: the players this payment, saved as `id`, asked who `paid`,
+    /// or those who didn't.
+    pub fn payers(&self, id: u32, var: u32, paid: bool) -> PlayerExpr {
+        let did = Cond::Among {
+            player: PlayerExpr::Is {
+                who: Ref::BoundVar { id: var },
+            },
+            players: PlayerExpr::Is {
+                who: Ref::kept(id, StepRole::Player),
+            },
+        };
+        PlayerExpr::Where {
+            players: Box::new(self.who.clone()),
+            var,
+            condition: Box::new(match paid {
+                true => did,
+                false => Cond::Not {
+                    condition: Box::new(did),
+                },
+            }),
         }
     }
 
@@ -187,12 +217,11 @@ pub enum CostTerm<A = Amount> {
         n: CostN<A>,
     },
     /// CR 118.11, 122.1, 122.6: counters put on or removed from one
-    /// permanent. No kind: the payer picks it.
+    /// permanent. Of any kind: the payer picks it.
     Counters {
         put: bool,
         on: On,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<CounterKind>,
+        kind: CounterPick,
         n: CostN<A>,
     },
     /// CR 400.7: this object alone, where its ability functions.
@@ -240,6 +269,8 @@ pub enum Act {
     Reveal,
     Sacrifice,
     Tap,
+    /// CR 701.3d: an attached permanent stops being attached.
+    Unattach,
     Untap,
 }
 

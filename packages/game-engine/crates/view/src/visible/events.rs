@@ -99,7 +99,10 @@ impl TableKeywordAction {
             | Kir::Search
             | Kir::Proliferate
             | Kir::CommitCrime
-            | Kir::Behold => return None,
+            | Kir::Behold
+            | Kir::Venture
+            | Kir::CompleteDungeon
+            | Kir::Exploit => return None,
         })
     }
 }
@@ -127,6 +130,8 @@ pub enum VisibleDestructionBy {
 pub enum VisibleFaceChange {
     /// CR 708.8: turned face up.
     TurnedFaceUp,
+    /// CR 708.2a: turned face down.
+    TurnedFaceDown,
     /// CR 701.27a: shows its other printed face.
     Transformed,
 }
@@ -249,6 +254,16 @@ pub enum VisibleTableEvent {
     ScheduleChanged {
         player: PlayerId,
         change: VisibleScheduleChange,
+    },
+    /// CR 309.4, 701.49: the marker entered this room.
+    Ventured {
+        player: PlayerId,
+        destination: mtg_contracts::dungeons::Dungeon,
+    },
+    /// CR 309.7, 704.5t: the dungeon left the command zone.
+    CompletedDungeon {
+        player: PlayerId,
+        dungeon: mtg_contracts::dungeons::DungeonName,
     },
     /// CR 732.1: it became day or night, from the other one or from neither.
     DayNightChanged {
@@ -389,12 +404,20 @@ pub enum VisibleTableEvent {
         object: ObjectHandle,
         to: PlayerTargetEntity,
     },
-    /// CR 709.5e, 701.15a, 701.37a: the player who gave the designation
-    /// can differ from the permanent's controller.
-    ObjectDesignated {
+    /// CR 701.15a, 701.37a, 709.5e, 726.1: what a permanent or a player
+    /// became, or with `lost` is no more. `player` did it, who can be neither
+    /// its controller nor its holder.
+    Marked {
+        player: PlayerId,
+        holder: PlayerTargetEntity,
+        mark: Mark,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lost: bool,
+    },
+    /// CR 702.170c: a card in exile became plotted.
+    Plotted {
         player: PlayerId,
         object: ObjectHandle,
-        designation: VisibleObjectDesignation,
     },
     CountersChanged {
         holder: PlayerTargetEntity,
@@ -541,6 +564,11 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         from: Zone,
     },
+    /// CR 701.23a: `player` searched these zones. Never what they saw.
+    Searched {
+        player: PlayerId,
+        zones: Vec<Zone>,
+    },
     /// CR 701.17a, 701.50a: `player` completed `action`, after the moves it
     /// made. `objects` are this seat's handles, in its handle order: the
     /// milled cards in whatever public zone they reached (701.17c), the
@@ -563,8 +591,12 @@ pub enum VisibleTableEvent {
         player: PlayerId,
         pile: u8,
     },
-    /// What players chose in secret, shown to everyone at once.
-    ChoicesRevealed {
+    /// CR 608.2d: the values and players chosen as an effect resolved, by who
+    /// chose; one entry for each when one player chose several. `secretly`:
+    /// chosen in secret, and shown to everyone now. A choice made as a
+    /// permanent enters is on the permanent instead.
+    ChoicesMade {
+        secretly: bool,
         choices: Vec<RevealedChoice>,
     },
     /// CR 104.2b: an effect made `player` win. Its source is named as in
@@ -590,7 +622,7 @@ pub enum VisibleTableEvent {
     },
 }
 
-/// One answer given in secret and now public.
+/// One answer everyone knows, and the player it is about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevealedChoice {

@@ -72,7 +72,7 @@ button.row:focus-visible, .line:focus-visible { outline: 2px solid var(--game-ac
   padding-block: .25rem;
   border-block-start: 1px solid var(--game-line);
 }
-.run > .who { padding-inline-end: .25rem; }
+.run > .who { padding-inline-end: .25rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .who { display: inline-block; color: var(--game-panel-seat); font-weight: 600; overflow-wrap: anywhere; }
 .panel > .row { font-size: var(--game-panel-meta); }
 .counts { display: flex; flex-wrap: wrap; gap: .5rem; }

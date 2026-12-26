@@ -1,9 +1,9 @@
 //! Kernel task stepping and dispatch across suspended stages and node families.
 //! - `choose`: object and inspected choice stepping and binding.
-//! - `control`: control-flow stepping, loops, optionals, inspections, and performability.
+//! - `control`: control-flow stepping, loops, optionals, and inspections.
 //! - `payment`: resolution payments, cost settlement, and decision recording.
 //! - `validate`: snapshot and invariant validation for suspended kernel tasks.
-//! - `verbs`: kernel verb step helpers for designations, counter removal, and distributed results.
+//! - `verbs`: kernel verb step helpers for marks, counter removal, and distributed results.
 
 use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, Domain, Node, Past, ReflexiveWhen, SetExpr, ValueDomain, Verb,
@@ -15,12 +15,14 @@ use crate::engine::{InstructionOutcome, PlayerId, RulesTxn};
 mod choose;
 mod control;
 mod payment;
+mod performable;
 mod validate;
 mod verbs;
 
-pub(super) use choose::{capped, current_pick, hidden_pick, ordered};
-pub(super) use control::offered_without_private_read;
+pub(super) use choose::{capped, current_pick, hidden_pick, ordered, pickable};
 pub(in crate::engine) use payment::Paid;
+pub(in crate::engine::kir::control) use payment::{action_spent, spend_action};
+pub(super) use performable::offered_without_private_read;
 
 impl RulesTxn {
     #[inline]
@@ -46,11 +48,6 @@ fn step_suspended_stage(
         return Ok(None);
     }
     match &task.stage {
-        Stage::Step(StepProgress::Search { search: progress }) => {
-            let progress = progress.clone();
-            txn.step_search(task, progress)?;
-            return Ok(None);
-        }
         Stage::Step(StepProgress::PartitionCaptured { captured }) => {
             let captured = captured.clone();
             txn.step_partition(task, captured)?;
@@ -108,6 +105,10 @@ fn step_suspended_stage(
         choose::step_pick_inspected_answer(txn, task, node)?;
         return Ok(None);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Route { .. })) {
+        verbs::venture(txn, task, node, block)?;
+        return Ok(None);
+    }
     if let Some(player) = task.chooser() {
         control::step_chooser_answer(txn, task, node, player)?;
         return Ok(None);
@@ -129,14 +130,9 @@ pub(super) fn choose_by(
             chooser: ChoiceBy::Decision {
                 player: chooser, ..
             },
-            domain:
-                ChoiceDomain::Objects {
-                    set: from,
-                    minimum,
-                    maximum,
-                },
+            domain: ChoiceDomain::Objects { set: from, .. },
             ..
-        } => choose::step_object_choice(txn, task, node, *var, chooser, from, minimum, maximum, by),
+        } => choose::step_object_choice(txn, task, node, *var, chooser, from, by),
         _ => txn.start_division(task, node, by),
     }
 }
@@ -180,8 +176,14 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         } => control::step_optional_node(txn, task, &node, chooser, *up_to, child)?,
         Node::Attempt { actor, node: child } => {
             // CR 118.12, 800.4a: a departed player can't take the action.
-            let able = txn.chooser(&task, actor)?.is_some() && txn.performable(&task, child)?;
-            return txn.decide(task, &node, able, able);
+            if txn.chooser(&task, actor)?.is_none() {
+                return txn.decide(task, &node, false, false);
+            }
+            // CR 609.3: what can't be done whole is still done in part.
+            let able = txn.performable(&task.child(0), child)?;
+            // CR 121.2b: a mandatory draw cost cannot be paid in part.
+            let start = able || !matches!(child.unnamed(), Node::Do(Verb::Draw { .. }));
+            return txn.decide(task, &node, able, start);
         }
         Node::ForEach {
             over: Domain::Players { .. },
@@ -265,12 +267,21 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             ..
         } => return Err("a vote is cast only over named words".into()),
         Node::Pay(pay) => return payment::step_pay(txn, task, pay),
+        Node::Read { amount } => {
+            if let mtg_contracts::kir::Resolved::Present(number) = txn.number(&task, amount)? {
+                super::evaluated::record_number(txn, &task, number)?;
+            }
+            return txn.return_kernel(task.resume);
+        }
         Node::Do(Verb::CopyStackObject { .. }) => {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
-        Node::Do(verb @ (Verb::SetClassLevel { .. } | Verb::DesignateObjects { .. })) => {
-            return verbs::step_designation(txn, task, verb);
+        Node::Do(verb @ (Verb::Mark { .. } | Verb::MarkExiled { .. })) => {
+            return verbs::step_mark(txn, task, verb, block);
+        }
+        Node::Do(Verb::Fight { first, second }) => {
+            return super::evaluated::fight(txn, task, first, second, block);
         }
         Node::Do(Verb::GiveCounters {
             player,
@@ -299,15 +310,7 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             counter,
             amount,
         }) => {
-            verbs::step_remove_counters(
-                txn,
-                task,
-                &node,
-                from,
-                counter.as_ref(),
-                amount.as_ref(),
-                block,
-            )?;
+            verbs::step_remove_counters(txn, task, from, counter, amount.as_ref(), block)?;
         }
         // CR 608.2c, 611.2c: subsequent effects of a distributed creation
         // each read only that member's actual result, in action order.
@@ -324,28 +327,53 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let (to, frame) = (to.clone(), txn.kernel_root()?.clone());
             txn.move_resolving_spell(frame, block, &to)?;
         }
-        Node::Do(verb) if verb.is_evaluated() => {
-            txn.evaluate_step(task, verb, block)?;
-        }
+        Node::Do(
+            verb @ (Verb::Draw { .. }
+            | Verb::GainLife { .. }
+            | Verb::LoseLife { .. }
+            | Verb::SetLife { .. }
+            | Verb::Damage { .. }
+            | Verb::Destroy { .. }
+            | Verb::Move { .. }
+            | Verb::Tap { .. }
+            | Verb::Untap { .. }
+            | Verb::PhaseOut { .. }
+            | Verb::ExchangeControl { .. }
+            | Verb::ClearStatus { .. }
+            | Verb::PutCounters { .. }
+            | Verb::AddExistingCounters { .. }
+            | Verb::CreateTokens { .. }
+            | Verb::Mill { .. }
+            | Verb::ExileLibraryTop { .. }
+            | Verb::LetLook { .. }
+            | Verb::Permit { .. }
+            | Verb::CopyCard { .. }
+            | Verb::Play { .. }
+            | Verb::Discard { .. }
+            | Verb::Sacrifice { .. }
+            | Verb::Counter { .. }
+            | Verb::ChangeFace { .. }
+            | Verb::PartitionLibraryTop { .. }
+            | Verb::Shuffle { .. }),
+        ) => txn.evaluate_step(task, verb, block)?,
         Node::Do(verb @ Verb::Continuous(_)) => {
             let verb = verb.clone();
             txn.nested_continuous(task, &verb, block)?;
         }
-        Node::Do(
-            verb @ (Verb::SetCombatRules { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. }),
-        ) => {
+        Node::Do(verb @ (Verb::InstallReplacement { .. } | Verb::InstallRule { .. })) => {
             let verb = verb.clone();
             txn.nested_effect(task, &verb, block)?;
         }
         Node::Do(Verb::Attach { what, to }) => {
-            txn.nested_attach(task, *what, *to, block)?;
+            let what = what.clone();
+            let to = *to;
+            txn.nested_attach(task, &what, &to, block)?;
         }
         Node::Do(Verb::AddPhases { phases }) => {
             let phases = phases.clone();
             txn.nested_add_phases(task, &phases)?;
         }
+        Node::Do(Verb::Venture { .. }) => verbs::venture(txn, task, &node, block)?,
         Node::Do(Verb::SetDayNight { to }) => {
             let to = *to;
             txn.nested_set_day_night(task, to, block)?;
@@ -371,11 +399,36 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             let (player, skip) = (player.clone(), (*what, *times, *during));
             txn.nested_add_skips(task, &player, skip)?;
         }
-        Node::Do(_) => return Err("kernel control requires an evaluated verb".into()),
+        Node::Do(Verb::RetargetStackObject { .. }) => {
+            let frame = txn.begin_evaluated_procedure(task)?;
+            txn.begin_retarget(frame)?;
+        }
+        Node::Do(Verb::ExchangeLife {
+            player,
+            object,
+            stat,
+        }) => {
+            let (player, object, stat) = (player.clone(), *object, *stat);
+            let path = task.path.clone();
+            let frame = txn.begin_evaluated_procedure(task)?;
+            txn.kernel_exchange_life((frame, &path), &player, &object, stat, block)?;
+        }
+        Node::Do(
+            verb @ (Verb::ReturnFromLinkedExile | Verb::CreateEmblem { .. } | Verb::EndTurn {}),
+        ) => {
+            let verb = verb.clone();
+            let frame = txn.begin_evaluated_procedure(task)?;
+            match &verb {
+                Verb::CreateEmblem { player, .. } => txn.create_emblems(&frame, player, &verb)?,
+                Verb::EndTurn {} => txn.end_turn(&frame, block)?,
+                _ => txn.release_linked_exile(txn.entry(frame.stack_id)?.source_id()?),
+            }
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })?;
+        }
         Node::Reflexive {
             when:
                 ReflexiveWhen {
-                    of: Past::Kept { id },
+                    of: Past::Step { id },
                     filter,
                 },
             ..

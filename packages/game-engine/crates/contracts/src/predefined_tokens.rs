@@ -26,6 +26,13 @@ pub enum PredefinedToken {
     Vibranium,
     Heartwood,
     Incubator,
+    Cursed,
+    Monster,
+    Royal,
+    Sorcerer,
+    Virtuous,
+    Wicked,
+    YoungHero,
 }
 
 /// CR 111.3, 707.2: the ability lists of a token's text, in printed order.
@@ -96,6 +103,10 @@ pub struct TokenRecipe {
     pub power: Option<Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toughness: Option<Amount>,
+    /// CR 303.4a, 702.5a: what an Aura token can enchant. Its creation says
+    /// what it is attached to (CR 303.4i).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enchant: Option<kir::Pred>,
     #[serde(default, skip_serializing_if = "PrintedAbilities::is_empty")]
     pub abilities: PrintedAbilities,
     /// The printed text of the quoted abilities, for display only: absent
@@ -121,6 +132,7 @@ impl TokenRecipe {
             colors: vec![],
             power: None,
             toughness: None,
+            enchant: None,
             abilities: PrintedAbilities::default(),
             labels: None,
             back: None,
@@ -185,6 +197,7 @@ impl TokenRecipe {
             colors,
             power,
             toughness,
+            enchant,
             abilities,
             labels: _,
             back,
@@ -205,6 +218,7 @@ impl TokenRecipe {
             && *colors == created.colors
             && stat(power, &created.power)
             && stat(toughness, &created.toughness)
+            && *enchant == created.enchant
             && *abilities == created.abilities
             && *back == created.back
     }
@@ -212,6 +226,11 @@ impl TokenRecipe {
     fn with(mut self, abilities: PrintedAbilities) -> Self {
         self.abilities = abilities;
         self
+    }
+
+    fn enchant_restriction(&self) -> Option<TargetSpec> {
+        let host = self.enchant.clone()?;
+        Some(TargetSpec::enchant(kir::TargetKind::permanent(host)))
     }
 
     pub fn is_creature(&self) -> bool {
@@ -242,6 +261,7 @@ impl TokenRecipe {
             toughness: self.toughness.as_ref().and_then(Amount::as_fixed).cloned(),
             loyalty: None,
             mana_cost_x: 0,
+            no_mana_cost: true,
             front_face_mana_value: None,
         }
     }
@@ -252,6 +272,9 @@ impl TokenRecipe {
     /// identity, outside these values.
     pub fn definition(&self, oracle_id: String) -> Definition {
         let mut definition = token_definition(oracle_id, self.token_name(), self.characteristics());
+        definition.spell = self
+            .enchant_restriction()
+            .map(|host| SpellProgram::permanent(SpellTiming::MainPhase).with_targets([host]));
         let abilities = self.abilities.clone();
         definition.mana_abilities = abilities.mana_abilities;
         definition.activated = abilities.activated;
@@ -278,7 +301,8 @@ impl TokenRecipe {
     /// and triggered abilities as printed ones (`kir::check` tokens).
     /// - Types: a creature, alone or also an artifact or an enchantment, or
     ///   a lone artifact or enchantment; only a creature has P/T (CR 208.1).
-    /// - A noncreature type's rules subtypes the engine runs (no Aura);
+    /// - A noncreature type's rules subtypes the engine runs; an Aura is an
+    ///   enchantment that says what it can enchant (CR 303.4a);
     ///   distinct, alphabetic subtypes, at least one unless named.
     /// - Distinct real colors (CR 105.1); distinct keywords that work on the
     ///   battlefield; statics as `statics_reviewed` admits.
@@ -295,6 +319,7 @@ impl TokenRecipe {
         };
         let keywords = &self.abilities.keywords;
         // CR 208.3, 301.7a: a Vehicle has a power and toughness too.
+        let aura = self.subtypes.iter().any(|s| s == "Aura");
         let sized = creature || self.subtypes.iter().any(|s| s == "Vehicle");
         if !types_ok
             || sized != (self.power.is_some() && self.toughness.is_some())
@@ -307,6 +332,11 @@ impl TokenRecipe {
                 .name
                 .as_deref()
                 .is_some_and(|name| name.trim().is_empty())
+            || aura != self.enchant.is_some()
+            || aura && self.kind != CardKind::Enchantment
+            || self
+                .enchant_restriction()
+                .is_some_and(|host| !host.is_enchant_restriction())
             || !self.statics_reviewed()
             || self.back.as_ref().is_some_and(|back| {
                 back.back.is_some()
@@ -320,7 +350,6 @@ impl TokenRecipe {
             || ((!creature || !self.additional_types.is_empty())
                 && self.subtypes.iter().any(|s| {
                     unsupported_rules_subtype(s)
-                        || s == "Aura"
                         || s == "Equipment" && self.subtypes != ["Equipment"]
                 }))
             || !keywords
@@ -389,8 +418,7 @@ impl Row {
 }
 
 /// CR 111.10: one row per entry whose whole definition existing KIR
-/// expresses, citing its rule. Refused by name in the compiler: the Roles (111.10j-r, Auras that attach
-/// as they're created).
+/// expresses, citing its rule.
 static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
     use CardKind::{Artifact, Creature, Enchantment};
     use PredefinedToken as P;
@@ -402,7 +430,9 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             text: lines.join("\n"),
             blocks: lines.iter().map(|line| (*line).into()).collect(),
             activated: vec![last; abilities.activated.len()],
+            triggered: vec![last; abilities.triggered.len()],
             mana: vec![last; abilities.mana_abilities.len()],
+            statics: vec![0; abilities.static_abilities.len()],
             ..SourceLabels::default()
         });
         Row {
@@ -528,22 +558,21 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                                 player: you(),
                                 amount: Amount::fixed(1),
                                 until: None,
-                                linked: false,
                             })
                             .keep(0),
                             source_block: 0,
                         },
                         Instruction::act(
-                            Verb::GrantPlay {
-                                what: kir::SetExpr::Past {
-                                    of: kir::Past::Kept { id: 0 },
-                                    reached: Some(kir::ZoneExpr::Exile),
-                                    filter: kir::Pred(vec![]),
-                                },
-                                action: kir::PlayAction::Play,
-                                holder: kir::PlayHolder::You,
-                                cost: None,
-                                spend: None,
+                            Verb::Permit {
+                                permit: kir::Permit::new(
+                                    kir::SetExpr::Past {
+                                        of: kir::Past::Step { id: 0 },
+                                        reached: Some(kir::ZoneExpr::Exile),
+                                        filter: kir::Pred(vec![]),
+                                    },
+                                    you(),
+                                    kir::PlayAction::Play,
+                                ),
                                 until: kir::Until::EndOfTurn,
                             },
                             0,
@@ -559,38 +588,42 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
         // CR 111.10u.
         row(
             P::Lander,
-            TokenRecipe::of(Artifact, &["Lander"]).with(activated(
-                2,
-                [CostTerm::Tap, sacrifice()],
-                SpellTiming::Instant,
-                vec![],
-                [
-                    Verb::Search {
-                        player: you(),
-                        search: kir::SearchSpec {
-                            filter: kir::Pred(vec![
-                                kir::Atom::Type {
-                                    kind: CardKind::Land,
+            TokenRecipe::of(Artifact, &["Lander"]).with(PrintedAbilities {
+                activated: vec![activated_ability(
+                    2,
+                    [CostTerm::Tap, sacrifice()],
+                    SpellTiming::Instant,
+                    vec![],
+                    vec![
+                        Instruction::Kernel {
+                            node: kir::Search::library(
+                                you(),
+                                kir::Pred(vec![
+                                    kir::Atom::Type {
+                                        kind: CardKind::Land,
+                                    },
+                                    kir::Atom::BASIC,
+                                ]),
+                            )
+                            .put(
+                                [0, 1, 2],
+                                kir::Destination::Battlefield {
+                                    controller: you(),
+                                    tapped: true,
+                                    counters: vec![],
+                                    attacking: None,
+                                    face: kir::EntryFace::Front,
+                                    attached: None,
+                                    changes: vec![],
                                 },
-                                kir::Atom::BASIC,
-                            ]),
-                            maximum: Amount::fixed(1),
-                            to: kir::Destination::Battlefield {
-                                controller: you(),
-                                tapped: true,
-                                counters: vec![],
-                                attacking: None,
-                                face: kir::EntryFace::Front,
-                                attached: None,
-                                changes: vec![],
-                            },
-                            group: None,
-                            reveal: false,
+                            ),
+                            source_block: 0,
                         },
-                    },
-                    Verb::Shuffle { player: you() },
-                ],
-            )),
+                        Instruction::act(Verb::shuffle(you()), 0),
+                    ],
+                )],
+                ..PrintedAbilities::default()
+            }),
             &[
                 "{2}, {T}, Sacrifice this token: Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.",
             ],
@@ -614,6 +647,7 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
                     SpellTiming::Instant,
                     vec![],
                     [Verb::ChangeFace {
+                        to: kir::FaceTurn::Other,
                         what: kir::SetExpr::One {
                             object: kir::Ref::Source,
                         },
@@ -702,6 +736,141 @@ static ROWS: LazyLock<Vec<Row>> = LazyLock::new(|| {
             },
             &["{T}: Add {R} or {G}."],
         ),
+        // CR 111.10j.
+        row(
+            P::Cursed,
+            role(
+                "Cursed",
+                vec![kir::Change::SetPowerToughness {
+                    power: Some(Amount::fixed(1)),
+                    toughness: Some(Amount::fixed(1)),
+                }],
+            ),
+            &["Enchanted creature has base power and toughness 1/1."],
+        ),
+        // CR 111.10k.
+        row(
+            P::Monster,
+            role(
+                "Monster",
+                vec![
+                    gets(Amount::fixed(1)),
+                    kir::Change::AddKeywords {
+                        keywords: vec![KeywordAbility::Trample.into()],
+                    },
+                ],
+            ),
+            &["Enchanted creature gets +1/+1 and has trample."],
+        ),
+        // CR 111.10m.
+        row(
+            P::Royal,
+            role(
+                "Royal",
+                vec![
+                    gets(Amount::fixed(1)),
+                    kir::Change::AddKeywords {
+                        keywords: vec![KeywordAbility::Ward.into()],
+                    },
+                    has(TriggeredAbility::ward(
+                        Cost::of(Some(mana_cost(1).into()), vec![]).into(),
+                        0,
+                    )),
+                ],
+            ),
+            &["Enchanted creature gets +1/+1 and has ward {1}."],
+        ),
+        // CR 111.10n.
+        row(
+            P::Sorcerer,
+            role(
+                "Sorcerer",
+                vec![
+                    gets(Amount::fixed(1)),
+                    has(when(
+                        attacks(),
+                        None,
+                        Verb::PartitionLibraryTop {
+                            player: PlayerExpr::you(Context::Triggered),
+                            amount: Amount::fixed(1),
+                            destination: kir::LibraryPartitionDestination::Bottom,
+                        },
+                    )),
+                ],
+            ),
+            &["Enchanted creature gets +1/+1 and has “Whenever this creature attacks, scry 1.”"],
+        ),
+        // CR 111.10p.
+        row(
+            P::Virtuous,
+            role(
+                "Virtuous",
+                vec![gets(Amount::Count {
+                    set: kir::SetExpr::Matching {
+                        zone: kir::ZoneExpr::Battlefield,
+                        filter: kir::Pred(vec![
+                            kir::Atom::Type { kind: Enchantment },
+                            kir::Atom::ControlledBy {
+                                player: PlayerExpr::Is {
+                                    who: kir::Ref::Controller {
+                                        role: kir::ControllerRole::StaticController,
+                                    },
+                                },
+                            },
+                        ]),
+                    },
+                })],
+            ),
+            &["Enchanted creature gets +1/+1 for each enchantment you control."],
+        ),
+        // CR 111.10q.
+        row(
+            P::Wicked,
+            {
+                let mut wicked = role("Wicked", vec![gets(Amount::fixed(1))]);
+                wicked.abilities.triggered = vec![when(
+                    kir::EventPattern::self_dies(),
+                    None,
+                    Verb::LoseLife {
+                        player: PlayerExpr::opponents(Context::Triggered),
+                        amount: Amount::fixed(1),
+                    },
+                )];
+                wicked
+            },
+            &[
+                "Enchanted creature gets +1/+1.",
+                "When this token is put into a graveyard from the battlefield, each opponent loses 1 life.",
+            ],
+        ),
+        // CR 111.10r.
+        row(
+            P::YoungHero,
+            role(
+                "Young Hero",
+                vec![has(when(
+                    attacks(),
+                    Some(kir::Cond::Satisfies {
+                        object: kir::Ref::Source,
+                        filter: kir::Pred(vec![kir::Atom::Toughness {
+                            cmp: kir::Cmp::AtMost,
+                            value: Amount::fixed(3),
+                            base: false,
+                        }]),
+                    }),
+                    Verb::PutCounters {
+                        parts: vec![kir::CounterPart {
+                            on: kir::SetExpr::source(),
+                            counter: kir::CounterKind::PlusOnePlusOne,
+                            amount: Amount::fixed(1),
+                        }],
+                    },
+                ))],
+            ),
+            &[
+                "Enchanted creature has “Whenever this creature attacks, if its toughness is 3 or less, put a +1/+1 counter on it.”",
+            ],
+        ),
     ]
 });
 
@@ -758,6 +927,8 @@ fn token_definition(
     characteristics: Characteristics,
 ) -> Definition {
     Definition {
+        deck_limit: None,
+        prototype: None,
         layout: FaceLayout::Single,
         back_face: None,
         fused: None,
@@ -767,8 +938,8 @@ fn token_definition(
         only_from_graveyard: false,
         cast_restriction: None,
         face_down: None,
-        rebound: None,
         delve: false,
+        payment_link: None,
         spend_only: None,
         convoke: false,
         improvise: false,
@@ -797,6 +968,98 @@ fn token_definition(
             source_json: String::new(),
             abilities_json: String::new(),
         },
+    }
+}
+
+/// A permanent of one card type with no text, name or cost.
+pub(crate) fn bare_definition(
+    kind: CardKind,
+    subtype: Option<&str>,
+    size: Option<Quantity>,
+) -> Definition {
+    let characteristics = Characteristics {
+        kind,
+        additional_types: vec![],
+        subtypes: subtype.map(str::to_owned).into_iter().collect(),
+        all_creature_types: false,
+        basic: false,
+        legendary: false,
+        snow: false,
+        hybrid_mana: vec![],
+        no_mana_cost: true,
+        mana_cost: mana_cost(0),
+        mana_cost_x: 0,
+        colors: vec![],
+        color_identity: vec![],
+        power: size.clone(),
+        toughness: size,
+        loyalty: None,
+        front_face_mana_value: None,
+    };
+    token_definition(String::new(), String::new(), characteristics)
+}
+
+/// CR 111.10j-r: a colorless Aura Role that enchants a creature, which has
+/// `changes` while it does.
+fn role(name: &str, changes: Vec<kir::Change>) -> TokenRecipe {
+    let creatures = kir::Pred::creatures();
+    TokenRecipe {
+        name: Some(name.into()),
+        enchant: Some(creatures.clone()),
+        ..TokenRecipe::of(CardKind::Enchantment, &["Aura", "Role"]).with(PrintedAbilities {
+            static_abilities: vec![StaticAbility {
+                functioning_zone: FunctioningZone::Battlefield,
+                effect: StaticEffect::Continuous(kir::Lasting {
+                    hold: kir::Open {
+                        scope: kir::Scope::attached(creatures),
+                        condition: None,
+                    },
+                    changes,
+                }),
+            }],
+            ..PrintedAbilities::default()
+        })
+    }
+}
+
+/// "Gets +N/+N."
+fn gets(each: Amount) -> kir::Change {
+    kir::Change::PowerToughness {
+        power: each.clone(),
+        toughness: each,
+    }
+}
+
+/// "Has '[ability]'."
+fn has(ability: TriggeredAbility) -> kir::Change {
+    kir::Change::GrantAbility {
+        ability: kir::GrantedAbility::Triggered(ability),
+    }
+}
+
+fn attacks() -> kir::EventPattern {
+    kir::EventPattern::Attacks {
+        attacker: kir::Pred::source(),
+        defender: None,
+    }
+}
+
+/// "When [pattern], if [so], [verb]."
+fn when(pattern: kir::EventPattern, so: Option<kir::Cond>, verb: Verb) -> TriggeredAbility {
+    TriggeredAbility {
+        chapter: None,
+        modal: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition: TriggerCondition::Event {
+            pattern,
+            intervening_if: so,
+            match_if: None,
+            once_each_turn: false,
+            action_once_each_turn: false,
+            turn: None,
+        },
+        program: SpellProgram::instructions(SpellTiming::Instant)
+            .with_instructions([Instruction::act(verb, 0)]),
     }
 }
 
@@ -841,9 +1104,9 @@ fn mana(
 /// CR 106.6, 111.10h: "{T}: Add {C}. This mana can't be spent to cast a
 /// nonartifact spell."
 fn powerstone_mana() -> PrintedAbilities {
-    let nonartifact = kir::Pred(vec![kir::Atom::NotType {
+    let nonartifact = kir::Pred(vec![kir::Atom::isnt(kir::Atom::Type {
         kind: CardKind::Artifact,
-    }]);
+    })]);
     let forbid = vec![ManaPurchase::spell(nonartifact)];
     mana(
         [CostTerm::Tap],

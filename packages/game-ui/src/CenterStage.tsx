@@ -150,17 +150,15 @@ export interface StageChoose {
 }
 
 /** The cards as they stand in one line of several rows: one that changes row keeps its place, so
- * the buttons under the others never move. New cards stand row by row, as do the
- * cards of a row whose own order changed (or that a drag holds), in the places that row has. */
-function standing(was: { readonly ids: readonly string[]; readonly placement: LibraryPlacement } | null, rows: readonly (readonly [LibraryRow, readonly string[]])[], held: string | undefined): readonly string[] {
+ * the buttons under the others never move. New cards stand row by row; the cards of a
+ * row always stand in its order, in the places that row has. */
+function standing(was: readonly string[], rows: readonly (readonly [LibraryRow, readonly string[]])[]): readonly string[] {
   const all = rows.flatMap(([, ids]) => ids);
-  if (!was || was.ids.length !== all.length || !all.every((id) => was.ids.includes(id))) return all;
-  return rows.reduce((line, [row, ids]) => {
-    const before = was.placement[row.id] ?? [];
-    if (row.id !== held && (before.join() === ids.join() || before.length !== ids.length || !ids.every((id) => before.includes(id)))) return line;
+  if (was.length !== all.length || !all.every((id) => was.includes(id))) return all;
+  return rows.reduce((line, [, ids]) => {
     let next = 0;
     return line.map((id) => ids.includes(id) ? ids[next++]! : id);
-  }, was.ids);
+  }, was);
 }
 
 const NO_ROWS: readonly LibraryRow[] = [];
@@ -258,9 +256,9 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   // cards stood before this commit moves them. Only a change of order moves
   // them: the stage settling in or resizing does not.
   const painted = useRef<{ cards: Map<string, DOMRect>; ghost: { id: string; rect: DOMRect } | null } | null>(null);
-  const stood = useRef<{ readonly ids: readonly string[]; readonly placement: LibraryPlacement } | null>(null);
-  const line = choose || grouped ? [] : standing(stood.current, listed, drag?.moved && drag.row);
-  useLayoutEffect(() => { stood.current = { ids: line, placement }; });
+  const stood = useRef<readonly string[]>([]);
+  const line = choose || grouped ? [] : standing(stood.current, listed);
+  useLayoutEffect(() => { stood.current = line; });
   const order = choose ? choose.ids.join() : !grouped ? line.join() : listed.map(([row, ids]) => `${row.id}:${ids.join()}`).join('|');
   const ordered = useRef(order);
   const element = box.current;
@@ -318,8 +316,9 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   function put(id: string, row: LibraryRow, at?: number) {
     if (busy || !room(row, id)) return;
     const next: Record<string, string[]> = Object.fromEntries(rows.map((r) => [r.id, (placement[r.id] ?? []).filter((x) => x !== id)]));
-    const list = next[row.id]!;
-    list.splice(at ?? list.length, 0, id);
+    // A card that changes row comes between those it stands between, so the places read from left to right.
+    const list = next[row.id]!, after = line.slice(line.indexOf(id)).find((x) => list.includes(x));
+    list.splice(at ?? (after ? list.indexOf(after) : list.length), 0, id);
     refocus.current = id;
     onChange(next);
     announce(next, id);
@@ -441,6 +440,8 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const told = (shown: PlayCard) => textOnly(shown) && !shown.onStack?.targets?.length && shown.onStack?.lines?.join(' · ') === shown.face.text;
   const noted = stacked && !list && !(choose ? choose.ids : listed.flatMap(([, ids]) => ids)).every((id) => !owners && told(card(id)));
 
+  // Some of the cards go to the first row: those are the picks, the rest stay where they are.
+  const some = rows.length > 1 && rows[0]!.max !== undefined;
   const asMenu = rows.length > PICK_BUTTONS || (trio && menus);
   const entry = (id: string, shown: PlayCard, at: string) => <>
     <span className={styles.place}>{at}</span>
@@ -449,7 +450,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
   const item = (id: string, row: LibraryRow | null, index: number, lower: boolean) => {
     const shown = card(id), ordered = !!row?.ordered && !single, picks = row && !fixed && !whole && rows.length > 1;
     const chosen = !!choose?.chosen.includes(whole ? row!.id : id), off = !!choose?.off?.has(id), line = noted ? stackLine(shown) : null, describedBy = choose && noted ? `${notes}${id}` : undefined;
-    return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined}
+    return <div key={id} className={styles.item} data-stage-card={id} data-lower={lower || undefined} data-picked={some && lower || undefined}
       data-dragging={drag?.moved && drag.id === id || undefined} data-off={off || undefined}>
       {row && !fixed && !grouped && !list && <span className={styles.place} data-stage-words="">{place(row, index)}</span>}
       <button type="button" className={list ? styles.entry : styles.card} data-face="" data-leaves-space={choose && !chosen ? undefined : ''} data-text={textOnly(shown) || undefined} data-chosen={chosen || undefined}
@@ -515,7 +516,7 @@ export function CenterStage({ title, source, detail, card, copies = () => 1, onS
     </div> : <div className={styles.row} role="group" aria-label={title}>
       {choose ? choose.ids.map((id) => item(id, null, 0, false)) : line.map((id) => {
         const row = rowOf(id);
-        return item(id, row, placement[row.id]!.indexOf(id), row !== rows[0]);
+        return item(id, row, placement[row.id]!.indexOf(id), (row !== rows[0]) !== some);
       })}
     </div>}
     <span className={styles.said} role="status" aria-live="polite">{said}</span>

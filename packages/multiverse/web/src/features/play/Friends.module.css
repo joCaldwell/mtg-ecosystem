@@ -1,0 +1,42 @@
+.invite { margin-inline-start: auto; }
+.invite + button { margin-inline-start: 0; }
+.server, .link, .renew { display: flex; align-items: center; gap: var(--s-3); }
+.link input { flex: 1; min-inline-size: 0; }
+.renew { justify-content: space-between; color: var(--muted); font-size: var(--text-sm); }
+.renew button { flex: none; }
+.seats { display: flex; justify-content: center; gap: var(--s-7); margin-block: var(--s-6); }
+.seats > div { display: grid; align-content: start; justify-items: center; gap: var(--s-2); width: 7.5rem; }
+.seats > div > span:first-child, .open { --avatar-size: 4.25rem; font-size: var(--text-xl); }
+.seats small { color: var(--muted); font-size: var(--text-xs); }
+.open { width: var(--avatar-size); height: var(--avatar-size); border-radius: 50%; background: var(--surface); display: grid; place-items: center; color: var(--muted); }
+.wait { position: absolute; inset: 0; z-index: -1; display: grid; place-items: center; --avatar-size: 5.5rem; font-size: var(--text-2xl); }
+.wait .open { background: var(--raised); }
+.friends .person { max-width: calc(100% - 2.75rem); white-space: normal; flex-wrap: wrap; overflow-wrap: anywhere; }
+.friends .who { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.friends[data-layout="gallery"] div:has(> .viewDeck) .person { max-width: calc(100% - 7.5rem); }
+@container (max-width: 72rem) {
+  .friends[data-layout="gallery"] div:has(> .viewDeck) .person { max-width: calc(100% - 2.75rem); }
+  .friends[data-layout="gallery"] .viewDeck { width: var(--h-md); padding-inline: 0; justify-content: center; }
+  .friends[data-layout="gallery"] .viewDeck span { display: none; }
+}
+.friends .detail { display: inline-flex; align-items: center; gap: var(--s-2); font-weight: 400; }
+.friends[data-layout="list"] .person { width: 9rem; flex: none; flex-direction: column; align-items: start; }
+@container (max-width: 45rem) {
+  .friends[data-layout="list"] .person { width: 6rem; }
+  .friends .person { max-width: 50%; }
+}
+.footer { display: grid; gap: var(--s-4); }
+.footer p { margin: 0; color: var(--text-soft); font-size: var(--text-sm); }
+.cards h3 { margin: var(--s-4) 0; font-size: var(--text-md); }
+.cards:first-child h3 { margin-top: 0; }
+.cards ul { list-style: none; margin: 0; padding: 0; columns: 15rem; column-gap: var(--s-6); }
+.cards li { break-inside: avoid; padding-block: var(--s-1); }
+.cards span { color: var(--muted); margin-inline-end: var(--s-2); }
+@container (max-width: 61rem) {
+  .invite { margin-inline-start: 0; }
+}
+
+.lands { margin: 0; padding: 0; list-style: none; }
+.lands li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto 7rem; align-items: center; gap: var(--s-3); padding-block: var(--s-4); }
+.lands li > span { color: var(--text-soft); }
+.lands strong { overflow-wrap: anywhere; }

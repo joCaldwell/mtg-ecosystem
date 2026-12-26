@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { PlayCard } from '@multiverse/game-ui';
-import type { DecisionCompletion, DecisionRequest } from '../../decisions/controls.ts';
+import type { DecisionContext, DecisionCompletion, DecisionRequest } from '../../decisions/controls.ts';
 import type { AutopilotAsk, AutopilotResult, PassStops, Pilot, PilotStatus } from '../../decisions/payment.ts';
-import { addYield, autoPassStep, dropRule, eitherStops, hostPassStops, hostYield, putRule, sawAim, stackAims, type HeldPasses, type PassRule, type PriorityStops, type PriorityYield, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, askedBefore, autoPassStep, dropRule, eitherStops, hostPassStops, hostYield, putRule, sawAim, stackAims, type HeldPasses, type AnswerRule, type PriorityStops, type PriorityYield, type TriggerKey, type TriggerRule } from '../../decisions/priority-stops.ts';
 import { emptyTableDraft, offeredPass, tableAnswer, type TableDraft } from '../../decisions/table-choice.ts';
 import type { CommandSnapshot } from '../../session/command.ts';
 import type { PrintedSource, View } from '../../presentation/live-printings.ts';
 import type { PassOffer } from './LiveBar.tsx';
 import { liveThumb } from './live-media.tsx';
-import { emptyLook, libraryCards } from '../../decisions/library-view.ts';
+import { emptyLook, emptySearch, libraryCards } from '../../decisions/library-view.ts';
+import { usedOpeningHand } from './company.ts';
 import { canonical, nothingToChoose, paymentOf, sourceName, spendsItself, type Move, type TableRules } from './live-table-model.ts';
 import { useCtrlHeld } from './your-move.ts';
 
@@ -21,6 +22,8 @@ export interface LiveAutopilotInput {
   readonly view: View;
   readonly request: DecisionRequest | null;
   readonly asked: DecisionRequest | null;
+  /** What the open question says and is from. */
+  readonly context: DecisionContext | null | undefined;
   readonly current: boolean;
   readonly command: CommandSnapshot;
   readonly stops: PriorityStops;
@@ -45,6 +48,8 @@ export interface LiveAutopilotInput {
   readonly onYield?: (() => void) | undefined;
   /** Initial branched decision token held against auto-pass on mount. */
   readonly holdDecisionToken?: string | undefined;
+  /** Other people play too: each confirms their opening hand once. */
+  readonly shared: boolean;
 }
 
 /** Stops, rules, yields and host autopilot exchanges for the live table.
@@ -53,8 +58,8 @@ export interface LiveAutopilotInput {
  * host's per-seat status, warns on floating mana, and asks the host to
  * answer only the decision token that status judged. */
 export function useLiveAutopilot({
-  view, request, asked, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
-  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield, holdDecisionToken,
+  view, request, asked, context, current, command, stops, rules, onRulesChange, held, onHeldChange, manaWarning, pilot, printed, cardAt,
+  requestKey, passKey, inFlight, move, send, respond, sendingPass, onPassed, onYield, holdDecisionToken, shared,
 }: LiveAutopilotInput) {
   const [yields, setYields] = useState<readonly PriorityYield[]>(held?.yields ?? []);
   const ruleList = useMemo(() => [...rules.game, ...rules.every], [rules]);
@@ -174,14 +179,16 @@ export function useLiveAutopilot({
   const sent = useRef(new Set<string>());
   // A pick with nothing to choose has one answer, none: the client gives it
   // once and shows no step. Core still asks every seat about opening-hand
-  // actions (CR 103.6) so no seat learns who holds one.
+  // actions (CR 103.6) so no seat learns who holds one; between people each
+  // confirms once, or their quick answers would tell.
   // A look that took in cards waits, though none may be taken: they are seen.
   // The Pay the player last said: the payment and the step it was said at.
   const [saidPay, setSaidPay] = useState<{ readonly payment: string; readonly token: string } | null>(null);
   const spending = saidPay && request && request.player === view.viewer ? spendsItself(request, saidPay.payment) : null;
   const sayPay = (at: DecisionRequest | null) => setSaidPay(at && { payment: paymentOf(at), token: at.token });
   const forced = !hostPass && !!request && request.player === view.viewer && (!!spending || (nothingToChoose(request)
-    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length)));
+    && !(shared && request.reason.reason === 'opening_hand_action' && !usedOpeningHand(view))
+    && !(emptyLook(request) && libraryCards(view, (id) => !!cardAt(id)).length) && !emptySearch(request, view, (id) => !!cardAt(id)).length));
   // A search that finds nothing says so for a moment before it is answered.
   const fruitless = forced && request.reason.reason === 'search_library';
   const [read, setRead] = useState('');
@@ -210,9 +217,12 @@ export function useLiveAutopilot({
   const stackKeys = pilotStatus && pilotStatus.stack.length === stackIds.length
     && pilotStatus.stack.every((entry, i) => (entry.id ?? null) === stackIds[i]) ? pilotStatus.stack.map((entry) => entry.key ?? null) : null;
   const topKey = stackKeys?.at(-1) ?? null;
-  /** A trigger's name for its rule: the rule's label, or its source card or token. */
-  const ruleName = (key: TriggerKey, card: PlayCard | undefined, token?: string) => key.origin === 'rule' ? key.label
-    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? token ?? 'Trigger';
+  /** Different effects of the same designation have separate pass rules. */
+  const ruleName = (key: TriggerKey, card: PlayCard | undefined, kept?: string) => {
+    const name = sourceName(card?.face.name) ?? kept;
+    if (key.origin === 'rule') return name ? `${name} — ${key.label}` : key.label;
+    return printed.get(key.oracle)?.name ?? name ?? 'Trigger';
+  };
   const [warning, setWarning] = useState<{ key: string; go: () => void } | null>(null);
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -276,11 +286,23 @@ export function useLiveAutopilot({
     respond(spending ? { answer: 'pay', pay: spending } : tableAnswer(asked, emptyTableDraft(asked)));
     sendingPass.current = false;
   });
-  const saveRule = (rule: PassRule, keep: 'game' | 'every') => onRulesChange?.({
-    ...rules, every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule.key),
-    game: keep === 'game' ? putRule(rules.game, rule) : dropRule(rules.game, rule.key),
+  const withRule = (rule: TriggerRule, keep: 'game' | 'every'): TableRules => ({
+    ...rules, every: keep === 'every' ? putRule(rules.every, rule) : dropRule(rules.every, rule),
+    game: keep === 'game' ? putRule(rules.game, rule) : dropRule(rules.game, rule),
   });
-  const removeRule = (key: TriggerKey) => onRulesChange?.({ ...rules, every: dropRule(rules.every, key), game: dropRule(rules.game, key) });
+  const saveRule = (rule: TriggerRule, keep: 'game' | 'every') => onRulesChange?.(withRule(rule, keep));
+  const removeRule = (rule: Parameters<typeof dropRule>[1]) => onRulesChange?.({ ...rules, every: dropRule(rules.every, rule), game: dropRule(rules.game, rule) });
+  // "Always" on the bar: the open question again asks what an earlier trigger did.
+  const again = pilot && onRulesChange && !full && asked && passKey === requestKey ? askedBefore(pilotStatus?.questions, topId, context, asked) : null;
+  const always = again && { name: ruleName(again.key, topCard), ...again };
+  /** Answers this and every later such question of this game: the host gives this answer too. */
+  const takeAnswer = (rule: AnswerRule) => {
+    const next = withRule(rule, 'game');
+    onRulesChange?.(next);
+    setSettled(stops);
+    if (!asked || passKey !== requestKey || command.phase !== 'ready') return;
+    answerBy(asked.token, passKey, hostPassStops(stops, yields, [...next.game, ...next.every], full, next.mutes));
+  };
   // Taking a yield passes this decision now, even at a forced stop (the
   // valve, Ctrl, Full control, cleanup); only later forced stops interrupt it.
   const takeYield = (y: PriorityYield) => {
@@ -317,7 +339,7 @@ export function useLiveAutopilot({
     yields, setYields, ruleList, full, fullTurn, setFullTurn, unchecked, hostStops, hostKey, hostSent, resend, exchange, waiting, pushStops, settleStops, flushStops, paying,
     pilotStatus, verdict, askState, passIndex, step, forcing, fruitless, passing, skipping, saidPay, spending, sayPay,
     topEntry, topId, topCard, topSource, stackIds, stackKeys, ruleName,
-    warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, takeYield, offers, canYield,
+    warn, dialog, keepMana, emptying, clearWarn: () => setWarning(null), passNow, saveRule, removeRule, always, takeAnswer, takeYield, offers, canYield,
   };
 }
 

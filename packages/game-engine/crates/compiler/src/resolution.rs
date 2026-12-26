@@ -30,12 +30,11 @@ pub(crate) use vocabulary::{
     ResolvedRef, SpanSegment, StepEntry,
 };
 pub(super) use vocabulary::{
-    BlockResolutionSpans, LitBullet, LitSelection, PlayerRelation, RefEntryDerived,
+    BlockResolutionSpans, LitBullet, LitSelection, Past, PlayerRelation, RefEntryDerived,
     RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRefAnnouncedX,
     ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController, ResolvedRefEventObject,
-    ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource, ResolvedRefSourceSuccessor,
-    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate,
-    SpanSegmentFields, SpanSegmentTrivia, StepResultRole,
+    ResolvedRefEventPlayer, ResolvedRefSource, ResolvedRefSpellTarget, ResolvedRefTarget,
+    ResolvedRefTogether, SpanCertificate, SpanSegmentFields, SpanSegmentTrivia,
 };
 
 /// The verified resolution of a card, with a selected face's printed blocks.
@@ -50,7 +49,20 @@ pub(super) fn closed_subtrees(ability: &ast::Ability) -> Vec<String> {
     let one = closed_rider(ability).or_else(|| closed_activation_clause(ability));
     let mut closed = closed_declaration_costs(ability);
     closed.extend(one.map(str::to_owned));
+    ability.visit_operands(|path, node| {
+        if matches!(node, ast::AbilityNode::Object(ast::ObjectRef::It(_))) && names_spell_cast(path)
+        {
+            closed.push(path.to_owned());
+        }
+    });
     closed
+}
+
+/// CR 118.9, 202.3: whether "it" at `path` is the spell cast, in "pay life
+/// equal to its mana value rather than pay its mana cost". Only the price
+/// names that spell, and it is read whole.
+pub(crate) fn names_spell_cast(path: &str) -> bool {
+    path.contains("/permission/alternativeCost/costs/") && path.ends_with("/amount/of")
 }
 
 /// CR 605.1a: "if it isn't a mana ability" on an "activates an ability"
@@ -198,7 +210,7 @@ impl Resolution {
         for (block, ability) in blocks.iter().zip(typed) {
             for entry in &block.refs {
                 if let RefEntry::Derived(d) = entry
-                    && matches!(&*d.derived.of, ResolvedRef::LinkedResult(_))
+                    && matches!(&*d.derived.of, ResolvedRef::Past(Past::Linked { .. }))
                 {
                     return Err(unsupported(
                         "resolution",
@@ -241,7 +253,7 @@ impl Resolution {
                 _ => continue,
             };
             // CR 607.2a: a card "exiled with this" is never the source.
-            let linked = crate::compose::linked_exile::read_operands(abilities, index);
+            let linked = crate::compose::links::read_operands(abilities, index);
             if !source_exclusions::proved(kind, ability, block, &linked) {
                 return Err(unsupported(
                     "resolution",
@@ -265,16 +277,10 @@ impl Resolution {
             let operands = typed.get(index).map(reference_operands).unwrap_or_default();
             let mut closed = typed
                 .get(index)
-                .map(crate::compose::attached_player::whole_operands)
+                .map(crate::rules::cast_keyword_operands)
                 .unwrap_or_default();
-            closed.extend(
-                typed
-                    .get(index)
-                    .map(crate::rules::cast_keyword_operands)
-                    .unwrap_or_default(),
-            );
             closed.extend(typed.get(index).map(closed_subtrees).unwrap_or_default());
-            closed.extend(crate::compose::linked_exile::read_operands(typed, index));
+            closed.extend(crate::compose::links::read_operands(typed, index));
             if let Some(path) = operands.iter().find(|p| {
                 !resolved.contains(p.as_str()) && !closed.iter().any(|r| p.starts_with(r))
             }) {
@@ -356,8 +362,7 @@ impl Resolution {
                     *scope = Some(at.clone()).filter(|at| !at.is_empty());
                 }
                 match reference {
-                    Some(ResolvedRef::StepResult(result)) => _ = strip(&mut result.step),
-                    Some(ResolvedRef::LinkedResult(result)) => _ = strip(&mut result.step),
+                    Some(ResolvedRef::Past(past)) => _ = past.path_mut().map(strip),
                     Some(ResolvedRef::BoundVar(binding)) => _ = strip(&mut binding.id),
                     _ => {}
                 }
@@ -450,7 +455,7 @@ impl Resolution {
         let blocks = self.blocks()?;
         let mut canonical = typed.to_vec();
         for (index, ability) in canonical.iter_mut().enumerate() {
-            let linked = crate::compose::linked_exile::read_operands(typed, index);
+            let linked = crate::compose::links::read_operands(typed, index);
             let block = blocks.get(index).ok_or_else(|| {
                 unsupported("resolution", "resolution does not cover the AST blocks")
             })?;
@@ -559,9 +564,7 @@ impl Resolution {
             .ok_or_else(|| invalid("resolution", "missing block"))?;
         Ok(block.refs.iter().find_map(|entry| match entry {
             RefEntry::Ref(r) if r.path == path && r.scope.is_none() => match &*r.r#ref {
-                ResolvedRef::StepResult(p) if p.role == vocabulary::StepResultRole::Objects => {
-                    Some(p.step.as_str())
-                }
+                ResolvedRef::Past(Past::Step(at)) => Some(at.as_str()),
                 _ => None,
             },
             _ => None,
@@ -588,8 +591,9 @@ impl Resolution {
         // Both rows are one ability's: the block's, or one quoted ability's.
         Ok(match only(from) {
             Some(RefEntry::Ref(r)) => r.scope == payer.scope && r.r#ref == payer.r#ref,
-            Some(RefEntry::Evaluated(_)) => matches!(&*payer.r#ref, ResolvedRef::StepResult(p)
-                if p.step == from && p.role == vocabulary::StepResultRole::Selection),
+            Some(RefEntry::Evaluated(_)) => {
+                matches!(&*payer.r#ref, ResolvedRef::Past(Past::Picked(at)) if at == from)
+            }
             _ => false,
         })
     }
@@ -603,6 +607,7 @@ impl Resolution {
         ability: &ast::Ability,
         path: &str,
         context: kir::Context,
+        member: impl Fn(&str) -> Option<u32>,
     ) -> Result<Option<kir::PlayerExpr>, Failure> {
         let block = self
             .blocks()?
@@ -626,8 +631,8 @@ impl Resolution {
         let of = format!("{path}/of");
         // CR 608.2h: the explicit reference and a cost's derived payer
         // must identify the same object, measured at resolution.
-        let controller = |reference: &ResolvedRef| {
-            let object = match reference {
+        let named = |reference: &ResolvedRef| {
+            Some(match reference {
                 ResolvedRef::Target(t) => kir::Ref::Target {
                     slot: u32::try_from(t.slot).ok()?,
                     member: None,
@@ -640,9 +645,14 @@ impl Resolution {
                 ResolvedRef::EventStackObject(_) if kind == BlockKind::Triggered => {
                     kir::Ref::EventStackObject
                 }
+                ResolvedRef::BoundVar(b) => kir::Ref::BoundVar { id: member(&b.id)? },
                 _ => return None,
-            };
-            Some(kir::PlayerExpr::ControllerOf { object })
+            })
+        };
+        let controller = |reference: &ResolvedRef| {
+            Some(kir::PlayerExpr::ControllerOf {
+                object: named(reference)?,
+            })
         };
         Ok(block.refs.iter().find_map(|entry| match entry {
             // The account names no scope for an evaluated player; its path is
@@ -687,6 +697,15 @@ impl Resolution {
                     && d.derived.relation == vocabulary::PlayerRelation::Controller =>
             {
                 controller(&d.derived.of)
+            }
+            RefEntry::Derived(d)
+                if d.path == path
+                    && in_scope(&d.scope)
+                    && d.derived.relation == vocabulary::PlayerRelation::Owner =>
+            {
+                Some(kir::PlayerExpr::OwnerOf {
+                    object: named(&d.derived.of)?,
+                })
             }
             _ => None,
         }))
@@ -807,7 +826,6 @@ pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
         Role::DrawingPlayer => "draws",
         Role::DefendingPlayer => "defending-player",
         Role::AttackingPlayer => "attacking-player",
-        Role::AttackingOpponent => "attacking-opponent",
         Role::ControllerOfEventObject => "controller-of-event-object",
         Role::ActivePlayer => "active-player",
         Role::TargetingPlayer => "targeting-player",

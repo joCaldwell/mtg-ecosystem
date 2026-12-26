@@ -11,7 +11,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::Binder;
-use super::super::ability_layers::{StaticKey, first_layer};
+use super::super::ability_layers::{HeldStatic, Maker, StaticKey, first_layer};
 use super::super::*;
 use mtg_contracts::kir::{
     Change, ChangeOp, Cond, Lasting, Layer, Open, Scope, SubtypeFamily, SubtypesValue, Supertype,
@@ -227,12 +227,11 @@ fn type_changes(changes: &[Change]) -> Vec<Cow<'_, Change>> {
 /// with none chosen that change is left out.
 fn static_effect<'a>(
     txn: &RulesTxn,
-    source: &'a Object,
-    key: StaticKey,
+    held: HeldStatic<'a>,
     lasting: &'a Lasting<Open>,
     made: usize,
 ) -> Eff<'a> {
-    let kept = txn.kept(source);
+    let kept = txn.kept(held.maker);
     let mut changes = type_changes(&lasting.changes);
     changes.retain_mut(|change| {
         let Change::Subtypes {
@@ -257,16 +256,11 @@ fn static_effect<'a>(
         true
     });
     Eff {
-        order: (
-            source.keyword_timestamp.unwrap_or(0),
-            0,
-            source.keyword_rank,
-            made,
-        ),
+        order: (held.time, 0, held.maker.rank(), made),
         changes,
         kind: EffKind::Static {
-            key,
-            source,
+            key: held.key,
+            source: held.maker,
             affects: &lasting.hold.scope,
             condition: lasting.hold.condition.as_ref(),
         },
@@ -302,14 +296,9 @@ pub(in crate::engine) enum EffKind<'a> {
     Resolved {
         targets: Vec<ObjectId>,
     },
-    Emblem {
-        owner: PlayerId,
-        key: StaticKey,
-        affects: &'a Scope,
-    },
     Static {
         key: StaticKey,
-        source: &'a Object,
+        source: Maker<'a>,
         affects: &'a Scope,
         condition: Option<&'a Cond>,
     },
@@ -347,6 +336,11 @@ pub(in crate::engine) struct GlobalTypes {
     pub(in crate::engine) zoned: bool,
 }
 impl GlobalTypes {
+    /// Whether the static `key` applied to any permanent in layer 4.
+    pub(in crate::engine) fn applied(&self, key: StaticKey) -> bool {
+        (self.entries.values()).any(|entry| entry.applied.contains(&key))
+    }
+
     pub(in crate::engine) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -491,6 +485,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         && !summary.unresolved
         && !summary.layer_type
         && !summary.bestowed
+        && !summary.reconfigured
         && !summary.zoned_continuous
     {
         return Ok(GlobalTypes {
@@ -524,26 +519,6 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
             });
         }
     }
-    // CR 114.4, 613.7a: independent command-zone effects participate in
-    // the same timestamp and dependency order as other type changes.
-    for (emblem, key, effect) in txn.emblem_statics()? {
-        if let mtg_contracts::kir::StaticEffect::Continuous(mtg_contracts::kir::Lasting {
-            hold: mtg_contracts::kir::Open { scope: affects, .. },
-            changes,
-        }) = effect
-            && first_layer(changes) == Some(Layer::Type)
-        {
-            effects.push(Eff {
-                order: (emblem.timestamp, 0, 0, effects.len()),
-                changes: type_changes(changes),
-                kind: EffKind::Emblem {
-                    owner: emblem.owner,
-                    key,
-                    affects,
-                },
-            });
-        }
-    }
     if summary.bestowed {
         for card in txn.static_source_index() {
             let Some(aura) = (txn.state.rules.objects.get(card))
@@ -559,10 +534,34 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
             });
         }
     }
+    // CR 702.151b, 613.7e: it starts as the Equipment is attached.
+    if summary.reconfigured {
+        for card in txn.static_source_index() {
+            let Some(equipment) = (txn.state.rules.objects.get(card))
+                .filter(|o| o.reconfigured && o.present_on_battlefield())
+            else {
+                continue;
+            };
+            effects.push(Eff {
+                order: (
+                    equipment.attachment_timestamp.unwrap_or(0),
+                    0,
+                    0,
+                    effects.len(),
+                ),
+                changes: vec![Cow::Owned(Change::RemoveCardTypes {
+                    kinds: vec![CardKind::Creature],
+                })],
+                kind: EffKind::Resolved {
+                    targets: vec![equipment.id],
+                },
+            });
+        }
+    }
     let mut zoned = false;
     let mut defining = vec![];
-    for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous(lasting) = effect else {
+    for held in txn.own_statics(None, false) {
+        let Some(lasting) = held.lasting() else {
             continue;
         };
         let zone = lasting.hold.scope.zone();
@@ -575,7 +574,7 @@ fn compute_global_types(txn: &RulesTxn) -> Result<GlobalTypes, String> {
         if first_layer(&lasting.changes) != Some(Layer::Type) {
             continue;
         }
-        let effect = static_effect(txn, source, key, lasting, effects.len());
+        let effect = static_effect(txn, held, lasting, effects.len());
         match lasting.defines() {
             true => defining.push(effect),
             false => effects.push(effect),
@@ -625,15 +624,15 @@ fn off_battlefield_types(
     seed: Option<&Characteristics>,
 ) -> Result<Option<Entry>, String> {
     let mut effects: Vec<Eff<'_>> = vec![];
-    for (source, key, effect) in txn.indexed_battlefield_statics(None) {
-        let StaticEffect::Continuous(lasting) = effect else {
+    for held in txn.own_statics(None, false) {
+        let Some(lasting) = held.lasting() else {
             continue;
         };
         let zone = lasting.hold.scope.zone();
         if first_layer(&lasting.changes) == Some(Layer::Type)
             && zone.is_some_and(|zone| zone_reaches(zone, target))
         {
-            effects.push(static_effect(txn, source, key, lasting, effects.len()));
+            effects.push(static_effect(txn, held, lasting, effects.len()));
         }
     }
     // It became an Aura as it became a spell, after every permanent.
@@ -704,42 +703,34 @@ fn layer4_application(
         // CR 611.2c: fixed as the effect began.
         EffKind::Resolved { targets } => targets.clone(),
         EffKind::Bestowed { object } => vec![*object],
-        // CR 114.4, 613.8: the checked scope is re-read with the other
-        // layer-4 effects, with the emblem's owner as "you" (CR 109.5).
-        EffKind::Emblem {
-            owner,
-            affects: Scope::Matching { filter, zone, .. },
-            ..
-        } => in_zone(txn, state, zone, |target| {
-            txn.static_predicate(filter, effects::Holder::resolved(*owner), &told(target)?)
-        })?,
-        EffKind::Emblem { .. } => return Err("emblem static outside its admitted form".into()),
         EffKind::Static { source, .. }
-            if state.entries.get(&source.id).is_some_and(|e| e.removed) =>
+            if (source.id())
+                .is_some_and(|id| state.entries.get(&id).is_some_and(|e| e.removed)) =>
         {
             return Ok(vec![]);
         }
         EffKind::Static {
             source, condition, ..
         } if let Some(condition) = condition
-            && !txn.evaluate_condition(&Binder::holding(source, at), condition)? =>
+            && !txn.evaluate_condition(&Binder::holding(*source, at), condition)? =>
         {
             return Ok(vec![]);
         }
         EffKind::Static {
             source, affects, ..
         } => match affects {
-            Scope::Source => vec![source.id],
+            Scope::Source => source.id().into_iter().collect(),
             // CR 301.5f, 303.4m: "enchanted creature" is whatever the source
             // is attached to, so the noun is no test and nothing it reads
             // makes the effect wait (CR 613.8a).
             Scope::Matching { .. } if let Some(rest) = affects.attachment() => source
-                .attached_to
+                .object()
+                .and_then(|source| source.attached_to)
                 .and_then(AttachmentHost::object)
                 .and_then(|t| txn.current(t).ok())
                 .filter(|t| t.present_on_battlefield())
                 .map(|target| {
-                    let matches = txn.attachment_matches(rest, source, &told(target)?)?;
+                    let matches = txn.attachment_matches(rest, *source, &told(target)?)?;
                     Ok::<_, String>(matches.then_some(target.id))
                 })
                 .transpose()?
@@ -747,7 +738,7 @@ fn layer4_application(
                 .into_iter()
                 .collect(),
             Scope::Matching { zone, .. } => in_zone(txn, state, zone, |target| {
-                txn.static_matches(affects, source, &told(target)?)
+                txn.static_matches(affects, *source, &told(target)?)
             })?,
         },
     };
@@ -807,7 +798,7 @@ fn apply_layer4_effect(
         match &effect.kind {
             EffKind::Resolved { .. } => {}
             EffKind::Bestowed { .. } => become_aura(&mut entry.facts, printed),
-            EffKind::Emblem { key, .. } | EffKind::Static { key, .. } => entry.applied.push(*key),
+            EffKind::Static { key, .. } => entry.applied.push(*key),
         }
     }
     Ok(())

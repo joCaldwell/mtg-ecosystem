@@ -1,7 +1,6 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use crate::{ManaPurchase, ManaTest};
 use std::borrow::Cow;
 
 mod amounts;
@@ -10,7 +9,6 @@ mod continuous;
 mod damage;
 mod entry;
 mod grants;
-mod play;
 mod replacement;
 mod scopes;
 mod spells;
@@ -26,38 +24,27 @@ pub use combat::{
 };
 use continuous::{validate_continuous, validate_define_power_toughness};
 use damage::damage_event_valid;
-pub use damage::{
-    DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount,
-    damage_source_pred_valid,
-};
+pub use damage::{DamageDealer, DamageEvent, DamageKindFilter, EventRecipients, PreventionAmount};
 use entry::validate_entry;
-pub use entry::{EntryCopyCounter, entry_counter_kind, entry_tap_filter};
-pub(super) use entry::{answers_linked, words_linked};
-pub(super) use entry::{entry_pred, granted_entry_supported};
-pub(super) use grants::borrowed_abilities_supported;
-use grants::graveyard_grant;
-pub use grants::{
-    borrowed_activated_supported, borrowed_mana_supported, emblem_static_supported,
-    emblem_triggered_supported, granted_activated_supported, granted_creator_refused,
-    granted_mana_supported, granted_program_creates_trigger, granted_triggered_supported,
+pub(super) use entry::{answers_linked, entry_keywords, words_linked};
+pub(super) use grants::{
+    change_reads_linked, creates_trigger, granted_creator_refused, reads_linked,
 };
-pub(super) use grants::{change_reads_linked, held_trigger_supported, reads_linked};
-pub use play::PermissionRider;
-use play::play_permission_admitted;
 use replacement::validate_replacement;
 pub use replacement::{ReplacementOrigin, TokenAugmentCount, TokenChange};
-pub(in crate::kir) use replacement::{counted_change, move_subject, uncast_entrant};
-pub(crate) use scopes::declaration_pred_valid;
+pub(in crate::kir) use replacement::{counted_change, uncast_entrant};
 pub(super) use scopes::enchants_player;
-use scopes::{action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_told};
+use scopes::{
+    action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_read, scope_told,
+};
 use spells::all_hands;
-pub(crate) use spells::counts_all_counter_kinds;
+
+pub(in crate::kir) use spells::spell_told;
 use spells::validate_spell_or_player_rule;
 pub use spells::{
-    ActivationBan, ActivationProhibition, Allowance, CastOrigin, CostChange, HandSizeChange,
-    LookAudience, ManaChange, PlayerAction, PlayerRestriction, Priced, PricedAction,
-    SpellAbilityGrant, SpellOptionGift, SpellRule, SpellRuleGift, TapKeyword,
-    cast_spell_filter_admitted, cast_trigger_admitted, program_grants_ability,
+    ActivationBan, Allowance, CastOrigin, CostChange, HandSizeChange, LookAudience, ManaChange,
+    PlayedFrom, Priced, PricedAction, SpellCasts, SpellOptionGift, SpellRule, SpellRuleGift,
+    TapKeyword, cast_trigger_admitted, program_grants_ability,
 };
 
 #[mtg_de::via_value(crate)]
@@ -105,7 +92,7 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         exceptions: Vec<CopyException>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        counters: Vec<EntryCopyCounter>,
+        counters: Vec<EntryCounter>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tapped: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,10 +105,9 @@ pub enum StaticEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
     },
-    /// CR 614.1c, 723.3a: the source enters with `designation`. Only the
-    /// prepared designation is admitted; the mark needs a prepare spell.
-    EntersDesignated {
-        designation: ObjectDesignation,
+    /// CR 614.1c, 723.3a: the source enters with the mark.
+    EntersMarked {
+        name: MarkName,
     },
     /// CR 614.1c, 732.1: as the source enters, it becomes day if the game
     /// has no designation.
@@ -158,14 +144,23 @@ pub enum StaticEffect {
         /// damage dealt to opponents this turn.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
+        /// CR 614.1c: the keywords the source also enters with, for as long
+        /// as it stays, whatever it becomes.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keywords: Vec<Keyword>,
         /// CR 614.12a: the entering controller may have it enter without
-        /// them. It then has these keywords for as long as it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        otherwise: Option<Vec<Keyword>>,
+        /// the counters, and then with those keywords.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        instead: bool,
+    },
+    /// CR 614.1e, 708.11: the source turns face up with these counters.
+    TurnsUpWithCounters {
+        kind: CounterKind,
+        amount: Amount,
     },
     Continuous(Lasting<Open>),
     Rule {
-        rule: StaticRule,
+        rule: Rule,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
     },
@@ -203,151 +198,6 @@ impl StaticEffect {
             _ => None,
         }
     }
-}
-
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
-pub enum StaticRule {
-    CostContribution {
-        contribution: CostContribution,
-    },
-    /// CR 508-510, 613.11: what the affected creatures can, can't and must
-    /// do in combat, read from current characteristics (including keywords
-    /// and power) at each declaration and damage assignment.
-    Combat {
-        affects: Scope,
-        rules: Vec<CombatRule>,
-    },
-    /// CR 701.15d: a designation the affected permanents have for as long
-    /// as the rule applies, given by its controller.
-    Designate {
-        affects: Scope,
-        designation: ObjectDesignation,
-    },
-    CantBeCountered {
-        affects: Scope,
-    },
-    RestrictStackActions,
-    /// CR 614.1, 615.1: each instance applies once to each event (CR 614.5);
-    /// the affected player or controller orders several (CR 616.1).
-    Replacement {
-        replacement: Replacement,
-    },
-    /// CR 118.7, 601.2f, 602.2b: what `of` names costs more or less.
-    CostChange {
-        of: Priced,
-        change: CostChange,
-    },
-    MaximumHandSize {
-        player: PlayerExpr,
-        change: HandSizeChange,
-    },
-    /// CR 106.4, 500.5: unspent mana of these players that passes the test
-    /// isn't lost as steps and phases end or, with a color, becomes that
-    /// type instead whenever they would lose it.
-    UnspentMana {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "ManaTest::is_any")]
-        mana: ManaTest,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        becomes: Option<Color>,
-    },
-    /// CR 609.4b: these players may spend any mana as though it were of
-    /// another kind, on these purchases or, with none named, on anything.
-    SpendMana {
-        player: PlayerExpr,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        on: Vec<ManaPurchase>,
-        spend: SpendAs,
-    },
-    AdditionalLandPlays {
-        player: PlayerExpr,
-        allowance: Allowance,
-    },
-    /// CR 603.2d: when a triggered ability of a permanent in `affects`
-    /// triggers, because of `cause` if there is one, that ability triggers
-    /// `count` additional times. `cause` is read as a trigger's event is,
-    /// with "you" this static's controller.
-    AdditionalTriggers {
-        affects: Scope,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cause: Option<EventPattern>,
-        count: u32,
-    },
-    /// CR 603.2: "[cause] doesn't cause abilities to trigger": none does, or
-    /// only those of permanents in `affects` don't.
-    NoTriggers {
-        cause: EventPattern,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        affects: Option<Scope>,
-    },
-    /// CR 401.5: look at or reveal the top card of each named player's library.
-    LookPermission {
-        player: PlayerExpr,
-        audience: LookAudience,
-    },
-    /// CR 702.94a: its owner may reveal this card as they draw it, if it is
-    /// the first card they drew this turn. It functions in hand.
-    RevealAsDrawn,
-    /// CR 406.3, 607.2a: this permanent's controller may look at the cards
-    /// exiled face down with it ("You may look at cards exiled with ~";
-    /// hideaway's grant, CR 702.75a). A player allowed once keeps looking
-    /// while the card stays in exile.
-    LinkedExileLook,
-    /// CR 113.6m, 611.3: permit playing cards in the stated zone.
-    PlayPermission {
-        zone: PlayZone,
-        affects: Scope,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        use_limit: Option<TurnUseLimit>,
-        /// CR 118.9, 601.2f-h: what a cast under it pays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PlayPrice>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        riders: Vec<PermissionRider>,
-    },
-    CastAsThoughFlash {
-        affects: Scope,
-        caster: PlayerExpr,
-    },
-    /// CR 615.12: matching damage can't be prevented. No admitted
-    /// prevention effect has an additional effect, so none applies and no
-    /// prevention shield is reduced.
-    DamageCantBePrevented {
-        event: DamageEvent,
-    },
-    /// CR 602.5, 101.2: activated abilities of the affected permanents
-    /// can't be activated.
-    ActivationProhibition(ActivationProhibition<Scope>),
-    /// CR 101.2: the affected players can't take an action.
-    PlayerRestriction(PlayerRestriction),
-    /// CR 702.11c, 702.18a: the affected players have hexproof or shroud.
-    PlayerKeywords {
-        player: PlayerExpr,
-        keywords: Vec<KeywordAbility>,
-    },
-    /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
-    SpellAbility(SpellAbilityGrant),
-    /// CR 502.3: a rule the untap step reads as the active player
-    /// determines which of their permanents untap. Only the untap step reads
-    /// it; an untap by an effect or a cost does not.
-    UntapStep {
-        step: UntapStepRule,
-    },
-    /// CR 701.27a, 101.2: the affected permanents can't turn their other
-    /// printed face up; an effect that would do it skips them.
-    CantTurnOver {
-        affects: Scope,
-    },
-    /// CR 614.10, 500.11: the game goes past `what` of each of these players
-    /// as though it didn't exist. Read only as it would begin, so nothing
-    /// that has begun is skipped.
-    Skip {
-        player: PlayerExpr,
-        what: TurnPart,
-    },
 }
 
 /// What a player can skip (CR 614.10).
@@ -523,63 +373,8 @@ impl Scope {
     }
 }
 
-impl StaticRule {
-    /// CR 611.3: "once each turn", counted by the rule's own place.
-    pub fn per_turn_uses(&self) -> bool {
-        match self {
-            Self::PlayPermission { use_limit, .. } => use_limit.is_some(),
-            Self::SpellAbility(grant) => {
-                matches!(&grant.gives, SpellRuleGift::Option(gift) if gift.limit.is_some())
-            }
-            _ => false,
-        }
-    }
-
-    /// Every scope the rule names. A rule binds no member (CR 611.3a reads
-    /// a member only while a continuous effect's changes apply), so the
-    /// checker rejects one here; this match is exhaustive so a new scope
-    /// holder can't escape that check.
-    fn scopes(&self) -> Vec<&Scope> {
-        match self {
-            Self::Combat { affects, .. }
-            | Self::CantBeCountered { affects }
-            | Self::PlayPermission { affects, .. }
-            | Self::CastAsThoughFlash { affects, .. }
-            | Self::Designate { affects, .. }
-            | Self::CantTurnOver { affects }
-            | Self::ActivationProhibition(ActivationProhibition { affects, .. })
-            | Self::UntapStep {
-                step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
-            } => vec![affects],
-            Self::UntapStep {
-                step: UntapStepRule::Limit { .. } | UntapStepRule::Optional,
-            } => vec![],
-            Self::CostChange { of, change } => {
-                of.affects().into_iter().chain(&change.targets).collect()
-            }
-            Self::AdditionalTriggers { affects, .. } => vec![affects],
-            Self::NoTriggers { affects, .. } => affects.iter().collect(),
-            Self::Replacement { replacement } => replacement.event.scopes(),
-            Self::DamageCantBePrevented { event } => event.scopes().collect(),
-            Self::RestrictStackActions
-            | Self::CostContribution { .. }
-            | Self::MaximumHandSize { .. }
-            | Self::UnspentMana { .. }
-            | Self::SpendMana { .. }
-            | Self::LookPermission { .. }
-            | Self::RevealAsDrawn
-            | Self::LinkedExileLook
-            | Self::AdditionalLandPlays { .. }
-            | Self::Skip { .. }
-            | Self::PlayerRestriction(_)
-            | Self::PlayerKeywords { .. }
-            | Self::SpellAbility(_) => vec![],
-        }
-    }
-}
-
 impl StaticEffect {
-    pub fn rule(rule: StaticRule) -> Self {
+    pub fn rule(rule: Rule) -> Self {
         Self::Rule {
             rule,
             condition: None,
@@ -602,8 +397,9 @@ impl StaticEffect {
         match self {
             Self::ChooseOnEntry { .. }
             | Self::EnterAsCopy { .. }
-            | Self::EntersDesignated { .. }
+            | Self::EntersMarked { .. }
             | Self::DayOnEntry {}
+            | Self::TurnsUpWithCounters { .. }
             | Self::PayLifeOrEnterTapped { .. }
             | Self::RevealOrEnterTapped { .. }
             | Self::GiveToEnter { .. } => true,
@@ -612,7 +408,7 @@ impl StaticEffect {
             }
             Self::Rule { rule, .. } => matches!(
                 rule,
-                StaticRule::Replacement {
+                Rule::Replacement {
                     replacement: Replacement {
                         event: ReplacedEvent::Move {
                             object: Scope::Source,
@@ -627,7 +423,11 @@ impl StaticEffect {
         }
     }
 
-    pub(crate) fn capability(&self, kind: CardKind) -> Capability {
+    pub(crate) fn capability(
+        &self,
+        kind: CardKind,
+        functioning: crate::FunctioningZone,
+    ) -> Capability {
         match self {
             Self::EntersTapped {
                 condition: Some(_), ..
@@ -640,57 +440,49 @@ impl StaticEffect {
             } => Capability::EntersTappedV1,
             Self::ChooseOnEntry { .. } => Capability::EntryChoiceV1,
             Self::EnterAsCopy { .. } => Capability::EnterAsCopyV1,
-            Self::EntersDesignated { .. } => Capability::PreparationV1,
+            Self::EntersMarked { .. } => Capability::PreparationV1,
             Self::DayOnEntry {} => Capability::DayNightV1,
-            Self::EntersWithCounters { .. } => Capability::EntryCountersV1,
+            Self::EntersWithCounters { .. } | Self::TurnsUpWithCounters { .. } => {
+                Capability::EntryCountersV1
+            }
             Self::Rule {
                 rule:
-                    StaticRule::CantBeCountered {
-                        affects: Scope::Source,
+                    Rule::Cant {
+                        who: Whom::Things { things },
+                        deed: Deed::BeCountered,
                     },
                 condition: None,
-            } => Capability::SelfSpellProtectionV1,
+            } if things.printed() == Some(&Scope::Source) => Capability::SelfSpellProtectionV1,
             Self::Rule {
-                rule:
-                    StaticRule::PlayPermission {
-                        zone: PlayZone::OwnGraveyard,
-                        ..
-                    },
+                rule: Rule::Permit(permit),
                 ..
-            } => Capability::GraveyardPlayPermissionV1,
+            } => match permit.live_zone() {
+                Some(ZoneExpr::Library { .. }) => Capability::LibraryTopPermissionV1,
+                Some(ZoneExpr::Graveyard { .. }) => Capability::GraveyardPlayPermissionV1,
+                _ => match functioning {
+                    crate::FunctioningZone::Graveyard => Capability::GraveyardPlayPermissionV1,
+                    _ => Capability::ExilePlayPermissionV1,
+                },
+            },
             Self::Rule {
-                rule:
-                    StaticRule::PlayPermission {
-                        zone: PlayZone::Exile,
-                        ..
-                    },
-                ..
-            } => Capability::ExilePlayPermissionV1,
-            Self::Rule {
-                rule:
-                    StaticRule::LookPermission { .. }
-                    | StaticRule::PlayPermission {
-                        zone: PlayZone::OwnLibraryTop,
-                        ..
-                    },
+                rule: Rule::LookPermission { .. },
                 ..
             } => Capability::LibraryTopPermissionV1,
             Self::Rule {
-                rule: StaticRule::LinkedExileLook,
+                rule: Rule::LinkedExileLook,
                 ..
             } => Capability::LinkedZoneReturnV1,
             Self::Rule {
-                rule: StaticRule::RestrictStackActions,
+                rule: Rule::RestrictStackActions,
                 condition: None,
             } => Capability::StackActionRestrictionV1,
             Self::Rule {
-                rule:
-                    StaticRule::Combat {
-                        affects: Scope::Source,
-                        rules,
-                    },
+                rule: Rule::Combat { affects, rules },
                 condition: None,
-            } if kind == CardKind::Creature && *rules == [CombatRule::cant(CombatAct::Block)] => {
+            } if kind == CardKind::Creature
+                && affects.printed() == Some(&Scope::Source)
+                && *rules == [CombatRule::cant(CombatAct::Block)] =>
+            {
                 Capability::SacrificeV1
             }
             Self::Continuous(Lasting { changes, .. })
@@ -736,7 +528,7 @@ impl StaticEffect {
                     Change::PowerToughness { power, toughness } => [power, toughness]
                         .iter()
                         .all(|n| n.as_fixed().is_some_and(|n| !n.is_negative())),
-                    Change::QualityProtection { .. } | Change::PlayerProtection { .. } => true,
+                    Change::Protection { .. } => true,
                     change if change.grants_keywords() => change
                         .possible_keywords()
                         .iter()
@@ -750,7 +542,7 @@ impl StaticEffect {
             }
             Self::Continuous(_) => Capability::ContinuousStaticsV1,
             Self::Rule {
-                rule: StaticRule::Replacement { replacement },
+                rule: Rule::Replacement { replacement },
                 ..
             } => match (&replacement.event, &replacement.change) {
                 (ReplacedEvent::Damage(_), EventChange::Prevent { .. }) => {
@@ -770,23 +562,7 @@ impl StaticEffect {
                     _,
                 ) => Capability::QuantityReplacementV1,
             },
-            Self::Rule {
-                rule: StaticRule::DamageCantBePrevented { .. },
-                ..
-            } => Capability::UnpreventableDamageV1,
-            Self::Rule {
-                rule: StaticRule::ActivationProhibition(_),
-                ..
-            } => Capability::ActivationProhibitionV1,
-            Self::Rule {
-                rule: StaticRule::PlayerRestriction(_),
-                ..
-            } => Capability::PlayerRestrictionV1,
-            Self::Rule {
-                rule: StaticRule::PlayerKeywords { .. },
-                ..
-            } => Capability::PlayerKeywordsV1,
-            Self::Rule { .. } => Capability::RuleStaticsV1,
+            Self::Rule { rule, .. } => rule.capability(),
             Self::DefinePowerToughness { .. } => Capability::CharacteristicPowerToughnessV1,
         }
     }
@@ -812,6 +588,16 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
         || matches!(player, PlayerExpr::EachPlayer)
 }
 
+/// CR 303.4b: or the player the ability's Aura enchants.
+fn player_is_affected(player: &PlayerExpr, definition: &crate::Definition) -> bool {
+    player_is_bound(player)
+        || (*player
+            == (PlayerExpr::Is {
+                who: Ref::AttachedPlayer,
+            })
+            && enchants_player(definition))
+}
+
 impl crate::StaticAbility {
     pub(crate) fn validate_static(&self, definition: &crate::Definition) -> Result<(), String> {
         let kind = definition.characteristics.kind;
@@ -822,11 +608,12 @@ impl crate::StaticAbility {
             StaticEffect::ChooseOnEntry { .. }
             | StaticEffect::EnterAsCopy { .. }
             | StaticEffect::EntersTapped { .. }
-            | StaticEffect::EntersDesignated { .. }
+            | StaticEffect::EntersMarked { .. }
             | StaticEffect::DayOnEntry {}
             | StaticEffect::PayLifeOrEnterTapped { .. }
             | StaticEffect::RevealOrEnterTapped { .. }
             | StaticEffect::GiveToEnter { .. }
+            | StaticEffect::TurnsUpWithCounters { .. }
             | StaticEffect::EntersWithCounters { .. } => {
                 validate_entry(&self.effect, definition, on_battlefield)
             }
@@ -848,33 +635,23 @@ impl crate::StaticAbility {
             StaticEffect::DefinePowerToughness { power, toughness } => {
                 validate_define_power_toughness(self.functioning_zone, power, toughness, definition)
             }
-            StaticEffect::Rule { rule, condition } => validate_rule(
-                self.functioning_zone,
-                rule,
-                condition.as_ref(),
-                definition,
-                on_battlefield,
-            ),
+            StaticEffect::Rule { rule, condition } => {
+                validate_rule(self, rule, condition.as_ref(), definition, on_battlefield)
+            }
         }
     }
 }
 
 fn validate_rule(
-    functioning_zone: crate::FunctioningZone,
-    rule: &StaticRule,
+    ability: &crate::StaticAbility,
+    rule: &Rule,
     condition: Option<&Cond>,
     definition: &crate::Definition,
     on_battlefield: bool,
 ) -> Result<(), String> {
+    let functioning_zone = ability.functioning_zone;
     let invalid = |reason| Err(format!("cell:static:{reason}"));
-    let multiplier = match rule {
-        StaticRule::CostChange { change, .. } => change.for_each.as_ref(),
-        _ => None,
-    };
-    if counts_all_counter_kinds(multiplier, condition) {
-        return invalid("all-kinds-counter-count");
-    }
-    if let StaticRule::CostChange {
+    if let Rule::CostChange {
         of:
             Priced::Spells {
                 affects,
@@ -892,6 +669,7 @@ fn validate_rule(
     // current game; a battlefield static reads its permanent.
     let asker = match functioning_zone {
         crate::FunctioningZone::Battlefield => Asker::PERMANENT,
+        crate::FunctioningZone::Graveyard => Asker::CARD,
         _ => Asker::GAME,
     };
     if condition.is_some_and(|c| asker.check(c).is_err()) {
@@ -905,45 +683,50 @@ fn validate_rule(
         return invalid("rule:member-unconsumed");
     }
     let supported = match rule {
-        StaticRule::CostContribution { .. }
-        | StaticRule::Combat { .. }
-        | StaticRule::Designate { .. }
-        | StaticRule::CantTurnOver { .. }
-        | StaticRule::UntapStep { .. } => {
+        Rule::CostContribution { .. }
+        | Rule::Combat { .. }
+        | Rule::Mark { .. }
+        | Rule::UntapStep { .. } => {
             validate_combat_rule(rule, condition, definition, on_battlefield)
         }
-        StaticRule::DamageCantBePrevented { event } => {
+        // CR 614.17: only a step has said that a replacement doesn't apply.
+        Rule::Off {
+            what: GameRule::Replacement { .. },
+        } => false,
+        Rule::Off {
+            what: GameRule::LegendRule { affects },
+        } => {
+            on_battlefield
+                && (affects.printed())
+                    .is_some_and(|affects| combat::permanents_valid(affects, definition))
+        }
+        Rule::Off {
+            what: GameRule::Prevention { event },
+        } => {
             on_battlefield
                 && !event.each_source
                 && !event.each_recipient
                 && damage_event_valid(event, definition)
         }
-        StaticRule::Replacement { replacement } => validate_replacement(
-            replacement,
-            functioning_zone,
-            condition,
-            definition,
-            on_battlefield,
-        )?,
-        StaticRule::CantBeCountered { .. }
-        | StaticRule::RestrictStackActions
-        | StaticRule::CostChange { .. }
-        | StaticRule::MaximumHandSize { .. }
-        | StaticRule::UnspentMana { .. }
-        | StaticRule::SpendMana { .. }
-        | StaticRule::AdditionalLandPlays { .. }
-        | StaticRule::Skip { .. }
-        | StaticRule::AdditionalTriggers { .. }
-        | StaticRule::NoTriggers { .. }
-        | StaticRule::RevealAsDrawn
-        | StaticRule::LinkedExileLook
-        | StaticRule::LookPermission { .. }
-        | StaticRule::PlayPermission { .. }
-        | StaticRule::CastAsThoughFlash { .. }
-        | StaticRule::ActivationProhibition(_)
-        | StaticRule::PlayerRestriction(_)
-        | StaticRule::PlayerKeywords { .. }
-        | StaticRule::SpellAbility(_) => validate_spell_or_player_rule(
+        Rule::Replacement { replacement } => {
+            validate_replacement(replacement, ability, condition, definition, on_battlefield)?
+        }
+        Rule::Cant { .. }
+        | Rule::RestrictStackActions
+        | Rule::CostChange { .. }
+        | Rule::MaximumHandSize { .. }
+        | Rule::UnspentMana { .. }
+        | Rule::SpendMana { .. }
+        | Rule::AdditionalLandPlays { .. }
+        | Rule::Skip { .. }
+        | Rule::AdditionalTriggers { .. }
+        | Rule::NoTriggers { .. }
+        | Rule::RevealAsDrawn
+        | Rule::LinkedExileLook
+        | Rule::LookPermission { .. }
+        | Rule::Permit(_)
+        | Rule::PlayerKeywords { .. }
+        | Rule::SpellAbility(_) => validate_spell_or_player_rule(
             rule,
             functioning_zone,
             condition,

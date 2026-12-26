@@ -64,6 +64,7 @@ impl Walk<'_, '_> {
                     set,
                     minimum,
                     maximum,
+                    together: None,
                 },
             body: assign,
             ..
@@ -84,8 +85,8 @@ impl Walk<'_, '_> {
             || !matches!(set, SetExpr::Matching { zone: ZoneExpr::Battlefield, filter } if eligible(filter))
             || *minimum != Amount::fixed(1)
             || *maximum != Amount::fixed(1)
-            || !matches!(&**assign, Node::Do(Verb::DesignateObjects {
-                on:SetExpr::Pool {pool:Ref::BoundVar {id}}, designation:ObjectDesignation::RingBearer
+            || !matches!(&**assign, Node::Do(Verb::Mark {
+                on:MarkHolder::Objects(SetExpr::Pool {pool:Ref::BoundVar {id}}), name:MarkName::RingBearer, ..
             }) if id == var)
         {
             return kind("invalid designation choice");
@@ -192,11 +193,7 @@ impl Walk<'_, '_> {
         if *count != Amount::fixed(2) {
             return unaudited("manifest dread inspection");
         }
-        let revealed = |var: u32| SetExpr::Revealed {
-            var,
-            filter: Pred(vec![]),
-            except: None,
-        };
+        let revealed = |var: u32| SetExpr::shown(var, Pred::default());
         let shape = match steps.as_ref() {
             Node::Seq(nodes) => match nodes.as_slice() {
                 [
@@ -211,6 +208,7 @@ impl Walk<'_, '_> {
                                 set,
                                 minimum,
                                 maximum,
+                                together: None,
                             },
                         body: entry,
                         ..
@@ -233,7 +231,7 @@ impl Walk<'_, '_> {
                         } if *set == revealed(*chosen)
                             && matches!(step.as_ref(), Node::Do(Verb::Move {
                                 what: SetExpr::One { object: Ref::BoundVar { id } },
-                                to: Destination::Battlefield { controller, tapped: false, counters, face: EntryFace::FaceDown(FaceDownEntry { listing: None, ward: false }), attacking: None, attached: None, changes },
+                                to: Destination::Battlefield { controller, tapped: false, counters, face: EntryFace::FaceDown(FaceDownEntry { listing: None, ward: false, mana_turn_up: true }), attacking: None, attached: None, changes },
                             }) if id == member && *controller == player && counters.is_empty() && changes.is_empty()) =>
                         {
                             Some(*member)

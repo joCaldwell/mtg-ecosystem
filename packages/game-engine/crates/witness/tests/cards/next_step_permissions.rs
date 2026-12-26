@@ -24,7 +24,7 @@ fn perms(g: &Game) -> Vec<(EffectId, Until)> {
         .rules
         .effects
         .iter()
-        .filter(|e| matches!(e.kind, ResolvedEffectKind::PlayPermission { .. }))
+        .filter(|e| matches!(e.kind, ResolvedEffectKind::Permit { .. }))
         .map(|e| (e.id, e.duration.until.clone()))
         .collect()
 }
@@ -78,7 +78,10 @@ fn next_step_permissions_end_on_controllers_matching_step() {
     let can_play = |g: &mut Game| {
         g.req()
             .index(&Candidate::Action {
-                action: Action::PlayLand { object: g.obj(3) },
+                action: Action::PlayLand {
+                    object: g.obj(3),
+                    under: None,
+                },
             })
             .is_some()
     };

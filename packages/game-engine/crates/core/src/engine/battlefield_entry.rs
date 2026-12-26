@@ -71,6 +71,8 @@ pub(super) struct EntryModifiers<'a> {
     pub(super) tapped: bool,
     /// CR 122.6: counters the effect gives the entrant.
     pub(super) counters: &'a [(CounterKind, Quantity)],
+    /// CR 614.12: what the entrant must be as it enters to get them.
+    pub(super) counted: Option<&'a mtg_contracts::kir::Pred>,
     /// CR 702.82a: counters for what was given to the entrant.
     pub(super) given: Option<(CounterKind, Quantity)>,
     pub(super) accepted: Option<bool>,
@@ -87,7 +89,7 @@ pub(super) struct EntryModifiers<'a> {
 
 /// CR 707.9e: the last copy rule's added counters and whether it enters
 /// tapped.
-pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCopyCounter>, bool);
+pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCounter>, bool);
 
 pub(super) enum EntryCopy {
     Entered(Option<CopyAdditions>),
@@ -142,6 +144,9 @@ fn new_zone_object(
         copy_ends: None,
         merged: Vec::new(),
         bestowed: modifiers.bestowed,
+        // CR 301.5c, 702.151b: put onto the battlefield attached.
+        reconfigured: modifiers.attached_to.is_some()
+            && (txn.physical_definition(id.card)).is_ok_and(attachments::prints_reconfigure),
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
@@ -160,12 +165,13 @@ fn new_zone_object(
         loyalty_counters: Quantity::zero(),
         loyalty_used_turn: None,
         counters: vec![],
-        designations: Default::default(),
+        marks: Default::default(),
+        suspected_at: None,
         transforms: 0,
         exile_permission: None,
         marked_damage: Quantity::zero(),
         attack_ready: false,
         deathtouch_damage: false,
-        entry_haste: false,
+        entered_with: BTreeSet::new(),
     }
 }

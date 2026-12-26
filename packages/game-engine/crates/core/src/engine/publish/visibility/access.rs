@@ -73,30 +73,28 @@ fn look_tops(
     txn: &RulesTxn,
     prior: Option<(PlayerId, ObjectId)>,
 ) -> Result<Vec<LibraryTop>, String> {
-    use mtg_contracts::kir::{StaticEffect, StaticRule};
+    use mtg_contracts::kir::{Rule, StaticEffect};
     fn grant(effect: &StaticEffect) -> Option<(&mtg_contracts::kir::PlayerExpr, LookAudience)> {
         match effect {
             StaticEffect::Rule {
-                rule: StaticRule::LookPermission { player, audience },
+                rule: Rule::LookPermission { player, audience },
                 condition: None,
             } => Some((player, *audience)),
             _ => None,
         }
     }
-    if !txn
-        .indexed_battlefield_statics(None)
-        .any(|(_, _, effect)| grant(effect).is_some())
-    {
+    let granting = txn.statics_where(None, |held| grant(held.effect()).is_some())?;
+    if granting.is_empty() {
         return Ok(vec![]);
     }
     let mut owners = BTreeMap::new();
     let players = txn.live_players();
-    for (source, effect) in txn.battlefield_statics(None)? {
-        let Some((player, audience)) = grant(effect) else {
+    for held in granting {
+        let Some((player, audience)) = grant(held.effect()) else {
             continue;
         };
         for &owner in &players {
-            if txn.static_player(player, txn.seats(source), owner) {
+            if txn.static_player(player, txn.seats(held.maker), owner) {
                 let visible = owners.entry(owner).or_insert(audience);
                 if audience == LookAudience::AllPlayers {
                     *visible = audience;
@@ -239,6 +237,16 @@ fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) ->
     // CR 701.40b: a manifested permanent turned face up for its mana cost
     // is shown to every player as it is paid, nested mana abilities included.
     object.face_down.is_none() || component_visible(txn, viewer, object)
+}
+/// CR 708.5, 731.2e: whether a public zone has a face-down card, alone or
+/// covered in a merged permanent, that `viewer` may not look at.
+pub(in crate::engine::publish) fn any_face_down_unseen(txn: &RulesTxn, viewer: PlayerId) -> bool {
+    txn.state.rules.objects.values().any(|object| {
+        matches!(object.zone, Zone::Battlefield | Zone::Stack | Zone::Exile)
+            && (!object_identity_visible(txn, viewer, object)
+                || object.merged.iter().any(|part| object.hides(*part))
+                    && !component_visible(txn, viewer, object))
+    })
 }
 fn component_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     (viewer == object.controller && txn.is_live(viewer))

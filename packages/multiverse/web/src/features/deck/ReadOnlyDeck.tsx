@@ -1,4 +1,5 @@
-import { PrintDetails } from "./printing/Choices.tsx";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
+import { CardPrintings } from "./printing/Choices.tsx";
 import type { DeckCard } from "../../api/client.ts";
 // The read-only composition of a deck (contract §18.5, §11): the list by slot
 // or type, checks, the brief and engines, power, the price and its source, and
@@ -119,7 +120,7 @@ function ReadOnlyBody({ model, printingAction, header, lead, comments, useView =
                 <Segmented label="Group by" value={ui.groupBy} onChange={ui.setGroupBy}
                   options={[{ value: "type", label: "By type" }, { value: "slot", label: "By role" }]} />
               </div> : <div className={styles.listHead}>
-                <Text size="sm" tone="soft">{model.list.computed.card_count} / 100 cards</Text>
+                <Text size="sm" tone="soft">{model.list.computed.card_count} / {formatOf(model.list.deck.format).deck.min} cards{model.list.computed.side_count > 0 && `, ${model.list.computed.side_count} sideboard`}</Text>
                 <Segmented
                   label="Group by"
                   value={ui.groupBy}
@@ -208,7 +209,7 @@ function ReadOnlyBody({ model, printingAction, header, lead, comments, useView =
             </aside>
           </div>
           <Suspense fallback={null}>{open && <CardSheet key={open.oracle_id} card={open} onClose={close} sheet={phone}>
-            {entry && !entry.maybe && (printingAction ? printingAction(entry) : entry.printings && <PrintDetails card={entry} />)}
+            {entry && !entry.maybe && (printingAction ? printingAction(entry) : <CardPrintings card={entry} />)}
           </CardSheet>}</Suspense>
           <Suspense fallback={null}>{openToken && <TokenSheet token={openToken} onClose={close} sheet={phone} />}</Suspense>
         </div>

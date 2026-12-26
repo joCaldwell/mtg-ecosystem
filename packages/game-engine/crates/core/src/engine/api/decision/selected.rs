@@ -5,6 +5,7 @@ use super::*;
 use crate::engine::*;
 use crate::mana_permanents::ManaStage;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingInput {
@@ -341,6 +342,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
                         source,
                         option,
                         output,
+                        takes,
                     },
             },
         ) => Answer::Pay {
@@ -348,6 +350,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
                 source: index(*source)?,
                 option: *option,
                 output: *output,
+                takes: takes.iter().copied().map(index).collect::<Result<_, _>>()?,
             },
         },
         (

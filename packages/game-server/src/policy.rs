@@ -107,11 +107,12 @@ impl SeatPolicy for Scripted {
             (Reason::Blockers, Shape::Declare(problem)) => Ok(block(&table, d, problem)),
             // Targets and resolution choices: opponents first. An optional
             // target is still taken.
-            (Reason::Targets { .. } | Reason::AttackDestination, Shape::Pick { slots, rules }) => {
-                Ok(greedy(slots, rules, |i, _| {
-                    (hostile_first(table.v(), d, &slots[i].allowed), 1)
-                }))
-            }
+            (
+                Reason::Targets { .. } | Reason::AttackDestination { .. },
+                Shape::Pick { slots, rules },
+            ) => Ok(greedy(slots, rules, |i, _| {
+                (hostile_first(table.v(), d, &slots[i].allowed), 1)
+            })),
             (
                 Reason::ResolveEntityChoice | Reason::ResolveObjectChoice,
                 Shape::Pick { slots, rules },
@@ -1125,6 +1126,18 @@ impl Seats {
             *slot = Some(SeatRunner::Custom(policy, budget));
         }
         self
+    }
+    /// Hands `seat` to another player; `bot` plays it as one.
+    pub fn play(&mut self, seat: u8, player: SeatMode, bot: Box<dyn SeatPolicy>) {
+        let index = usize::from(seat);
+        if index < self.policies.len() {
+            self.automation.seats[index] = player;
+            self.policies[index] = match player {
+                SeatMode::Person => None,
+                SeatMode::Bot => Some(SeatRunner::Custom(bot, Self::BUDGET)),
+                SeatMode::Passive => Some(SeatRunner::Passive),
+            };
+        }
     }
     pub fn automated(&self, seat: u8) -> bool {
         self.policies

@@ -109,7 +109,7 @@ pub(super) fn perform_counters(
     let mut recipients = Vec::with_capacity(parts.len());
     for part in parts {
         let objects = txn.counter_recipients(&task, &part.on)?;
-        if part.amount.reads_per_recipient(&part.counter) {
+        if part.amount.reads_per_recipient() {
             for &object in &objects {
                 amounts.push(own_amount(txn, &task, part, object)?);
             }
@@ -174,7 +174,7 @@ fn counter_members(
     let mut amounts = amounts.iter();
     let mut rows = vec![];
     for (part, objects) in parts.iter().zip(recipients) {
-        if part.amount.reads_per_recipient(&part.counter) {
+        if part.amount.reads_per_recipient() {
             for object in objects {
                 rows.push((
                     &part.counter,
@@ -306,6 +306,26 @@ fn existing_counter_holders(
     Ok((objects, holders))
 }
 
+/// CR 122.8, 608.2h: what each of `objects` gets of each kind of counter on
+/// `held`, as it last was.
+pub(in crate::engine::kir::control) fn given_counters(
+    txn: &RulesTxn,
+    task: &Task,
+    held: &Ref,
+    objects: &[ObjectId],
+) -> Result<Vec<CounterPlacementMember>, String> {
+    let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+    let kinds = binder.counters_of_each(txn, held)?;
+    let given = |object| {
+        (kinds.iter().cloned()).map(move |(counter, amount)| CounterPlacementMember {
+            object,
+            counter,
+            amount,
+        })
+    };
+    Ok(objects.iter().copied().flat_map(given).collect())
+}
+
 fn begin_existing_counters(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -342,8 +362,12 @@ fn kernel_places_existing_counters(txn: &RulesTxn, resume: FrameLink) -> Result<
         return Err("missing kernel counter task".into());
     };
     Ok(matches!(
-        txn.node_at(task)?.0.verb().and_then(Verb::evaluated),
-        Some((_, Evaluated::ExistingCounters { .. }))
+        txn.node_at(task)?
+            .0
+            .verb()
+            .and_then(|verb| verb.row().evaluated),
+        Some((_, Evaluated::ExistingCounters { amount, .. }))
+            if amount.kinds_given_by().is_none()
     ))
 }
 
@@ -357,13 +381,10 @@ fn finish_kernel_counters<'a>(
     };
     // Only a producer records a result for later steps. Giving player
     // counters has no projection, and proliferating projects no objects.
-    let signature = txn
-        .node_at(&task)?
-        .0
-        .verb()
-        .and_then(kir::producer_signature);
-    let projects_objects =
-        signature.is_some_and(|signature| signature.projections.contains(&StepRole::Objects));
+    let node = txn.node_at(&task)?.0;
+    let row = node.verb().map(Verb::row);
+    let recorded = row.as_ref().is_some_and(|row| row.kind.is_some());
+    let projects_objects = row.is_some_and(|row| row.tells(StepRole::Objects));
     let mut result = StepResult::default();
     let mut amount = Quantity::zero();
     let mut events = vec![];
@@ -404,7 +425,7 @@ fn finish_kernel_counters<'a>(
     result.amount = Some(amount);
     txn.complete_evaluated(
         &task,
-        signature.map(|_| result),
+        recorded.then_some(result),
         [InstructionOutcome::CounterPlacements { events }],
     )
 }
@@ -464,7 +485,7 @@ fn validate_kernel_counters(
         }
         return Ok(());
     }
-    let parts = match node.verb().and_then(Verb::evaluated) {
+    let parts = match node.verb().and_then(|verb| verb.row().evaluated) {
         Some((_, Evaluated::Counters { parts }))
             if players.is_empty() && parts.len() == recipients.len() =>
         {
@@ -474,11 +495,23 @@ fn validate_kernel_counters(
             let [objects] = recipients.as_slice() else {
                 return Err("kernel counter placement differs from its step".into());
             };
+            if let Some(held) = amount.kinds_given_by() {
+                let own = tx.members.iter().map(|m| &m.amount).eq(amounts);
+                if !own
+                    || tx.has_players()
+                    || !players.is_empty()
+                    || tx.members != given_counters(txn, task, held, objects)?
+                {
+                    return Err("kernel counter placement differs from its step".into());
+                }
+                return Ok(());
+            }
             let fixed = amount.as_fixed();
             let matches_step = match fixed {
                 Some(n) => *n > Quantity::zero() && amounts.as_slice() == std::slice::from_ref(n),
                 None => {
-                    amount.reads_held_kind() && tx.members.iter().map(|m| &m.amount).eq(amounts)
+                    amount.kinds_held_by().is_some()
+                        && tx.members.iter().map(|m| &m.amount).eq(amounts)
                 }
             };
             if !matches_step {

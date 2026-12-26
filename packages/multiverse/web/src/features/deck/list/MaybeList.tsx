@@ -27,7 +27,7 @@ export function MaybeList({ cards, filter }: {
       <div className={styles.head}>
         <h2 className={styles.title}>Maybe</h2>
         <Text tone="soft" size="sm">
-          {filtering ? `${shown.length} of ${cards.length}` : `${cards.length} ${cards.length === 1 ? "card" : "cards"}`}, outside the 100
+          {filtering ? `${shown.length} of ${cards.length}` : `${cards.length} ${cards.length === 1 ? "card" : "cards"}`}, outside the deck
         </Text>
       </div>
       {!filtering && origins.length > 0 && <p className={styles.sharedNote}>{origins.map(origin => `${origin.count} from ${origin.label}`).join(", ")}</p>}

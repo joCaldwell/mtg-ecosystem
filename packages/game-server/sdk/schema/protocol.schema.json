@@ -201,6 +201,16 @@
             },
             "object": {
               "type": "string"
+            },
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -218,6 +228,16 @@
             },
             "object": {
               "type": "string"
+            },
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -290,10 +310,14 @@
             "face": {
               "$ref": "#/$defs/ViewCardFace"
             },
-            "source": {
-              "type": [
-                "string",
-                "null"
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
               ]
             }
           },
@@ -313,6 +337,16 @@
             },
             "card": {
               "type": "string"
+            },
+            "under": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PlayedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -829,6 +863,23 @@
         }
       ]
     },
+    "AnswerRule": {
+      "additionalProperties": false,
+      "description": "Always answer a trigger's yes-or-no question the same way.",
+      "properties": {
+        "accept": {
+          "type": "boolean"
+        },
+        "question": {
+          "$ref": "#/$defs/TriggerQuestion"
+        }
+      },
+      "required": [
+        "question",
+        "accept"
+      ],
+      "type": "object"
+    },
     "AnyMana": {
       "additionalProperties": false,
       "description": "The symbols a spell owes and which mana may pay them.",
@@ -946,6 +997,13 @@
       "additionalProperties": false,
       "description": "`paying`: the auto-pay started and the payment moved past the decision\nit was asked from; false when it was not asked for, the decision,\nrevision or advice did not allow it, or its first answer was refused.\n`status`: the seat's autopilot after the request; absent when the host\nholds no stops for it (a restarted worker forgets them: send them again).",
       "properties": {
+        "cards": {
+          "description": "The cards this answer names (`printed.rs`), added as it leaves the host.",
+          "items": {
+            "$ref": "#/$defs/PrintedCard"
+          },
+          "type": "array"
+        },
         "paying": {
           "type": "boolean"
         },
@@ -1632,15 +1690,6 @@
         "back_face": {
           "type": "boolean"
         },
-        "class_level": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "controller": {
           "format": "uint8",
           "maximum": 255,
@@ -1691,20 +1740,14 @@
             }
           ]
         },
-        "goaded_by": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
         "handle": {
           "$ref": "#/$defs/BoardHandle"
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKind"
+        },
+        "marks": {
+          "$ref": "#/$defs/Marks"
         },
         "merged": {
           "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
@@ -1712,13 +1755,6 @@
             "$ref": "#/$defs/BoardComponent"
           },
           "type": "array"
-        },
-        "monstrous": {
-          "description": "`None`: the sender does not know.",
-          "type": [
-            "boolean",
-            "null"
-          ]
         },
         "no_effect_running": {
           "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
@@ -1738,9 +1774,6 @@
           "description": "CR 702.26g: what is attached to it phases out with it, marked or not.",
           "type": "boolean"
         },
-        "prepared": {
-          "type": "boolean"
-        },
         "ready": {
           "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
           "type": "boolean"
@@ -1752,9 +1785,6 @@
           },
           "type": "array"
         },
-        "ring_bearer": {
-          "type": "boolean"
-        },
         "tapped": {
           "type": "boolean"
         },
@@ -1764,9 +1794,10 @@
           },
           "type": "array"
         },
-        "unlocked": {
+        "unknown_marks": {
+          "description": "Those the sender does not know it has.",
           "items": {
-            "$ref": "#/$defs/SplitHalf"
+            "$ref": "#/$defs/MarkName"
           },
           "type": "array"
         }
@@ -1781,12 +1812,9 @@
         "tapped",
         "damage",
         "counters",
-        "unlocked",
-        "prepared",
-        "goaded_by",
+        "marks",
         "back_face",
         "phased_out",
-        "ring_bearer",
         "unexplained"
       ],
       "type": "object"
@@ -1938,15 +1966,6 @@
         "back_face": {
           "type": "boolean"
         },
-        "class_level": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "controller": {
           "format": "uint8",
           "maximum": 255,
@@ -1997,20 +2016,14 @@
             }
           ]
         },
-        "goaded_by": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
         "handle": {
           "$ref": "#/$defs/BoardHandle"
         },
         "kind": {
           "$ref": "#/$defs/BoardPermanentKindOutbound"
+        },
+        "marks": {
+          "$ref": "#/$defs/MarksOutbound"
         },
         "merged": {
           "description": "CR 731.2: the cards and tokens under this one, topmost first. This\nrow is the top one, with everything the one permanent has.",
@@ -2018,13 +2031,6 @@
             "$ref": "#/$defs/BoardComponentOutbound"
           },
           "type": "array"
-        },
-        "monstrous": {
-          "description": "`None`: the sender does not know.",
-          "type": [
-            "boolean",
-            "null"
-          ]
         },
         "no_effect_running": {
           "description": "CR 611.2b, 702.84a: no effect its own abilities made, unearth's\nincluded, is still going on, for all of its cards.",
@@ -2044,9 +2050,6 @@
           "description": "CR 702.26g: what is attached to it phases out with it, marked or not.",
           "type": "boolean"
         },
-        "prepared": {
-          "type": "boolean"
-        },
         "ready": {
           "description": "CR 302.6: held by this controller since that player's own last turn\nbegan.",
           "type": "boolean"
@@ -2058,9 +2061,6 @@
           },
           "type": "array"
         },
-        "ring_bearer": {
-          "type": "boolean"
-        },
         "tapped": {
           "type": "boolean"
         },
@@ -2070,9 +2070,10 @@
           },
           "type": "array"
         },
-        "unlocked": {
+        "unknown_marks": {
+          "description": "Those the sender does not know it has.",
           "items": {
-            "$ref": "#/$defs/SplitHalf"
+            "$ref": "#/$defs/MarkName"
           },
           "type": "array"
         }
@@ -2088,15 +2089,10 @@
         "damage",
         "counters",
         "attached_to",
-        "class_level",
-        "unlocked",
-        "prepared",
-        "monstrous",
-        "goaded_by",
+        "marks",
         "back_face",
         "face_down",
         "phased_out",
-        "ring_bearer",
         "unexplained"
       ],
       "type": "object"
@@ -2104,9 +2100,6 @@
     "BoardPlayer": {
       "additionalProperties": false,
       "properties": {
-        "citys_blessing": {
-          "type": "boolean"
-        },
         "command": {
           "items": {
             "$ref": "#/$defs/BoardCard"
@@ -2119,6 +2112,32 @@
             "$ref": "#/$defs/BoardCommander"
           },
           "type": "array"
+        },
+        "completed": {
+          "additionalProperties": false,
+          "properties": {
+            "dungeon_of_the_mad_mage": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_mine_of_phandelver": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tomb_of_annihilation": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undercity": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
         },
         "counters": {
           "additionalProperties": false,
@@ -2138,6 +2157,16 @@
             }
           },
           "type": "object"
+        },
+        "dungeon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dungeon"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "exile": {
           "items": {
@@ -2192,6 +2221,9 @@
           },
           "type": "object"
         },
+        "marks": {
+          "$ref": "#/$defs/Marks"
+        },
         "ring_temptations": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -2215,7 +2247,7 @@
         "starting_life",
         "counters",
         "mana",
-        "citys_blessing",
+        "marks",
         "ring_temptations",
         "commanders",
         "hand",
@@ -2230,9 +2262,6 @@
     "BoardPlayerOutbound": {
       "additionalProperties": false,
       "properties": {
-        "citys_blessing": {
-          "type": "boolean"
-        },
         "command": {
           "items": {
             "$ref": "#/$defs/BoardCardOutbound"
@@ -2245,6 +2274,36 @@
             "$ref": "#/$defs/BoardCommander"
           },
           "type": "array"
+        },
+        "completed": {
+          "additionalProperties": false,
+          "properties": {
+            "dungeon_of_the_mad_mage": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_mine_of_phandelver": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tomb_of_annihilation": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undercity": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
         },
         "counters": {
           "additionalProperties": false,
@@ -2264,6 +2323,16 @@
             }
           },
           "type": "object"
+        },
+        "dungeon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dungeon"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "exile": {
           "items": {
@@ -2318,6 +2387,9 @@
           },
           "type": "object"
         },
+        "marks": {
+          "$ref": "#/$defs/MarksOutbound"
+        },
         "ring_temptations": {
           "$ref": "#/$defs/ExactQuantity"
         },
@@ -2341,7 +2413,7 @@
         "starting_life",
         "counters",
         "mana",
-        "citys_blessing",
+        "marks",
         "ring_temptations",
         "commanders",
         "hand",
@@ -2641,15 +2713,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "monarch": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "round": {
           "description": "The turns of the player who began this one, this turn included.",
           "format": "uint64",
@@ -2726,15 +2789,6 @@
           "minimum": 0,
           "type": "integer"
         },
-        "monarch": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
         "round": {
           "description": "The turns of the player who began this one, this turn included.",
           "format": "uint64",
@@ -2774,7 +2828,6 @@
         "round",
         "step",
         "lands_played",
-        "monarch",
         "day_night",
         "battlefield",
         "unexplained"
@@ -3001,6 +3054,41 @@
     "BorrowedPosition": {
       "description": "Which activated ability of a card a `GrantedAbilityId::Borrowed` names: an\nindex into its printed activated or mana abilities, or the intrinsic mana\nability of a basic land type (CR 305.6).",
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "CR 113.10a: a grant is addressed on the last face that supplied\nthe words. A chain of borrowers never nests grant identities.",
+          "properties": {
+            "change": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "inner": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "given",
+              "type": "string"
+            },
+            "place": {
+              "$ref": "#/$defs/GivenPlace"
+            }
+          },
+          "required": [
+            "kind",
+            "place",
+            "change",
+            "inner"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {
@@ -3605,6 +3693,10 @@
           "description": "CR 601.2b-c, 601.2f: this cast's cost isn't the printed one, or has no\nprinted one, and is known only once hybrid symbols, targets or X are\nannounced.",
           "type": "boolean"
         },
+        "priced": {
+          "description": "CR 118.12, 608.2d: accepting this optional offer pays a cost or\ngives something up. The player must decide each time.",
+          "type": "boolean"
+        },
         "source": {
           "anyOf": [
             {
@@ -3784,8 +3876,6 @@
             "graveyard_recursion_v1",
             "own_graveyard_card_return_v1",
             "graveyard_card_target_v1",
-            "search_library_top_v1",
-            "search_split_basic_lands_v1",
             "owner_library_bottom_move_v1",
             "owner_library_shuffle_move_v1",
             "creature_anthem_v1",
@@ -3909,8 +3999,8 @@
           "type": "string"
         },
         {
-          "const": "adventurer_v1",
-          "description": "CR 716: an adventurer card and its Adventure spell.",
+          "const": "selectable_inset",
+          "description": "CR 716, 719, 721: selectable inset characteristics.",
           "type": "string"
         },
         {
@@ -4066,26 +4156,34 @@
       ]
     },
     "CardGapCode": {
-      "enum": [
-        "invalid_oracle_id",
-        "invalid_quantity",
-        "duplicate_oracle_id",
-        "archive_missing",
-        "archive_excluded",
-        "unparsed",
-        "compiler_unsupported",
-        "compiler_invalid",
-        "not_commander_legal",
-        "banned",
-        "finite_pool_exclusion",
-        "unsupported_commander_type",
-        "singleton_name",
-        "unsupported_repeat_quantity",
-        "color_identity",
-        "basic_land_color",
-        "copy_capacity_unreviewed"
-      ],
-      "type": "string"
+      "oneOf": [
+        {
+          "enum": [
+            "invalid_oracle_id",
+            "invalid_quantity",
+            "duplicate_oracle_id",
+            "archive_missing",
+            "archive_excluded",
+            "unparsed",
+            "compiler_unsupported",
+            "compiler_invalid",
+            "not_legal",
+            "banned",
+            "finite_pool_exclusion",
+            "unsupported_commander_type",
+            "too_many_copies",
+            "color_identity",
+            "basic_land_color",
+            "copy_capacity_unreviewed"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "restricted",
+          "description": "More than one copy of a restricted card (CR 100.2a).",
+          "type": "string"
+        }
+      ]
     },
     "CardGapIssue": {
       "additionalProperties": false,
@@ -4514,7 +4612,9 @@
             "parity",
             "colors",
             "card_name",
-            "instruction"
+            "instruction",
+            "dungeon",
+            "room"
           ],
           "type": "string"
         },
@@ -5020,7 +5120,8 @@
             "tap",
             "untap",
             "exert",
-            "behold"
+            "behold",
+            "unattach"
           ],
           "type": "string"
         },
@@ -5519,48 +5620,6 @@
       ],
       "type": "string"
     },
-    "DeckEntry": {
-      "additionalProperties": false,
-      "properties": {
-        "count": {
-          "format": "uint32",
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "oracle_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "oracle_id",
-        "count"
-      ],
-      "type": "object"
-    },
-    "Decklist": {
-      "additionalProperties": false,
-      "properties": {
-        "cards": {
-          "items": {
-            "$ref": "#/$defs/DeckEntry"
-          },
-          "type": "array"
-        },
-        "commanders": {
-          "description": "CR 903.3, 702.124: one commander, or two joined by a partner ability.\nEach designation is also one of the hundred cards below.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "commanders",
-        "cards"
-      ],
-      "type": "object"
-    },
     "Declaration": {
       "description": "CR 508, 509: which creatures a player is declaring.",
       "enum": [
@@ -5664,7 +5723,7 @@
       "description": "Counts the creatures declared at some candidates, each creature once.",
       "properties": {
         "candidates": {
-          "description": "None for every candidate. Only attacks name some.",
+          "description": "None for every candidate.",
           "items": {
             "format": "uint32",
             "maximum": 9007199254740991,
@@ -5684,6 +5743,16 @@
             "integer",
             "null"
           ]
+        },
+        "subjects": {
+          "description": "CR 509.1c: one of these subjects must block the named attacker.\nEmpty for a rule over the whole declaration.",
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
         },
         "wants": {
           "description": "Obeyed when any creature is declared at one of them.",
@@ -6107,6 +6176,34 @@
         }
       ]
     },
+    "Dungeon": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/DungeonName"
+        },
+        "room": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "room"
+      ],
+      "type": "object"
+    },
+    "DungeonName": {
+      "enum": [
+        "lost_mine_of_phandelver",
+        "dungeon_of_the_mad_mage",
+        "tomb_of_annihilation",
+        "undercity"
+      ],
+      "type": "string"
+    },
     "EffectMark": {
       "additionalProperties": false,
       "properties": {
@@ -6437,6 +6534,40 @@
       ],
       "type": "object"
     },
+    "GivenPlace": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "static": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "static"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "effect": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "effect"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "GoOnOffer": {
       "additionalProperties": false,
       "description": "`player` may send `CommandBody::GoOn { to }`; this limit is then `next`.",
@@ -6468,7 +6599,7 @@
       "type": "object"
     },
     "GrantedAbilityId": {
-      "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c), the grant step\n  of the face whose instruction created it, and that step's change.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).\n- `Borrowed`: a static that gives the abilities of other cards\n  (CR 607.2a): its granting change, the incarnation of the card the\n  ability is printed on, and the ability's position on that card.",
+      "description": "CR 113.10a, 613.1f: a granted ability named by its grant, never by a\nposition in the recipient's current list, so another grant leaving\nnever renames it.\n- `Static`: the granting object, the index of its printed static\n  ability and that static's change. Once the grantor leaves, its handle\n  no longer resolves.\n- `Effect`: a resolved continuous effect (CR 611.2c) or an emblem\n  (CR 114.4), the grant step of the face whose instruction created it,\n  and that step's change; an emblem's changes count through its statics.\n  Once the effect ends, its handle no longer resolves; an ability on the\n  stack still stands alone (CR 113.7a).\n- `Borrowed`: a static that gives the abilities of other cards\n  (CR 607.2a): its granting change, the incarnation of the card the\n  ability is printed on, and the ability's position on that card.\n\n`inner` names a quote inside the static ability the rest names.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -6485,6 +6616,16 @@
             },
             "grantor": {
               "type": "string"
+            },
+            "inner": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InnerGrant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "static_ability": {
               "format": "uint32",
@@ -6517,6 +6658,16 @@
               "const": "effect",
               "type": "string"
             },
+            "inner": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/InnerGrant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "step": {
               "format": "uint32",
               "maximum": 9007199254740991,
@@ -6541,6 +6692,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "effect": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "grant": {
               "const": "borrowed",
               "type": "string"
@@ -6551,6 +6708,16 @@
             "member": {
               "type": "string"
             },
+            "parent": {
+              "description": "CR 113.2c: when borrowing a borrowed ability, which grant\non the lender supplied this instance in the current layer.",
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "position": {
               "$ref": "#/$defs/BorrowedPosition"
             },
@@ -6559,6 +6726,10 @@
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
+            },
+            "via": {
+              "description": "CR 602.5c: the object that lent this instance, even when\nanother object or effect supplied the text.",
+              "type": "string"
             }
           },
           "required": [
@@ -6566,7 +6737,9 @@
             "grantor",
             "static_ability",
             "change",
+            "via",
             "member",
+            "effect",
             "position"
           ],
           "type": "object"
@@ -6640,6 +6813,26 @@
           "$ref": "#/$defs/Color"
         }
       ]
+    },
+    "InnerGrant": {
+      "additionalProperties": false,
+      "description": "CR 113.10a: a quote inside a given static ability: the object that has\nthat static ability, and the static's change.",
+      "properties": {
+        "change": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "holder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "holder",
+        "change"
+      ],
+      "type": "object"
     },
     "JointRule": {
       "oneOf": [
@@ -6837,12 +7030,16 @@
             "flanking",
             "afflict",
             "afterlife",
+            "amplify",
             "annihilator",
+            "backup",
             "battle cry",
             "bloodthirst",
             "bushido",
+            "champion",
             "craft",
             "crew",
+            "station",
             "dethrone",
             "devour",
             "echo",
@@ -6853,6 +7050,7 @@
             "evolve",
             "exalted",
             "exhaust",
+            "exploit",
             "extort",
             "fabricate",
             "for mirrodin!",
@@ -6872,8 +7070,12 @@
             "prowess",
             "rampage",
             "ravenous",
+            "reconfigure",
+            "recover",
             "reinforce",
+            "renown",
             "riot",
+            "saddle",
             "scavenge",
             "soulshift",
             "sunburst",
@@ -6915,6 +7117,7 @@
             "devoid",
             "disguise",
             "disturb",
+            "dredge",
             "emerge",
             "enchant",
             "entwine",
@@ -6971,6 +7174,16 @@
           "type": "string"
         },
         {
+          "const": "storied",
+          "description": "CR 702.195a: any time you control three artifacts, Sagas and legendary\npermanents.",
+          "type": "string"
+        },
+        {
+          "const": "start your engines!",
+          "description": "CR 702.179a: a player who controls one and has no speed gets speed 1.",
+          "type": "string"
+        },
+        {
           "const": "daybound",
           "description": "CR 702.145: day and night turn these permanents over.",
           "type": "string"
@@ -6981,13 +7194,18 @@
           "type": "string"
         },
         {
+          "const": "phasing",
+          "description": "CR 502.1, 702.26a: the active player's phasing event.",
+          "type": "string"
+        },
+        {
           "const": "wither",
           "description": "CR 702.80c, 702.90e: wither and infect determine the results of\ndamage from any object, in any zone.",
           "type": "string"
         },
         {
           "const": "protection_from_white",
-          "description": "CR 702.16a,g: one colour each; given only as\n[`crate::kir::Change::ColorProtection`].",
+          "description": "CR 702.16a,g: one colour each; given only as\n[`crate::kir::Change::Protection`].",
           "type": "string"
         },
         {
@@ -7008,6 +7226,11 @@
         {
           "const": "read ahead",
           "description": "CR 702.155a: its Saga's chapters read the name the turn it enters.",
+          "type": "string"
+        },
+        {
+          "const": "prototype",
+          "description": "CR 702.160: the printed box supplies alternate characteristics.",
           "type": "string"
         },
         {
@@ -7038,11 +7261,6 @@
         {
           "const": "cycling",
           "description": "CR 702.29f: typecycling abilities are cycling abilities.",
-          "type": "string"
-        },
-        {
-          "const": "saddle",
-          "description": "Named beside crew by what helps pay; no saddle ability is made.",
           "type": "string"
         },
         {
@@ -7206,6 +7424,27 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 602.5c: the index in this viewer's list of granted abilities.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "granted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The index of `ManaAbilityIdentity::Printed`.",
           "properties": {
             "index": {
@@ -7221,6 +7460,34 @@
           },
           "required": [
             "kind",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 607.2d: a mode, from zero as printed, of the modal ability that\nkeeps what it chose under `link`.",
+          "properties": {
+            "index": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "mode",
+              "type": "string"
+            },
+            "link": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "link",
             "index"
           ],
           "type": "object"
@@ -7784,6 +8051,17 @@
           "description": "With `restricted`: what the mana may be spent on or does when spent, as\nthe pool says it ([`VisibleManaRule::label`]).",
           "type": "string"
         },
+        "takes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ManaTakes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CR 118.3, 601.2h: the objects its cost may take, where the seat\nchooses them; `effects` say what happens to them."
+        },
         "taps": {
           "description": "CR 106.12: activating it taps its source for mana.",
           "type": "boolean"
@@ -7885,6 +8163,45 @@
           "type": "string"
         }
       ]
+    },
+    "ManaTakes": {
+      "additionalProperties": false,
+      "description": "The pick `PayAnswer::Activate.takes` makes for a mana ability's cost.",
+      "properties": {
+        "count": {
+          "description": "How many it takes, each another.",
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "from": {
+          "description": "Indices of object candidates.",
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TakeLimit"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the rest of the payment needs of them."
+        }
+      },
+      "required": [
+        "count",
+        "from"
+      ],
+      "type": "object"
     },
     "ManaTest": {
       "additionalProperties": false,
@@ -7993,7 +8310,7 @@
       "description": "What the seat can still pick some mana for.",
       "properties": {
         "click": {
-          "description": "The parts of `pays` for which one click picks it. A side effect, mana\nchosen on activation or a tie needs the menu, but where any mana pays,\na tie that nothing visible can tell apart goes to a color not\notherwise owed.",
+          "description": "The parts of `pays` for which one click picks it, as nothing its source\ndoes instead is better for the rest of the payment. Mana chosen on\nactivation or a tie needs the menu, but where any mana pays, a tie that\nnothing visible can tell apart goes to a color not otherwise owed. It\nmay cost something, as its option says, where all the source makes costs\nthe same.",
           "items": {
             "$ref": "#/$defs/CostPart"
           },
@@ -8021,6 +8338,187 @@
         "click"
       ],
       "type": "object"
+    },
+    "Mark": {
+      "additionalProperties": false,
+      "description": "One mark of a holder; `P` names a player.",
+      "properties": {
+        "by": {
+          "description": "The player who gave it, where that decides when it ends.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "half": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitHalf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/MarkName"
+        },
+        "number": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "MarkName": {
+      "oneOf": [
+        {
+          "const": "monstrous",
+          "description": "CR 701.37.",
+          "type": "string"
+        },
+        {
+          "const": "prepared",
+          "description": "CR 723.3a: held by a permanent with a prepare spell.",
+          "type": "string"
+        },
+        {
+          "const": "ring_bearer",
+          "description": "CR 701.54a.",
+          "type": "string"
+        },
+        {
+          "const": "goaded",
+          "description": "CR 701.15a: by each player who goaded it.",
+          "type": "string"
+        },
+        {
+          "const": "exerted",
+          "description": "CR 701.43a: by each player who exerted it.",
+          "type": "string"
+        },
+        {
+          "const": "level",
+          "description": "CR 717.2: a Class without one is level one.",
+          "type": "string"
+        },
+        {
+          "const": "unlocked",
+          "description": "CR 709.5c: an unlocked door of a Room.",
+          "type": "string"
+        },
+        {
+          "const": "solved",
+          "description": "CR 720.3b.",
+          "type": "string"
+        },
+        {
+          "const": "renowned",
+          "description": "CR 702.112b.",
+          "type": "string"
+        },
+        {
+          "const": "suspected",
+          "description": "CR 701.60c: with it come menace and \"This creature can't block\".",
+          "type": "string"
+        },
+        {
+          "const": "saddled",
+          "description": "CR 702.171b.",
+          "type": "string"
+        },
+        {
+          "const": "citys_blessing",
+          "description": "CR 702.131c.",
+          "type": "string"
+        },
+        {
+          "const": "enduring_story",
+          "description": "CR 702.195b.",
+          "type": "string"
+        },
+        {
+          "const": "speed",
+          "description": "CR 702.179b: a player without it has no speed.",
+          "type": "string"
+        },
+        {
+          "const": "monarch",
+          "description": "CR 726.1.",
+          "type": "string"
+        },
+        {
+          "const": "initiative",
+          "description": "CR 727.1–3.",
+          "type": "string"
+        }
+      ]
+    },
+    "MarkOutbound": {
+      "additionalProperties": false,
+      "description": "One mark of a holder; `P` names a player.",
+      "properties": {
+        "by": {
+          "description": "The player who gave it, where that decides when it ends.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "half": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SplitHalf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/MarkName"
+        },
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "Marks": {
+      "description": "All the marks of one holder, sorted.",
+      "items": {
+        "$ref": "#/$defs/Mark"
+      },
+      "type": "array"
+    },
+    "MarksOutbound": {
+      "description": "All the marks of one holder, sorted.",
+      "items": {
+        "$ref": "#/$defs/MarkOutbound"
+      },
+      "type": "array"
     },
     "NameSuggestion": {
       "additionalProperties": false,
@@ -8064,64 +8562,6 @@
           "type": "string"
         }
       ]
-    },
-    "ObjectDesignations": {
-      "additionalProperties": false,
-      "description": "Public, noncopiable facts of a permanent (CR 701.15, 701.37, 707.2).",
-      "properties": {
-        "class_level": {
-          "description": "CR 717.2b,d: absent is level one, never a copiable value.",
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "exerted": {
-          "description": "CR 701.43a: the players who exerted it, sorted. It won't untap during\nthe next untap step of each.",
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "goaders": {
-          "items": {
-            "format": "uint8",
-            "maximum": 255,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "type": "array"
-        },
-        "monstrous": {
-          "type": "boolean"
-        },
-        "prepared": {
-          "description": "CR 723.3a: the permanent has the prepared designation.",
-          "type": "boolean"
-        },
-        "ring_bearer": {
-          "type": "boolean"
-        },
-        "unlocked": {
-          "description": "CR 709.5c: the Room's unlocked doors, sorted.",
-          "items": {
-            "$ref": "#/$defs/SplitHalf"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "monstrous",
-        "prepared",
-        "goaders"
-      ],
-      "type": "object"
     },
     "Observation": {
       "additionalProperties": false,
@@ -8174,6 +8614,23 @@
         "observation_version",
         "view",
         "decision"
+      ],
+      "type": "object"
+    },
+    "OpenHybrid": {
+      "additionalProperties": false,
+      "description": "A hybrid symbol, and the way it is announced to be paid.",
+      "properties": {
+        "half": {
+          "$ref": "#/$defs/HybridPayment"
+        },
+        "symbol": {
+          "$ref": "#/$defs/ColorHybridSymbol"
+        }
+      },
+      "required": [
+        "symbol",
+        "half"
       ],
       "type": "object"
     },
@@ -8246,7 +8703,8 @@
             "tap",
             "untap",
             "exert",
-            "behold"
+            "behold",
+            "unattach"
           ],
           "type": "string"
         },
@@ -8323,8 +8781,14 @@
     },
     "PassStops": {
       "additionalProperties": false,
-      "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules and this game's\nmuted abilities (an idle stop treats their activations as nothing to play).",
+      "description": "The seat's priority stops: the steps it keeps priority at with an empty\nstack on its own and others' turns, the stack rule, whether others'\nblocks and damage stop only when it is attacked, whether an idle stop\npasses, and Full control (nothing passes but an empty declaration with\nnothing to declare). With its yields, Always pass rules, the answers it\nalways gives and this game's muted abilities (an idle stop treats their\nactivations as nothing to play).",
       "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/AnswerRule"
+          },
+          "type": "array"
+        },
         "attacked": {
           "type": "boolean"
         },
@@ -8420,7 +8884,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front,\nand with `takes` the objects its cost takes ([`ManaTakes`]). Without\neither, the engine asks.",
           "properties": {
             "option": {
               "format": "uint32",
@@ -8446,6 +8910,14 @@
             "step": {
               "const": "activate",
               "type": "string"
+            },
+            "takes": {
+              "items": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -8472,6 +8944,27 @@
           "required": [
             "step",
             "picks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 601.2b: announce the hybrid symbols anew, one way for each of the\nstep's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set\nagain, and a staged tap payment that can pay none of it is dropped.",
+          "properties": {
+            "halves": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "announce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "halves"
           ],
           "type": "object"
         },
@@ -8519,7 +9012,7 @@
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front.",
+          "description": "`source` is a `ManaSource.candidate`. With `option`, that ability\nstarts at once; with `output` too, its production is chosen up front,\nand with `takes` the objects its cost takes ([`ManaTakes`]). Without\neither, the engine asks.",
           "properties": {
             "option": {
               "format": "uint32",
@@ -8548,6 +9041,15 @@
             "step": {
               "const": "activate",
               "type": "string"
+            },
+            "takes": {
+              "items": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -8574,6 +9076,27 @@
           "required": [
             "step",
             "picks"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 601.2b: announce the hybrid symbols anew, one way for each of the\nstep's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set\nagain, and a staged tap payment that can pay none of it is dropped.",
+          "properties": {
+            "halves": {
+              "items": {
+                "$ref": "#/$defs/HybridPayment"
+              },
+              "type": "array"
+            },
+            "step": {
+              "const": "announce",
+              "type": "string"
+            }
+          },
+          "required": [
+            "step",
+            "halves"
           ],
           "type": "object"
         },
@@ -8625,6 +9148,13 @@
           "properties": {
             "equivalent": {
               "type": "boolean"
+            },
+            "hybrid": {
+              "description": "CR 107.4e, 601.2b, 602.2b: the hybrid symbols of the spell or\nability being paid for, in the order of its announcement, while\n`PayAnswer::Announce` may still change how they are paid: until\na mana ability is activated for it.",
+              "items": {
+                "$ref": "#/$defs/OpenHybrid"
+              },
+              "type": "array"
             },
             "sources": {
               "items": {
@@ -9162,26 +9692,6 @@
           },
           "type": "array"
         },
-        "revealed_library_cards": {
-          "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-          "items": {
-            "items": [
-              {
-                "format": "uint8",
-                "maximum": 255,
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "maxItems": 2,
-            "minItems": 2,
-            "type": "array"
-          },
-          "type": "array"
-        },
         "setup": {
           "anyOf": [
             {
@@ -9425,7 +9935,7 @@
           "type": "boolean"
         },
         "label": {
-          "description": "A rule trigger's label, or an anonymous trigger's line (CR 708.2).",
+          "description": "A room or rule trigger's name, or an anonymous trigger's line (CR 708.2).",
           "type": [
             "string",
             "null"
@@ -9523,6 +10033,29 @@
       ],
       "type": "object"
     },
+    "PilotQuestion": {
+      "additionalProperties": false,
+      "description": "`by`: the first stack entry that asked it; `again`: another has since.",
+      "properties": {
+        "again": {
+          "type": "boolean"
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "question": {
+          "$ref": "#/$defs/TriggerQuestionOutbound"
+        }
+      },
+      "required": [
+        "question",
+        "again"
+      ],
+      "type": "object"
+    },
     "PilotStackEntry": {
       "additionalProperties": false,
       "description": "A stack entry as the stops see it: the entry's handle, else its\nspell's, so a client keys only the stack it shows; none: not keyable.",
@@ -9579,6 +10112,13 @@
           },
           "type": "array"
         },
+        "questions": {
+          "description": "The questions triggers asked the seat this game: from the second time,\nwhat it may always answer the same.",
+          "items": {
+            "$ref": "#/$defs/PilotQuestion"
+          },
+          "type": "array"
+        },
         "run": {
           "description": "How many identical triggers (one controller, the top's key) are on\ntop, when two or more.",
           "format": "uint32",
@@ -9632,7 +10172,7 @@
       "type": "object"
     },
     "PilotWhy": {
-      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; or the refusal of an optional\npayment the seat has no mana for.",
+      "description": "Why the host answers: a yield, a rule, the seat's own object under the\nOthers stack rule, no stop at the step, the stop's condition unmet,\nnothing but mana offered, an empty declaration, or the cost outcome core\nnames (`ManaHint::CostOutcomes.announce`): the `only` payable one, or one\nof several that differ in nothing but color; the refusal of an optional\npayment the seat has no mana for; or the seat's standing answer.",
       "oneOf": [
         {
           "additionalProperties": false,
@@ -9774,6 +10314,27 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "accept": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "answer",
+              "type": "string"
+            },
+            "question": {
+              "$ref": "#/$defs/TriggerQuestionOutbound"
+            }
+          },
+          "required": [
+            "kind",
+            "question",
+            "accept"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9846,6 +10407,13 @@
         },
         "source": {
           "type": "string"
+        },
+        "takes": {
+          "description": "The objects the seat picked for the option's `takes`; empty leaves the\npick to the seat when the source is activated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -9893,12 +10461,40 @@
         },
         "source": {
           "type": "string"
+        },
+        "takes": {
+          "description": "The objects the seat picked for the option's `takes`; empty leaves the\npick to the seat when the source is activated.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
         "source",
         "option"
       ],
+      "type": "object"
+    },
+    "PlayedUnder": {
+      "additionalProperties": false,
+      "description": "CR 601.2a, 611.2-3: which of a player's permissions a play uses, where\nseveral differ. None: the only one, or the one that needs no name.",
+      "properties": {
+        "nth": {
+          "description": "Which one, among several under that name.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "description": "The permanent that gives it, or the card itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PlayerLossReason": {
@@ -9990,110 +10586,74 @@
         "map",
         "vibranium",
         "heartwood",
-        "incubator"
+        "incubator",
+        "cursed",
+        "monster",
+        "royal",
+        "sorcerer",
+        "virtuous",
+        "wicked",
+        "young_hero"
       ],
       "type": "string"
     },
-    "PresentationDescriptor": {
+    "PrintedCard": {
       "additionalProperties": false,
-      "description": "Artifact location/integrity only; the offline producer owns its JSON shape.",
+      "description": "A card a seat's answer names, as its card prints it, front face first.",
       "properties": {
-        "catalog_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
-          "type": "string"
+        "faces": {
+          "items": {
+            "$ref": "#/$defs/PrintedFace"
+          },
+          "type": "array"
         },
-        "path": {
-          "maxLength": 83,
-          "minLength": 83,
-          "pattern": "^/presentation/[0-9a-f]{64}\\.json$",
-          "type": "string"
-        },
-        "presentation_schema_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
-          "type": "string"
-        },
-        "presentation_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
-          "type": "string"
-        },
-        "presentation_version": {
-          "format": "uint32",
-          "maximum": 1,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "producer_sha256": {
-          "maxLength": 64,
-          "minLength": 64,
-          "pattern": "^[0-9a-f]{64}$",
+        "oracle_id": {
           "type": "string"
         }
       },
       "required": [
-        "presentation_version",
-        "catalog_sha256",
-        "presentation_sha256",
-        "presentation_schema_sha256",
-        "producer_sha256",
-        "path"
+        "oracle_id",
+        "faces"
       ],
       "type": "object"
     },
-    "PublicManifest": {
+    "PrintedFace": {
       "additionalProperties": false,
-      "description": "Only public open-decklist facts. No seed, private profile digest or state ID.",
       "properties": {
-        "catalog_sha256": {
+        "image_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mana_cost": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
           "type": "string"
         },
-        "decks": {
-          "items": {
-            "$ref": "#/$defs/Decklist"
-          },
-          "maxItems": 6,
-          "minItems": 2,
-          "type": "array"
+        "oracle_text": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "engine_build_id": {
-          "type": "string"
-        },
-        "match_id": {
-          "type": "string"
-        },
-        "profile": {
-          "type": "string"
-        },
-        "protocol_version": {
-          "format": "uint32",
-          "maximum": 2,
-          "minimum": 2,
-          "type": "integer"
-        },
-        "server_build_id": {
-          "type": "string"
-        },
-        "starting_player": {
-          "format": "uint8",
-          "maximum": 255,
-          "minimum": 0,
-          "type": "integer"
+        "type_line": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "protocol_version",
-        "match_id",
-        "engine_build_id",
-        "server_build_id",
-        "catalog_sha256",
-        "profile",
-        "decks",
-        "starting_player"
+        "name",
+        "oracle_text",
+        "mana_cost",
+        "type_line",
+        "image_url"
       ],
       "type": "object"
     },
@@ -10552,15 +11112,34 @@
         },
         {
           "additionalProperties": false,
-          "description": "The destination of an attack. The shape identifies the legal players and permanents.",
+          "description": "CR 508.4: what an entering creature attacks. The shape identifies the\nlegal players and permanents.",
           "properties": {
+            "previous": {
+              "description": "What those entering with it attack, in the order they were asked.",
+              "items": {
+                "$ref": "#/$defs/PlayerTargetEntity"
+              },
+              "type": "array"
+            },
             "reason": {
               "const": "attack_destination",
               "type": "string"
+            },
+            "token": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TokenOf"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Which of the several tokens one effect creates asks."
             }
           },
           "required": [
-            "reason"
+            "reason",
+            "previous"
           ],
           "type": "object"
         },
@@ -11074,21 +11653,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 608.2d: the found land to put onto the battlefield tapped.",
-          "properties": {
-            "reason": {
-              "const": "search_split_battlefield",
-              "type": "string"
-            }
-          },
-          "required": [
-            "reason"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "CR 701.20e, 608.2d: choose among cards only the chooser looked at.",
+          "description": "CR 608.2d: the found land to put onto the battlefield tapped.\nCR 701.20e, 608.2d: choose among cards only the chooser looked at.",
           "properties": {
             "reason": {
               "const": "choose_inspected",
@@ -11231,12 +11796,16 @@
             "kind": {
               "const": "move",
               "type": "string"
+            },
+            "shuffles": {
+              "type": "boolean"
             }
           },
           "required": [
             "kind",
             "destination",
-            "grants_play"
+            "grants_play",
+            "shuffles"
           ],
           "type": "object"
         },
@@ -11338,7 +11907,7 @@
     },
     "RevealedChoice": {
       "additionalProperties": false,
-      "description": "One answer given in secret and now public.",
+      "description": "One answer everyone knows, and the player it is about.",
       "properties": {
         "answer": {
           "$ref": "#/$defs/ChoiceAnswer"
@@ -11456,8 +12025,12 @@
       "additionalProperties": false,
       "description": "One coherent committed own-stream boundary. No query is run to refresh it.",
       "properties": {
-        "catalog_sha256": {
-          "type": "string"
+        "cards": {
+          "description": "The cards this answer names (`printed.rs`), added as it leaves the host.",
+          "items": {
+            "$ref": "#/$defs/PrintedCard"
+          },
+          "type": "array"
         },
         "engine_build_id": {
           "type": "string"
@@ -11533,7 +12106,6 @@
         "viewer",
         "engine_build_id",
         "server_build_id",
-        "catalog_sha256",
         "profile",
         "next",
         "state",
@@ -12507,6 +13079,13 @@
     "StreamPage": {
       "additionalProperties": false,
       "properties": {
+        "cards": {
+          "description": "The cards this answer names (`printed.rs`), added as it leaves the host.",
+          "items": {
+            "$ref": "#/$defs/PrintedCard"
+          },
+          "type": "array"
+        },
         "entries": {
           "items": {
             "$ref": "#/$defs/StreamEntry"
@@ -12714,6 +13293,37 @@
         }
       ]
     },
+    "TakeLimit": {
+      "additionalProperties": false,
+      "description": "CR 601.2h: all mana abilities of a payment together, their own sources\ncounted, may use up at most `most` of the candidates `among`; its other\ncosts need the rest. The same for every option of a decision.",
+      "properties": {
+        "among": {
+          "items": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "most": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tapped": {
+          "description": "Whether tapping one uses it up, as giving it up does.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "among",
+        "most",
+        "tapped"
+      ],
+      "type": "object"
+    },
     "TapPay": {
       "additionalProperties": false,
       "description": "One way a tap pays: the keyword it pays under (CR 702.51a convoke: a\ncreature, for generic or one of its colours; CR 702.126a improvise: an\nartifact, for generic; CR 701.67a waterbend: either, for the generic of the\nwaterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)\nand the symbol it pays. Only a convoke tap convokes the\nspell (CR 702.51c).",
@@ -12823,6 +13433,29 @@
       },
       "required": [
         "candidate"
+      ],
+      "type": "object"
+    },
+    "TokenOf": {
+      "additionalProperties": false,
+      "description": "One of the tokens a single effect creates, counted from one.",
+      "properties": {
+        "number": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "of": {
+          "format": "uint32",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "number",
+        "of"
       ],
       "type": "object"
     },
@@ -13154,6 +13787,56 @@
         }
       ]
     },
+    "TriggerQuestion": {
+      "additionalProperties": false,
+      "description": "A \"you may\" (CR 608.2d) a trigger asks as it resolves: the trigger, and the\nquestion with both answers as core words them, which tell apart two\nquestions of one trigger.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/TriggerKey"
+        },
+        "no": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "prompt",
+        "yes",
+        "no"
+      ],
+      "type": "object"
+    },
+    "TriggerQuestionOutbound": {
+      "additionalProperties": false,
+      "description": "A \"you may\" (CR 608.2d) a trigger asks as it resolves: the trigger, and the\nquestion with both answers as core words them, which tell apart two\nquestions of one trigger.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/TriggerKeyOutbound"
+        },
+        "no": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "yes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "prompt",
+        "yes",
+        "no"
+      ],
+      "type": "object"
+    },
     "TriggerSourceRef": {
       "additionalProperties": false,
       "description": "The exact object publicly bound to a granted trigger.",
@@ -13254,9 +13937,7 @@
         "blocking",
         "opening_hand",
         "emblem",
-        "companion",
-        "initiative",
-        "dungeon"
+        "companion"
       ],
       "type": "string"
     },
@@ -13608,26 +14289,6 @@
               },
               "type": "array"
             },
-            "revealed_library_cards": {
-              "description": "CR 701.20a: library identities revealed while a spell resolves.\nA reveal gives neither a position nor an object handle.",
-              "items": {
-                "items": [
-                  {
-                    "format": "uint8",
-                    "maximum": 255,
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  {
-                    "type": "string"
-                  }
-                ],
-                "maxItems": 2,
-                "minItems": 2,
-                "type": "array"
-              },
-              "type": "array"
-            },
             "setup": {
               "anyOf": [
                 {
@@ -13679,6 +14340,8 @@
         "modal_double_faced",
         "transforming",
         "adventurer",
+        "omen",
+        "prototype",
         "preparation",
         "split"
       ],
@@ -14061,6 +14724,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "no_mana_cost": {
+          "type": "boolean"
+        },
         "power": {
           "anyOf": [
             {
@@ -14148,6 +14814,13 @@
           "maximum": 255,
           "minimum": 0,
           "type": "integer"
+        },
+        "named": {
+          "description": "CR 101.4b: what was named for each earlier player of the same choice,\nsuch as \"top\", in the order asked. A choice made in secret lists none.",
+          "items": {
+            "$ref": "#/$defs/RevealedChoice"
+          },
+          "type": "array"
         },
         "paying": {
           "description": "CR 601.2g-h, 602.2b, 605.3a, 118.12: the chooser is paying a cost.\nPublic and the same for every seat; it names no pick or payment.",
@@ -14967,6 +15640,11 @@
           "type": "string"
         },
         {
+          "const": "turned_face_down",
+          "description": "CR 708.2a: turned face down.",
+          "type": "string"
+        },
+        {
           "const": "transformed",
           "description": "CR 701.27a: shows its other printed face.",
           "type": "string"
@@ -15137,7 +15815,7 @@
     },
     "VisibleLimitedAbility": {
       "additionalProperties": false,
-      "description": "CR 602.5b, 702.177a: an ability with a limit on how often it is used.",
+      "description": "CR 602.5b, 607.2d, 702.177a: an ability or mode with a limit on how often it is used.",
       "properties": {
         "ability": {
           "$ref": "#/$defs/LimitedAbilityId"
@@ -15147,7 +15825,7 @@
           "type": "boolean"
         },
         "text": {
-          "description": "The line it is printed in, without its reminder text.",
+          "description": "The line it is printed in, without its reminder text; for a mode, its\nown line.",
           "type": [
             "string",
             "null"
@@ -15391,9 +16069,6 @@
           },
           "type": "array"
         },
-        "designations": {
-          "$ref": "#/$defs/ObjectDesignations"
-        },
         "entered_this_turn": {
           "type": "boolean"
         },
@@ -15473,7 +16148,7 @@
           "type": "array"
         },
         "limited_abilities": {
-          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn. Public to every player.",
+          "description": "CR 602.5b, 702.177a: the activated abilities, mana abilities\nincluded, this permanent has now that can be used only once while it\nis this permanent, used or not, and any other it can't use again this\nturn; then the modes that can be chosen only once, by the same rule.\nPublic to every player.",
           "items": {
             "$ref": "#/$defs/VisibleLimitedAbility"
           },
@@ -15504,6 +16179,14 @@
         },
         "marked_damage": {
           "$ref": "#/$defs/ExactQuantity"
+        },
+        "marks": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MarksOutbound"
+            }
+          ],
+          "description": "CR 701.15, 701.37, 707.2: what it has become, which is no copiable value."
         },
         "merged": {
           "description": "CR 731.2: every card and token a merged permanent is, topmost first;\nempty for any other object. This row's own identity (`oracle_id`,\n`names`, `token`) is the topmost one's.",
@@ -15560,7 +16243,7 @@
           "type": "array"
         },
         "statics": {
-          "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+          "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed; its `holds`, whether its condition holds.\nNone for any other zone, or a face-down, phased-out or ability-less permanent.",
           "items": {
             "$ref": "#/$defs/VisibleStatic"
           },
@@ -15594,63 +16277,6 @@
         "tapped"
       ],
       "type": "object"
-    },
-    "VisibleObjectDesignation": {
-      "description": "CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.",
-      "oneOf": [
-        {
-          "enum": [
-            "prepared",
-            "monstrous",
-            "goaded",
-            "ring_bearer"
-          ],
-          "type": "string"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "unlocked": {
-              "additionalProperties": false,
-              "properties": {
-                "half": {
-                  "$ref": "#/$defs/SplitHalf"
-                }
-              },
-              "required": [
-                "half"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "unlocked"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "description": "CR 702.170c: an exiled card.",
-          "properties": {
-            "exiled": {
-              "additionalProperties": false,
-              "properties": {
-                "designation": {
-                  "$ref": "#/$defs/VisibleExileDesignation"
-                }
-              },
-              "required": [
-                "designation"
-              ],
-              "type": "object"
-            }
-          },
-          "required": [
-            "exiled"
-          ],
-          "type": "object"
-        }
-      ]
     },
     "VisiblePaidCosts": {
       "additionalProperties": false,
@@ -15856,8 +16482,35 @@
           "description": "CR 119.8: a static rule forbids this player from losing/paying life.",
           "type": "boolean"
         },
-        "citys_blessing": {
-          "type": "boolean"
+        "completed": {
+          "additionalProperties": false,
+          "properties": {
+            "dungeon_of_the_mad_mage": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_mine_of_phandelver": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tomb_of_annihilation": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "undercity": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
         },
         "counters": {
           "additionalProperties": false,
@@ -15877,6 +16530,16 @@
             }
           },
           "type": "object"
+        },
+        "dungeon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dungeon"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "exile": {
           "description": "Public viewer handles, grouped by physical owner (CR406.1–3).",
@@ -15945,8 +16608,13 @@
           },
           "type": "array"
         },
-        "monarch": {
-          "type": "boolean"
+        "marks": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/MarksOutbound"
+            }
+          ],
+          "description": "CR 702.131c, 726.1: what this player has become."
         },
         "player": {
           "format": "uint8",
@@ -16536,8 +17204,14 @@
     },
     "VisibleStatic": {
       "additionalProperties": false,
-      "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+      "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).\nCR 611.3a: `holds` says whether its \"as long as\" holds now. Absent for a\nline with no condition or more than one, and where the answer could tell\nthis viewer something hidden from them (CR 400.2, 708.5).",
       "properties": {
+        "holds": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "index": {
           "format": "uint32",
           "maximum": 9007199254740991,
@@ -16673,6 +17347,56 @@
             "kind",
             "player",
             "change"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 309.4, 701.49: the marker entered this room.",
+          "properties": {
+            "destination": {
+              "$ref": "#/$defs/Dungeon"
+            },
+            "kind": {
+              "const": "ventured",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "destination"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 309.7, 704.5t: the dungeon left the command zone.",
+          "properties": {
+            "dungeon": {
+              "$ref": "#/$defs/DungeonName"
+            },
+            "kind": {
+              "const": "completed_dungeon",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "dungeon"
           ],
           "type": "object"
         },
@@ -17182,13 +17906,42 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 709.5e, 701.15a, 701.37a: the player who gave the designation\ncan differ from the permanent's controller.",
+          "description": "CR 701.15a, 701.37a, 709.5e, 726.1: what a permanent or a player\nbecame, or with `lost` is no more. `player` did it, who can be neither\nits controller nor its holder.",
           "properties": {
-            "designation": {
-              "$ref": "#/$defs/VisibleObjectDesignation"
+            "holder": {
+              "$ref": "#/$defs/PlayerTargetEntity"
             },
             "kind": {
-              "const": "object_designated",
+              "const": "marked",
+              "type": "string"
+            },
+            "lost": {
+              "type": "boolean"
+            },
+            "mark": {
+              "$ref": "#/$defs/MarkOutbound"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "holder",
+            "mark"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 702.170c: a card in exile became plotted.",
+          "properties": {
+            "kind": {
+              "const": "plotted",
               "type": "string"
             },
             "object": {
@@ -17204,8 +17957,7 @@
           "required": [
             "kind",
             "player",
-            "object",
-            "designation"
+            "object"
           ],
           "type": "object"
         },
@@ -17714,6 +18466,34 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 701.23a: `player` searched these zones. Never what they saw.",
+          "properties": {
+            "kind": {
+              "const": "searched",
+              "type": "string"
+            },
+            "player": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "zones": {
+              "items": {
+                "$ref": "#/$defs/Zone"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "player",
+            "zones"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "CR 701.17a, 701.50a: `player` completed `action`, after the moves it\nmade. `objects` are this seat's handles, in its handle order: the\nmilled cards in whatever public zone they reached (701.17c), the\npermanent that explored or connived (possibly only its convoke\nreceipt handle after departure), or the chosen Ring-bearer. One\nwithout a handle for this seat is dropped, so a mill's `count` can\nexceed them. A mill that moved no card is not sent.",
           "properties": {
             "action": {
@@ -17802,7 +18582,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "What players chose in secret, shown to everyone at once.",
+          "description": "CR 608.2d: the values and players chosen as an effect resolved, by who\nchose; one entry for each when one player chose several. `secretly`:\nchosen in secret, and shown to everyone now. A choice made as a\npermanent enters is on the permanent instead.",
           "properties": {
             "choices": {
               "items": {
@@ -17811,12 +18591,16 @@
               "type": "array"
             },
             "kind": {
-              "const": "choices_revealed",
+              "const": "choices_made",
               "type": "string"
+            },
+            "secretly": {
+              "type": "boolean"
             }
           },
           "required": [
             "kind",
+            "secretly",
             "choices"
           ],
           "type": "object"
@@ -18067,8 +18851,48 @@
         },
         {
           "additionalProperties": false,
+          "description": "CR 309.4c: the room that triggered, even after the dungeon has left.",
           "properties": {
+            "dungeon": {
+              "type": "string"
+            },
             "label": {
+              "type": "string"
+            },
+            "origin": {
+              "const": "room",
+              "type": "string"
+            },
+            "room": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "origin",
+            "dungeon",
+            "room",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designation": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MarkName"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "CR 726–727: the designation whose inherent ability triggered."
+            },
+            "label": {
+              "type": "string"
+            },
+            "name": {
               "type": "string"
             },
             "origin": {
@@ -18078,6 +18902,7 @@
           },
           "required": [
             "origin",
+            "name",
             "label"
           ],
           "type": "object"
@@ -18698,6 +19523,240 @@
     }
   },
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "dungeons": {
+    "dungeon_of_the_mad_mage": {
+      "name": "Dungeon of the Mad Mage",
+      "rooms": [
+        {
+          "exits": [
+            1
+          ],
+          "name": "Yawning Portal",
+          "text": "You gain 1 life."
+        },
+        {
+          "exits": [
+            2,
+            3
+          ],
+          "name": "Dungeon Level",
+          "text": "Scry 1."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Goblin Bazaar",
+          "text": "Create a Treasure token."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Twisted Caverns",
+          "text": "Target creature can't attack until your next turn."
+        },
+        {
+          "exits": [
+            5,
+            6
+          ],
+          "name": "Lost Level",
+          "text": "Scry 2."
+        },
+        {
+          "exits": [
+            7
+          ],
+          "name": "Runestone Caverns",
+          "text": "Exile the top two cards of your library. You may play them."
+        },
+        {
+          "exits": [
+            7
+          ],
+          "name": "Muiral's Graveyard",
+          "text": "Create two 1/1 black Skeleton creature tokens."
+        },
+        {
+          "exits": [
+            8
+          ],
+          "name": "Deep Mines",
+          "text": "Scry 3."
+        },
+        {
+          "exits": [],
+          "name": "Mad Wizard's Lair",
+          "text": "Draw three cards and reveal them. You may cast one of them without paying its mana cost."
+        }
+      ]
+    },
+    "lost_mine_of_phandelver": {
+      "name": "Lost Mine of Phandelver",
+      "rooms": [
+        {
+          "exits": [
+            1,
+            2
+          ],
+          "name": "Cave Entrance",
+          "text": "Scry 1."
+        },
+        {
+          "exits": [
+            3,
+            4
+          ],
+          "name": "Goblin Lair",
+          "text": "Create a 1/1 red Goblin creature token."
+        },
+        {
+          "exits": [
+            4,
+            5
+          ],
+          "name": "Mine Tunnels",
+          "text": "Create a Treasure token."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Storeroom",
+          "text": "Put a +1/+1 counter on target creature."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Dark Pool",
+          "text": "Each opponent loses 1 life and you gain 1 life."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Fungi Cavern",
+          "text": "Target creature gets -4/-0 until your next turn."
+        },
+        {
+          "exits": [],
+          "name": "Temple of Dumathoin",
+          "text": "Draw a card."
+        }
+      ]
+    },
+    "tomb_of_annihilation": {
+      "name": "Tomb of Annihilation",
+      "rooms": [
+        {
+          "exits": [
+            1,
+            3
+          ],
+          "name": "Trapped Entry",
+          "text": "Each player loses 1 life."
+        },
+        {
+          "exits": [
+            2
+          ],
+          "name": "Veils of Fear",
+          "text": "Each player loses 2 life unless they discard a card."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Sandfall Cell",
+          "text": "Each player loses 2 life unless they sacrifice a creature, artifact, or land of their choice."
+        },
+        {
+          "exits": [
+            4
+          ],
+          "name": "Oubliette",
+          "text": "Discard a card and sacrifice a creature, an artifact, and a land."
+        },
+        {
+          "exits": [],
+          "name": "Cradle of the Death God",
+          "text": "Create The Atropal, a legendary 4/4 black God Horror creature token with deathtouch."
+        }
+      ]
+    },
+    "undercity": {
+      "name": "Undercity",
+      "rooms": [
+        {
+          "exits": [
+            1,
+            2
+          ],
+          "name": "Secret Entrance",
+          "text": "Search your library for a basic land card, reveal it, put it into your hand, then shuffle."
+        },
+        {
+          "exits": [
+            3,
+            4
+          ],
+          "name": "Forge",
+          "text": "Put two +1/+1 counters on target creature."
+        },
+        {
+          "exits": [
+            4,
+            5
+          ],
+          "name": "Lost Well",
+          "text": "Scry 2."
+        },
+        {
+          "exits": [
+            6
+          ],
+          "name": "Trap!",
+          "text": "Target player loses 5 life."
+        },
+        {
+          "exits": [
+            6,
+            7
+          ],
+          "name": "Arena",
+          "text": "Goad target creature."
+        },
+        {
+          "exits": [
+            7
+          ],
+          "name": "Stash",
+          "text": "Create a Treasure token."
+        },
+        {
+          "exits": [
+            8
+          ],
+          "name": "Archives",
+          "text": "Draw a card."
+        },
+        {
+          "exits": [
+            8
+          ],
+          "name": "Catacombs",
+          "text": "Create a 4/1 black Skeleton creature token with menace."
+        },
+        {
+          "exits": [],
+          "name": "Throne of the Dead Three",
+          "text": "Reveal the top ten cards of your library. Put a creature card from among them onto the battlefield with three +1/+1 counters on it. It gains hexproof until your next turn. Then shuffle."
+        }
+      ]
+    }
+  },
   "protocol_version": 2,
   "roots": {
     "autopilot": {
@@ -18727,17 +19786,11 @@
     "execution": {
       "$ref": "#/$defs/CommandExecution"
     },
-    "manifest": {
-      "$ref": "#/$defs/PublicManifest"
-    },
     "payment_advice": {
       "$ref": "#/$defs/PaymentAdviceResponse"
     },
     "payment_advice_request": {
       "$ref": "#/$defs/PaymentAdviceRequest"
-    },
-    "presentation_descriptor": {
-      "$ref": "#/$defs/PresentationDescriptor"
     },
     "resume": {
       "$ref": "#/$defs/SeatResume"
@@ -18755,12 +19808,6 @@
       "operation": "get_client_config",
       "path": "/client-config.json",
       "response_schema": "client_config"
-    },
-    {
-      "method": "GET",
-      "operation": "get_presentation",
-      "path": "/v1/matches/{match_id}/presentation",
-      "response_schema": "presentation_descriptor"
     },
     {
       "method": "GET",
@@ -18791,12 +19838,6 @@
       "operation": "set_autopilot",
       "path": "/v1/matches/{match_id}/autopilot",
       "response_schema": "autopilot"
-    },
-    {
-      "method": "GET",
-      "operation": "get_manifest",
-      "path": "/v1/matches/{match_id}/manifest",
-      "response_schema": "manifest"
     },
     {
       "method": "POST",

@@ -1,0 +1,36 @@
+{
+  "cards": {
+    "Seven Dwarves": "526ca4a9-3f50-4f7a-8169-2bda95792401",
+    "Rat Colony": "ec77d23b-0165-450d-9aae-73b755163753",
+    "Plains": "bc71ebf6-2056-41f7-be35-b2e5c34afa99",
+    "Island": "b2c6aa39-2d2a-459c-a555-fb48ba993373",
+    "Mountain": "a3fb7228-e76b-4e96-a40e-20b5fed75685",
+    "Forest": "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
+    "Lightning Bolt": "4457ed35-7c10-48c8-9776-456485fdf070",
+    "Treasure Cruise": "5b6bdf5a-2742-4851-92cd-a857a3852836",
+    "Llanowar Elves": "68954295-54e3-4303-a6bc-fc4547a4e3a3",
+    "Isamaru, Hound of Konda": "cfb756dd-6fe1-430a-8f04-8b10cac62a86",
+    "Grizzly Bears": "14c8f55d-d177-4c25-a931-ebeb9e6062a0"
+  },
+  "decks": [
+    {"name": "good Pioneer", "format": "pioneer", "cards": {"Forest": 56, "Llanowar Elves": 4}, "commander": null, "problems": []},
+    {"name": "good Commander", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 99}, "commander": "Isamaru, Hound of Konda", "problems": []},
+    {"name": "good Vintage with one restricted card", "format": "vintage", "cards": {"Island": 59, "Treasure Cruise": 1}, "commander": null, "problems": []},
+    {"name": "more than 60 cards", "format": "pioneer", "cards": {"Forest": 80}, "commander": null, "problems": []},
+    {"name": "59 cards", "format": "pioneer", "cards": {"Forest": 59}, "commander": null, "problems": [["size", null]]},
+    {"name": "five copies", "format": "modern", "cards": {"Mountain": 55, "Lightning Bolt": 5}, "commander": null, "problems": [["copies", "Lightning Bolt"]]},
+    {"name": "three copies and one beside them", "format": "modern", "cards": {"Mountain": 57, "Lightning Bolt": 3}, "sideboard": {"Lightning Bolt": 1, "Forest": 14}, "commander": null, "problems": []},
+    {"name": "five copies over deck and sideboard", "format": "modern", "cards": {"Mountain": 58, "Lightning Bolt": 2}, "sideboard": {"Lightning Bolt": 3}, "commander": null, "problems": [["copies", "Lightning Bolt"]]},
+    {"name": "16 cards beside the deck, one of them banned", "format": "modern", "cards": {"Island": 60}, "sideboard": {"Forest": 15, "Treasure Cruise": 1}, "commander": null, "problems": [["banned", "Treasure Cruise"], ["sideboard_size", null]]},
+    {"name": "a sideboard where there is none", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 99}, "sideboard": {"Plains": 1}, "commander": "Isamaru, Hound of Konda", "problems": [["sideboard_size", null]]},
+    {"name": "banned", "format": "modern", "cards": {"Island": 59, "Treasure Cruise": 1}, "commander": null, "problems": [["banned", "Treasure Cruise"]]},
+    {"name": "restricted twice", "format": "vintage", "cards": {"Island": 59, "Treasure Cruise": 1}, "sideboard": {"Treasure Cruise": 1}, "commander": null, "problems": [["restricted", "Treasure Cruise"]]},
+    {"name": "not legal", "format": "pioneer", "cards": {"Mountain": 59, "Lightning Bolt": 1}, "commander": null, "problems": [["not_legal", "Lightning Bolt"]]},
+    {"name": "a commander where there is none", "format": "modern", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 59}, "commander": "Isamaru, Hound of Konda", "problems": [["commanders", null]]},
+    {"name": "no commander where there is one", "format": "commander", "cards": {"Plains": 100}, "commander": null, "problems": [["commanders", null]]},
+    {"name": "two copies in Commander", "format": "commander", "cards": {"Isamaru, Hound of Konda": 1, "Plains": 97, "Grizzly Bears": 2}, "commander": "Isamaru, Hound of Konda", "problems": [["color_identity", "Grizzly Bears"], ["copies", "Grizzly Bears"]]},
+    {"name": "printed cap across piles", "format": "modern", "cards": {"Mountain": 54, "Seven Dwarves": 6}, "sideboard": {"Seven Dwarves": 2}, "commander": null, "problems": [["copies", "Seven Dwarves"]]},
+    {"name": "printed cap at seven", "format": "modern", "cards": {"Mountain": 53, "Seven Dwarves": 7}, "commander": null, "problems": []},
+    {"name": "any number", "format": "modern", "cards": {"Mountain": 40, "Rat Colony": 20}, "commander": null, "problems": []}
+  ]
+}

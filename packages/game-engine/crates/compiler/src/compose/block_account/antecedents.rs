@@ -72,7 +72,7 @@ fn read_sentence(paths: &AbilityPaths<'_>, path: &str) -> Option<String> {
 pub(super) fn decider_field(
     paths: &AbilityPaths<'_>,
     prior: &str,
-    outcome: ast::PlayerFilterPrecedingAction,
+    outcome: ast::ConditionPrecedingActionOutcome,
 ) -> Option<String> {
     let ast::Sentence {
         condition,
@@ -98,7 +98,10 @@ pub(super) fn decider_field(
         // CR 608.2c: "If C, you may X. If you do, ..." reads X's decision,
         // which a failed C never offered; only "does" reads through it.
         (Some(condition), Some(ast::SentenceConditionKind::If))
-            if outcome == ast::PlayerFilterPrecedingAction::Performed
+            if (outcome == ast::ConditionPrecedingActionOutcome::Performed
+                || steps
+                    .iter()
+                    .any(|step| matches!(step, ast::Effect::PlayCard(_))))
                 && !matches!(condition, ast::Condition::Pays(_))
                 && super::super::control::decision_read(condition).is_none() => {}
         _ => return None,
@@ -113,9 +116,10 @@ pub(super) fn decider_field(
         }
         _ => return None,
     };
-    let field = match step.modifiers().decided_by {
-        Some(_) => "decidedBy",
-        None => "who",
+    let field = match (step.modifiers().decided_by, step) {
+        (Some(_), _) => "decidedBy",
+        (None, ast::Effect::PlayCard(_)) => "instruction/who",
+        (None, _) => "who",
     };
     Some(format!("steps/{index}/{field}"))
 }
@@ -131,7 +135,8 @@ fn one_decider(player: &ast::PlayerRef) -> bool {
         | P::They(_)
         | P::Controller(_)
         | P::Owner(_)
-        | P::DefendingPlayer(_) => true,
+        | P::DefendingPlayer(_)
+        | P::AttackingPlayer(_) => true,
         P::TargetOpponent(target) => target.count.is_none(),
         P::TargetPlayer(target) => target.count.is_none(),
         _ => false,
@@ -177,17 +182,41 @@ pub(super) fn trigger_object_mentions(
                     .collect()
             })
             .collect();
+        // CR 603.2c: the object that "attacks or blocks" is one thing, which
+        // each event calls something else.
+        let subjects: Option<Vec<_>> = (branches.iter().zip(&any.events))
+            .map(|(branch, event)| {
+                let (at, role) = branch.first()?;
+                let own = *role != Role::Host
+                    && ["/what", "/with", "/abilitySource"]
+                        .iter()
+                        .any(|field| at.ends_with(field));
+                let mut named = own;
+                event.visit_operands(|operand, node| {
+                    if let ast::AbilityNode::Object(object) = node {
+                        named &= !(at.ends_with(operand) && is_source(object));
+                    }
+                });
+                named.then(|| at.clone())
+            })
+            .collect();
         let common = |role| {
             branches
                 .iter()
                 .all(|branch| branch.iter().any(|(_, candidate)| *candidate == role))
         };
-        return branches
+        let mut named: Vec<_> = branches
             .iter()
             .flatten()
             .filter(|(_, role)| common(*role))
             .cloned()
             .collect();
+        for at in subjects.into_iter().flatten() {
+            if !named.iter().any(|(other, _)| *other == at) {
+                named.push((at, Role::Subject));
+            }
+        }
+        return named;
     }
     let fields: &[(&str, Role)] = match trigger {
         T::Enters(_) => &[("what", Role::Entered)],
@@ -205,17 +234,20 @@ pub(super) fn trigger_object_mentions(
             &[("what", Role::LeftBattlefield)]
         }
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
+        T::Exploits(_) => &[("exploited", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
         T::AddsManaFromAbility(_) => &[("abilitySource", Role::ManaProducer)],
         T::Recipient(t) if super::super::events::card_crews(t) => {
             &[("recipient", Role::AbilitySource)]
         }
-        T::Attacks(attack) if attack.grouping.is_none() => &[("what", Role::Attacked)],
-        T::PlayerAttacks(attack)
-            if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>
+        T::Attacks(_) => &[("what", Role::Attacked)],
+        T::PlayerAttacks(attack) if attack.with.is_some() => &[("with", Role::Attacked)],
+        T::Activate(event)
+            if !trigger.grouped()
+                && (event.what.ability_source.as_deref()).is_some_and(|of| !is_source(of)) =>
         {
-            &[("with", Role::Attacked)]
+            &[("what/abilitySource", Role::AbilitySource)]
         }
         T::IsDealtDamage(_) => &[("what", Role::Damaged)],
         // The source named as either stays the source.
@@ -231,10 +263,21 @@ pub(super) fn trigger_object_mentions(
         // The source named as the subject stays the source.
         T::Transforms(turn) if !is_source(&turn.what) => &[("what", Role::Transformed)],
         T::Blocks(event) if event.blocking.is_some() && event.blocking_grouping.is_none() => {
-            &[("blocking", Role::CombatCounterpart)]
+            if is_source(&event.what) {
+                &[("blocking", Role::CombatCounterpart)]
+            } else {
+                &[
+                    ("what", Role::Subject),
+                    ("blocking", Role::CombatCounterpart),
+                ]
+            }
         }
         T::BecomesBlocked(event) if event.by.is_some() && event.by_grouping.is_none() => {
-            &[("by", Role::CombatCounterpart)]
+            if is_source(&event.what) {
+                &[("by", Role::CombatCounterpart)]
+            } else {
+                &[("what", Role::Subject), ("by", Role::CombatCounterpart)]
+            }
         }
         // The source named as the subject stays the source.
         T::BecomesBlocked(event) if event.grouping.is_none() && !is_source(&event.what) => {
@@ -266,13 +309,8 @@ pub(super) fn trigger_object_mentions(
             &[("on/what", Role::Subject)]
         }
         // CR 400.7e: the card the event put into a public zone.
-        T::PutIntoGraveyard(put) if put.grouping.is_none() && !is_source(&put.what) => {
-            &[("what", Role::ZoneChangeSuccessor)]
-        }
-        T::Discards(discard)
-            if discard.grouping.is_none()
-                && discard.what.as_deref().is_some_and(|what| !is_source(what)) =>
-        {
+        T::PutIntoGraveyard(put) if !is_source(&put.what) => &[("what", Role::ZoneChangeSuccessor)],
+        T::Discards(discard) if !discard.what.as_deref().is_some_and(is_source) => {
             &[("what", Role::ZoneChangeSuccessor)]
         }
         _ => &[],
@@ -324,10 +362,7 @@ pub(super) fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRel
         .as_deref()
         .filter(|zone| {
             zone.zone == ast::Zone::Graveyard
-                && matches!(
-                    zone.owner.as_deref(),
-                    Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::AnOpponent)
-                )
+                && matches!(zone.owner.as_deref(), Some(ast::ZoneRefOwner::AnOpponent))
         })
         .map(|_| PlayerRelation::Owner)
 }
@@ -392,7 +427,7 @@ pub(super) fn affected_move(
         return None;
     }
     // CR 614.1a: "... and it wasn't cast" asks about the same object.
-    let asked = "/effect/replacement/condition/of/what";
+    let asked = "/effect/replacement/condition/of/of/what/what";
     let first = "/effect/replacement/replace/effects/0/steps/0/what";
     let path = if path == asked { first } else { path };
     if let Some(cast) = cast_with_permission(ability, path) {
@@ -407,7 +442,7 @@ pub(super) fn affected_move(
     match subject {
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
         ast::ObjectRef::Filter(_) => {
-            use ast::ObjectFilterZoneChangeHistoryFrom as From;
+            use ast::ObjectRelationZoneChangeFrom as From;
             let event = moved?;
             if path.ends_with("/effects/0/steps/0/what") {
                 return Some(bound_var("/effect/replacement/event/what"));
@@ -446,42 +481,17 @@ pub(super) fn affected_player(
 }
 
 impl Walker<'_> {
-    /// The decider a decision condition's subject at `path` names (see
-    /// [`decider_field`]): the player accounted at the decider's printed
-    /// path, an accounted object's controller or owner evaluated there
-    /// included (CR 608.2h). `None` when `path` is no such subject or the
-    /// decider has no accounted player.
-    pub(super) fn decision_subject(&self, path: &str) -> Option<Candidate> {
+    /// Where the decider a decision condition's subject at `path` names is
+    /// printed (see [`decider_field`]).
+    pub(super) fn decider(&self, path: &str) -> Option<String> {
         let sentence = path.strip_suffix("/condition/who")?;
         let condition = self.paths.condition(&format!("{sentence}/condition"))?;
         let (Some(_), outcome) = super::super::control::decision_read(condition)? else {
             return None;
         };
         let prior = read_sentence(self.paths, sentence)?;
-        let decider = format!("{prior}/{}", decider_field(self.paths, &prior, outcome)?);
-        let of = format!("{decider}/of");
-        self.out.iter().find_map(|entry| match entry {
-            RefEntry::Ref(r) if r.path == decider && r.scope.is_none() => {
-                Some(Candidate::Named((*r.r#ref).clone()))
-            }
-            RefEntry::Derived(d) if d.path == decider && d.scope.is_none() => Some(
-                Candidate::Related(d.derived.relation, (*d.derived.of).clone()),
-            ),
-            RefEntry::Evaluated(e) if e.path == decider && e.scope.is_none() => {
-                let relation = match self.paths.player(&decider)? {
-                    ast::PlayerRef::Controller(_) => PlayerRelation::Controller,
-                    ast::PlayerRef::Owner(_) => PlayerRelation::Owner,
-                    _ => return None,
-                };
-                self.out.iter().find_map(|entry| match entry {
-                    RefEntry::Ref(r) if r.path == of && r.scope.is_none() => {
-                        Some(Candidate::Related(relation, (*r.r#ref).clone()))
-                    }
-                    _ => None,
-                })
-            }
-            _ => None,
-        })
+        let field = decider_field(self.paths, &prior, outcome)?;
+        Some(format!("{prior}/{field}"))
     }
 
     /// CR 608.2c, 609.3: the named players come from the preceding action
@@ -493,7 +503,7 @@ impl Walker<'_> {
         filtered: &ast::PlayerRefFiltered,
         read: crate::rules::card_result::PlayerResultRead,
     ) -> Proof<String> {
-        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Unable};
+        use crate::rules::card_result::PlayerResultRead::{Drew, Performed, Searched, Unable};
         use ast::{Effect as E, PlayerRef as P};
         let base = filtered.base.as_ref();
         if !matches!(base, P::EachPlayer(_) | P::EachOpponent(_)) {
@@ -502,6 +512,9 @@ impl Walker<'_> {
         let Some((prior, effect)) = self.paths.prior_player_step(path).map_err(no)? else {
             return Err(no("player_result:unproved"));
         };
+        if read == Searched {
+            return Ok(prior);
+        }
         let selects_one = |object: &ast::ObjectRef| {
             matches!(object, ast::ObjectRef::Filter(selection)
                 if matches!(selection.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
@@ -514,7 +527,10 @@ impl Walker<'_> {
             // CR 608.2d: "[group] may [act]. For each [of them] who does".
             (Performed, E::OptionalGroup(group)) => group.who.as_ref(),
             (Performed, step)
-                if let Some(Some(decider)) = super::super::control::may_decider(step) =>
+                if let ast::StepModifiers {
+                    optional: true,
+                    decided_by: Some(decider),
+                } = step.modifiers() =>
             {
                 decider
             }
@@ -546,17 +562,52 @@ impl Walker<'_> {
         Ok(prior)
     }
 
-    /// CR 603.2: the trigger is `change`'s own player gaining or losing life.
-    pub(super) fn trigger_changes_life(&self, change: &ast::AmountVariantLifeChange) -> bool {
-        use ast::PlayerFilterLifeChangeChange::{Gained, Lost};
-        let changed = match self.trigger {
-            Some(ast::Trigger::GainsLife(gains)) => (Gained, &gains.who),
-            Some(ast::Trigger::LosesLife(loses)) => (Lost, &loses.who),
-            _ => return false,
+    /// CR 603.2, 608.2c, 608.2h: the step or the trigger whose damage or life
+    /// change an amount names. The word names its kind, so what stands between
+    /// them is no matter; two of that kind would be a guess.
+    pub(super) fn measured_event(
+        &self,
+        path: &str,
+        quantity: &ast::AmountVariant,
+    ) -> Proof<Option<String>> {
+        use ast::AmountVariantLifeChangeChange::{Gained, Lost};
+        use ast::{AmountVariant as Q, ReplacementEventVariant4Event as Life, Trigger};
+        let (scope, step): (_, &dyn Fn(&ast::Effect) -> bool) = match quantity {
+            Q::Damage(damage) => (damage.scope, &|step| matches!(step, ast::Effect::Damage(_))),
+            Q::LifeChange(change) => (change.scope, &|step| {
+                matches!(step, ast::Effect::Variant98(life)
+                    if (life.effect == Life::GainLife) == (change.change == Gained))
+            }),
+            _ => return Ok(None),
         };
-        change.scope == ast::AmountVariantLifeChangeScope::Contextual
-            && (change.change, change.who.as_ref()) == (changed.0, Some(changed.1))
-            && matches!(**changed.1, ast::PlayerRef::You(_))
+        let (body, trigger) = match self.delayed_body(path) {
+            Some((at, delayed)) => (at, Some(&*delayed.trigger)),
+            None => ("", self.trigger),
+        };
+        let mine = |who: &ast::PlayerRef, change: &ast::AmountVariantLifeChange| {
+            matches!(who, ast::PlayerRef::You(_)) && change.who.as_deref() == Some(who)
+        };
+        let triggered = match (trigger, quantity) {
+            (Some(Trigger::GainsLife(gains)), Q::LifeChange(change)) => {
+                change.change == Gained && mine(&gains.who, change)
+            }
+            (Some(Trigger::LosesLife(loses)), Q::LifeChange(change)) => {
+                change.change == Lost && mine(&loses.who, change)
+            }
+            (Some(Trigger::DealsDamage(_)), Q::Damage(_)) => true,
+            _ => false,
+        } && scope == ast::ObjectRelationEventResultScope::Contextual;
+        // CR 603.7c: a delayed trigger's own instructions are what it reads.
+        let block = match body {
+            "" => mode_split(path).0,
+            body => body,
+        };
+        let before = (self.step_within(block, path, "amount:quantity:unproved", step)).ok();
+        match (triggered, before) {
+            (true, None) => Ok(Some(format!("{body}/trigger"))),
+            (false, Some(step)) => Ok(Some(step)),
+            _ => Err(no("amount:quantity:event")),
+        }
     }
 
     /// CR 603.2, 608.2c, 608.2h–i: a settled quantity in the same
@@ -572,6 +623,11 @@ impl Walker<'_> {
             Some((at, _)) => (at, true),
             None => ("", self.kind == "triggered" && self.trigger.is_some()),
         };
+        if let Some(at) = self.paths.reflexive_body(path)
+            && step_of(&path[at.len()..]).is_some_and(first_instruction)
+        {
+            return (self.reflexive_step(at)).ok_or_else(|| no("amount:quantity:unproved"));
+        }
         let later_in_option = matches!(self.paths.faced_option(path), Some((_, 1..)));
         if triggered
             && !later_in_option
@@ -621,11 +677,7 @@ impl Walker<'_> {
                 let Some(producer) = self.out.iter().find_map(|entry| match entry {
                     RefEntry::Ref(row) if row.path == mention && row.scope.is_none() => {
                         match row.r#ref.as_ref() {
-                            ResolvedRef::StepResult(result)
-                                if result.role == StepResultRole::Quantity =>
-                            {
-                                Some(result.step.as_str())
-                            }
+                            ResolvedRef::Past(Past::Number(at)) => Some(at.as_str()),
                             _ => None,
                         }
                     }
@@ -712,6 +764,22 @@ impl Walker<'_> {
         Ok(prior)
     }
 
+    /// CR 603.12: the step whose doing is the event of the reflexive trigger
+    /// at `at`.
+    fn reflexive_step(&self, at: &str) -> Option<String> {
+        let (own, _) = at.rsplit_once("/steps/")?;
+        let (list, index) = own.rsplit_once('/')?;
+        let sentences =
+            (0..=index.parse().ok()?).map(|s| self.paths.sentence(&format!("{list}/{s}")));
+        let sentences: Vec<_> = sentences.collect::<Option<_>>()?;
+        let (reader, before) = sentences.split_last()?;
+        let governed = before
+            .last()
+            .is_some_and(|before| before.condition.is_some());
+        let (sentence, step) = super::super::control::reflexive_producer(reader, before, governed)?;
+        Some(format!("{list}/{sentence}/steps/{step}"))
+    }
+
     /// CR 118.12, 608.2c: whether `reader` stands under "if you do" of the
     /// sentence that holds `producer`.
     fn under_if_you_do(&self, producer: &str, reader: &str) -> bool {
@@ -725,7 +793,7 @@ impl Walker<'_> {
                         .condition
                         .as_deref()
                         .and_then(super::super::control::decision_read)
-                        == Some((None, ast::PlayerFilterPrecedingAction::Performed))
+                        == Some((None, ast::ConditionPrecedingActionOutcome::Performed))
             })
     }
 
@@ -824,14 +892,24 @@ impl Walker<'_> {
         reason: &str,
         matches: impl Fn(&ast::Effect) -> bool,
     ) -> Proof<String> {
-        let (mode, local) = mode_split(path);
-        let reader = (local.split('/').nth(3) == Some("bindings"))
+        self.step_within(mode_split(path).0, path, reason, matches)
+    }
+
+    /// [`Self::earlier_step`], among the instructions printed at `block`.
+    fn step_within(
+        &self,
+        block: &str,
+        path: &str,
+        reason: &str,
+        matches: impl Fn(&ast::Effect) -> bool,
+    ) -> Proof<String> {
+        let reader = (path[block.len()..].split('/').nth(3) == Some("bindings"))
             .then(|| self.x_reader(path))
             .flatten();
         let path = reader.as_deref().unwrap_or(path);
         let mut copies = vec![];
         for sentence in (0..)
-            .map(|s| format!("{mode}/effects/{s}"))
+            .map(|s| format!("{block}/effects/{s}"))
             .take_while(|sentence| self.paths.sentence(sentence).is_some())
         {
             for step in (0..)
@@ -839,7 +917,7 @@ impl Walker<'_> {
                 .take_while(|step| self.paths.effect(step).is_some())
             {
                 if self.paths.effect(&step).is_some_and(&matches)
-                    && after(&step, path)
+                    && after(&step[block.len()..], &path[block.len()..])
                     && !path.starts_with(&format!("{step}/"))
                 {
                     copies.push(step);
@@ -862,8 +940,8 @@ impl Walker<'_> {
 
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
     /// exile it instead." right after a sentence that casts a card while
-    /// resolving, or one for each player, "that spell" is the spell that
-    /// cast made.
+    /// resolving, or one for each player, or that lets you cast one later,
+    /// "that spell" is the spell that cast makes.
     pub(super) fn cast_spell(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/event/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {
@@ -877,7 +955,7 @@ impl Walker<'_> {
             .take_while(|step| self.paths.effect(step).is_some())
             .last()?;
         let casts = match self.paths.effect(&last)? {
-            ast::Effect::PlayCard(_) => true,
+            ast::Effect::PlayCard(_) | ast::Effect::GrantPlayPermission(_) => true,
             ast::Effect::ForEach(each) => matches!(each.effects.as_slice(), [sentence]
                 if matches!(sentence.steps.as_slice(), [ast::Effect::PlayCard(_)])),
             _ => false,

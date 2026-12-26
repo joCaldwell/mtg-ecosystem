@@ -6,15 +6,12 @@ use super::field;
 use crate::ast;
 use mtg_contracts::{
     Instruction, TargetNumber,
-    kir::{self, Amount, PlayerExpr, Ref, SetExpr, Verb},
+    kir::{self, Amount, PlayerExpr, SetExpr, Verb},
 };
 
 /// "[from] that player's graveyard".
-fn their_graveyard(
-    zone: ast::Zone,
-    owner: Option<&ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner>,
-) -> bool {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+fn their_graveyard(zone: ast::Zone, owner: Option<&ast::ZoneRefOwner>) -> bool {
+    use ast::ZoneRefOwner as Owner;
     zone == ast::Zone::Graveyard && owner == Some(&Owner::ThatPlayer)
 }
 
@@ -97,14 +94,13 @@ pub(in super::super) fn per_player(
 
 /// "You may put [the pick] onto the battlefield", without its "may".
 fn reanimation(step: &ast::Effect) -> Option<crate::references::Copied<ast::Effect>> {
-    let mut copy = step.clone();
-    let ast::Effect::MoveZone(entry) = &mut copy else {
+    let (offer, copy) = step.take_offer();
+    let ast::Effect::MoveZone(entry) = &copy else {
         return None;
     };
-    if entry.to.zone != ast::Zone::Battlefield || entry.decided_by.is_some() {
+    if entry.to.zone != ast::Zone::Battlefield || offer?.who.is_some() {
         return None;
     }
-    entry.optional.take()?;
     Some(crate::references::copied(step, copy))
 }
 
@@ -117,31 +113,27 @@ fn chosen_entry(
     slot: u32,
 ) -> Result<Instruction, Failure> {
     let Some(Verb::Move { what, to }) = leaf.verb() else {
-        return Err(operand("target_count", "per_player:optional"));
+        return Err(operand("target_count", "per_player:offer"));
     };
     if *what != SetExpr::target(slot) {
-        return Err(operand("target_count", "per_player:optional"));
+        return Err(operand("target_count", "per_player:offer"));
     }
     let picks = SetExpr::group(slot);
     let chosen = cx.vars.bind();
-    let node = kir::Node::Choose {
-        var: chosen.id(),
-        chooser: kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
-        domain: kir::ChoiceDomain::Objects {
+    let to = to.clone();
+    let node = crate::rules::verbs::moving::choice(
+        chosen.id(),
+        kir::ChoiceBy::decision(PlayerExpr::you(cx.context)),
+        kir::ChoiceDomain::Objects {
             set: picks.clone(),
             minimum: Amount::fixed(0),
             maximum: Amount::Count { set: picks },
+            together: None,
         },
-        body: Box::new(kir::Node::Do(Verb::Move {
-            what: SetExpr::Pool {
-                pool: Ref::BoundVar { id: chosen.id() },
-            },
-            to: to.clone(),
-        })),
-        keep: None,
-    };
+        |what| kir::Node::Do(Verb::Move { what, to }),
+    );
     if !cx.program.whole_target_set(&node) {
-        return Err(operand("target_count", "per_player:optional"));
+        return Err(operand("target_count", "per_player:offer"));
     }
     Ok(Instruction::Kernel {
         node,

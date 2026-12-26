@@ -289,6 +289,10 @@ export interface PlayAttack {
   readonly tone: number;
   /** `short` names a planeswalker it attacks: too narrow for the name, the mark shows the planeswalker symbol. */
   readonly planeswalker?: boolean;
+  /** The seat's number, where `short` has a person's name: a stack attacking several shows it where the names don't fit. */
+  readonly number?: string;
+  /** How many players its controller can attack: a stack attacking them all says "All". */
+  readonly rivals?: number;
 }
 
 /** `kind` is the card's type as it is now (attachedKind); absent, it is
@@ -358,9 +362,12 @@ export interface PlayPlayer {
    * `{ zone: id }`, such as another player's creature attacking. */
   readonly id?: string;
   readonly name: string;
-  /** The player's commander or commanders, after the name on their chip. */
+  /** The player's commander or commanders, or their deck's name where the
+   * format has none, after the name on their chip. */
   readonly commander?: string;
   readonly life: PlayAmount;
+  /** At or below this total the player's life reads as low: a quarter of what they started with. */
+  readonly low?: number;
   readonly counters: readonly PlayBadge[];
   readonly keywords?: readonly PlayBadge[];
   /** Commander damage the viewer has taken, one badge per commander. */
@@ -379,11 +386,13 @@ export interface PlayPlayer {
   /** What the viewer is still to skip, as `PlaySeat.skips`. */
   readonly skips?: readonly string[];
   /** What combat damage will do to the viewer, as `PlaySeat.forecast`. */
-  readonly forecast?: PlayForecast | null;
+  readonly forecast?: PlayForecast;
   /** The seat colour, 0–5, when the viewer plays another seat's side. */
   readonly tone?: number;
   /** Set once the viewer has left the game: their chip becomes a pill, as `PlaySeat.out`. */
   readonly out?: PlaySeat['out'];
+  /** Transient phrase or nudge shown below this seat's chip; takes no clicks. */
+  readonly bubble?: { readonly id: string; readonly text: string } | undefined;
 }
 
 /** What combat damage will do to a player, in the host's words. */
@@ -406,9 +415,12 @@ export interface PlaySeat {
   /** The seat's handle: drops on the seat arrive as `{ zone: id }`. */
   readonly id: string;
   readonly name: string;
-  /** The player's commander or commanders, after the name on their chip. */
+  /** The player's commander or commanders, or their deck's name where the
+   * format has none, after the name on their chip. */
   readonly commander?: string;
   readonly life: PlayAmount;
+  /** At or below this total the player's life reads as low: a quarter of what they started with. */
+  readonly low?: number;
   readonly counters: readonly PlayBadge[];
   readonly keywords?: readonly PlayBadge[];
   /** Commander damage taken, one badge per commander. */
@@ -432,10 +444,8 @@ export interface PlaySeat {
   readonly hint?: string;
   /** How many creatures attack this player now. */
   readonly attackers?: number;
-  /** What combat damage will do to this player, at the end of the chip. Null
-   * says one may come: while the seat is offered, its room is kept, so the
-   * offer holds still as it does. */
-  readonly forecast?: PlayForecast | null;
+  /** What combat damage will do to this player, at the end of the chip. */
+  readonly forecast?: PlayForecast;
   /** The seat's colour, 0–5 (0 is the player the viewer plays first): its attackers carry it. */
   readonly tone?: number;
   /** Set once the player has left the game: the seat shrinks to a pill
@@ -451,11 +461,16 @@ export interface PlaySeat {
    * the chip carries an Acting tag in its colour at the end of its
    * counters' line, which moves nothing else on the chip. */
   readonly acting?: boolean;
+  /** Who plays or doesn't play this seat, after its hand count: a tag in the
+   * host's words. `away` dims the seat and its board: nobody plays it now. */
+  readonly note?: { readonly label: string; readonly view: ReactNode; readonly away?: boolean };
   /** The player's unspent mana: the chip shows it while there is any. */
   readonly pool?: PlayManaPool;
   /** Cards in this player's hand the viewer sees, such as one revealed
    * while its ability is on the stack: marked on the chip's hand count. */
   readonly revealed?: readonly PlayCard[];
+  /** Transient phrase or nudge shown below this seat's chip; takes no clicks. */
+  readonly bubble?: { readonly id: string; readonly text: string } | undefined;
 }
 
 export interface PlayTableModel {

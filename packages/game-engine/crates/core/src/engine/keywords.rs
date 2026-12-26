@@ -1,6 +1,7 @@
 //! Intrinsic and continuous layer-6 granted keywords. CR 702.2/9/10/15/17/20, 120.3f, 510.2, 704.5h.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifelinkGain {
@@ -37,14 +38,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn printed_protection_from_everything(
-        &self,
-        object: ObjectId,
-    ) -> Result<bool, String> {
-        printed_protection_from_everything(self, object)
-    }
-
-    #[inline]
     pub(super) fn effective_protection_colors(
         &self,
         object: ObjectId,
@@ -73,13 +66,12 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(crate) fn target_barred(
+    pub(in crate::engine) fn target_barred(
         &self,
         target: ObjectId,
-        controller: PlayerId,
-        source: &Characteristics,
+        by: &effects::TargetedBy<'_>,
     ) -> Result<bool, String> {
-        target_barred(self, target, controller, source)
+        target_barred(self, target, by)
     }
 
     // CR 608.2b: when the exact ability source has left, use its LKI,
@@ -108,7 +100,7 @@ impl RulesTxn {
     #[inline]
     fn evasion_prevents_block(
         &self,
-        blocker: ObjectId,
+        blocker: &combat::Ruled,
         attacker: ObjectId,
         keywords: &[KeywordAbility],
     ) -> Result<bool, String> {
@@ -119,7 +111,11 @@ impl RulesTxn {
     // types are current subtypes, independently of the Basic supertype.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    fn landwalk_prevents_block(&self, attacker: ObjectId, keywords: &[KeywordAbility]) -> bool {
+    fn landwalk_prevents_block(
+        &self,
+        attacker: &combat::Ruled,
+        keywords: &[KeywordAbility],
+    ) -> bool {
         landwalk_prevents_block(self, attacker, keywords)
     }
 }
@@ -133,12 +129,6 @@ fn has_keyword<'a>(
         KeywordSource::Current(object) => txn.current_keywords(object)?.contains(&keyword),
         KeywordSource::Historical(object) => object.keywords.has(keyword),
     })
-}
-fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    Ok(txn
-        .copiable_keywords(object)?
-        .has(KeywordAbility::ProtectionFromEverything)
-        && !txn.printed_abilities_lost(object)?)
 }
 fn effective_protection_colors(
     txn: &RulesTxn,
@@ -165,37 +155,48 @@ fn protected_from(
         return Ok(false);
     }
     let held = attachments::current_abilities::<KeywordAbility>(txn, target, None)?;
-    Ok(held
-        .keywords
-        .contains(&KeywordAbility::ProtectionFromEverything)
-        || held.players.contains(&player)
-        || held
-            .keywords
-            .into_iter()
-            .filter_map(KeywordAbility::fixed_protection_color)
-            .any(|color| source.colors.contains(&color))
-        || held
-            .qualities
-            .iter()
-            .any(|q| q.matches_characteristics(source) == Some(true)))
+    Ok(held.protects(source, player))
 }
-/// CR 702.11b,d, 702.16b: whether protection, or hexproof from a quality of
-/// the source of a spell or ability `controller` controls, keeps it from
+
+impl attachments::CurrentAbilities {
+    /// CR 702.16b-f: one test of the source for every protection.
+    pub(super) fn protects(&self, source: &Characteristics, player: PlayerId) -> bool {
+        self.keywords
+            .contains(&KeywordAbility::ProtectionFromEverything)
+            || self.players.contains(&player)
+            || self
+                .keywords
+                .iter()
+                .filter_map(|k| k.fixed_protection_color())
+                .any(|color| source.colors.contains(&color))
+            || self
+                .qualities
+                .iter()
+                .any(|q| q.matches_characteristics(source) == Some(true))
+    }
+}
+/// CR 101.2, 702.11b,d, 702.16b: whether a rule, protection, or hexproof
+/// from a quality of its source keeps the spell or ability `by` from
 /// targeting `target`.
 fn target_barred(
     txn: &RulesTxn,
     target: ObjectId,
-    controller: PlayerId,
-    source: &Characteristics,
+    by: &effects::TargetedBy<'_>,
 ) -> Result<bool, String> {
-    if txn.protected_from(target, source, controller)? {
+    let source = by.source;
+    if txn.protected_from(target, source, by.controller)? {
         return Ok(true);
     }
     let Ok(o) = txn.current(target) else {
         return Ok(false);
     };
-    if o.controller == controller
-        || !o.present_on_battlefield()
+    if !o.present_on_battlefield() {
+        return Ok(false);
+    }
+    if txn.targeting_forbidden(target, by)? {
+        return Ok(true);
+    }
+    if o.controller == by.controller
         || !(txn.current_keywords(target)?).contains(&KeywordAbility::HexproofFrom)
     {
         return Ok(false);
@@ -228,6 +229,7 @@ fn targeting_characteristics<'a>(
             power: None,
             toughness: None,
             loyalty: None,
+            no_mana_cost: true,
             front_face_mana_value: None,
         }));
     };
@@ -252,21 +254,33 @@ fn can_block(
     Ok(!txn.protected_from_object(attacker, blocker)?
         && (!keywords.contains(&KeywordAbility::Flying)
             || txn.has_keyword(blocker, KeywordAbility::Flying)?
-            || txn.has_keyword(blocker, KeywordAbility::Reach)?)
-        && !txn.landwalk_prevents_block(attacker, &keywords)
-        && !txn.evasion_prevents_block(blocker, attacker, &keywords)?
+            || txn.has_keyword(blocker, KeywordAbility::Reach)?
+            || blocker_rules.can_ignore(
+                txn,
+                mtg_contracts::kir::CombatObstacle::Reach,
+                attacker,
+            )?)
+        && !txn.landwalk_prevents_block(attacker_rules, &keywords)
+        && !txn.evasion_prevents_block(blocker_rules, attacker, &keywords)?
         && txn.block_rules_permit(blocker_rules, attacker_rules)?)
 }
 fn evasion_prevents_block(
     txn: &RulesTxn,
-    blocker: ObjectId,
+    blocker_rules: &combat::Ruled,
     attacker: ObjectId,
     keywords: &[KeywordAbility],
 ) -> Result<bool, String> {
     use KeywordAbility as K;
+    let blocker = blocker_rules.object;
     let blocker_keywords = txn.current_keywords(blocker)?;
     let has = |k| keywords.contains(&k);
     if has(K::Shadow) != blocker_keywords.contains(&K::Shadow)
+        && !(has(K::Shadow)
+            && blocker_rules.can_ignore(
+                txn,
+                mtg_contracts::kir::CombatObstacle::Shadow,
+                attacker,
+            )?)
         || (has(K::Horsemanship) && !blocker_keywords.contains(&K::Horsemanship))
     {
         return Ok(true);
@@ -297,15 +311,22 @@ fn evasion_prevents_block(
 }
 fn landwalk_prevents_block(
     txn: &RulesTxn,
-    attacker: ObjectId,
+    attacker_rules: &combat::Ruled,
     keywords: &[KeywordAbility],
 ) -> bool {
+    let attacker = attacker_rules.object;
     let land_types: Vec<_> = keywords
         .iter()
-        .filter_map(|keyword| keyword.basic_landwalk_type())
+        .filter_map(|keyword| {
+            keyword
+                .basic_landwalk_type()
+                .filter(|_| !attacker_rules.ignores_walk(*keyword))
+        })
         .collect();
     let mut walked = vec![];
-    if keywords.contains(&KeywordAbility::Landwalk) {
+    if keywords.contains(&KeywordAbility::Landwalk)
+        && !attacker_rules.ignores_walk(KeywordAbility::Landwalk)
+    {
         let Ok(values) = txn.current_keyword_values(attacker) else {
             return false;
         };

@@ -8,7 +8,7 @@ import { api, type Envelope } from "../../../api/client.ts";
 import { Button, Icon, ConfirmDialog, Menu, Text, useToast, type MenuItem } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
-import { PrintingButton } from "../printing/OwnerPrinting.tsx";
+import { PrintingButtons } from "../printing/OwnerPrinting.tsx";
 import styles from "./SelectionBar.module.css";
 
 type Patch = Parameters<typeof api.updateCard>[2];
@@ -64,6 +64,16 @@ export function SelectionBar() {
     if (n != null) toast(summary(n));
   }
 
+  async function maybeAll() {
+    // The maybe list holds a card, not copies, so one that is also in the sideboard stays.
+    const split = cards.filter(c => c.quantity && c.side).length;
+    const n = await each(id => {
+      const c = cards.find(card => card.oracle_id === id)!;
+      return () => api.updateCard(deckId, id, { maybe: true, expected: { quantity: c.quantity, side: c.side } });
+    }, id => cards.some(c => c.oracle_id === id && c.quantity && c.side));
+    if (n != null) toast([n > 0 && `Moved ${plural(n)} to the maybe list.`, split > 0 && `${plural(split)} also in the sideboard stayed.`].filter(Boolean).join(" "));
+  }
+
   async function tagAll(tagId: number, tagName: string, remove = false) {
     const has = (id: string) => !!cards.find((c) => c.oracle_id === id)?.tag_ids.includes(tagId);
     const n = await each(
@@ -78,7 +88,12 @@ export function SelectionBar() {
 
   async function cutAll() {
     setConfirmCut(false);
-    const n = await each((id) => () => api.removeCard(deckId, id));
+    const n = await each(id => {
+      const c = cards.find(card => card.oracle_id === id)!;
+      const expected = c.maybe ? { quantity: 0, side: 0, maybe: true } : { quantity: c.quantity, side: c.side };
+      // The rows selected are the deck's: copies in the sideboard stay.
+      return () => c.side ? api.updateCard(deckId, id, { quantity: 0, expected }) : api.removeCard(deckId, id, expected);
+    });
     if (n != null) toast(`Cut ${plural(n)}. Each one is in History and can be undone.`);
   }
 
@@ -121,14 +136,14 @@ export function SelectionBar() {
         {ui.selected.length} selected
       </Text>
       {ui.selected.length === 1 && cards[0] && !cards[0].maybe &&
-        <PrintingButton key={cards[0].oracle_id} card={cards[0]} disabled={busy} />}
+        <PrintingButtons key={cards[0].oracle_id} card={cards[0]} disabled={busy} />}
       <Menu size="sm" label="Primary slot" items={slotItems} />
       {secondaryItems.length > 0 && <Menu size="sm" label="Secondary slots" items={secondaryItems} />}
       <Menu size="sm" label="Tag" items={tagItems} />
       <Button
         size="sm"
         aria-disabled={busy}
-        onClick={() => void patchAll(() => ({ maybe: true }), (n) => `Moved ${plural(n)} to the maybe list.`)}
+        onClick={() => void maybeAll()}
       >
         To maybe
       </Button>

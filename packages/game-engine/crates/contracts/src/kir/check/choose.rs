@@ -244,14 +244,10 @@ impl Walk<'_, '_> {
                     ChoiceBy::Decision {
                         player: chooser, ..
                     },
-                domain:
-                    ChoiceDomain::Instructions {
-                        options,
-                        may_be_impossible,
-                    },
+                domain: ChoiceDomain::Instructions { options, .. },
                 body,
                 ..
-            } => self.choose_instructions(chooser, options, *may_be_impossible, body),
+            } => self.choose_instructions(chooser, options, body),
             Node::Choose {
                 var,
                 chooser:
@@ -263,10 +259,14 @@ impl Walk<'_, '_> {
                         set: from,
                         minimum,
                         maximum,
+                        together,
                     },
                 body,
                 ..
-            } => self.choose_objects(node, *var, chooser, from, minimum, maximum, body),
+            } => {
+                self.picked_together(from, together.as_ref(), minimum, maximum)?;
+                self.choose_objects(node, *var, chooser, from, minimum, maximum, body)
+            }
             Node::Choose {
                 var,
                 chooser:

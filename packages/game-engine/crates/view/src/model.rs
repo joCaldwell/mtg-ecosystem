@@ -1,6 +1,7 @@
 //! The same ordered decision in rules identity space and in one seat's
 //! permitted identity space. Only the latter is exported to the host schema.
 use super::*;
+use mtg_contracts::kir::SplitHalf;
 use mtg_contracts::{Color, ManaCost, Quantity};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -16,6 +17,8 @@ pub trait Space: Clone + Debug + Eq {
     type Trigger: Identity;
     type Damage: Identity;
     type Effect: Identity;
+    /// An effect that grants an ability, as the grant names it.
+    type Granting: Identity;
     type Entity: Identity;
     type Commander: Identity;
     type PreviousCommanderChoice: Identity;
@@ -35,6 +38,7 @@ impl Space for Viewer {
     type Trigger = TriggerHandle;
     type Damage = DamageHandle;
     type Effect = EffectHandle;
+    type Granting = EffectHandle;
     type Entity = PlayerTargetEntity;
     type Commander = String;
     type PreviousCommanderChoice = VisibleCommanderReturnChoice;
@@ -136,7 +140,7 @@ impl<S: Space> Decision<S> {
     bound = ""
 )]
 #[schemars(
-    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
+    bound = "S: JsonSchema, S::Object: JsonSchema, S::Stack: JsonSchema, S::Effect: JsonSchema, S::Granting: JsonSchema, S::Damage: JsonSchema, S::Trigger: JsonSchema, S::CreatureType: JsonSchema, S::CounterKind: JsonSchema, S::CardTypeName: JsonSchema"
 )]
 pub enum Candidate<S: Space> {
     Object {
@@ -191,7 +195,7 @@ pub enum Candidate<S: Space> {
         symbols: Vec<Color>,
     },
     ManaAbility {
-        ability: ManaAbilityIdentity<S::Object, S::Effect>,
+        ability: ManaAbilityIdentity<S::Object, S::Granting>,
     },
     /// CR 601.2b, 601.2f: one way to change how a spell is cast.
     CastOption {
@@ -257,6 +261,7 @@ pub enum ReplacementOption<S: Space> {
     Move {
         destination: Zone,
         grants_play: bool,
+        shuffles: bool,
         /// The effect that moves it there; none for a game rule.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effect: Option<S::Effect>,
@@ -296,14 +301,18 @@ pub enum Flag {
     deny_unknown_fields,
     bound = ""
 )]
-#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Effect: JsonSchema")]
+#[schemars(bound = "S: JsonSchema, S::Object: JsonSchema, S::Granting: JsonSchema")]
 pub enum Action<S: Space> {
     Pass,
     PlayLand {
         object: S::Object,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<Under<S::Object>>,
     },
     PlayLandBackFace {
         object: S::Object,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<Under<S::Object>>,
     },
     Cast {
         card: S::Object,
@@ -320,12 +329,14 @@ pub enum Action<S: Space> {
         card: S::Object,
         face: ViewCardFace,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        source: Option<S::Object>,
+        under: Option<Under<S::Object>>,
     },
     // CR 702.37a-c: cast face down as a 2/2 creature for {3}; CR 702.37e,
     // 116.2b: the special action turning a face-down permanent face up.
     CastFaceDown {
         card: S::Object,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        under: Option<Under<S::Object>>,
     },
     TurnFaceUp {
         object: S::Object,
@@ -338,15 +349,46 @@ pub enum Action<S: Space> {
     /// CR 709.5e, 116.2m: unlock a locked half of this Room.
     UnlockDoor {
         permanent: S::Object,
-        half: DoorHalf,
+        half: SplitHalf,
     },
     ActivateMana {
         object: S::Object,
     },
     ActivateAbility {
         object: S::Object,
-        ability: ActivatedAbilityIdentity<S::Object, S::Effect>,
+        ability: ActivatedAbilityIdentity<S::Object, S::Granting>,
     },
+}
+
+/// CR 601.2a, 611.2-3: which of a player's permissions a play uses, where
+/// several differ. None: the only one, or the one that needs no name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, bound(deserialize = "O: Deserialize<'de>"))]
+#[schemars(rename = "PlayedUnder")]
+pub struct Under<O> {
+    /// The permanent that gives it, or the card itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<O>,
+    /// Which one, among several under that name.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub nth: u8,
+}
+
+fn is_first(nth: &u8) -> bool {
+    *nth == 0
+}
+
+impl<O> Under<O> {
+    pub fn name(source: Option<O>, nth: u8) -> Option<Self> {
+        (source.is_some() || nth > 0).then_some(Self { source, nth })
+    }
+
+    pub fn try_map<T, E>(&self, map: impl FnOnce(&O) -> Result<T, E>) -> Result<Under<T>, E> {
+        Ok(Under {
+            source: self.source.as_ref().map(map).transpose()?,
+            nth: self.nth,
+        })
+    }
 }
 
 /// The action displayed for an object selected to pay a checked cost.
@@ -369,6 +411,7 @@ pub enum CostChoiceAction<C = String> {
     Untap,
     Exert,
     Behold,
+    Unattach,
     PlaceCounters {
         counter: C,
         amount: Quantity,
@@ -393,6 +436,7 @@ impl<C> CostChoiceAction<C> {
             Self::Untap => CostChoiceAction::Untap,
             Self::Exert => CostChoiceAction::Exert,
             Self::Behold => CostChoiceAction::Behold,
+            Self::Unattach => CostChoiceAction::Unattach,
             Self::PlaceCounters { counter, amount } => CostChoiceAction::PlaceCounters {
                 counter: f(counter),
                 amount,
@@ -416,10 +460,14 @@ impl<S: Space> Action<S> {
     }
     /// CR 305.1, 712.8: the action playing `object` as `face`; a fused
     /// split spell is never a land (CR 702.102b).
-    pub fn play_land(object: S::Object, face: mtg_contracts::CardFace) -> Option<Self> {
+    pub fn play_land(
+        object: S::Object,
+        face: mtg_contracts::CardFace,
+        under: Option<Under<S::Object>>,
+    ) -> Option<Self> {
         match face {
-            mtg_contracts::CardFace::Front => Some(Self::PlayLand { object }),
-            mtg_contracts::CardFace::Back => Some(Self::PlayLandBackFace { object }),
+            mtg_contracts::CardFace::Front => Some(Self::PlayLand { object, under }),
+            mtg_contracts::CardFace::Back => Some(Self::PlayLandBackFace { object, under }),
             mtg_contracts::CardFace::Fused => None,
         }
     }
@@ -439,6 +487,7 @@ impl<C> From<&mtg_contracts::Things> for CostChoiceAction<C> {
             Act::Untap => Self::Untap,
             Act::Exert => Self::Exert,
             Act::Behold => Self::Behold,
+            Act::Unattach => Self::Unattach,
         }
     }
 }
@@ -488,8 +537,15 @@ pub enum Reason<S: Space> {
     OptionalResolution {
         previous: Vec<(PlayerId, Quantity)>,
     },
-    /// The destination of an attack. The shape identifies the legal players and permanents.
-    AttackDestination,
+    /// CR 508.4: what an entering creature attacks. The shape identifies the
+    /// legal players and permanents.
+    AttackDestination {
+        /// Which of the several tokens one effect creates asks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<TokenOf>,
+        /// What those entering with it attack, in the order they were asked.
+        previous: Vec<S::Entity>,
+    },
     OrderTriggers,
     OrderCosts,
     OpeningHand {
@@ -577,7 +633,6 @@ pub enum Reason<S: Space> {
         kind: ChooseValueKind,
     },
     /// CR 608.2d: the found land to put onto the battlefield tapped.
-    SearchSplitBattlefield,
     /// CR 701.20e, 608.2d: choose among cards only the chooser looked at.
     ChooseInspected,
     /// CR 700.3a,d: pick the first pile, leaving the rest in the second.
@@ -591,6 +646,14 @@ pub enum Reason<S: Space> {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         affected: Option<S::Entity>,
     },
+}
+
+/// One of the tokens a single effect creates, counted from one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TokenOf {
+    pub number: u32,
+    pub of: u32,
 }
 
 impl<S: Space> Reason<S> {
@@ -634,10 +697,9 @@ impl<S: Space> Reason<S> {
             Self::ChooseModes => 31,
             Self::ChosenObjectCost { .. } => 32,
             Self::ResolveObjectChoice => 35,
-            Self::SearchSplitBattlefield => 36,
             Self::ChooseInspected => 37,
             Self::ResolveCardChoice => 38,
-            Self::AttackDestination => 39,
+            Self::AttackDestination { .. } => 39,
             Self::ChooseValue { .. } => 41,
             Self::OptionalResolution { .. } => 42,
             Self::ResolveEntityChoice => 43,

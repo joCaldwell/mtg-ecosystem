@@ -125,6 +125,12 @@ impl RulesTxn {
         source_host(self, entry)
     }
 
+    /// CR 608.2h: that object as it is, or as it left the battlefield.
+    #[inline]
+    pub(crate) fn host_facts(&self, entry: &StackInstance) -> Result<Option<ObjectBefore>, String> {
+        host_facts(self, entry)
+    }
+
     // CR 120.3c,e: planeswalkers lose loyalty through the counter facet;
     // marked damage keeps its damage receipt.
     #[inline]
@@ -148,6 +154,7 @@ impl RulesTxn {
         after_entity_targets(self, cast)
     }
 
+    /// CR 601.2c-d, 603.2: goes on from the top entry's stored targets.
     #[inline]
     pub(super) fn continue_activation_after_targets(
         &mut self,
@@ -212,10 +219,11 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         copy_ends: o.copy_ends.clone(),
         merged: o.merged.clone(),
         bestowed: o.bestowed,
+        reconfigured: o.reconfigured,
         battlefield_entry_turn: o.battlefield_entry_turn,
         battlefield_entry_timestamp: o.battlefield_entry_timestamp,
         control_upkeeps: o.control_upkeeps,
-        entry_haste: o.entry_haste,
+        entered_with: o.entered_with.clone(),
         keyword_timestamp: o.keyword_timestamp,
         keyword_rank: o.keyword_rank,
         keywords: txn.current_keyword_values(object)?,
@@ -240,8 +248,9 @@ fn own_facts(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, String> {
         controller: o.controller,
         default_controller: o.default_controller,
         zone: o.zone,
-        designations: o.designations.clone(),
-        effective_designations: txn.object_designations(o)?,
+        marks: o.marks.clone(),
+        suspected_at: o.suspected_at,
+        effective_marks: txn.effective_marks(o)?,
         tapped: o.tapped,
         marked_damage: o.marked_damage.clone(),
         attack_ready: o.attack_ready,
@@ -259,11 +268,20 @@ fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId, departs: bool) -> Res
 }
 fn retain_source_facts(txn: &mut RulesTxn, fact: &ObjectBefore, departs: bool) {
     let object = fact.object;
+    // CR 702.26b,k, 800.4a: if its owner leaves, a phased-out permanent
+    // leaves too. It never reappeared to supply a newer set of facts.
+    if fact.phased_out.is_some() && last_known::departed(txn, object).is_some() {
+        return;
+    }
     let rules = txn.rules_mut();
-    // CR 608.2h: pooled trigger mana and convoked spells read a departed
-    // permanent as it last existed.
-    // What was attached to it reads it so once it phased out too.
-    if departs && last_known::is_named(rules, object) || last_known::is_host(rules, object) {
+    // CR 608.2h, 702.26b: phasing out is not a zone change, but
+    // certain operands still need the permanent's last appearance.
+    let retain = if departs {
+        last_known::is_named(rules, object)
+    } else {
+        fact.zone == Zone::Battlefield && last_known::reads_phased(rules, object)
+    };
+    if retain {
         last_known::remember(rules, fact.clone());
     }
     if !rules.resolution_triggers.is_empty() {
@@ -341,6 +359,9 @@ fn source_host(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>
         .source_facts(entry)?
         .attached_to
         .and_then(AttachmentHost::object))
+}
+fn host_facts(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectBefore>, String> {
+    Ok(source_host(txn, entry)?.and_then(|host| last_known::known(txn, host)))
 }
 fn apply_permanent_damage(
     txn: &mut RulesTxn,

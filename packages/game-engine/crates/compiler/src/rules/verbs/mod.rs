@@ -4,7 +4,7 @@
 //! no module, or whose operands a module does not represent, is rejected
 //! under its own code (`verb:<effect>:<detail>` or `operand:<kind>:<shape>`).
 use super::*;
-use crate::step_shape::{PlainMove, plain_move, reads_x};
+use crate::step_shape::reads_x;
 
 mod add_phases;
 mod add_turns;
@@ -54,48 +54,47 @@ mod manifest;
 mod mill;
 mod move_zone;
 mod moving;
-mod named;
+pub(crate) mod named;
 mod pay;
-pub(crate) use named::supply as step_supply;
+pub(crate) use named::{copies_linked, library_owner, supply as step_supply};
 mod phasing;
 mod piles;
 mod play_card;
-pub(crate) use play_card::casts_own_graveyard_card;
+pub(in crate::rules) use continuous::as_long_as;
+pub(in crate::rules) use named::plural;
+pub(in crate::rules) use play_card::{chosen_count, offered_cards, offered_target, spell_quality};
+pub(in crate::rules) use referent::answer;
+pub(crate) use referent::dealt_this_way;
 mod play_permission;
+pub(in crate::rules) use play_permission::{lasting_cards, permitted_target};
 pub(crate) mod prevention;
 pub(crate) use prevention::damage_kind;
 mod pump;
 mod random;
 mod regenerate;
 mod replacement;
-pub(crate) use replacement::{MoveExile, creates_replacement, move_exile, move_replaced};
+pub(crate) use replacement::{MoveExile, move_exile, move_replaced};
 mod return_to_hand;
 pub(crate) mod reveal;
 mod sacrifice;
-mod search_run;
 mod selection;
 mod simultaneous;
 mod tap;
 mod target_group;
-pub(crate) use target_group::{plain_distribution, unqualified_distribution};
+pub(crate) use target_group::plain_distribution;
 mod tokens;
 mod transform;
 mod vote;
 
-use amounts::{board_for_each, contains_x, pilot_each_filter, sentence_x, stable_rereads};
+pub(crate) use amounts::shown_card;
+use amounts::{SentenceX, Step, board_for_each, contains_x, pilot_each_filter};
 pub(crate) use choices::{acted_operand, tied_operand};
 use choices::{instruction_choice, try_lower_resolution_choice};
 pub(crate) use choose_object::{ObjectChoice, object_choice};
 pub(crate) use counters::member_placement;
 use dispatch::lower_action;
 pub(super) use filters::attached_host;
-use filters::{
-    card_filter, compared, graveyard_filter, graveyard_set, measured_object, measured_properties,
-    named_board_filter, names_controller, pilot_board_set, pilot_filter_relative,
-    pilot_measure_filter, pilot_object, printed_controller, than,
-};
-use players::{check_optional_chooser, optional_setter, pilot_player};
-pub(crate) use players::{each_other_player, listed_player_group};
+use filters::{cards_elsewhere, measured_object, pilot_board_set, pilot_object, than};
 pub(crate) use sentences::append_spell_effects;
 use sentences::lower_step;
 use tap::choose_permanents;
@@ -124,14 +123,14 @@ pub(crate) struct StepCx<'a> {
     /// CR 107.3, 608.2h: the sentence's bound X ("where X is ..."), offered
     /// only to a step that reads X. Its lowerer must consume it, and every
     /// announced-X site must take `x.is_none()` (one flag covers the step).
-    pub x: Option<kir::Amount>,
+    pub x: Option<&'a SentenceX<'a>>,
     /// The lowerer read [`Self::x`] for every X the step prints.
     pub x_consumed: bool,
     /// CR 113.6m: the ability functions from its card's graveyard or hand,
     /// so its own move "from your graveyard" or "from your hand" lowers.
     pub own_zone_source: bool,
     /// The ability's bound-variable ids.
-    pub vars: &'a VarIds,
+    pub vars: &'a VarIds<'a>,
     /// CR 601.2c: the member variable a per-player target's "that player"
     /// names; such a filter reads [`Ref::PickPlayer`] instead.
     pub pick_player: Option<u32>,
@@ -146,7 +145,7 @@ impl<'a> StepCx<'a> {
         scope: Scope,
         context: Context,
         source_block: u32,
-        vars: &'a VarIds,
+        vars: &'a VarIds<'a>,
     ) -> Self {
         Self {
             program,
@@ -171,6 +170,11 @@ impl<'a> StepCx<'a> {
         Instruction::act(verb, self.source_block)
     }
 
+    pub(crate) fn act_node(&self, node: kir::Node) -> Instruction {
+        let source_block = self.source_block;
+        Instruction::Kernel { node, source_block }
+    }
+
     /// The first name free in the program ([`crate::compose::names`]).
     pub(crate) fn free_name(&self) -> u32 {
         use crate::compose::names::nodes;
@@ -181,13 +185,6 @@ impl<'a> StepCx<'a> {
     pub(crate) fn kept(&self, id: u32) -> Option<&Instruction> {
         (self.program.instructions.iter())
             .find(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-    }
-
-    /// The bound X, marking it consumed. A caller uses it for every X of
-    /// its step.
-    pub(crate) fn bound_x(&mut self) -> Option<kir::Amount> {
-        self.x_consumed |= self.x.is_some();
-        self.x.clone()
     }
 }
 
@@ -213,6 +210,11 @@ pub(crate) fn reads_only(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> 
         Some(field) => Err(step(s.tag(), field)),
         None => Ok(()),
     }
+}
+
+/// [`reads_only`] for an instruction whose "may" is its own question.
+pub(crate) fn reads_besides_offer(s: &ast::Effect, read: &[&str]) -> Result<(), Failure> {
+    reads_only(&s.take_offer().1, read)
 }
 
 /// The printed duration a row requires.

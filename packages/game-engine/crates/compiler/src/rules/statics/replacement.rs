@@ -8,7 +8,7 @@ use mtg_contracts::QuantityModification;
 pub(super) fn replacement_rule(event: ReplacedEvent, change: EventChange) -> StaticAbility {
     rule(
         FunctioningZone::Battlefield,
-        StaticRule::Replacement {
+        Rule::Replacement {
             replacement: Replacement::each(event, change),
         },
         None,
@@ -18,18 +18,76 @@ pub(super) fn replacement_rule(event: ReplacedEvent, change: EventChange) -> Sta
 /// Who states a replacement: a static ability (CR 604.1), or an instruction
 /// that creates the effect (CR 611.2). Each reads players and objects its
 /// own way.
-pub(in crate::rules) trait Stated {
+pub(in crate::rules) trait Replacing {
     fn uses(
         &self,
         occurrence: ast::EffectCreateDelayedTriggerOccurrence,
     ) -> Option<kir::ReplacementUses>;
+    /// Where its words about players stand.
+    fn people(&mut self) -> Box<dyn crate::operands::Place + '_>;
     /// The players whose event it watches.
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure>;
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure>;
+    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        crate::operands::player(who, &mut *self.people())
+    }
+    /// The one object `what` names, or every one with the facts it gives.
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure>;
+    /// The place `filter`'s words stand in.
+    fn place(&mut self, filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_>;
+
+    /// CR 115.4: the one recipient the text announces.
+    fn announced(&mut self, _to: &ast::ObjectRef) -> Result<Option<kir::EventRecipients>, Failure> {
+        Ok(None)
+    }
+
+    /// CR 609.7a: the sources of damage `what` names, read from their
+    /// damage-time facts.
+    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        match crate::operands::described(what) {
+            Some(filter) => crate::operands::sources(filter, &mut *self.place(filter)),
+            None => self.one(what),
+        }
+    }
+
+    /// CR 120.1, 122.1: the players and permanents a rule about damage or
+    /// counters names.
     fn recipients(
         &mut self,
-        to: &[ast::AmountCounterCountOn],
-    ) -> Result<kir::EventRecipients, Failure>;
+        to: &[ast::ConditionTargetsTarget],
+    ) -> Result<kir::EventRecipients, Failure> {
+        use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
+        if let [ObjectRef(what)] = to
+            && let Some(announced) = self.announced(what)?
+        {
+            return Ok(announced);
+        }
+        let mut out = kir::EventRecipients {
+            players: None,
+            permanents: None,
+        };
+        for item in to {
+            let part = match item {
+                PlayerRef(who) => kir::EventRecipients {
+                    players: Some(self.player(who)?),
+                    permanents: None,
+                },
+                ObjectRef(what) => match crate::operands::described(what) {
+                    Some(filter) => crate::operands::recipients(filter, &mut *self.place(filter))?,
+                    None => kir::EventRecipients {
+                        players: None,
+                        permanents: Some(self.one(what)?),
+                    },
+                },
+            };
+            if out.players.is_some() && part.players.is_some()
+                || out.permanents.is_some() && part.permanents.is_some()
+            {
+                return Err(gap("damage:recipient:repeated"));
+            }
+            out.players = out.players.or(part.players);
+            out.permanents = out.permanents.or(part.permanents);
+        }
+        Ok(out)
+    }
     fn body(
         &self,
         replacement: Replacement,
@@ -37,7 +95,7 @@ pub(in crate::rules) trait Stated {
     ) -> Result<Replacement, Failure>;
 }
 
-impl Stated for &StaticSite<'_> {
+impl Replacing for &StaticSite<'_> {
     fn uses(
         &self,
         occurrence: ast::EffectCreateDelayedTriggerOccurrence,
@@ -46,26 +104,16 @@ impl Stated for &StaticSite<'_> {
             .then_some(kir::ReplacementUses::Each)
     }
 
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        match who {
-            ast::PlayerRef::You(_) => Ok(PlayerExpr::static_controller()),
-            ast::PlayerRef::AnOpponent(_) => {
-                Ok(PlayerExpr::opponents_of(PlayerExpr::static_controller()))
-            }
-            ast::PlayerRef::APlayer(_) => Ok(PlayerExpr::EachPlayer),
-            other => Err(gap(&format!("replacement:who:{}", variant(other)))),
-        }
+    fn people(&mut self) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(Printed::rule().naming(self.vars))
     }
 
-    fn source(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-        damage_source_scope(what)
+    fn one(&mut self, what: &ast::ObjectRef) -> Result<Scope, Failure> {
+        scope(what, false)
     }
 
-    fn recipients(
-        &mut self,
-        to: &[ast::AmountCounterCountOn],
-    ) -> Result<kir::EventRecipients, Failure> {
-        event_recipients(to)
+    fn place(&mut self, _filter: &ast::ObjectFilter) -> Box<dyn crate::operands::Place + '_> {
+        Box::new(Printed::rule())
     }
 
     fn body(
@@ -90,7 +138,7 @@ impl Stated for &StaticSite<'_> {
 /// condition.
 pub(in crate::rules) fn stated_replacement(
     r: &ast::ReplacementInstruction,
-    by: &mut dyn Stated,
+    by: &mut dyn Replacing,
 ) -> Result<Replacement, Failure> {
     match &*r.event {
         ast::ReplacementEvent::CreateToken(event) => token_replacement(r, event, by),
@@ -111,7 +159,7 @@ fn half(x: &ast::ReplacementInstructionReplaceModifyQuantityChangeHalf) -> Quant
 fn damage_replacement(
     r: &ast::ReplacementInstruction,
     event: &ast::ReplacementEventDamage,
-    by: &mut dyn Stated,
+    by: &mut dyn Replacing,
 ) -> Result<Replacement, Failure> {
     let uses = by.uses(r.occurrence);
     let (Some(uses), None, None) = (uses, &r.optional, &event.quantity) else {
@@ -219,7 +267,7 @@ pub(super) fn destruction_replacement(
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn quantity_replacement(
     r: &ast::ReplacementInstruction,
-    by: &mut dyn Stated,
+    by: &mut dyn Replacing,
 ) -> Result<Replacement, Failure> {
     use ast::ReplacementEvent as E;
     use ast::ReplacementEventCreateTokenCause as Cause;
@@ -376,7 +424,7 @@ fn quantity_replacement(
 fn token_replacement(
     r: &ast::ReplacementInstruction,
     e: &ast::ReplacementEventCreateToken,
-    by: &mut dyn Stated,
+    by: &mut dyn Replacing,
 ) -> Result<Replacement, Failure> {
     use ast::ReplacementInstructionReplace as R;
     let reject = |what: &str| gap(&format!("replacement:create-token:{what}"));

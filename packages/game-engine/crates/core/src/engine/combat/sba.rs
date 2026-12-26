@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 use mtg_contracts::{CardFace, CardKind, KeywordAbility, Quantity};
 
 use crate::engine::{
@@ -372,6 +372,7 @@ fn state_based_sweep(
     for (o, current) in &attachment_candidates {
         txn.attachment_sba_for(o, current, &mut occurrences)?;
     }
+    crate::engine::attachments::older_roles(txn, &attachment_candidates, &mut occurrences)?;
     occurrences.extend(
         annihilation_candidates
             .into_iter()
@@ -400,15 +401,17 @@ fn state_based_sweep(
                 .filter_map(|o| txn.cessation(o)),
         );
     }
+    occurrences.extend(crate::engine::marks::starting_engines(txn)?);
+    occurrences.extend(crate::engine::dungeons::finished(txn));
     let may_restrict_loss =
-        summary.unresolved || summary.player_restrictions || !txn.state.rules.effects.is_empty();
+        summary.unresolved || summary.players_cant || !txn.state.rules.effects.is_empty();
     let mut spent_draws = vec![];
     for p in txn.live_players() {
         // CR 104.3, 101.2: a player who can't lose the game doesn't, by
         // any state-based action. Life, poison and commander damage persist
         // (CR 104.3b, c, j), so that player loses at the first check after
         // the rule stops applying.
-        if may_restrict_loss && txn.player_restricted(p, PlayerAction::LoseGame)? {
+        if may_restrict_loss && txn.player_restricted(p, Deed::LoseGame)? {
             // CR 704.5b: an empty-library draw counts only until the next
             // check, so this check consumes it.
             if txn.state.rules.players[p.0 as usize].failed_draw {

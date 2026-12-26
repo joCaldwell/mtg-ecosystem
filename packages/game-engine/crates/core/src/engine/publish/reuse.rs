@@ -179,8 +179,9 @@ impl Published {
             // land count are refreshed by the reuse path, except that what is lost
             // as the step ends (CR 500.5, 514.2) changes with it.
             && turn.number == was.turn.number
+            // A static's condition may read the phase.
             && (turn.step == was.turn.step
-                || players.iter().all(|p| p.mana.is_empty()))
+                || players.iter().all(|p| p.mana.is_empty()) && !self.cache.answers_conditions())
             && *active == was.active
             && *turn_owner == was.turn_owner
             && *players == was.players
@@ -196,7 +197,6 @@ impl Published {
         let ColdRules {
             // Shown only in the turn, which the reuse path refreshes.
             turn_order: _,
-            mana_ability_uses,
             activation_uses,
             trigger_uses: _,
             action_uses: _,
@@ -234,11 +234,9 @@ impl Published {
             simultaneous_losses,
             losing_players,
             cards,
-            monarch,
             day_night,
             // Read by the untap step only.
             previous_turn_owner: _,
-            citys_blessing,
             cast_uses,
             commanders,
             commander_returns,
@@ -259,9 +257,7 @@ impl Published {
             && Arc::ptr_eq(cards, &was.cards)
             && Arc::ptr_eq(tokens, &was.tokens)
             && *emblems == was.emblems
-            && *monarch == was.monarch
             && *day_night == was.day_night
-            && *citys_blessing == was.citys_blessing
             && *pending_triggers == was.pending_triggers
             && *resolution_triggers == was.resolution_triggers
             && *departed_facts == was.departed_facts
@@ -275,7 +271,6 @@ impl Published {
             && *commander_returns == was.commander_returns
             && *linked_exile == was.linked_exile
             && *match_state == was.match_state
-            && *mana_ability_uses == was.mana_ability_uses
             && *activation_uses == was.activation_uses
             && *assign_as_unblocked == was.assign_as_unblocked
             && *damage_choices == was.damage_choices

@@ -65,11 +65,14 @@ fn step_result_pronouns_name_created_targeted_and_returned_objects() {
 fn later_steps_act_on_an_earlier_steps_result() {
     run_cases(&[
         (
-            "felidar retreat gives vigilance to exactly the creatures it countered",
-            &[FELIDAR_RETREAT],
-            "any; 0B Felidar Retreat; 0H Forest; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Island*4",
+            "Felidar Retreat grants vigilance even when replacements halve one counter to zero",
+            &[
+                FELIDAR_RETREAT,
+                record!("5a3fdf5a-bff8-4896-b288-3f43f9a72d9b"),
+            ],
+            "any; 0B Felidar Retreat; 0H Forest; 0B Grizzly Bears*2; 1B Vorinclex, Monstrous Raider; libs Island*4",
             "land 1; mode 1; settle",
-            "ctr 2:+1=1; ctr 3:+1=1; has_kw 2=vigilance; has_kw 3=vigilance; ctr 4:+1=0; no_kw 4=vigilance",
+            "ctr 2:+1=0; ctr 3:+1=0; has_kw 2=vigilance; has_kw 3=vigilance; ctr 4:+1=0; no_kw 4=vigilance",
         ),
         (
             "fractal harness counters and equips the token it created",
@@ -217,6 +220,269 @@ fn later_steps_act_on_an_earlier_steps_result() {
             "any; 0H Paradoxical Outcome; 0B Island*4; 0B Grizzly Bears*2; 1>0B Yoked Ox; libs Plains*5",
             "cast 0; t 5,6,7; pay 1,2,3,4; settle",
             "zone 5=H0; zone 7=H1; hand 0=4; hand 1=1",
+        ),
+    ]);
+}
+
+/// CR 120.10, 400.7j, 608.2c, 608.2f, 608.2h, 614.6: a later part of the text
+/// asks a step or a cost what it took, what came of it, how much and who did it.
+#[test]
+fn a_step_says_what_it_took_what_it_left_and_how_much() {
+    const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
+    const KAERVEKS_PURGE: &str = record!("daa86c76-aacb-4244-9639-81f758c634b2");
+    run_cases(&[
+        (
+            "the exiled card is not what the other part of the cost sacrificed",
+            &[
+                record!("871fbbd6-76a0-4f79-b89f-afee6ebe5a59"),
+                record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe"),
+            ],
+            "any; 0B Tawnos, Solemn Survivor; 0H Rapacious Dragon; 0B Mountain*5; 0B Plains; 0B Island*2; 0B Swamp; 0G Grizzly Bears; libs Island*4",
+            "cast 1; pay 2..=6; settle; act 0.1; pay 7,8,9,10; pickc T0,T1; pickc 11; settle",
+            "zone 11=E; tok 0=1; pt T-1=2/2; has_type T-1=Artifact",
+        ),
+        (
+            "a sacrificed creature is found again where it went",
+            &[
+                record!("20418984-bc6d-42e5-ada6-30b5281925c0"),
+                REST_IN_PEACE,
+            ],
+            "any; 0B Heart-Shaped Herb; 0B Grizzly Bears; 0B Forest*2; 1B Rest in Peace; libs Island*4",
+            "act 0; pay 2,3; pass 4; restore; opt y; settle",
+            "zone 0=E; zone 1=B; ctr 1:+1=3; monarch=0",
+        ),
+        (
+            "each opponent who does",
+            &[record!("8e356df5-ca92-4be2-871e-8965c2510fbe")],
+            "players=4; any; 0H Tempt with Vengeance; 0B Mountain*3; libs Island*4",
+            "cast 0; x 2; pay 1..=3; pass 4; opt y; restore; opt n; opt y; settle",
+            "tok 0=6; tok 1=2; tok 2=0; tok 3=2",
+        ),
+        (
+            "each opponent who can't",
+            &[record!("4c27b7cd-dcbf-45a7-9e15-a6d8dfd3a087")],
+            "any; 0H Cruel Grimnarch; 0B Swamp*6; 1H Grizzly Bears; 2H Grizzly Bears; life 0=20; libs Island*4",
+            "cast 0; pay 1..=6; settle",
+            "life 0=24; gy 1=1; gy 2=1",
+        ),
+        (
+            "excess damage",
+            &[record!("39ab72e2-04f2-41cc-ae33-4cc564b1542b")],
+            "any; 0H Windswift Slice; 0B Colossal Dreadmaw; 1B Grizzly Bears; 0B Forest*3; libs Island*4",
+            "cast 0; t 1,2; pay 3,4,5; settle",
+            "tok 0=4",
+        ),
+        (
+            "excess dealt to the named creature",
+            &[record!("201c8de7-9675-475b-8f9e-7b1935234488")],
+            "any; 0H Lacerate Flesh; 1B Grizzly Bears; 0B Mountain*5; libs Island*4",
+            "cast 0; t 1; pay 2..=6; settle",
+            "zone 1=G1; tok 0=2",
+        ),
+        (
+            "excess redirected to another creature does not count",
+            &[
+                record!("51473069-68dc-4e87-b345-d7cbcfdeea74"),
+                record!("f38fe1e9-8997-4b63-9109-7513034bac88"),
+            ],
+            "any; 0H Torch the Witness; 1B Grizzly Bears; 1B Palisade Giant; 0B Mountain*5; libs Island*4",
+            "cast 0; x 4; t 1; pay 3..=7; settle",
+            "zone 1=B; zone 2=G1; tok 0=0",
+        ),
+        (
+            "damage those creatures dealt to that player",
+            &[record!("178a79e2-64fd-4777-95fe-98b7834a642a")],
+            "any; 0B Quartzwood Crasher; 0B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*4",
+            "atk 0->1,1->1,2->2; to CombatDamage; settle",
+            "tok 0=2; pt T0=6/6; pt T1=6/6",
+        ),
+        (
+            "a creature that dies this way",
+            &[KAERVEKS_PURGE],
+            "any; 0H Kaervek's Purge; 0B Swamp*3; 0B Mountain; 1B Grizzly Bears; 0B Mountain*2; life 1=20; libs Island*4",
+            "cast 0; x 2; t 5; pay 1,2,3,4,6,7; settle",
+            "zone 5=G1; life 1=18",
+        ),
+        (
+            "a creature exiled instead does not die this way",
+            &[KAERVEKS_PURGE, REST_IN_PEACE],
+            "any; 0H Kaervek's Purge; 0B Swamp*3; 0B Mountain; 1B Grizzly Bears; 0B Mountain*2; 1B Rest in Peace; life 1=20; libs Island*4",
+            "cast 0; x 2; t 5; pay 1,2,3,4,6,7; settle",
+            "zone 5=E; life 1=20",
+        ),
+        (
+            // CR 608.2h: the trigger's first instruction reads what it took.
+            "the toughness of the creature a trigger took",
+            &[record!("f7cac691-960f-4e36-8eae-f24bcdc1269b")],
+            "any; 0H Tip the Scales; 0B Swamp*3; 0B Grizzly Bears; 0B Colossal Dreadmaw; 1B Colossal Dreadmaw; libs Island*4",
+            "cast 0; pay 1,2,3; to_choice; pickc 4; settle",
+            "zone 4=G0; pt 5=4/4; pt 6=4/4",
+        ),
+        (
+            "a counter is not removed from what is gone",
+            &[record!("7b9ddff4-82f5-4068-8105-116b8a6180d5")],
+            "any; 0H Clockwork Beetle; 1B Colossal Dreadmaw; 0B Mountain; libs Island*9",
+            "play 0 pay=2 check; to_turn 1; to_turn 0; atk 0->1; to Blockers; blk 1->0; to_main 1",
+            "zone 0=G0; stack=0",
+        ),
+        (
+            "you may become a copy of a creature you pick only then",
+            &[record!("0c0d6c7e-a7cc-49e0-bf84-3fc33dd10b90")],
+            "any; 0B Deepfathom Echo; 0B Colossal Dreadmaw; 0B Grizzly Bears; 0L Forest; libs Island*4",
+            "to_choice; opt y; pickc 1; settle",
+            "pt 0=6/6",
+        ),
+        (
+            "the power of the creature that died, not of the one printed after it",
+            &[record!("9268d369-173e-4325-98f6-348beeb8ba62")],
+            "any; 0H Galuf's Final Act; 0H Lightning Bolt; 0B Forest*2; 0B Mountain*2; 0B Grizzly Bears; 0B Colossal Dreadmaw; libs Island*4",
+            "cast 0; t 6; pay 2,3; settle; cast 1; t 6; pay 4; to_choice; t 7; settle",
+            "zone 6=G0; ctr 7:+1=3",
+        ),
+        (
+            // CR 701.47c
+            "an army that already is a zombie is still the one you amassed",
+            &[record!("3a06f4c1-2af1-495f-914f-1ac4e26f87d4")],
+            "any; 0H Widespread Brutality; 0B Mountain*3; 0B Swamp; 1B Grizzly Bears; libs Island*4",
+            "cast 0; pay 1..=4; settle",
+            "zone 5=G1; pt T0=2/2",
+        ),
+        (
+            "only the revealed cards the text describes",
+            &[record!("7b002cae-ee7d-400d-af9c-445eb10f1f0c")],
+            "any; empty; 0H Fathom Trawl; 0B Island*5; 0L Island; 0L Grizzly Bears; 0L Sol Ring; 0L Lightning Bolt; 0L Forest",
+            "cast 0; pay 1..=5; settle",
+            "hand 0=3; lib_order 0=10,6",
+        ),
+        (
+            "the dragon the damage was dealt to",
+            &[
+                record!("cb2803ee-825b-420e-b404-c7c44f15ec15"),
+                record!("711eea87-0fa3-46e0-a42b-fa5a86455f04"),
+            ],
+            "any; 0H The Black Arrow; 0B Mountain*3; 1B Shivan Dragon; libs Island*4",
+            "cast 0; pay 1..=3; to_choice; t 4; settle",
+            "zone 4=G1; zone 0=B",
+        ),
+        (
+            "a card that has moved was still revealed",
+            &[record!("684e2237-b860-45bf-a053-a02cc7ed1527")],
+            "any; empty; 0H Madcap Experiment; 0B Mountain*4; 0L Grizzly Bears; 0L Sol Ring; 0L Forest; life 0=20",
+            "cast 0; pay 1..=4; settle",
+            "zone 6=B; life 0=18",
+        ),
+        (
+            "damage to itself, not to the token made before",
+            &[record!("5209e1da-aeed-45b3-9640-c2db121d6612")],
+            "any; seed=1; 0B Goblin Kaboomist; libs Island*9",
+            "to_turn 1; to_turn 0; to_main 0; settle",
+            "zone 0=G0; tok 0=1",
+        ),
+        (
+            // CR 614.5
+            "counters for each opponent are one placement",
+            &[
+                record!("a36dda2e-4cb8-4821-9c93-bd637ae7b333"),
+                record!("a1f3da21-af6d-450e-bf0b-985d158418e6"),
+            ],
+            "players=4; any; 0H Skullslither Worm; 0B Hardened Scales; 0B Swamp*4; 3H Grizzly Bears; libs Island*4",
+            "cast 0; pay 2..=5; settle",
+            "ctr 0:+1=5",
+        ),
+    ]);
+}
+
+/// CR 400.2, 608.2c, 608.2h, 701.9b, 701.20a, 701.20e: later steps read the
+/// cards a step showed, found or let a player choose, and who saw them.
+#[test]
+fn a_later_step_reads_the_cards_shown_before_it() {
+    const HYPOTHESIZZLE: &str = record!("e4e6cb61-f673-4f36-b95c-c84a68459503");
+    const HYPOTHESIZZLE_BOARD: &str = "any; 0H Hypothesizzle; 0H Grizzly Bears; 1B Grizzly Bears; 0B Island*4; 0B Mountain; libs Island*6";
+    const RAG_MAN: &str = record!("8132c521-44e2-4fc0-b3de-e5b92d04463a");
+    run_cases(&[
+        (
+            "\"when you do\" after a hand card was chosen",
+            &[HYPOTHESIZZLE],
+            HYPOTHESIZZLE_BOARD,
+            "cast 0; pay 3..=7; pass 4; pickc 1; t 2; settle",
+            "zone 1=G0; zone 2=G1; hand 0=2",
+        ),
+        (
+            "\"when you do\" after none was",
+            &[HYPOTHESIZZLE],
+            HYPOTHESIZZLE_BOARD,
+            "cast 0; pay 3..=7; pass 4; pickc; settle",
+            "zone 1=H0; zone 2=B; hand 0=3",
+        ),
+        (
+            "a card that has moved since was still revealed",
+            &[record!("b8780f7b-3093-4509-9cb9-afa9c5f218fa")],
+            "any; 0H Stomping Slabs; 0B Mountain*3; life 1=20; 0L Stomping Slabs; 0L Island*6; libs Forest*4",
+            "cast 0; t p1; pay 1..=3; pass 4; orderc 4..=10; req",
+            "life 1=13",
+        ),
+        (
+            "a price counts the cards revealed",
+            &[record!("64c88c94-3a9d-4fd4-b58c-4d2167c2b8d5")],
+            "any; empty; 0B Brine Seer; 0H Brine Seer*2; 0B Island*3; 1H Grizzly Bears; 1B Forest*4; libs Island*4",
+            "to_main 1; cast 6; pay 7,8; pass 3; act 0; t s0; pay 3,4,5; pass 4; pickc 1,2; to_choice; opt y; pay 9,10; settle",
+            "zone 6=B",
+        ),
+        (
+            "an amount counts the cards revealed",
+            &[record!("2e88f39d-6177-42d9-b756-144219dc0961"), RAG_MAN],
+            "any; 0H Scent of Nightshade; 0H Rag Man*2; 0H Grizzly Bears; 1B Colossal Dreadmaw; 0B Swamp*2; libs Forest*4",
+            "cast 0; t 4; pay 5,6; pass 4; pickc 1,2; req",
+            "pt 4=4/4; hand 0=3",
+        ),
+        (
+            "the card a reveal stops at, and all others",
+            &[record!("de9e8b71-897d-4a9d-942b-af10f31e0425")],
+            "any; empty; 0B Sacred Guide; 0B Plains*2; 0L Island; 0L Sacred Guide; 0L Island",
+            "act 0; pay 1,2; settle",
+            "hand 0=1; zone 3=E; zone 4=H0; zone 5=L0",
+        ),
+        (
+            "only the player who looks sees the cards",
+            &[record!("db8b4869-f898-40ad-bbad-62390a02d1b1")],
+            "any; empty; 0H Stargaze; 0B Swamp*4; 0L Grizzly Bears*2; 0L Island*4; life 0=20",
+            "cast 0; x 2; pay 1..=4; pass 4; req; restore; chk sees 0:5=y; chk sees 1:5=n; pickc 5,7; settle",
+            "zone 5=H0; zone 6=G0; zone 7=H0; zone 8=G0; zone 9=L0; life 0=18",
+        ),
+        (
+            "chance picks among revealed cards of a kind",
+            &[RAG_MAN],
+            "any; empty; 0B Rag Man; 0B Swamp*3; 1H Grizzly Bears; 1H Island*2; libs Island*4",
+            "act 0; t p1; pay 1..=3; settle",
+            "zone 4=G1; hand 1=2",
+        ),
+        (
+            "that creature is the revealed card that was put onto the battlefield",
+            &[record!("f44f2d2d-7899-4cf4-baf0-64d5bef60006")],
+            "any; empty; 0H Treacherous Urge; 0B Swamp*5; 1H Grizzly Bears; 1H Island; libs Island*4",
+            "cast 0; t p1; pay 1..=5; pass 4; opt y; pickc 6; req; chk ctrl 6=0; to_main 1",
+            "zone 6=G1",
+        ),
+        (
+            "each player's own part of what all of them moved",
+            &[record!("f525cf10-e24c-4c46-9a13-6f8579d09d50")],
+            "any; empty; 0H Winds of Change; 0B Mountain; 0H Forest*2; 1H Island*3; 2H Island; libs Swamp*9",
+            "cast 0; pay 1; settle",
+            "hand 0=2; hand 1=3; hand 2=1; hand 3=0",
+        ),
+        (
+            "every player chooses before any of them draws",
+            &[record!("b8cff5f1-6871-49d2-89a7-24870308aadb")],
+            "any; empty; 0H Flux; 0B Island*3; 0H Forest*2; 1H Island*3; 2H Island; libs Swamp*9",
+            "cast 0; pay 1..=3; pass 4; pickc 4; pickc 6,7; pickc; settle",
+            "hand 0=3; hand 1=3; hand 2=1; hand 3=0; gy 0=2; gy 1=2; gy 2=0",
+        ),
+        (
+            "the controller of what was destroyed gets the creature found",
+            &[record!("039115f2-6322-4674-bc64-f21883ed375a")],
+            "any; empty; 0H Polymorph; 0B Island*4; 1B Grizzly Bears; 1L Island*2; 1L Colossal Dreadmaw; 1L Island*2; libs Swamp*2",
+            "cast 0; t 5; pay 1..=4; settle",
+            "zone 5=G1; zone 8=B; ctrl 8=1; zone 6=L1",
         ),
     ]);
 }

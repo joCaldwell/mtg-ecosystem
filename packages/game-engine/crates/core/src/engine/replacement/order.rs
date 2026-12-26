@@ -38,28 +38,30 @@ pub(super) fn live_giver_keys(
     else {
         return Ok(keys);
     };
-    for source in txn.battlefield_static_sources(None) {
-        if source.controller != request.chooser || txn.printed_abilities_lost(source.id)? {
-            continue;
-        }
-        let abilities = &txn.copiable_definition(source.id)?.static_abilities;
-        for (index, ability) in abilities.iter().enumerate() {
-            if let StaticEffect::EntersWithCounters { affects, kind, .. } = &ability.effect
-                && !matches!(affects, Scope::Source)
-                && kind == counter
-            {
-                keys.push(ReplacementKey::static_ability(source.id, index as u32));
-            }
+    for held in txn.held_statics(None)? {
+        if held.maker.you() == request.chooser
+            && let StaticEffect::EntersWithCounters { affects, kind, .. } = held.effect()
+            && !matches!(affects, Scope::Source)
+            && kind == counter
+        {
+            keys.push(ReplacementKey::static_ability(held.key));
         }
     }
     Ok(keys)
 }
 
-/// Whether the request leaves its chooser an answer: a row it offers, or a
-/// number to name.
+/// Whether the request leaves its chooser an answer: a row it offers, a
+/// number to name, or none of any number of cards to show.
 pub(super) fn answerable(txn: &RulesTxn, request: &OrderRequest) -> Result<bool, String> {
     if let ReplacementChoice::Entry { asked } = &request.choice
         && kept::unlisted(&asked.domain)
+    {
+        return Ok(true);
+    }
+    if let ReplacementChoice::EntryQuestion {
+        question: kir::EntryQuestion::Give { cost, .. },
+    } = &request.choice
+        && cost.picked_count()
     {
         return Ok(true);
     }
@@ -230,14 +232,39 @@ fn offered_effect(txn: &RulesTxn, key: &ReplacementKey) -> Result<Candidate<Rule
     let source = match effect {
         EffectKey::Resolved { id } => installed_replacements(txn)
             .find(|(row, ..)| row.id == id)
-            .map(|(row, ..)| row.origin.source),
-        EffectKey::StaticAbility { source, .. } => Some(source),
+            .and_then(|(row, ..)| row.origin.source),
+        EffectKey::StaticAbility { ability } => ability.source.object(),
         _ => None,
     };
     Ok(Candidate::Replacement {
         choice: ReplacementOption::Effect {
             effect,
             source: source.filter(|source| txn.current(*source).is_ok()),
+        },
+    })
+}
+
+fn attacks(choice: &ReplacementChoice) -> bool {
+    matches!(
+        choice,
+        ReplacementChoice::EntryQuestion {
+            question: kir::EntryQuestion::Attack { .. }
+        }
+    )
+}
+
+/// CR 508.4: what an entrant asked about before now attacks.
+fn attacked(answer: &OrderAnswer) -> Option<TargetEntity> {
+    let ReplacementAnswer::EntryQuestion {
+        given: kir::EntryAnswer::Attack { defender },
+    } = &answer.chosen
+    else {
+        return None;
+    };
+    Some(match defender.planeswalker {
+        Some(object) => TargetEntity::Object { object },
+        None => TargetEntity::Player {
+            player: defender.player,
         },
     })
 }
@@ -262,10 +289,11 @@ pub(super) fn replacement_order_request(
     }
     // CR 614.12a: the token doesn't exist yet, so no slot names it.
     if let ReplacementChoice::EntryQuestion { question } = &request.choice {
-        return Ok(Some(txn.unshown_entry_question_decision(
-            request.chooser,
-            question.clone(),
-        )));
+        let mut asked = txn.unshown_entry_question_decision(request.chooser, question.clone());
+        if let Reason::AttackDestination { previous, .. } = &mut asked.reason {
+            *previous = order.answers.iter().filter_map(attacked).collect();
+        }
+        return Ok(Some(asked));
     }
     let mut candidates = txn.replacement_candidates(request)?;
     let counted = match &request.choice {
@@ -496,11 +524,15 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
     }
     let live = (order.answers.iter()).map(|answer| live_order_keys(txn, &answer.request));
     let mut live = live.collect::<Result<Vec<_>, _>>()?.into_iter();
+    // CR 508.4a: the entrants after one asked again are asked after it, too.
+    let mut attack_asked = false;
     order.answers.retain_mut(|answer| {
         let rules = live.next().unwrap_or_default();
         let request = &mut answer.request;
         let holder = request.object();
-        txn.is_live(request.chooser)
+        let attack = attacks(&request.choice);
+        let stands = !(attack && attack_asked)
+            && txn.is_live(request.chooser)
             && request
                 .shown
                 .is_none_or(|object| txn.current(object).is_ok())
@@ -565,7 +597,9 @@ pub(super) fn revalidate_replacement_departure(txn: &mut RulesTxn) -> Result<(),
                     _ => true,
                 },
                 _ => false,
-            }
+            };
+        attack_asked |= attack && !stands;
+        stands
     });
     txn.rules_mut().frame = Frame::ReplacementOrder {
         order: Box::new(order),
@@ -621,6 +655,16 @@ pub(super) fn suspend_for_replacement_order(
     };
     if order.answers.iter().any(|answer| answer.request == request) {
         return Err("replacement order asked twice".into());
+    }
+    // CR 508.4a: a player or planeswalker that left changes what the entrants
+    // may attack, so the first is asked again, and those after it in turn.
+    if attacks(&request.choice)
+        && let Some(at) = (order.answers.iter())
+            .position(|old| old.request.holder == request.holder && attacks(&old.request.choice))
+    {
+        let mut index = 0..;
+        (order.answers)
+            .retain(|old| index.next().is_some_and(|i| i < at) || !attacks(&old.request.choice));
     }
     order.request = Some(request);
     txn.rules_mut().frame = Frame::ReplacementOrder {

@@ -1,6 +1,6 @@
 //! CR 602.2b, 605.3: the terms an activation can pay.
 use super::{Act, CostCardZone, CostN, CostNumber, CostTerm, On, Terms, split_source};
-use crate::kir::{PlayerCounterKind, Ref, cost_characteristic_predicate};
+use crate::kir::{Acting, CounterKind, CounterPick, PlayerCounterKind, Ref};
 use crate::{FunctioningZone, Quantity};
 
 /// A finite activation has at most one term for each payment slot.
@@ -25,7 +25,9 @@ pub(super) fn valid_terms<A: CostNumber>(
             CostTerm::RevealChoice { .. } => (9, battlefield && !immediate && alone),
             CostTerm::The { act, what } => (
                 1,
-                *what == Ref::Source
+                // CR 201.5a: "unattach [the Equipment that granted this]".
+                (*what == Ref::Source
+                    || *what == Ref::Grantor && *act == Act::Unattach && !immediate)
                     && match act {
                         // CR 602.2a, 701.20a: a hand card reveals itself.
                         Act::Discard | Act::Reveal => zone == FunctioningZone::Hand,
@@ -43,7 +45,9 @@ pub(super) fn valid_terms<A: CostNumber>(
                                 }
                         }
                         Act::Exile => zone == FunctioningZone::Graveyard,
-                        Act::Sacrifice | Act::Return | Act::Exert | Act::Untap => battlefield,
+                        Act::Sacrifice | Act::Return | Act::Exert | Act::Unattach | Act::Untap => {
+                            battlefield
+                        }
                         Act::Behold | Act::Tap => false,
                     },
             ),
@@ -107,7 +111,7 @@ pub(super) fn valid_terms<A: CostNumber>(
                 if *put { 6 } else { 7 },
                 battlefield
                     && *what == Ref::Source
-                    && kind.as_ref().is_some_and(|kind| kind.admitted())
+                    && kind.named().is_some_and(CounterKind::valid)
                     && match n {
                         CostN::Is(_) => positive(n) && !(*put && immediate),
                         // CR 601.2b, 601.2g-h: an announced count is paid
@@ -130,10 +134,11 @@ pub(super) fn valid_terms<A: CostNumber>(
                 2,
                 battlefield
                     && !immediate
-                    && cost_characteristic_predicate(&split_source(filter).1, true)
+                    && Acting::Payment { battlefield: true }.reads(&split_source(filter).1)
                     && match kind {
-                        Some(kind) => kind.admitted() && positive(n),
-                        None => !put && n.fixed() == Some(&Quantity::from(1)),
+                        CounterPick::Named(kind) => kind.valid() && positive(n),
+                        CounterPick::Any => !put && n.fixed() == Some(&Quantity::from(1)),
+                        CounterPick::Chosen { .. } | CounterPick::Each => false,
                     },
             ),
         };

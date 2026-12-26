@@ -54,9 +54,10 @@ mod intervening;
 mod zones;
 
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as GraveyardOwner;
+use crate::operands::{Printed, Thing};
+use ast::ZoneRefOwner as GraveyardOwner;
 
-pub(super) use actions::beginning;
+pub(super) use actions::{became, beginning};
 pub(super) use combat::attack_player;
 pub(super) use damage_life::damage_to_opponent;
 pub(super) use intervening::intervening;
@@ -90,12 +91,11 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         Some(field) => Err(trigger_field(name, field)),
         None => Ok(()),
     };
-    let shaped = |what: &ast::ObjectRef, shape: Shape| {
-        Subject::of(what, shape)
+    let object = |what: &ast::ObjectRef| {
+        Subject::of(what)
             .map(drop)
             .ok_or_else(|| trigger_field(name, "what"))
     };
-    let object = |what: &ast::ObjectRef| shaped(what, Shape::Event);
     match trigger {
         T::Attacks(attack) if attack.grouping.is_some() => {
             reads(&["what", "grouping", "groupSize", "whom"])?;
@@ -109,11 +109,14 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Attacks(attack) => {
             reads(&["what", "alone", "whom"])?;
-            shaped(&attack.what, Shape::Attacker)?;
+            object(&attack.what)?;
         }
         T::AttacksAndIsntBlocked(attack) => {
-            reads(&["what"])?;
-            shaped(&attack.what, Shape::Attacker)?;
+            reads(&["what", "grouping", "whom"])?;
+            match attack.grouping {
+                Some(_) => drop(combat::grouped_attackers(&attack.what)?),
+                None => object(&attack.what)?,
+            }
         }
         T::IsAttacked(_) => reads(&["who"])?,
         T::YouAttack(_) => reads(&[])?,
@@ -140,7 +143,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         }
         T::Draws(draw) => {
             reads(&["who"])?;
-            player_match(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
+            crate::operands::event_player(&draw.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Variant37(_) => reads(&["phase", "whose"])?,
         T::PutIntoGraveyard(put) => {
@@ -163,16 +166,6 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
-        T::BecomesClassLevel(change) => {
-            reads(&["what", "level"])?;
-            if !crate::references::names_source(&change.what) {
-                return Err(trigger_field(name, "what"));
-            }
-        }
-        T::BecomesStatus(change) => {
-            reads(&["what", "status"])?;
-            object(&change.what)?;
-        }
         T::Variant34(action) => {
             reads(&["what"])?;
             object(&action.what)?;
@@ -194,7 +187,6 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             object(&change.what)?;
         }
         T::AnyOf(_) => reads(&["events"])?,
-        T::UnlocksDoor(_) => reads(&["who", "door"])?,
         _ => return Err(trigger_field(name, "unlowered")),
     }
     Ok(())
@@ -501,13 +493,14 @@ pub(super) fn pattern(
                 count: 1,
                 defender: None,
                 per_defender: false,
+                unblocked: false,
             }),
             none,
         ),
         T::Copy(copy) => tiers(trigger, None, copy_trigger(copy), none),
         T::Plays(plays) => tiers(trigger, None, plays_trigger(plays), none),
         T::Draws(draw) => {
-            let typed = player_match(&draw.who)
+            let typed = crate::operands::event_player(&draw.who)
                 .map(|player| EventPattern::Draws { player })
                 .ok_or_else(|| trigger_field(name, "who"));
             tiers(trigger, None, typed, none)
@@ -520,11 +513,6 @@ pub(super) fn pattern(
         T::CreatesToken(created) => zones::creates_token(card, trigger, created),
         T::Dies(died) => zones::dies(card, trigger, died),
         T::Variant25(change) => actions::tap_change(card, trigger, change),
-        T::BecomesClassLevel(change) => actions::becomes_class_level(trigger, change),
-        T::BecomesStatus(change) if change.status == ast::TriggerBecomesStatusStatus::Monstrous => {
-            actions::becomes_monstrous(trigger, change)
-        }
-        T::UnlocksDoor(unlock) => actions::unlocks_door(card, trigger, unlock),
         T::Variant33(change) => actions::turned_face_up_or_mutates(card, trigger, change),
         T::Transforms(change) => actions::transforms(card, trigger, change),
         T::AnyOf(any) => any_of(card, trigger, any),
@@ -560,6 +548,7 @@ pub(super) fn pattern(
         T::Mills(mill) => zones::mills(trigger, mill),
         T::Variant34(done) => actions::keyword_action_object(card, trigger, done),
         T::Exerts(exert) => actions::exerts(card, trigger, exert),
+        T::Exploits(exploit) => actions::exploits(card, trigger, exploit),
         T::PlayerBecomesTarget(targeted) => actions::player_becomes_target(trigger, targeted),
         T::BecomesAttached(event) => {
             actions::attachment(card, trigger, (&event.what, &event.to), false)
@@ -569,6 +558,7 @@ pub(super) fn pattern(
         }
         T::Expends(expends) => actions::expends(trigger, expends),
         T::Recipient(_) => tiers(trigger, None, Err(unbound()), || single(card, trigger)),
+        _ if let Some(gained) = actions::mark_gained(card, trigger) => gained,
         _ if let Some((action, who)) = actions::player_action(trigger) => {
             actions::acts(trigger, action, who)
         }
@@ -587,6 +577,11 @@ pub(super) fn card_crews(trigger: &ast::TriggerRecipient) -> bool {
 pub(super) fn acting_player(trigger: &ast::Trigger) -> Option<&ast::PlayerRef> {
     match trigger {
         ast::Trigger::Expends(expends) => Some(&expends.who),
+        ast::Trigger::Variant59(change)
+            if change.trigger == ast::TriggerVariant59Trigger::BecomesMonarch =>
+        {
+            Some(&change.who)
+        }
         _ => actions::player_action(trigger).map(|(_, who)| who),
     }
 }
@@ -648,17 +643,6 @@ pub(super) fn in_zone(pattern: &EventPattern, zone: FunctioningZone) -> Option<E
         .reduce(event_alternative)
 }
 
-/// One filtered object of exactly `kind`, controlled as `control`, with
-/// no "other", nontoken, excluded-subtype or property term.
-fn plain(what: &Subject<'_>, kind: &str, control: ast::ObjectFilterControl) -> bool {
-    matches!(*what, Subject::Filter(f, 1) if strings(&f.types) == [kind]
-        && f.control == Some(control)
-        && f.other != Some(true)
-        && f.non_token != Some(true)
-        && strings(&f.non_subtypes).is_empty()
-        && f.properties.is_none())
-}
-
 /// The host whose controller `who` is.
 pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> {
     match who {
@@ -668,31 +652,6 @@ pub(super) fn host_of(who: &ast::PlayerRef) -> Option<&ast::ObjectRefVariant29> 
         },
         _ => None,
     }
-}
-
-/// The event actor or recipient (CR 109.5, 102.3, 303.4m).
-fn player_match(who: &ast::PlayerRef) -> Option<PlayerExpr> {
-    match who {
-        ast::PlayerRef::EnchantedPlayer(_) => Some(PlayerExpr::Is {
-            who: kir::Ref::AttachedPlayer,
-        }),
-        ast::PlayerRef::You(_) => Some(PlayerExpr::you(Context::Triggered)),
-        ast::PlayerRef::AnOpponent(_) => Some(PlayerExpr::opponents(Context::Triggered)),
-        ast::PlayerRef::APlayer(_) => Some(PlayerExpr::EachPlayer),
-        // CR 102.2–3: each other player is an opponent in this game's
-        // free-for-all seating.
-        who if another_player(who) => Some(PlayerExpr::opponents(Context::Triggered)),
-        other => crate::operands::chosen_player(other, true),
-    }
-}
-
-/// "Another player": any player but you.
-pub(super) fn another_player(who: &ast::PlayerRef) -> bool {
-    matches!(who, ast::PlayerRef::Filtered(who)
-        if who.random.is_none()
-            && matches!(*who.base, ast::PlayerRef::APlayer(_))
-            && crate::operands::player_filter_fields(&who.filter) == ["otherThan"]
-            && matches!(who.filter.other_than.as_deref(), Some(ast::PlayerRef::You(_))))
 }
 
 /// CR 603.2c: “one or more” observes one simultaneous publication.
@@ -728,7 +687,7 @@ fn subject(card: &Card<'_>, what: &ast::ObjectRef) -> Result<Pred, Failure> {
                 && f.random.is_none()
                 && matches!(&*f.count, ast::Amount::Fixed(n) if n.value == 1) =>
         {
-            crate::operands::lower_linked_event_filter(&f.filter)
+            Printed::event().describe(&f.filter, Thing::Permanent)
         }
         other => Err(unsupported(
             "trigger.what",

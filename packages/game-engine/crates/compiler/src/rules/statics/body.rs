@@ -54,7 +54,7 @@ pub(in crate::rules) fn with_body(
 pub(super) fn body_program<'a>(
     replacement: &kir::Replacement,
     block: u32,
-    vars: &'a crate::compose::vars::VarIds,
+    vars: &'a crate::compose::vars::VarIds<'a>,
     spell_source: bool,
 ) -> impl Fn(&[ast::Sentence]) -> Result<SpellProgram, Failure> + 'a {
     let event = replacement
@@ -77,6 +77,7 @@ pub(super) fn body_program<'a>(
             Context::Triggered,
             vars,
         )?;
+        crate::compose::inspection::fold(&mut program.instructions, 0)?;
         // CR 601.2c, 614.6: a replacement effect announces nothing.
         if !program.targets.is_empty() {
             return Err(gap("replacement:body:target"));

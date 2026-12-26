@@ -1,4 +1,5 @@
 import type { GuestSnapshot } from "@mtg-ecosystem/deck-builder/contracts";
+import { DEFAULT_FORMAT } from "@mtg-ecosystem/deck-builder/formats";
 import type { AccountApi, SleeveDesign, DeckLayout, DeckState, DeckSummary } from "./client.ts";
 
 type Decision = Pick<DeckState["log"][number], "kind" | "summary" | "ts" | "revision" | "cards">;
@@ -15,18 +16,18 @@ export interface GuestDeck extends GuestDeckContents {
 const STORE = "decks", PLAYTESTS = "playtests";
 
 // Keep the projection explicit even when handed a full composite or library row.
-export function snapshot({ name, cards, category, brief, tags, slots }: GuestSnapshot): GuestSnapshot {
+export function snapshot({ name, cards, category, format = DEFAULT_FORMAT.id, brief, tags, slots }: GuestSnapshot): GuestSnapshot {
   if (typeof name !== "string" || !name.trim() || !Array.isArray(cards)) throw new TypeError("Invalid guest deck");
   return {
-    name, category, brief: { thesis: brief.thesis, constraints_md: brief.constraints_md },
+    name, category, format, brief: { thesis: brief.thesis, constraints_md: brief.constraints_md },
     tags: tags.map(({ id, name }) => ({ id, name })),
     slots: slots.map(({ id, name, target_min, target_max }) => ({ id, name, target_min, target_max })),
-    cards: cards.map(({ oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings }) => {
+    cards: cards.map(({ oracle_id, role, quantity, side = 0, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings, side_printings }) => {
       if (typeof oracle_id !== "string" || !oracle_id || !["card", "commander", "companion"].includes(role)
-        || !Number.isSafeInteger(quantity) || quantity < 1 || (maybe !== 0 && maybe !== 1) || typeof maybe_note !== "string") {
+        || !Number.isSafeInteger(quantity) || !Number.isSafeInteger(side) || quantity < 0 || side < 0 || quantity + side < 1 || (maybe !== 0 && maybe !== 1) || typeof maybe_note !== "string") {
         throw new TypeError("Invalid guest deck entry");
       }
-      return { oracle_id, role, quantity, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings };
+      return { oracle_id, role, quantity, side, maybe, maybe_note, slot_id, secondary_slot_ids, tag_ids, printings, side_printings };
     }),
   };
 }
@@ -39,8 +40,8 @@ function stored(value: GuestDeck): GuestDeck {
     info: { created_at, edited_at, commanders, card_count, color_identity,
       commander_art: commander_art.map(({ oracle_id, name, artist, image_art_crop }) => ({ oracle_id, name, artist, image_art_crop })) },
     decisions: value.decisions.map(({ kind, summary, ts, revision, cards }) => ({
-      kind, summary, ts, revision, cards: cards.map(({ oracle_id, card_name, action, quantity, to_maybe }) =>
-        ({ oracle_id, card_name, action, quantity, to_maybe, reason: "", item_id: null, group_id: null })),
+      kind, summary, ts, revision, cards: cards.map(({ oracle_id, card_name, action, quantity, side = 0, to_maybe }) =>
+        ({ oracle_id, card_name, action, quantity, side, to_maybe, reason: "", item_id: null, group_id: null })),
     })),
   };
 }

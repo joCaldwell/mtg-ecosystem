@@ -9,7 +9,7 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     effect: &ast::EffectCopyCard,
 ) -> Result<Instruction, Failure> {
-    let copier = lower_player_ref(cx.program, cx.slots, (*effect.who).clone(), cx.context)?;
+    let copier = cx.doer(&effect.who)?;
     if !copier.is_you() {
         return Err(step("copy-card", "who"));
     }
@@ -20,18 +20,16 @@ pub(super) fn lower(
     ));
     // CR 607.2a: "the exiled card" is the card the linked ability exiled;
     // "that card" is the card an earlier exile of this instruction moved.
-    let (what, spells) = if crate::compose::linked_exile::read(&effect.what) {
+    let (what, spells) = if crate::compose::links::read(&effect.what) {
         (
-            SetExpr::LinkedExile {
-                filter: kir::Pred::default(),
-            },
-            crate::compose::linked_exile::spell_cards(),
+            SetExpr::linked(kir::Pred::default()),
+            true, // The complete face checks the linked producers (CR 707.12).
         )
     } else {
         match named::live(cx, &effect.what)? {
             Some(
                 set @ SetExpr::Past {
-                    of: kir::Past::Kept { id },
+                    of: kir::Past::Step { id },
                     reached: Some(kir::ZoneExpr::Exile),
                     ..
                 },

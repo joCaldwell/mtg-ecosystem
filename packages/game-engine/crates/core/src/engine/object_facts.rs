@@ -25,7 +25,6 @@ pub fn unsupplied_facts() -> u64 {
 pub struct DerivedObject<'a> {
     game: &'a RulesTxn,
     object: &'a Object,
-    proposed_face: Option<&'a Definition>,
 }
 
 /// CR 609.7a, 608.2h: `ObjectFacts` reader over a frozen [`ObjectBefore`]
@@ -44,15 +43,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn proposed_face_facts<'a>(
-        &'a self,
-        object: &'a Object,
-        face: &'a Definition,
-    ) -> DerivedObject<'a> {
-        proposed_face_facts(self, object, face)
-    }
-
-    #[inline]
     pub(super) fn before_facts<'a>(
         &'a self,
         fact: &'a ObjectBefore,
@@ -63,22 +53,7 @@ impl RulesTxn {
 }
 
 fn object_facts<'a>(txn: &'a RulesTxn, object: &'a Object) -> DerivedObject<'a> {
-    DerivedObject {
-        game: txn,
-        object,
-        proposed_face: None,
-    }
-}
-fn proposed_face_facts<'a>(
-    txn: &'a RulesTxn,
-    object: &'a Object,
-    face: &'a Definition,
-) -> DerivedObject<'a> {
-    DerivedObject {
-        game: txn,
-        object,
-        proposed_face: Some(face),
-    }
+    DerivedObject { game: txn, object }
 }
 fn before_facts<'a>(
     txn: &'a RulesTxn,
@@ -93,29 +68,21 @@ fn before_facts<'a>(
 }
 
 impl DerivedObject<'_> {
-    /// CR 611.3a: whether the layer reader reads this object: no proposed
-    /// face, and this incarnation is the live one (a departed split spell
-    /// keeps its copiable values).
     /// CR 406.3: a card exiled face down has no characteristics; its facts
     /// are unknown, so no filter matches it.
     fn exiled_face_down(&self) -> bool {
-        self.proposed_face.is_none() && self.object.exiled_face_down.is_some()
+        self.object.exiled_face_down.is_some()
     }
 
-    /// CR 702.103d: the values of the Aura a proposed spell would be, when it
-    /// is read as that one.
-    fn as_aura(&self) -> Option<Cow<'_, Characteristics>> {
-        let face = self.proposed_face.filter(|_| self.object.bestowed)?;
-        (self.game.proposal_types(self.object, &face.characteristics)).ok()
-    }
-
+    /// CR 611.3a: whether the layer reader reads this object: this
+    /// incarnation is the live one (a departed split spell keeps its copiable
+    /// values).
     fn layered(&self) -> bool {
-        self.proposed_face.is_none()
-            && (self.object.zone == Zone::Battlefield
-                || self
-                    .game
-                    .current(self.object.id)
-                    .is_ok_and(|live| live.id == self.object.id && live.zone == self.object.zone))
+        self.object.zone == Zone::Battlefield
+            || self
+                .game
+                .current(self.object.id)
+                .is_ok_and(|live| live.id == self.object.id && live.zone == self.object.zone)
     }
 }
 
@@ -145,28 +112,38 @@ impl ObjectFacts for DerivedObject<'_> {
     }
 
     fn bears(&self, attachment: &str) -> Tri {
-        if self.proposed_face.is_some() {
-            return Tri::Unknown;
-        }
         self.game
             .bears(self.object, attachment)
             .map_or(Tri::Unknown, Tri::from)
     }
+    fn on_a(&self, view: crate::query::PlayerView, to: &mtg_contracts::kir::Pred) -> Tri {
+        let host = match self.object.attached_to {
+            Some(AttachmentHost::Object(host)) => host,
+            _ => return Tri::No,
+        };
+        self.game.current(host).map_or(Tri::No, |host| {
+            crate::query::matches_view(&object_facts(self.game, host), view, to)
+        })
+    }
     fn transformed(&self) -> Tri {
         self.game.is_transformed(self.object).into()
     }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        if self.exiled_face_down() {
+            return Tri::No;
+        }
+        let view = CopiableView::Live(self.object.id);
+        self.game.printed_as(self.object.id, view, layout).into()
+    }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
-        if self.proposed_face.is_some() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+        if self.exiled_face_down() {
+            return self.copiable();
         }
         let base = self.game.base_characteristics(self.object.id, None);
         base.ok().map(Cow::Owned)
     }
 
     fn modified(&self) -> Tri {
-        if self.proposed_face.is_some() {
-            return Tri::Unknown;
-        }
         self.game
             .is_modified(self.object, self.object.controller)
             .map_or(Tri::Unknown, Tri::from)
@@ -188,24 +165,10 @@ impl ObjectFacts for DerivedObject<'_> {
     fn phased_out(&self) -> bool {
         self.object.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.object.designations.level_matches(cmp, level).into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        use mtg_contracts::kir::ObjectDesignation::*;
-        match designation {
-            Monstrous | Prepared | Unlocked { .. } => {
-                self.object.designations.has(designation).into()
-            }
-            RingBearer => self.object.ring_bearer().into(),
-            Goaded => self
-                .game
-                .object_designations(self.object)
-                .map_or(Tri::Unknown, |d| d.has(designation).into()),
-            Exiled { designation } => {
-                ExilePermission::has(self.object.exile_permission, designation).into()
-            }
-        }
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.game
+            .effective_marks(self.object)
+            .map_or(Tri::Unknown, |marks| marks.passes(name, is).into())
     }
     fn face_down(&self) -> Tri {
         self.object.face_down.is_some().into()
@@ -216,19 +179,10 @@ impl ObjectFacts for DerivedObject<'_> {
     fn is_token(&self) -> Tri {
         self.game.is_token_card(self.object.components()).into()
     }
-    // CR 201.2: a proposed face is the spell's face on the stack.
     fn names(&self) -> Option<Vec<&str>> {
-        if let Some(face) = self.proposed_face {
-            return Some(Vec::from_iter(
-                Some(face.name.as_str()).filter(|name| !name.is_empty()),
-            ));
-        }
         self.game.object_names(self.object).ok()
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
-        if let Some(face) = self.proposed_face {
-            return Some(Cow::Borrowed(&face.characteristics));
-        }
         // COR-20: an object that has left has no copiable values; its facts
         // are unknown (`None`), never its printed face.
         if self.exiled_face_down() {
@@ -239,7 +193,7 @@ impl ObjectFacts for DerivedObject<'_> {
     // CR 611.3a, 613.1d: layer 4 in every zone (`Scope::zone`).
     fn structural(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+            return self.copiable();
         }
         self.game.structural_characteristics(self.object.id).ok()
     }
@@ -248,13 +202,13 @@ impl ObjectFacts for DerivedObject<'_> {
     // in other zones (CR 611.3a).
     fn current(&self) -> Option<Cow<'_, Characteristics>> {
         if !self.layered() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+            return self.copiable();
         }
         self.game.color_layer(self.object.id).ok()
     }
     fn derived(&self) -> Option<Cow<'_, Characteristics>> {
-        if self.proposed_face.is_some() || self.exiled_face_down() {
-            return self.as_aura().or_else(|| self.copiable());
+        if self.exiled_face_down() {
+            return self.copiable();
         }
         self.game
             .characteristics(self.object.id)
@@ -262,9 +216,6 @@ impl ObjectFacts for DerivedObject<'_> {
             .map(Cow::Owned)
     }
     fn has_keyword(&self, keyword: KeywordAbility) -> Tri {
-        if let Some(face) = self.proposed_face {
-            return face.keywords.has_any(keyword).into();
-        }
         self.game
             .current_keywords(self.object.id)
             .map_or(Tri::Unknown, |held| held.has_any(keyword).into())
@@ -317,6 +268,27 @@ impl RulesTxn {
             && object.face() == mtg_contracts::CardFace::Back
             && copiable_identity::definition(self, object.id.card).is_ok_and(Definition::transforms)
     }
+    /// CR 707.2, 708.2: whether the card whose values `of` has is printed so;
+    /// a face-down object is of no card. CR 707.8, 712.1: the card itself has
+    /// two faces or one, whatever `object` is a copy of.
+    pub(super) fn printed_as(
+        &self,
+        object: ObjectId,
+        of: CopiableView<'_>,
+        layout: mtg_contracts::FaceLayout,
+    ) -> bool {
+        use mtg_contracts::FaceLayout::{ModalDoubleFaced, Transforming};
+        let Some(key) = (self.copiable_values(of).ok()).and_then(|values| values.key().ok()) else {
+            return false;
+        };
+        let printed = match layout {
+            ModalDoubleFaced | Transforming => {
+                (self.physical_definition(object.card)).map(|card| card.layout)
+            }
+            _ => self.card_layout(key),
+        };
+        printed == Ok(layout)
+    }
     pub(super) fn was_transformed(&self, fact: &ObjectBefore) -> bool {
         self.is_transformed(&fact.restored_object())
     }
@@ -361,8 +333,7 @@ impl ObjectFacts for BeforeFacts<'_> {
         you: PlayerId,
         source: Option<ObjectId>,
     ) -> Option<Quantity> {
-        let of = (self.fact.object, self.fact.controller);
-        self.game.history_of(of, query, you, source)
+        self.game.history_before(self.fact, query, you, source)
     }
     fn zone(&self) -> Zone {
         self.fact.zone
@@ -379,17 +350,8 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn phased_out(&self) -> bool {
         self.fact.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.fact.designations.level_matches(cmp, level).into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        match designation {
-            mtg_contracts::kir::ObjectDesignation::Exiled { designation } => {
-                ExilePermission::has(self.fact.exile_permission, designation)
-            }
-            _ => self.fact.effective_designations.has(designation),
-        }
-        .into()
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.fact.effective_marks.passes(name, is).into()
     }
     fn face_down(&self) -> Tri {
         self.fact.face_down.is_some().into()
@@ -440,8 +402,17 @@ impl ObjectFacts for BeforeFacts<'_> {
     fn bears(&self, attachment: &str) -> Tri {
         self.fact.bore(attachment).into()
     }
+    fn modified(&self) -> Tri {
+        self.fact.modified().into()
+    }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.fact).into()
+    }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        (self
+            .game
+            .printed_as(self.fact.object, self.fact.view(), layout))
+        .into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.fact.base_characteristics())
@@ -475,5 +446,32 @@ impl ObjectFacts for BeforeFacts<'_> {
                 }),
             _ => Tri::Unknown,
         }
+    }
+    // CR 509.1g-h, 608.2h: now while it is here, else as it last was.
+    fn related(&self, how: Relation, other: &mtg_contracts::kir::Ref) -> Tri {
+        use mtg_contracts::kir::Ref;
+        let host = |holder| {
+            (self.game.current(holder).ok())
+                .and_then(|holder| holder.attached_to)
+                .and_then(AttachmentHost::object)
+        };
+        let other = match other {
+            Ref::Source => self.holder,
+            Ref::AttachedTo => self.holder.and_then(host),
+            _ => None,
+        };
+        let Some(other) = other else {
+            return Tri::Unknown;
+        };
+        if let Ok(object) = self.game.current(self.fact.object) {
+            return self.game.is_related(object, how, other).into();
+        }
+        let opposed = self.fact.combat.opposed.contains(&other);
+        match how {
+            Relation::Attached => self.fact.attached_to == Some(AttachmentHost::Object(other)),
+            Relation::Blocking => self.fact.combat.blocking && opposed,
+            Relation::Blocked => self.fact.combat.attacked.is_some() && opposed,
+        }
+        .into()
     }
 }

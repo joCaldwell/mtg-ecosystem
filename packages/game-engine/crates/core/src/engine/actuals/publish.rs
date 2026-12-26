@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::engine::history_query::{HistoryFact, HistoryId};
 use crate::engine::{
     AttachmentHost, BatchCause, DamageKind, DamageRecipient, Frame, MoveOutcome, ObjectBefore,
-    ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn, TurnStep, Zone,
+    ObjectId, OccurrenceResult, OwnKnowledgeAction, ProposedEvent, RulesTxn, TurnStep, Zone, marks,
     publish,
 };
 
@@ -333,7 +333,7 @@ fn publish_counter_history(
                 let record = txn.history_record(
                     HistoryId::Actual(actual.id.clone()),
                     *placer,
-                    HistoryFact::CountersPlaced {
+                    HistoryFact::CountersChanged {
                         change: Box::new(change.clone()),
                         holder: holder.clone(),
                         action: match &before.state.rules.frame {
@@ -381,6 +381,9 @@ fn publish_actuals(
             }
         }
     }
+    for occurrence in occurrences {
+        txn.keep_moved_cards(before, occurrence)?;
+    }
     let delta = record_settlement_history(txn, before, occurrences, &actuals)?;
     // 3. CR 611.2b: "as long as" durations end or start, read from the
     // committed group. CR 110.2, 800.4a: control follows both.
@@ -388,7 +391,7 @@ fn publish_actuals(
     if reconcile || durations {
         txn.reconcile_controllers()?;
     }
-    txn.grant_ascend()?;
+    marks::grant_automatic(txn)?;
     if reserve_per_seat {
         publish::visibility::reserve_battlefield_arrivals(txn, &battlefield)?;
     }

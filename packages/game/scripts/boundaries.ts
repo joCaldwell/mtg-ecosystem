@@ -24,11 +24,10 @@ export function boundaryViolations(file: string, source: string): string[] {
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   function checkImport(specifier: string, typeOnly: boolean) {
     if (layer === 'hosted' && typeOnly && specifier === '../../../shared/contracts.ts') return;
-    if (layer === 'hosted' && specifier === '../../../shared/open-game.ts') return;
-    if (typeOnly && ['app', 'fixtures', 'presentation', 'session'].includes(layer) && specifier === '../../../generated/presentation.d.ts') return;
+    if (layer === 'hosted' && ['../../../shared/open-game.ts', '../../../shared/match.ts'].includes(specifier)) return;
     // The build's protocol identity is a generated constant.
     if (file === 'session/qualification.ts' && specifier === '@multiverse/game-server-sdk') return;
-    if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(specifier)) return;
+    if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/opening-seat0\.json$/.test(specifier)) return;
     if (specifier.startsWith('.')) {
       const path = file.split('/').slice(0, -1);
       for (const part of specifier.split('/')) {
@@ -51,12 +50,14 @@ export function boundaryViolations(file: string, source: string): string[] {
       if (!['app', 'features', 'presentation'].includes(layer)) issues.push('Shared presentation runtime belongs in UI composition');
       return;
     }
+    // Static public plans, with no transport or validation runtime.
+    if (layer === 'presentation' && specifier === '@multiverse/game-server-sdk/dungeons') return;
     if (specifier.startsWith('@multiverse/game-server-sdk')) {
       if (!['@multiverse/game-server-sdk', '@multiverse/game-server-sdk/browser'].includes(specifier)) issues.push('Only public SDK entrypoints are permitted');
       if (!['app', 'fixtures', 'session', 'presentation', 'decisions', 'mana'].includes(layer) || (!typeOnly && !canEffect)) issues.push('SDK runtime belongs only in session/effects');
       return;
     }
-    if (pure || !['react', 'react-dom', 'react-dom/client', 'react-router'].includes(specifier)) issues.push(`Forbidden external import: ${specifier}`);
+    if (pure || !['react', 'react-dom', 'react-dom/client', 'react-router', '@mtg-ecosystem/deck-builder/formats'].includes(specifier)) issues.push(`Forbidden external import: ${specifier}`);
   }
   function visit(node: ts.Node): void {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) checkImport(node.moduleSpecifier.text, node.importClause?.isTypeOnly ?? false);

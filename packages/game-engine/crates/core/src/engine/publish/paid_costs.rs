@@ -44,6 +44,19 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
         _ => CostCardZone::Battlefield,
     };
     objects.extend(terms.iter().filter_map(|term| match term {
+        // CR 113.7a: the permanent that granted the ability, as announced.
+        CostTerm::The {
+            act,
+            what: mtg_contracts::kir::Ref::Grantor,
+        } => match entry.kind.grantor_facts() {
+            Some(actions::GrantorFacts::Object { handles, .. }) => Some(VisiblePaidObject {
+                action: PaidAction::new(*act, own_zone),
+                source: false,
+                handle: handles.get(usize::from(viewer.0)).map(O::from),
+                name: None,
+            }),
+            _ => None,
+        },
         CostTerm::The { act, .. } => Some(VisiblePaidObject {
             action: PaidAction::new(*act, own_zone),
             source: true,
@@ -87,7 +100,7 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                 CostTerm::Counters {
                     put: false,
                     on: On::The(_),
-                    kind: Some(kind),
+                    kind: mtg_contracts::kir::CounterPick::Named(kind),
                     n,
                 },
                 None,
@@ -95,17 +108,17 @@ pub(super) fn project<O: for<'a> From<&'a HandleId<b'o'>>>(
                 .filter(|removal| removal.count > Quantity::zero())
                 .map(|removal| VisiblePaidCounters::Source {
                     removed: true,
-                    counter: mtg_view::counter_kind_label(kind),
+                    counter: kind.name(),
                     count: removal.count.clone(),
                 }),
             (_, None) => None,
             (CostTerm::Counters { put, on, kind, .. }, Some(row)) => {
                 let kind =
-                    (kind.as_ref().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
+                    (kind.named().or(row.kind.as_ref())).ok_or("missing chosen counter kind")?;
                 Some(match on {
                     On::The(_) => VisiblePaidCounters::Source {
                         removed: !put,
-                        counter: mtg_view::counter_kind_label(kind),
+                        counter: kind.name(),
                         count: row.count.clone(),
                     },
                     On::One(_) => object_row(!put, kind, row, handle)?,
@@ -145,7 +158,7 @@ fn object_row<O>(
     let on = row.on.as_ref().ok_or("missing counter cost subject")?;
     Ok(VisiblePaidCounters::Object {
         removed,
-        counter: mtg_view::counter_kind_label(counter),
+        counter: counter.name(),
         count: row.count.clone(),
         handle: handle(&on.handles),
         name: on.name.clone(),

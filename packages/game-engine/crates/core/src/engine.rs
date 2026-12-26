@@ -38,6 +38,7 @@ pub mod destruction;
 pub use batch_settlement::{BatchCompletion, PendingBatch};
 mod day_night;
 pub mod declaration_cost;
+mod dungeons;
 mod emptying;
 pub mod face_down;
 pub mod face_down_exile;
@@ -135,7 +136,7 @@ pub const ALLOWED: [(&str, &str); 5] = [
 
 mod cast_uses;
 pub mod choices;
-mod condition;
+pub(crate) mod condition;
 mod permission_riders;
 mod play_window;
 mod spell_gifts;
@@ -143,7 +144,10 @@ pub use choices::*;
 pub use condition::{ConditionEvidence, Observed};
 use condition::{TriggerRead, TriggerStage};
 pub(crate) mod ability_layers;
-pub use ability_layers::granted_triggered;
+pub use ability_layers::{
+    GrantEffect, StaticAt, StaticKey, StaticOrigin, StaticSource, granted_triggered,
+};
+use ability_layers::{HeldRule, HeldStatic, Maker};
 mod damage_rules;
 pub mod effects;
 pub mod layers;
@@ -157,6 +161,7 @@ pub const TEST_PROFILE: &str = env!("MTG_CORE_PROFILE");
 use described::{Binder, XBound};
 pub use effects::*;
 use mtg_contracts::kir::PlayPrice;
+use mtg_contracts::marks::{MarkEnd, MarkForm, MarkIs, MarkName};
 use mtg_contracts::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -238,13 +243,13 @@ pub use events::*;
 pub use trace::*;
 pub(crate) mod battlefield_entry;
 mod cast_from;
-mod designations;
 mod emblems;
 mod linked_returns;
+mod marks;
 mod merge;
 mod ring;
 pub(crate) mod rooms;
-pub use designations::RuleTriggeredAbility;
+pub use marks::RuleTriggeredAbility;
 pub mod replacement;
 #[cfg(feature = "testkit")]
 pub use replacement::{OrderAnswer, OrderRequest, PendingOrder, QuantityApplication};

@@ -73,6 +73,9 @@ impl RulesTxn {
     /// incarnation, battlefield presence and spell targetability belong to
     /// the caller. In particular, gaining Hexproof/Shroud never ends an
     /// existing attachment.
+    ///
+    /// CR 704.5p: a creature can't stay attached, so the state check asks
+    /// [`Self::may_stay_attached`].
     #[inline]
     pub(crate) fn attachment_legal(
         &self,
@@ -80,6 +83,14 @@ impl RulesTxn {
         target: ObjectId,
     ) -> Result<bool, String> {
         attachment_legal(self, source, target)
+    }
+
+    #[inline]
+    fn may_stay_attached(&self, source: ObjectId, target: ObjectId) -> Result<bool, String> {
+        Ok(
+            !(self.structural_characteristics(source)?).has_type(CardKind::Creature)
+                && attachment_legal(self, source, target)?,
+        )
     }
 
     /// CR 303.4a/c/e/f, 702.5a: whether the enchant restriction of an Aura
@@ -101,16 +112,6 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn validate_attachment_state(&self) -> Result<(), String> {
         validate_attachment_state(self)
-    }
-
-    // An indexed list is valid only for the current, unchanged rules state.
-    // Both paths preserve object-table order and exact phased-in membership.
-    #[inline]
-    pub(super) fn battlefield_static_sources<'a>(
-        &'a self,
-        sources: Option<&'a [CardId]>,
-    ) -> impl Iterator<Item = &'a Object> + 'a {
-        battlefield_static_sources(self, sources)
     }
 
     /// The distinct names of the keywords an object has now.
@@ -176,6 +177,23 @@ impl RulesTxn {
     ) -> Result<(), String> {
         attachment_sbas(self, occurrences)
     }
+}
+
+/// CR 701.3d, 702.26b: whether `object` is on the battlefield and attached to
+/// something, so it can become unattached.
+pub(super) fn attached(txn: &RulesTxn, object: ObjectId) -> bool {
+    (txn.current(object)).is_ok_and(|row| row.present_on_battlefield() && row.attached_to.is_some())
+}
+
+/// CR 301.5c, 702.151b: whether `object` is an Equipment that can be attached
+/// while it is a creature, which it then stops being.
+pub(super) fn reconfigures(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    txn.has_keyword(object, KeywordAbility::Reconfigure)
+}
+
+/// Whether `definition` has reconfigure of its own.
+pub(super) fn prints_reconfigure(definition: &Definition) -> bool {
+    (definition.keywords.iter()).any(|k| k.name == KeywordAbility::Reconfigure)
 }
 
 /// CR 702.103b: whether `object` is bestowed: a permanent that entered so, or
@@ -295,15 +313,21 @@ fn aura_may_enter(
                     } else {
                         let aura = txn.color_layer(object)?;
                         txn.targetable_by(target, source.controller)?
-                            && !txn.target_barred(target, source.controller, &aura)?
+                            && !txn.target_barred(
+                                target,
+                                &effects::TargetedBy {
+                                    spell: true,
+                                    controller: source.controller,
+                                    source: &aura,
+                                    source_controller: None,
+                                },
+                            )?
                     }
             }
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
                     && txn.is_live(player)
-                    && !txn
-                        .player_keywords(player, None)?
-                        .contains(&KeywordAbility::ProtectionFromEverything)
+                    && !txn.player_protected_from(player, &characteristics, controller, None)?
                     && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         })
@@ -329,9 +353,12 @@ fn aura_enchants_player(definition: &Definition) -> bool {
 fn attachment_legal(txn: &RulesTxn, source: ObjectId, target: ObjectId) -> Result<bool, String> {
     let definition = txn.copiable_definition(source)?;
     // CR 301.5c, 303.4d: neither a creature nor a permanent that
-    // lost its attachment subtype can attach (no reconfigure admitted).
+    // lost its attachment subtype can attach, but for an Equipment with
+    // reconfigure.
     let current = txn.structural_characteristics(source)?;
-    if current.has_type(CardKind::Creature) {
+    if current.has_type(CardKind::Creature)
+        && !(current.has_subtype("Equipment") && reconfigures(txn, source)?)
+    {
         return Ok(false);
     }
     if current.has_subtype("Equipment") {
@@ -391,6 +418,11 @@ pub(super) fn validate_row_times(txn: &RulesTxn, o: &Object) -> Result<(), Strin
             .is_some_and(|t| !timestamps.contains(t) || Some(t) > o.keyword_timestamp)
     {
         return Err("snapshot attachment timestamp invariant".into());
+    }
+    if o.suspected_at.is_some() != o.marks.has(MarkName::Suspected)
+        || o.suspected_at.is_some_and(|t| !timestamps.contains(t))
+    {
+        return Err("snapshot suspected timestamp invariant".into());
     }
     Ok(())
 }
@@ -457,24 +489,6 @@ fn validate_attachment_state(txn: &RulesTxn) -> Result<(), String> {
     }
     Ok(())
 }
-fn battlefield_static_sources<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-) -> impl Iterator<Item = &'a Object> + 'a {
-    let objects = &txn.state.rules.objects;
-    sources
-        .into_iter()
-        .flatten()
-        .filter_map(move |card| objects.get(card))
-        .chain(
-            sources
-                .is_none()
-                .then(|| objects.values())
-                .into_iter()
-                .flatten(),
-        )
-        .filter(|object| object.present_on_battlefield())
-}
 fn current_keywords(txn: &RulesTxn, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
     txn.current_keywords_with_sources(object, None)
 }
@@ -523,98 +537,118 @@ pub(super) struct CurrentAbilities<K = KeywordAbility> {
     pub players: Vec<PlayerId>,
 }
 
-/// CR 613.1f, 613.7: both forms of protection share the same timestamp fold.
+impl<K: Held> CurrentAbilities<K> {
+    /// What `object` has before layer 6; and whether that changes it.
+    fn printed(
+        txn: &RulesTxn,
+        object: ObjectId,
+        sources: Option<&[CardId]>,
+    ) -> Result<(Self, bool), String> {
+        let mut held = Self {
+            keywords: vec![],
+            qualities: vec![],
+            players: vec![],
+        };
+        let current = txn.current(object).ok();
+        if current.is_some_and(|o| o.exiled_face_down.is_some()) {
+            return Ok((held, false));
+        }
+        let present = current.is_some_and(|o| o.zone == Zone::Battlefield);
+        if !present || !txn.printed_abilities_lost_with_sources(object, sources)? {
+            if present {
+                let definition = txn.copiable_definition(object)?;
+                held.qualities.clone_from(&definition.protection_qualities);
+            }
+            for keyword in txn.copiable_keywords(object)?.iter() {
+                held.add(K::of(keyword));
+            }
+        }
+        // CR 400.7a, 611.2c: a captured spell already has its grant on
+        // the stack. CR 122.1b: keyword counters also work on exiled cards.
+        let layered = current
+            .is_some_and(|o| matches!(o.zone, Zone::Battlefield | Zone::Stack | Zone::Exile));
+        Ok((held, layered))
+    }
+
+    fn add(&mut self, keyword: K) {
+        if keyword.joins(&self.keywords) {
+            self.keywords.push(keyword);
+        }
+    }
+
+    /// CR 613.1f, 613.7: both forms of protection share the same timestamp
+    /// fold.
+    fn fold<'r, 'a: 'r>(
+        &mut self,
+        rows: impl IntoIterator<Item = &'r ability_layers::AbilityRow<'a>>,
+        forbidden: &[KeywordAbility],
+    ) {
+        use ability_layers::AbilityRow;
+        for row in rows {
+            match row {
+                AbilityRow::Grant(grants) => {
+                    for keyword in *grants {
+                        self.add(K::of(keyword));
+                    }
+                }
+                AbilityRow::GrantName(name) => self.add((*name).into()),
+                AbilityRow::Remove(removed) => {
+                    (self.keywords).retain(|k| !removed.iter().any(|r| k.name().counts_as(*r)))
+                }
+                AbilityRow::Protection {
+                    qualities: grants, ..
+                } => {
+                    for quality in grants.iter() {
+                        if let Some(name) = mtg_contracts::kir::ProtectionFrom::keyword(quality) {
+                            self.add(name.into());
+                        } else if !self.qualities.contains(quality) {
+                            self.qualities.push(quality.clone());
+                        }
+                    }
+                }
+                AbilityRow::FromPlayer(player) => {
+                    if !self.players.contains(player) {
+                        self.players.push(*player);
+                    }
+                }
+                AbilityRow::RemoveAll => {
+                    self.keywords.clear();
+                    self.qualities.clear();
+                    self.players.clear();
+                }
+                AbilityRow::GrantAbility(..) | AbilityRow::Borrow(..) | AbilityRow::CantBlock => {}
+            }
+        }
+        (self.keywords).retain(|k| !forbidden.iter().any(|f| k.name().counts_as(*f)));
+    }
+}
+
 pub(super) fn current_abilities<K: Held>(
     txn: &RulesTxn,
     object: ObjectId,
     sources: Option<&[CardId]>,
 ) -> Result<CurrentAbilities<K>, String> {
-    use ability_layers::AbilityRow;
-    if txn
-        .current(object)
-        .is_ok_and(|o| o.exiled_face_down.is_some())
-    {
-        return Ok(CurrentAbilities {
-            keywords: vec![],
-            qualities: vec![],
-            players: vec![],
-        });
+    let (mut held, layered) = CurrentAbilities::printed(txn, object, sources)?;
+    if layered {
+        let (rows, forbidden) = txn.ability_rows(object, sources)?;
+        held.fold(&rows, &forbidden);
     }
-    let present = txn
-        .current(object)
-        .is_ok_and(|o| o.zone == Zone::Battlefield);
-    let lost = present && txn.printed_abilities_lost_with_sources(object, sources)?;
-    let mut qualities = if present && !lost {
-        txn.copiable_definition(object)?
-            .protection_qualities
-            .clone()
-    } else {
-        vec![]
-    };
-    let mut players = vec![];
-    let mut keywords: Vec<K> = vec![];
-    let add = |keywords: &mut Vec<K>, keyword: K| {
-        if keyword.joins(keywords) {
-            keywords.push(keyword);
-        }
-    };
-    if !lost {
-        for keyword in txn.copiable_keywords(object)?.iter() {
-            add(&mut keywords, K::of(keyword));
-        }
-    }
-    // CR 400.7a, 611.2c: a captured spell already has its grant on
-    // the stack. CR 122.1b: keyword counters also work on exiled cards.
-    if !present
-        && !txn
-            .current(object)
-            .is_ok_and(|o| matches!(o.zone, Zone::Stack | Zone::Exile))
-    {
-        return Ok(CurrentAbilities {
-            keywords,
-            qualities,
-            players,
-        });
-    }
-    let (rows, forbidden) = txn.ability_rows(object, sources)?;
-    for row in rows {
-        match row {
-            AbilityRow::Grant(grants) => {
-                for keyword in grants {
-                    add(&mut keywords, K::of(keyword));
-                }
-            }
-            AbilityRow::GrantName(name) => add(&mut keywords, name.into()),
-            AbilityRow::Remove(removed) => {
-                keywords.retain(|k| !removed.iter().any(|r| k.name().counts_as(*r)))
-            }
-            AbilityRow::Qualities(grants) => {
-                for quality in grants.iter() {
-                    if !qualities.contains(quality) {
-                        qualities.push(quality.clone());
-                    }
-                }
-            }
-            AbilityRow::FromPlayer(player) => {
-                if !players.contains(&player) {
-                    players.push(player);
-                }
-            }
-            AbilityRow::RemoveAll => {
-                keywords.clear();
-                qualities.clear();
-                players.clear();
-            }
-            AbilityRow::GrantAbility(..) => {}
-        }
-    }
-    keywords.retain(|k| !forbidden.iter().any(|f| k.name().counts_as(*f)));
-    Ok(CurrentAbilities {
-        keywords,
-        qualities,
-        players,
-    })
+    Ok(held)
 }
+
+/// CR 613.8b: what `object` has once only these `rows` have applied.
+pub(super) fn folded_abilities<'r, 'a: 'r, K: Held>(
+    txn: &RulesTxn,
+    object: ObjectId,
+    sources: Option<&[CardId]>,
+    rows: impl IntoIterator<Item = &'r ability_layers::AbilityRow<'a>>,
+    forbidden: &[KeywordAbility],
+) -> Result<CurrentAbilities<K>, String> {
+    let (mut held, _) = CurrentAbilities::printed(txn, object, sources)?;
+    held.fold(rows, forbidden);
+    Ok(held)
+}
+
 fn targetable_by(txn: &RulesTxn, object: ObjectId, controller: PlayerId) -> Result<bool, String> {
     // CR 702.11b/18a apply only while the ability functions on battlefield.
     let Ok(o) = txn.current(object) else {
@@ -637,13 +671,40 @@ fn player_targetable_by(
 ) -> Result<bool, String> {
     // CR 702.11c: in Commander every other player is an opponent.
     let keywords = txn.player_keywords(player, None)?;
-    Ok(
-        !keywords.contains(&KeywordAbility::ProtectionFromEverything)
-            && !keywords.contains(&KeywordAbility::Shroud)
-            && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)),
-    )
+    Ok(!keywords.contains(&KeywordAbility::Shroud)
+        && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
 }
+/// CR 702.16n: omit only the granting Aura's exempt effect for this
+/// attachment check. A second instance of protection can still remove it.
+fn protection_detaches(
+    txn: &RulesTxn,
+    target: ObjectId,
+    attachment: &Object,
+    aura: bool,
+) -> Result<bool, String> {
+    use mtg_contracts::kir::Keeps;
+    let (rows, forbidden) = txn.ability_rows(target, None)?;
+    let applicable = rows.iter().filter(|row| match row {
+        ability_layers::AbilityRow::Protection {
+            keeps: Keeps::ThisAura,
+            source,
+            ..
+        } => *source != Some(attachment.id),
+        ability_layers::AbilityRow::Protection {
+            keeps: Keeps::Auras,
+            ..
+        } => !aura,
+        _ => true,
+    });
+    let held = folded_abilities::<KeywordAbility>(txn, target, None, applicable, &forbidden)?;
+    Ok(held.protects(
+        txn.color_layer(attachment.id)?.as_ref(),
+        attachment.controller,
+    ))
+}
+
 fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Result<(), String> {
+    let mut present = vec![];
     for o in txn
         .state
         .rules
@@ -655,6 +716,43 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         // longer an Aura or Equipment (CR 205.1a) becomes unattached.
         let current = txn.structural_characteristics(o.id)?;
         attachment_sba_for(txn, o, &current, occurrences)?;
+        present.push((o, current));
+    }
+    older_roles(txn, &present, occurrences)
+}
+
+/// CR 303.7a, 704.5z: of the Roles one player controls on a permanent, all
+/// but the newest go to their owners' graveyards. Roles attached at the same
+/// time were made by one instruction and are alike, so which of those stays
+/// makes no difference (CR 613.7m).
+pub(super) fn older_roles(
+    txn: &RulesTxn,
+    present: &[(&Object, std::borrow::Cow<'_, Characteristics>)],
+    occurrences: &mut Vec<ProposedEvent>,
+) -> Result<(), String> {
+    let mut newest = BTreeMap::<_, &Object>::new();
+    for (role, current) in present {
+        if role.attached_to.is_none() || !current.has_subtype("Role") {
+            continue;
+        }
+        let held = newest
+            .entry((role.attached_to, role.controller))
+            .or_insert(role);
+        let age = |role: &Object| (role.attachment_timestamp, role.id);
+        let older = match age(role).cmp(&age(held)) {
+            std::cmp::Ordering::Equal => continue,
+            std::cmp::Ordering::Less => role,
+            std::cmp::Ordering::Greater => std::mem::replace(held, role),
+        };
+        let goes = |event: &ProposedEvent| matches!(event, ProposedEvent::Move { object, .. } if *object == older.id);
+        if !occurrences.iter().any(goes) {
+            occurrences.push(ProposedEvent::Move {
+                object: older.id,
+                destination: Zone::Graveyard {
+                    owner: txn.card_owner(older.id.card).ok_or("missing role owner")?,
+                },
+            });
+        }
     }
     Ok(())
 }
@@ -686,17 +784,20 @@ fn attachment_sba_for(
         Some(AttachmentHost::Player { player }) => {
             aura && RulesTxn::aura_enchants_player(txn.copiable_definition(o.id)?)
                 && txn.is_live(player)
-                && !txn
-                    .player_keywords(player, None)?
-                    .contains(&KeywordAbility::ProtectionFromEverything)
+                && !txn.player_protected_from(
+                    player,
+                    txn.color_layer(o.id)?.as_ref(),
+                    o.controller,
+                    None,
+                )?
         }
         Some(AttachmentHost::Object(target)) => {
             target != o.id
                 && txn
                     .current(target)
                     .is_ok_and(|t| t.present_on_battlefield() && txn.is_live(t.controller))
-                && txn.attachment_legal(o.id, target)?
-                && !txn.protected_from_object(target, o.id)?
+                && txn.may_stay_attached(o.id, target)?
+                && !protection_detaches(txn, target, o, aura)?
         }
         None => false,
     };

@@ -3,7 +3,9 @@
 // and one Apply that sends every decision at once. Nothing changes before
 // Apply, and one Undo takes the whole review back.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { api, type Proposal, type ProposalItem } from "../../../api/client.ts";
 import { errorWords } from "../../../api/transport.ts";
 import { useInbox } from "../../../app/Inbox.tsx";
@@ -14,7 +16,7 @@ import {
 } from "../../../domain/changeReview.ts";
 import { ago } from "../../../domain/time.ts";
 import { CardRef, InlineText, ManaCost } from "../../../mtg/index.ts";
-import { Button, Byline, TextField, useToast } from "../../../ui/index.ts";
+import { Button, Byline, Icon, TextField, useToast } from "../../../ui/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import styles from "./ChangeReview.module.css";
 
@@ -27,7 +29,9 @@ interface Receipt {
   agents: string[];
 }
 
-export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "h1" | "h2"; embedded?: boolean }) {
+export function ChangeReview({ heading = "h1", header }: { heading?: "h1" | "h2"; header?: HTMLElement | null }) {
+  const embedded = header !== undefined;
+  const [expanded, setExpanded] = useState<string | null>(null);
   const state = useDeckState();
   const { run, deckId } = useDeck();
   const inbox = useInbox();
@@ -47,14 +51,17 @@ export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "
   const copies = (oracleId: string) => state.cards.filter((c) => c.oracle_id === oracleId && !c.maybe).reduce((n, c) => n + c.quantity, 0);
   const before = state.computed.card_count;
   const count = tally(changes, verdicts, before, copies);
-  const note = countNote(before, count.after);
+  const note = countNote(formatOf(state.deck.format), before, count.after);
   const H = heading;
 
-  const decide = (keys: string[], verdict: Verdict | null) => setVerdicts((old) => {
-    const next = new Map(old);
-    for (const key of keys) verdict ? next.set(key, verdict) : next.delete(key);
-    return next;
-  });
+  function decide(keys: string[], verdict: Verdict | null) {
+    setExpanded(verdict === "skip" ? keys[0]! : null);
+    setVerdicts((old) => {
+      const next = new Map(old);
+      for (const key of keys) verdict ? next.set(key, verdict) : next.delete(key);
+      return next;
+    });
+  }
   const open = (list: Change[]) => list.filter((c) => !verdicts.has(c.key)).map((c) => c.key);
 
   async function apply() {
@@ -113,20 +120,40 @@ export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "
       : `Put back ${n} ${n === 1 ? "change" : "changes"}. ${n === 1 ? "It is" : "They are"} waiting again.`);
   }
 
-  const who = [...new Set(proposals.map((p) => proposer(p).name))];
+  const single = changes.length === 1;
+  const swap = single && changes[0]!.kind === "swap";
+  const decided = count.kept + count.skipped;
+  const totals = [count.kept && `${count.kept} kept`, count.skipped && `${count.skipped} skipped`].filter(Boolean).join(" · ");
+  const size = before === count.after ? `Deck stays at ${before} cards` : `Deck ${before} → ${count.after}`;
+  const action = !decided ? "Apply" : !single ? `Apply ${plural(decided, "decision")}`
+    : `${count.skipped ? "Skip" : "Apply"} ${swap ? "swap" : "change"}`;
+  const hint = single && !decided ? `Keep or skip this ${swap ? "swap" : "change"} before applying.`
+    : !decided ? "Nothing changes until you apply."
+    : count.open ? `${count.open} ${count.open === 1 ? "stays" : "stay"} open · ${count.after} cards` : size;
+  const keepAll = !single && count.open > 0 && (
+    <Button size="sm" disabled={busy} onClick={() => decide(open(changes), "keep")}>
+      {decided ? "Keep the rest" : "Keep all"} ({count.open})
+    </Button>
+  );
   const top = <div className={styles.top}><a href={href({ page: "deck", deckId })}>{state.deck.name}</a></div>;
 
   return (
     <div className={embedded ? `${styles.review} ${styles.embedded}` : styles.review} data-change-review>
+      {header && createPortal(<>
+        <H>{swap ? "Review swap" : "Review changes"}</H>
+        {keepAll}
+      </>, header)}
       {!embedded && top}
       {changes.length === 0 ? <>
         <H className={styles.title}>Nothing waiting</H>
         <p className={styles.lede}>{receipt
           ? <>You {receipt.kept ? "applied" : "skipped"} <b>{plural(receipt.kept || receipt.skipped, "change")}</b> {receipt.kept ? "to" : "on"} {state.deck.name}. It has <b>{plural(before, "card")}</b>.</>
           : archived ? "This deck is archived, so it takes no changes." : `${state.deck.name} has ${plural(before, "card")}.`}</p>
-      </> : <>
-        <H className={styles.title}>{plural(changes.length, "change")} waiting</H>
-        <p className={styles.lede}>From {who.map((name, i) => <span key={name}>{i > 0 && (i === who.length - 1 ? " and " : ", ")}<b>{name}</b></span>)}. Nothing changes until you apply.</p>
+      </> : !embedded && <>
+        <div className={styles.heading}>
+          <H className={styles.title}>{plural(changes.length, "change")} waiting</H>
+          {keepAll}
+        </div>
       </>}
 
       {receipt && <ReceiptView receipt={receipt} busy={busy} onUndo={() => void undo(receipt)} />}
@@ -140,12 +167,14 @@ export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "
             {p.summary && <p className={styles.summary}><InlineText text={p.summary} /></p>}
             {p.stale && <p className={styles.stale}>{staleWords(p)}</p>}
             {list.map((change) => (
-              <ChangeRow key={change.key} change={change} agent={proposer(p).agent} verdict={verdicts.get(change.key)} busy={busy}
+              <ChangeRow key={change.key} change={change} author={proposer(p)}
+                compact={!single && expanded !== change.key && verdicts.has(change.key)}
+                onExpand={() => setExpanded(change.key)} verdict={verdicts.get(change.key)} busy={busy}
                 reason={reasons.get(change.key) ?? ""}
                 onReason={(text) => setReasons((old) => new Map(old).set(change.key, text))}
                 onVerdict={(v) => decide([change.key], verdicts.get(change.key) === v ? null : v)} />
             ))}
-            {rest.length > 1 && (
+            {rest.length > 1 && proposals.length > 1 && (
               <div className={styles.foot}>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => decide(rest, "keep")}>Keep the rest</Button>
               </div>
@@ -156,16 +185,13 @@ export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "
 
       {changes.length > 0 && (
         <div className={styles.bar} role="region" aria-label="Apply">
-          <p className={styles.count} aria-live="polite">
-            <b>Deck {before} → {count.after}</b>
+          <div className={styles.count} aria-live="polite">
+            {!single && <b>{totals || plural(count.open, "change") + " to review"}</b>}
+            {hint}
             {note && <span className={note.warn ? styles.warn : undefined}> {note.text}</span>}
-            <br />
-            {count.kept} kept, {count.skipped} skipped, {count.open} open
-          </p>
-          {count.open > 0 && <Button disabled={busy} onClick={() => decide(open(changes), "keep")}>Keep all open</Button>}
-          <Button variant="primary" disabled={busy || count.kept + count.skipped === 0} onClick={() => void apply()}>
-            {count.kept > 0 && count.skipped > 0 ? `Apply ${count.kept} kept, skip ${count.skipped}`
-              : count.kept > 0 ? `Apply ${plural(count.kept, "change")}` : count.skipped > 0 ? `Skip ${plural(count.skipped, "change")}` : "Apply"}
+          </div>
+          <Button variant="primary" disabled={busy || !decided} onClick={() => void apply()}>
+            {action}
           </Button>
         </div>
       )}
@@ -183,56 +209,63 @@ function Who({ proposal }: { proposal: Proposal }) {
   );
 }
 
-function ChangeRow({ change, agent, verdict, reason, busy, onVerdict, onReason }: {
-  change: Change; agent: boolean; verdict: Verdict | undefined; reason: string; busy: boolean;
-  onVerdict: (v: Verdict) => void; onReason: (text: string) => void;
+function ChangeRow({ change, author, verdict, reason, busy, compact, onExpand, onVerdict, onReason }: {
+  change: Change; author: ReturnType<typeof proposer>; verdict: Verdict | undefined; reason: string; busy: boolean;
+  compact: boolean; onExpand: () => void; onVerdict: (v: Verdict) => void; onReason: (text: string) => void;
 }) {
-  const glyph = change.kind === "add" ? "+" : change.kind === "cut" ? "−" : "⇄";
   const label = phrasesOf([change]).map(phraseWords).join(", ");
+  const kept = verdict === "keep";
+  const control = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (refocus.current) control.current?.focus({ preventScroll: true });
+    refocus.current = false;
+  });
   return (
-    <div className={styles.change} data-verdict={verdict} data-change={change.key}>
-      <span className={styles.glyph} data-kind={change.kind} aria-hidden="true">{glyph}</span>
+    <div className={styles.change} data-verdict={verdict} data-change={change.key} data-compact={compact || undefined}>
       <div className={styles.pair}>
-        {change.cuts.map((cut) => <Cardlet key={cut.id} item={cut} out />)}
-        {change.cuts.length > 0 && change.adds.length > 0 && <Arrow />}
-        {change.adds.map((add) => <Cardlet key={add.id} item={add} />)}
-        {change.items.filter(i => i.action === "printing").map(i => <div key={i.id}>
-          <b>{i.card_name}</b> · {i.printings?.map(p => `${p.quantity} × ${p.set} #${p.number} ${p.finish}`).join(", ") || "Use default printing"}
-        </div>)}
-        {change.cuts.length > 0 && change.adds.length === 0 && <span className={styles.where}>{change.cuts.every((c) => c.to_maybe) ? "to Maybe" : "out"}</span>}
+        {change.items.map((item, i) => {
+          const explanation = item.reason.trim();
+          const showReason = !compact && explanation && !change.items.slice(i + 1).some(other => other.reason.trim() === explanation);
+          return <div key={item.id}>
+            <Cardlet item={item} />
+            {showReason && <p className={styles.why}><InlineText text={explanation} /></p>}
+          </div>;
+        })}
       </div>
-      <div className={styles.decide} role="group" aria-label={label}>
-        <button type="button" className={styles.keep} aria-pressed={verdict === "keep"} disabled={busy} onClick={() => onVerdict("keep")}>Keep</button>
-        <button type="button" className={styles.skip} aria-pressed={verdict === "skip"} disabled={busy} onClick={() => onVerdict("skip")}>Skip</button>
-      </div>
-      {change.why.length > 0 && <div className={styles.why}>{change.why.map((text) => <p key={text}><InlineText text={text} /></p>)}</div>}
-      {verdict === "skip" && (
-        <TextField className={styles.reason} maxLength={500} value={reason} onChange={(e) => onReason(e.target.value)}
-          placeholder={agent ? "Why skip? Optional, the agent reads it" : "Why skip? Optional, for your History"} aria-label={`Why skip ${label}, optional`} />
-      )}
+      {compact ? <Button ref={control} variant="ghost" size="sm" disabled={busy} aria-expanded={false}
+        aria-label={`${kept ? "Kept" : "Skipped"}: ${label}`} onClick={() => { refocus.current = true; onExpand(); }}>
+        <Icon name={kept ? "check" : "skip"} />{kept ? "Kept" : "Skipped"}<Icon name="chevronDown" />
+      </Button> : <>
+        <div className={styles.decide} role="group" aria-label={label}>
+          <Button ref={control} aria-pressed={kept} disabled={busy} onClick={() => { refocus.current = true; onVerdict("keep"); }}>
+            <Icon name="check" />{kept ? "Kept" : "Keep"}
+          </Button>
+          <Button aria-pressed={verdict === "skip"} disabled={busy} onClick={() => onVerdict("skip")}>
+            <Icon name="skip" />{verdict === "skip" ? "Skipped" : "Skip"}
+          </Button>
+        </div>
+        {verdict === "skip" && <label className={styles.reason}>
+          <span>Why skip?</span><span>Optional · {author.agent ? `${author.name} can read this` : "For your History"}</span>
+          <TextField maxLength={500} value={reason} onChange={(e) => onReason(e.target.value)} aria-label={`Why skip ${label}, optional`} />
+        </label>}
+      </>}
     </div>
   );
 }
 
-function Cardlet({ item, out = false }: { item: ProposalItem; out?: boolean }) {
-  return (
-    <span className={styles.cardlet} data-out={out || undefined}>
-      {item.image_normal ? <img src={item.image_normal} alt="" loading="lazy" decoding="async" /> : <span className={styles.blank} />}
-      <span className={styles.direction} aria-hidden="true">{out ? "−" : "+"}</span>
-      <span className={styles.card}>
-        <span className={styles.name}><CardRef name={item.card_name} card={{ ...item, name: item.card_name }} /></span>
-        {item.mana_cost && <span className={styles.cost}><ManaCost cost={item.mana_cost} /></span>}
-      </span>
-    </span>
-  );
-}
-
-function Arrow() {
-  return (
-    <svg className={styles.arrow} width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-      <path d="M3 9h11M10 5l4 4-4 4" />
-    </svg>
-  );
+function Cardlet({ item }: { item: ProposalItem }) {
+  const cut = item.action === "cut", printing = item.action === "printing";
+  return <>
+    <div className={styles.cardlet}>
+      <span className={printing ? styles.quiet : cut ? styles.cut : styles.add} aria-hidden="true">{printing ? "↻" : cut ? "−" : "+"}</span>
+      <CardRef name={item.card_name} card={{ ...item, name: item.card_name }} />
+      {item.mana_cost && <ManaCost cost={item.mana_cost} />}
+      {cut && !!item.to_maybe && <span className={styles.quiet}>to Maybe</span>}
+      {!!item.side && <span className={styles.quiet}>Sideboard</span>}
+    </div>
+    {printing && <div className={styles.why}>{item.printings?.map(p => `${p.quantity} × ${p.set} #${p.number} ${p.finish}`).join(", ") || "Use default printing"}</div>}
+  </>;
 }
 
 function ReceiptView({ receipt, busy, onUndo }: { receipt: Receipt; busy: boolean; onUndo: () => void }) {

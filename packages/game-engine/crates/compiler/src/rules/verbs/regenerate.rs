@@ -1,7 +1,7 @@
 //! CR 701.19: "regenerate" and "can't be regenerated".
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{InstallableRule, ReplacedEvent, Scope};
+use mtg_contracts::kir::{GameRule, ReplacedEvent, Rule, Scope};
 
 /// CR 701.19a, 615.11: the next time each named permanent would be destroyed
 /// this turn. A set is fixed as the instruction resolves (CR 611.2c).
@@ -33,17 +33,16 @@ pub(super) fn cant(
         _ => None,
     };
     let object = match hit {
-        Some(filter) => Scope::matching(
-            referent::damaged_members(cx, filter)?
-                .ok_or_else(|| step("cant", "regenerate_damage_result"))?,
-        ),
+        Some(filter) => Scope::matching(card_result::among_this_way(cx, filter)?),
         None => destroyed(cx, what)?,
     };
     Ok(cx.act(Verb::InstallRule {
-        rule: InstallableRule::CantBeReplaced {
-            event: ReplacedEvent::Destroy {
-                object,
-                regeneration: true,
+        rule: Rule::Off {
+            what: GameRule::Replacement {
+                event: ReplacedEvent::Destroy {
+                    object,
+                    regeneration: true,
+                },
             },
         },
         until: kir::Until::EndOfTurn,
@@ -51,7 +50,7 @@ pub(super) fn cant(
 }
 
 fn destroyed(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Scope, Failure> {
-    match referent::acted_on(cx, what)? {
+    match named::acts_on(cx, what, TargetRequirement::Permanent)? {
         SetExpr::One { object } => Ok(Scope::one(object)),
         SetExpr::Matching {
             zone: kir::ZoneExpr::Battlefield,

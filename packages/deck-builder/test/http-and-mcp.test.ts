@@ -9,9 +9,10 @@ import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { agentConnections } from "../src/agent-status.ts";
 import { createApp } from "../src/app.ts";
+import { guestDeck as runGuestDeck } from "../src/guest.ts";
 import { INSTRUCTIONS } from "../src/mcp/playbook.ts";
 import { setVisibility } from "../src/sharing.ts";
-import { listDecks } from "../src/deck/service.ts";
+import { createDeck, getDeck, listDecks } from "../src/deck/service.ts";
 import { uiPreferences } from "../src/preferences.ts";
 import { createToken, revokeToken } from "../src/tokens.ts";
 import { OWNER } from "./actors.ts";
@@ -96,6 +97,19 @@ test("UI/MCP command idempotency replay, stale version conflicts, and revoked re
   add(db, deck, "id-forest");
   assert.notEqual(listDecks(db, OWNER).find(d => d.id === deck)!.edited_at, "2000-01-01 00:00:00");
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Stale", expected_edit_version: 999 }) })).status, 409);
+  // Card edits carry the counts they were computed from: stale writes conflict, unrelated card edits do not.
+  const pioneer = createDeck(db, OWNER, "Pioneer", { format: "pioneer" });
+  add(db, pioneer, "id-forest", { quantity: 2 });
+  const cardReq = (method: string, body: object) => fetch(`${base}/api/decks/${pioneer}/cards/id-forest`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await cardReq("PATCH", { quantity: 3, expected: { quantity: 2, side: 0 } })).status, 200);
+  assert.equal((await cardReq("PATCH", { quantity: 1, side: 1, expected: { quantity: 2, side: 0 } })).status, 409);
+  add(db, pioneer, "id-solring");
+  assert.equal((await cardReq("PATCH", { quantity: 0, side: 1, expected: { quantity: 3, side: 0 } })).status, 200);
+  assert.equal((await cardReq("DELETE", { expected: { quantity: 3, side: 0 } })).status, 409);
+  assert.deepEqual(getDeck(db, OWNER, pioneer).cards.find(c => c.oracle_id === "id-forest") && [getDeck(db, OWNER, pioneer).cards.find(c => c.oracle_id === "id-forest")!.quantity, getDeck(db, OWNER, pioneer).cards.find(c => c.oracle_id === "id-forest")!.side], [0, 1]);
+  // Guest card edits enforce the exact same expected-card guard (a stale shortlist undo cannot delete a promoted card).
+  const guestSnap = { name: "Guest", category: "theorycrafted", format: "modern", brief: { thesis: "", constraints_md: "" }, tags: [], slots: [], cards: [{ oracle_id: "id-forest", role: "card", quantity: 1, side: 0, maybe: 0, maybe_note: "", slot_id: null, secondary_slot_ids: [], tag_ids: [] }] };
+  assert.throws(() => runGuestDeck(db, { deck: guestSnap, action: { kind: "remove", oid: "id-forest", expected: { quantity: 0, side: 0, maybe: true } } }), { status: 409 });
   // An import approved for an earlier deck cuts nothing.
   assert.equal((await fetch(`${base}/api/decks/${first.state.deck.id}/import`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "1 Forest", expected_revision: 999 }) })).status, 409);
 

@@ -10,10 +10,10 @@ use crate::engine::{
     EffectiveTriggerAbility, FaceDownKind, FaceUpRoute, Flag, Frame, GainedAbilityLocation,
     HandExiled, KeywordAbility, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity,
     ReplacementKey, ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
-    VisibleDamageEffectCandidate, ability_layers, face_down, last_known, replacement, rooms,
+    VisibleDamageEffectCandidate, ability_layers, face_down, replacement, rooms,
 };
+use crate::engine::{StaticKey, StaticSource};
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
-use mtg_view::keyword_name;
 
 fn stack_candidate_label(
     txn: &RulesTxn,
@@ -37,15 +37,9 @@ fn stack_candidate_label(
         StackKind::Spell => object
             .and_then(|_| txn.stack_definition(entry).ok())
             .map_or_else(|| "Spell".into(), |definition| definition.name.clone()),
-        StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Rule { ability },
-            ..
-        } => {
-            return CandidateLabel {
-                text: ability.label().into(),
-                source: None,
-                ..CandidateLabel::default()
-            };
+        StackKind::Triggered { .. } if entry.source.is_none() => {
+            sources::stack_trigger_name(txn, viewer, entry)
+                .unwrap_or_else(|| "Ability on the stack".into())
         }
         _ => source.as_ref().and_then(|s| s.object.as_ref()).map_or_else(
             || "Ability on the stack".into(),
@@ -78,7 +72,7 @@ fn activated_ability_label(
         .clone()
         .try_map_handles(
             |grantor| txn.resolve_handle(viewer, &grantor),
-            |effect| txn.resolve_effect_handle(viewer, &effect),
+            |effect| txn.resolve_effect_handle(viewer, &effect)?.try_into(),
         )
         .ok();
     let source = id.zip(key).and_then(|(id, key)| match key {
@@ -185,6 +179,22 @@ fn action_candidate_label(
                 chosen_face(object, face).map_or("Card", |d| d.name.as_str())
             ),
         };
+        let name = if chosen_face(object, CardFace::Front).is_some_and(|d| d.layout.prototype())
+            && let Some(chosen) = chosen_face(object, face)
+        {
+            let part = if face == CardFace::Back {
+                " as a prototype"
+            } else {
+                ""
+            };
+            format!(
+                "{}{part} {}",
+                chosen.name,
+                chosen.characteristics.mana_cost.symbols()
+            )
+        } else {
+            name
+        };
         if let Some(owner) = wording::offered_owner(txn, viewer, object) {
             return format!("{verb} {}'s {name}", player_name(owner));
         }
@@ -194,13 +204,13 @@ fn action_candidate_label(
     let mut mana = None;
     let text = match action {
         Action::Pass => "Pass".into(),
-        Action::PlayLand { object } => play_text("Play", object, CardFace::Front),
+        Action::PlayLand { object, .. } => play_text("Play", object, CardFace::Front),
         Action::CastGranted { card, face, .. } => play_text("Cast", card, CardFace::from(*face)),
         Action::Cast { card } => {
             source = describe(card, DecisionSourceKind::Spell, None);
             play_text("Cast", card, CardFace::Front)
         }
-        Action::PlayLandBackFace { object }
+        Action::PlayLandBackFace { object, .. }
         | Action::CastBackFace { card: object }
         | Action::CastFused { card: object } => {
             let cast = !matches!(action, Action::PlayLandBackFace { .. });
@@ -231,7 +241,7 @@ fn action_candidate_label(
         }
         // CR 708.5: the controller may look at the card it casts or
         // turns face up; the label shows only its own viewer.
-        Action::CastFaceDown { card } => {
+        Action::CastFaceDown { card, .. } => {
             source = describe(card, DecisionSourceKind::Spell, None);
             format!("Cast face down{}", zone_words(txn, viewer, card))
         }
@@ -243,9 +253,7 @@ fn action_candidate_label(
                 FaceUpRoute::Morph => match txn
                     .resolve_handle(viewer, object)
                     .ok()
-                    .and_then(|id| txn.physical_definition(id.card).ok())
-                    .and_then(|d| d.face_down.as_ref())
-                    .map(|ability| ability.kind)
+                    .and_then(|id| face_down::turn_up_kind(txn, id))
                 {
                     Some(FaceDownKind::Morph) => "Turn up for morph",
                     Some(FaceDownKind::Megamorph) => "Turn up for megamorph",
@@ -283,7 +291,7 @@ fn action_candidate_label(
                 .resolve_handle(viewer, permanent)
                 .ok()
                 .filter(|&id| identified_candidate_object(txn, viewer, id).is_some())
-                .and_then(|id| rooms::door(txn, id, (*half).into()).ok())
+                .and_then(|id| rooms::door(txn, id, *half).ok())
                 .map_or("door", |d| d.name.as_str());
             format!("Unlock {door}")
         }
@@ -316,11 +324,21 @@ fn replacement_candidate_label(
             effect,
             source: object,
         } => {
-            source = (txn.resolve_effect_handle(viewer, effect).ok())
-                .and_then(|effect| sources::effect_candidate_source(txn, viewer, &effect));
-            match object {
+            let resolved = txn.resolve_effect_handle(viewer, effect).ok();
+            source = resolved
+                .as_ref()
+                .and_then(|effect| sources::effect_candidate_source(txn, viewer, effect));
+            let name = match object {
                 Some(object) => object_candidate_text(txn, viewer, object, false),
                 None => source_text(&source, "Replacement effect"),
+            };
+            if let Some(EffectKey::StaticAbility { ability }) = resolved
+                && let Ok(Some(held)) = txn.held_static(ability)
+                && let Some(n) = held.ability.dredge_amount()
+            {
+                format!("{name} ({} · dredge {n})", player_name(held.maker.you()))
+            } else {
+                name
             }
         }
         ReplacementOption::Damage { effect, damage } => {
@@ -354,7 +372,15 @@ fn replacement_candidate_label(
                 source = sources::effect_candidate_source(txn, viewer, &effect);
                 "Remove a shield counter".into()
             }
-            Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
+            Ok(
+                effect @ EffectKey::StaticAbility {
+                    ability:
+                        StaticKey {
+                            source: StaticSource::Object(holder),
+                            ..
+                        },
+                },
+            ) => {
                 source = sources::effect_candidate_source(txn, viewer, &effect);
                 let key = ReplacementKey::Effect { effect };
                 let applied = replacement::applied_replacement(txn, &key).ok().flatten();
@@ -407,22 +433,12 @@ fn replacement_candidate_label(
 }
 
 fn counter_kind_label(counter: &str, rules_candidate: Option<&Candidate<Rules>>) -> String {
-    if let Some(Candidate::CounterKind { counter }) = rules_candidate {
-        use mtg_contracts::kir::CounterKind;
-        match counter {
-            CounterKind::PlusOnePlusOne => "+1/+1".into(),
-            CounterKind::MinusOneMinusOne => "-1/-1".into(),
-            CounterKind::Named { name } => name.clone(),
-            CounterKind::Keyword { keyword } => {
-                let mut name = keyword_name(*keyword);
-                name[..1].make_ascii_uppercase();
-                name
-            }
-            _ => format!("{counter:?}"),
-        }
-    } else {
-        counter.to_owned()
-    }
+    let mut name = match rules_candidate {
+        Some(Candidate::CounterKind { counter }) => wording::counter_name(counter),
+        _ => counter.to_owned(),
+    };
+    name[..1].make_ascii_uppercase();
+    name
 }
 
 fn instruction_candidate_label(
@@ -522,7 +538,7 @@ fn mana_ability_candidate_label(
                 .clone()
                 .try_map_handles(
                     |grantor| txn.resolve_handle(viewer, &grantor),
-                    |effect| txn.resolve_effect_handle(viewer, &effect),
+                    |effect| txn.resolve_effect_handle(viewer, &effect)?.try_into(),
                 )
                 .ok();
             let recipient = match txn.state.rules.frame {
@@ -581,9 +597,9 @@ pub(super) fn candidate_label(
                 && let Some(facts) = txn
                     .departed_offers()
                     .unwrap_or_default()
-                    .iter()
-                    .find(|row| txn.handle_for(viewer, row.object).as_ref() == Ok(object))
-                    .and_then(|row| last_known::departed(txn, row.object))
+                    .keys()
+                    .find(|id| txn.handle_for(viewer, **id).as_ref() == Ok(object))
+                    .and_then(|id| txn.departed_source(*id))
             {
                 return departed_label(txn, facts);
             }

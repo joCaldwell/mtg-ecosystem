@@ -30,10 +30,6 @@ const pending = fs.mkdtempSync(path.join(output, '.pending-'));
 try {
 const schemaPath = path.join(pending, 'protocol.schema.json');
 fs.writeFileSync(schemaPath, bytes);
-// The offline producer, not Rust, owns this descriptive artifact schema.
-const presentationPath = path.resolve(sdk, '../tools/presentation.schema.json');
-const presentationBytes = fs.readFileSync(presentationPath);
-const presentation = JSON.parse(presentationBytes);
 function localOnly(value) {
   if (!value || typeof value !== 'object') return;
   if (typeof value.$ref === 'string' && !value.$ref.startsWith('#/')) throw new Error('External schema references are forbidden');
@@ -73,7 +69,7 @@ const protocolDocument = {
 };
 // Run Ajv standalone codegen + esbuild in a worker thread while compiling TS declarations on the main thread.
 const validatorsPromise = new Promise((resolve, reject) => {
-  const worker = new Worker(new URL(import.meta.url), { workerData: { protocol, bootstrap, presentation } });
+  const worker = new Worker(new URL(import.meta.url), { workerData: { protocol, bootstrap } });
   worker.once('message', value => { worker.terminate().catch(() => {}); resolve(value); });
   worker.once('error', reject);
   worker.once('exit', code => { if (code !== 0) reject(new Error(`standalone worker exited with code ${code}`)); });
@@ -82,10 +78,6 @@ const files = [];
 for (const [filename, title, schema, options] of [
   ['protocol-types.d.ts', 'ProtocolRoots', protocolDocument, generatorOptions],
   ['bootstrap.d.ts', 'SeatBootstrap', bootstrap, generatorOptions],
-  ['presentation.d.ts', 'PresentationArtifact', presentation, {
-    ...generatorOptions,
-    bannerComment: '/* Generated from offline producer presentation.schema.json; do not edit. */',
-  }],
 ]) {
   if (schema.$schema !== 'http://json-schema.org/draft-07/schema#') throw new Error(`Unexpected ${filename} schema dialect`);
   localOnly(schema);
@@ -110,8 +102,7 @@ for (const [filename, content] of [
   ['validators.js', validators.source], ['validators.d.ts', validators.declaration],
   ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${protocol.protocol_version} as const;\nexport const PROTOCOL_SCHEMA_SHA256 = '${schemaSha256(bytes)}' as const;\n`],
   ['bootstrap.schema.json', bootstrapBytes],
-  ['presentation.schema.json', presentationBytes],
-  ['presentation-identity.ts', `/* Producer identity; generated, do not edit. */\nexport const PRESENTATION_SCHEMA_SHA256 = '${createHash('sha256').update(presentationBytes).digest('hex')}';\nexport const PRESENTATION_PRODUCER_SHA256 = '${createHash('sha256').update(fs.readFileSync(path.resolve(sdk, '../tools/client-artifacts.ts'))).digest('hex')}';\n`],
+  ['dungeons.ts', `/* Generated from Rust dungeon cards; do not edit. */\nexport const DUNGEONS = ${JSON.stringify(protocol.dungeons, null, 2)} as const;\n`],
 ]) {
   fs.writeFileSync(path.join(pending, filename), content);
   files.push({ path: filename, sha256: createHash('sha256').update(content).digest('hex') });
@@ -122,7 +113,7 @@ fs.writeFileSync(path.join(pending, 'generation.json'), JSON.stringify({
   schema_sha256: schemaSha256(bytes), files,
   bootstrap_schema_sha256: schemaSha256(bootstrapBytes),
   standalone: { generator: 'ajv@8.20.0', bundler: 'esbuild@0.28.2', options: validationOptions,
-    sources: ['scripts/generate.mjs', 'scripts/protocol-schema.mjs', 'scripts/standalone.mjs', 'scripts/numeric-formats.mjs', 'package-lock.json', '../tools/presentation.schema.json', '../tools/client-artifacts.ts'].map(file => ({
+    sources: ['scripts/generate.mjs', 'scripts/protocol-schema.mjs', 'scripts/standalone.mjs', 'scripts/numeric-formats.mjs', 'package-lock.json'].map(file => ({
       path: file, sha256: createHash('sha256').update(fs.readFileSync(path.join(sdk, file))).digest('hex'),
     })),
   },

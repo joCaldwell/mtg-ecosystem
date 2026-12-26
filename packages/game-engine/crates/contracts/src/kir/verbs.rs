@@ -6,27 +6,25 @@ mod changes;
 mod continuous;
 mod counters;
 mod movement;
-mod play;
 mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
-    SubtypesValue, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Keeps, Layer, ProtectionFrom,
+    SubtypeFamily, SubtypesValue, Supertype,
 };
-pub use continuous::{CombatScope, Until};
+pub use continuous::Until;
 pub use counters::{
-    CounterKind, CounterPart, CounterSelection, EntryCounter, ObjectDesignation, PlayerCounterKind,
-    PlayerCounters, SplitHalf, plain_counter_name,
+    CounterKind, CounterPart, CounterPick, EntryCounter, PlayerCounterKind, PlayerCounters,
+    SplitHalf, plain_counter_name,
 };
 pub use movement::{
-    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing,
-    LibraryOrder, LibraryPartitionDestination, LibraryPlace, SearchGroup, SearchSpec,
+    AttackEntry, ClearedStatus, Destination, EntryFace, FaceDownEntry, FaceDownListing, FaceTurn,
+    LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
-pub use play::{PlayAction, PlayHolder, PlayPrice, PlayZone, SpendAs, TurnUseLimit};
 pub use rules::{
-    EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
-    ReplacementUses, WaitTimes, Waits,
+    EventChange, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement, ReplacementUses,
+    WaitTimes, Waits,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -87,10 +85,6 @@ pub enum Verb {
         mode: RetargetMode,
     },
     ReturnFromLinkedExile,
-    SetDesignation {
-        designation: PlayerDesignation,
-        holder: PlayerExpr,
-    },
     /// CR 121.1-121.2.
     Draw {
         player: PlayerExpr,
@@ -160,6 +154,11 @@ pub enum Verb {
     /// the turn goes straight to its cleanup step once the instructions after
     /// this one are done.
     EndTurn {},
+    /// CR 701.49. A named dungeon constrains only the initial entry.
+    Venture {
+        player: PlayerExpr,
+        into: Option<crate::dungeons::DungeonName>,
+    },
     /// CR 732.1: it becomes day or night for the whole game.
     SetDayNight {
         to: DayNight,
@@ -173,6 +172,9 @@ pub enum Verb {
     Damage {
         source: Ref,
         hits: Vec<DamageHit>,
+        /// CR 615.12: "The damage can't be prevented."
+        #[serde(default, skip_serializing_if = "is_false")]
+        unpreventable: bool,
     },
     /// CR 701.8.
     Destroy {
@@ -234,41 +236,45 @@ pub enum Verb {
     },
     /// CR 701.34a: each permanent in `on` and each player `players`
     /// denotes gets `amount` more counters of each kind already there.
-    /// CR 701.10e: omit players only for doubling. Here alone,
-    /// CountersOn { Recipient, None } reads each kind's own balance
-    /// on the recipient. Elsewhere an unnamed kind counts all kinds.
+    /// Without players the amount is CountersOn { object, None }, which here
+    /// alone reads each kind on its own: the recipient's to double them (CR
+    /// 701.10e), or another object's, as it last was, to put its counters
+    /// on each of `on` (CR 122.8).
     AddExistingCounters {
         on: SetExpr,
         #[serde(skip_serializing_if = "Option::is_none")]
         players: Option<PlayerExpr>,
         amount: Amount,
     },
-    /// CR 717.2a: the source permanent's level becomes N.
-    SetClassLevel {
-        level: u8,
+    /// CR 701.15, 701.37, 717.2a, 726.2: what permanents or a player become.
+    Mark {
+        on: MarkHolder,
+        name: MarkName,
+        change: MarkChange,
     },
-    /// CR 701.15, 701.37: set an object designation.
-    DesignateObjects {
+    /// CR 702.170c, 702.185b: an exiled card gets this designation, and with
+    /// it the permission it stands for.
+    MarkExiled {
         on: SetExpr,
-        designation: ObjectDesignation,
+        designation: crate::ExileDesignation,
     },
     /// CR 122.5, 608.2f: remove from `from` and place on each of `to` in
     /// one action; `amount` is fixed or each recipient's divided share.
     TransferCounters {
         from: Ref,
         to: SetExpr,
-        counter: CounterSelection,
+        counter: CounterPick,
         amount: Amount,
     },
-    /// CR 122.1, 609.3: remove up to the specified count from a legal target.
-    /// `counter: None` is every kind; `amount: None` is all of them. Over
-    /// several objects it is one simultaneous event (CR 608.2f).
+    /// CR 122.1, 609.3: remove `amount` counters of the kind, or of each
+    /// kind, from each object, or as many as it has; no `amount` is all of
+    /// them. Over several objects it is one simultaneous event (CR 608.2f).
+    /// A total across kinds is a division among them ([`Divided::Kinds`]).
     RemoveCounters {
         from: SetExpr,
+        counter: CounterPick,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        counter: Option<CounterKind>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        amount: Option<Quantity>,
+        amount: Option<Amount>,
     },
     /// CR 111.1, 701.7a: one simultaneous creation, in printed order.
     CreateTokens {
@@ -283,6 +289,10 @@ pub enum Verb {
         /// CR 122.6, 614.1c: each token enters with these counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 303.4i: the permanent an Aura token is created attached to; it
+        /// isn't created if it can't enchant exactly that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<SetExpr>,
     },
     /// CR 701.17.
     Mill {
@@ -293,27 +303,24 @@ pub enum Verb {
     /// The moved cards are the step's public result (CR 400.7). With
     /// `until`, cards are exiled one at a time until `amount` exiled cards
     /// match it or the library is empty; each card is tested as it is in
-    /// exile (CR 701.57a, 702.85a). `linked` cards are "exiled with" the
-    /// ability's source (CR 607.2a).
+    /// exile (CR 701.57a, 702.85a).
     ExileLibraryTop {
         player: PlayerExpr,
         amount: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        linked: bool,
     },
-    /// CR 611.2a-c, 400.7: grant play from exile or the graveyard.
-    /// A granted ability fixes its recipients as the effect begins.
-    GrantPlay {
+    /// CR 406.3: `who` may look at the exiled cards of `what` that are face
+    /// down for as long as each stays exiled, whatever becomes of the words
+    /// that allowed it.
+    LetLook {
         what: SetExpr,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "PlayHolder::is_you")]
-        holder: PlayHolder,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PlayPrice>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        spend: Option<SpendAs>,
+        who: PlayerExpr,
+    },
+    /// CR 611.2a-c, 400.7: leave to play cards for a time. Flashback fixes
+    /// its recipients as the effect begins.
+    Permit {
+        permit: Permit,
         until: Until,
     },
     /// CR 707.12: the controller creates `count` copies of each card in
@@ -324,25 +331,11 @@ pub enum Verb {
         what: SetExpr,
         count: Amount,
     },
-    /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
-    /// card of `what`, or with `any_number` each in turn, while this
-    /// instruction resolves. A cast spell becomes the topmost object and no
-    /// player receives priority. `cost` is what it pays in place of its
-    /// mana cost; its mana cost if none. `spell` is the quality of the spell cast,
-    /// tested on each spell the card could be cast as (CR 601.3e).
+    /// CR 608.2g, 601.2a-i, 305.2a-b: the permit is used while this
+    /// instruction resolves, one card at a time. A cast spell becomes the
+    /// topmost object and no player receives priority.
     Play {
-        what: SetExpr,
-        action: PlayAction,
-        #[serde(default, skip_serializing_if = "Pred::is_empty")]
-        spell: Pred,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cost: Option<PlayPrice>,
-        #[serde(default, skip_serializing_if = "is_false")]
-        any_number: bool,
-        /// CR 614.1a: "if that spell would be put into a graveyard, exile it
-        /// instead" for each spell cast this way.
-        #[serde(default, skip_serializing_if = "is_false")]
-        graveyard_exile: bool,
+        permit: Permit,
     },
     /// CR 701.9.
     Discard {
@@ -385,37 +378,25 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "crate::ManaUntil::is_step")]
         until: crate::ManaUntil,
     },
-    /// CR 701.23.
-    Search {
-        player: PlayerExpr,
-        search: SearchSpec,
-    },
-    /// CR 701.6.
+    /// CR 701.6a: a countered spell goes to its owner's graveyard, or `to`
+    /// instead if it is `only`.
     Counter {
         what: Ref,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Destination>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<Pred>,
     },
-    /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
-    AdditionalLandPlays {
-        player: PlayerExpr,
-        amount: Amount,
-    },
-    /// CR 701.3.
+    /// CR 701.3: each member that can be attached to `to` moves there, all
+    /// together; the others don't move (CR 701.3b).
     Attach {
-        what: Ref,
+        what: SetExpr,
         to: Ref,
     },
     /// CR 611.2a-c, 613.1, 613.7b: one resolving continuous effect. Its
     /// changes apply, each in its own layer, to the set captured as the verb
     /// is performed, for the stated duration.
     Continuous(Lasting<Fixed>),
-    /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
-    /// scope is one object (`One`) or every legal member of a variable
-    /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
-    SetCombatRules {
-        affects: CombatScope<SetExpr>,
-        rules: Vec<CombatRule>,
-        until: Until,
-    },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement {
         replacement: Replacement,
@@ -423,13 +404,15 @@ pub enum Verb {
     },
     /// CR 611.2a-c: a resolving rule that lasts `until`.
     InstallRule {
-        rule: InstallableRule,
+        rule: Rule,
         until: Until,
     },
-    /// CR 701.27a: every member turns its other printed face up together;
-    /// one that can't is skipped.
+    /// CR 701.27a, 708.2: every member turns over together; one that can't is
+    /// skipped.
     ChangeFace {
         what: SetExpr,
+        #[serde(default, skip_serializing_if = "FaceTurn::is_other")]
+        to: FaceTurn,
     },
     /// CR 701.22a, 701.25a: privately partition a library prefix. Order
     /// the unchosen cards on top and send the chosen cards to `destination`.
@@ -438,9 +421,12 @@ pub enum Verb {
         amount: Amount,
         destination: LibraryPartitionDestination,
     },
-    /// CR 701.24.
+    /// CR 701.24. CR 701.24b: a card found and put back afterwards is no
+    /// part of it.
     Shuffle {
         player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        except: Option<SetExpr>,
     },
 }
 
@@ -497,42 +483,34 @@ impl TurnPart {
 }
 
 impl Verb {
-    /// CR 607.2a: whether the exiled cards are linked to the source.
-    pub fn exiles_linked(&self) -> bool {
-        self.linked_exile_face_down().is_some()
-    }
-
-    /// CR 406.3, 607.2a: [`Self::exiles_linked`], face down.
-    pub fn exiles_linked_face_down(&self) -> bool {
-        self.linked_exile_face_down() == Some(true)
-    }
-
-    /// CR 607.2a, 610.3: whether the cards this exiles are kept for its
-    /// source, which must then be an object.
-    pub(crate) fn exiles_for_source(&self) -> bool {
-        self.linked_exile_face_down().is_some()
-            || matches!(
-                self,
-                Self::Move {
-                    to: Destination::ExileUntilSourceLeaves,
-                    ..
-                }
-            )
-    }
-
-    fn linked_exile_face_down(&self) -> Option<bool> {
-        match self {
-            Self::Move { to, .. }
-            | Self::Search {
-                search: SearchSpec { to, .. },
-                ..
-            } => match to {
-                Destination::ExileLinkedToSource { face_down } => Some(*face_down),
-                _ => None,
-            },
-            Self::ExileLibraryTop { linked: true, .. } => Some(false),
-            _ => None,
+    /// CR 701.24a: `player` shuffles their whole library.
+    pub const fn shuffle(player: PlayerExpr) -> Self {
+        Self::Shuffle {
+            player,
+            except: None,
         }
+    }
+
+    /// CR 406.1: cards put in exile by this step, whatever reads them.
+    pub fn exiles_cards(&self) -> bool {
+        matches!(
+            self,
+            Self::Move {
+                to: Destination::Exile { .. },
+                ..
+            } | Self::ExileLibraryTop { .. }
+        )
+    }
+
+    /// CR 610.3: the source's departure returns the cards this moved.
+    pub(crate) fn exiles_for_source(&self) -> bool {
+        matches!(
+            self,
+            Self::Move {
+                to: Destination::ExileUntilSourceLeaves,
+                ..
+            }
+        )
     }
 
     /// CR 108.3, 111.2: the owners of the objects bound to `var` create
@@ -549,10 +527,12 @@ impl Verb {
     pub fn fixed_token_recipe(&self) -> bool {
         let fixed =
             |amount: &Option<Amount>| amount.as_ref().is_none_or(|a| a.as_fixed().is_some());
-        matches!(self, Self::CreateTokens { controller, parts, .. }
+        matches!(self, Self::CreateTokens { controller, parts, attached: None, .. }
         if controller.is_you()
             && parts.iter().all(|part| {
-                part.count.as_fixed().is_some()
+                // CR 107.3b: an announced X is one number for every pass.
+                (part.count.as_fixed().is_some()
+                    || part.count == Amount::Var { of: Ref::AnnouncedX })
                     && matches!(&part.token, TokenSpec::Recipe(recipe)
                         if fixed(&recipe.power) && fixed(&recipe.toughness))
             }))
@@ -566,6 +546,7 @@ impl Verb {
                 to: vec![to],
                 amount,
             }],
+            unpreventable: false,
         }
     }
 
@@ -591,6 +572,15 @@ impl Verb {
         }
     }
 
+    /// CR 701.15a, 701.37a: each of `on` gets the mark.
+    pub fn give_mark(on: SetExpr, name: MarkName) -> Self {
+        Self::Mark {
+            on: MarkHolder::Objects(on),
+            name,
+            change: MarkChange::Give,
+        }
+    }
+
     /// CR 608.2c: the one set of permanents a step acts on without moving
     /// them, which a later step of the same resolution can call "those".
     /// Announced damage recipients can be players (CR 115.4), so only a
@@ -602,9 +592,9 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
-            Self::DesignateObjects {
-                on,
-                designation: ObjectDesignation::Goaded,
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_mut_slice() {
                 [DamageHit { to, .. }] => match to.as_mut_slice() {
@@ -629,9 +619,9 @@ impl Verb {
                 _ => None,
             },
             Self::Tap { what } | Self::Untap { what } => Some(what),
-            Self::DesignateObjects {
-                on,
-                designation: ObjectDesignation::Goaded,
+            Self::Mark {
+                on: MarkHolder::Objects(on),
+                ..
             } => Some(on),
             Self::Damage { hits, .. } => match hits.as_slice() {
                 [DamageHit { to, .. }] => match to.as_slice() {
@@ -727,7 +717,7 @@ impl Verb {
             Self::Tap { what }
             | Self::Untap { what }
             | Self::PhaseOut { what }
-            | Self::ChangeFace { what }
+            | Self::ChangeFace { what, .. }
             | Self::ExchangeControl { what }
             | Self::ClearStatus { what, .. }
             | Self::Destroy { what, .. }
@@ -735,38 +725,26 @@ impl Verb {
                 what,
                 to:
                     Destination::Exile { .. }
-                    | Destination::ExileLinkedToSource { .. }
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
                     | Destination::Library { .. }
                     | Destination::Battlefield { .. },
             }
             // CR 608.2g: the legal members are cast one at a time.
-            | Self::Play {
-                what,
-                any_number: true,
-                ..
-            } => whole(what),
+            => whole(what),
+            Self::Play { permit } => permit.uses.is_none() && whole(&permit.cards),
             Self::AddExistingCounters {
                 on,
                 players: None,
                 amount,
-            } => amount.reads_held_kind() && whole(on),
+            } => amount.kinds_held_by().is_some() && whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
-            Self::InstallRule {
-                rule:
-                    InstallableRule::UntapSkip {
-                        affects: target, ..
-                    },
-                ..
+            Self::InstallRule { rule, .. } => {
+                matches!(rule.subject(), Some(Subject::Held { what }) if whole(what))
             }
-            | Self::SetCombatRules {
-                affects: CombatScope::Target { target },
-                ..
-            } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
-            Self::Damage { source, hits } if matches!(hits.as_slice(), [DamageHit { to, .. }]
+            Self::Damage { source, hits, .. } if matches!(hits.as_slice(), [DamageHit { to, .. }]
                 if matches!(to.as_slice(), [DamageTo::Objects { set }] if whole(set))) =>
             {
                 let reads = Node::Do(Self::damage(
@@ -783,6 +761,7 @@ impl Verb {
             Self::Damage {
                 source: Ref::Source,
                 hits,
+                ..
             } if hits.len() >= 2 => {
                 let reads = Node::Do(Self::damage(
                     Ref::Source,
@@ -828,17 +807,15 @@ impl Verb {
             | Self::ExchangeLife { .. }
             | Self::GameResult { .. }
             | Self::CreateEmblem { .. }
-            | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::AddTurns { .. }
             | Self::LoseMana { .. }
             | Self::Skip { .. }
             | Self::EndTurn {}
+            | Self::Venture { .. }
             | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
-            Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
-                F::Play
-            }
+            Self::LetLook { .. } | Self::Permit { .. } | Self::Play { .. } => F::Play,
             Self::CopyStackObject { .. }
             | Self::RetargetStackObject { .. }
             | Self::Counter { .. } => F::Stack,
@@ -850,23 +827,24 @@ impl Verb {
             | Self::PhaseOut { .. }
             | Self::ClearStatus { .. }
             | Self::ChangeFace { .. } => F::Status,
+            Self::Mark { on, .. } => match on {
+                MarkHolder::Objects(_) => F::Counters,
+                MarkHolder::Player(_) => F::Player,
+            },
             Self::GiveCounters { .. }
             | Self::RemovePlayerCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }
-            | Self::SetClassLevel { .. }
-            | Self::DesignateObjects { .. }
+            | Self::MarkExiled { .. }
             | Self::TransferCounters { .. }
             | Self::RemoveCounters { .. } => F::Counters,
             Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
             Self::Mill { .. }
             | Self::ExileLibraryTop { .. }
-            | Self::Search { .. }
             | Self::Shuffle { .. }
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
             Self::Continuous(_)
-            | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
             | Self::ExchangeControl { .. }
@@ -875,14 +853,29 @@ impl Verb {
     }
 }
 
-/// CR 726.1: a designation belongs to a player, independently of any card.
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
-)]
+/// Who a [`Verb::Mark`] changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum PlayerDesignation {
-    CitysBlessing,
-    Monarch,
+pub enum MarkHolder {
+    Objects(SetExpr),
+    /// CR 726.1: a player has it independently of any card.
+    Player(PlayerExpr),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkChange {
+    Give,
+    /// CR 701.60a: it has it no more.
+    Take,
+    /// CR 709.5f: this half, if it is locked.
+    Unlock(super::SplitHalf),
+    /// CR 709.5g: this half, if it is unlocked.
+    Lock(super::SplitHalf),
+    /// CR 717.2a: its number becomes this one.
+    Set(u8),
+    /// CR 702.179c: its number goes up by this, from nothing if it has none.
+    Raise(u8),
 }
 
 /// What [`Verb::GameResult`] does to its player.

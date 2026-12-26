@@ -14,9 +14,10 @@ pub use advice::{
     PaymentAdviceRequest, PaymentAdviceResponse,
 };
 pub use autopilot::{
-    AbilityKey, AutoPay, AutopilotRequest, AutopilotResult, DeclareWhy, PassRule, PassStops,
-    PassYield, PilotAbility, PilotNamed, PilotPass, PilotStackEntry, PilotStatus, PilotVerdict,
-    PilotWhy, RuleWhose, StackRule, StopWhy, TriggerKey, Verdict, YieldUntil,
+    AbilityKey, AnswerRule, AutoPay, AutopilotRequest, AutopilotResult, DeclareWhy, PassRule,
+    PassStops, PassYield, PilotAbility, PilotNamed, PilotPass, PilotQuestion, PilotStackEntry,
+    PilotStatus, PilotVerdict, PilotWhy, RuleWhose, StackRule, StopWhy, TriggerKey,
+    TriggerQuestion, Verdict, YieldUntil,
 };
 pub use card_names::{CardNamesRequest, CardNamesResponse};
 pub use mtg_core::{PlannedMana, ReservePick};
@@ -55,28 +56,22 @@ pub const COMMAND_ROUTE: &str = "/v1/matches/{match_id}/commands";
 pub const EVENTS_ROUTE: &str = "/v1/matches/{match_id}/events";
 pub const COMMAND_STATUS_ROUTE: &str = "/v1/matches/{match_id}/commands/{command_id}";
 pub const COMMAND_CANCEL_ROUTE: &str = "/v1/matches/{match_id}/commands/{command_id}/cancel";
-pub const MANIFEST_ROUTE: &str = "/v1/matches/{match_id}/manifest";
 pub const RESUME_ROUTE: &str = "/v1/matches/{match_id}/resume";
 pub const DRAFT_CHECK_ROUTE: &str = "/v1/matches/{match_id}/draft-check";
 pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
 pub const CARD_NAMES_ROUTE: &str = "/v1/matches/{match_id}/card-names";
 pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
-pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
 /// The operator's alone, so it is not in `ROUTES`: no seat client calls it.
 pub const BOARD_ROUTE: &str = "/v1/matches/{match_id}/board";
+/// Hands a person's seat to another player (seat_desk.rs). The operator's alone too.
+pub const SEAT_ROUTE: &str = "/v1/matches/{match_id}/seat";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
-pub const ROUTES: [RouteSpec; 12] = [
+pub const ROUTES: [RouteSpec; 10] = [
     RouteSpec {
         operation: "get_client_config",
         method: "GET",
         path: CLIENT_CONFIG_ROUTE,
         response_schema: "client_config",
-    },
-    RouteSpec {
-        operation: "get_presentation",
-        method: "GET",
-        path: PRESENTATION_ROUTE,
-        response_schema: "presentation_descriptor",
     },
     RouteSpec {
         operation: "get_resume",
@@ -109,12 +104,6 @@ pub const ROUTES: [RouteSpec; 12] = [
         response_schema: "autopilot",
     },
     RouteSpec {
-        operation: "get_manifest",
-        method: "GET",
-        path: MANIFEST_ROUTE,
-        response_schema: "manifest",
-    },
-    RouteSpec {
         operation: "submit_command",
         method: "POST",
         path: COMMAND_ROUTE,
@@ -140,26 +129,6 @@ pub const ROUTES: [RouteSpec; 12] = [
     },
 ];
 
-/// Artifact location/integrity only; the offline producer owns its JSON shape.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PresentationDescriptor {
-    #[schemars(range(min = 1, max = 1))]
-    pub presentation_version: u32,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
-    pub catalog_sha256: String,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
-    pub presentation_sha256: String,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
-    pub presentation_schema_sha256: String,
-    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
-    pub producer_sha256: String,
-    #[schemars(
-        length(min = 83, max = 83),
-        regex(pattern = "^/presentation/[0-9a-f]{64}\\.json$")
-    )]
-    pub path: String,
-}
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ClientConfig {
@@ -172,51 +141,21 @@ pub struct ClientConfig {
     pub server_origin: String,
 }
 
-/// Only public open-decklist facts. No seed, private profile digest or state ID.
+/// A card a seat's answer names, as its card prints it, front face first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PublicManifest {
-    #[schemars(range(min = 2, max = 2))]
-    pub protocol_version: u32,
-    pub match_id: String,
-    pub engine_build_id: String,
-    pub server_build_id: String,
-    pub catalog_sha256: String,
-    pub profile: String,
-    #[schemars(length(min = 2, max = 6))]
-    pub decks: mtg_core::Seats<mtg_core::Decklist>,
-    pub starting_player: mtg_core::PlayerId,
+pub struct PrintedCard {
+    pub oracle_id: String,
+    pub faces: Vec<PrintedFace>,
 }
-impl PublicManifest {
-    pub fn new(
-        match_id: String,
-        catalog: &mtg_contracts::Catalog,
-        config: &crate::start::MatchStart,
-    ) -> Result<Self, String> {
-        let catalog_sha256 = mtg_contracts::digest(catalog)?;
-        Self::with_catalog_sha256(match_id, catalog_sha256, config)
-    }
-    /// Build a manifest when the caller already verified `catalog_sha256`
-    /// against the canonical digest of `catalog` (e.g. `MatchRegistry::open`).
-    pub(crate) fn with_catalog_sha256(
-        match_id: String,
-        catalog_sha256: String,
-        config: &crate::start::MatchStart,
-    ) -> Result<Self, String> {
-        if !crate::delivery::is_hash(&catalog_sha256) {
-            return Err("manifest catalog digest invalid".into());
-        }
-        Ok(Self {
-            protocol_version: PROTOCOL_VERSION,
-            match_id,
-            engine_build_id: crate::ENGINE_BUILD.id.into(),
-            server_build_id: crate::SERVER_BUILD_ID.to_string(),
-            catalog_sha256,
-            profile: config.profile().into(),
-            decks: config.decks(),
-            starting_player: config.starting_player(),
-        })
-    }
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrintedFace {
+    pub name: String,
+    pub oracle_text: Option<String>,
+    pub mana_cost: Option<String>,
+    pub type_line: Option<String>,
+    pub image_url: Option<String>,
 }
 
 /// Transport counters serialize as decimal strings, separate from core counters.
@@ -489,6 +428,9 @@ pub struct StreamPage {
     pub entries: Vec<StreamEntry>,
     pub next: Counter,
     pub has_more: bool,
+    /// The cards this answer names (`printed.rs`), added as it leaves the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<PrintedCard>,
 }
 
 /// One coherent committed own-stream boundary. No query is run to refresh it.
@@ -501,7 +443,6 @@ pub struct SeatResume {
     pub viewer: mtg_core::PlayerId,
     pub engine_build_id: String,
     pub server_build_id: String,
-    pub catalog_sha256: String,
     pub profile: String,
     /// Last included own publication cursor; poll strictly after this value.
     pub next: Counter,
@@ -512,6 +453,9 @@ pub struct SeatResume {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<LimitStop>,
     pub outcome: Option<RulesResult>,
+    /// The cards this answer names (`printed.rs`), added as it leaves the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<PrintedCard>,
 }
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -542,7 +486,6 @@ pub struct SeatBootstrap {
     pub capability: String,
     pub engine_build_id: String,
     pub server_build_id: String,
-    pub catalog_sha256: String,
 }
 
 /// A running board match as a board (`BOARD_ROUTE`), or why not now.

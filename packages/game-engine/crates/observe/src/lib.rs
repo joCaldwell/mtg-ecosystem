@@ -8,6 +8,7 @@ pub mod catalog;
 mod funding;
 #[doc(hidden)]
 pub use funding::intrinsic_supply;
+use mtg_contracts::marks::MarkName;
 use mtg_contracts::{Catalog, Color, Quantity};
 use mtg_view::*;
 use std::collections::HashMap;
@@ -28,7 +29,6 @@ pub fn fits_layout(view: &PermittedView, decision: &Decision<Viewer>) -> bool {
         + view.stack.len()
         + view.known_library_positions.len()
         + view.known_searched_hand.len()
-        + view.revealed_library_cards.len()
         <= MAX_ENTITIES
         && (decision.candidates.len() <= action::STOP || action::paged_creature_types(decision))
         && view.players.len() == ROW_PLAYERS
@@ -143,13 +143,30 @@ fn zone(z: Zone) -> i32 {
 /// CR 113.10a: a granted ability's grantor (a static's), its kind (0 a
 /// static's grant, 1 a resolved effect's), and its static ability or grant
 /// step and change packed in fixed width. A borrowed one (kind 2) is its
-/// exiled card, linked to one grantor (CR 607.2a), and its position there.
+/// last member and its position there. Kinds 3 and 4 hold borrowed grants
+/// and use eight bits each for the outer and inner change.
 fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
     let (kind, slot, change) = match grant {
         GrantedAbilityId::Borrowed {
             member, position, ..
         } => {
             let (table, index) = match position {
+                BorrowedPosition::Given {
+                    place,
+                    change,
+                    inner,
+                } => {
+                    let (tag, slot) = match place {
+                        mtg_view::GivenPlace::Static(slot) => (3, *slot),
+                        mtg_view::GivenPlace::Effect(slot) => (4, *slot),
+                    };
+                    let nested = inner.map_or(0, |n| n.saturating_add(1).min(255));
+                    return (
+                        Some(member),
+                        tag,
+                        packed(slot, change.min(&255) << 8 | nested),
+                    );
+                }
                 BorrowedPosition::Activated { index } => (0, *index),
                 BorrowedPosition::Mana { index } => (1, *index),
                 BorrowedPosition::Intrinsic { color: c } => (2, color(*c) as u32),
@@ -288,6 +305,13 @@ pub fn encode(
         }
     };
     let object = |h: &ObjectHandle| object_index(h).map_or(-1, |i| i as i32);
+    // CR 601.2a: the permission a play names, by its giver and which one.
+    let giver = |under: &Option<Under<ObjectHandle>>| {
+        (under.as_ref().and_then(|under| under.source.as_ref())).map_or(-1, object)
+    };
+    let nth = |under: &Option<Under<ObjectHandle>>| {
+        under.as_ref().map_or(0, |under| i32::from(under.nth))
+    };
     for (i, o) in v.objects.iter().enumerate() {
         r.ent_mask[i] = 1;
         let row = &mut r.ent_int[i];
@@ -320,8 +344,9 @@ pub fn encode(
         // CR 701.15, 701.37: bit zero marks monstrous, bits 1..4
         // are the goaders in the observer's relative seat order.
         // CR 701.54a: bit 5 marks the effective bearer.
-        n[23] = i32::from(o.designations.monstrous) | (i32::from(o.designations.ring_bearer) << 5);
-        for &player in &o.designations.goaders {
+        n[23] = i32::from(o.marks.has(MarkName::Monstrous))
+            | (i32::from(o.marks.has(MarkName::RingBearer)) << 5);
+        for player in o.marks.givers(MarkName::Goaded) {
             n[23] |= 1 << (1 + relative(player));
         }
         // CR 122.1: -1/-1 counters, then every other kind together.
@@ -421,17 +446,6 @@ pub fn encode(
         r.ent_num[i][15] = -1;
         r.ent_num[i][18] = -1;
     }
-    // CR 701.20a: revealed library cards disclose an identity and owner
-    // without a private library position or an addressable object row.
-    let base = base + v.known_searched_hand.len();
-    for (j, (owner, oracle_id)) in v.revealed_library_cards.iter().enumerate() {
-        let i = base + j;
-        r.ent_mask[i] = 1;
-        let p = relative(*owner);
-        r.ent_int[i][..4].copy_from_slice(&[card(c, oracle_id)?, 3, p, p]);
-        r.ent_num[i][15] = -1;
-        r.ent_num[i][18] = -1;
-    }
     let offset = choices.candidate_offset;
     for (i, k) in d
         .candidates
@@ -463,9 +477,16 @@ pub fn encode(
                     ReplacementOption::Move {
                         destination,
                         grants_play,
+                        shuffles,
                         ..
                     },
-            } => (19, -1, -1, zone(*destination), i32::from(*grants_play)),
+            } => (
+                19,
+                -1,
+                -1,
+                zone(*destination),
+                i32::from(*grants_play) + 2 * i32::from(*shuffles),
+            ),
             Candidate::CostTerm { order } => (
                 18,
                 -1,
@@ -552,23 +573,29 @@ pub fn encode(
             Candidate::Modes { chosen_modes, .. } => (14, -1, -1, packed_modes(chosen_modes), 0),
             Candidate::Action { action } => match action {
                 Action::Pass => (9, -1, -1, 0, 0),
-                Action::PlayLand { object: h } => (10, object(h), -1, 0, 0),
+                Action::PlayLand { object: h, under } => {
+                    (10, object(h), giver(under), 0, nth(under))
+                }
                 Action::Cast { card: h } => (11, object(h), -1, 0, 0),
-                Action::PlayLandBackFace { object: h } => (10, object(h), -1, 1, 0),
+                Action::PlayLandBackFace { object: h, under } => {
+                    (10, object(h), giver(under), 1, nth(under))
+                }
                 Action::CastBackFace { card: h } => (11, object(h), -1, 1, 0),
                 Action::CastFused { card: h } => (11, object(h), -1, 5, 0),
                 Action::CastGranted {
                     card: h,
                     face,
-                    source,
+                    under,
                 } => (
                     11,
                     object(h),
-                    source.as_ref().map_or(-1, object),
+                    giver(under),
                     3 + i32::from(!face.is_front()),
-                    0,
+                    nth(under),
                 ),
-                Action::CastFaceDown { card: h } => (11, object(h), -1, 2, 0),
+                Action::CastFaceDown { card: h, under } => {
+                    (11, object(h), giver(under), 2, nth(under))
+                }
                 Action::TurnFaceUp { object: h, route } => (
                     16,
                     object(h),

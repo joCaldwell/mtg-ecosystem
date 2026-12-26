@@ -1,13 +1,15 @@
 //! Combat prompts, attacker/blocker requirements, and declaration refusal reasons (CR 508.1c-d, 509.1b-c).
 
-use super::{Prompt, nouns::number, replacement};
+use super::{PROMPT_LIMIT, Prompt, nouns::number, replacement};
 use crate::engine::decision_context::{object_candidate_text, player_name};
 use crate::engine::{
     Answer, Broken, Candidate, CandidateLabel, Decision, DecisionContext, ObjectHandle, PlayerId,
-    Reason, RulesTxn, Shape, SlotLabel, Viewer,
+    PlayerTargetEntity, Reason, RulesTxn, Shape, SlotLabel, Viewer,
     combat::{Asked, BoundPlayer, RuleSource},
 };
 use mtg_contracts::kir::{CombatAct, CombatOther, CombatRule, CombatSays, Declaration};
+use mtg_contracts::marks::MarkName;
+use mtg_view::TokenOf;
 use mtg_view::{Closing, Declare, DeclareRow, Requirement, Unmet};
 use std::borrow::Cow;
 
@@ -41,19 +43,41 @@ pub(super) fn describe_combat(
             empty = Some("No blocks");
             ("Blocks", "Choose creatures to block with".into())
         }
-        AttackDestination => {
+        AttackDestination { token, previous } => {
             verb = Some("Attack");
             let frame = &txn.state.rules.frame;
             name = replacement::mover(txn, viewer, frame).or(name);
-            let entrant = replacement::entering(txn, viewer, frame);
+            let entrant = replacement::entering(txn, viewer, frame)
+                .or_else(|| replacement::entering_token(frame).map(str::to_owned));
             let moved = replacement::holder(frame)
                 .is_some_and(|id| txn.state.rules.objects.contains_key(&id.card));
             let unnamed = if moved { "the creature" } else { "the token" };
             let entrant = entrant.as_deref().unwrap_or(unnamed);
-            (
-                "Entering attacker",
-                format!("Choose what {entrant} attacks"),
-            )
+            let mut details = vec![];
+            let mut prompt = format!("Choose what {entrant} attacks");
+            if let Some(TokenOf { number, of }) = token {
+                let short = entrant.strip_suffix(" Token").unwrap_or(entrant);
+                prompt = format!("Choose what {short} ({number} of {of}) attacks");
+                // The bar holds no long name, but which one asks always shows.
+                if prompt.chars().count() > PROMPT_LIMIT {
+                    prompt = format!("Choose what token {number} of {of} attacks");
+                    details.push(entrant.to_owned());
+                }
+            }
+            if !previous.is_empty() {
+                let named = |defender: &PlayerTargetEntity| match defender {
+                    PlayerTargetEntity::Player { player } => player_name(*player),
+                    PlayerTargetEntity::Object { object } => {
+                        object_candidate_text(txn, viewer, object, false)
+                    }
+                };
+                let previous: Vec<_> = previous.iter().map(named).collect();
+                details.push(format!("Already attacking: {}", previous.join(", ")));
+            }
+            if !details.is_empty() {
+                ctx.detail = Some(details.join(". "));
+            }
+            ("Entering attacker", prompt)
         }
         CombatDamage { source, .. } => {
             commit = Some("Assign");
@@ -174,7 +198,9 @@ fn shared_requirements(
     });
     let limits = (0..).zip(&problem.limits).filter(|(_, limit)| {
         let named = |at: &Vec<u32>| at.iter().any(|c| row.allowed.contains(c));
-        limit.wants > 0 && limit.candidates.as_ref().is_none_or(named)
+        (limit.subjects.is_empty() || limit.subjects.contains(&row.subject))
+            && limit.wants > 0
+            && limit.candidates.as_ref().is_none_or(named)
     });
     ends.chain(limits.map(|(at, _)| Requirement::Limit(at)))
         .filter_map(|shared| shared_requirement(problem, shared, labels))
@@ -200,6 +226,15 @@ fn shared_requirement(
             )
         }
         Requirement::Limit(at) => {
+            let limit = problem.limits.get(at as usize)?;
+            if !limit.subjects.is_empty() {
+                let names: Option<Vec<_>> = limit.subjects.iter().map(name).collect();
+                let attacker = name(limit.candidates.as_ref()?.first()?)?;
+                return Some((
+                    attacker,
+                    format!(" must be blocked by {}", names?.join(" or ")),
+                ));
+            }
             let act = match problem.act {
                 Declaration::Attack => "At least one creature must attack",
                 Declaration::Block => "At least one creature must block",
@@ -217,9 +252,9 @@ fn shared_requirement(
 }
 
 /// CR 508.1d, 701.15b: the creature's attack requirements as one consequence
-/// ("X must attack, Seat 2 if able"), each clause naming the ability's source
-/// when it is another object. A directed requirement keeps the bare "attack":
-/// with only excluded players to attack, the creature still must attack.
+/// ("X must attack Seat 2 if able"), each clause naming the ability's source
+/// when it is another object. A source that also says whom to attack says both
+/// in that one clause.
 fn attack_requirement(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -227,14 +262,16 @@ fn attack_requirement(
     handle: &ObjectHandle,
 ) -> Option<String> {
     let object = txn.resolve_handle(viewer, handle).ok()?;
-    let mut clauses = vec![];
+    let elsewhere = |names: &str| format!(" a player other than {names} if able");
+    // Whom, then the source.
+    let mut clauses: Vec<(String, String)> = vec![];
     let live = txn.combat_rules(None, Asked::Declaration).ok()?;
     let on = txn.combat_rules_on(&live, object, None).ok()?;
     let said = on
         .into_iter()
-        .flat_map(|live| live.rules.iter().map(|rule| (live.source, rule)));
+        .flat_map(|live| live.rules.iter().map(|rule| (live.source(txn), rule)));
     for (source, rule) in said {
-        let clause = match rule {
+        let whom = match rule {
             CombatRule::Declare {
                 act: CombatAct::Attack,
                 other,
@@ -243,15 +280,12 @@ fn attack_requirement(
                 CombatOther::Defender {
                     player: Some(BoundPlayer::Is(player)),
                     ..
-                } => format!("attack, {} if able", player_name(*player)),
+                } => format!(" {} if able", player_name(*player)),
                 CombatOther::Defender {
                     player: Some(BoundPlayer::AllBut(player)),
                     ..
-                } => format!(
-                    "attack, a player other than {} if able",
-                    player_name(*player)
-                ),
-                _ => "attack".to_owned(),
+                } => elsewhere(&player_name(*player)),
+                _ => String::new(),
             },
             _ => continue,
         };
@@ -259,35 +293,31 @@ fn attack_requirement(
         // never the current object; a source with no identity shown to the
         // viewer gives no name.
         let named = match source {
-            RuleSource::Static(id) if id != object => txn
-                .handle_for(viewer, id)
-                .ok()
+            RuleSource::Static(maker) if !maker.is(object) => (maker.id())
+                .and_then(|id| txn.handle_for(viewer, id).ok())
                 .map(|h| object_candidate_text(txn, viewer, &h, false)),
             RuleSource::Effect(id, key) if txn.visible_ability_oracle_id(id).is_ok() => {
                 txn.face_definition(key).ok().map(|d| d.name.clone())
             }
             _ => None,
         };
-        let clause = match named {
-            Some(name) => format!("{clause} ({name})"),
-            None => clause,
-        };
-        if !clauses.contains(&clause) {
-            clauses.push(clause);
+        let by = named.map_or(String::new(), |name| format!(" ({name})"));
+        if !clauses.contains(&(whom.clone(), by.clone())) {
+            clauses.push((whom, by));
         }
     }
-    let goaders = txn
-        .object_designations(txn.current(object).ok()?)
-        .ok()?
-        .goaders;
-    if !goaders.is_empty() {
-        let names: Vec<_> = goaders.into_iter().map(player_name).collect();
-        clauses.push(format!(
-            "attack, a player other than {} if able",
-            names.join(" and ")
-        ));
+    let goaders = txn.effective_marks(txn.current(object).ok()?).ok()?;
+    let names: Vec<_> = goaders.givers(MarkName::Goaded).map(player_name).collect();
+    if !names.is_empty() {
+        clauses.push((elsewhere(&names.join(" and ")), String::new()));
     }
-    (!clauses.is_empty()).then(|| format!("{subject} must {}", clauses.join(" and ")))
+    let said: Vec<_> = (clauses.iter())
+        .filter(|(whom, by)| {
+            !whom.is_empty() || !clauses.iter().any(|(to, of)| of == by && !to.is_empty())
+        })
+        .map(|(whom, by)| format!("attack{whom}{by}"))
+        .collect();
+    (!said.is_empty()).then(|| format!("{subject} must {}", said.join(" and ")))
 }
 
 /// Why a drafted declaration is refused: the first restriction it breaks,

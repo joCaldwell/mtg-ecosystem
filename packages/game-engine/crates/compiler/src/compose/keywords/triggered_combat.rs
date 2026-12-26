@@ -116,7 +116,7 @@ fn mentor(block: u32) -> TriggeredAbility {
 /// defending player controls block this creature this combat if able. If you
 /// do, untap that creature."
 fn provoke(block: u32) -> TriggeredAbility {
-    use kir::{Atom, CombatAct, CombatOther, CombatRule, CombatScope, Node, Pred, Ref, SetExpr};
+    use kir::{Atom, CombatAct, CombatOther, CombatRule, Node, Pred, Ref, Rule, Subject};
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     program.targets.push(TargetSpec::new(
         0,
@@ -130,16 +130,16 @@ fn provoke(block: u32) -> TriggeredAbility {
             },
         ]))],
     ));
-    let block_this = Verb::SetCombatRules {
-        affects: CombatScope::Target {
-            target: SetExpr::target(0),
+    let block_this = Verb::InstallRule {
+        rule: Rule::Combat {
+            affects: Subject::held(Ref::target(0)),
+            rules: vec![CombatRule::must(
+                CombatAct::Block,
+                CombatOther::Creature {
+                    object: Ref::Source,
+                },
+            )],
         },
-        rules: vec![CombatRule::must(
-            CombatAct::Block,
-            CombatOther::Creature {
-                object: Ref::Source,
-            },
-        )],
         until: kir::Until::EndOfCombat,
     };
     program.instructions.push(kernel(
@@ -179,6 +179,7 @@ fn mobilize(n: Amount, block: u32) -> TriggeredAbility {
         tapped: true,
         attacking: Some(kir::AttackEntry::Chosen { player: None }),
         counters: vec![],
+        attached: None,
     });
     let sacrifice = Verb::Sacrifice {
         player: you,
@@ -209,6 +210,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let this = SetExpr::One {
         object: Ref::Source,
     };
+    let mut intervening = None;
     let pattern = match i.keyword.keyword.as_str() {
         // CR 702.45a: "Whenever this creature blocks or becomes blocked, it
         // gets +N/+N until end of turn"; "it" is this creature.
@@ -393,6 +395,7 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             program.instructions.push(kernel(pump(this, n, 0), block));
             EventPattern::AttacksUnblocked {
                 attacker: Pred::source(),
+                defender: None,
             }
         }
         // CR 702.189a: "Whenever this creature attacks, add N {R}. Until end
@@ -412,23 +415,41 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         // CR 702.70a: "Whenever this creature deals combat damage to a
         // player, that player gets N poison counters." CR 702.115a: "...,
         // that player exiles the top card of their library."
-        "poisonous" | "ingest" => {
+        // CR 702.112a: "When this creature deals combat damage to a player,
+        // if it isn't renowned, put N +1/+1 counters on it and it becomes
+        // renowned."
+        "poisonous" | "ingest" | "renown" => {
             let player = PlayerExpr::event(kir::EventPlayerRole::DamagedPlayer);
-            let verb = if i.keyword.keyword == "ingest" {
-                Verb::ExileLibraryTop {
+            let n = kir::Amount::fixed(i64::from(n));
+            let steps = match i.keyword.keyword.as_str() {
+                "ingest" => vec![Verb::ExileLibraryTop {
                     player,
                     amount: kir::Amount::fixed(1),
                     until: None,
-                    linked: false,
-                }
-            } else {
-                Verb::GiveCounters {
+                }],
+                "poisonous" => vec![Verb::GiveCounters {
                     player,
                     counter: kir::PlayerCounterKind::Poison,
-                    amount: kir::Amount::fixed(i64::from(n)),
+                    amount: n,
+                }],
+                _ => {
+                    let marked = kir::Cond::Satisfies {
+                        object: Ref::Source,
+                        filter: Pred(vec![Atom::Marked {
+                            name: kir::MarkName::Renowned,
+                            is: None,
+                        }]),
+                    };
+                    intervening = Some(kir::Cond::Not {
+                        condition: Box::new(marked),
+                    });
+                    vec![
+                        Verb::put_counters(this.clone(), kir::CounterKind::PlusOnePlusOne, n),
+                        Verb::give_mark(this, kir::MarkName::Renowned),
+                    ]
                 }
             };
-            program.instructions.push(kernel(Node::Do(verb), block));
+            (program.instructions).extend((steps.into_iter()).map(|v| kernel(Node::Do(v), block)));
             EventPattern::DealsDamage {
                 source: Pred::source(),
                 dealer: mtg_contracts::kir::DamageDealer::Permanent,
@@ -444,5 +465,5 @@ pub(super) fn combat_trigger(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
         "decayed" => return made(TriggeredAbility::decayed(block)),
         _ => return Err(i.refuse("source")),
     };
-    made(trigger_on(pattern, program))
+    made(trigger_on_if(pattern, intervening, program))
 }

@@ -3,13 +3,13 @@ use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, sha256};
 use mtg_core::{DeckRole, DynamicDeckEntry, match_profile};
 use std::io::Cursor;
 
-fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+fn pod_artifact(commander: &str, lands: &[(&str, u32)]) -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let mut cat = match_profile("commander-foundations-v1")
         .unwrap()
         .catalog()
         .clone();
     cat.definitions
-        .retain(|d| matches!(d.name.as_str(), "Isamaru, Hound of Konda" | "Plains"));
+        .retain(|d| d.name == commander || lands.iter().any(|(name, _)| d.name == *name));
     let proof = |b: &str| JsonByteProof {
         bytes: b.len() as u64,
         sha256: sha256(b.as_bytes()),
@@ -27,11 +27,12 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     let deck: Vec<_> = rows
         .iter()
         .map(|r| {
-            let (role, quantity) = if r.facts.name == "Plains" {
-                (DeckRole::Main, 99)
-            } else {
-                (DeckRole::Commander, 1)
-            };
+            let (role, quantity) =
+                if let Some((_, q)) = lands.iter().find(|(name, _)| r.facts.name == *name) {
+                    (DeckRole::Main, *q)
+                } else {
+                    (DeckRole::Commander, 1)
+                };
             DynamicDeckEntry {
                 oracle_id: r.oracle_id.clone(),
                 quantity,
@@ -80,12 +81,21 @@ fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
     (art, deck)
 }
 
+fn mirror_artifact() -> (BulkArtifact, Vec<DynamicDeckEntry>) {
+    pod_artifact("Isamaru, Hound of Konda", &[("Plains", 99)])
+}
+
 #[test]
 #[ignore = "slow tier"]
 fn pod_replays_bind_the_staged_admission_and_seed() {
     let (art, deck) = mirror_artifact();
     let decks = Seating::of(3).unwrap().seats(|_| deck.clone());
-    let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
+    let tpl = DynamicPodTemplate::admit(
+        &art,
+        mtg_contracts::format::FormatId::of_fixed_profiles(),
+        &decks,
+    )
+    .unwrap();
     let build = *crate::BUILD;
     mtg_core::install_build_identity(build).unwrap();
     let start = PlayerId(1);
@@ -137,10 +147,15 @@ fn pod_replays_bind_the_staged_admission_and_seed() {
 /// CR 800.1: bots play a game of any admitted size to its end, and every seat has a place in it.
 #[test]
 fn bots_finish_pods_of_two_and_of_six() {
-    let (art, deck) = mirror_artifact();
+    let (art, deck) = pod_artifact("Yargle and Multani", &[("Swamp", 50), ("Forest", 49)]);
     for players in [2, 6] {
         let decks = Seating::of(players).unwrap().seats(|_| deck.clone());
-        let tpl = DynamicPodTemplate::admit(&art, &decks).unwrap();
+        let tpl = DynamicPodTemplate::admit(
+            &art,
+            mtg_contracts::format::FormatId::of_fixed_profiles(),
+            &decks,
+        )
+        .unwrap();
         let args = ["--games", "1", "--seed-start", "5"].map(String::from);
         let options = Options::parse(&args).unwrap();
         let (report, verified) = run(*crate::BUILD, PodSource::Dynamic(&tpl), &options).unwrap();
@@ -148,4 +163,114 @@ fn bots_finish_pods_of_two_and_of_six() {
         let places = report["rows"][0]["placements"].as_array().unwrap();
         assert!(places.len() == players && places.iter().all(|place| !place.is_null()));
     }
+}
+
+/// CR 100.2a, 903.5: the decks the deck builder's check reads too
+/// (`packages/deck-builder/test/formats.test.ts`), and one game of the first.
+#[test]
+fn each_format_refuses_what_its_row_says_and_plays_the_rest() {
+    use crate::play::capacity_witness::{bulk_artifact, witness_catalog};
+    use mtg_contracts::format::FormatId;
+    use mtg_core::{CardGapCode as Card, DeckGapCode as Deck, inspect_dynamic_deck};
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let read = |file: String| std::fs::read_to_string(fixtures.join(file)).unwrap();
+    let table: serde_json::Value = serde_json::from_str(&read("format-decks.json".into())).unwrap();
+    let compiled = table["cards"].as_object().unwrap();
+    let raws: Vec<_> = compiled
+        .values()
+        .map(|id| read(format!("cards/{}.json", id.as_str().unwrap())))
+        .collect();
+    let mut raws: Vec<_> = raws.iter().map(String::as_str).collect();
+    raws.push(include_str!(
+        "../../../../tests/fixtures/cards/dda9ac6c-1ab2-4f77-b499-f03d587163d8.json"
+    ));
+    let (art, _) = bulk_artifact(witness_catalog(&raws), [&[]; 4]);
+    let mut played = None;
+    for deck in table["decks"].as_array().unwrap() {
+        let format = FormatId::parse(deck["format"].as_str().unwrap()).unwrap();
+        let name_of = |id: &str| match compiled.iter().find(|(_, known)| *known == id) {
+            Some((name, _)) => name.as_str(),
+            None => panic!("unknown format fixture"),
+        };
+        let cards = deck["cards"].as_object().unwrap();
+        let beside = deck["sideboard"].as_object().into_iter().flatten();
+        let rows: Vec<_> = (cards.iter().map(|card| (card, DeckRole::Main)))
+            .chain(beside.map(|card| (card, DeckRole::Sideboard)))
+            .map(|((name, quantity), pile)| DynamicDeckEntry {
+                oracle_id: compiled[name].as_str().unwrap().into(),
+                quantity: quantity.as_u64().unwrap() as u32,
+                role: if deck["commander"] == **name {
+                    DeckRole::Commander
+                } else {
+                    pile
+                },
+            })
+            .collect();
+        let report = inspect_dynamic_deck(&art, format, &rows);
+        let mut problems: Vec<_> = report
+            .deck_issues
+            .iter()
+            .map(|issue| match issue {
+                Deck::InvalidDeckSize => serde_json::json!(["size", null]),
+                Deck::InvalidSideboardSize => serde_json::json!(["sideboard_size", null]),
+                Deck::UnsupportedCommanderConfiguration => serde_json::json!(["commanders", null]),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        for gap in &report.card_gaps {
+            for issue in &gap.issues {
+                let code = match issue.code {
+                    Card::TooManyCopies => "copies",
+                    Card::Banned => "banned",
+                    Card::Restricted => "restricted",
+                    Card::NotLegal => "not_legal",
+                    Card::ColorIdentity => "color_identity",
+                    other => panic!("{other:?}"),
+                };
+                problems.push(serde_json::json!([code, name_of(&gap.oracle_id)]));
+            }
+        }
+        problems.sort_by_key(|problem| problem.to_string());
+        assert_eq!(serde_json::json!(problems), deck["problems"], "{deck}");
+        played.get_or_insert((format, rows));
+    }
+    let (format, rows) = played.unwrap();
+    let pod = |players| Seating::of(players).unwrap().seats(|_| rows.clone());
+    assert!(DynamicPodTemplate::admit(&art, format, &pod(3)).is_err());
+    let mut registered = pod(2);
+    let island = compiled["Island"].as_str().unwrap();
+    registered[0].push(DynamicDeckEntry {
+        oracle_id: island.into(),
+        quantity: 1,
+        role: DeckRole::Sideboard,
+    });
+    let tpl = DynamicPodTemplate::admit(&art, format, &registered).unwrap();
+    assert!(
+        tpl.catalog()
+            .catalog()
+            .definition_by_oracle_id(island)
+            .is_none()
+    );
+    registered[1].push(DynamicDeckEntry {
+        oracle_id: "dda9ac6c-1ab2-4f77-b499-f03d587163d8".into(),
+        quantity: 1,
+        role: DeckRole::Main,
+    });
+    assert!(
+        matches!(DynamicPodTemplate::admit(&art, format, &registered),
+        Err(mtg_core::DynamicAdmissionError::DeckGaps { decks }) if decks.iter().all(|d| d.deck_issues.contains(&Deck::OutsideWithSideboard)))
+    );
+    let opened = tpl.prepare(PlayerId(0), [5; 32], 0).unwrap().prepared;
+    let game = mtg_core::Game::new(opened);
+    assert!(
+        game.config()
+            .initial
+            .life
+            .iter()
+            .all(|life| *life == 20.into())
+    );
+    assert!(game.config().commanders.is_empty());
+    let options = Options::parse(&["--games", "1"].map(String::from)).unwrap();
+    let (report, verified) = run(*crate::BUILD, PodSource::Dynamic(&tpl), &options).unwrap();
+    assert!(verified && report["outcomes"]["win"] == 1, "{report}");
 }

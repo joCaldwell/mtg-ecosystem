@@ -5,7 +5,7 @@
 import type { Amount, DamageTarget, Effect, ObjectFilter, ObjectRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";
-import { validSelectionCount } from "./selection-constraints.ts";
+import { validSelectionCount } from "./compared.ts";
 import { targetSelectionProvenance } from "./refs.ts";
 
 /** Does this reference denote a group that a distributive "each" can range
@@ -104,8 +104,9 @@ export function parseBareTargets(c: Cursor, startsNoun: (c: Cursor) => boolean):
 export function parseTheOther(c: Cursor): Extract<ObjectRef, { ref: "rest" }> | null {
   return c.attempt(c => {
     if (!c.words("the", "other")) return null;
+    c.word("one");
     const next = c.peek();
-    if (next?.kind === "word" && !["into", "onto", "on", "in", "to", "from"].includes(next.value)) return null;
+    if (next?.kind === "word" && !["into", "onto", "on", "in", "to", "from", "with"].includes(next.value)) return null;
     if (next && next.kind !== "word" && next.kind !== "punct") return null;
     return { ref: "rest" };
   });

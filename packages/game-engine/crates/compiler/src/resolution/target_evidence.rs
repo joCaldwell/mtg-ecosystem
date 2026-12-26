@@ -1,6 +1,5 @@
 //! CR 601.2c, 608.2b–c, 700.2c: a target slot is an announced occurrence,
 //! including targets scoped to a modal choice or the reflexive ability.
-use super::vocabulary::StepResultRole;
 use super::*;
 
 /// CR 700.2: the mode a path lies in, and the path within it. The steps an
@@ -105,9 +104,7 @@ impl<'a> Paths<'a> {
     pub(crate) fn their_zone(&self, path: &str) -> bool {
         matches!(
             self.0.get(path),
-            Some(ast::AbilityNode::ZoneOwner(
-                ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Their
-            ))
+            Some(ast::AbilityNode::ZoneOwner(ast::ZoneRefOwner::Their))
         )
     }
 
@@ -119,7 +116,7 @@ impl<'a> Paths<'a> {
         else {
             return false;
         };
-        use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+        use ast::ZoneRefOwner as Owner;
         matches!(self.node(filter), Some(ast::AbilityNode::Filter(filter))
             if matches!(filter.zone.as_deref(), Some(zone)
                 if matches!(zone.zone, ast::Zone::Hand | ast::Zone::Graveyard)
@@ -138,7 +135,7 @@ impl<'a> Paths<'a> {
     pub(crate) fn installed_move_subject(&self, path: &str) -> Option<String> {
         let step = path
             .strip_suffix("/replacement/replace/effects/0/steps/0/what")
-            .or_else(|| path.strip_suffix("/replacement/condition/of/what"))?;
+            .or_else(|| path.strip_suffix("/replacement/condition/of/of/what/what"))?;
         let ast::Effect::CreateReplacement(replacement) = self.effect(step)? else {
             return None;
         };
@@ -194,6 +191,18 @@ impl<'a> Paths<'a> {
         self.prior_step(path, "player_result:unproved", false)
     }
 
+    /// CR 603.12: the reflexive trigger whose own text holds `path`.
+    pub(crate) fn reflexive_body<'p>(&self, path: &'p str) -> Option<&'p str> {
+        path.rmatch_indices("/effects/").find_map(|(end, _)| {
+            let at = &path[..end];
+            matches!(
+                self.effect(at),
+                Some(ast::Effect::CreateReflexiveTrigger(_))
+            )
+            .then_some(at)
+        })
+    }
+
     /// CR 701.55a: the villainous choice one of whose options holds `path`,
     /// with that option's list and the place in it.
     pub(crate) fn faced_option<'p>(&self, path: &'p str) -> Option<(&'p str, usize)> {
@@ -216,7 +225,11 @@ impl<'a> Paths<'a> {
             let effect = self.effect(&previous).ok_or(unproved)?;
             return Ok(Some((previous, effect)));
         }
-        let (mode, rest) = mode_split(path);
+        // CR 603.12: a reflexive trigger's text is a sequence of its own.
+        let (mode, rest) = match self.reflexive_body(path).filter(|_| quantity) {
+            Some(body) => path.split_at(body.len()),
+            None => mode_split(path),
+        };
         let (sentence, rest) = rest
             .strip_prefix("/effects/")
             .and_then(split_index)
@@ -247,7 +260,7 @@ impl<'a> Paths<'a> {
             let own = self.sentence(&own).ok_or(unproved)?;
             if !own.condition.as_deref().is_none_or(|condition| {
                 crate::compose::control::decision_read(condition)
-                    == Some((None, ast::PlayerFilterPrecedingAction::Performed))
+                    == Some((None, ast::ConditionPrecedingActionOutcome::Performed))
             }) {
                 return Err(unproved);
             }
@@ -456,24 +469,26 @@ pub(super) fn verify(
                 | ResolvedRef::AttachedTo(_) => {}
                 // CR 122.1, 603.2c: the counter operand reads the
                 // accounted group of permanents without announcing targets.
-                ResolvedRef::EventMembers(_) => {}
+                ResolvedRef::Past(Past::Event { .. }) => {}
                 // CR 601.2c: an earlier paragraph of the spell announced
                 // it; the step lowers it from that announced slot.
                 ResolvedRef::SpellTarget(_) => {}
+                // CR 608.2c: each part is proved as the step lowers.
+                ResolvedRef::Together(_) => {}
                 // CR 608.2c/h: affected and counted groups read no target.
-                ResolvedRef::LinkedResult(link)
-                    if link.role == StepResultRole::Group
+                ResolvedRef::Past(Past::Linked { of, .. })
+                    if matches!(**of, Past::Group(_))
                         && matches!(paths.object(path), Some(ast::ObjectRef::That(t)) if t.plural.is_some())
                         && matches!(path.rsplit_once('/'), Some((step,"on")) if matches!(paths.effect(step),Some(ast::Effect::PutCounters(_)))
                         ) => {}
-                ResolvedRef::LinkedResult(link)
-                    if link.role == StepResultRole::Group
+                ResolvedRef::Past(Past::Linked { of, .. })
+                    if matches!(**of, Past::Group(_))
                         && path.strip_suffix("/what").is_some_and(|step| {
                             matches!(paths.effect(step), Some(ast::Effect::GainAbilities(_)))
                         }) => {}
                 // CR 608.2c: an earlier step's named record supplies the
                 // operand, proved as the step lowers.
-                ResolvedRef::StepResult(_) => {}
+                ResolvedRef::Past(past) if past.own() => {}
                 // A member of a bound set has no last-known facts yet.
                 ResolvedRef::BoundVar(_) => {
                     return Err(unsupported(
@@ -531,11 +546,18 @@ pub(super) fn verify(
             || matches!(paths.player(path), Some(ast::PlayerRef::ChosenPlayer(_)))
             || path.strip_suffix("/to/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::MoveZone(movement))
-                    if matches!(movement.to.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+                    if matches!(movement.to.owner.as_deref(), Some(ast::ZoneRefOwner::ThatPlayer)))
             })
+            || (path.ends_with("/instruction/from/owner")
+                && matches!(
+                    paths.0.get(path),
+                    Some(ast::AbilityNode::ZoneOwner(
+                        ast::ZoneRefOwner::ThatPlayer
+                    ))
+                ))
             || path.strip_suffix("/library/owner").is_some_and(|step| {
                 matches!(paths.effect(step), Some(ast::Effect::ShuffleIntoLibrary(shuffled))
-                    if matches!(shuffled.library.owner.as_deref(), Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ThatPlayer)))
+                    if matches!(shuffled.library.owner.as_deref(), Some(ast::ZoneRefOwner::ThatPlayer)))
             })
             || path
                 .strip_suffix("/control")
@@ -577,8 +599,11 @@ pub(super) fn verify(
                 _ => None,
             })
         };
-        let announced = if named_player || modal_anaphor || set_other {
+        let announced = if named_player || set_other {
             occurrence()
+        } else if modal_anaphor {
+            // A choice made as it resolves is about what was announced before.
+            occurrence().or_else(|| paths.announced(path, targets))
         } else {
             paths.announced(path, targets).or_else(occurrence)
         };

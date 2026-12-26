@@ -19,18 +19,13 @@ pub(crate) fn keyword(grant: &ast::GainedAbility, block: u32) -> Result<keywords
     })
 }
 
-/// CR 113.10a, 611.2c: a resolving verb's quoted mana, activated or triggered
-/// grant, lowered at the block's site (`compose::resolving_quoted`).
-pub(super) fn quoted_grant(ability: &ast::Ability, verb: &str) -> Result<kir::Change, Failure> {
-    use crate::rules::statics::QuotedAbility;
-    let ability = match crate::compose::resolving_quoted(ability)? {
-        QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
-        QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
-        QuotedAbility::Mana(a) => kir::GrantedAbility::Mana(a),
-        QuotedAbility::Static(statics) => crate::rules::statics::held_keywords(statics)
-            .ok_or_else(|| step(verb, "quoted:static"))?,
-    };
-    Ok(kir::Change::GrantAbility { ability })
+/// CR 113.10a, 611.2c: what a resolving verb gives with one quote, lowered at
+/// the block's site (`compose::resolving_quoted`).
+pub(super) fn quoted_grant(ability: &ast::Ability) -> Result<Vec<kir::Change>, Failure> {
+    let given = crate::compose::resolving_quoted(ability)?;
+    Ok((given.into_iter())
+        .map(|ability| kir::Change::GrantAbility { ability })
+        .collect())
 }
 
 /// The keyword a grant names, when nothing outside it changes it.
@@ -62,7 +57,7 @@ pub(super) fn lower(
             return Err(operand("granted_ability", "keyword_choice:count"));
         }
         let announced = cx.program.targets.len();
-        let chooser = pilot_player(cx, &choice.who)?;
+        let chooser = cx.doer(&choice.who)?;
         return choices::choose_one(cx, chooser, announced, &choice.options, |cx, keyword| {
             let mut abilities = abilities.to_vec();
             abilities[at] = ast::GainedAbility::Keyword(Box::new(ast::GainedAbilityKeyword {
@@ -96,23 +91,17 @@ pub(super) fn lower(
                         .as_deref()
                         .is_some_and(crate::compose::costs::your_graveyard) =>
             {
-                let mut filter = each.filter.clone();
-                filter.zone = None;
                 SetExpr::Matching {
                     zone: kir::ZoneExpr::Graveyard {
                         of: PlayerExpr::you(cx.context),
                     },
-                    filter: crate::operands::lower_card_filter(&filter)?,
+                    filter: cx.zoned(&each.filter)?,
                 }
             }
             _ => return Err(operand("flashback_subject", variant(object))),
         };
-        return Ok(cx.act(Verb::GrantPlay {
-            what,
-            action: kir::PlayAction::Cast,
-            holder: kir::PlayHolder::You,
-            cost: Some(kir::PlayPrice::granted_flashback()),
-            spend: None,
+        return Ok(cx.act(Verb::Permit {
+            permit: kir::Permit::flashback(what, PlayerExpr::you(cx.context)),
             until: kir::Until::EndOfTurn,
         }));
     }
@@ -123,6 +112,7 @@ pub(super) fn lower(
         && instance(grant).is_ok_and(|k| keywords::alone(k) == Some(KeywordAbility::Suspend))
         && let Some(
             what @ SetExpr::Past {
+                of: kir::Past::Step { .. },
                 reached: Some(kir::ZoneExpr::Exile),
                 ..
             },
@@ -146,7 +136,7 @@ pub(super) fn lower(
     let (mut names, mut quoted, mut protection, mut fresh) = (Vec::new(), Vec::new(), None, None);
     for ability in abilities {
         if let ast::GainedAbility::Quoted(grant) = ability {
-            quoted.push(quoted_grant(&grant.ability, "gain-abilities")?);
+            quoted.extend(quoted_grant(&grant.ability)?);
         } else if let ast::GainedAbility::Keyword(grant) = ability
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from
@@ -175,7 +165,10 @@ pub(super) fn lower(
             None => named::live(cx, what)?,
             Some(_) => None,
         }
-        .map_or_else(|| object_recipient(cx, what), Ok),
+        .map_or_else(
+            || named::acts_on(cx, what, TargetRequirement::Permanent),
+            Ok,
+        ),
         // CR 611.2c, 608.2c: "they" is the set an earlier step captured.
         ast::EffectGainAbilitiesWhat::Recipient(_) => card_result::recipient_result(cx, what)
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
@@ -192,6 +185,15 @@ pub(super) fn lower(
             .collect(),
         until,
     ));
+    with_choice(cx, instruction, fresh)
+}
+
+/// CR 608.2d: one choice for the whole grant, to permanents or to players.
+pub(super) fn with_choice(
+    cx: &StepCx<'_>,
+    instruction: Instruction,
+    fresh: Option<(crate::compose::vars::BoundId<'_>, kir::ValueDomain)>,
+) -> Result<Instruction, Failure> {
     let Some((bound, kind)) = fresh else {
         return Ok(instruction);
     };
@@ -212,8 +214,8 @@ pub(super) fn lower(
 
 /// CR 702.16a: the qualities one protection grant names. "The color of your
 /// choice" binds `fresh`, chosen as the effect is applied (CR 608.2d).
-fn protection_changes<'v>(
-    vars: &'v crate::compose::vars::VarIds,
+pub(super) fn protection_changes<'v>(
+    vars: &'v crate::compose::vars::VarIds<'v>,
     from: &[ast::ProtectionScope],
     fresh: &mut Option<(crate::compose::vars::BoundId<'v>, kir::ValueDomain)>,
 ) -> Result<Vec<kir::Change>, Failure> {
@@ -230,21 +232,18 @@ fn protection_changes<'v>(
                         maximum: 1,
                         except: vec![],
                     },
-                    kir::Change::ColorProtection {
-                        colors: kir::ColorsValue::Chosen { of },
-                    },
+                    kir::ProtectionFrom::ChosenColors(of).grant(),
                 ),
                 Category::CardType => (
                     kir::ValueDomain::CardType {
                         among: kir::CardTypeName::ALL.to_vec(),
                     },
-                    kir::Change::QualityProtection {
-                        qualities: vec![kir::Pred(vec![kir::Atom::Chosen {
-                            what: kir::ValueKind::CardType,
-                            of,
-                            negated: false,
-                        }])],
-                    },
+                    kir::ProtectionFrom::Qualities(vec![kir::Pred(vec![kir::Atom::Chosen {
+                        what: kir::ValueKind::CardType,
+                        of,
+                        negated: false,
+                    }])])
+                    .grant(),
                 ),
             };
             *fresh = Some((bound, kind));
@@ -254,22 +253,4 @@ fn protection_changes<'v>(
             .map(|p| p.changes())
             .map_err(|reason| operand("granted_protection", reason)),
     }
-}
-
-fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    Ok(if is_set(what) {
-        referent::board_set(cx, what)?
-    } else if crate::references::names_source(what) && cx.context != Context::Spell {
-        SetExpr::source()
-    } else if let Some(set) = card_result::counted_group(cx, what) {
-        set
-    } else if let Some(set) = card_result::linked_capture(cx, crate::references::object(what)) {
-        set
-    } else if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
-        SetExpr::One { object }
-    } else if let Some(set) = referent::pronoun(cx, what)? {
-        set
-    } else {
-        printed_set(cx, what, TargetRequirement::Permanent)?
-    })
 }

@@ -262,9 +262,11 @@ fn damage_source_facts(
             let controller = facts.controller;
             (facts, controller)
         }
-        // CR 608.2h: the permanent an earlier step left, or as it last was.
-        Ref::Past {
-            of: Past::Kept { .. },
+        // CR 608.2h: the permanent an earlier step left, or the one the source
+        // is attached to, or as it last was.
+        Ref::AttachedTo
+        | Ref::Past {
+            of: Past::Step { .. },
             role: StepRole::Objects,
             ..
         } => {
@@ -568,6 +570,13 @@ fn propose_evaluated_damage(
         members,
         sources: source_members,
     } = rows;
+    let unpreventable = matches!(
+        txn.node_at(&task)?.0.verb(),
+        Some(Verb::Damage {
+            unpreventable: true,
+            ..
+        })
+    );
     let mut handles = Vec::with_capacity(sources.len());
     for (source, _) in &sources {
         handles.push(txn.damage_source_handles(source)?);
@@ -593,6 +602,7 @@ fn propose_evaluated_damage(
                 original_amount: amount.clone(),
                 amount: amount.clone(),
                 applied: vec![],
+                unpreventable,
             }
         })
         .collect();
@@ -633,6 +643,19 @@ fn complete_evaluated_damage(
     let [receipt] = batch.occurrences.as_slice() else {
         return Err("unexpected kernel damage receipt".into());
     };
+    // CR 614.9: saved rows precede replacements. Several sources can
+    // name the same recipient, whose combined excess is on its last hit.
+    let named = match &task.stage {
+        Stage::Step(StepProgress::Damage { recipients, .. }) => recipients
+            .first()
+            .filter(|first| {
+                recipients
+                    .iter()
+                    .all(|row| row.recipient == first.recipient)
+            })
+            .map(|first| first.recipient),
+        _ => None,
+    };
     let mut result = StepResult {
         events: vec![receipt.id.clone()],
         amount: Some(Quantity::zero()),
@@ -654,6 +677,9 @@ fn complete_evaluated_damage(
                 }
             }
             DamageRecipient::Permanent { object } => {
+                if named == Some(TargetEntity::Object { object }) {
+                    result.named_excess.add(&damage.excess);
+                }
                 if !result.objects.iter().any(|o| o.prior == object) {
                     result.objects.push(ResultObject {
                         components: Vec::new(),
@@ -785,6 +811,9 @@ fn validate_evaluated_damage(
     let Frame::Kernel { task } = txn.saved_frame(resume)? else {
         return Err("missing kernel damage task".into());
     };
+    if let Stage::Step(StepProgress::Fight { fighters }) = &task.stage {
+        return super::fight::validate(txn, tx, cause, task, fighters);
+    }
     let Stage::Step(StepProgress::Damage {
         amounts,
         members,
@@ -795,7 +824,8 @@ fn validate_evaluated_damage(
         return Err("kernel damage task is not dealing damage".into());
     };
     let (node, block) = txn.node_at(task)?;
-    let Some((_, Evaluated::Damage { source, hits })) = node.verb().and_then(Verb::evaluated)
+    let Some((_, Evaluated::Damage { source, hits })) =
+        node.verb().and_then(|verb| verb.row().evaluated)
     else {
         return Err("kernel damage task does not name damage".into());
     };

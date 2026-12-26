@@ -17,7 +17,7 @@ pub struct TargetUpdateId {
 pub struct TargetUpdate {
     affected: StackId,
     previous: Option<TargetUpdateId>,
-    issuer_fact: Box<ObjectBefore>,
+    issuer_fact: Option<Box<ObjectBefore>>,
     issuer_modes: Option<u8>,
     issuer_costs: Option<Vec<ChosenOption>>,
     /// The issuing ability; absent for a spell.
@@ -25,7 +25,7 @@ pub struct TargetUpdate {
     issuer_ability: Option<Box<StackAbility>>,
     source_block: u32,
     /// A spell's own facts; an ability's source's facts.
-    affected_fact: Box<ObjectBefore>,
+    affected_fact: Option<Box<ObjectBefore>>,
     /// CR 603.3a, 707.10: the affected entry's controller at the change.
     affected_controller: PlayerId,
     /// The changed ability; absent for a spell.
@@ -117,7 +117,7 @@ fn retarget_operand<'a>(
     let Some(Verb::RetargetStackObject { what, mode }) = node.verb() else {
         return Err("missing retarget instruction".into());
     };
-    if frame.procedure.is_some() || !matches!(what, Ref::Target { .. }) {
+    if !matches!(what, Ref::Target { .. }) {
         return Err("retarget instruction does not own the resolution".into());
     }
     Ok((txn.stack_operand(frame, *what)?, *mode))
@@ -311,15 +311,22 @@ fn commit_target_update(
         issuer: frame.stack_id,
         cursor: frame.cursor,
     };
+    // An emblem is identified by the grant and ability index in StackKind.
+    // Only a physical source also has object facts (CR 113.7a, 309.4c).
+    let source = |row: &StackInstance| {
+        row.source
+            .map(|_| txn.source_facts(row).map(Box::new))
+            .transpose()
+    };
     let update = TargetUpdate {
         affected,
         previous,
-        issuer_fact: Box::new(txn.source_facts(issuer)?),
+        issuer_fact: source(issuer)?,
         issuer_modes: issuer.declaration.modes,
         issuer_costs: issuer.declaration.options.clone(),
         issuer_ability: StackAbility::of(issuer),
         source_block,
-        affected_fact: Box::new(txn.source_facts(entry)?),
+        affected_fact: source(entry)?,
         affected_controller: actor,
         affected_ability: StackAbility::of(entry),
         before,
@@ -391,7 +398,13 @@ pub(in crate::engine) fn valid_target_update(
     player: PlayerId,
     update: &TargetUpdate,
 ) -> Result<bool, String> {
-    for fact in [&update.issuer_fact, &update.affected_fact] {
+    for fact in [
+        update.issuer_fact.as_deref(),
+        update.affected_fact.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
         txn.validate_fact_identity(fact)?;
     }
     if update.affected >= id.issuer
@@ -399,18 +412,13 @@ pub(in crate::engine) fn valid_target_update(
         || update.stack_limit.0 > txn.state.rules.next_stack_id
         || update.before.targets.count() != update.after.count()
         || update.before.targets == update.after
-        || update.issuer_ability.is_none()
-            && (update.issuer_fact.controller != player || update.issuer_fact.zone != Zone::Stack)
-        || update.affected_ability.is_none()
-            && (update.affected_fact.zone != Zone::Stack
-                || update.affected_fact.controller != update.affected_controller)
     {
         return Ok(false);
     }
     let at = match receipt_program(
         txn,
         id.issuer,
-        &update.issuer_fact,
+        update.issuer_fact.as_deref(),
         update.issuer_ability.as_deref(),
         update.issuer_modes,
         update.issuer_costs.as_deref(),
@@ -443,13 +451,13 @@ pub(in crate::engine) fn valid_target_update(
     if !invocation_matches(
         txn,
         id.issuer,
-        &update.issuer_fact,
+        update.issuer_fact.as_deref(),
         player,
         update.issuer_ability.as_deref(),
     ) || !invocation_matches(
         txn,
         update.affected,
-        &update.affected_fact,
+        update.affected_fact.as_deref(),
         update.affected_controller,
         update.affected_ability.as_deref(),
     ) {
@@ -478,7 +486,8 @@ pub(in crate::engine) fn valid_target_update(
             expected.targets.clone_from(&prior_update.after);
             if update.previous != Some(prior_id)
                 || expected != update.before
-                || prior_update.affected_fact.object != update.affected_fact.object
+                || prior_update.affected_fact.as_ref().map(|f| f.object)
+                    != update.affected_fact.as_ref().map(|f| f.object)
                 || prior_update.affected_controller != update.affected_controller
                 || prior_update.affected_ability != update.affected_ability
             {
@@ -506,7 +515,7 @@ pub(in crate::engine) fn valid_target_update(
     let program = receipt_program(
         txn,
         update.affected,
-        &update.affected_fact,
+        update.affected_fact.as_deref(),
         update.affected_ability.as_deref(),
         update.before.declaration.modes,
         update.before.declaration.options.as_deref(),
@@ -573,21 +582,16 @@ pub(in crate::engine) fn valid_target_update(
 fn receipt_program<'a>(
     txn: &'a RulesTxn,
     id: StackId,
-    fact: &ObjectBefore,
+    fact: Option<&ObjectBefore>,
     ability: Option<&'a StackAbility>,
     modes: Option<u8>,
     costs: Option<&'a [ChosenOption]>,
 ) -> Result<Option<&'a SpellProgram>, String> {
     let Some(ability) = ability else {
-        let definition = txn.fact_definition(fact)?;
+        let definition = txn.fact_definition(fact.ok_or("spell without source facts")?)?;
         return state::spell_program(definition, modes, costs.unwrap_or_default()).map(Some);
     };
-    match state::ability_program(
-        txn,
-        &ability.kind,
-        ability.key.ok_or("retargeted ability has no values key")?,
-        modes,
-    ) {
+    match state::ability_program(txn, &ability.kind, ability.key, modes) {
         Ok(program) => Ok(Some(program)),
         Err(_)
             if txn.entry(id).is_err()
@@ -613,11 +617,15 @@ fn receipt_program<'a>(
 fn invocation_matches(
     txn: &RulesTxn,
     id: StackId,
-    fact: &ObjectBefore,
+    fact: Option<&ObjectBefore>,
     controller: PlayerId,
     ability: Option<&StackAbility>,
 ) -> bool {
     let Some(ability) = ability else {
+        let Some(fact) = fact.filter(|f| f.zone == Zone::Stack && f.controller == controller)
+        else {
+            return false;
+        };
         if let Ok(entry) = txn.entry(id) {
             return entry.kind.is_spell()
                 && entry.source == Some(fact.object)
@@ -630,9 +638,30 @@ fn invocation_matches(
             matches!(token.spec, TokenTemplate::SpellCopy { stack_id, .. } if stack_id == id)
         });
     };
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::Emblem { emblem, index },
+        ..
+    } = ability.kind
+    {
+        if fact.is_some()
+            || ability.key.is_some()
+            || txn
+                .validate_emblem_registration(
+                    &ability.kind,
+                    emblem,
+                    index,
+                    ability.copy_of.unwrap_or(controller),
+                )
+                .is_err()
+        {
+            return false;
+        }
+    } else if fact.is_none() {
+        return false;
+    }
     if let Ok(entry) = txn.entry(id) {
         return ability.names(entry)
-            && entry.source == Some(fact.object)
+            && entry.source == fact.map(|f| f.object)
             && entry.controller == controller
             && txn.stack_entry_complete(entry);
     }

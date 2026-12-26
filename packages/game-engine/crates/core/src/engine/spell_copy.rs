@@ -49,6 +49,7 @@ pub(super) fn copies_event_spell(program: &SpellProgram) -> bool {
 /// The choices copied under CR 707.10, including the object a resolution
 /// can read from the original sacrifice cost. Cast and mana receipts belong
 /// to the original invocation.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpellAnnouncement {
@@ -56,6 +57,7 @@ pub struct SpellAnnouncement {
     pub targets: Picks,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyProgress {
@@ -235,7 +237,7 @@ fn place_spell_copies(
                     card,
                     controller,
                     tokens::TokenIdentity {
-                        source: *original,
+                        source: Some(*original),
                         origin: None,
                         replaced_by: None,
                         spec: TokenTemplate::SpellCopy {
@@ -362,6 +364,7 @@ impl Copies<'_> {
         let entry = self.ability();
         Targeting {
             controller: self.copier,
+            spell: entry.is_none(),
             characteristics: Some(std::borrow::Cow::Borrowed(self.characteristics())),
             source: entry.and_then(|entry| entry.source),
             // CR 707.10: whoever puts a copy of a spell on the stack owns it.

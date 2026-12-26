@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Amount, Asker, Cond as KirCond, CostN};
+use mtg_contracts::kir::{Amount, Asker, Cond as KirCond, CostN, SpellRuleGift};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,16 +19,64 @@ impl AnnouncementOrigin {
 /// incarnation through control changes. A zone change creates a new object;
 /// a transformed permanent's other face has its own abilities (CR 712.15).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationUse {
     pub source: ObjectId,
     /// CR 113.7a: the values the ability was activated from.
     pub key: copiable_identity::ValuesKey,
-    pub ability: u32,
+    pub ability: UsedAbility,
+    /// CR 602.5c: earlier grants through which the ability was borrowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lenders: Vec<ability_layers::GrantKey>,
     /// CR 602.5b: the zero-based use of a limited ability.
     #[serde(default, skip_serializing_if = "is_zero_use")]
     pub nth: u32,
+}
+
+/// Which ability of its face an activation used.
+#[mtg_de::via_value]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "list", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UsedAbility {
+    Activated { index: u32 },
+    Mana { index: u32 },
+    Given { grant: ability_layers::GrantKey },
+}
+
+impl ActivationUse {
+    /// The recorded instance, even if the cost changed what is lent.
+    fn announced(
+        source: ObjectId,
+        key: copiable_identity::ValuesKey,
+        kind: &StackKind,
+    ) -> Option<Self> {
+        let mut first = Self::first(source, (key, kind.used_activation()?))?;
+        first
+            .lenders
+            .extend_from_slice(kind.lenders().get(1..).unwrap_or_default());
+        Some(first)
+    }
+
+    /// The first use of the stack ability `origin` names on its face
+    /// (`activated_origin`) by `source`; none for a copy exception's.
+    pub(super) fn first(
+        source: ObjectId,
+        (key, ability): (copiable_identity::ValuesKey, ability_layers::ActivatedKey),
+    ) -> Option<Self> {
+        let ability = match ability {
+            ActivatedAbilityIdentity::Printed { index } => UsedAbility::Activated { index },
+            ActivatedAbilityIdentity::Granted { grant } => UsedAbility::Given { grant },
+            _ => return None,
+        };
+        Some(Self {
+            source,
+            key,
+            ability,
+            lenders: vec![],
+            nth: 0,
+        })
+    }
 }
 
 fn is_zero_use(n: &u32) -> bool {
@@ -102,16 +150,36 @@ impl RulesTxn {
         activation_restriction_allows(self, player, source, ability, restriction)
     }
 
-    /// CR 602.5b: completed activations of one ability of this incarnation's
-    /// values, within its limit's time.
-    #[inline]
-    pub(super) fn activation_use_count(
+    /// CR 602.5c: the first use of this grant, tied to its text and lender.
+    pub(super) fn first_granted_use(
         &self,
         source: ObjectId,
-        key: copiable_identity::ValuesKey,
-        ability: u32,
-    ) -> u32 {
-        activation_use_count(self, source, key, ability)
+        grant: ability_layers::GrantKey,
+    ) -> Result<ActivationUse, String> {
+        let (key, mut grant) = ability_layers::grant_origin(self, grant)?;
+        let lenders = ability_layers::lending_chain(self, source, &mut grant)?;
+        Ok(ActivationUse {
+            source,
+            key,
+            ability: UsedAbility::Given { grant },
+            lenders,
+            nth: 0,
+        })
+    }
+
+    /// CR 602.5b: how often the ability of the use `first` was activated
+    /// while its limit counts.
+    pub(super) fn activation_use_count(&self, first: ActivationUse) -> u32 {
+        use_rows(self, first).count() as u32
+    }
+
+    /// The row the ability's next activation writes. A reversed use leaves
+    /// its number free, which the next one takes.
+    pub(super) fn next_activation_use(&self, first: ActivationUse) -> ActivationUse {
+        let taken =
+            (use_rows(self, first.clone()).zip(0..)).take_while(|(row, nth)| row.nth == *nth);
+        let nth = taken.count() as u32;
+        ActivationUse { nth, ..first }
     }
 
     #[inline]
@@ -119,13 +187,10 @@ impl RulesTxn {
         validate_activation_uses(self)
     }
 
+    /// The limit of the ability `used` counts (CR 602.5b).
     #[inline]
-    pub(super) fn activation_limit(
-        &self,
-        source: copiable_identity::ValuesKey,
-        ability: u32,
-    ) -> Result<Option<Limit>, String> {
-        activation_limit(self, source, ability)
+    pub(super) fn activation_limit(&self, used: &ActivationUse) -> Option<Limit> {
+        activation_limit(self, used)
     }
 
     /// CR 601.2i, 602.2b, 602.5b: only a successfully completed activation
@@ -338,86 +403,59 @@ fn activation_restriction_allows(
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.limit.is_none_or(|limit| {
-            // Use rows are keyed by the defining values and printed index
-            // (CR 602.5b, 707.9a).
-            txn.activated_origin(source, ability)
-                .is_ok_and(|(key, stacked)| {
-                    stacked.printed_index().is_some_and(|index| {
-                        txn.activation_use_count(source, key, index) < limit.uses()
-                    })
-                })
+            let first = match ability {
+                ActivatedAbilityIdentity::Granted { grant } => {
+                    txn.first_granted_use(source, grant).ok()
+                }
+                _ => txn
+                    .activated_origin(source, ability)
+                    .ok()
+                    .and_then(|origin| ActivationUse::first(source, origin)),
+            };
+            first.is_some_and(|first| txn.activation_use_count(first) < limit.uses())
         })
 }
-fn activation_use_count(
-    txn: &RulesTxn,
-    source: ObjectId,
-    key: copiable_identity::ValuesKey,
-    ability: u32,
-) -> u32 {
-    let uses = txn
-        .state
-        .rules
-        .activation_uses
-        .iter()
-        .filter(|k| k.source == source && k.key == key && k.ability == ability)
-        .count();
-    u32::try_from(uses).unwrap_or(u32::MAX)
+/// The rows of the same ability as `first`, in order.
+fn use_rows(txn: &RulesTxn, first: ActivationUse) -> impl Iterator<Item = &ActivationUse> {
+    let last = ActivationUse {
+        nth: u32::MAX,
+        ..first.clone()
+    };
+    txn.state.rules.activation_uses.range(first..=last)
 }
 fn validate_activation_uses(txn: &RulesTxn) -> Result<(), String> {
-    for key in &txn.state.rules.activation_uses {
-        // Uses are numbered from zero without gaps, below the limit.
-        let earlier = key.nth.checked_sub(1).is_none_or(|nth| {
-            txn.state
-                .rules
-                .activation_uses
-                .contains(&ActivationUse { nth, ..*key })
-        });
-        if txn.current(key.source)?.zone != Zone::Battlefield
-            || !earlier
-            || txn
-                .activation_limit(key.key, key.ability)?
-                .is_none_or(|limit| key.nth >= limit.uses())
-        {
+    for used in &txn.state.rules.activation_uses {
+        if txn.current(used.source)?.zone != Zone::Battlefield || !within_limit(txn, used) {
             return Err("snapshot activation use invariant".into());
         }
     }
     Ok(())
 }
-pub(super) fn activation_limit(
-    txn: &RulesTxn,
-    source: copiable_identity::ValuesKey,
-    ability: u32,
-) -> Result<Option<Limit>, String> {
-    Ok(txn
-        .face_definition(source)?
-        .activated
-        .get(ability as usize)
-        .ok_or("missing limited activation slot")?
-        .limit())
+/// Whether a saved use names a limited ability and one of its counted uses.
+pub(super) fn within_limit(txn: &RulesTxn, used: &ActivationUse) -> bool {
+    (txn.activation_limit(used)).is_some_and(|limit| used.nth < limit.uses())
+}
+fn activation_limit(txn: &RulesTxn, used: &ActivationUse) -> Option<Limit> {
+    let face = txn.face_definition(used.key).ok()?;
+    match used.ability {
+        UsedAbility::Activated { index } => face.activated.get(index as usize)?.limit(),
+        UsedAbility::Mana { index } => face.mana_abilities.get(index as usize)?.limit,
+        // CR 113.7a: read from the grant, so what gave it can be gone.
+        UsedAbility::Given { grant } => match crate::query::granted_ability(face, &grant).ok()? {
+            ability_layers::GrantedRef::Activated(ability) => ability.limit(),
+            ability_layers::GrantedRef::Mana(ability) => ability.limit,
+            _ => None,
+        },
+    }
 }
 /// CR 602.5b, 702.177a: what "once each turn" counted is over; "only once"
 /// lasts as long as the object.
 pub(super) fn end_turn_uses(txn: &mut RulesTxn) {
-    let once = |limit| limit == Some(Limit::Once {});
-    let ended = |txn: &RulesTxn, k: &ActivationUse| {
-        !once(txn.activation_limit(k.key, k.ability).ok().flatten())
-    };
-    if txn
-        .state
-        .rules
-        .activation_uses
-        .iter()
-        .any(|k| ended(txn, k))
-    {
+    let ended = |txn: &RulesTxn, used: &_| txn.activation_limit(used) != Some(Limit::Once {});
+    if (txn.state.rules.activation_uses.iter()).any(|used| ended(txn, used)) {
         let mut uses = std::mem::take(&mut txn.rules_mut().activation_uses);
-        uses.retain(|k| !ended(txn, k));
+        uses.retain(|used| !ended(txn, used));
         txn.rules_mut().activation_uses = uses;
-    }
-    let ended = |txn: &RulesTxn, k: &mana_permanents::ManaAbilityUse| !once(txn.mana_limit(k));
-    if (txn.state.rules.mana_ability_uses.iter()).any(|k| ended(txn, k)) {
-        let mut uses = std::mem::take(&mut txn.rules_mut().mana_ability_uses);
-        uses.retain(|k| !ended(txn, k));
-        txn.rules_mut().mana_ability_uses = uses;
     }
 }
 
@@ -426,29 +464,33 @@ pub(super) fn install_use(
     txn: &mut RulesTxn,
     source: ObjectId,
     ability: mtg_view::LimitedAbilityId,
+    grant: Option<ability_layers::GrantKey>,
 ) -> Result<(), String> {
     use mtg_view::LimitedAbilityId;
     let named = match ability {
-        LimitedAbilityId::Mana { index } => {
-            let used = txn.mana_use_key(source, mana_permanents::ManaSlot::Printed(index))?;
-            let uses = txn.mana_limit(&used).map_or(1, |limit| limit.uses());
-            for nth in 0..uses {
-                let used = mana_permanents::ManaAbilityUse { nth, ..used };
-                txn.rules_mut().mana_ability_uses.insert(used);
-            }
+        LimitedAbilityId::Granted { .. } => {
+            let first = txn.first_granted_use(source, grant.ok_or("unlisted grant")?)?;
+            txn.rules_mut().activation_uses.insert(first);
             return Ok(());
         }
+        LimitedAbilityId::Mana { index } => {
+            let first = txn.first_mana_use(source, mana_permanents::ManaSlot::Printed(index))?;
+            let uses = txn.activation_limit(&first).map_or(1, Limit::uses);
+            let rows = (0..uses).map(|nth| ActivationUse {
+                nth,
+                ..first.clone()
+            });
+            txn.rules_mut().activation_uses.extend(rows);
+            return Ok(());
+        }
+        // The world has the modes this keeps with its other choices.
+        LimitedAbilityId::Mode { .. } => return Ok(()),
         LimitedAbilityId::Activated { index } => ActivatedAbilityIdentity::Printed { index },
         LimitedAbilityId::Gained { index } => ActivatedAbilityIdentity::Gained { index },
     };
-    let (key, origin) = txn.activated_origin(source, named)?;
-    let ability = origin.printed_index().ok_or("unprinted limited ability")?;
-    txn.rules_mut().activation_uses.insert(ActivationUse {
-        source,
-        key,
-        ability,
-        nth: 0,
-    });
+    let first = ActivationUse::first(source, txn.activated_origin(source, named)?);
+    let first = first.ok_or("an exception's ability has no limit")?;
+    txn.rules_mut().activation_uses.insert(first);
     Ok(())
 }
 
@@ -468,22 +510,17 @@ fn record_ability_activated(
         .ok_or("missing activated source facts")?
         .zone;
     let payment = chosen_cost::contribution::record(txn, entry, ability)?;
+    let first = ActivationUse::announced(source, key, &entry.kind);
     modal::keep_activated_modes(txn)?;
-    if let Some(index) = ability.printed_index()
-        && let Some(limit) = txn.activation_limit(key, index)?
+    if let Some(first) = first
+        && let Some(limit) = txn.activation_limit(&first)
         && txn.current(source).is_ok()
     {
-        let nth = txn.activation_use_count(source, key, index);
-        if nth >= limit.uses()
-            || !txn.rules_mut().activation_uses.insert(ActivationUse {
-                source,
-                key,
-                ability: index,
-                nth,
-            })
-        {
+        let next = txn.next_activation_use(first);
+        if next.nth >= limit.uses() {
             return Err("activation limit already used".into());
         }
+        txn.rules_mut().activation_uses.insert(next);
     }
     txn.count_ability_use(stack_id, mtg_contracts::kir::UseMade::Activated)?;
     // CR 602.2b: count completed activations, even if a cost moved the
@@ -546,6 +583,17 @@ fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: Obje
 /// CR 601.2c, 602.2b: a number of targets announced as zero has nothing to
 /// ask: the empty choice is made here, and the frame is the one after it.
 pub(super) fn target_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, String> {
+    // CR 601.2b-c, 602.2b, 734.1: a proposal can have targets before X
+    // is known but none at the announced value. Reverse the attempt before
+    // asking for an impossible choice or paying any costs.
+    let entry = txn.top()?;
+    if entry.declaration.x.is_some()
+        && !txn.has_required_targets(txn.program()?, &targets::Targeting::entry(txn, entry))?
+    {
+        let undo = cast.undo_mana;
+        txn.reverse_cast(cast, "no legal targets for announced X", undo)?;
+        return Ok(txn.state.rules.frame.clone());
+    }
     let frame = Frame::Targets { cast: cast.clone() };
     if !txn.announces_no_targets()? {
         return Ok(frame);
@@ -616,6 +664,22 @@ fn stamp_loyalty_use(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String>
         .loyalty_used_turn = Some(turn);
     Ok(())
 }
+/// CR 113.7a: a borrowed program is read from its printed ability or
+/// underlying grant even after its lender has left.
+fn borrowed_program(
+    grant: ability_layers::GrantKey,
+) -> Result<ability_layers::ActivatedKey, String> {
+    Ok(match ability_layers::quoted_origin(grant)? {
+        ability_layers::GrantKey::Borrowed {
+            position: mtg_view::BorrowedPosition::Activated { index },
+            ..
+        } => ActivatedAbilityIdentity::Printed { index },
+        grant @ (ability_layers::GrantKey::Static { .. }
+        | ability_layers::GrantKey::Effect { .. }) => ActivatedAbilityIdentity::Granted { grant },
+        _ => return Err("borrowed activation has no program".into()),
+    })
+}
+
 fn announce_ability(
     txn: &mut RulesTxn,
     player: PlayerId,
@@ -632,7 +696,18 @@ fn announce_ability(
     txn.validate_activation(player, object, ability)?;
     // CR 602.5: the condition is read once, as the activation begins,
     // from the values that define the ability (CR 113.7a, 707.9a).
-    let (defining, stacked) = txn.activated_origin(object, ability)?;
+    let (defining, origin) = txn.activated_origin(object, ability)?;
+    let (stacked, borrowed) = match origin {
+        ActivatedAbilityIdentity::Granted {
+            grant: grant @ ability_layers::GrantKey::Borrowed { .. },
+        } => {
+            let mut grant = grant;
+            let mut chain = ability_layers::lending_chain(txn, object, &mut grant)?;
+            chain.insert(0, grant);
+            (borrowed_program(grant)?, chain)
+        }
+        _ => (origin, vec![]),
+    };
     let condition = txn
         .activated_condition(defining, stacked)?
         .map(|c| txn.activation_condition_check(player, object, &c))
@@ -643,7 +718,7 @@ fn announce_ability(
     // borrowed one is printed on the card `defining` names (CR 607.2a).
     let grantor = match stacked.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: ability_layers::grant_origin(txn, *grant)?.0,
+            key: defining,
             grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
@@ -677,6 +752,7 @@ fn announce_ability(
     };
     let kind = StackKind::Activated {
         ability: stacked,
+        borrowed,
         grantor,
         source_handles,
         condition,
@@ -751,9 +827,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
     // "Remove all" leaves nothing to ask, nor does the X announced.
     let entry = txn.top()?;
     let count = match activated.cost().terms.picked_removal() {
-        Some((kind, CostN::All)) => {
-            Some(txn.counter_removal_balance(entry.controller, entry.source_id()?, kind)?)
-        }
+        Some((kind, CostN::All)) => Some(txn.counter_removal_balance(entry.source_id()?, kind)?),
         Some((_, CostN::X)) => entry.declaration.x.clone(),
         _ => None,
     };
@@ -847,6 +921,16 @@ fn validate_activated_entry(
     if !ability_layers::valid_grant_record(txn, ability.granted().copied(), record) {
         return Err("snapshot granted activation grantor invariant".into());
     }
+    if let Some(&grant) = entry.kind.lenders().first()
+        && (!entry
+            .kind
+            .lenders()
+            .iter()
+            .all(|g| matches!(g, ability_layers::GrantKey::Borrowed { parent: None, .. }))
+            || borrowed_program(grant)? != ability)
+    {
+        return Err("snapshot borrowed activation invariant".into());
+    }
     let activated = txn.entry_activated(entry)?;
     // CR 707.10: a copy was not activated; it pays nothing and uses nothing,
     // and its activating player is the original's.
@@ -880,9 +964,8 @@ fn validate_activated_entry(
     {
         let source = entry.source_id()?;
         let key = entry.program_key()?;
-        let uses = ability
-            .printed_index()
-            .map_or(0, |index| txn.activation_use_count(source, key, index));
+        let uses = ActivationUse::announced(source, key, &entry.kind)
+            .map_or(0, |first| txn.activation_use_count(first));
         // Every paid activation of this ability still on the stack
         // recorded one use; resolved ones may account for the rest.
         let paid_waiting = txn
@@ -896,6 +979,7 @@ fn validate_activated_entry(
                     && e.source == entry.source
                     && e.source_key == entry.source_key
                     && e.kind.activated() == Some(ability)
+                    && e.kind.lenders() == entry.kind.lenders()
             })
             .count();
         let paid_waiting = u32::try_from(paid_waiting).unwrap_or(u32::MAX);
@@ -1174,16 +1258,10 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
         let d = txn.stack_definition(entry)?;
-        let consistent = if resolution_cast
-            || cast.permission == Some(casting::PlayPermissionId::Prepare)
-        {
+        let consistent = if cast.permission.is_some() {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
-            // CR 108.3, 601.3: `valid_stack_play_permission` checks that the
-            // permission covers this card.
-            let granted_exile = cast.from == Zone::Exile
-                && (entry.permission()).is_some_and(casting::PlayPermissionId::names_exiled_cards);
-            (entry.controller == owner || granted_exile)
+            entry.controller == owner
                 && (!transformed_back || matches!(cast.from, Zone::Graveyard { .. }))
                 && match cast.from {
                     Zone::Hand { owner: from } => from == owner,
@@ -1197,16 +1275,9 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                                 .is_some()
                     }
                     Zone::Graveyard { owner: from } => {
-                        from == owner && {
-                            if cast.permission.is_some() {
-                                !transformed_back && txn.valid_stack_play_permission(entry)?
-                            } else {
-                                d.can_cast_from_graveyard() || transformed_back
-                            }
-                        }
+                        from == owner && (d.can_cast_from_graveyard() || transformed_back)
                     }
-                    Zone::Exile | Zone::Library { .. } => txn.valid_stack_play_permission(entry)?,
-                    Zone::Battlefield | Zone::Stack => false,
+                    Zone::Exile | Zone::Library { .. } | Zone::Battlefield | Zone::Stack => false,
                 }
         };
         if !consistent || !casting::allows_cast_origin(entry.source_id()?.face, d, cast.from) {
@@ -1230,7 +1301,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     let departure_consistent = match entry.departure {
         StackDeparture::ExileInsteadOfGraveyard => {
             entry.kind.is_spell()
-                && (resolution_cast || casting::exiles_instead(txn, entry))
+                && casting::exiles_instead(txn, entry)?
                 && txn.printed_departure(entry) == StackDeparture::Unchanged
         }
         printed => printed == txn.printed_departure(entry),
@@ -1297,9 +1368,9 @@ fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
         .as_ref()
         .is_some_and(|cast| cast.mana_uncounterable)
         || txn.state.rules.effects.iter().any(|e| {
-            matches!(&e.kind, ResolvedEffectKind::SpellRule { gives, spent_by, .. }
-                if *spent_by == Some(entry.id)
-                    && matches!(gives, SpellGift::CantBeCountered))
+            e.spent_by() == Some(entry.id)
+                && (e.spell_rule())
+                    .is_some_and(|(rule, _)| rule.gives == SpellRuleGift::CantBeCountered)
         })
         || txn.has_uncounterable_static(entry.source_id()?, entry.controller)?)
 }

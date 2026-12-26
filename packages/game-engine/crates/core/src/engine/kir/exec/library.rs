@@ -1,55 +1,31 @@
-//! Shared library search bounds, battlefield entry and hidden projection.
-//! CR 401.2, 701.23a: a search offers matching cards in object order,
-//! independent of library position. Only its chooser sees the searched
-//! library. Entry questions and commits share the same rules transactions
+//! Battlefield entry and private looks at a library's top.
+//! Entry questions and commits share the same rules transactions
 //! as evaluated moves (CR 303.4f-g, 614.1c, 614.12).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! - `entry`: battlefield entry hosts, entry question offers/answers/validation, and group commits.
-//! - `search_group`: grouped library-search offer and answer rules.
 use super::super::*;
 use mtg_contracts::Keyword;
-use mtg_contracts::kir::{CounterKind, SearchGroup, SearchSpec};
+use mtg_contracts::kir::CounterKind;
 
 mod entry;
-mod search_group;
 
 pub(crate) use entry::EntryTerms;
 
-/// The bounds of a search: the cards that may be found, in object order, and
-/// how many must and may be found (CR 701.23b, d).
-pub(in crate::engine) struct SearchBounds {
-    pub candidates: Vec<ObjectId>,
-    pub minimum: usize,
-    pub maximum: usize,
-    /// The number of cards in the searched library.
-    pub library: usize,
-}
-
-impl SearchBounds {
-    /// CR 701.23a: the searcher looks at every card of a non-empty library,
-    /// even when none matches. Only a search that must find every card,
-    /// including an empty library, has nothing to decide.
-    pub fn needs_choice(&self) -> bool {
-        self.library > 0
-            && (self.minimum < self.candidates.len() || self.candidates.len() < self.library)
-    }
-}
-
-/// What a battlefield search asks next (CR 303.4f, 614.1c). A token copy
+/// What an arrival asks next (CR 303.4f, 614.1c). A token copy
 /// asks the same questions while it is created (CR 614.12a, 707.5).
 #[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "question", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryQuestion {
-    /// The host a found Aura enters attached to.
+    /// The host a entering Aura enters attached to.
     Attach {
         aura: ObjectId,
         hosts: Vec<AttachmentHost>,
     },
-    /// Whether to pay a found entrant's entry life cost.
+    /// Whether to pay an entrant's entry life cost.
     Pay { entrant: ObjectId },
-    /// Which hand card, if any, to reveal for a found entrant.
+    /// Which hand card, if any, to reveal for an entrant.
     Reveal {
         entrant: ObjectId,
         cards: Vec<ObjectId>,
@@ -74,8 +50,22 @@ pub enum EntryQuestion {
     /// CR 508.4: what an entrant put onto the battlefield attacking attacks.
     Attack {
         entrant: ObjectId,
+        /// The token being created; none for a card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<AttackingToken>,
         defenders: Vec<AttackDefender>,
     },
+}
+
+/// A token that enters attacking, as its creator is asked about it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttackingToken {
+    /// None for a copy of a face-down permanent (CR 708.2a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its place among those created with it.
+    pub place: mtg_view::TokenOf,
 }
 
 /// The answer to one [`EntryQuestion`].
@@ -95,48 +85,10 @@ pub enum EntryAnswer {
 pub(in crate::engine) type EntryReveals = Vec<(ObjectId, Option<ObjectId>)>;
 
 impl RulesTxn {
-    /// CR 701.23a-d: the cards of `player`'s library matching the search's
-    /// printed characteristics, and the found-card bounds.
-    #[inline]
-    pub(in crate::engine) fn search_bounds(
-        &self,
-        binder: &Binder<'_>,
-        player: PlayerId,
-        search: &SearchSpec,
-        maximum: u32,
-    ) -> Result<SearchBounds, String> {
-        search_bounds(self, binder, player, search, maximum)
-    }
-
-    /// CR 107.1b, 701.23d: an evaluated search count. A negative count finds
-    /// nothing; a count beyond any library is as many as possible.
-    #[inline]
-    pub(in crate::engine) fn search_count(count: &Quantity) -> u32 {
-        search_count(count)
-    }
-
     /// The looked-at cards outside `chosen`, top first.
     #[inline]
     pub(in crate::engine) fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
         rest(looked, chosen)
-    }
-
-    /// CR 701.20a/e: a printed reveal before a pending choice publishes
-    /// only the revealed cards' Oracle identities, without positions.
-    #[inline]
-    pub(in crate::engine) fn revealed_library_cards(
-        &self,
-    ) -> Result<Vec<(PlayerId, String)>, String> {
-        revealed_library_cards(self)
-    }
-
-    #[inline]
-    fn revealed_library_identities(
-        &self,
-        player: PlayerId,
-        found: &[ObjectId],
-    ) -> Result<Vec<(PlayerId, String)>, String> {
-        revealed_library_identities(self, player, found)
     }
 
     #[inline]
@@ -182,92 +134,12 @@ impl RulesTxn {
     }
 }
 
-fn search_count(count: &Quantity) -> u32 {
-    if count.is_negative() {
-        0
-    } else {
-        count.to_u32().unwrap_or(u32::MAX)
-    }
-}
-
-fn search_bounds(
-    txn: &RulesTxn,
-    binder: &Binder<'_>,
-    player: PlayerId,
-    search: &SearchSpec,
-    maximum: u32,
-) -> Result<SearchBounds, String> {
-    let mut candidates = txn
-        .state
-        .rules
-        .libraries
-        .get(&player)
-        .into_iter()
-        .flatten()
-        .map(|card| txn.object_id(*card).ok_or("missing library card"))
-        .collect::<Result<Vec<_>, _>>()?;
-    let library = candidates.len();
-    let is = match binder.bind(txn, &search.filter)? {
-        Resolved::Present(is) => is.among(txn, candidates)?,
-        Resolved::Absent(_) => vec![],
-    };
-    candidates = match &search.group {
-        Some(SearchGroup::Separate { slots }) => {
-            let mut fits = BTreeSet::new();
-            for slot in slots {
-                if let Resolved::Present(slot) = binder.bind(txn, slot)? {
-                    fits.extend(slot.among(txn, is.iter().copied())?);
-                }
-            }
-            is.into_iter().filter(|id| fits.contains(id)).collect()
-        }
-        Some(SearchGroup::DifferentNames | SearchGroup::SharedLandType) | None => is,
-    };
-    // The order of a library is hidden even from the searcher.
-    candidates.sort();
-    // CR 608.2h: the caller's maximum was determined once, when the search
-    // began, even when counted.
-    let maximum = maximum as usize;
-    // CR 701.23b, d: a search for a stated quality may fail to find.
-    let minimum = if search.group.is_some() || !search.filter.0.is_empty() {
-        0
-    } else {
-        maximum.min(candidates.len())
-    };
-    Ok(SearchBounds {
-        maximum: maximum.min(candidates.len()),
-        candidates,
-        minimum,
-        library,
-    })
-}
-
 fn rest(looked: &[ObjectId], chosen: &[ObjectId]) -> Vec<ObjectId> {
     looked
         .iter()
         .filter(|o| !chosen.contains(o))
         .copied()
         .collect()
-}
-
-fn revealed_library_cards(txn: &RulesTxn) -> Result<Vec<(PlayerId, String)>, String> {
-    match txn.revealed_search_cards()? {
-        Some((player, found)) => txn.revealed_library_identities(player, found),
-        None => Ok(vec![]),
-    }
-}
-
-fn revealed_library_identities(
-    txn: &RulesTxn,
-    player: PlayerId,
-    found: &[ObjectId],
-) -> Result<Vec<(PlayerId, String)>, String> {
-    let mut revealed = found
-        .iter()
-        .map(|object| Ok((player, txn.card_definition(object.card)?.oracle_id.clone())))
-        .collect::<Result<Vec<_>, String>>()?;
-    revealed.sort();
-    Ok(revealed)
 }
 
 fn active_private_library_prefix(txn: &RulesTxn) -> Option<(PlayerId, &[ObjectId])> {
@@ -277,10 +149,8 @@ fn active_private_library_prefix(txn: &RulesTxn) -> Option<(PlayerId, &[ObjectId
 }
 
 fn library_choice_visible(txn: &RulesTxn, viewer: PlayerId, object: ObjectId) -> bool {
-    if let Some((chooser, pool)) = txn.active_private_library_prefix() {
-        return chooser == viewer && pool.contains(&object);
-    }
-    txn.search_library_visible(viewer, object)
+    (txn.active_private_library_prefix())
+        .is_some_and(|(chooser, pool)| chooser == viewer && pool.contains(&object))
 }
 
 fn valid_looked(

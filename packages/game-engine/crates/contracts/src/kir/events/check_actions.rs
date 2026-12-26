@@ -1,11 +1,9 @@
 //! Admission checks for counter, targeting, tap, status, mana-spent, and keyword-action events.
 use crate::KeywordAbility;
-use crate::kir::{CounterKind, KirError, ObjectDesignation, Pred};
+use crate::kir::{KirError, Pred};
 
 use super::check::{ObjectReads, check_event_object, event_players};
-use super::{
-    ActionSubject, EventGroupBy, EventPattern, KeywordAction, ObjectStatus, TargetingKind,
-};
+use super::{ActionSubject, EventGroupBy, EventPattern, KeywordAction, MarkIs, TargetingKind};
 
 pub(super) fn check_shape(
     pattern: &EventPattern,
@@ -38,35 +36,24 @@ pub(super) fn check_shape(
         EventPattern::Expends { amount: 0, .. } => {
             return Err(KirError::Scope("an amount of 0 expended".into()));
         }
-        EventPattern::CounterThreshold {
-            counter, threshold, ..
-        } if *threshold == 0 || !counter.admitted() => {
-            return Err(KirError::Unaudited("counter threshold".into()));
-        }
-        // CR 606.4: positive loyalty costs also place counters. Their kind
-        // is authorized by the loyalty path, outside ordinary counter verbs.
-        EventPattern::CountersPlaced {
-            counter: Some(counter),
-            ..
-        } if !counter.admitted() && *counter != CounterKind::Loyalty => {
-            return Err(KirError::Unaudited("counter placement kind".into()));
-        }
-        EventPattern::CountersPlaced {
-            per_counter: true,
-            counter: None,
-            ..
-        }
-        | EventPattern::CountersPlaced {
-            per_counter: true,
-            placer: Some(_),
+        EventPattern::CountersChanged {
+            counter,
+            removed,
+            by,
+            occurs,
             ..
         } => {
-            return Err(KirError::Scope("per-counter placement by a player".into()));
-        }
-        event if event.matches_each_counter_placed() && depth > 0 => {
-            return Err(KirError::Scope(
-                "per-counter placement requires its own event".into(),
-            ));
+            use crate::kir::{CounterOccurrence as Occurs, CounterPick as Pick};
+            let read = match (counter, occurs) {
+                (Pick::Named(_), Occurs::Reaching(count)) => *count > 0 && by.is_none(),
+                (Pick::Named(_) | Pick::Any, Occurs::Each) => !removed && depth == 0,
+                (Pick::Named(_), Occurs::Together) => !removed || by.is_none(),
+                (Pick::Any, Occurs::Together) => !removed,
+                _ => false,
+            };
+            if !read || !counter.valid() {
+                return Err(KirError::Unaudited("watched counters".into()));
+            }
         }
         // Spending a unit names an independent ability slot (CR 106.6).
         event if event.taps_for_mana() && depth > 0 => {
@@ -83,9 +70,20 @@ pub(super) fn check_shape(
         }
         _ => {}
     }
+    if let EventPattern::MarkGained {
+        subject, name, is, ..
+    } = pattern
+        && (matches!(subject, ActionSubject::Player(_)) != name.of_player()
+            || !MarkIs::fits(is.as_ref(), *name))
+    {
+        return Err(KirError::Scope("a mark its holder can't gain".into()));
+    }
     if let EventPattern::KeywordAction { subject, action } = pattern
         && (matches!(subject, ActionSubject::Object(_)) != action.has_participant()
-            || *action == KeywordAction::ManifestDread)
+            || matches!(
+                action,
+                KeywordAction::ManifestDread | KeywordAction::Exploit
+            ))
     {
         return Err(KirError::Scope("keyword action subject".into()));
     }
@@ -138,9 +136,7 @@ pub(super) fn check_tap_and_status(
     }
     if let EventPattern::BecomesStatus { status, .. } = pattern
         && !status.watched_by_others()
-        && (*object != Pred::source()
-            || matches!(status, ObjectStatus::ClassLevel(0 | 1))
-            || *status == ObjectStatus::Designated(ObjectDesignation::Goaded))
+        && *object != Pred::source()
     {
         return Err(KirError::Unaudited("source status transition".into()));
     }

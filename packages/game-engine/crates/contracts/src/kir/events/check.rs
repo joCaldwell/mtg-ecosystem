@@ -10,7 +10,7 @@ use super::check_actions;
 use super::check_combat;
 use super::check_damage;
 use super::check_zones;
-use super::{EventGroupBy, EventPattern, HistoryZone, SetExpr};
+use super::{EventGroupBy, EventPattern, HistoryZone, KeywordAction, SetExpr};
 
 /// The player expressions an event pattern may name: "you", each opponent
 /// or each player (CR 109.5, 102.3).
@@ -71,6 +71,15 @@ pub(super) struct ObjectReads<'a> {
     pub(super) permanent: bool,
     /// CR 509.1h, 510.2: the event is of a creature in combat, or of damage.
     pub(super) fighting: bool,
+    /// CR 506.4, 603.10a: the event froze its part in a combat already
+    /// declared.
+    pub(super) fought: bool,
+    /// CR 701.9a, 109.1: a card in a public zone, with its printed
+    /// characteristics and mana value alone; "another" names the source.
+    pub(super) printed: bool,
+    /// CR 111.1, 404.1: of one that moved, also whose it is and whether it
+    /// was a token.
+    pub(super) moved: bool,
     /// CR 903.3: the commander designation of the physical permanent.
     pub(super) commander: bool,
     /// CR 607.2d: what the source's choosing abilities answer with.
@@ -104,7 +113,7 @@ impl Knows for ObjectReads<'_> {
             Ref::Source | Ref::AttachedTo => names != Compared::Related,
             // CR 603.7c: by identity, whatever the object is by then.
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 side: None,
             } => names == Compared::Same && self.taken.contains(id),
@@ -114,9 +123,14 @@ impl Knows for ObjectReads<'_> {
     fn shares(&self, what: SharedCharacteristic, set: &SetExpr) -> bool {
         match (what, set) {
             (SharedCharacteristic::CreatureType, set) if self.spent_on => type_comparison_set(set),
-            (SharedCharacteristic::Name, SetExpr::LinkedExile { filter }) => {
-                self.produced && filter.is_empty()
-            }
+            (
+                SharedCharacteristic::Name,
+                SetExpr::Past {
+                    of: Past::Linked { .. },
+                    filter,
+                    ..
+                },
+            ) => self.produced && filter.is_empty(),
             _ => false,
         }
     }
@@ -124,6 +138,13 @@ impl Knows for ObjectReads<'_> {
         self.links.answers(of, what)
     }
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        // CR 702.33d: "a kicked spell", of whatever card.
+        if self.cast
+            && let Some(paid @ crate::PaidOptions::Keyword(_)) = query.paid_options()
+            && *query == HistoryQuery::paid_cost(paid.clone())
+        {
+            return Ok(());
+        }
         if !(self.permanent || self.fighting) {
             return Err(KirError::Unaudited("event object's history".into()));
         }
@@ -136,6 +157,17 @@ impl Knows for ObjectReads<'_> {
         things.iter().try_for_each(cast_target)
     }
     fn closed(&self, atom: &Atom, part: bool) -> bool {
+        let shown = match atom {
+            Atom::Token | Atom::OwnedBy { .. } => self.moved,
+            Atom::ManaValue { .. }
+            | Atom::IsNot {
+                object: Ref::Source,
+            } => true,
+            atom => atom.is_characteristic(),
+        };
+        if self.printed && !shown {
+            return true;
+        }
         match atom {
             Atom::OwnedBy { player } => {
                 let you = *player == PlayerExpr::you(Context::Triggered);
@@ -148,18 +180,19 @@ impl Knows for ObjectReads<'_> {
             }
             // Read once, beside the other terms.
             Atom::SharesValue { .. } => part,
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => {
-                !crate::cast_subtype::subtype_spelling(subtype)
-            }
-            Atom::FaceUp | Atom::FaceDown | Atom::Equipped | Atom::Enchanted | Atom::BackFaceUp => {
-                !self.permanent
-            }
-            // Matched against facts that hold no combat.
+            Atom::Subtype { subtype } => !crate::cast_subtype::subtype_spelling(subtype),
+            Atom::FaceUp | Atom::FaceDown | Atom::BackFaceUp => !self.permanent,
+            Atom::Equipped | Atom::Enchanted | Atom::Modified => !(self.permanent || self.fighting),
+            // Restore asks again, when more may have happened to it.
+            Atom::History { cmp, .. } => !self.cast && (part || *cmp != crate::kir::Cmp::AtLeast),
+            // The frozen facts name its host and say nothing of it.
+            Atom::Attached { .. } => true,
+            // The frozen facts don't say whom it blocked.
+            Atom::Blocking { attacker: Some(_) } | Atom::Blocked { by: Some(_) } => true,
             Atom::Attacking { .. }
             | Atom::Unblocked
             | Atom::Blocking { .. }
-            | Atom::Blocked { .. }
-            | Atom::Modified => true,
+            | Atom::Blocked { .. } => !self.fought,
             atom => atom.reads_base() && !self.permanent,
         }
     }
@@ -181,6 +214,7 @@ pub(super) fn told(is: &Pred, reads: ObjectReads<'_>) -> Result<(), KirError> {
                 Atom::AnyOf { alternatives } => {
                     depth < 8 && alternatives.iter().all(|is| bounded(is, depth + 1))
                 }
+                Atom::Not { is } => depth < 8 && bounded(is, depth + 1),
                 _ => true,
             })
     }
@@ -188,6 +222,20 @@ pub(super) fn told(is: &Pred, reads: ObjectReads<'_>) -> Result<(), KirError> {
         return Err(KirError::Unaudited("event object predicate bound".into()));
     }
     described(&reads, is)
+}
+
+/// Whether `is` says of the source's host that the object isn't it.
+fn excludes_host(is: &Pred, denied: bool) -> bool {
+    let host = |object: &Ref| *object == Ref::AttachedTo;
+    is.0.iter().any(|atom| match atom {
+        Atom::Is { object } => denied && host(object),
+        Atom::IsNot { object } => !denied && host(object),
+        Atom::AnyOf { .. } | Atom::Not { .. } => {
+            let denied = denied != matches!(atom, Atom::Not { .. });
+            atom.parts().iter().any(|is| excludes_host(is, denied))
+        }
+        _ => false,
+    })
 }
 
 /// Apply the same host evidence rules to the event object and the
@@ -205,14 +253,7 @@ pub(super) fn check_event_object(
     }
     // A snapshot records no historical host, so recovery can prove
     // that an object was the host but never that it was not.
-    if object.has(&|a| {
-        matches!(
-            a,
-            Atom::IsNot {
-                object: Ref::AttachedTo
-            }
-        )
-    }) {
+    if excludes_host(object, false) {
         return Err(KirError::Unaudited("event object excludes the host".into()));
     }
     Ok(())
@@ -379,11 +420,11 @@ fn check_event_branches(
             check_event_object(host, false, ObjectReads::default())?;
         }
         EventPattern::BecomesTarget { .. }
-        | EventPattern::CounterThreshold { .. }
-        | EventPattern::CountersPlaced { .. }
+        | EventPattern::CountersChanged { .. }
         | EventPattern::BecomesTapped { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::LinkedStaticApplied { .. }
+        | EventPattern::MarkGained { .. }
         | EventPattern::KeywordAction { .. } => check_actions::check_shape(pattern, depth, group)?,
         EventPattern::Dies { .. }
         | EventPattern::BecomesStatus { .. }
@@ -466,6 +507,7 @@ fn check_primary_object(
                 | EventPattern::AttacksAlone { .. }
                 | EventPattern::AttackDeclaration { .. }
                 | EventPattern::ManaSpent { .. }
+                | EventPattern::Cast { .. }
         );
         check_event_object(
             object,
@@ -489,6 +531,26 @@ fn check_primary_object(
                         | EventPattern::DealsDamage { .. }
                         | EventPattern::IsDealtDamage { .. }
                 ),
+                fought: matches!(
+                    pattern,
+                    EventPattern::Dies { .. }
+                        | EventPattern::LeavesBattlefield { .. }
+                        | EventPattern::Sacrifices { .. }
+                        | EventPattern::BecomesTapped { .. }
+                        | EventPattern::BecomesBlocked { .. }
+                        | EventPattern::DealsDamage { .. }
+                        | EventPattern::IsDealtDamage { .. }
+                ),
+                // Only "when you discard this card" and a source's own move
+                // are of the source itself (CR 702.29c).
+                printed: match pattern {
+                    EventPattern::Discards { .. } => *object != Pred::source(),
+                    EventPattern::Moves { .. } | EventPattern::Mills { .. } => {
+                        !pattern.puts_source_card()
+                    }
+                    _ => false,
+                },
+                moved: matches!(pattern, EventPattern::Moves { .. }),
                 commander,
                 links,
                 graveyard_owner: matches!(
@@ -533,7 +595,7 @@ fn check_primary_object(
                 | EventPattern::BlockingPair { .. }
         ) && object.has(&|a| {
             matches!(a, Atom::Tapped | Atom::Untapped)
-                || (matches!(a, Atom::Designated { .. })
+                || (matches!(a, Atom::Marked { .. })
                     && !matches!(
                         pattern,
                         EventPattern::Attacks { .. }
@@ -544,8 +606,24 @@ fn check_primary_object(
         }) {
             return Err(KirError::Unaudited("event status atom".into()));
         }
-        check_zones::check_card_atoms(pattern, object)?;
         check_actions::check_tap_and_status(pattern, object, attachment)?;
+    }
+    // CR 702.110b: the one action whose sacrifice an event names.
+    if let EventPattern::Sacrifices {
+        during: Some(during),
+        ..
+    } = pattern
+    {
+        if during.action != KeywordAction::Exploit {
+            return Err(KirError::Unaudited("a sacrifice during an action".into()));
+        }
+        let reads = ObjectReads {
+            permanent: true,
+            links,
+            taken,
+            ..ObjectReads::default()
+        };
+        check_event_object(&during.by, attachment, reads)?;
     }
     Ok(())
 }

@@ -47,7 +47,7 @@ const cases: Record<string, Case> = {
   updateBrief: { kind: "owner-only", run: (db, a, t) => brief.updateBrief(db, a, t.id, { thesis: "Updated" }), agentBlocked: "all" },
   setEngine: { kind: "owner-only", run: (db, a, t) => brief.setEngine(db, a, t.id, "New engine", "", []), agentBlocked: "all" },
   applyChanges: { kind: "write", run: (db, a, t) => membership.applyChanges(db, a, t.id, [{ action: "add", oracle_id: "id-solring" }], { kind: "edit" }), agentBlocked: "paper" },
-  setQuantity: { kind: "write", run: (db, a, t) => membership.setQuantity(db, a, t.id, "id-forest", 8), agentBlocked: "paper" },
+  setCopies: { kind: "write", run: (db, a, t) => membership.setCopies(db, a, t.id, "id-forest", { quantity: 8 }), agentBlocked: "paper" },
   undo: { kind: "owner-only", run: (db, a, t) => membership.undo(db, a, t.log), agentBlocked: "all" },
   applyImport: { kind: "owner-only", run: (db, a, t) => interop.applyImport(db, a, t.id, "7 Forest"), agentBlocked: "all" },
   forkDeck: { kind: "write", run: (db, a, t) => fork.forkDeck(db, a, t.id, "New fork"), archived: true },
@@ -133,8 +133,8 @@ test("mutating and read capabilities enforce tenant 404, lifecycle and human-onl
 const VISIBILITY_ROWS = [["private", 0], ["unlisted", 0], ["public", 0], ["public", 1]] as const;
 const PUBLIC_KEYS = {
   top: ["brief", "cards", "checks", "computed", "deck", "engines", "power", "price", "slots", "tags", "tokens", "tokens_status"],
-  deck: ["can_suggest", "category", "color_identity", "commander", "comments", "copies", "name", "owner", "parent", "slug", "views", "visibility", "withheld"],
-  tile: ["bracket", "card_count", "category", "color_identity", "commander_art", "commanders", "copies", "name", "owner_handle", "price", "public_since", "slug", "views"],
+  deck: ["can_suggest", "category", "color_identity", "commander", "comments", "copies", "cover_oracle_id", "format", "name", "owner", "parent", "slug", "views", "visibility", "withheld"],
+  tile: ["bracket", "card_count", "category", "color_identity", "commander_art", "commanders", "copies", "format", "name", "owner_handle", "price", "public_since", "slug", "views"],
   power: ["latest_owner_assessment", "target"],
   price: ["as_of", "currency", "source", "store", "total_cents", "unpriced"],
   decision: ["at", "by", "cards", "kind", "reason", "summary"],

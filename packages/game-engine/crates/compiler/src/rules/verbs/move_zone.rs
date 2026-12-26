@@ -1,50 +1,59 @@
 //! Targeted battlefield entry and owner-zone moves (CR 400.3, 401.4, 614.1c).
 use super::*;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
+
+/// CR 608.2f, 110.2a: shown cards moved `to` one place. What several searchers
+/// found enters together, each under its searcher's control.
+fn found_by_each(
+    cx: &mut StepCx<'_>,
+    what: SetExpr,
+    shown: &references::Shown,
+    to: Destination,
+) -> Result<Instruction, Failure> {
+    if !(shown.looker.as_ref()).is_some_and(PlayerExpr::is_group) {
+        return Ok(cx.act(Verb::Move { what, to }));
+    }
+    let Destination::Battlefield {
+        controller,
+        tapped,
+        counters,
+        attacking: None,
+        face: kir::EntryFace::Front,
+        attached: None,
+        changes,
+    } = to
+    else {
+        return Err(step("search", "destination"));
+    };
+    if Some(&controller) != shown.looker.as_ref() || !counters.is_empty() || !changes.is_empty() {
+        return Err(step("search", "destination"));
+    }
+    let card = cx.vars.bind();
+    let object = Ref::BoundVar { id: card.id() };
+    Ok(Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var: card.id(),
+            over: kir::Domain::Objects { set: what },
+            body: Box::new(kir::Node::Do(Verb::Move {
+                what: SetExpr::One { object },
+                to: moving::entry(PlayerExpr::OwnerOf { object }, tapped),
+            })),
+        },
+        source_block: cx.source_block,
+    })
+}
 
 /// Move the announced card or the source to the printed destination.
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     movement: &ast::EffectMoveZone,
 ) -> Result<Instruction, Failure> {
-    if let Some(Instruction::Kernel { node, source_block }) =
-        super::selection::earlier_move(cx, movement)?
-    {
-        // CR 608.2d: a "may" the sentence control doesn't peel (a mode, a
-        // for-each body) takes the same one fold a peeled one does.
-        let node = match movement.optional {
-            Some(_) => {
-                crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
-            }
-            None => node,
-        };
-        return Ok(Instruction::Kernel { node, source_block });
+    if let Some(moved) = super::selection::earlier_move(cx, movement)? {
+        return Ok(moved);
     }
-    // CR 608.2d, 402.3: a printed "may" the sentence control doesn't peel
-    // (a mode, a for-each body) applies the shared rule to the move lowered
-    // without it: your choice of hand or graveyard cards. Every other move
-    // keeps its refusal.
-    if movement.optional.is_none() || movement.from.is_some() {
-        return lower_move(cx, movement);
-    }
-    if movement.decided_by.is_some() {
-        return Err(step("move-zone", "optional"));
-    }
-    let Instruction::Kernel { node, source_block } = lower_move(cx, movement)?;
-    let you = PlayerExpr::you(cx.context);
-    if node.card_pick().is_none_or(|pick| *pick.player != you) {
-        return Err(step("move-zone", "optional"));
-    }
-    Ok(Instruction::Kernel {
-        node: crate::compose::control::optional(you, Box::new(node))?,
-        source_block,
-    })
-}
-
-fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Instruction, Failure> {
     let ast::EffectMoveZone {
-        optional,
-        decided_by,
+        optional: _,
+        decided_by: _,
         starting_with,
         for_each,
         for_each_beyond,
@@ -68,8 +77,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         return Err(step("move-zone", "qualified"));
     }
     if let Some(from) = from {
-        if decided_by.is_some()
-            || order.is_some()
+        if order.is_some()
             || who.is_some()
             || *tapped == Some(false)
             || *controller == Some(ast::EffectMoveZoneController::Owner)
@@ -77,20 +85,21 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Err(step("move-zone", "from"));
         }
         if let Some(moved) = commander(cx, what, from, to)? {
-            if tapped.is_some() || controller.is_some() || entry.is_some() || optional.is_some() {
+            if tapped.is_some() || controller.is_some() || entry.is_some() {
                 return Err(step("move-zone", "from"));
             }
             return Ok(moved);
         }
         let to = own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?;
-        return own_zone_card(cx, what, from, optional.is_some(), to, "move-zone");
-    }
-    if decided_by.is_some() {
-        return Err(step("move-zone", "optional"));
+        return own_zone_card(cx, what, from, to, "move-zone");
     }
     if let Some((set, of)) = crate::operands::chosen_cards_of(what) {
         let to = match of {
-            SetExpr::Revealed { var, .. } => super::selection::destination(cx, movement, var)?,
+            ref of if let Some(shown) = of.shown_cards() => {
+                let shown =
+                    references::shown_as(shown.var).ok_or_else(|| step("move-zone", "mover"))?;
+                super::selection::destination(cx, movement, &shown)?
+            }
             _ if order.is_some()
                 || who.is_some()
                 || matches!(controller, Some(ast::EffectMoveZoneController::Owner)) =>
@@ -100,6 +109,11 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             _ => own_card_destination(cx, to, *tapped == Some(true), entry.as_deref())?,
         };
         return Ok(cx.act(Verb::Move { what: set, to }));
+    }
+    // CR 400.3, 401.4, 608.2c, 701.20a: shown cards, or the rest of them.
+    if let Some((what, shown)) = selection::named_cards(what)? {
+        let to = selection::destination(cx, movement, &shown)?;
+        return found_by_each(cx, what, &shown, to);
     }
     if let Some(entry) = entry.as_deref().filter(|e| e.face_down.is_some()) {
         let ast::BattlefieldEntryModifiers {
@@ -121,15 +135,13 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Err(step("move-zone", "entry.faceDown.destination"));
         }
         let ast::BattlefieldEntryModifiersFaceDown { characteristics } = face.as_ref();
-        let Some(listing) = characteristics.as_deref() else {
-            return Err(step("move-zone", "entry.faceDown.characteristics"));
-        };
         let mut to = Destination::battlefield(PlayerExpr::you(cx.context));
         if let Destination::Battlefield { face, .. } = &mut to {
-            *face = kir::EntryFace::FaceDown(lower_listing(listing)?);
+            *face = kir::EntryFace::FaceDown(face_down(characteristics.as_deref())?);
         }
-        return successor_move(cx, movement, to)?
-            .ok_or_else(|| step("move-zone", "entry.faceDown.successor"));
+        if let Some(moved) = successor_move(cx, movement, to)? {
+            return Ok(moved);
+        }
     }
     let what = what.as_ref();
     let you = PlayerExpr::you(cx.context);
@@ -139,7 +151,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         }
         // CR 903.3d: a player moves the commanders they control.
         let mover = match who.as_deref() {
-            Some(who) => pilot_player(cx, who)?,
+            Some(who) => cx.doer(who)?,
             None => return Err(step("move-zone", "mover")),
         };
         let set = referent::board_set(cx, what)?;
@@ -172,24 +184,6 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         {
             return Ok(pick);
         }
-        // CR 701.20a, 110.2a: "they put" gives control to the
-        // inspected library's owner only if the account names that player.
-        if let Some((set, owner)) = referent::inspection(what) {
-            let controller = match (who.as_deref(), controller) {
-                (None, None | Some(ast::EffectMoveZoneController::You)) => you,
-                (Some(actor), None)
-                    if matches!(&set, SetExpr::Revealed { var, .. } if references::library_cards(*var))
-                        && referent::player(cx, actor)?.as_ref() == Some(&owner) =>
-                {
-                    owner
-                }
-                _ => return Err(step("move-zone", "battlefield_entry_modifier")),
-            };
-            return Ok(cx.act(Verb::Move {
-                what: set,
-                to: moving::under(to, controller),
-            }));
-        }
         if who.is_some() {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
@@ -205,7 +199,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             }
             return Ok(cx.act(Verb::Move { what: set, to }));
         }
-        if crate::compose::linked_exile::read(what) {
+        if crate::compose::links::read(what) {
             // CR 603.6c: once the source has left, its leaves trigger returns
             // the cards as their links are released.
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
@@ -220,7 +214,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             }
         }
         if let Some(what) = named::live(cx, what)? {
-            let acted = what.kept_id().and_then(|id| named::acted_object(cx, id));
+            let acted = match &what {
+                SetExpr::One { object } => Some(*object),
+                what => (what.kept_id()).and_then(|id| named::acted_object(cx, id)),
+            };
             let controller = match (controller, acted) {
                 // CR 110.2a: the owner of the one object is known already.
                 (Some(ast::EffectMoveZoneController::Owner), Some(object)) => {
@@ -252,7 +249,7 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
                 to,
             }));
         }
-        if let Some(set) = graveyard_set(cx, what)? {
+        if let Some(set) = cards_elsewhere(cx, what)? {
             // CR 110.2a: your graveyard's cards, or every graveyard's.
             if !matches!(&set, SetExpr::Matching { zone, .. }
                 if *zone == kir::ZoneExpr::Graveyards
@@ -265,17 +262,12 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         if let Some(choice) = chosen(cx, what, to.clone())? {
             return Ok(choice);
         }
-        // CR 608.2c: "that card" names the card the account resolved it to,
-        // announced once; it enters through the same move as a printed
-        // target (CR 303.4f: an Aura's host is asked as it enters). CR
+        // CR 608.2c: a printed target (CR 303.4f: an Aura's host is asked as it enters). CR
         // 310.9a's battle entry has no path: admission rejects battle cards
         // (`mtg_contracts::CardKind::CARD_TYPES`), so admitting them must
         // give this entry its protector choice. Until then a "permanent
         // card" filter's battle type (`CardTypeName::PERMANENT`) matches no
         // admitted card, so no battle is announced here.
-        if let Some(slot) = referent::own_graveyard_card(cx, what)? {
-            return Ok(Instruction::move_target(slot, to, cx.source_block));
-        }
         let slot = graveyard_target(cx, what, false)?;
         if controller.is_none() && !cx.program.targets[slot as usize].is_own_graveyard() {
             return Err(step("move-zone", "battlefield_entry_controller"));
@@ -285,53 +277,19 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     if entry.is_some() {
         return Err(step("move-zone", "entry_modifier"));
     }
-    // CR 400.3, 401.4, 608.2c, 701.20a: inspected cards, or the rest of a
-    // choice among a library prefix's inspected cards, go to their owner's
-    // hand, graveyard or library (`selection::inspected_destination`).
-    let inspected = match referent::inspection(what) {
-        Some((set, owner)) => {
-            let var = match &set {
-                SetExpr::Revealed { var, .. } => Some(*var),
-                _ => None,
-            };
-            let library = var.is_some_and(references::library_cards);
-            Some((set, owner, library, var.and_then(references::looker)))
-        }
-        None => selection::rest(what)?
-            .map(|rest| (rest.set, rest.owner, true, references::looker(rest.pool))),
-    };
-    if let Some((set, owner, library, looker)) = inspected {
-        if tapped.is_some() {
-            return Err(step("move-zone", "entry_modifier"));
-        }
-        if controller.is_some()
-            || match who.as_deref() {
-                None => false,
-                Some(ast::PlayerRef::You(_)) => true,
-                Some(who) => {
-                    referent::player(cx, who)?.as_ref() != Some(looker.as_ref().unwrap_or(&owner))
-                }
+    // CR 400.3, 406.2, 608.2c: exiled cards go to their owner's zones, put
+    // there by you or by the player they were exiled from.
+    if let Some((what, owner)) = card_result::exiled_cards(cx, what)? {
+        let to = match owner {
+            Some(owner) => {
+                let shown = references::Shown::new(0, owner);
+                selection::destination(cx, movement, &shown)?
             }
-        {
-            return Err(step("move-zone", "mover"));
-        }
-        let to = selection::inspected_destination(to, *order, &owner, looker.as_ref(), library)?;
-        return Ok(cx.act(Verb::Move { what: set, to }));
-    }
-    // CR 406.2, 608.2c: the cards an exile left once some were cast. Cards
-    // exiled from your library go to their owner's zones (CR 400.3).
-    if let Some((what, own)) = card_result::uncast_exiled(cx, what)? {
-        if tapped.is_some() {
-            return Err(step("move-zone", "entry_modifier"));
-        }
-        if who.is_some() || controller.is_some() {
-            return Err(step("move-zone", "mover"));
-        }
-        let mut place = to.as_ref().clone();
-        if own && place.owner.as_deref() == Some(&Owner::Your) {
-            place.owner = Some(Box::new(Owner::ItsOwner));
-        }
-        let to = owners_place(&place, *order)?;
+            None if who.is_some() || controller.is_some() => {
+                return Err(step("move-zone", "mover"));
+            }
+            None => owners_place(to, *order)?,
+        };
         return Ok(cx.act(Verb::Move { what, to }));
     }
     if tapped.is_some() {
@@ -340,6 +298,15 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
     // CR 401.4: the owner orders cards put together in one library
     // position. The order belongs to this choice, not battlefield entry.
     if to.zone == ast::Zone::Library && controller.is_none() {
+        if let Some(what) = moving::own_hand(cx, who.as_deref(), what)? {
+            let names = |owner: &Owner| match who.as_deref() {
+                None | Some(ast::PlayerRef::You(_)) => *owner == Owner::Your,
+                _ => *owner == Owner::Their,
+            };
+            let to = moving::place(to, *order, names)
+                .ok_or_else(|| operand("destination", variant(&to.zone)))?;
+            return Ok(cx.act(Verb::Move { what, to }));
+        }
         let own = |owner: &Owner| *owner == Owner::Your;
         let theirs = |owner: &Owner| matches!(owner, Owner::Their | Owner::ItsOwner);
         let picked = match who.as_deref() {
@@ -356,9 +323,19 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
             return Ok(picked);
         }
     }
-    let mover = (who.as_deref().map(|who| pilot_player(cx, who))).transpose()?;
+    let mover = (who.as_deref().map(|who| cx.doer(who))).transpose()?;
     if controller.is_some() {
         return Err(step("move-zone", "mover"));
+    }
+    // CR 607.2a: "the cards exiled with it into their owner's hand".
+    if mover.is_none()
+        && library::zone_is(to, ast::Zone::Hand, Some(&Owner::ItsOwner), None)
+        && let Some(what) = named::live(cx, what)?.filter(SetExpr::reads_links)
+    {
+        return Ok(cx.act(Verb::Move {
+            what,
+            to: Destination::OwnerHand,
+        }));
     }
     if mover.is_none()
         && library::zone_is(to, ast::Zone::Hand, Some(&Owner::Your), None)
@@ -418,10 +395,10 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
         place.owner = Some(Box::new(Owner::ItsOwner));
     }
     let to = owners_place(&place, *order)?;
-    if yours && !owned && referent::successor(cx, what, &to)?.is_none() {
+    if yours && !owned && referent::successor(cx, what)?.is_none() {
         return Err(operand("destination", "library"));
     }
-    let what = moving::which(cx, what, &to, TargetRequirement::Object)?;
+    let what = moving::which(cx, what, TargetRequirement::Permanent)?;
     // CR 400.3: "its owner puts it" there: into their own library or hand.
     if let Some(mover) = mover
         && !matches!(&what, SetExpr::One { object }
@@ -437,21 +414,32 @@ fn lower_move(cx: &mut StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Ins
 /// matching cards an earlier instruction put in a public zone.
 fn your_cards(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
     if let ast::ObjectRef::All(all) = what {
-        let Some((set, filter, true)) = card_result::public_cards(cx, &all.filter)? else {
+        let Some((set, filter, Some(owner))) = card_result::public_cards(cx, &all.filter)? else {
             return Ok(None);
         };
-        let filter = crate::operands::lower_card_filter(&filter)?;
+        if !owner.is_you() {
+            return Ok(None);
+        }
+        let filter = cx.cards(&filter)?;
         return Ok(Some(selection::matching(set, filter)));
     }
-    Ok(
-        referent::own_graveyard_card(cx, what)?.map(|slot| SetExpr::One {
-            object: Ref::target(slot),
-        }),
-    )
+    // CR 406.2: so is a card an earlier step exiled from your library.
+    if named::earlier(cx, what)?
+        .is_some_and(|found| found.owner.is_some_and(|owner| owner.is_you()))
+    {
+        return named::live(cx, what);
+    }
+    let one = match named::live(cx, what)? {
+        Some(SetExpr::One {
+            object: Ref::Target { slot, .. },
+        }) => slot,
+        _ => return Ok(None),
+    };
+    Ok((cx.program.targets[one as usize].is_own_graveyard()).then(|| SetExpr::target(one)))
 }
 
 /// A place of the moved card's owner, by the words "its owner's".
-fn owners_place(
+pub(super) fn owners_place(
     to: &ast::ZoneRef,
     order: Option<ast::EffectMoveZoneOrder>,
 ) -> Result<Destination, Failure> {
@@ -479,9 +467,9 @@ fn owners_set(
             if !referent::each_graveyard(who, what) {
                 return Ok(None);
             }
-            graveyard_filter(cx, &set.filter, Some(PlayerExpr::EachPlayer))
+            cx.set(&set.filter, Some(&PlayerExpr::EachPlayer)).map(Some)
         }
-        (None, _, Some(OwnerControl)) => Ok(graveyard_set(cx, what)?.filter(|set| {
+        (None, _, Some(OwnerControl)) => Ok(cards_elsewhere(cx, what)?.filter(|set| {
             matches!(set, SetExpr::Matching { zone, .. } if *zone == kir::ZoneExpr::Graveyards)
         })),
         _ => Ok(None),
@@ -526,25 +514,25 @@ fn commander(
     let you = PlayerExpr::you(cx.context);
     let (var, one) = (cx.vars.bind(), kir::Amount::fixed(1));
     Ok(Some(Instruction::Kernel {
-        node: kir::Node::Choose {
-            var: var.id(),
-            chooser: kir::ChoiceBy::decision(you.clone()),
-            domain: kir::ChoiceDomain::Objects {
+        node: moving::choice(
+            var.id(),
+            kir::ChoiceBy::decision(you.clone()),
+            kir::ChoiceDomain::Objects {
                 set: SetExpr::Matching {
                     zone: kir::ZoneExpr::Command { of: you.clone() },
                     filter: kir::Pred(vec![kir::Atom::CommanderOf { player: you }]),
                 },
                 minimum: one.clone(),
                 maximum: one,
+                together: None,
             },
-            body: Box::new(kir::Node::Do(Verb::Move {
-                what: SetExpr::Pool {
-                    pool: Ref::BoundVar { id: var.id() },
-                },
-                to: Destination::OwnerHand,
-            })),
-            keep: None,
-        },
+            |what| {
+                kir::Node::Do(Verb::Move {
+                    what,
+                    to: Destination::OwnerHand,
+                })
+            },
+        ),
         source_block: cx.source_block,
     }))
 }
@@ -574,10 +562,9 @@ fn own_card_destination(
 /// graveyard or hand moves that card from there, offered at resolution
 /// when the move is optional ("you may").
 pub(super) fn own_zone_card(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     from: &ast::ZoneRef,
-    optional: bool,
     to: Destination,
     verb: &'static str,
 ) -> Result<Instruction, Failure> {
@@ -587,47 +574,72 @@ pub(super) fn own_zone_card(
     };
     // CR 400.7f, 603.6e: an Aura's host-departure trigger moves the card
     // the Aura became in its owner's graveyard.
-    let what = match referent::successor(cx, what, &to)? {
-        Some(object @ Ref::SourceSuccessor) if graveyard => SetExpr::One { object },
+    let what = match referent::successor(cx, what)? {
+        Some(object @ Ref::NEXT_OF_SOURCE) if graveyard => SetExpr::One { object },
         _ if cx.own_zone_source && crate::references::names_source(what) => SetExpr::source(),
-        _ => return Err(step(verb, "from")),
+        // CR 400.7j: the card an earlier step put there.
+        _ => match named::live(cx, what)? {
+            Some(SetExpr::Past {
+                of: of @ kir::Past::Step { .. },
+                reached: None | Some(kir::ZoneExpr::Graveyards | kir::ZoneExpr::Graveyard { .. }),
+                filter,
+            }) if graveyard => SetExpr::Past {
+                of,
+                reached: Some(kir::ZoneExpr::Graveyards),
+                filter,
+            },
+            _ => return Err(step(verb, "from")),
+        },
     };
-    let node = kir::Node::Do(Verb::Move { what, to });
-    let node = if optional {
-        crate::compose::control::optional(PlayerExpr::you(cx.context), Box::new(node))?
-    } else {
-        node
+    Ok(cx.act(Verb::Move { what, to }))
+}
+
+/// CR 608.2d: "a card from your hand or graveyard": the same single card of
+/// each zone, one of which its player picks from.
+fn one_of_zones(what: &ast::ObjectRef) -> Option<Vec<ast::ObjectRef>> {
+    let ast::ObjectRef::Filter(printed) = what else {
+        return None;
     };
-    Ok(Instruction::Kernel {
-        node,
-        source_block: cx.source_block,
-    })
+    let zones = printed.filter.any_of.as_deref()?;
+    let single = matches!(&*printed.count, ast::Amount::Fixed(n) if n.value == 1);
+    let zoned = |filter: &ast::ObjectFilter| {
+        filter.zone.is_some() && crate::operands::present_fields(filter) == ["zone"]
+    };
+    if !single || zones.len() < 2 || printed.filter.zone.is_some() || !zones.iter().all(zoned) {
+        return None;
+    }
+    let place = |zone: &ast::ObjectFilter| {
+        let mut one = printed.clone();
+        let mut filter = (*printed.filter).clone();
+        filter.any_of = None;
+        filter.zone = zone.zone.clone();
+        one.filter = Box::new(filter);
+        ast::ObjectRef::Filter(one)
+    };
+    Some(zones.iter().map(place).collect())
 }
 
 /// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the
 /// instruction resolves. `None` when `what` names no such cards.
 pub(super) fn chosen(
-    cx: &StepCx<'_>,
+    cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
     to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
-    let Some(cards) = chosen_cards(what, &Owner::Your)? else {
-        return Ok(None);
-    };
-    let ChosenCards { from, up_to, .. } = cards;
-    if to.orders() {
-        if up_to && cards.count > 1 {
-            return Err(operand("chosen_cards", "library_order"));
+    if let Some(places) = one_of_zones(what) {
+        let mut options = vec![];
+        for place in &places {
+            let Some(Instruction::Kernel { node, .. }) = chosen(cx, place, to.clone())? else {
+                return Ok(None);
+            };
+            options.push(node);
         }
-    } else if from == ast::Zone::Hand && !matches!(to, Destination::Battlefield { .. }) {
-        return Err(operand("chosen_cards", "hand_destination"));
+        return Ok(Some(Instruction::Kernel {
+            node: choices::either(cx, PlayerExpr::you(cx.context), options),
+            source_block: cx.source_block,
+        }));
     }
-    Ok(Some(moving::picked(
-        cx,
-        PlayerExpr::you(cx.context),
-        cards,
-        to,
-    )))
+    moving::picked(cx, PlayerExpr::you(cx.context), what, None, to)
 }
 
 /// CR 122.6: a stated number of counters each. `additional` reads the same:
@@ -638,15 +650,19 @@ pub(crate) fn fixed_entry_counters(
     counters
         .iter()
         .map(|item| {
-            if item.entrant_type.is_some() {
-                return Err(step("move-zone", "entry_counter_entrant_type"));
-            }
+            let only = (item.entrant.as_deref())
+                .map(|only| {
+                    let mut at = Printed::rule();
+                    describe(only, Thing::Permanent, &mut at)
+                })
+                .transpose()?;
             let count = crate::operands::fixed_count(&item.count)
                 .filter(|count| *count > 0)
                 .ok_or_else(|| step("move-zone", "entry_counter_count"))?;
             Ok(kir::EntryCounter {
                 counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
                 amount: kir::Amount::fixed(i64::from(count)),
+                only,
             })
         })
         .collect()
@@ -659,7 +675,7 @@ fn successor_move(
     movement: &ast::EffectMoveZone,
     mut to: Destination,
 ) -> Result<Option<Instruction>, Failure> {
-    let Some(object) = referent::successor(cx, &movement.what, &to)? else {
+    let Some(object) = referent::successor(cx, &movement.what)? else {
         return Ok(None);
     };
     if movement.controller == Some(ast::EffectMoveZoneController::Owner) {
@@ -671,7 +687,15 @@ fn successor_move(
     })))
 }
 
-fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDownEntry, Failure> {
+/// CR 708.2a: face down with the values the effect lists, if any.
+pub(super) fn face_down(
+    listing: Option<&ast::FaceDownCharacteristics>,
+) -> Result<kir::FaceDownEntry, Failure> {
+    let listing = listing.map(lower_listing).transpose()?;
+    Ok(kir::FaceDownEntry::plain(listing.map(Box::new)))
+}
+
+fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDownListing, Failure> {
     let ast::FaceDownCharacteristics {
         types,
         subtypes,
@@ -686,21 +710,16 @@ fn lower_listing(listing: &ast::FaceDownCharacteristics) -> Result<kir::FaceDown
             })
             .transpose()
     };
-    Ok(kir::FaceDownEntry {
-        ward: false,
-        listing: Some(Box::new(kir::FaceDownListing {
-            types: types
-                .iter()
-                .map(|kind| {
-                    crate::operands::card_kind(kind, "entry.faceDown.characteristics.types")
-                })
-                .collect::<Result<_, _>>()?,
-            subtypes: subtypes.clone(),
-            power: stat(power.as_deref(), "entry.faceDown.characteristics.power")?,
-            toughness: stat(
-                toughness.as_deref(),
-                "entry.faceDown.characteristics.toughness",
-            )?,
-        })),
+    Ok(kir::FaceDownListing {
+        types: types
+            .iter()
+            .map(|kind| crate::operands::card_kind(kind, "entry.faceDown.characteristics.types"))
+            .collect::<Result<_, _>>()?,
+        subtypes: subtypes.clone(),
+        power: stat(power.as_deref(), "entry.faceDown.characteristics.power")?,
+        toughness: stat(
+            toughness.as_deref(),
+            "entry.faceDown.characteristics.toughness",
+        )?,
     })
 }

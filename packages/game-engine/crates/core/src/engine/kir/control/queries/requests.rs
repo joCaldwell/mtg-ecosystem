@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, Pred, SetExpr, ValueDomain, ValueKind};
+use mtg_contracts::kir::{CardPick, ChoiceDomain, Node, SetExpr, ValueDomain, ValueKind};
 
-use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, in_turn};
+use super::super::{AskKind, Stage, StepProgress, Task, choosing, execution, finding, in_turn};
 use crate::engine::{
     Candidate, Decision, Flag, Frame, ObjectId, PlayerId, Quantity, Reason, Rules, RulesTxn, Shape,
     kept, stored_history,
@@ -68,7 +68,7 @@ pub(in crate::engine::kir::control) fn value_choice_request(
         // CR 608.2d, 800.4a: a concession can remove the last
         // possible option while the chooser is deciding.
         ChoiceDomain::Instructions { .. } => {
-            let possible = txn.possible_options(task, domain)?;
+            let possible = txn.possible_options(task, domain, task.chooser())?;
             if possible.is_empty() {
                 return Ok(None);
             }
@@ -135,21 +135,14 @@ fn optional_draws_request(
         previous: choices.to_vec(),
     };
     // CR 107.1c: "up to N" names any count from 0 to N.
-    if matches!(txn.node_at(task)?.0, Node::Optional { up_to: true, .. }) {
-        return Ok(Some(txn.decision(
-            player,
-            reason,
-            vec![],
-            Shape::Number {
-                min: Quantity::zero(),
-                max: Some(txn.optional_draw_count(task)?),
-            },
-        )));
-    }
-    Ok(Some(txn.pick_flags(
+    Ok(Some(txn.decision(
         player,
         reason,
-        &[Flag::Accept, Flag::Decline],
+        vec![],
+        Shape::Number {
+            min: Quantity::zero(),
+            max: Some(txn.optional_draw_count(task, player)?),
+        },
     )))
 }
 
@@ -202,7 +195,7 @@ fn object_pick_request(
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
     let cards = node.card_pick();
     if cards.as_ref().is_some_and(CardPick::ordered) && maximum > 1 {
-        return Ok(Some(txn.order(
+        return Ok(Some(txn.order_some(
             player,
             if cards.is_some_and(|cards| cards.beneath()) {
                 Reason::OrderLibraryBottom
@@ -210,30 +203,32 @@ fn object_pick_request(
                 Reason::OrderLibraryTop
             },
             candidates,
-            bound(maximum)?,
+            bound(minimum.min(maximum))?..=bound(maximum)?,
         )));
     }
-    Ok(
-        if candidates.is_empty() && !cards.as_ref().is_some_and(CardPick::hidden) {
-            None
-        } else {
-            Some(txn.pick(
-                player,
-                if node.separated().is_some() {
-                    Reason::SeparatePiles
-                } else if cards.is_some() {
-                    Reason::ResolveCardChoice
-                } else if minimum == 1 && maximum == 1 {
-                    Reason::ResolveObjectChoice
-                } else {
-                    Reason::ResolveEntityChoice
-                },
-                candidates,
-                bound(minimum)?,
-                bound(maximum)?,
-            ))
-        },
-    )
+    Ok(if candidates.is_empty() && !task.picks_hidden(node) {
+        None
+    } else {
+        Some(txn.pick(
+            player,
+            if node.separated().is_some() {
+                Reason::SeparatePiles
+            } else if task.finds(node) {
+                Reason::SearchLibrary
+            } else if task.picks_unseen(node) {
+                Reason::ChooseInspected
+            } else if cards.is_some() {
+                Reason::ResolveCardChoice
+            } else if minimum == 1 && maximum == 1 {
+                Reason::ResolveObjectChoice
+            } else {
+                Reason::ResolveEntityChoice
+            },
+            candidates,
+            bound(minimum)?,
+            bound(maximum)?,
+        ))
+    })
 }
 
 fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>, String> {
@@ -262,6 +257,25 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     if !txn.still_offered(task)? {
         return Ok(None);
     }
+    if matches!(task.stage, Stage::Ask(AskKind::Route { .. })) {
+        let options = crate::engine::dungeons::destinations(txn, player, None);
+        let kind = if txn.state.rules.players[player.0 as usize].dungeon.is_some() {
+            mtg_view::ChooseValueKind::Room
+        } else {
+            mtg_view::ChooseValueKind::Dungeon
+        };
+        return Ok(Some(
+            txn.pick(
+                player,
+                Reason::ChooseValue { kind },
+                (0..options.len() as u8)
+                    .map(|index| Candidate::Instruction { index })
+                    .collect(),
+                1,
+                1,
+            ),
+        ));
+    }
     if matches!(task.stage, Stage::Ask(AskKind::Divide { .. })) {
         return txn.division_request(task, player);
     }
@@ -270,9 +284,6 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
     }
     if matches!(task.stage, Stage::Step(StepProgress::Collect { .. })) {
         return txn.collect_request(task);
-    }
-    if let Some(progress) = task.search_progress() {
-        return txn.search_request(task, progress);
     }
     if let Stage::Step(StepProgress::PartitionCaptured { captured }) = &task.stage {
         return txn.partition_request(task, captured).map(Some);
@@ -319,43 +330,61 @@ pub(in crate::engine::kir::control) fn offered_pick(
     maximum: usize,
 ) -> Result<(Vec<ObjectId>, usize, usize), String> {
     let Node::Choose {
-        domain: ChoiceDomain::Objects { set, .. },
+        domain: domain @ ChoiceDomain::Objects { set, .. },
         ..
     } = node
     else {
         return Err("missing object choice".into());
     };
-    let permitted: BTreeSet<_> = txn.control_objects(task, set)?.into_iter().collect();
+    let permitted: BTreeSet<_> = (execution::pickable(txn, task, node, set)?.into_iter()).collect();
     let objects: Vec<_> = remaining
         .iter()
         .copied()
-        .filter(|id| txn.current(*id).is_ok() && permitted.contains(id))
+        .filter(|id| {
+            permitted.contains(id)
+                && (matches!(set, SetExpr::DamageSources { .. }) || txn.current(*id).is_ok())
+        })
+        .collect();
+    if let (Some(together), Some((picked, maximum))) = (node.found_together(), task.found_so_far())
+    {
+        let fit = match picked.len() < maximum {
+            true => finding::fitting(txn, task, together, &objects, picked)?,
+            false => vec![],
+        };
+        let one = usize::from(!fit.is_empty());
+        let owed = usize::from(finding::owes(txn, task, domain, picked, &fit)?);
+        return Ok((fit, owed, one));
+    }
+    // CR 701.23b: what must be found is not asked about.
+    let found = task.found_so_far().map_or(&[][..], |(found, _)| found);
+    // CR 701.23a: a search for no cards still looks, and is asked alike
+    // whatever is there.
+    let none = maximum == 0 && task.finds(node);
+    let objects: Vec<_> = (objects.into_iter())
+        .filter(|card| !none && !found.contains(card))
         .collect();
     let size = objects.len();
-    Ok((objects, minimum.min(size), maximum.min(size)))
+    let left = |bound: usize| bound.saturating_sub(found.len()).min(size);
+    Ok((objects, left(minimum), left(maximum)))
 }
 
 fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
     match (&task.stage, txn.node_at(task)?.0) {
         (Stage::Ask(AskKind::Optional { .. }), Node::Optional { node, .. }) => {
-            txn.performable(task, node)
+            txn.performable(&task.child(0), node)
         }
-        (Stage::Ask(AskKind::Divide { candidates, .. }), _) => Ok(txn.division_offered(candidates)),
+        (Stage::Ask(AskKind::Divide { .. }), _) => txn.division_offered(task),
         // CR 701.20e, 800.4a: asked while any inspected card remains, even
         // when none qualifies.
         (
             Stage::Ask(AskKind::PickInspected { .. }),
             Node::Choose {
-                domain:
-                    ChoiceDomain::Objects {
-                        set: SetExpr::Revealed { var, except, .. },
-                        ..
-                    },
+                domain: ChoiceDomain::Objects { set, .. },
                 ..
             },
-        ) => Ok(!txn
-            .revealed_objects(task, *var, &Pred::default(), *except)?
-            .is_empty()),
+        ) if let Some(shown) = set.shown_cards() => {
+            Ok(!txn.revealed_objects(task, shown.any())?.is_empty())
+        }
         (Stage::Ask(AskKind::Pick { .. }), node) if node.attachment_operands().is_some() => {
             execution::current_pick(txn, task, node)
         }

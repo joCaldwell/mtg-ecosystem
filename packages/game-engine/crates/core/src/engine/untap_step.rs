@@ -8,8 +8,10 @@
 //! most N", so any pick that fits still extends to a full set.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::{Deed, Rule};
 
 /// One limit: the candidates it counts and how many of them may untap.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UntapLimit {
@@ -18,6 +20,7 @@ pub struct UntapLimit {
 }
 
 /// The untap step's saved choice.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UntapChoice {
@@ -26,6 +29,7 @@ pub struct UntapChoice {
 }
 
 /// CR 502.3: what the active player determines, in this order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum UntapQuestion {
@@ -37,6 +41,7 @@ pub enum UntapQuestion {
 
 /// `untaps` untap whatever is chosen; `candidates` are the active player's
 /// permanents some limit counts. `stays` stay tapped by choice.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LimitedUntap {
@@ -80,9 +85,9 @@ fn within(limits: &[UntapLimit], untaps: impl Fn(&ObjectId) -> bool) -> bool {
 /// can't bind goes, and so does one implied by another still kept, so equal
 /// limits leave the first.
 fn kept_limits(
-    mut limits: Vec<(ObjectId, UntapLimit)>,
+    mut limits: Vec<(Option<ObjectId>, UntapLimit)>,
     stays: &[ObjectId],
-) -> Vec<(ObjectId, UntapLimit)> {
+) -> Vec<(Option<ObjectId>, UntapLimit)> {
     for (_, limit) in &mut limits {
         limit.members.retain(|m| !stays.contains(m));
     }
@@ -112,7 +117,7 @@ pub(super) fn question_source(txn: &RulesTxn, choice: &UntapChoice) -> Option<Ob
         UntapQuestion::Limits(limited) => {
             let limits = txn.untap_step_set().ok()??.limits;
             match kept_limits(limits, &limited.stays).as_slice() {
-                [(source, _)] => Some(*source),
+                [(source, _)] => *source,
                 _ => None,
             }
         }
@@ -257,30 +262,26 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
     // now, whether or not the permanent was tapped.
     let active = txn.state.rules.active;
     // CR 701.43a: and the next one of the player who exerted it.
-    let exerted = |o: &Object| active.is_some_and(|p| o.designations.exerted.contains(&p));
-    let cards = txn.state.rules.objects.values();
-    let cards: Vec<_> = cards.filter(|o| exerted(o)).map(|o| o.id.card).collect();
-    for card in cards {
-        if let Some(object) = txn.rules_mut().objects.get_mut(&card) {
-            object.designations.exerted.retain(|p| Some(*p) != active);
-        }
+    if let Some(active) = active {
+        marks::expire(txn, MarkEnd::GiversUntap, &[active]);
     }
     let spent: BTreeSet<EffectId> = txn
         .state
         .rules
         .effects
         .iter()
-        .filter(|effect| match effect.kind {
-            ResolvedEffectKind::UntapSkip {
-                next: true,
-                of: Some(player),
-                ..
-            } => Some(player) == active,
-            ResolvedEffectKind::UntapSkip {
-                target, next: true, ..
-            } => txn
-                .current(target)
-                .is_ok_and(|o| Some(o.controller) == active),
+        .filter(|effect| match effect.rule() {
+            Some((
+                Rule::Cant {
+                    deed: Deed::UntapInStep { next: true, of },
+                    ..
+                },
+                bound,
+            )) => match bound.object {
+                _ if of.is_some() => active.is_some_and(|it| bound.players.contains(&it)),
+                Some(object) => (txn.current(object)).is_ok_and(|o| Some(o.controller) == active),
+                None => false,
+            },
             _ => false,
         })
         .map(|effect| effect.id)

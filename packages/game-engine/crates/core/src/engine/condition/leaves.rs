@@ -37,18 +37,23 @@ impl Binder<'_> {
                     .zip(players)
                     .map(|(player, players)| player.iter().any(|one| players.contains(one)))
             }
+            Cond::CompletedDungeon { player, name } => {
+                present(self.named(txn, player)?).map(|players| {
+                    players.iter().any(|&p| {
+                        let completed = &txn.player(p).completed;
+                        name.map_or(!completed.is_empty(), |n| completed.contains_key(&n))
+                    })
+                })
+            }
             // CR 726.3, 702.131c.
-            Cond::Designated {
-                players,
-                designation,
-            } => present(self.named(txn, players)?).map(|named| {
-                named
-                    .iter()
-                    .any(|one| txn.holds_designation(*one, *designation))
+            Cond::Marked { name, is, players } => present(self.named(txn, players)?).map(|named| {
+                named.iter().any(|one| {
+                    txn.is_live(*one) && txn.player(*one).marks.passes(*name, is.as_ref())
+                })
             }),
             // CR 118.12: an earlier step's does / doesn't / can't.
             Cond::Past { of, is } => {
-                let (Past::Kept { id }, Some(task)) = (of, self.task) else {
+                let (Past::Step { id }, Some(task)) = (of, self.task) else {
                     return Err("a decision outside its steps".into());
                 };
                 Some(txn.kept_decision(task, *id)? == Some(*is))
@@ -154,12 +159,13 @@ impl Binder<'_> {
                 .map_or(vec![], now)
             }
             // CR 604.1: a static ability's source, as this moment reads it.
-            Ref::Source if let Some(holder) = self.holder => vec![Found::Now(holder)],
+            Ref::Source if let Some(holder) = self.holder => holder.object().map_or(vec![], now),
             // CR 301.5, 303.4: what the source is attached to, if anything.
             Ref::AttachedTo => {
                 let host = match self.holder {
                     Some(holder) => holder
-                        .attached_to
+                        .object()
+                        .and_then(|holder| holder.attached_to)
                         .and_then(crate::engine::AttachmentHost::object),
                     None => self.host(txn)?,
                 };
@@ -226,15 +232,12 @@ impl Binder<'_> {
             // CR 608.2c, 608.2h: what an earlier step acted on, as it was on
             // that side of it.
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 side,
                 ..
-            } => {
-                let task = self.task.ok_or("a step's object outside its steps")?;
-                (control::kept_members(txn, task, *id, *side)?.into_iter())
-                    .map(|facts| Found::Last(Cow::Owned(facts)))
-                    .collect()
-            }
+            } => (control::kept_members(txn, (self.task, self.entry), *id, *side)?.into_iter())
+                .map(|facts| Found::Last(Cow::Owned(facts)))
+                .collect(),
             // CR 601.2h, 602.2b: what a cost acted on.
             Ref::Past { .. } => last(self.measured(txn, object)?),
             _ => return Err("a condition about an object nothing names".into()),
@@ -244,7 +247,7 @@ impl Binder<'_> {
 
 /// Whether a description says what is only so of a permanent that is there.
 fn here(is: &Pred) -> bool {
-    (is.0.iter()).any(|atom| matches!(atom, Atom::ControlledBy { .. } | Atom::Designated { .. }))
+    (is.0.iter()).any(|atom| matches!(atom, Atom::ControlledBy { .. } | Atom::Marked { .. }))
 }
 
 /// CR 603.10a, 608.2h: the trigger source on the battlefield (or in exile, CR

@@ -45,7 +45,7 @@ impl LoadedBoard {
     pub(super) fn copied(&self, handle: &BoardHandle) -> Option<CardId> {
         let mut copied = self.tokens.iter().filter(|token| token.copied);
         let found = copied.find(|token| token.handle == *handle)?;
-        Some(found.identity.source.card)
+        Some(found.identity.source?.card)
     }
 }
 
@@ -91,11 +91,11 @@ pub(super) fn loaded(board: &BoardStart, lookup: &Lookup<'_>) -> Result<Vec<Load
             owner: part.owner,
             controller: permanent.controller,
             identity: TokenIdentity {
-                source: ObjectId {
+                source: Some(ObjectId {
                     card,
                     incarnation: 0,
                     face: CardFace::Front,
-                },
+                }),
                 definition: Some(definition),
                 spec,
                 origin: None,
@@ -319,6 +319,7 @@ impl Facts<'_> {
             colors: token.colors.clone(),
             power: size(&token.power),
             toughness: size(&token.toughness),
+            enchant: None,
             abilities: PrintedAbilities::of_keywords(self.keywords.iter().copied()),
             labels: None,
             back: None,

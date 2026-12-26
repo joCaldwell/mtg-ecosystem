@@ -1,112 +1,19 @@
+use super::super::given::given;
+use super::super::lasting::{Holder, Holders};
 use super::*;
 
-/// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
-/// copy, read without them, has card type `if_type`. They join the
-/// entrant's one placement of each kind.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EntryCopyCounter {
-    pub entry: EntryCounter,
-    pub if_type: CardKind,
-}
-
-impl EntryCopyCounter {
-    /// A fixed positive count of an admitted kind; an additional loyalty
-    /// counter joins a planeswalker's printed loyalty (CR 306.5b).
-    pub fn valid(&self) -> bool {
-        self.entry
-            .amount
-            .as_fixed()
-            .is_some_and(|value| *value >= Quantity::from(1))
-            && (self.entry.counter.admitted()
-                || (self.entry.counter == CounterKind::Loyalty
-                    && self.if_type == CardKind::Planeswalker))
-    }
-}
-
-/// CR 614.12: entry tap and counter replacements read prospective
-/// permanent types, subtypes, identity and control.
-pub fn entry_tap_filter(filter: &Pred) -> bool {
-    filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. }
-        | Atom::IsNot {
-            object: Ref::Source,
-        } => true,
-        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
-        Atom::AnyType { kinds } => !kinds.is_empty(),
-        Atom::ControlledBy { player } => player_is_bound(player),
-        Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(entry_tap_filter)
-        }
-        _ => false,
-    })
-}
-
-/// CR 306.5b, 614.12: printed loyalty additions are reviewed only for
-/// entrants required to be planeswalkers on every branch of the filter.
-pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
-    fn planeswalkers(filter: &Pred) -> bool {
-        filter.0.iter().any(|atom| match atom {
-            Atom::Type {
-                kind: CardKind::Planeswalker,
-            } => true,
-            Atom::AnyType { kinds } => kinds.as_slice() == [CardKind::Planeswalker],
-            Atom::AnyOf { alternatives } => {
-                !alternatives.is_empty() && alternatives.iter().all(planeswalkers)
-            }
-            _ => false,
-        })
-    }
-    kind.admitted()
-        || (*kind == CounterKind::Loyalty
-            && matches!(affects, Scope::Matching { filter, .. } if planeswalkers(filter)))
+/// CR 122.6, 707.9f: a fixed positive count of a kind, for each entrant
+/// `only` describes.
+fn fixed_counters(entry: &EntryCounter) -> bool {
+    entry.counter.valid()
+        && (entry.amount.as_fixed()).is_some_and(|value| *value >= Quantity::from(1))
 }
 
 /// What an entrant can have instead of counters: haste with no end is all
 /// that an object keeps of its entry.
-fn declined_entry(keywords: &[Keyword]) -> bool {
-    matches!(
-        keywords,
-        [] | [Keyword {
-            name: KeywordAbility::Haste,
-            ..
-        }]
-    )
-}
-
-/// CR 113.10a, 614.12: a static ability another object can give an entrant
-/// before it enters: counters of its own, read without its cast.
-pub(in crate::kir) fn granted_entry_supported(ability: &crate::StaticAbility) -> bool {
-    let StaticEffect::EntersWithCounters {
-        affects: Scope::Source,
-        kind,
-        amount,
-        condition,
-        otherwise,
-    } = &ability.effect
-    else {
-        return false;
-    };
-    let turn = |c: &Cond| {
-        c.entry_history_test()
-            .is_some_and(|(query, ..)| query.entry_damage())
-    };
-    let counted = match amount {
-        Amount::Fixed { value } => *value > Quantity::zero(),
-        Amount::History { query } => query.entry_damage() && condition.is_none(),
-        _ => false,
-    };
-    ability.functioning_zone == crate::FunctioningZone::Battlefield
-        && kind.admitted()
-        && counted
-        && condition.as_ref().is_none_or(turn)
-        && otherwise.as_deref().is_none_or(declined_entry)
-}
-
-/// CR 614.12: a battlefield count the pre-entry reader answers before any
-/// color-changing effect applies to the entrant.
-pub(in crate::kir) fn entry_pred(filter: &Pred) -> bool {
-    Site::permanents(Moment::Below(Layer::Color)).answers(filter)
+pub(in crate::kir) fn entry_keywords(keywords: &[Keyword]) -> bool {
+    let plain = |k: &Keyword| k.amount.is_none() && k.quality.is_none();
+    keywords.is_empty() || lasting::given_keywords(keywords) && keywords.iter().all(plain)
 }
 
 /// CR 607.2d: whether each answer `pred` reads is one `definition` asks for.
@@ -115,6 +22,11 @@ pub(in crate::kir) fn answers_linked(pred: &Pred, definition: &crate::Definition
     pred.answers_read(&mut read);
     let links = Links::of(definition);
     read.iter().all(|(of, what)| links.answers(of, *what))
+}
+
+/// CR 614.12: whether `filter` can be asked of a permanent about to enter.
+fn entrant_read(filter: &Pred, definition: &crate::Definition) -> bool {
+    Acting::Entrant.reads(filter) && answers_linked(filter, definition)
 }
 
 /// CR 607.2d: whether each word `condition` reads is one `definition` chooses.
@@ -194,18 +106,18 @@ pub(super) fn validate_entry(
             counters,
             ..
         } if on_battlefield
-            && declaration_pred_valid(choices)
-            && counters.iter().all(EntryCopyCounter::valid) =>
+            && Acting::Permanent.reads(choices)
+            && counters.iter().all(|entry| {
+                fixed_counters(entry)
+                    && (entry.only.as_ref()).is_none_or(Pred::characteristics_only)
+            }) =>
         {
             for exception in exceptions {
                 match exception {
                     CopyException::Ability { ability } => match &**ability {
                         GrantedAbility::Mana(_) => return invalid("enter-as-copy:mana"),
                         GrantedAbility::Static(_) => return invalid("enter-as-copy:static"),
-                        GrantedAbility::Activated(a)
-                            if granted_activated_supported(&Scope::Source, a) => {}
-                        GrantedAbility::Triggered(a) if granted_triggered_supported(a) => {}
-                        _ => return invalid("enter-as-copy:ability"),
+                        ability => given(ability, &Holders::resolved(Holder::Captured))?,
                     },
                     change if change.valid_change() => {}
                     _ => return invalid("enter-as-copy:change"),
@@ -224,19 +136,21 @@ pub(super) fn validate_entry(
                 filter,
                 member: None,
                 zone: ZoneExpr::Battlefield,
-            } if on_battlefield && condition.is_none() && entry_tap_filter(filter) => Ok(()),
+            } if on_battlefield && condition.is_none() && entrant_read(filter, definition) => {
+                Ok(())
+            }
             _ => invalid("enters-tapped"),
         },
         // CR 723.3a: only a preparation card enters prepared.
-        StaticEffect::EntersDesignated {
-            designation: ObjectDesignation::Prepared,
+        StaticEffect::EntersMarked {
+            name: MarkName::Prepared,
         } if on_battlefield
-            && definition.layout == crate::FaceLayout::Preparation
+            && definition.layout == crate::FaceLayout::Inset(crate::Inset::Preparation)
             && definition.back_face.is_some() =>
         {
             Ok(())
         }
-        StaticEffect::EntersDesignated { .. } => invalid("enters-designated"),
+        StaticEffect::EntersMarked { .. } => invalid("enters-marked"),
         StaticEffect::DayOnEntry {} if on_battlefield => Ok(()),
         StaticEffect::DayOnEntry {} => invalid("day-night"),
         StaticEffect::PayLifeOrEnterTapped { amount } => {
@@ -257,7 +171,8 @@ pub(super) fn validate_entry(
                 invalid("entry-reveal")
             }
         }
-        // CR 702.82a, c: any number of permanents, and counters for each.
+        // CR 702.38a, 702.82a, c: any number of permanents, or of cards in
+        // hand that share a creature type with it, and counters for each.
         StaticEffect::GiveToEnter {
             cost,
             optional,
@@ -265,14 +180,15 @@ pub(super) fn validate_entry(
         } => {
             if on_battlefield
                 && !optional
-                && cost.act == crate::kir::Act::Sacrifice
                 && matches!(cost.n, crate::kir::CostN::Any)
-                && cost.valid_counting_x()
-                && each.counter.admitted()
-                && each
-                    .amount
-                    .as_fixed()
-                    .is_some_and(|n| *n > Quantity::zero())
+                && match cost.act {
+                    crate::kir::Act::Sacrifice => cost.valid_counting_x(),
+                    crate::kir::Act::Reveal => (cost.filter())
+                        .is_some_and(|is| matches!(&is.0[..], [one] if one.shares_source_type())),
+                    _ => false,
+                }
+                && fixed_counters(each)
+                && each.only.is_none()
             {
                 Ok(())
             } else {
@@ -306,7 +222,8 @@ pub(super) fn validate_entry(
             kind,
             amount,
             condition,
-            otherwise,
+            keywords,
+            instead,
         } => {
             let fixed = matches!(amount, Amount::Fixed { .. });
             let scope = match affects {
@@ -319,6 +236,7 @@ pub(super) fn validate_entry(
                                 .paid_options()
                                 .is_none_or(|paid| definition.declares_paid(paid))
                         })
+                        || entry_condition(c)
                 }),
                 Scope::Matching {
                     filter,
@@ -328,30 +246,54 @@ pub(super) fn validate_entry(
                     // CR 400.7d, 614.12: what the entrant's own cast recorded.
                     let of_cast = matches!(amount, Amount::History { query }
                         if query.cast_number() && query.named_cast().is_none());
-                    (fixed || of_cast)
-                        && condition.is_none()
-                        && otherwise.is_none()
-                        && entry_tap_filter(filter)
+                    // CR 614.12: anything else is read of this permanent,
+                    // already on the battlefield.
+                    let given = Counting {
+                        site: Site::permanents(Moment::Now),
+                        read: Read::Give,
+                    };
+                    (fixed || of_cast || given.supplies(amount))
+                        && (condition.as_ref()).is_none_or(|c| condition_supported(c, Moment::Now))
+                        && keywords.is_empty()
+                        && !instead
+                        && entrant_read(filter, definition)
                 }
                 _ => false,
             };
             if on_battlefield
                 && scope
-                && otherwise.as_deref().is_none_or(declined_entry)
-                && entry_counter_kind(kind, affects)
-                && ((Counting {
-                    site: Site {
-                        links: Links::of(definition),
-                        ..Site::permanents(Moment::Now)
-                    },
-                    read: Read::Entry(&definition.cast_options),
-                })
-                .supplies(amount)
-                    || *affects == Scope::Source && *amount == Amount::announced_x())
+                && entry_keywords(keywords)
+                && kind.valid()
+                && (*affects != Scope::Source
+                    || (Counting {
+                        site: Site {
+                            links: Links::of(definition),
+                            ..Site::permanents(Moment::Now)
+                        },
+                        read: Read::Entry(&definition.cast_options),
+                    })
+                    .supplies(amount)
+                    || *amount == Amount::announced_x())
             {
                 Ok(())
             } else {
                 invalid("entry-counters")
+            }
+        }
+        StaticEffect::TurnsUpWithCounters { kind, amount } => {
+            // CR 708.11: read as the permanent turns up, already in play.
+            let counted = Counting {
+                site: Site {
+                    links: Links::of(definition),
+                    ..Site::permanents(Moment::Now)
+                },
+                read: Read::Entry(&definition.cast_options),
+            };
+            let steady = matches!(amount, Amount::Fixed { .. } | Amount::Count { .. });
+            if on_battlefield && kind.valid() && steady && counted.supplies(amount) {
+                Ok(())
+            } else {
+                invalid("turn-up-counters")
             }
         }
         _ => unreachable!("non-entry effect passed to validate_entry"),

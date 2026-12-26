@@ -356,3 +356,232 @@ fn craft() {
         ),
     ]);
 }
+
+#[test]
+fn champion_backup_recover_and_earthbend() {
+    const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+    const ELVES: &str = record!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+    const PACKMASTER: &str = record!(witness_only "d4d27fef-e86b-4dd3-a15e-a0db8d0725ee");
+    const HARVEST: &str = record!(witness_only "231ca538-b277-4c12-979f-57640a0e87f0");
+    const SKIFF: &str = record!(witness_only "112aaaf0-3301-4f79-9640-d36c75a0fb30");
+    const GROWTH: &str = record!("5748ebf1-24e3-499d-ab7c-c2cebd462a24");
+    const GROUND: &str = record!(witness_only "8609ed1a-f202-483e-9299-408ef6e84ad6");
+    run_cases(&[
+        (
+            "CR 607.2q: only the instant delved for this spell can return",
+            &[
+                record!(witness_only "a3f3a5b5-b931-4961-828c-501a33e5a0a0"),
+                MURDER,
+            ],
+            "any; 0H Ethereal Forager; 0B Island*2; 0G Murder; 0G Forest*3; libs Island*8",
+            "cast 0; reserve 3,4,5,6; mana 1; mana 2; finish; restore; settle; to_turn 1; to_main 0; atk 0->1; to_choice; pickc 3; settle",
+            "zone 3=H0; exile=3",
+        ),
+        (
+            "CR 607.2b: the creature exiled instead of dying returns with decayed",
+            &[
+                record!(witness_only "f1354b1b-896c-4492-b0c0-3dd07c6d3917"),
+                BEARS,
+                MURDER,
+            ],
+            "any; 0B Gisa, Glorious Resurrector; 1B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Island*8",
+            "play 2 t=1 pay=3..=5; chk zone 1=E; restore; to_turn 1; to_main 0; chk ctrl 1=0; to_turn 1; to_main 0; atk 1->1; blk -; to Main2",
+            "zone 1=G1",
+        ),
+        (
+            "CR 607.1: the player affected on entry gains the life on departure",
+            &[
+                record!(witness_only "693ddb18-00d2-4784-90a0-701a64195034"),
+                MURDER,
+            ],
+            "any; 0H Laquatus's Champion; 0H Murder; 0B Swamp*9; libs Island*8",
+            "play 0 pay=2..=7 prio; to_choice; t p1; settle; chk life 1=34; restore; play 1 t=0 pay=8..=10; settle",
+            "life 1=40; life 0=40",
+        ),
+        (
+            "CR 701.66a: the artifact stays a land when the original effect ends",
+            &[
+                record!(witness_only "fbfef028-b10c-4ade-9503-d9af5b0c211b"),
+                record!("6ad8011d-3471-4369-9d68-b264cc027487"),
+                MURDER,
+            ],
+            "any; 0B Toph, the First Metalbender; 0B Sol Ring; 0H Murder; 0B Swamp*3; libs Forest*8",
+            "to_choice; t 1; settle; chk pt 1=2/2; play 2 t=0 pay=3..=5; settle",
+            "zone 0=G0; has_type 1=Land",
+        ),
+        (
+            "CR 702.184a: station measures power on resolution",
+            &[SKIFF, BEARS, GROWTH],
+            "any; 0B Rescue Skiff; 0B Grizzly Bears; 0H Giant Growth; 0B Forest; libs Forest*8",
+            "act 0; pickc 1; play 2 t=1 pay=3; settle",
+            "ctr 0:charge=5",
+        ),
+        (
+            "CR 608.2h: station remembers the pumped creature as it left",
+            &[SKIFF, BEARS, GROWTH, MURDER],
+            "any; 0B Rescue Skiff; 0B Grizzly Bears; 0H Giant Growth; 0B Forest; 0H Murder; 0B Swamp*3; libs Forest*8",
+            "act 0; pickc 1; play 2 t=1 pay=3 prio; pass 4; req; chk pt 1=5/5; play 4 t=1 pay=5..=7 prio; pass 4; req; chk zone 1=G0; restore; settle",
+            "ctr 0:charge=5",
+        ),
+        (
+            "CR 702.26b,k: when the owner leaves, station still reads the creature as it phased out",
+            &[
+                SKIFF,
+                BEARS,
+                record!("e3886fe8-9b76-4613-8891-4ec74657c087"),
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+                record!("9d08af23-9f4a-4097-9abc-3b17475ab744"),
+            ],
+            "any; 0B Rescue Skiff; 1B Grizzly Bears; 0B Glorious Anthem; 0H Reality Ripple; 0B Island*2; 0H Act of Treason; 0B Mountain*3; libs Forest*8",
+            "play 6 t=1 pay=7..=9; chk pt 1=3/3; act 0; pickc 1; play 3 t=1 pay=4,5 prio; pass 4; req; chk phased 1=y; concede 1; recover; settle",
+            "ctr 0:charge=3",
+        ),
+        (
+            "CR 702.72a: another Elf is exiled until the champion leaves",
+            &[PACKMASTER, ELVES, BEARS, MURDER],
+            "any; 0H Wren's Run Packmaster; 0B Llanowar Elves; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; 0B Forest*4; libs Forest*9",
+            "play 0 pay=7,8,9,10 prio; choice; chk offer_objs=1; restore; pickc 1; settle; chk zone 1=E; chk zone 0=B; play 3 t=0 pay=4,5,6; settle; recover",
+            "zone 0=G0; zone 1=B; ctrl 1=0",
+        ),
+        (
+            "CR 702.72a: the champion is sacrificed if no Elf is exiled",
+            &[PACKMASTER, ELVES],
+            "any; 0H Wren's Run Packmaster*2; 0B Llanowar Elves; 0B Forest*8; libs Forest*9",
+            "play 0 pay=3..=6 prio; choice; pickc -; settle",
+            "zone 0=G0; zone 2=B",
+        ),
+        (
+            "CR 702.165a: another creature also gains what is printed below, until end of turn",
+            &[
+                record!(witness_only "93107139-b743-4d62-b0ac-9997202e0562"),
+                BEARS,
+            ],
+            "any; 0H Scorn-Blade Berserker; 0B Grizzly Bears; 0B Swamp*2; 0B Mountain; libs Forest*9",
+            "play 0 pay=2 prio; choice; t 1; settle; restore; chk pt 1=3/3; act_grant 1; pay 3; settle",
+            "zone 1=G0; zone 0=B; hand 0=1",
+        ),
+        (
+            "CR 702.59a: a creature's death returns the card if the cost is paid",
+            &[HARVEST, BEARS, MURDER],
+            "any; 0G Grim Harvest; 0B Grizzly Bears; 0H Murder; 0B Swamp*6; libs Forest*9",
+            "play 2 t=1 pay=3,4,5 prio; choice; restore; opt y; pay 6,7,8; settle; recover",
+            "zone 0=H0; zone 1=G0",
+        ),
+        (
+            "CR 702.59a: otherwise the card is exiled",
+            &[HARVEST, BEARS, MURDER],
+            "any; 0G Grim Harvest; 0B Grizzly Bears; 0H Murder; 0B Swamp*6; libs Forest*9",
+            "play 2 t=1 pay=3,4,5 prio; choice; opt n; settle",
+            "zone 0=E",
+        ),
+        (
+            "CR 701.66a: the land stays one, and comes back tapped when it dies",
+            &[GROUND, MURDER],
+            "any; 0H Solid Ground; 0H Murder; 0B Swamp*3; 0B Forest*4; libs Forest*9",
+            "play 0 pay=5..=8 prio; choice; t 6; settle; chk pt 6=4/4; chk has_kw 6=haste; chk has_type 6=Land; restore; play 1 t=6 pay=2,3,4; settle; recover",
+            "zone 6=B; tap 6=y; no_pt 6=y; ctr 6:+1=0",
+        ),
+    ]);
+}
+
+/// CR 111.10j-r, 303.7a: Role tokens.
+#[test]
+fn roles_are_created_attached_and_the_newest_stays() {
+    const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
+    const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+    const CUT_IN: &str = record!(witness_only "9b205900-ec39-455e-900b-615ece08a07f");
+    run_cases(&[
+        (
+            "CR 603.12, 701.14a: the enchanted creature fights",
+            &[
+                record!(witness_only "64b41b54-ca22-41df-8bd3-dc4f7832fbb7"),
+                BEARS,
+            ],
+            "any; 0H Curse of the Werefox; 0B Grizzly Bears; 1B Grizzly Bears; 0B Forest*3; libs Forest*8",
+            "play 0 t=1 pay=3..=5 prio; to_choice; t 2; settle",
+            "pt 1=3/3; zone 2=G1; dmg 1=2",
+        ),
+        (
+            "CR 303.7a, 704.5z: your next Role on a creature puts the last one into the graveyard",
+            &[
+                record!(witness_only "00807825-88e5-4b88-8527-a49f553a91be"),
+                CUT_IN,
+                BEARS,
+            ],
+            "any; 0H Witch's Mark; 0H Cut In; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*6; libs Forest*9",
+            "play 0 t=2 pay=4,5 prio; choice; opt n; settle; chk pt 2=3/3; chk attach T0=2; play 1 t=3,2 pay=6,7,8,9; settle; recover; chk zone 3=G1; chk life 1=39; chk pt 2=2/2; to DeclareAttackers; atk 2->1; settle",
+            "pt 2=3/3; tok 0=1; life 0=40",
+        ),
+        (
+            "CR 303.4i: no Role is created for a creature that is gone",
+            &[CUT_IN, BEARS, MURDER],
+            "any; 0H Cut In; 0H Murder; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*4; 0B Swamp*3; libs Forest*9",
+            "play 0 t=3,2 pay=4..=7 prio; play 1 t=2 pay=8,9,10; settle",
+            "zone 2=G0; zone 3=G1; tok 0=0",
+        ),
+        (
+            "CR 608.2f: one Role for each creature",
+            &[
+                record!(witness_only "0a0a051c-59ed-4286-b842-a34da7ef15d5"),
+                BEARS,
+            ],
+            "any; 0H Asinine Antics; 0B Grizzly Bears; 1B Grizzly Bears; 2B Grizzly Bears; 0B Island*4; libs Forest*9",
+            "play 0 pay=4..=7; settle; recover",
+            "pt 1=2/2; pt 2=1/1; pt 3=1/1; tok 0:Cursed=2; ctrl T0=0",
+        ),
+    ]);
+}
+
+/// CR 122.6, 122.8, 603.2c: counters handed on, and changes a trigger watches.
+#[test]
+fn counters_are_handed_on_and_their_changes_are_watched() {
+    run_cases(&[
+        (
+            "CR 122.8: a dead creature's counters of every kind go on another",
+            &[
+                record!(witness_only "37fd3a9d-74fe-4180-805a-b865e7228a77"),
+                record!("04da8c46-9703-47f2-974b-c144464ec380"),
+                record!("938b4e2c-88d9-4637-bc00-e228920c9a78"),
+                record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+            ],
+            "any; 0H Star Pupil; 0H Spontaneous Flight; 0H Murder; 0B Grizzly Bears; 0B Plains*4; 0B Swamp*3; libs Forest*9",
+            "play 0 pay=4; settle; play 1 t=0 pay=5,6,7; settle; play 2 t=0 pay=8,9,10 prio; choice; t 3; settle; recover",
+            "zone 0=G0; ctr 3:+1=1; ctr 3:kw:flying=1; pt 3=3/3; has_kw 3=flying",
+        ),
+        (
+            "CR 603.2c: one or more Heroes at once make one Wall, and only your own placing counts",
+            &[
+                record!(witness_only "e9d20b6d-fa4f-473b-9866-230fd92a1319"),
+                record!(witness_only "b0ed9fbe-324d-467a-a326-c6f85a4c688a"),
+                record!("f334087a-deda-4e9e-ab58-68f7e226d7ce"),
+                record!("0bf4c01d-3cb0-47be-b84a-6a399bc2d3fc"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+            ],
+            "any; 0B Invisible Woman, Sue Storm; 0B Ant-Man, Colony Commander; 0B Ant-Man, Elusive Avenger; 0H Titania's Boon; 1H Battlegrowth; 0B Forest*4; 1B Forest; libs Forest*9",
+            "pass; play 4 t=2 pay=9; settle; chk ctr 2:+1=1; chk tok 0=0; play 3 pay=5..=8 prio; choice; order 0,1; choice; restore; opt y; settle; recover",
+            "ctr 1:+1=1; ctr 2:+1=2; tok 0:Wall Token=1; tok 0:Insect Token=1",
+        ),
+        (
+            "CR 120.3c, 603.2c: damage removes that many loyalty counters",
+            &[
+                record!(witness_only "2867d539-6a63-4fae-aae2-a7fdd4dd9f28"),
+                record!("4457ed35-7c10-48c8-9776-456485fdf070"),
+            ],
+            "any; 0B Chandra, Fire Artisan; 1H Lightning Bolt; 1B Mountain; libs Forest*9",
+            "pass; play 1 t=0 pay=2 prio; choice; restore; t p2; settle; recover",
+            "ctr 0:loyalty=1; life 2=37",
+        ),
+        (
+            "CR 608.2d: only creatures with such a counter are picked, and one alone is no offer",
+            &[
+                record!(witness_only "618a2272-62e0-4d0e-834d-7b81719eba12"),
+                record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0"),
+                record!("650bf82e-7f83-470c-bf4a-34281bfe9341"),
+            ],
+            "any; 0B Dyadrine, Synthesis Amalgam; 0B Grizzly Bears*3; 0H Battlegrowth*3; 0B Forest*3; libs Forest*9",
+            "play 4 t=1 pay=7; settle; play 5 t=2 pay=8; settle; to DeclareAttackers; atk 3->1; choice; opt y; settle; chk ctr 1:+1=0; chk ctr 2:+1=0; chk tok 0:Robot Token=1; to_main 0; play 6 t=1 pay=9; settle; to DeclareAttackers; atk 3->1; settle; recover",
+            "ctr 1:+1=1; ctr 2:+1=0; tok 0:Robot Token=1",
+        ),
+    ]);
+}

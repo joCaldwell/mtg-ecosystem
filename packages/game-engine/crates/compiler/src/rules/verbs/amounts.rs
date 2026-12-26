@@ -1,41 +1,5 @@
 use super::*;
 
-/// CR 608.2h: a bound X is read as each reading step is performed. When
-/// several steps read it, every step from the first reader up to the last
-/// one must be a draw, life change or damage, which move no permanent or
-/// graveyard card and change no power, so each read sees the same number.
-/// A count of your hand changes as you draw and is read by one step only.
-/// "Damage changes no power" holds only while wither, infect and loyalty
-/// damage stay unmodelled; admitting them must narrow this list.
-pub(super) fn stable_rereads(
-    steps: &[ast::Effect],
-    reads_x: &[bool],
-    x: &kir::Amount,
-) -> Result<(), Failure> {
-    let readers: Vec<_> = reads_x
-        .iter()
-        .enumerate()
-        .filter_map(|(index, &reads)| reads.then_some(index))
-        .collect();
-    let (Some(&first), Some(&last)) = (readers.first(), readers.last()) else {
-        return Err(unsupported("bindings", "unused X"));
-    };
-    if first == last {
-        return Ok(());
-    }
-    if x.counts_hand()
-        || !steps[first..last].iter().all(|step| {
-            matches!(
-                step,
-                ast::Effect::Draw(_) | ast::Effect::Variant98(_) | ast::Effect::Damage(_)
-            )
-        })
-    {
-        return Err(operand("bindings", "reread_after_change"));
-    }
-    Ok(())
-}
-
 /// CR 608.2h: a set naming another object or a controller needs the
 /// step's references. Keep the ordinary "for each" rules for plain filters.
 pub(super) fn board_for_each(
@@ -48,22 +12,17 @@ pub(super) fn board_for_each(
     if let Some(linked) = card_result::linked_count(cx, filter)? {
         return per_count(factor, linked);
     }
-    if filter.characteristic_relations.is_some() {
-        pilot_each_filter(cx, filter, factor, None)
-    } else if names_controller(filter) || referent::other_names_antecedent(filter) {
-        per_count(factor, named_board_count(cx, filter)?)
-    } else {
-        lower_for_each(filter, factor, cx.context)
-    }
+    per_count(factor, pilot_count(cx, filter, None)?)
 }
 
-pub(super) fn named_board_count(
-    cx: &mut StepCx<'_>,
-    of: &ast::ObjectFilter,
-) -> Result<Amount, Failure> {
-    lower_count_with(of, cx.context, None, |filter| {
-        named_board_filter(cx, filter)
-    })
+/// CR 400.1, 608.2c: whose zone the account says `of`'s cards are in.
+fn zone_of(cx: &mut StepCx<'_>, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
+    use ast::ZoneRefOwner as Owner;
+    match of.zone.as_deref().and_then(|zone| zone.owner.as_deref()) {
+        Some(Owner::PlayerRef(who)) => cx.doer(who).map(Some),
+        Some(Owner::Their | Owner::ThatPlayer) => referent::zone_owner(cx, of),
+        _ => Ok(None),
+    }
 }
 
 pub(super) fn pilot_each_filter(
@@ -75,24 +34,11 @@ pub(super) fn pilot_each_filter(
     per_count(factor, pilot_count(cx, filter, subject)?)
 }
 
-pub(super) fn per_count(factor: &ast::Amount, count: Amount) -> Result<Amount, Failure> {
-    let factor = fixed_positive_amount(factor)?;
-    Ok(if factor == Quantity::from(1) {
-        count
-    } else {
-        Amount::Times {
-            factor,
-            of: Box::new(count),
-        }
-    })
-}
-
 pub(super) fn pilot_count(
     cx: &mut StepCx<'_>,
     of: &ast::ObjectFilter,
     subject: Option<&PlayerExpr>,
 ) -> Result<Amount, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     // CR 608.2c, 608.2h: "they controlled" in a group member's count names
     // that member, read against each result's last-known controller.
     if let (Some(ast::PlayerRef::They(_)), Some(member)) = (of.controlled_by.as_deref(), subject)
@@ -127,34 +73,37 @@ pub(super) fn pilot_count(
     if let Some(amount) = card_result::linked_count(cx, of)? {
         return Ok(amount);
     }
-    // CR 402.3, 404.1, 608.2h: count the named owner's zone. The account
-    // resolves a possessive independently of this instruction's subject.
-    let owner = match of.zone.as_deref() {
-        Some(ast::ZoneRef {
-            zone: ast::Zone::Graveyard | ast::Zone::Hand | ast::Zone::Library,
-            owner: Some(owner),
-            depth: None,
-            position: None,
-        }) => match &**owner {
-            Owner::PlayerRef(who) => Some(pilot_player(cx, who)?),
-            Owner::Their | Owner::ThatPlayer => referent::zone_owner(cx, of)?,
-            _ => None,
-        },
-        _ => None,
-    };
-    lower_count_with(of, cx.context, owner, |filter| {
-        pilot_measure_filter(cx, filter, subject)
-    })
+    // "Each player ... they control" needs a separate read per member,
+    // whereas this operand is one shared quantity (CR 608.2c,h).
+    if subject.is_some_and(PlayerExpr::is_group)
+        && matches!(of.controlled_by.as_deref(), Some(ast::PlayerRef::They(_)))
+    {
+        return Err(operand("filter", "per_player_controller"));
+    }
+    // A step's "you" is second person. Its third-person count filter
+    // can refer to an event player and cannot inherit that local "you".
+    let subject = subject.filter(|player| !player.is_you());
+    crate::operands::count(of, &mut cx.at(subject))
 }
 
 /// The place of one step: what the block account and the program know, and
 /// the `subject` whose own number it may be ("they lose life equal to ...").
-struct Step<'s, 'a> {
-    cx: &'s mut StepCx<'a>,
-    subject: Option<&'s PlayerExpr>,
+pub(super) struct Step<'s, 'a> {
+    pub(super) cx: &'s mut StepCx<'a>,
+    pub(super) subject: Option<&'s PlayerExpr>,
+    /// Whose "their graveyard" is.
+    pub(super) mover: Option<&'s PlayerExpr>,
 }
 
-impl StepCx<'_> {
+impl<'a> StepCx<'a> {
+    pub(super) fn at<'s>(&'s mut self, subject: Option<&'s PlayerExpr>) -> Step<'s, 'a> {
+        Step {
+            cx: self,
+            subject,
+            mover: None,
+        }
+    }
+
     /// CR 608.2h: a number, read as the step is performed.
     pub(crate) fn number(&mut self, amount: &ast::Amount) -> Result<Amount, Failure> {
         self.number_of(amount, None)
@@ -166,7 +115,7 @@ impl StepCx<'_> {
         amount: &ast::Amount,
         subject: Option<&PlayerExpr>,
     ) -> Result<Amount, Failure> {
-        crate::operands::lower_number(&mut Step { cx: self, subject }, amount)
+        crate::operands::lower_number(&mut self.at(subject), amount)
     }
 }
 
@@ -180,11 +129,68 @@ impl crate::operands::Place for Step<'_, '_> {
     fn object(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
         measured_object(self.cx, what)
     }
-    fn player(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
-        pilot_player(self.cx, who)
+    fn that_one(&mut self, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
+        self.cx.that_player(who)
+    }
+    fn known(&mut self, who: &ast::PlayerRef) -> Result<Option<PlayerExpr>, Failure> {
+        match (who, self.subject) {
+            (ast::PlayerRef::They(_), Some(subject)) => Ok(Some(subject.clone())),
+            _ => self.cx.known_player(who),
+        }
+    }
+    fn another(&self, of: &crate::operands::Who) -> PlayerExpr {
+        use kir::EventPlayerRole::DamagedPlayer;
+        let opponents = PlayerExpr::opponents_of(self.you());
+        match *of == crate::operands::Who::Each(opponents) && self.cx.event.supplies(DamagedPlayer)
+        {
+            true => PlayerExpr::event(DamagedPlayer),
+            false => self.you(),
+        }
+    }
+    fn vars(&self) -> Option<&crate::compose::vars::VarIds<'_>> {
+        Some(self.cx.vars)
     }
     fn count(&mut self, of: &ast::ObjectFilter) -> Result<Amount, Failure> {
         pilot_count(self.cx, of, self.subject)
+    }
+    fn lasting(&self) -> bool {
+        false
+    }
+    fn other(&mut self, of: &ast::ObjectFilter) -> Result<Option<Ref>, Failure> {
+        match of.other {
+            None => return Ok(None),
+            Some(false) => return Err(operand("describe", "other:false")),
+            Some(true) => {}
+        }
+        if let Some(other) = referent::excluded_other(self.cx, of)? {
+            return Ok(Some(other));
+        }
+        if self.cx.context == Context::Spell && references::other(of).is_none() {
+            return Err(operand("describe", "other:unnamed"));
+        }
+        Ok(Some(Ref::Source))
+    }
+    fn than(&mut self) -> Option<Ref> {
+        than(self.cx)
+    }
+    fn that_player(&mut self, of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
+        referent::filter_controller(self.cx, of)
+    }
+    fn related(&mut self, what: &ast::ObjectRef) -> Result<Ref, Failure> {
+        match what {
+            ast::ObjectRef::Target(_) => pilot_object(self.cx, what),
+            _ => referent::permanent(self.cx, what),
+        }
+    }
+    fn owner(&mut self, of: &ast::ObjectFilter) -> Result<Option<PlayerExpr>, Failure> {
+        use ast::ZoneRefOwner as Owner;
+        match (
+            of.zone.as_deref().and_then(|zone| zone.owner.as_deref()),
+            self.mover,
+        ) {
+            (Some(Owner::Their | Owner::ThatPlayer), Some(mover)) => Ok(Some(mover.clone())),
+            _ => zone_of(self.cx, of),
+        }
     }
     fn among(&mut self, among: &ast::ObjectRef) -> Result<SetExpr, Failure> {
         match among {
@@ -192,19 +198,25 @@ impl crate::operands::Place for Step<'_, '_> {
             ast::ObjectRef::Related(related) if related.filter.relation.is_none() => {
                 let mut filter = (*related.filter).clone();
                 filter.relation = Some(related.relation.clone());
+                if let Some(of) = references::paid_as(among) {
+                    return card_result::paid_group(of, &filter, self.cx.context);
+                }
                 (card_result::linked_count(self.cx, &filter)?)
                     .ok_or_else(|| operand("amount", "among"))
                     .and_then(crate::operands::counted)
             }
-            one => Ok(SetExpr::One {
-                object: self.object(one)?,
-            }),
+            one => match referent::acted_together(self.cx, one) {
+                Some(group) => crate::operands::counted(self.count(&group)?),
+                None => Ok(SetExpr::One {
+                    object: self.object(one)?,
+                }),
+            },
         }
     }
     fn own(&mut self, amount: &ast::Amount) -> Result<Option<Amount>, Failure> {
         let cx = &mut *self.cx;
         Ok(Some(match amount {
-            ast::Amount::X(_) => cx.bound_x().unwrap_or_else(Amount::announced_x),
+            ast::Amount::X(_) => cx.bound_x()?.unwrap_or_else(Amount::announced_x),
             ast::Amount::KickerCount(count)
                 if cx.event_is_source
                     && matches!(
@@ -226,13 +238,11 @@ impl crate::operands::Place for Step<'_, '_> {
                 ast::AmountVariant::CounterRemoval(removed) => {
                     card_result::counters_removed(cx, removed)?
                 }
-                // CR 603.2: "the amount of life you gained", where the
-                // account names the trigger's own life change.
-                ast::AmountVariant::LifeChange(_)
-                    if crate::references::amount(amount).is_some() =>
-                {
-                    card_result::counted(cx, amount)?
+                // CR 603.2, 608.2h: the step or trigger the account names.
+                ast::AmountVariant::LifeChange(_) => {
+                    card_result::measured(cx, amount, kir::StepRole::Amount)?
                 }
+                ast::AmountVariant::Damage(damage) => card_result::damage(cx, amount, damage)?,
                 _ => return Ok(None),
             },
             ast::Amount::ThatMuch(_) => card_result::counted(cx, amount)?,
@@ -260,9 +270,9 @@ impl crate::operands::Place for Step<'_, '_> {
             }
             // CR 903.8: how many times the spell of the trigger's event has
             // been cast from the command zone this game.
-            ast::Amount::TimesCast(cast) => {
-                let object = super::super::activations::command_zone_cast_object(cast)
-                    .ok_or_else(|| operand("amount", "times_cast:scope"))?;
+            ast::Amount::Happened(said)
+                if let Some(object) = crate::compose::turn_facts::command_casts_of(&said.of) =>
+            {
                 match pilot_object(cx, object)? {
                     Ref::EventObject {
                         role: kir::EventObjectRole::CastSpell,
@@ -272,7 +282,9 @@ impl crate::operands::Place for Step<'_, '_> {
             }
             // CR 202.3, 208.3: of the card an earlier step showed.
             ast::Amount::Attribute(attribute) => {
-                let Some(shown) = shown_card(cx, &attribute.of)? else {
+                let nodes =
+                    (cx.program.instructions.iter()).map(|Instruction::Kernel { node, .. }| node);
+                let Some(shown) = shown_card(nodes, &attribute.of)? else {
                     return Ok(None);
                 };
                 let (_, stat) = crate::operands::measured_attribute(amount)
@@ -286,7 +298,7 @@ impl crate::operands::Place for Step<'_, '_> {
                     if card_result::player_result_read(filtered).is_some()) =>
             {
                 Amount::CountPlayers {
-                    players: crate::operands::counted_players(&count.of, cx.context, cx.vars)?,
+                    players: crate::operands::player(&count.of, &mut cx.at(None))?,
                 }
             }
             _ => return Ok(None),
@@ -297,12 +309,16 @@ impl crate::operands::Place for Step<'_, '_> {
 /// CR 608.2h, 701.20a: the one card an earlier step showed where it still
 /// is ("reveal the top card of your library. You gain life equal to that
 /// card's toughness"), as the set that is empty when there was none. An
-/// instruction between them that can move a card is refused.
-fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    let Some((shown, _)) = crate::references::inspection(of) else {
+/// instruction between them, the last of `steps`, that can move a card is
+/// refused.
+pub(crate) fn shown_card<'n>(
+    steps: impl DoubleEndedIterator<Item = &'n kir::Node>,
+    of: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let Some(references::Shown { var: shown, .. }) = references::shown(of) else {
         return Ok(None);
     };
-    let shows = |Instruction::Kernel { node, .. }: &Instruction| {
+    let shows = |node: &&kir::Node| {
         matches!(node.unnamed(),
             kir::Node::Inspect { var, .. } | kir::Node::Choose { var, .. } if *var == shown)
     };
@@ -316,17 +332,11 @@ fn shown_card(cx: &StepCx<'_>, of: &ast::ObjectRef) -> Result<Option<SetExpr>, F
                 | kir::Verb::PutCounters { .. }
         )
     };
-    let since = (cx.program.instructions.iter().rposition(shows)).map_or(0, |at| at + 1);
-    let moves = cx.program.instructions[since..]
-        .iter()
-        .any(|Instruction::Kernel { node, .. }| node.any_verb(&mut |verb| !stays(verb)));
+    let moves = (steps.rev().take_while(|node| !shows(node)))
+        .any(|node| node.any_verb(&mut |verb| !stays(verb)));
     match moves {
         true => Err(operand("amount", "shown_card:moved")),
-        false => Ok(Some(SetExpr::Revealed {
-            var: shown,
-            filter: kir::Pred::default(),
-            except: None,
-        })),
+        false => Ok(Some(SetExpr::shown(shown, kir::Pred::default()))),
     }
 }
 
@@ -335,49 +345,121 @@ pub(super) fn contains_x(amount: &Amount) -> bool {
     amount.is_announced_x() || amount.parts().any(contains_x)
 }
 
-/// CR 107.3, 608.2h: the number "where X is" says X is, for the steps of the
-/// sentence to read as each is performed. One that reads an earlier step's
-/// result is the reading step's to lower.
-pub(super) fn sentence_x(
-    cx: &mut StepCx<'_>,
-    sentence: &ast::Sentence,
-) -> Result<Option<Amount>, Failure> {
-    let bindings = sentence.bindings.as_deref().unwrap_or_default();
-    let Some(printed) = crate::operands::printed_x(bindings)? else {
-        return Ok(None);
-    };
-    if let ast::Amount::Count(count) = printed
-        && let Some(zone) = &count.of.zone
-        && matches!(zone.zone, ast::Zone::Graveyard | ast::Zone::Hand)
-    {
-        // Allocate a target on the first step before lowering the count,
-        // preserving announcement order. The account identifies its slot.
-        let who = match sentence.steps.first() {
-            Some(ast::Effect::Draw(draw)) => Some(&draw.who),
-            Some(ast::Effect::Mill(mill)) => Some(&mill.who),
-            Some(ast::Effect::Variant98(life)) => Some(&life.who),
-            _ => None,
-        };
-        if let Some(who) = who
-            && matches!(
-                who.as_ref(),
-                ast::PlayerRef::TargetPlayer(_) | ast::PlayerRef::TargetOpponent(_)
-            )
-            && referent::zone_owner_names(&count.of, who)
-        {
-            pilot_player(cx, who)?;
+/// CR 107.3i, 608.2h: the X a sentence says a number is. It is read once, right
+/// before the first step that prints it, after that step has announced its
+/// targets (CR 601.2c); the steps after that one read what was kept.
+pub(crate) struct SentenceX<'a> {
+    printed: Option<&'a ast::Amount>,
+    /// Whether more than one step reads it.
+    several: bool,
+    /// What a reader reads.
+    value: std::cell::RefCell<Option<Amount>>,
+    /// The name ([`Names::ahead`](crate::compose::names::Names::ahead)) and the
+    /// number of a reading not yet placed before its step.
+    unplaced: std::cell::RefCell<Option<((u32, u32), Amount)>>,
+}
+
+impl<'a> SentenceX<'a> {
+    pub(super) fn printed(printed: &'a ast::Amount, several: bool) -> Self {
+        Self {
+            printed: Some(printed),
+            several,
+            value: None.into(),
+            unplaced: None.into(),
         }
     }
-    let targets = cx.program.targets.len();
-    let amount = cx.number(printed)?;
-    if kir::amount_reads_past(&amount) {
-        return Err(operand("bindings", "linked_result_lifetime"));
+
+    pub(super) fn is(amount: Amount) -> Self {
+        Self {
+            printed: None,
+            several: false,
+            value: Some(amount).into(),
+            unplaced: None.into(),
+        }
     }
-    // A counted player's zone is where its target is announced.
-    let announces = matches!(&amount, Amount::Count { set: SetExpr::Matching { zone, .. } }
-        if *zone != kir::ZoneExpr::Battlefield);
-    if contains_x(&amount) || !announces && cx.program.targets.len() != targets {
-        return Err(operand("bindings", variant(printed)));
+
+    /// Puts the reading the step lowered from `start` on asked for before it.
+    pub(super) fn place(
+        &self,
+        program: &mut SpellProgram,
+        start: usize,
+        source_block: u32,
+        vars: &VarIds,
+    ) {
+        let Some(((id, floor), amount)) = self.unplaced.take() else {
+            return;
+        };
+        vars.names.placed(floor);
+        let node = kir::Node::Read { amount }.keep(id);
+        program
+            .instructions
+            .insert(start, Instruction::Kernel { node, source_block });
+        references::shifted(start);
     }
-    Ok(Some(amount))
+}
+
+impl StepCx<'_> {
+    /// The bound X, which the step then has read. A caller uses it for every
+    /// X of its step, and announces the step's targets first.
+    pub(crate) fn bound_x(&mut self) -> Result<Option<Amount>, Failure> {
+        let Some(x) = self.x else {
+            return Ok(None);
+        };
+        self.x_consumed = true;
+        if let Some(value) = &*x.value.borrow() {
+            return Ok(Some(value.clone()));
+        }
+        let printed = x.printed.expect("an unread X is printed");
+        let amount = self.unbound(printed)?;
+        let value = match x.several {
+            true => {
+                let before = crate::compose::names::nodes(&self.program.instructions);
+                let (id, floor) = self.vars.names.ahead(before);
+                x.unplaced.replace(Some(((id, floor), amount)));
+                Amount::Var {
+                    of: Ref::kept(id, kir::StepRole::Amount),
+                }
+            }
+            false => amount,
+        };
+        x.value.replace(Some(value.clone()));
+        Ok(Some(value))
+    }
+
+    /// CR 601.2c, 608.2h: what a step acts on and its number. What it acts on
+    /// is chosen before the number is read, so the number can read it. A
+    /// number that announces a target of its own prints it first.
+    pub(super) fn then_number<T>(
+        &mut self,
+        mut on: impl FnMut(&mut Self) -> Result<T, Failure>,
+        mut number: impl FnMut(&mut Self) -> Result<Amount, Failure>,
+    ) -> Result<(T, Amount), Failure> {
+        let first = self.program.targets.len();
+        let before = (self.program.targets.clone(), self.slots.clone());
+        let chosen = on(self)?;
+        let last = self.program.targets.len();
+        let amount = number(self)?;
+        if first == last || last == self.program.targets.len() {
+            return Ok((chosen, amount));
+        }
+        (self.program.targets, *self.slots) = before;
+        let amount = number(self)?;
+        Ok((on(self)?, amount))
+    }
+
+    /// The number `printed` that a sentence says X is.
+    pub(super) fn unbound(&mut self, printed: &ast::Amount) -> Result<Amount, Failure> {
+        let (x, subject) = (self.x.take(), self.subject.take());
+        let targets = self.program.targets.len();
+        let amount = self.number(printed);
+        (self.x, self.subject) = (x, subject);
+        let amount = amount?;
+        // A counted player's zone is where its target is announced.
+        let announces = matches!(&amount, Amount::Count { set: SetExpr::Matching { zone, .. } }
+            if *zone != kir::ZoneExpr::Battlefield);
+        if contains_x(&amount) || !announces && self.program.targets.len() != targets {
+            return Err(operand("bindings", variant(printed)));
+        }
+        Ok(amount)
+    }
 }

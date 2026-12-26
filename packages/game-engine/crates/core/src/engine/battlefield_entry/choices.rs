@@ -563,7 +563,7 @@ fn finish_battlefield_entry(
         children.push(EventGroup::Occurrence {
             proposed: ProposedEvent::LandPlayed { player: *player },
         });
-        under = permission.map(|ability| (*player, ability));
+        under = permission.clone().map(|id| (*player, id));
     }
     txn.rules_mut().frame = resume;
     match payment {
@@ -588,14 +588,17 @@ fn finish_battlefield_entry(
             txn.commit_entry_batch(cause, EventGroup::Ordered { children }, &[(object, entry)])?;
         }
     }
-    if let Some((player, ability)) = under {
-        cast_uses::spend_one(txn, player, ability)?;
+    if let Some((player, id)) = under {
         let land = txn.object_id(object.card).ok_or("missing played land")?;
-        // CR 611.2: an effect names what made it by a stack entry; a land
-        // play has none (CR 305.1), so it takes the next one's number.
-        let id = StackId(txn.state.rules.next_stack_id);
-        txn.rules_mut().next_stack_id = (id.0.checked_add(1)).ok_or("stack ID resource limit")?;
-        permission_riders::give(txn, ability, player, land, id)?;
+        cast_uses::spend_permission(txn, player, &id, land)?;
+        if let Some(ability) = cast_uses::StaticPlace::of_permission(&id) {
+            // CR 611.2: an effect names what made it by a stack entry; a land
+            // play has none (CR 305.1), so it takes the next one's number.
+            let id = StackId(txn.state.rules.next_stack_id);
+            txn.rules_mut().next_stack_id =
+                (id.0.checked_add(1)).ok_or("stack ID resource limit")?;
+            permission_riders::give(txn, ability, player, land, id)?;
+        }
     }
     if priority_land_play {
         txn.rules_mut().passes.clear();
@@ -639,13 +642,13 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
         return Ok(());
     };
     let resume = txn.saved_frame(entry.resume)?;
-    match entry.cause {
-        BatchCause::LandPlay {
+    match &entry.cause {
+        &BatchCause::LandPlay {
             player,
             source,
             decision_id,
             face,
-            permission,
+            ref permission,
         } => {
             let live = txn.is_live(player);
             // The only intervening decision can be the optional entry choice.
@@ -660,7 +663,6 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
                 .take(if live { 1 } else { 2 })
                 .any(|input| input.player == player && input.decision_id == decision_id);
             if player != entry.controller
-                || entry.force_tapped
                 || source != entry.object
                 || !matches!(resume, Frame::Priority | Frame::Kernel { .. })
                 || !accepted
@@ -670,12 +672,23 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
             if live {
                 txn.validate_land_play_in_frame(player, source.card, face, resume)
                     .map_err(|error| format!("invalid suspended land play: {error}"))?;
-                let priority = matches!(resume, Frame::Priority);
-                let under = match priority {
-                    true => casting::land_permission(txn, player, txn.current(source)?, face)?,
-                    false => None,
+                let object = txn.current(source)?;
+                let under = permission.as_ref();
+                if entry.force_tapped != casting::enters_tapped(txn, under, player, object, face)? {
+                    return Err("invalid suspended land play entry".into());
+                }
+                let ways = match resume {
+                    Frame::Priority => casting::land_ways(txn, player, object, face)?,
+                    _ => vec![],
                 };
-                if under != permission {
+                let mut recorded = (ways.into_iter())
+                    .map(|way| casting::recorded_land_permission(txn, way.id))
+                    .peekable();
+                let holds = match recorded.peek() {
+                    None => permission.is_none(),
+                    Some(_) => recorded.any(|way| way == *permission),
+                };
+                if !holds {
                     return Err("invalid suspended land play permission".into());
                 }
             }

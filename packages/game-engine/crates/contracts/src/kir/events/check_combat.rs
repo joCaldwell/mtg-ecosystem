@@ -9,7 +9,7 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
         if defender.player.is_none() && defender.planeswalker_controller.is_none() {
             return Err(KirError::Unaudited("empty attack defender test".into()));
         }
-        if matches!(&defender.player, Some(AttackPlayerTest::Player { who }) if !event_players(who))
+        if matches!(&defender.player, Some(AttackPlayerTest::Player { who }) if !event_players(who) && !who.marked().is_some_and(crate::marks::MarkName::of_player))
             || defender
                 .planeswalker_controller
                 .as_ref()
@@ -17,6 +17,21 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
         {
             return Err(KirError::Unaudited("attack defender selector".into()));
         }
+    }
+    // CR 702.105a: who has the most life is read as attackers are declared.
+    let unblocked = matches!(
+        pattern,
+        EventPattern::AttacksUnblocked { .. }
+            | EventPattern::AttackDeclaration {
+                unblocked: true,
+                ..
+            }
+    );
+    if unblocked
+        && (pattern.attack_defender())
+            .is_some_and(|test| test.player == Some(AttackPlayerTest::MostLife))
+    {
+        return Err(KirError::Unaudited("unblocked attack defender".into()));
     }
     // CR 506.6: only a player is attacked alone.
     if let EventPattern::AttacksAlone {
@@ -48,9 +63,14 @@ pub(super) fn check_event(pattern: &EventPattern) -> Result<(), KirError> {
         count,
         per_defender,
         defender,
+        unblocked,
         ..
     } = pattern
     {
+        // CR 509.1, 802.4: each attacked player declares blockers apart.
+        if *unblocked && !per_defender {
+            return Err(KirError::Unaudited("unblocked attack declaration".into()));
+        }
         if *count == 0 || *cmp == Cmp::AtMost {
             return Err(KirError::Unaudited("attack declaration count".into()));
         }
@@ -91,7 +111,7 @@ fn check_counterpart(other: &Pred) -> Result<(), KirError> {
     told(other, ObjectReads::default())?;
     if mentions(other, Ref::Source)
         || mentions(other, Ref::AttachedTo)
-        || other.has(&|a| matches!(a, Atom::Designated { .. } | Atom::Tapped | Atom::Untapped))
+        || other.has(&|a| matches!(a, Atom::Marked { .. } | Atom::Tapped | Atom::Untapped))
     {
         return Err(KirError::Unaudited("blocking pair creature".into()));
     }

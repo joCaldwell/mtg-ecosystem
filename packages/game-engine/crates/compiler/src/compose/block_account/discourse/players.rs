@@ -1,11 +1,11 @@
 //! CR 608.2c: player anaphor resolution ("that player", "they", "their").
 
-use super::position::{instruction, mode_step, sentence_of};
-use super::{Candidate, Named, PlayerAnaphor, Pronoun, within};
+use super::position::{instruction, sentence_of};
+use super::{Candidate, Participant, PlayerAnaphor, Pronoun, Reach, within};
 use crate::ast;
 use crate::compose::block_account::{
-    Proof, RefEntry, ResolvedRef, StepResultRole, Walker, admission, bound_var, entry_path,
-    event_mention, mode_split, no, step_result, target_ref,
+    Past, Proof, RefEntry, ResolvedRef, Walker, admission, antecedents::prior_sentence, bound_var,
+    entry_path, event_mention, kernel_player_ref, no,
 };
 use crate::resolution::{self, PlayerRelation};
 
@@ -59,38 +59,29 @@ impl Walker<'_> {
 
     fn named_player(&self, anaphor: &PlayerAnaphor) -> Proof<Candidate> {
         let path = anaphor.path.as_str();
-        // CR 118.12, 608.2c: the subject of "if [that player / they / the
-        // player] does / doesn't / can't" is the preceding decision's one
-        // decider, as accounted at its own printed path.
-        if let Some(decider) = self.decision_subject(path) {
-            return Ok(decider);
-        }
-        // A personal pronoun in an instruction's operand names that
-        // instruction's own printed subject ("target opponent exiles a
-        // creature they control and their graveyard").
-        if anaphor.pronoun == Pronoun::Personal
-            && let Some(subject) = self.own_subject(path)?
-        {
+        if let Some(subject) = self.clause_subject(anaphor)? {
             return Ok(subject);
         }
-        let (option, _) = mode_split(path);
         let mut candidates: Vec<&Result<Candidate, &'static str>> = vec![];
         let mut unplaced = false;
         let mut members: Vec<&Result<Candidate, &'static str>> = vec![];
         let mut member_depth = 0;
         let mut unplaced_member = None;
         let mut replaced = None;
-        for row in &self.player_rows {
-            let at = row.at.as_str();
+        let named: Vec<_> = (self.players())
+            .filter(|(player, _)| player.reach != Reach::Implied)
+            .map(|(player, at)| (self.related_player(player, at), player.reach, at))
+            .collect();
+        for (who, reach, at) in &named {
+            let at = *at;
             // CR 700.2: another mode's players are not this mode's; a
             // description does not name the player it describes.
-            let (at_option, _) = mode_split(at);
-            if (!at_option.is_empty() && at_option != option) || within(at, path) {
+            if self.untaken(at, path, true) || within(at, path) {
                 continue;
             }
             // CR 608.2c: a group's member exists only within the
             // instruction that names the group, outside the group's phrase.
-            let member = if row.member {
+            let member = if reach == &Reach::Member {
                 let Some(step) = instruction(at).filter(|step| within(step, path)) else {
                     // CR 614.15: both halves may mean the replaced half's
                     // group ("each opponent discards a card and loses 1
@@ -144,11 +135,11 @@ impl Walker<'_> {
             } else {
                 &mut candidates
             };
-            if !candidates.iter().any(|c| match (c, &row.named) {
+            if !candidates.iter().any(|c| match (*c, who) {
                 (Ok(a), Ok(b)) => a == b,
                 _ => false,
             }) {
-                candidates.push(&row.named);
+                candidates.push(who);
             }
         }
         if unplaced_member.is_some_and(|depth| depth >= member_depth) {
@@ -163,77 +154,110 @@ impl Walker<'_> {
         } else if unplaced {
             return Err(no("ref:unplaced"));
         }
-        if let Some(attacked) = self.beside_attacker(anaphor, &candidates) {
-            return Ok(attacked);
-        }
         match candidates.as_slice() {
-            [] => self
-                .returned_owner(anaphor)
-                .ok_or_else(|| no("ref:unbound")),
-            [only] => (*only).clone().map_err(no),
-            _ => Err(no("ref:ambiguous")),
+            // CR 400.3: with no player named, the one an instruction concerned.
+            [] => {
+                let mut implied = (self.players()).filter(|(player, at)| {
+                    player.reach == Reach::Implied
+                        && anaphor.pronoun == Pronoun::Demonstrative
+                        && self.before(at, path) == Some(true)
+                });
+                match (implied.next(), implied.next()) {
+                    (Some((player, _)), None) => player.who.clone().map_err(no),
+                    _ => Err(no("ref:unbound")),
+                }
+            }
+            [only] => Result::clone(only).map_err(no),
+            _ => (self.last_subject(path, &candidates)).ok_or_else(|| no("ref:ambiguous")),
         }
     }
 
-    /// CR 608.2c, 608.2h: "Return target permanent to its owner's hand. Then
-    /// that player discards a card": with no other player named, the owner
-    /// the return named.
-    fn returned_owner(&self, anaphor: &PlayerAnaphor) -> Option<Candidate> {
-        let path = anaphor.path.as_str();
-        let returned = |(named, at): &(Named, String)| {
-            let Named::Target(slot) = named else {
-                return None;
-            };
-            let step = at.strip_suffix("/what")?;
-            let ast::Effect::ReturnToHand(back) = self.paths.effect(step)? else {
-                return None;
-            };
-            (back.to == ast::EffectReturnToHandTo::Owner
-                && self.one_object(at)
-                && self.before(at, path) == Some(true))
-            .then(|| Candidate::Related(PlayerRelation::Owner, target_ref(*slot)))
+    /// CR 608.2c, 608.2h: "that source's controller" is the controller of
+    /// what the words inside it name.
+    fn related_player(&self, player: &Participant, at: &str) -> Result<Candidate, &'static str> {
+        let relation = match self.paths.player(at) {
+            Some(ast::PlayerRef::Controller(_)) => PlayerRelation::Controller,
+            Some(ast::PlayerRef::Owner(_)) => PlayerRelation::Owner,
+            Some(ast::PlayerRef::ThatPlayerOrController(_)) => PlayerRelation::ItselfOrController,
+            _ => return player.who.clone(),
         };
-        let mut owners = self.named.iter().filter_map(returned);
-        let owner = owners.next()?;
-        (anaphor.pronoun == Pronoun::Demonstrative && owners.next().is_none()).then_some(owner)
+        if player.who.is_ok() || event_mention(at) {
+            return player.who.clone();
+        }
+        let of = format!("{at}/of");
+        let named = self.out.iter().find_map(|entry| match entry {
+            RefEntry::Ref(r) if r.path == of => Some((*r.r#ref).clone()),
+            _ => None,
+        });
+        named.map_or(player.who.clone(), |of| {
+            Ok(Candidate::Related(relation, of))
+        })
     }
 
-    /// CR 508.3e, 608.2c: a trigger names the attacking player and the
-    /// attacked one. When the ability also prints "that attacking player",
-    /// a bare "that player" or "that opponent" is the attacked one.
-    fn beside_attacker(
+    /// The player the account names at `at`; `None` when no player is there.
+    fn player_at(&self, at: &str) -> Proof<Option<Candidate>> {
+        if let Some(anaphor) = self.player_anaphors.iter().find(|a| a.path == at) {
+            return self.player_antecedent(anaphor).map(Some);
+        }
+        let entry = (self.out.iter()).find(|entry| entry_path(entry) == at);
+        Ok(match entry {
+            Some(RefEntry::Ref(row)) => Some(Candidate::Named((*row.r#ref).clone())),
+            Some(RefEntry::Derived(d)) => Some(Candidate::Related(
+                d.derived.relation,
+                (*d.derived.of).clone(),
+            )),
+            _ => match self.player_mentioned(at) {
+                Some(player) => Some(self.related_player(player, at).map_err(no)?),
+                None => None,
+            },
+        })
+    }
+
+    /// CR 608.2c: of several players the text named, the one the words mean:
+    /// not one the text calls by a name of its own ("that attacking player",
+    /// CR 508.3e), then the one the latest clause before `path` is about: its
+    /// own sentence's condition or earlier instruction, then the sentence
+    /// before it.
+    fn last_subject(
         &self,
-        anaphor: &PlayerAnaphor,
+        path: &str,
         candidates: &[&Result<Candidate, &'static str>],
     ) -> Option<Candidate> {
-        use mtg_contracts::kir::EventPlayerRole::{AttackingPlayer, DefendingPlayer};
-        let role = |named: &Result<Candidate, &'static str>| match named {
-            Ok(Candidate::Named(ResolvedRef::EventPlayer(player))) => {
-                resolution::player_role(&player.role)
+        use mtg_contracts::kir::EventPlayerRole::AttackingPlayer;
+        let attacker = Candidate::Named(kernel_player_ref(AttackingPlayer));
+        let bare = matches!(self.paths.player(path), Some(ast::PlayerRef::ThatPlayer(_)));
+        let called = bare
+            && self.paths.nodes().any(|(path, node)| {
+                !event_mention(path)
+                    && matches!(
+                        node,
+                        ast::AbilityNode::Player(ast::PlayerRef::AttackingPlayer(_))
+                    )
+            });
+        let meant: Vec<_> = (candidates.iter())
+            .filter(|c| !called || c.as_ref() != Ok(&attacker))
+            .collect();
+        if let [only] = meant.as_slice() {
+            return only.as_ref().ok().cloned();
+        }
+        let mut subjects = vec![];
+        let mut sentence = Some(sentence_of(path));
+        for _ in 0..2 {
+            let Some(at) = sentence else { break };
+            let steps = self.paths.sentence(&at).map_or(0, |s| s.steps.len());
+            for step in (0..steps).rev() {
+                for field in ["who", "decidedBy"] {
+                    subjects.push(format!("{at}/steps/{step}/{field}"));
+                }
             }
-            _ => None,
-        };
-        let [a, b] = candidates else {
-            return None;
-        };
-        let attacked = match (role(a), role(b)) {
-            (Some(AttackingPlayer), Some(DefendingPlayer)) => b,
-            (Some(DefendingPlayer), Some(AttackingPlayer)) => a,
-            _ => return None,
-        };
-        let names_attacker = self.paths.nodes().any(|(path, node)| {
-            !event_mention(path)
-                && matches!(
-                    node,
-                    ast::AbilityNode::Player(ast::PlayerRef::AttackingPlayer(_))
-                )
-        });
-        (matches!(
-            self.paths.player(&anaphor.path),
-            Some(ast::PlayerRef::ThatPlayer(_))
-        ) && names_attacker)
-            .then(|| attacked.as_ref().ok().cloned())
-            .flatten()
+            subjects.push(format!("{at}/condition/who"));
+            sentence = prior_sentence(&at);
+        }
+        (subjects.iter())
+            .filter(|at| !within(at, path) && self.before(at, path) == Some(true))
+            .filter(|at| !self.player_anaphors.iter().any(|a| a.path == **at))
+            .filter_map(|at| self.player_at(at).ok()?)
+            .find(|player| meant.iter().any(|c| c.as_ref() == Ok(player)))
     }
 
     /// CR 608.2c: whether the mention at `at` is printed before `path`;
@@ -247,10 +271,13 @@ impl Walker<'_> {
         if trigger(at) != trigger(path) {
             return Some(trigger(at));
         }
-        let (mention, from, exact) = self.locate(at)?;
-        let (anaphor, to, anaphor_exact) = self.locate(path)?;
+        let (Some((mention, from, exact)), Some((anaphor, to, anaphor_exact))) =
+            (self.locate(at), self.locate(path))
+        else {
+            return steps_apart(at, path);
+        };
         if !(exact && anaphor_exact) && (within(mention, anaphor) || within(anaphor, mention)) {
-            return None;
+            return steps_apart(at, path);
         }
         Some(from < to)
     }
@@ -268,12 +295,23 @@ impl Walker<'_> {
         }
     }
 
-    /// The player an instruction's printed subject names, when `path` lies
-    /// in one of its other operands: the step's `who`, or, in a sentence
-    /// binding, the one `who` every step of the sentence prints. `None`
-    /// when there is no such third-person subject ("you", whose zones are
-    /// "your", is not one).
-    fn own_subject(&self, path: &str) -> Proof<Option<Candidate>> {
+    /// The player the clause of the anaphor is about. CR 118.12: "if [that
+    /// player / they] does" asks the preceding decision's one decider. A
+    /// personal pronoun in an instruction's operand names that instruction's
+    /// own printed subject ("target opponent exiles a creature they control
+    /// and their graveyard"), or, in a sentence binding, the one every step of
+    /// the sentence prints. `None` when there is no such third-person subject
+    /// ("you", whose zones are "your", is not one).
+    fn clause_subject(&self, anaphor: &PlayerAnaphor) -> Proof<Option<Candidate>> {
+        let path = anaphor.path.as_str();
+        if let Some(decider) = self.decider(path)
+            && let Ok(Some(decider)) = self.player_at(&decider)
+        {
+            return Ok(Some(decider));
+        }
+        if anaphor.pronoun != Pronoun::Personal {
+            return Ok(None);
+        }
         // "Target opponent may have ~ deal 4 damage to them": a step that
         // prints no player of its own has its decider as its subject.
         let subject = |step: &str| {
@@ -284,25 +322,19 @@ impl Walker<'_> {
                 format!("{step}/decidedBy")
             }
         };
-        let subjects: Vec<String> = match mode_step(path) {
-            Some(step) => vec![subject(step)],
-            None => {
-                let Some(sentence) = path
-                    .strip_prefix("/effects/")
-                    .and_then(|path| path.split_once("/bindings/"))
-                    .map(|(index, _)| index)
-                    .filter(|index| index.parse::<usize>().is_ok())
-                else {
-                    return Ok(None);
-                };
-                let sentence = format!("/effects/{sentence}");
-                let Some(steps) = self.paths.sentence(&sentence).map(|s| s.steps.len()) else {
-                    return Ok(None);
-                };
-                (0..steps)
-                    .map(|i| subject(&format!("{sentence}/steps/{i}")))
-                    .collect()
-            }
+        let sentence = || {
+            let (index, _) = path.strip_prefix("/effects/")?.split_once("/bindings/")?;
+            index.parse::<usize>().ok()?;
+            let sentence = format!("/effects/{index}");
+            let steps = self.paths.sentence(&sentence)?.steps.len();
+            Some((sentence, steps))
+        };
+        let subjects: Vec<String> = match (instruction(path), sentence()) {
+            (Some(step), _) => vec![subject(step)],
+            (None, Some((sentence, steps))) => (0..steps)
+                .map(|i| subject(&format!("{sentence}/steps/{i}")))
+                .collect(),
+            (None, None) => return Ok(None),
         };
         let mut named: Option<Candidate> = None;
         for subject in &subjects {
@@ -313,37 +345,20 @@ impl Walker<'_> {
                 None | Some(ast::PlayerRef::You(_)) => return Ok(None),
                 Some(who) => who,
             };
-            // A counted player selection may name several players.
-            if matches!(who,
-                ast::PlayerRef::TargetPlayer(t) if t.count.is_some())
-                || matches!(who, ast::PlayerRef::TargetOpponent(t) if t.count.is_some())
-            {
-                return Err(no("ref:ambiguous"));
-            }
-            let entry = self.out.iter().find(|entry| entry_path(entry) == subject);
-            let candidate =
-                if let Some(subject) = self.player_anaphors.iter().find(|a| a.path == *subject) {
-                    self.player_antecedent(subject)?
-                } else if matches!(entry, Some(RefEntry::Evaluated(_)))
-                    && matches!(
-                        who,
-                        ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
-                    )
-                {
-                    // "Its controller searches their library": the one player
-                    // the instruction evaluated.
-                    Candidate::Named(step_result(subject.clone(), StepResultRole::Selection))
-                } else if let Some(row) = self.player_rows.iter().find(|row| row.at == *subject) {
-                    row.named.clone().map_err(no)?
-                } else {
-                    match entry {
-                        Some(RefEntry::Ref(row)) => Candidate::Named((*row.r#ref).clone()),
-                        Some(RefEntry::Derived(d)) => {
-                            Candidate::Related(d.derived.relation, (*d.derived.of).clone())
-                        }
-                        _ => return Ok(None),
-                    }
-                };
+            let evaluated = matches!(
+                who,
+                ast::PlayerRef::Controller(_) | ast::PlayerRef::Owner(_)
+            ) && (self.out.iter())
+                .any(|entry| matches!(entry, RefEntry::Evaluated(e) if e.path == *subject));
+            let candidate = if evaluated {
+                // "Its controller searches their library": the one player
+                // the instruction evaluated.
+                Candidate::Named(ResolvedRef::Past(Past::Picked(subject.clone())))
+            } else if let Some(player) = self.player_at(subject)? {
+                player
+            } else {
+                return Ok(None);
+            };
             if named.as_ref().is_some_and(|named| *named != candidate) {
                 return Err(no("ref:ambiguous"));
             }
@@ -351,4 +366,17 @@ impl Walker<'_> {
         }
         Ok(named)
     }
+}
+
+/// CR 608.2c: of two steps of one sentence, the earlier is printed first.
+fn steps_apart(at: &str, path: &str) -> Option<bool> {
+    let shared = (at.split('/').zip(path.split('/')))
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len() + 1)
+        .sum::<usize>();
+    let own = |full: &str| -> Option<usize> {
+        full.get(..shared)?.ends_with("/steps/").then_some(())?;
+        full[shared..].split('/').next()?.parse().ok()
+    };
+    Some(own(at)? < own(path)?)
 }

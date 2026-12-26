@@ -20,7 +20,7 @@ static WARDED: LazyLock<Definition> = LazyLock::new(|| Definition {
 // in this game. Scenario and catalog identity pin their order on recovery.
 // A copy may outlive both the producer and the face-down permanent.
 fn listings(txn: &RulesTxn) -> &[Definition] {
-    use mtg_contracts::kir::{Destination, EntryFace, FaceDownEntry, Node, Verb};
+    use mtg_contracts::kir::{Destination, FaceTurn, Node, Verb};
     txn.prepared.listings.get_or_init(|| {
         let programs = (txn.prepared.cards_with_text().into_iter())
             .filter_map(|id| txn.prepared.catalog.definition_by_oracle_id(id))
@@ -29,30 +29,30 @@ fn listings(txn: &RulesTxn) -> &[Definition] {
         let mut definitions = Vec::new();
         for Instruction::Kernel { node, .. } in programs.flat_map(|p| &p.instructions) {
             node.each_node(&mut |step| {
-                if let Node::Do(Verb::Move {
-                    to:
-                        Destination::Battlefield {
-                            face:
-                                EntryFace::FaceDown(FaceDownEntry {
-                                    listing: Some(listing),
-                                    ward: false,
-                                }),
-                            ..
-                        },
-                    ..
-                }) = step
+                let entry = match step {
+                    Node::Do(Verb::Move {
+                        to: Destination::Battlefield { face, .. },
+                        ..
+                    }) => face.face_down(),
+                    Node::Do(Verb::ChangeFace {
+                        to: FaceTurn::Down(entry),
+                        ..
+                    }) => Some(entry),
+                    _ => None,
+                };
+                let Some(listing) = entry.and_then(|entry| entry.listing.as_deref()) else {
+                    return;
+                };
+                let characteristics = listed_characteristics(listing);
+                if !definitions
+                    .iter()
+                    .any(|d: &Definition| d.characteristics == characteristics)
                 {
-                    let characteristics = listed_characteristics(listing);
-                    if !definitions
-                        .iter()
-                        .any(|d: &Definition| d.characteristics == characteristics)
-                    {
-                        definitions.push(Definition {
-                            characteristics,
-                            spell: None,
-                            ..face_down_definition().clone()
-                        });
-                    }
+                    definitions.push(Definition {
+                        characteristics,
+                        spell: None,
+                        ..face_down_definition().clone()
+                    });
                 }
             });
         }
@@ -72,15 +72,15 @@ fn listed_characteristics(listing: &mtg_contracts::kir::FaceDownListing) -> Char
     }
 }
 
-fn entry_origin(
+pub(super) fn entry_origin(
     txn: &RulesTxn,
     entry: &mtg_contracts::kir::FaceDownEntry,
 ) -> Result<FaceDown, String> {
     let Some(listing) = &entry.listing else {
-        return Ok(if entry.ward {
-            FaceDown::Cloaked
-        } else {
-            FaceDown::Manifested
+        return Ok(match (entry.ward, entry.mana_turn_up) {
+            (true, _) => FaceDown::Cloaked,
+            (false, true) => FaceDown::Manifested,
+            (false, false) => FaceDown::Turned,
         });
     };
     let characteristics = listed_characteristics(listing);
@@ -248,16 +248,16 @@ impl FaceDown {
     pub(super) fn mana_turn_up(self, front: &Characteristics) -> bool {
         match self {
             Self::Cloaked | Self::Manifested => {
-                front.has_type(CardKind::Creature) && !front.has_type(CardKind::Land)
+                front.has_type(CardKind::Creature) && front.payable_cost().is_some()
             }
-            Self::Cast | Self::Disguised | Self::Listed(_) => false,
+            Self::Cast | Self::Disguised | Self::Turned | Self::Listed(_) => false,
         }
     }
 
     pub(super) fn definition(self, txn: &RulesTxn) -> Result<&Definition, String> {
         match self {
             Self::Cloaked | Self::Disguised => Ok(&WARDED),
-            Self::Cast | Self::Manifested => Ok(face_down_definition()),
+            Self::Cast | Self::Manifested | Self::Turned => Ok(face_down_definition()),
             Self::Listed(i) => listings(txn)
                 .get(i as usize)
                 .ok_or_else(|| "unknown face-down listing".into()),
@@ -271,6 +271,65 @@ impl FaceDown {
             _ => None,
         })
     }
+}
+
+/// CR 708.10, 731.2f: `object` as it would be face up: its own copiable
+/// values, those of anything it became a copy of, and every component's.
+pub(super) fn as_face_up(txn: &RulesTxn, object: ObjectId) -> Result<RulesTxn, String> {
+    let mut face_up = txn.fork();
+    show_front(&mut face_up, object)?;
+    Ok(face_up)
+}
+
+/// The row changes of turning `object` face up.
+pub(super) fn show_front(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String> {
+    let own = copiable_identity::own_gained(txn, object.card).to_vec();
+    let row = (txn.rules_mut().objects.get_mut(&object.card)).ok_or("missing face-down object")?;
+    row.face_down = None;
+    if let Some(copy) = &mut row.copy {
+        copy.turn_components(None, &own);
+    }
+    Ok(())
+}
+
+/// The row changes of turning `object` face down.
+pub(super) fn hide_front(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    origin: FaceDown,
+) -> Result<(), String> {
+    let own = copiable_identity::own_gained(txn, object.card).to_vec();
+    let row = (txn.rules_mut().objects.get_mut(&object.card)).ok_or("missing face-up object")?;
+    row.face_down = Some(origin);
+    if let Some(copy) = &mut row.copy {
+        copy.turn_components(Some(origin), &own);
+    }
+    Ok(())
+}
+
+/// CR 708.2b, 712.13, 731.2j: whether an effect can turn it face down.
+pub(super) fn turns_down(txn: &RulesTxn, object: &Object) -> Result<bool, String> {
+    if !object.present_on_battlefield() || object.face_down.is_some() {
+        return Ok(false);
+    }
+    for part in object.components() {
+        if txn.physical_definition(part.card)?.transforms() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// CR 701.40g, 731.2g: whether a face-down permanent can turn face up, not
+/// having an instant or sorcery card in it.
+pub(super) fn turns_up(txn: &RulesTxn, object: &Object) -> Result<bool, String> {
+    for part in object.components() {
+        let kind = txn.physical_definition(part.card)?.characteristics.kind;
+        if matches!(kind, CardKind::Instant | CardKind::Sorcery) {
+            return Ok(false);
+        }
+    }
+    Ok(object.present_on_battlefield() && object.face_down.is_some())
 }
 
 impl RulesTxn {
@@ -291,6 +350,7 @@ fn is_face_down(txn: &RulesTxn, id: ObjectId) -> bool {
 
 /// CR 116.2b: a special action that costs mana. It uses no stack; the
 /// player receives priority afterwards (CR 117.3c).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialActionKind {
@@ -305,6 +365,7 @@ pub enum SpecialActionKind {
 }
 
 /// CR 116.2: a special action its player is paying for.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecialAction {
@@ -332,17 +393,17 @@ impl SpecialAction {
         let event = match kind {
             SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
                 object,
-                change: FaceChange::RevealFront,
+                change: FaceChange::TurnUp,
                 x: x.cloned(),
             },
             SpecialActionKind::ExileFromHand => ProposedEvent::Move {
                 object,
                 destination: Zone::Exile,
             },
-            SpecialActionKind::Unlock { half } => ProposedEvent::DesignateObject {
-                object,
-                designation: mtg_contracts::kir::ObjectDesignation::Unlocked { half },
-                controller: player,
+            SpecialActionKind::Unlock { half } => ProposedEvent::Mark {
+                holder: AttachmentHost::Object(object),
+                mark: Mark::unlocked(half),
+                by: player,
             },
         };
         let cause = BatchCause::SpecialAction {
@@ -428,6 +489,17 @@ impl RulesTxn {
     }
 }
 
+/// CR 702.37e: the ability whose cost `object` would have face up.
+pub(super) fn turn_up_kind(txn: &RulesTxn, object: ObjectId) -> Option<FaceDownKind> {
+    let face_up = as_face_up(txn, object).ok()?;
+    let ability = face_up
+        .copiable_definition(object)
+        .ok()?
+        .face_down
+        .as_ref()?;
+    Some(ability.kind)
+}
+
 /// CR 701.40b: the manifested permanent whose mana cost is being paid to
 /// turn it face up, in the current frame or one a nested mana ability
 /// resumes. It is shown to every player until the action ends; a morph
@@ -460,16 +532,11 @@ fn special_action_cost(
                 // CR 702.37e, 702.168d: its face-up characteristics have
                 // a printed cost after every ability change (CR 613.1f).
                 FaceUpRoute::Morph => {
-                    let morph = definition.face_down.as_ref().ok_or(
+                    let face_up = as_face_up(txn, object)?;
+                    let morph = face_up.copiable_definition(object)?.face_down.as_ref();
+                    let morph = morph.ok_or(
                         "a face-down permanent without a printed cost cannot turn face up",
                     )?;
-                    let mut face_up = txn.fork();
-                    face_up
-                        .rules_mut()
-                        .objects
-                        .get_mut(&object.card)
-                        .ok_or("missing face-down object")?
-                        .face_down = None;
                     if face_up.printed_abilities_lost(object)? {
                         return Err("its face-up permanent would have no turn-up ability".into());
                     }

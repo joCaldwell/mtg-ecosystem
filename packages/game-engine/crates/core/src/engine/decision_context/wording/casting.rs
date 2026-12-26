@@ -69,7 +69,8 @@ pub(super) fn describe(
         ChooseModes => {
             commit = Some("Choose modes");
             empty = Some("No modes");
-            ctx.detail = escalate(txn);
+            // An ability has no escalate cost.
+            ctx.detail = escalate(txn).or_else(|| crate::engine::modal::used_words(txn));
             let entwine = slots.len() == 2;
             let min = if entwine { 1 } else { min };
             // A fallback slot counts complete combinations, not modes.
@@ -248,13 +249,15 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         };
         shown && !waits
     });
+    let permission_oracle_id =
+        engine_casting::permission_oracle_id(txn, cast.play_permission.as_ref(), None);
     if printed_route || cast.face_down {
         return (price.is_some() || price_open).then_some(ZoneCastOffer {
             keyword: None,
             price,
             price_open,
             terms: vec![],
-            permission_oracle_id: None,
+            permission_oracle_id,
         });
     }
     Some(ZoneCastOffer {
@@ -263,11 +266,7 @@ pub(in crate::engine::decision_context) fn zone_cast_offer(
         price,
         price_open,
         terms: offered_terms(&offer),
-        permission_oracle_id: engine_casting::permission_oracle_id(
-            txn,
-            cast.play_permission.as_ref(),
-            None,
-        ),
+        permission_oracle_id,
     })
 }
 
@@ -277,13 +276,16 @@ pub(in crate::engine::decision_context) fn land_permission_oracle_id(
     viewer: PlayerId,
     action: &Action<Viewer>,
 ) -> Option<String> {
-    let (object, face) = match action {
-        Action::PlayLand { object } => (object, CardFace::Front),
-        Action::PlayLandBackFace { object } => (object, CardFace::Back),
+    let (object, face, under) = match action {
+        Action::PlayLand { object, under } => (object, CardFace::Front, under),
+        Action::PlayLandBackFace { object, under } => (object, CardFace::Back, under),
         _ => return None,
     };
+    let resolve = |handle: &ObjectHandle| txn.resolve_handle(viewer, handle);
+    let under = under.as_ref().map(|under| under.try_map(resolve));
+    let under = under.transpose().ok()?;
     let object = txn.current(txn.resolve_handle(viewer, object).ok()?).ok()?;
-    engine_casting::land_permission_source(txn, viewer, object, face).ok()?
+    engine_casting::land_permission_source(txn, viewer, object, face, under).ok()?
 }
 
 /// CR 108.3, 608.2g: name another player's card only for a chooser
@@ -599,8 +601,8 @@ pub(super) fn play_offer(
                     Action::Cast { card }
                     | Action::CastBackFace { card }
                     | Action::CastFused { card }
-                    | Action::PlayLand { object: card }
-                    | Action::PlayLandBackFace { object: card },
+                    | Action::PlayLand { object: card, .. }
+                    | Action::PlayLandBackFace { object: card, .. },
                     text,
                 ),
             ] if offered_owner(txn, d.player, card).is_some() => {
@@ -754,7 +756,7 @@ fn effect_words(program: &SpellProgram, limit: usize) -> String {
             .unwrap_or_else(|| "Use effect".into());
     };
     // A combat rule's words leave out whom it binds, so nothing follows them.
-    let bare = |step: &Node| matches!(step.verb(), Some(Verb::SetCombatRules { .. }));
+    let bare = |step: &Node| step.verb().is_some_and(offers::is_combat_rule);
     let [_, then] = steps[..] else {
         return says;
     };

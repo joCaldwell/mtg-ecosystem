@@ -1,13 +1,12 @@
 //! Nested continuous effects, play permissions, and nested resolution effects.
 
-use mtg_contracts::Keyword;
 use mtg_contracts::kir::{
-    Change, ChangeOp, ColorsValue, Evaluated, Fixed, Lasting, PickedValue, PlayerExpr, Ref,
-    Resolved, SetExpr, SubtypeFamily, SubtypesValue, Verb, ZoneExpr,
+    Change, ChangeOp, ColorsValue, Fixed, Lasting, Past, Permit, PermitHolder, PickedValue,
+    PlayerExpr, Ref, Resolved, SetExpr, SubtypeFamily, SubtypesValue, Until, Verb,
 };
 
 use super::super::super::{Task, attach};
-use super::{battlefield_result, in_result_zone};
+use super::{battlefield_result, result_zone};
 use crate::engine::kir::exec::continuous;
 use crate::engine::{
     InstructionOutcome, ObjectId, ResolvedChange, ResolvedEffectKind, RulesTxn, day_night,
@@ -19,10 +18,10 @@ impl RulesTxn {
     pub(in crate::engine::kir::control::evaluated) fn grant_play(
         &mut self,
         task: Task,
-        operands: Evaluated<'_>,
+        permit: (&Permit, &Until),
         block: u32,
     ) -> Result<(), String> {
-        grant_play(self, task, operands, block)
+        grant_play(self, task, permit, block)
     }
 
     /// CR 611.2a-c, 613.1, 400.7: the continuous effect a step inside an
@@ -123,8 +122,8 @@ impl RulesTxn {
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
-        what: Ref,
-        to: Ref,
+        what: &SetExpr,
+        to: &Ref,
         block: u32,
     ) -> Result<(), String> {
         nested_attach(self, task, what, to, block)
@@ -134,59 +133,55 @@ impl RulesTxn {
 fn grant_play(
     txn: &mut RulesTxn,
     task: Task,
-    operands: Evaluated<'_>,
+    (permit, until): (&Permit, &Until),
     block: u32,
 ) -> Result<(), String> {
-    use mtg_contracts::kir::PlayZone;
-    let Evaluated::GrantPlay {
-        what,
-        action,
-        holder,
-        cost,
-        spend,
-        until,
-    } = operands
-    else {
-        return Err("expected a play permission".into());
+    // CR 611.2c: a rules change stays live; flashback captures its recipients
+    // like any granted ability.
+    let live = permit.stays_live();
+    let mut objects = match live {
+        true => vec![],
+        false => match txn.evaluated_objects(&task, &permit.cards)? {
+            Resolved::Present(objects) => objects,
+            Resolved::Absent(_) => vec![],
+        },
     };
-    let zone = match what {
-        SetExpr::Past {
-            reached: Some(ZoneExpr::Exile),
-            ..
-        } => PlayZone::Exile,
-        _ => PlayZone::OwnGraveyard,
+    // CR 101.4, 611.2c: who may play them is settled now.
+    let mut players = match &permit.who {
+        PermitHolder::Owner => vec![],
+        PermitHolder::Is(who) => match txn.evaluated_players(&task, who)? {
+            Resolved::Present(players) => players,
+            Resolved::Absent(_) => vec![],
+        },
     };
-    let (mut objects, filter) = match what {
-        // CR 611.2c: a rules change stays live, a granted ability captures
-        // its recipients just like a targeted grant.
-        SetExpr::Matching { filter, .. } if cost.is_none() => (vec![], Some(filter.clone())),
-        _ => (
-            match txn.evaluated_objects(&task, what)? {
-                Resolved::Present(objects) => objects,
-                Resolved::Absent(_) => vec![],
-            },
-            None,
-        ),
+    players.sort_unstable();
+    let of = match permit.names_zone_owner() {
+        Some(of) => match txn.evaluated_players(&task, of)? {
+            Resolved::Present(players) => players.first().copied(),
+            Resolved::Absent(_) => None,
+        },
+        None => None,
     };
+    let nobody = (players.is_empty() && permit.who != PermitHolder::Owner)
+        || (of.is_none() && permit.names_zone_owner().is_some());
     // CR 111.7: a token that left the battlefield ceases to exist, so no
     // permission ever names one.
     objects.retain(|object| !txn.state.rules.tokens.contains_key(&object.card));
     objects.sort();
     objects.dedup();
-    if objects.is_empty() && filter.is_none() {
+    if nobody || (objects.is_empty() && !live) {
         return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
     }
     let frame = txn.kernel_root()?.clone();
     let actual = txn.create_resolved_effect(
         (&frame, &task.path),
-        ResolvedEffectKind::PlayPermission {
-            zone,
+        ResolvedEffectKind::Permit {
+            permit: permit.clone(),
+            players,
             objects,
-            filter,
-            cost: cost.cloned(),
-            spend,
-            action,
-            holder,
+            of,
+            used: vec![],
+            over: false,
         },
         until,
         block,
@@ -204,7 +199,6 @@ fn nested_continuous_targets(
     txn: &RulesTxn,
     task: &Task,
     what: &SetExpr,
-    changes: &[Change],
 ) -> Result<Vec<ObjectId>, String> {
     let spell = txn.stack_spell_target(txn.kernel_root()?, what)?;
     let mut targets = match what {
@@ -217,23 +211,47 @@ fn nested_continuous_targets(
     };
     // CR 400.7, 611.2c, 702.26e: capture the current incarnation in
     // the result zone, otherwise a present permanent or targeted spell.
+    let reached = match what {
+        SetExpr::Past {
+            of: Past::Step { .. },
+            reached: Some(reached),
+            ..
+        } => Some(result_zone(reached)?),
+        _ => None,
+    };
     targets.retain(|target| {
-        txn.current(*target).is_ok_and(|o| match what {
-            SetExpr::Past {
-                reached: Some(reached),
-                ..
-            } => in_result_zone(Some(reached), o) && o.exiled_face_down.is_none(),
-            _ => {
+        txn.current(*target).is_ok_and(|o| match reached {
+            Some(zone) => o.zone == zone && o.exiled_face_down.is_none(),
+            None => {
                 o.present_on_battlefield()
                     || spell.is_some_and(|spell| spell.source == Some(*target))
             }
         })
     });
-    // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
-    // bound Army): a member that already has every added subtype gets no
-    // effect. A "[type] in addition" setter (CR 205.1b) shares this shape but
-    // is never optional (`kir::optional_feasible`).
-    let additions: Option<Vec<&String>> = changes
+    targets.sort_unstable();
+    targets.dedup();
+    Ok(targets)
+}
+
+/// CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]" (amass's
+/// bound Army): a member that already has every added subtype gets no
+/// effect. A "[type] in addition" setter (CR 205.1b) shares this
+/// shape but is never optional.
+fn affected(txn: &RulesTxn, mut targets: Vec<ObjectId>, changes: &[Change]) -> Vec<ObjectId> {
+    if let Some(subtypes) = added_subtypes(changes) {
+        targets.retain(|target| {
+            txn.characteristics(*target)
+                .is_ok_and(|c| subtypes.iter().any(|subtype| !c.has_subtype(subtype)))
+        });
+    }
+    targets
+}
+
+/// The creature types `changes` add, when they do nothing else.
+pub(in crate::engine::kir::control::evaluated) fn added_subtypes(
+    changes: &[Change],
+) -> Option<Vec<&String>> {
+    changes
         .iter()
         .map(|change| match change {
             Change::Subtypes {
@@ -244,16 +262,7 @@ fn nested_continuous_targets(
             _ => None,
         })
         .collect::<Option<Vec<_>>>()
-        .map(|lists| lists.into_iter().flatten().collect());
-    if let Some(subtypes) = additions {
-        targets.retain(|target| {
-            txn.characteristics(*target)
-                .is_ok_and(|c| subtypes.iter().any(|subtype| !c.has_subtype(subtype)))
-        });
-    }
-    targets.sort_unstable();
-    targets.dedup();
-    Ok(targets)
+        .map(|lists| lists.into_iter().flatten().collect())
 }
 
 fn resolve_nested_change(
@@ -310,32 +319,31 @@ fn resolve_nested_change(
                 },
             }
         }
-        // CR 608.2d, 105.4: the colour the enclosing choice named, saved
-        // as its protection keyword.
-        Change::ColorProtection {
-            colors: ColorsValue::Chosen { of },
+        // CR 608.2d, 105.4: keep the colors named by this choice.
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::ChosenColors(of),
+            ..
         } => {
             let Some(PickedValue::Colors { colors }) = task.answer(of) else {
                 return Err("missing chosen colors".into());
             };
-            ResolvedChange::AddKeywords {
-                keywords: colors
+            ResolvedChange::Protection {
+                qualities: colors
                     .iter()
-                    .map(|c| {
-                        mtg_contracts::fixed_color_protection::keyword_for_color(*c)
-                            .map(|keyword| Keyword::from(*keyword))
-                            .ok_or("protection colour")
+                    .map(|&color| {
+                        mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Color { color }])
                     })
-                    .collect::<Result<_, _>>()?,
+                    .collect(),
             }
         }
-        Change::QualityProtection { qualities }
-            if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) =>
-        {
+        Change::Protection {
+            from: mtg_contracts::kir::ProtectionFrom::Qualities(qualities),
+            ..
+        } if qualities.iter().any(mtg_contracts::kir::Pred::reads_answer) => {
             let told = |q: &mtg_contracts::kir::Pred| {
                 q.answered(&mut |of| Ok::<_, String>(Some(task.answer(of).cloned())))
             };
-            ResolvedChange::QualityProtection {
+            ResolvedChange::Protection {
                 qualities: qualities.iter().map(told).collect::<Result<_, _>>()?,
             }
         }
@@ -344,7 +352,10 @@ fn resolve_nested_change(
         },
         // CR 608.2h, 611.2c: save a settled count as the effect begins.
         Change::PowerToughness { power, toughness } => {
-            match continuous::pump(targets.len(), power, toughness, |n| txn.number(task, n))? {
+            let binder = crate::engine::Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
+            match continuous::pump(targets, power, toughness, |n, of| {
+                binder.acting_on(of).number(txn, n)
+            })? {
                 Some(pump) => pump,
                 None => return Ok(None),
             }
@@ -375,7 +386,7 @@ fn nested_continuous_kind(
     else {
         return Err("unexpected nested continuous effect".into());
     };
-    let targets = nested_continuous_targets(txn, task, what, changes)?;
+    let targets = affected(txn, nested_continuous_targets(txn, task, what)?, changes);
     if targets.is_empty() {
         return Ok(None);
     }
@@ -409,15 +420,24 @@ fn nested_continuous(
     verb: &Verb,
     block: u32,
 ) -> Result<(), String> {
-    let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
-        return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
-    };
     let Verb::Continuous(Lasting {
-        hold: Fixed { until, .. },
-        ..
+        hold: Fixed { what, until },
+        changes,
     }) = verb
     else {
         return Err("unexpected nested continuous effect".into());
+    };
+    let Some(kind) = txn.nested_continuous_kind(&task, verb)? else {
+        // CR 701.47c: what already is what it would become is still the one
+        // the step was about.
+        let named = nested_continuous_targets(txn, &task, what)?;
+        let already = !named.is_empty() && affected(txn, named.clone(), changes).is_empty();
+        let result = (already.then(|| battlefield_result(txn, &named))).transpose()?;
+        return txn.complete_evaluated(
+            &task,
+            result,
+            [InstructionOutcome::Effect { actual: None }],
+        );
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.
@@ -438,23 +458,13 @@ fn nested_continuous(
     )
 }
 
-/// CR 506.4, 611.2, 614.1: a combat restriction, a resolving replacement or
-/// an installed rule at a nested address, read as at top level from the instruction's
+/// CR 506.4, 611.2, 614.1: a resolving replacement or an
+/// installed rule at a nested address, read as at top level from the instruction's
 /// resolving frame. Its origin records the task's address; the checker
 /// admits it only where each enclosing node performs it at most once.
 fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
     let (kinds, until) = match verb {
-        // CR 608.2b, 611.2c: one restriction per legal member of a target
-        // set, as at top level.
-        Verb::SetCombatRules {
-            affects,
-            rules,
-            until,
-        } => (
-            txn.combat_rule_kinds(&frame, Some(&task), affects, rules)?,
-            until,
-        ),
         Verb::InstallReplacement {
             replacement: rule,
             until,
@@ -541,7 +551,6 @@ fn nested_game_result(
 ) -> Result<(), String> {
     if let Resolved::Present(players) = txn.evaluated_players(&task, player)? {
         let cause = txn.instruction_cause(txn.kernel_root()?, block)?;
-        // The game ends in the middle of the instruction.
         if txn.game_result(players, result, cause)? {
             return Ok(());
         }
@@ -566,10 +575,10 @@ fn nested_add_skips(
 fn nested_attach(
     txn: &mut RulesTxn,
     task: Task,
-    what: Ref,
-    to: Ref,
+    what: &SetExpr,
+    to: &Ref,
     block: u32,
 ) -> Result<(), String> {
-    let actual = attach::attach_during_resolution(txn, &task, &what, &to, block)?;
-    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+    attach::attach_during_resolution(txn, &task, what, to, block)?;
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }

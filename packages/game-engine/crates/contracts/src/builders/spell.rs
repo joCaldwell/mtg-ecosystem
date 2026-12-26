@@ -75,7 +75,9 @@ impl SpellProgram {
                 otherwise,
             } => {
                 let free = kir::target_free_condition(condition);
-                (free || otherwise.is_none() && condition.fails_without(target))
+                let nothing = |node: &kir::Node| kir::requires_target(node, target);
+                let neither = otherwise.as_deref().is_none_or(nothing);
+                (free || neither && condition.fails_without(target))
                     && survives(then)
                     && otherwise.as_deref().is_none_or(survives)
             }
@@ -166,9 +168,9 @@ impl SpellProgram {
                     kir::Atom::Type {
                         kind: CardKind::Creature,
                     },
-                    kir::Atom::NotSubtype {
+                    kir::Atom::isnt(kir::Atom::Subtype {
                         subtype: "Human".into(),
-                    },
+                    }),
                     kir::Atom::OwnedBy {
                         player: kir::PlayerExpr::OwnerOf {
                             object: kir::Ref::Source,
@@ -265,7 +267,7 @@ impl kir::Node {
     pub fn delayed_permanent_move(
         block: u32,
         step: crate::BeginningStep,
-        from: kir::TakeFrom,
+        from: kir::Past,
         to: kir::Destination,
     ) -> Self {
         let what = kir::SetExpr::kept(0);
@@ -282,7 +284,7 @@ impl kir::Node {
     fn delayed_act(
         block: u32,
         (step, active): (crate::BeginningStep, kir::PlayerExpr),
-        from: kir::TakeFrom,
+        from: kir::Past,
         body: Vec<kir::Node>,
     ) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
@@ -296,25 +298,59 @@ impl kir::Node {
                 program,
             )),
             waits: kir::Waits::next(),
-            take: vec![kir::Take { id: 0, from }],
+            take: vec![kir::Take {
+                id: 0,
+                from,
+                is: kir::Pred::default(),
+            }],
         }
     }
 
+    /// CR 702.131a: ascend on an instant or sorcery, checked once.
+    pub fn ascend() -> Self {
+        let you = || kir::PlayerExpr::you(kir::Context::Spell);
+        let set = kir::SetExpr::Matching {
+            filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you() }]),
+            zone: kir::ZoneExpr::Battlefield,
+        };
+        Self::If {
+            condition: kir::Cond::Compare {
+                left: kir::Amount::Count { set },
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(10),
+            },
+            then: Box::new(kir::Node::Do(kir::Verb::Mark {
+                on: kir::MarkHolder::Player(you()),
+                name: kir::MarkName::CitysBlessing,
+                change: kir::MarkChange::Give,
+            })),
+            otherwise: None,
+        }
+    }
     /// CR 702.88a: "At the beginning of your next upkeep, you may cast this
-    /// card from exile without paying its mana cost." The keyword line
-    /// `block` prints it; the card it takes is the exiled one (CR 400.7).
-    pub fn rebound(block: u32) -> Self {
-        let play = kir::Node::Do(kir::Verb::Play {
-            what: kir::SetExpr::kept(0),
-            action: kir::PlayAction::Cast,
-            spell: kir::Pred::default(),
-            cost: Some(kir::PlayPrice::free()),
-            any_number: false,
-            graveyard_exile: false,
+    /// card from exile without paying its mana cost." Printed and granted
+    /// instances have exactly this same trigger (CR 702.88c).
+    pub fn rebound() -> &'static Self {
+        static TRIGGER: std::sync::LazyLock<kir::Node> = std::sync::LazyLock::new(|| {
+            let you = kir::PlayerExpr::you(kir::Context::Triggered);
+            let play = kir::Node::Do(kir::Verb::Play {
+                permit: kir::Permit::cast_one(
+                    kir::SetExpr::kept(0),
+                    you.clone(),
+                    kir::PlayPrice::free(),
+                ),
+            });
+            let upkeep = (crate::BeginningStep::Upkeep, you);
+            kir::Node::delayed_act(
+                0,
+                upkeep,
+                kir::Past::Next {
+                    of: kir::Next::Resolving,
+                },
+                vec![play],
+            )
         });
-        let you = kir::PlayerExpr::you(kir::Context::Triggered);
-        let upkeep = (crate::BeginningStep::Upkeep, you);
-        Self::delayed_act(block, upkeep, kir::TakeFrom::Became, vec![play])
+        &TRIGGER
     }
 }
 
@@ -350,15 +386,13 @@ impl PermanentCompletion {
             what: kir::SetExpr::kept(0),
             to: kir::Destination::exile(),
         };
-        let warped = kir::Verb::DesignateObjects {
+        let warped = kir::Verb::MarkExiled {
             on: kir::SetExpr::Past {
-                of: kir::Past::Kept { id: 1 },
+                of: kir::Past::Step { id: 1 },
                 reached: Some(kir::ZoneExpr::Exile),
                 filter: kir::Pred::default(),
             },
-            designation: kir::ObjectDesignation::Exiled {
-                designation: crate::ExileDesignation::Warped,
-            },
+            designation: crate::ExileDesignation::Warped,
         };
         let body = vec![kir::Node::Do(exile).keep(1), kir::Node::Do(warped)];
         Self::until_end_step(block, false, body)
@@ -374,7 +408,9 @@ impl PermanentCompletion {
             delayed: Some(kir::Node::delayed_act(
                 block,
                 end,
-                kir::TakeFrom::Became,
+                kir::Past::Next {
+                    of: kir::Next::Resolving,
+                },
                 body,
             )),
         }

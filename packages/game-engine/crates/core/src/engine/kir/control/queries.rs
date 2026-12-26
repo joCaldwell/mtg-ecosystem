@@ -50,6 +50,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn instruction_link(&self) -> Result<Option<u32>, String> {
+        let frame = self.kernel_root()?;
+        let program = self.program_for(self.entry(frame.stack_id)?)?;
+        let Instruction::Kernel { node, .. } = program
+            .instructions
+            .get(frame.cursor as usize)
+            .ok_or("missing kept instruction")?;
+        Ok(node.link())
+    }
+
     pub(in crate::engine) fn node_at(&self, task: &Task) -> Result<(&Node, u32), String> {
         node_at(self, task)
     }
@@ -135,7 +145,7 @@ fn begin_kernel_control(txn: &mut RulesTxn, frame: Resolving) -> Result<(), Stri
         task: Box::new(root),
     });
     if let (Node::Do(verb), block) = txn.node_at(&task)?
-        && verb.is_evaluated()
+        && verb.row().evaluated.is_some()
     {
         return txn.evaluate_step(task, &verb.clone(), block);
     }

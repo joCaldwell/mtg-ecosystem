@@ -2,8 +2,8 @@
 use super::*;
 
 /// The block shapes the account proves, by typed variant: a block or
-/// quoted ability of a kind below, and instructions, static effects,
-/// triggers, costs, amounts and durations of the variants
+/// quoted ability of a kind below, and static effects, triggers, amounts
+/// and durations of the variants
 /// below, each instruction a member of a step list or a self-replacement's
 /// original or replacing instruction. Any other variant declines as
 /// `vocabulary:<field>=<tag>`, an instruction elsewhere as `scope:<field>`,
@@ -39,21 +39,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
     };
     match *node {
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
-        N::Effect(effect) => {
-            instruction_position(tree, path)?;
-            if !admitted_effect(effect)
-                && !hand_choice(tree, path, effect)
-                && !object_choice::read_choice(tree, path)
-                && !opponent_choice(effect)
-                && !entry_choice(path, effect)
-            {
-                return Err(match effect {
-                    ast::Effect::ChooseDirection(_) => no("seat-direction"),
-                    _ => tag("effect"),
-                });
-            }
-        }
-        N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
+        N::Effect(_) => instruction_position(tree, path)?,
         N::Trigger(ast::Trigger::Variant37(phase))
             if !matches!(
                 phase.phase,
@@ -76,7 +62,6 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Condition(ast::Condition::DamagePrevented(_)) if path.contains("/prevention/after/") => {
         }
         N::Condition(ast::Condition::DamagePrevented(_)) => return Err(tag("condition")),
-        N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
         // CR 615.5: only a prevention's follow-up reads what it prevented.
         N::Amount(ast::Amount::PreventionEventQuantity(_))
             if path.contains("/prevention/after/") => {}
@@ -141,6 +126,7 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         ability,
         A::Activated(_)
             | A::AdditionalCost(_)
+            | A::CaseSolve(_)
             | A::Chapter(_)
             | A::Keywords(_)
             | A::Loyalty(_)
@@ -156,181 +142,6 @@ fn admitted_ability(ability: &ast::Ability) -> bool {
         || matches!(ability, A::ExertOnAttack(exert) if exert.reflexive.is_none())
 }
 
-fn admitted_effect(effect: &ast::Effect) -> bool {
-    use ast::Effect as E;
-    match effect {
-        E::Variant75(e) => matches!(
-            e.effect,
-            ast::EffectVariant75Effect::Support
-                | ast::EffectVariant75Effect::Adapt
-                | ast::EffectVariant75Effect::Monstrosity
-                | ast::EffectVariant75Effect::Bolster
-        ),
-        E::Variant25(change) => matches!(change.effect, ast::EffectVariant25Effect::Transform),
-        E::CreateReplacement(replacement) => crate::rules::creates_replacement(replacement),
-        E::Variant53(status) => matches!(
-            status.effect,
-            ast::EffectVariant53Effect::BecomeMonarch | ast::EffectVariant53Effect::RingTempts
-        ),
-        E::Variant32(e) => e.effect == ast::EffectVariant32Effect::Prepare,
-        E::BecomeStatus(e) => e.status == ast::EffectBecomeStatusStatus::Plotted,
-        E::Variant37(phase) => phase.effect == ast::EffectVariant37Effect::PhaseOut,
-        // CR 701.40a, 701.58a: manifest and cloak.
-        E::Variant27(_) => true,
-        // CR 701.62a.
-        E::ManifestDread(_) => true,
-        // CR 601.2d, 608.2d: a count distributed among targets or chosen permanents; "you may" peels.
-        E::DistributeCounters(distribute) => crate::rules::unqualified_distribution(distribute),
-        _ => matches!(
-            effect,
-            E::Explore(_)
-                | E::Airbend(_)
-                | E::Blight(_)
-                | E::Endure(_)
-                | E::Recruit(_)
-                | E::Connive(_)
-                | E::DoubleCounters(_)
-                | E::MoveCounters(_)
-                | E::Goad(_)
-                | E::AddMana(_)
-                | E::GetEmblem(_)
-                | E::SetDayNight(_)
-                | E::AdditionalLandPlays(_)
-                | E::Amass(_)
-                | E::Attach(_)
-                | E::Become(_)
-                | E::UntapStepSuppression(_)
-                | E::Cant(_)
-                | E::CardType(_)
-                | E::Choice(_)
-                | E::Color(_)
-                | E::Number(_)
-                | E::Parity(_)
-                | E::CardName(_)
-                | E::Type(_)
-                | E::Variant20(_)
-                | E::CombatRule(_)
-                | E::PlayerCombatRule(_)
-                | E::CopyStackObject(_)
-                | E::CopyCard(_)
-                | E::ChooseNewTargets(_)
-                | E::ChangeTargets(_)
-                | E::Counter(_)
-                | E::CreateDelayedTrigger(_)
-                | E::CreateReflexiveTrigger(_)
-                | E::CreateToken(_)
-                | E::Incubate(_)
-                | E::CreatureType(_)
-                | E::Damage(_)
-                | E::DeclareTarget(_)
-                | E::Destroy(_)
-                | E::Detain(_)
-                | E::Discard(_)
-                | E::Discover(_)
-                | E::Draw(_)
-                | E::Exile(_)
-                | E::ExileUntil(_)
-                | E::Fight(_)
-                | E::FlipCoin(_)
-                | E::ChooseRandom(_)
-                | E::SeparatePiles(_)
-                | E::ChoosePile(_)
-                | E::RollDice(_)
-                | E::ForEach(_)
-                | E::GainAbilities(_)
-                | E::GainControl(_)
-                | E::GrantCastKeyword(_)
-                | E::ModifySpellsCast(_)
-                | E::CostModification(_)
-                | E::GrantPlayPermission(_)
-                | E::GetCounters(_)
-                | E::LookAt(_)
-                | E::LoseAbilities(_)
-                | E::CantHaveAbilities(_)
-                | E::Mill(_)
-                | E::Modal(_)
-                | E::ModifyCharacteristics(_)
-                | E::MoveZone(_)
-                | E::OptionalGroup(_)
-                | E::PayCost(_)
-                | E::PlayCard(_)
-                | E::PlayerRule(_)
-                | E::PlayerGainAbilities(_)
-                | E::PreventDamage(_)
-                | E::RedirectDamage(_)
-                | E::Prohibit(_)
-                | E::MultiplyPt(_)
-                | E::Pump(_)
-                | E::PutCounters(_)
-                | E::Regenerate(_)
-                | E::RemoveFromCombat(_)
-                | E::RemoveCounters(_)
-                | E::RepeatProcess(_)
-                | E::ReturnToHand(_)
-                | E::Reveal(_)
-                | E::Sacrifice(_)
-                | E::ScanLibrary(_)
-                | E::Search(_)
-                | E::SelfReplacement(_)
-                | E::SetPt(_)
-                | E::SwitchPt(_)
-                | E::Shuffle(_)
-                | E::ShuffleIntoLibrary(_)
-                | E::Simultaneous(_)
-                | E::TimeTravel(_)
-                | E::Variant52(_)
-                | E::Variant98(_)
-                | E::SetLifeTotal(_)
-                | E::ExchangeControl(_)
-                | E::ExchangeValues(_)
-                | E::Variant103(_)
-                | E::AddPhases(_)
-                | E::AddTurns(_)
-                | E::LoseUnspentMana(_)
-                | E::SkipTime(_)
-                | E::Variant4(_)
-                | E::VillainousChoice(_)
-                | E::ChooseFriendOrFoe(_)
-                | E::ChooseOption(_)
-                | E::Vote(_)
-                | E::Clash(_)
-                | E::Variant104(_)
-                | E::Variant110(_)
-        ),
-    }
-}
-
-/// CR 402.3, 608.2d: "choose ... from it" among the cards of a whole hand
-/// an earlier step of the same instruction list revealed or looked at
-/// (`rules::verbs::choose_object`). Every other choice of objects stays
-/// unadmitted.
-fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
-    let ast::Effect::ChooseObject(choice) = effect else {
-        return false;
-    };
-    let ast::AmountCounterCountOn::ObjectRef(what) = choice.what.as_ref() else {
-        return false;
-    };
-    let ast::ObjectRef::Filter(selection) = what.as_ref() else {
-        return false;
-    };
-    if !matches!(
-        selection.filter.from_among.as_deref(),
-        Some(ast::ObjectRef::It(_) | ast::ObjectRef::Them(_))
-    ) {
-        return false;
-    }
-    let Some((list, at)) = step_position(path) else {
-        return false;
-    };
-    tree.nodes.iter().any(|(other, nodes)| {
-        step_position(other).is_some_and(|(other, before)| other == list && before < at)
-            && nodes
-                .iter()
-                .any(|node| matches!(node, ast::AbilityNode::Effect(effect) if object_evidence::inspects_hand(effect)))
-    })
-}
-
 /// CR 608.2d: "choose an opponent", a public choice of yours that the
 /// following instructions name as "that player"
 /// (`rules::verbs::choose_object::decide`). Every other choice of a player
@@ -338,30 +149,19 @@ fn hand_choice(tree: &Tree<'_>, path: &str, effect: &ast::Effect) -> bool {
 pub(super) fn opponent_choice(effect: &ast::Effect) -> bool {
     matches!(effect, ast::Effect::ChooseObject(choice)
         if matches!(choice.who.as_ref(), ast::PlayerRef::You(_))
-            && matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(who)
+            && matches!(choice.what.as_ref(), ast::ConditionTargetsTarget::PlayerRef(who)
                 if matches!(**who, ast::PlayerRef::AnOpponent(_)))
             && choice.r#for.is_none()
             && choice.optional.is_none()
             && choice.per_permanent_type.is_none())
 }
 
-/// CR 614.1c: "as this enters, choose a player"
-/// (`rules::statics::entry::as_enters`).
-fn entry_choice(path: &str, effect: &ast::Effect) -> bool {
-    path.starts_with("/effect/")
-        && matches!(effect, ast::Effect::ChooseObject(choice)
-            if matches!(choice.what.as_ref(), ast::AmountCounterCountOn::PlayerRef(_)))
-}
-
 /// CR 700.3a: the separation whose pile, or other pile, the mention at `path`
 /// names: the one before its instruction, in its sentence or an earlier one.
-pub(super) fn pile_operand(
-    paths: &AbilityPaths<'_>,
-    path: &str,
-) -> Option<(String, StepResultRole)> {
-    let role = match paths.object(path)? {
-        ast::ObjectRef::Rest(_) => StepResultRole::Remainder,
-        _ => StepResultRole::Selection,
+pub(super) fn pile_operand(paths: &AbilityPaths<'_>, path: &str) -> Option<ResolvedRef> {
+    let part = match paths.object(path)? {
+        ast::ObjectRef::Rest(_) => Past::Rest,
+        _ => Past::Picked,
     };
     let mut step = discourse::mode_step(path)?.to_owned();
     loop {
@@ -376,64 +176,9 @@ pub(super) fn pile_operand(
             Some(format!("{prior}/steps/{last}"))
         })?;
         if matches!(paths.effect(&step), Some(ast::Effect::SeparatePiles(_))) {
-            return Some((step, role));
+            return Some(ResolvedRef::Past(part(step)));
         }
     }
-}
-
-/// A reveal or look whose cards are one whole hand.
-fn admitted_static(effect: &ast::StaticEffect) -> bool {
-    use ast::StaticEffect as S;
-    matches!(
-        effect,
-        S::CrewContribution(_)
-            | S::AdditionalLandPlays(_)
-            | S::AdditionalTriggers(_)
-            | S::TriggerSuppression(_)
-            | S::AlternativeCost(_)
-            | S::AsEnters(_)
-            | S::BeginOnBattlefield(_)
-            | S::Cant(_)
-            | S::CastLimit(_)
-            | S::CastRestriction(_)
-            | S::CastSpellAbilities(_)
-            | S::CdaColors(_)
-            | S::CdaPt(_)
-            | S::CdaTypes(_)
-            | S::CombatRule(_)
-            | S::Conditional(_)
-            | S::CommanderEligibility(_)
-            | S::Control(_)
-            | S::CostModification(_)
-            | S::EntersPrepared(_)
-            | S::EntersTapped(_)
-            | S::EntersWithCounterChoice(_)
-            | S::EntersWithCounters(_)
-            | S::EntryChoice(_)
-            | S::EntryCopy(_)
-            | S::Group(_)
-            | S::Modify(_)
-            | S::LevelBand(_)
-            | S::LookPermission(_)
-            | S::ManaSpending(_)
-            | S::OptionalUntap(_)
-            | S::PaymentRestriction(_)
-            | S::PlayRevealed(_)
-            | S::PlayPermission(_)
-            | S::PlayPermissionChoice(_)
-            | S::PlayerAbilities(_)
-            | S::SkipTime(_)
-            | S::PlayerCombatRule(_)
-            | S::PlayerRule(_)
-            | S::PreventDamage(_)
-            | S::Reveal(_)
-            | S::RedirectDamage(_)
-            | S::Prohibit(_)
-            | S::Replacement(_)
-            | S::UntapStepSuppression(_)
-            | S::UntapDuringStep(_)
-            | S::UntapStepLimit(_)
-    )
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {
@@ -449,8 +194,9 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         T::BecomesClassLevel(t) => {
             matches!(&*t.what, ast::ObjectRef::This(this) if this.noun == "class")
         }
-        T::BecomesStatus(t) => t.status == ast::TriggerBecomesStatusStatus::Monstrous,
+        T::BecomesStatus(t) => super::super::events::became(t.status).is_some(),
         T::UnlocksDoor(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
+        T::FullyUnlocks(t) => matches!(t.who.as_ref(), ast::PlayerRef::You(_)),
         T::Recipient(t) => super::super::events::card_crews(t),
         T::Variant34(t) => matches!(
             t.trigger,
@@ -506,41 +252,11 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::YouAttack(_)
                 | T::Plays(_)
                 | T::PutIntoGraveyard(_)
+                | T::Exploits(_)
                 | T::Sacrifices(_)
                 | T::Variant37(_)
         ),
     }
-}
-
-fn admitted_cost(cost: &ast::Cost) -> bool {
-    use ast::Cost as C;
-    matches!(
-        cost,
-        C::Discard(_)
-            | C::Return(_)
-            | C::Blight(_)
-            | C::Choice(_)
-            | C::Exile(_)
-            | C::Mana(_)
-            | C::ManaAmount(_)
-            | C::Energy(_)
-            | C::PayLife(_)
-            | C::PutCounters(_)
-            | C::RemoveCounters(_)
-            | C::Reveal(_)
-            | C::RevealChosenPlayer(_)
-            | C::Sacrifice(_)
-            | C::TapObjects(_)
-            | C::TapSelf(_)
-            | C::Waterbend(_)
-            | C::Behold(_)
-            | C::CollectEvidence(_)
-            | C::Exert(_)
-            | C::Forage(_)
-            | C::Mill(_)
-            | C::UntapObjects(_)
-            | C::UntapSelf(_)
-    )
 }
 
 fn admitted_amount(amount: &ast::Amount) -> bool {
@@ -548,11 +264,8 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
     matches!(
         amount,
         A::Attribute(_)
-            | A::AttackedPlayerCount(_)
             | A::AttributeExtremum(_)
             | A::AttributeSum(_)
-            | A::CastCount(_)
-            | A::CombatHistoryCount(_)
             | A::Chosen(_)
             | A::ChosenNumber(_)
             | A::CommanderColorIdentityCount(_)
@@ -564,10 +277,10 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Fixed(_)
             | A::GreaterOf(_)
             | A::Half(_)
+            | A::Happened(_)
             | A::Third(_)
             | A::LifeTotalExtremum(_)
             | A::KickerCount(_)
-            | A::LifeChange(_)
             | A::LifeTotal(_)
             | A::ManaSpent(_)
             | A::ManaSymbols(_)
@@ -576,11 +289,12 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::OpponentCount(_)
             | A::PartySize(_)
             | A::PerPlayerExtremum(_)
-            | A::PlayerActionCount(_)
             | A::PlayerCount(_)
             | A::Plus(_)
             | A::Product(_)
             | A::ReplacementEventQuantity(_)
+            | A::Speed(_)
+            | A::UnlockedDoorCount(_)
             | A::StartingLifeTotal(_)
             | A::ThatMuch(_)
             | A::Twice(_)
@@ -605,6 +319,7 @@ fn admitted_duration(duration: &ast::Duration) -> bool {
             | D::EndOfYourNextTurn(_)
             | D::YourNextUpkeep(_)
             | D::DuringNextTurnOf(_)
+            | D::UntilNextLinkedExile(_)
     )
 }
 
@@ -655,7 +370,10 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
             "paired-with",
             paired_with.is_some() && keyword.keyword != "partner with",
         ),
-        ("prototype", prototype.is_some()),
+        (
+            "prototype",
+            prototype.is_some() && keyword.keyword != "prototype",
+        ),
         ("variable-constraints", variable_constraints.is_some()),
     ] {
         if printed {

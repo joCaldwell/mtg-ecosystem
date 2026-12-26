@@ -137,7 +137,9 @@ fn lower_term(
         }
         R::Timing(timing) => cast_restriction::activation(timing).ok_or_else(reject)?,
         R::Condition(clause)
-            if matches!(clause.condition.as_ref(), ast::Condition::NotYourTurn(_)) =>
+            if matches!(clause.condition.as_ref(), ast::Condition::Not(not)
+                if matches!(not.of.as_ref(), ast::Condition::Turn(turn)
+                    if matches!(*turn.who, ast::PlayerRef::You(_)))) =>
         {
             PlayWindow::on_turn(TurnWindow::Opponent)
         }
@@ -164,8 +166,9 @@ pub(super) fn condition(
     player: &PlayerAt<'_>,
 ) -> Result<Cond, Failure> {
     let you = PlayerExpr::you(kir::Context::Activated);
+    let vars = crate::compose::vars::VarIds::default();
     let set = |filter: &ast::ObjectFilter, controller: Option<PlayerExpr>| {
-        condition::public_set(filter, &you, controller, reject)
+        condition::public_set(filter, &you, controller, &vars)
     };
     let site = condition::Site {
         you: you.clone(),
@@ -174,14 +177,7 @@ pub(super) fn condition(
         set: &set,
         amount: None,
         reject: &|what| {
-            if [
-                "life_change:",
-                "player_action_history:",
-                "zone_change_history:",
-            ]
-            .iter()
-            .any(|prefix| what.starts_with(prefix))
-            {
+            if what.starts_with("history:") {
                 unsupported("restriction", what)
             } else {
                 reject()
@@ -201,7 +197,7 @@ pub(super) fn condition(
         }),
         asker: Some(kir::Asker::PERMANENT),
         leaf: None,
-        vars: &crate::compose::vars::VarIds::default(),
+        vars: &vars,
         defending: None,
     };
     condition::lower(&site, path, clause)

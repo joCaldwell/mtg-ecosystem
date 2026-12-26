@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use mtg_contracts::{Keyword, KeywordAbility, Quantity};
 
 use crate::engine::{
-    BatchCause, CounterCost, DamageRecipient, DamageSettlement, FaceChange, FaceUpRoute, Object,
-    ObjectId, OccurrenceResult, PlayerId, ProposedEvent, RulesTxn, Zone, counter_placement,
-    face_down,
+    BatchCause, CounterCost, DamageRecipient, DamageSettlement, FaceChange, Object, ObjectId,
+    OccurrenceResult, PlayerId, ProposedEvent, RulesTxn, Zone, counter_placement,
 };
 
 use super::{CounterChange, CounterHolder, CounterPlacementRoute, EventId};
@@ -153,9 +152,7 @@ fn committed_damage_placements(
                         return Err("replaced life loss differs from the damage".into());
                     }
                     expected.subtract(&row.amount);
-                } else if !prior
-                    .player_restricted(player, mtg_contracts::kir::PlayerAction::LoseLife)?
-                {
+                } else if !prior.player_restricted(player, mtg_contracts::kir::Deed::LoseLife)? {
                     expected.subtract(&amount);
                 }
                 Some((previous, expected))
@@ -365,7 +362,7 @@ fn committed_counter_changes(
         | ProposedEvent::RemoveCounters { object, .. }
         | ProposedEvent::ChangeFace {
             object,
-            change: FaceChange::RevealFront,
+            change: FaceChange::TurnUp,
             ..
         }
         | ProposedEvent::Untap { object } => {
@@ -572,28 +569,19 @@ pub(super) fn counter_placement_route(
             // CR 505.4, 703.4f, 715.3c.
             (Route::MainPhaseLore, controller)
         }
+        // CR 614.1e, 702.37b: its controller puts them on it as it turns up.
         (
-            BatchCause::SpecialAction {
-                player,
-                object,
-                kind:
-                    face_down::SpecialActionKind::TurnFaceUp {
-                        route: FaceUpRoute::Morph,
-                    },
-            },
+            _,
             ProposedEvent::ChangeFace {
-                object: subject,
-                change: FaceChange::RevealFront,
+                object,
+                change: FaceChange::TurnUp,
                 ..
             },
-            CounterHolder::Object { object: holder, .. },
-        ) if object == subject
-            && *subject == holder
-            && change.counter == CounterKind::PlusOnePlusOne =>
-        {
-            // CR 702.37b: the player taking the special action pays megamorph.
-            (Route::Megamorph, *player)
-        }
+            CounterHolder::Object {
+                object: holder,
+                controller,
+            },
+        ) if *object == holder => (Route::TurnUp, controller),
         (
             BatchCause::AbilityActivation { player, source, .. },
             ProposedEvent::PayCounterCost {

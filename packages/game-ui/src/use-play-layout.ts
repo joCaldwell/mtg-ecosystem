@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { PlayAdapter, PlaySettings } from './play-adapter.ts';
 import { useOverlayDismiss } from './play-dismiss.ts';
-import { boardSeats, closedIds, playerAttachments, type PlayEffect } from './play-effect-model.ts';
+import { boardSeats, closedIds, playerAttachments, effectSources, type PlayEffect } from './play-effect-model.ts';
 import { fitCards } from './play-fit.ts';
 import { bandSeats, candidateCount, candidateSplit, fitLane, pileCandidates } from './play-groups.ts';
 import type { PlayCard, PlaySeat, PlayTableModel, PlayZone } from './play-model.ts';
@@ -134,7 +134,7 @@ export function useTableSeats({ model, view, adapter, settings, access, cards, s
   useLayoutEffect(() => setNoticeRoom(Math.max(0, Math.min(roomWanted, Math.floor(roomCap)))), [roomWanted, roomCap]);
   const plain = usePlainSeats(band, seats.map(({ seat }, i) => {
     const offer = adapter.candidate?.(seat.id);
-    return [seat.id, offer?.short ?? offer?.label ?? '', offer?.price, seat.forecast === null || seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : (visibleSeats?.includes(seat.id) ? 0 : candidateCount(seat.cards, adapter)) + pileCandidates(seat.piles, adapter)].join(':');
+    return [seat.id, offer?.short ?? offer?.label ?? '', offer?.price, seat.forecast?.note, fit?.seatWidths[i], fit?.seatCells, shownSeat?.seat.id === seat.id || !offer ? 0 : (visibleSeats?.includes(seat.id) ? 0 : candidateCount(seat.cards, adapter)) + pileCandidates(seat.piles, adapter)].join(':');
   }).join());
   const sizing = {
     ...fit ? { '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px` } : {},
@@ -177,7 +177,7 @@ function litSeatsOf(lighting: Pick<PlayEffect, 'cards' | 'seats' | 'source'> | n
   if (!lighting) return null;
   const boards = boardSeats(model), showing = shownSeatId ?? model.player.id ?? 'player';
   const seats = new Set(lighting.seats ?? []);
-  const ids = [...(lighting.cards ?? []), ...(lighting.source.id ? [lighting.source.id] : [])];
+  const ids = [...(lighting.cards ?? []), ...effectSources(lighting)];
   for (const id of ids) {
     const board = boards.get(id);
     if (board !== undefined && board !== showing && !visibleSeats?.includes(board)) seats.add(board);

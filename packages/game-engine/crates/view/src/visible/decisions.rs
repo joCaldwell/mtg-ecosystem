@@ -1,5 +1,6 @@
 use super::*;
 
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -12,6 +13,7 @@ pub enum DecisionSourceKind {
     Effect,
 }
 
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -26,6 +28,7 @@ pub struct DecisionSource {
     pub text: String,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionInstruction {
@@ -34,6 +37,7 @@ pub struct DecisionInstruction {
 }
 
 /// The exact object publicly bound to a granted trigger.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -47,6 +51,7 @@ pub struct TriggerSourceRef {
 }
 
 /// CR 608.2h: an object that has left its zone, as every seat last knew it.
+#[mtg_de::via_value]
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -139,6 +144,7 @@ impl<H, O> TriggerEventRead<H, O> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChoiceGroup {
@@ -172,6 +178,10 @@ pub struct CandidateLabel {
     pub hit: Option<Box<VisibleDamageEffectCandidate>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verb: Option<String>,
+    /// CR 118.12, 608.2d: accepting this optional offer pays a cost or
+    /// gives something up. The player must decide each time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub priced: bool,
     /// The mana this option costs now. A cast from hand or the command zone
     /// carries it only when it differs from the face's printed cost (CR 601.2f,
     /// 903.8), or is face down. Where the price waits on one target, each
@@ -212,6 +222,7 @@ pub struct CandidateLabel {
 }
 
 /// Orientation of the submitted order, including complete cost permutations.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OrderDirection {
@@ -221,6 +232,7 @@ pub enum OrderDirection {
     PaidFirst,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OriginalTarget {
@@ -238,6 +250,7 @@ pub struct OriginalTarget {
     pub stack: Option<StackHandle>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SlotLabel {
@@ -255,6 +268,7 @@ pub struct SlotLabel {
     pub requirement: Option<String>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclarationProduction {
@@ -334,6 +348,7 @@ pub struct DecisionContext {
 
 /// CR 101.2, 205.4e, 601.3, 602.5, 702.61a: one rule that forbids casting or
 /// activating.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StoppedCasts {
@@ -354,6 +369,7 @@ pub struct StoppedCasts {
 }
 
 /// Passes completed before this decision, out of the fixed total.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DecisionProgress {

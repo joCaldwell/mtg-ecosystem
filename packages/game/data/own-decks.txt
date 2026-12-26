@@ -1,0 +1,236 @@
+Our own 60-card decks, for formats where Wizards sold few or none. Written for
+this project from the pinned card data, copied from nobody. `# Name`, then the
+cards, the cover card first. scripts/bot-decks.py reads them.
+
+# Pauper Burn
+4 Thermo-Alchemist
+4 Kessig Flamebreather
+4 Ghitu Lavarunner
+4 Voldaren Epicure
+4 Lightning Bolt
+4 Lava Spike
+4 Skewer the Critics
+4 Burst Lightning
+4 Rift Bolt
+4 Fireblast
+2 Flame Rift
+2 Fiery Temper
+16 Mountain
+
+# Pauper Goblins
+4 Mogg War Marshal
+4 Goblin Bushwhacker
+4 Foundry Street Denizen
+4 Mogg Conscripts
+4 Goblin Cohort
+4 Goblin Sledder
+2 Goblin Matron
+2 Beetleback Chief
+4 Goblin Grenade
+4 Lightning Bolt
+4 Burst Lightning
+2 Goblin War Strike
+18 Mountain
+
+# Pauper White Weenie
+4 Thraben Inspector
+4 Squadron Hawk
+4 Battle Screech
+4 Guardians' Pledge
+4 Loyal Cathar
+4 Attended Knight
+4 Kor Skyfisher
+4 Veteran Armorer
+4 Journey to Nowhere
+2 Rally the Peasants
+2 Raise the Alarm
+2 Palace Sentinels
+18 Plains
+
+# Pauper Stompy
+4 Young Wolf
+4 Quirion Ranger
+4 Nettle Sentinel
+4 Vault Skirge
+4 Silhana Ledgewalker
+4 Burning-Tree Emissary
+4 River Boa
+4 Rancor
+4 Elephant Guide
+4 Mutagenic Growth
+2 Hunger of the Howlpack
+2 Savage Swipe
+16 Forest
+
+# Pauper Elves
+4 Llanowar Elves
+4 Fyndhorn Elves
+4 Elvish Mystic
+4 Priest of Titania
+4 Timberwatch Elf
+4 Elvish Vanguard
+4 Wellwisher
+4 Lys Alana Huntmaster
+4 Sylvan Ranger
+4 Elvish Visionary
+4 Lead the Stampede
+16 Forest
+
+# Pauper Mono-Black
+4 Chittering Rats
+4 Phyrexian Rager
+4 Gurmag Angler
+4 Gray Merchant of Asphodel
+4 Pestilence
+3 Thorn of the Black Rose
+4 Night's Whisper
+4 Snuff Out
+4 Cast Down
+4 Chainer's Edict
+1 Crypt Rats
+20 Swamp
+
+# Pauper Faeries
+4 Spellstutter Sprite
+4 Faerie Seer
+4 Faerie Miscreant
+4 Silver Raven
+4 Ninja of the Deep Hours
+4 Counterspell
+4 Brainstorm
+4 Preordain
+4 Snap
+4 Vapor Snag
+2 Mulldrifter
+18 Island
+
+# Pauper Affinity
+4 Myr Enforcer
+4 Frogmite
+4 Thoughtcast
+4 Galvanic Blast
+4 Lightning Bolt
+4 Krark-Clan Shaman
+4 Ichor Wellspring
+4 Chromatic Star
+2 Reckoner's Bargain
+4 Blood Fountain
+4 Great Furnace
+4 Vault of Whispers
+4 Seat of the Synod
+4 Drossforge Bridge
+3 Swamp
+3 Mountain
+
+# Standard Red Aggro
+4 Smaug the Magnificent
+4 Emeritus of Conflict
+4 Hexing Squelcher
+4 Coruscation Mage
+4 Marauding Mako
+4 Reckless Lackey
+4 Firebrand Archer
+4 Boltwave
+4 Shock
+4 Lightning Strike
+4 Tersa Lightshatter
+16 Mountain
+
+# Standard White Weenie
+4 Delney, Streetwise Lookout
+4 Hinterland Sanctifier
+4 Healer's Hawk
+4 Ajani's Pridemate
+4 Voice of Victory
+4 Lifecreed Duo
+4 Enduring Innocence
+4 Inspiring Overseer
+4 Sheltered by Ghosts
+3 Exemplar of Light
+19 Plains
+2 Get Lost
+
+# Standard Black Midrange
+4 Preacher of the Schism
+4 Bitterbloom Bearer
+4 Unstoppable Slasher
+4 Qarsi Revenant
+4 Vampire Nighthawk
+3 Bloodthirsty Conqueror
+2 Massacre Girl, Known Killer
+4 Fell
+4 Bitter Triumph
+2 Withering Torment
+1 Massacre Wurm
+24 Swamp
+
+# Standard Green Landfall
+4 Mossborn Hydra
+4 Llanowar Elves
+4 Bristly Bill, Spine Sower
+4 Sazh's Chocobo
+4 Tifa Lockhart
+4 Icetill Explorer
+4 Mightform Harmonizer
+3 Rampaging Baloths
+3 Bite Down
+2 Snakeskin Veil
+4 Escape Tunnel
+20 Forest
+
+# Standard Blue Fliers
+4 Enduring Curiosity
+4 Spectral Sailor
+4 Mischievous Mystic
+4 High Fae Trickster
+4 Kiora, the Rising Tide
+4 Silent Hallcreeper
+4 Opt
+4 Essence Scatter
+3 Refute
+2 Into the Flood Maw
+23 Island
+
+# Standard Elves
+4 Elvish Archdruid
+4 Llanowar Elves
+4 Imperious Perfect
+4 Dwynen, Gilt-Leaf Daen
+4 Bloom Tender
+4 Formidable Speaker
+2 Craterhoof Behemoth
+4 Wood Elves
+3 Selfless Safewright
+2 Overrun
+3 Bite Down
+22 Forest
+
+# Standard Azorius Tempo
+4 Lyra Dawnbringer
+4 Spectral Sailor
+4 Mischievous Mystic
+4 Youthful Valkyrie
+4 Resplendent Angel
+4 Inspiring Overseer
+4 Get Lost
+4 Essence Scatter
+3 Stock Up
+1 Fumigate
+12 Plains
+8 Island
+4 Uncharted Haven
+
+# Standard Rakdos Sacrifice
+4 Vengeful Bloodwitch
+4 Infestation Sage
+4 Greedy Freebooter
+4 Stadium Headliner
+4 Umbral Collar Zealot
+4 Weftstalker Ardent
+4 Midnight Reaper
+4 Lightning Strike
+4 Fell
+1 Vein Ripper
+10 Swamp
+9 Mountain
+4 Uncharted Haven

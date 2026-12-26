@@ -23,7 +23,7 @@ use mtg_contracts::{
 };
 use mtg_core::{
     ActivatedAbilityIdentity, PermittedView, VisibleObject, VisibleStackEntry,
-    VisibleTriggerAbility,
+    VisibleTriggerAbility, query,
 };
 use scoring::{damage_hits, scored_wipe};
 
@@ -263,6 +263,7 @@ impl Strategy<'_> {
                 }
                 // An emblem's public label does not identify a card program.
                 VisibleTriggerAbility::Gained { .. }
+                | VisibleTriggerAbility::Room { .. }
                 | VisibleTriggerAbility::Emblem { .. }
                 | VisibleTriggerAbility::Followup { .. }
                 | VisibleTriggerAbility::Rule { .. } => return None,
@@ -338,7 +339,7 @@ impl Strategy<'_> {
         {
             return false;
         }
-        let x = if let Some(x) = x {
+        let score_x = if let Some(x) = x {
             x.clone()
         } else if p.instructions.iter().any(announced_x) {
             let Some(x) = self.choose_x(v, d, p, None, None, None) else {
@@ -349,7 +350,7 @@ impl Strategy<'_> {
             Quantity::zero()
         };
         if self
-            .wipe_score(v, p, &x)
+            .wipe_score(v, p, &score_x)
             .is_some_and(|score| score <= Quantity::zero())
         {
             return false;
@@ -362,6 +363,17 @@ impl Strategy<'_> {
             }
             Some(TargetRoute::Player | TargetRoute::Entity) => {
                 v.live_turn_order.iter().any(|p| *p != v.viewer)
+            }
+            // CR 602.2b: object_matches defers the graveyard mana value
+            // comparison. Apply it for each X the activation can fund.
+            _ if let (Some(x), Some(cmp)) = (x, t.announced_x_mana_value()) => {
+                let bound = kir::Atom::ManaValue {
+                    cmp,
+                    value: kir::Amount::fixed(x.clone()),
+                };
+                self.desirable_objects(v, d, p, t, None).any(|o| {
+                    query::matches_atom(&query::in_view(v, o), v.viewer.into(), &bound).is_yes()
+                })
             }
             _ => self.object_target(v, d, p, t, None).is_some(),
         })
@@ -463,7 +475,15 @@ impl Strategy<'_> {
 
     /// CR 614.12: play a land that enters untapped under this policy
     /// before one that enters tapped, keeping hand order otherwise.
-    fn main_phase_land(&self, v: &PermittedView) -> Option<Action<Viewer>> {
+    fn main_phase_land(&self, observation: &Observation) -> Option<Action<Viewer>> {
+        let v = &observation.view;
+        // CR 101.2: a rule can forbid a land play that the count allows.
+        let offered = |object: &ObjectHandle| {
+            let candidates = observation.decision.iter().flat_map(|d| &d.candidates);
+            candidates.into_iter().any(|candidate| {
+                matches!(candidate, Candidate::Action { action: Action::PlayLand { object: land, .. } } if land == object)
+            })
+        };
         let land_allowance = v
             .effects
             .iter()
@@ -483,6 +503,7 @@ impl Strategy<'_> {
                 .iter()
                 .filter(|o| {
                     in_viewers_hand(v, o)
+                        && offered(&o.handle)
                         && self
                             .def(o.values_oracle_id())
                             .is_ok_and(|d| d.characteristics.kind == CardKind::Land)
@@ -490,6 +511,7 @@ impl Strategy<'_> {
                 .min_by_key(|o| self.land_enters_tapped(v, o))
         {
             return Some(Action::PlayLand {
+                under: None,
                 object: o.handle.clone(),
             });
         }
@@ -630,7 +652,7 @@ impl Strategy<'_> {
         {
             return Ok(self.reactive_activation(v).unwrap_or(Action::Pass));
         }
-        if let Some(action) = self.main_phase_land(v) {
+        if let Some(action) = self.main_phase_land(observation) {
             return Ok(action);
         }
         if let Some(r) = self.turn_face_up(observation) {

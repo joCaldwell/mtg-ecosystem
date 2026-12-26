@@ -29,6 +29,8 @@ export interface LogCardInput {
   card_name: string;
   action: "add" | "cut" | "role" | "printing";
   quantity?: number;
+  /** The change is to the sideboard. */
+  side?: boolean;
   item_id?: number | null;
   reason?: string;
   /** Undo payload; see deck/membership.ts. */
@@ -52,6 +54,8 @@ export interface LogInput {
   undo_of?: number | null;
   /** Cards the act put on the maybe list (oracle_ids). */
   shortlisted?: string[];
+  /** The deck's formats around the act, when it changed them. */
+  format?: { before: string; after: string };
 }
 
 // Spec §8. An entry waits for an agent to read it when it is something the
@@ -85,8 +89,8 @@ export function writeLog(
   const r = db
     .prepare(
       `INSERT INTO log (deck_id, revision, kind, summary, ruling_reason, proposal_id,
-                        document_edit_id, author, undo_of, user_id, author_user_id, author_via, author_label, shortlisted, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${
+                        document_edit_id, author, undo_of, user_id, author_user_id, author_via, author_label, shortlisted, format_json, reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${
          awaitsReview(actor, entry.kind, deck?.category ?? null) ? "NULL" : "datetime('now')"
        })`,
     )
@@ -100,14 +104,14 @@ export function writeLog(
       entry.document_edit_id ?? null,
       authorOf(actor),
       entry.undo_of ?? null, actor.user_id, actor.user_id, actor.via, actor.label,
-      JSON.stringify(entry.shortlisted ?? []),
+      JSON.stringify(entry.shortlisted ?? []), entry.format ? JSON.stringify(entry.format) : null,
     );
   const logId = Number(r.lastInsertRowid);
 
   if (cards.length) {
     const ins = db.prepare(
-      `INSERT INTO log_cards (log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO log_cards (log_id, deck_id, oracle_id, card_name, action, quantity, item_id, reason, before_json, side)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const c of cards)
       ins.run(
@@ -120,6 +124,7 @@ export function writeLog(
         c.item_id ?? null,
         c.reason ?? "",
         c.before === undefined ? null : JSON.stringify(c.before),
+        Number(!!c.side),
       );
   }
   return logId;
@@ -132,6 +137,8 @@ export interface LogCard {
   card_name: string;
   action: "add" | "cut" | "role" | "printing";
   quantity: number;
+  /** 1: the sideboard. Moving copies is an add there and a cut here, or the reverse. */
+  side: number;
   item_id: number | null;
   reason: string;
   /** The proposal change this card belonged to: a swap shares one group. */
@@ -163,12 +170,14 @@ export interface LogEntry {
   hidden: number;
   /** How many cards the act put on the maybe list, which `cards` leaves out. */
   shortlisted: number;
+  /** 1 when the act changed the deck's format. */
+  reformatted: number;
   cards: LogCard[];
 }
 
 const ENTRY_SELECT = `SELECT l.id, l.deck_id, (d.category = 'archived') AS read_only, d.name AS deck_name, l.revision, l.kind, l.summary,
        l.ruling_reason AS decision_reason, l.proposal_id, l.document_edit_id, l.author, l.author_user_id, l.author_via, l.author_label, l.undo_of, l.undone_by,
-       l.reviewed_at, l.ts, l.hidden, json_array_length(l.shortlisted) AS shortlisted
+       l.reviewed_at, l.ts, l.hidden, json_array_length(l.shortlisted) AS shortlisted, l.format_json IS NOT NULL AS reformatted
   FROM log l LEFT JOIN decks d ON d.id = l.deck_id`;
 
 function withCards(db: Database, _actor: Actor, rows: Array<Omit<LogEntry, "cards">>): LogEntry[] {
@@ -179,7 +188,7 @@ function withCards(db: Database, _actor: Actor, rows: Array<Omit<LogEntry, "card
     const chunk = ids.slice(i, i + 400);
     const marks = chunk.map(() => "?").join(",");
     const cards = db.prepare(
-      `SELECT lc.log_id, lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
+      `SELECT lc.log_id, lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.side, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
          FROM log_cards lc LEFT JOIN proposal_items pi ON pi.id = lc.item_id WHERE lc.log_id IN (${marks}) ORDER BY lc.id`,
     ).all(...chunk) as unknown as Array<LogCard & { log_id: number }>;
     for (const { log_id, ...card } of cards) {

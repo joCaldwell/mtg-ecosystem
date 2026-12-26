@@ -4,7 +4,7 @@
 use super::*;
 use mtg_contracts::{
     CastKeyword, KeywordAbility,
-    kir::{HistoryZone, SpendAs, StaticRule},
+    kir::{HistoryZone, Rule, SpendAs},
     mana_spend::{PaidObject, PaidSpell, Paying, PayingFor, payable},
 };
 
@@ -259,7 +259,7 @@ fn route_keyword(
     entry: &StackInstance,
 ) -> Result<Option<CastKeyword>, String> {
     if let Some(cost) = (entry.permission()).and_then(|id| txn.permission_cost(id)) {
-        return Ok(cost.exiles().then_some(CastKeyword::Flashback));
+        return Ok(cost.keyword);
     }
     let from = entry.cast_facts()?.from;
     Ok(costs::opened_or_transformed(txn, source, from, None)?
@@ -289,19 +289,17 @@ fn static_spend(
     if !summary.unresolved && !summary.spend_as {
         return Ok(None);
     }
-    let rules = txn.live_static_rules(txn.battlefield_statics(None)?, |rule| {
-        matches!(rule, StaticRule::SpendMana { .. })
-    })?;
+    let rules = txn.static_rules(None, |rule| matches!(rule, Rule::SpendMana { .. }))?;
     Ok((rules.into_iter())
-        .filter_map(|(source, rule)| match rule {
-            StaticRule::SpendMana {
+        .filter_map(|held| match held.rule {
+            Rule::SpendMana {
                 player: who,
                 on,
                 spend,
             } => {
-                let own = about == Some(source.id);
+                let own = about.is_some() && about == held.maker.id();
                 let covers = on.is_empty() || on.iter().any(|purchase| purchase.is(paying, own));
-                (covers && txn.static_player(who, txn.seats(source), player)).then_some(*spend)
+                (covers && txn.static_player(who, txn.seats(held.maker), player)).then_some(*spend)
             }
             _ => None,
         })

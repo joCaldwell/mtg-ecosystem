@@ -1,4 +1,4 @@
-import { EXILED_FACE_DOWN, attachedKind, attackedShort, blockingBadge, citysBlessingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, exiledMark, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, fusedHalves, goadedBadge, MONSTROUS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
+import { EXILED_FACE_DOWN, attachedKind, attackedShort, blockedBadge, blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, exiledMark, handBadge, linesCrowded, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, fusedHalves, goadedBadge, MONSTROUS, PLAYER_MARKS, PREPARED, printedStats, RING_BEARER, classLevelMark, temptationsBadge, withPlayerAttachments } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayCovered, PlayDoor, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayStackTarget, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import { ownFace, playedCard } from "@mtg-ecosystem/deck-builder/playtest";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
@@ -195,16 +195,19 @@ export function playerState(view: PlaytestView, seat: number) {
 }
 
 export interface ModelOptions {
-  /** Recently drawn cards, marked briefly. */
-  drawn: readonly string[];
   /** The top cards are out for a look: the library pile shows its back. */
   looking?: boolean;
   /** The seat whose side the table shows: its hand, piles and panel. You
    * (0) by default; a seat playing a deck when it has the focus. */
   side?: number;
+  /** The seat whose board the battlefield shows, where not the side's. */
+  board?: number;
   /** The battlefield is needed, so an opening hand keeps its usual place. */
   tableShown?: boolean;
 }
+
+/** Who blocks whom, as the table has it. */
+const blocksOf = (f: Frame) => f.zones.battlefield.flatMap((id) => (f.objects[id].blocking ?? []).map((attacker) => ({ blocker: id, attacker })));
 
 /** Builds the display card for any table object, with its tucked attachments. */
 export function cardMaker(view: PlaytestView, options: ModelOptions): (id: string) => PlayCard {
@@ -212,6 +215,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   const zoneOf = new Map<string, Zone>();
   for (const [zone, ids] of Object.entries(f.zones) as [Zone, string[]][]) for (const id of ids) zoneOf.set(id, zone);
   const nameOf = publicNames(view);
+  const blocks = blocksOf(f), crowded = linesCrowded(blocks.map((pair) => pair.attacker)), board = options.board ?? options.side ?? 0;
   const bearers = new Set([f.player, ...opponentsOf(view)].map((seat) => seat.ring_bearer));
   const attackLabel = (seat: number, at?: TableObject["attacking_permanent"]) => {
     const who = seat ? seatName(view, seat) : "you";
@@ -250,11 +254,15 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const marks: PlayBadge[] = [];
     const bottom = openingOf(view, obj.owner)?.bottom.indexOf(id) ?? -1;
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
-    if (zone === "hand" && options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
     if (obj.foretold) marks.push(exiledMark("foretold", obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     if (onField && obj.damage) marks.push(damageBadge(obj.damage));
-    if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
+    // A block whose line can't show, as at the live table (withAway), names its attacker.
+    const away = (ids: readonly string[]) => crowded || [id, ...ids].some((x) => f.objects[x]?.controller !== board);
+    if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf), away(obj.blocking)));
+    const blockers = blocks.filter((pair) => pair.attacker === id).map((pair) => pair.blocker);
+    const blocked = onField && blockers.length ? blockedBadge(blockers.map(nameOf)) : null;
+    if (blocked) marks.push(blocked);
     // Recorded by hand, never enforced (CR 701.15, 701.37b, 717.2b, 723.3a).
     if (onField && obj.monstrous) marks.push(MONSTROUS);
     const bearer = onField && bearers.has(id);
@@ -293,6 +301,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       onField && obj.monstrous ? MONSTROUS.label : null,
       bearer ? RING_BEARER.label : null,
       goaded ? goaded.label : null,
+      blocked ? blocked.label : null,
       copy ? copy.label : null,
       owned ? `Owned by ${obj.owner ? seatName(view, obj.owner) : "you"}` : null,
       host ? `Attached to ${nameOf(host)}` : null,
@@ -324,7 +333,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(owned ? { owner: { seat: seatId(obj.owner), tone: obj.owner } } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: `→ ${walker ?? (obj.attacking || "You")}`,
-        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, ...(walker ? { planeswalker: true } : {}) } : null,
+        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking, rivals: opponentsOf(view).filter((o) => o.defeated_turn === null).length, ...(walker ? { planeswalker: true } : {}) } : null,
       ...(enchants !== undefined ? { enchanting: { seat: seatId(enchants), short: enchants ? String(enchants) : "You",
         label: `Attached to ${seatName(view, enchants)}`, tone: enchants, ...attachedKind(faces?.face.typeLine?.split(" — ")[1]?.split(" ") ?? []) } } : {}),
       counters,
@@ -349,6 +358,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
           // Permanents holding different cards stay apart; the same names may pile, as live.
           obj.exiled_with?.cards.map((held) => f.objects[held]?.oracle_id).sort() ?? [], Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
+      // A blocked attacker stands beside its like, as its blockers are its own.
+      ...(blockers.length ? { stackPart: blockers.join(" ") } : {}),
       attachments: tucked.map(card),
       ...(onField && obj.covered ? { covered: obj.covered.map((under) => covered(under, down)) } : {}),
       // On the stack it wears its controller's colour; you are seat 0.
@@ -481,22 +492,25 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     // A seat playing a deck holds a hand; a board-only seat has none.
     ...(playsDeck(view, seat) ? [handBadge(ownedIds(view, "hand", seat).length)] : [])];
   };
-  // Each seat's commanders by their printed front face, partners together.
-  const commanderOf = (seat: number): { commander?: string } => {
+  // Each seat's commanders by their printed front face, partners together;
+  // its deck's name where it has none. Life reads low at a quarter of the start.
+  const commanderOf = (seat: number): { commander?: string; low: number } => {
     const names = commanders.filter((id) => f.objects[id].owner === seat).map((id) => faceOf(view.session.cards[f.objects[id].oracle_id], 0).name);
-    return names.length ? { commander: names.join(" & ") } : {};
+    const shown = names.join(" & ") || (seat ? opponentsOf(view)[seat - 1]?.deck?.name : view.session.deck_name);
+    return { ...(shown ? { commander: shown } : {}), low: Math.floor(view.session.starting_life / 4) };
   };
   const designations = (seat: number) => {
     const p = playerState(view, seat);
     return [
       { key: "monarch", short: "Monarch", label: seat ? `${p.name} is the monarch` : "You are the monarch", icon: "monarch" as const, active: p.monarch },
-      citysBlessingBadge(p.citys_blessing),
+      { ...PLAYER_MARKS.citys_blessing!, active: p.citys_blessing },
       { key: "initiative", short: "Initiative", label: seat ? `${p.name} has the initiative` : "You have the initiative", icon: "initiative" as const, active: p.initiative },
     ];
   };
+  // The command zone shows while a deck has a commander or something is in it.
   // The companion zone stays a destination once the deck has a companion.
   const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
-    .filter((zone) => zone === "command" || hasCompanion(view, seat))
+    .filter((zone) => zone === "command" ? commanders.length > 0 || ownedIds(view, zone, seat).length > 0 : hasCompanion(view, seat))
     .map((zone) => {
       const cards: PlayCard[] = [], emblems = [];
       for (const id of ownedIds(view, zone, seat)) {
@@ -587,6 +601,6 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     piles: pilesOf(side, ""),
     stack: { id: "stack", label: "Stack", cards: f.zones.stack.map(card) },
     ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
-    blocks: f.zones.battlefield.flatMap((id) => (f.objects[id].blocking ?? []).map((attacker) => ({ blocker: id, attacker }))),
+    blocks: blocksOf(f),
   });
 }

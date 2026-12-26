@@ -7,7 +7,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 
 export type PageName = "home" | "decks" | "browse" | "playgroups" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
 /** Play and server management share a single deck selection and host. */
-export interface PlaySelection { deckId?: number; precon?: number; server?: string }
+/** `format` goes with a precon, which several formats can play. */
+export interface PlaySelection { deckId?: number; precon?: number; format?: string; server?: string }
 export type Route =
   | { page: Exclude<PageName, "inbox"> }
   | { page: "inbox"; entry?: string }
@@ -15,13 +16,13 @@ export type Route =
   /** Every change waiting on the deck, kept or skipped and applied at once. */
   | { page: "review"; deckId: number }
   | { page: "playtest"; deckId: number }
-  | ({ page: "play" } & PlaySelection)
+  | ({ page: "play"; lobby?: string; recap?: string; noReplay?: boolean } & PlaySelection)
   | { page: "live-game"; gameId: string; replay?: string | number }
   | ({ page: "servers" } & PlaySelection)
   | ({ page: "server-connect" } & PlaySelection)
   | { page: "playgroup"; id: number }
   /** An invite link (contract §18.8): public, like a shared deck. */
-  | { page: "join"; code: string }
+  | { page: "join"; code: string; game?: true }
   /** `comments` opens the deck page on its Comments tab (an Inbox comment links there). */
   | { page: "shared"; slug: string; comments?: boolean }
   | { page: "user"; handle: string }
@@ -38,13 +39,20 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (path === "/") return { page: "home" };
   if (path === "/play" || path === "/servers" || path === "/servers/connect") {
     const params = new URLSearchParams(search), selected = params.get("deck") ?? params.get("precon"), server = params.get("server");
+    const recap = path === "/play" ? params.get("recap") : null, replay = path === "/play" ? params.get("replay") : null;
     if (params.has("deck") && params.has("precon")) return { page: "missing" };
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     if (server !== null && !/^(?:[a-f0-9]{32}|site)$/.test(server)) return { page: "missing" };
+    if (recap !== null && !/^[a-f0-9]{32}$/.test(recap)) return { page: "missing" };
+    if (replay !== null && (recap === null || replay !== "missing")) return { page: "missing" };
     const page = path === "/play" ? "play" : path === "/servers" ? "servers" : "server-connect";
-    const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected) } : { deckId: Number(selected) };
-    return { page, ...selection, ...(server === null ? {} : { server }) };
+    const selection = selected === null ? {} : params.has("precon") ? { precon: Number(selected), ...(params.has("format") ? { format: params.get("format")! } : {}) } : { deckId: Number(selected) };
+    return { page, ...selection, ...(server === null ? {} : { server }), ...(recap === null ? {} : { recap }), ...(replay === "missing" ? { noReplay: true } : {}) };
   }
+  const invite = path.match(/^\/play\/([0-9A-Za-z]{12})$/);
+  if (invite) return { page: "join", game: true, code: invite[1] };
+  const lobby = path.match(/^\/play\/lobbies\/([a-f0-9]{32})$/);
+  if (lobby) return { page: "play", lobby: lobby[1] };
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) {
     const params = new URLSearchParams(search);
@@ -89,10 +97,18 @@ export function href(route: Route): string {
     case "server-connect":
     case "servers":
     case "play": {
+      if (route.page === "play" && route.lobby) return `/play/lobbies/${route.lobby}`;
       const params = new URLSearchParams();
-      if (route.precon !== undefined) params.set("precon", String(route.precon));
+      if (route.precon !== undefined) {
+        params.set("precon", String(route.precon));
+        if (route.format) params.set("format", route.format);
+      }
       else if (route.deckId !== undefined) params.set("deck", String(route.deckId));
       if (route.server) params.set("server", route.server);
+      if (route.page === "play" && route.recap) {
+        params.set("recap", route.recap);
+        if (route.noReplay) params.set("replay", "missing");
+      }
       const query = params.toString();
       return `/${route.page === "server-connect" ? "servers/connect" : route.page}${query ? `?${query}` : ""}`;
     }
@@ -107,7 +123,7 @@ export function href(route: Route): string {
     }
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "playgroup": return `/playgroups/${route.id}`;
-    case "join": return `/join/${route.code}`;
+    case "join": return `/${route.game ? "play" : "join"}/${route.code}`;
     case "shared": return `/d/${encodeURIComponent(route.slug)}${route.comments ? "?tab=comments" : ""}`;
     case "user": return `/u/${encodeURIComponent(route.handle)}`;
     case "missing": return "/";

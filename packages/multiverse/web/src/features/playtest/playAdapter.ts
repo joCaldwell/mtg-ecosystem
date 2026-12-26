@@ -142,7 +142,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (seat !== null && inGame(seat)) host.openToken!(seat);
       },
     } : {}),
-    move: drag.move,
+    move(ids, place) { drag.move(ids, place); return host.settled?.(); },
+    ordersRows: true,
     openPile: drag.openPile,
     // The card's own counters first, then the common kinds; the rest are
     // suggested under "Other counter".

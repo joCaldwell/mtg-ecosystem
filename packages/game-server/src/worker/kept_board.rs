@@ -21,8 +21,7 @@ impl Worker {
     /// Whether this match began from a board and has one human seat, the only
     /// kind whose hidden cards its player may be shown.
     pub(super) fn one_persons_board(&self) -> bool {
-        let people = self.automated_seats.iter().filter(|bot| !**bot).count();
-        self.profile == mtg_core::BOARD_PROFILE && people == 1
+        self.profile == mtg_core::BOARD_PROFILE && self.people() == 1
     }
     /// Writes the held board to `FILE`. With none held since this
     /// recovery's snapshot, a file from before it stays: a real board, though

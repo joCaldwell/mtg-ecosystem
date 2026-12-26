@@ -47,6 +47,7 @@ pub enum OfThing<'a> {
 pub enum OfPlayer<'a> {
     Life,
     StartingLife,
+    /// Or what the player has become.
     Counters,
     Devotion(&'a [Color]),
     CommanderColors,
@@ -123,7 +124,9 @@ impl Amount {
             Self::LifeOf { player: who } => player(who, OfPlayer::Life),
             Self::StartingLife { player: who } => player(who, OfPlayer::StartingLife),
             Self::Party { player: who } => player(who, OfPlayer::Party),
-            Self::PlayerCounters { player: who, .. } => player(who, OfPlayer::Counters),
+            Self::PlayerCounters { player: who, .. } | Self::PlayerMark { player: who, .. } => {
+                player(who, OfPlayer::Counters)
+            }
             Self::Devotion {
                 player: who,
                 colors,
@@ -189,11 +192,11 @@ impl Ask<'_> {
         };
         match self {
             Self::Things { set, fact } => {
-                let members = match set {
+                let members = set.parts().iter().map(|part| match part {
                     SetExpr::Matching { filter, .. } => filter.needs(),
                     // What a step or a choice named may be told by anything.
                     _ => Needs::ALL,
-                };
+                });
                 let fact = match fact {
                     OfThings::Number => Needs::default(),
                     OfThings::Greatest(stat) | OfThings::Least(stat) | OfThings::Total(stat) => {
@@ -203,7 +206,7 @@ impl Ask<'_> {
                     OfThings::Alike(what) => what.needs(),
                     OfThings::Other => Needs::ALL,
                 };
-                board.and(members).and(fact)
+                members.fold(board.and(fact), Needs::and)
             }
             Self::Thing { fact, .. } => match fact {
                 OfThing::Stat(stat) => board.and(stat.needs()),
@@ -243,13 +246,13 @@ impl Ask<'_> {
     /// CR 400.2: whether it reads cards of a hidden zone beyond their number.
     pub fn shows_hidden(self) -> bool {
         match self {
-            Self::Things {
-                set: SetExpr::Matching { zone, filter },
-                fact,
-            } => {
-                *zone == ZoneExpr::Anywhere
-                    || zone.hidden() && !(fact == OfThings::Number && filter.is_empty())
-            }
+            Self::Things { set, fact } => set.parts().iter().any(|part| match part {
+                SetExpr::Matching { zone, filter } => {
+                    *zone == ZoneExpr::Anywhere
+                        || zone.hidden() && !(fact == OfThings::Number && filter.is_empty())
+                }
+                _ => false,
+            }),
             _ => false,
         }
     }
@@ -259,8 +262,8 @@ impl Ask<'_> {
         matches!(
             self,
             Self::Held(Held::Number(Ref::Past {
-                of: Past::Kept { .. },
-                role: StepRole::Amount,
+                of: Past::Step { .. },
+                role: StepRole::Amount | StepRole::Excess | StepRole::ExcessToNamed,
                 ..
             }))
         )
@@ -269,11 +272,19 @@ impl Ask<'_> {
 
 /// CR 601.2c, 603.3d: what is known as targets are announced, before any
 /// target, step result or vote exists.
-struct Announcing<'a> {
-    context: Context,
+pub(crate) struct Announcing<'a> {
+    pub context: Context,
     /// The repeatable costs a payment count can read: a trigger's source's, or
     /// the spell's own, announced before its targets (CR 601.2b).
-    own: &'a [CastOption],
+    pub own: &'a [CastOption],
+    /// CR 603.7c: the numbers a created trigger took.
+    pub taken: Option<&'a dyn Fn(&Ref) -> bool>,
+}
+
+impl Announcing<'_> {
+    pub fn knows(&self, amount: &Amount) -> bool {
+        numbered(self, amount).is_ok()
+    }
 }
 
 impl Knows for Announcing<'_> {
@@ -337,9 +348,8 @@ impl Knows for Announcing<'_> {
                 self.context != Context::Activated && counts_repeatable(self.own, options)
             }
             Ask::Held(Held::Number(Ref::EventAmount)) => triggered,
-            Ask::Held(
-                Held::Number(_) | Held::Votes | Held::Uses(_) | Held::Share | Held::Targets,
-            ) => false,
+            Ask::Held(Held::Number(of)) => self.taken.is_some_and(|taken| taken(of)),
+            Ask::Held(Held::Votes | Held::Uses(_) | Held::Share | Held::Targets) => false,
         };
         match known {
             true => Ok(()),
@@ -361,7 +371,13 @@ impl Knows for Announcing<'_> {
 impl Amount {
     /// CR 601.2c, 603.3d: whether this is known as targets are announced.
     pub fn known_at_announcement(&self, context: Context, own: &[CastOption]) -> bool {
-        numbered(&Announcing { context, own }, self).is_ok()
+        let taken = None;
+        let site = Announcing {
+            context,
+            own,
+            taken,
+        };
+        site.knows(self)
     }
 }
 

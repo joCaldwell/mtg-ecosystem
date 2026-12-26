@@ -2,8 +2,8 @@
 use crate::kir::Context;
 use crate::{
     ActivatedAbility, BeginningStep, CardKind, CastOptionKey, FunctioningZone, Instruction,
-    KeywordAbility, ManaCost, PaidOptions, Quantity, SpellProgram, SpellTiming, StaticAbility,
-    TriggerCondition, TriggeredAbility, kir,
+    KeywordAbility, PaidOptions, SpellProgram, SpellTiming, StaticAbility, TriggerCondition,
+    TriggeredAbility, kir,
 };
 
 /// CR 118.12a: `node` unless `pay` is paid, as a keyword's own ability.
@@ -23,6 +23,8 @@ impl TriggeredAbility {
             kir::Pay::may(controller, price),
             Node::Do(Verb::Counter {
                 what: Ref::EventStackObject,
+                to: None,
+                only: None,
             }),
             block,
         ));
@@ -95,13 +97,15 @@ impl TriggeredAbility {
     }
 }
 
-/// "Sacrifice this permanent", of a triggered ability.
-fn sacrifice_this() -> kir::Verb {
-    kir::Verb::Sacrifice {
-        player: kir::PlayerExpr::you(Context::Triggered),
-        count: Some(kir::Amount::fixed(1)),
-        up_to: false,
-        what: kir::SetExpr::source(),
+impl kir::Verb {
+    /// "Sacrifice this permanent", of a triggered ability.
+    pub fn sacrifice_this() -> Self {
+        Self::Sacrifice {
+            player: kir::PlayerExpr::you(Context::Triggered),
+            count: Some(kir::Amount::fixed(1)),
+            up_to: false,
+            what: kir::SetExpr::source(),
+        }
     }
 }
 
@@ -151,7 +155,8 @@ impl StaticAbility {
                 kind: kir::CounterKind::Time,
                 amount: kir::Amount::fixed(i64::from(count)),
                 condition: Some(was_paid(paid)),
-                otherwise: None,
+                keywords: vec![],
+                instead: false,
             },
             kir::StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open {
@@ -179,7 +184,7 @@ impl TriggeredAbility {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.extend(unless_paid(
             kir::Pay::may(you, price),
-            kir::Node::Do(sacrifice_this()),
+            kir::Node::Do(kir::Verb::sacrifice_this()),
             block,
         ));
         Self {
@@ -216,7 +221,7 @@ impl TriggeredAbility {
             times: Some(kir::CostN::Is(counters_on_this(age))),
             ..kir::Pay::may(kir::PlayerExpr::you(Context::Triggered), price)
         };
-        let [pay, sacrifice] = unless_paid(pay, kir::Node::Do(sacrifice_this()), block);
+        let [pay, sacrifice] = unless_paid(pay, kir::Node::Do(kir::Verb::sacrifice_this()), block);
         let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
             Instruction::act(put, block),
             pay,
@@ -242,10 +247,10 @@ impl TriggeredAbility {
             condition: has_counter(fade.clone()),
             then: Box::new(kir::Node::Do(kir::Verb::RemoveCounters {
                 from: kir::SetExpr::source(),
-                counter: Some(fade),
-                amount: Some(Quantity::from(1)),
+                counter: kir::CounterPick::Named(fade),
+                amount: Some(kir::Amount::fixed(1)),
             })),
-            otherwise: Some(Box::new(kir::Node::Do(sacrifice_this()))),
+            otherwise: Some(Box::new(kir::Node::Do(kir::Verb::sacrifice_this()))),
         };
         let program = SpellProgram::instructions(SpellTiming::Instant).with_instructions([
             Instruction::Kernel {
@@ -303,8 +308,8 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::act(
             kir::Verb::RemoveCounters {
                 from: kir::SetExpr::source(),
-                counter: Some(kir::CounterKind::Time),
-                amount: Some(Quantity::from(1)),
+                counter: kir::CounterPick::Named(kir::CounterKind::Time),
+                amount: Some(kir::Amount::fixed(1)),
             },
             block,
         ));
@@ -321,12 +326,12 @@ impl TriggeredAbility {
     /// permanent, sacrifice it."
     pub fn vanishing(block: u32) -> [Self; 2] {
         let program = SpellProgram::instructions(SpellTiming::Instant)
-            .with_instructions([Instruction::act(sacrifice_this(), block)]);
+            .with_instructions([Instruction::act(kir::Verb::sacrifice_this(), block)]);
         [
             Self::upkeep_time_counter(FunctioningZone::Battlefield, has_time_counter(), block),
             Self::zone_trigger(
                 FunctioningZone::Battlefield,
-                kir::EventPattern::last_time_counter(),
+                kir::EventPattern::own_counters_reach(kir::CounterKind::Time, 1, true),
                 None,
                 program,
             ),
@@ -345,19 +350,21 @@ impl TriggeredAbility {
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::source(),
-                action: kir::PlayAction::Play,
-                spell: kir::Pred::default(),
-                cost: Some(kir::PlayPrice::free()),
-                any_number: false,
-                graveyard_exile: false,
+                permit: kir::Permit {
+                    action: kir::PlayAction::Play,
+                    ..kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        you.clone(),
+                        kir::PlayPrice::free(),
+                    )
+                },
             })
             .keep(0),
         });
         program.instructions.push(Instruction::act(
             kir::Verb::continuous(
                 kir::SetExpr::Past {
-                    of: kir::Past::Kept { id: 0 },
+                    of: kir::Past::Step { id: 0 },
                     reached: Some(kir::ZoneExpr::Stack),
                     filter: kir::Pred(vec![kir::Atom::Type {
                         kind: CardKind::Creature,
@@ -377,7 +384,7 @@ impl TriggeredAbility {
         ));
         Self::zone_trigger(
             FunctioningZone::Exile,
-            kir::EventPattern::last_time_counter(),
+            kir::EventPattern::own_counters_reach(kir::CounterKind::Time, 1, true),
             // CR 400.7, 603.4: the source incarnation exists only while
             // still in the zone in which the ability triggered.
             Some(kir::Cond::Exists {
@@ -393,18 +400,17 @@ impl TriggeredAbility {
     /// the discard replacement ([`StaticAbility::madness`]). The move finds
     /// only that exiled object: a card cast, or one that left exile, is a
     /// new object (CR 400.7).
-    pub fn madness(ability: u32, mana: ManaCost, block: u32) -> Self {
+    pub fn madness(ability: u32, cost: kir::Cost, block: u32) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Seq(vec![
                 kir::Node::Do(kir::Verb::Play {
-                    what: kir::SetExpr::source(),
-                    action: kir::PlayAction::Cast,
-                    spell: kir::Pred::default(),
-                    cost: Some(kir::PlayPrice::instead(mana)),
-                    any_number: false,
-                    graveyard_exile: false,
+                    permit: kir::Permit::cast_one(
+                        kir::SetExpr::source(),
+                        kir::PlayerExpr::you(Context::Triggered),
+                        kir::PlayPrice::instead(cost),
+                    ),
                 }),
                 kir::Node::Do(kir::Verb::Move {
                     what: kir::SetExpr::source(),
@@ -424,17 +430,16 @@ impl TriggeredAbility {
     /// paying [cost] rather than its mana cost." `ability` indexes the
     /// reveal static ([`StaticAbility::miracle`]); the card is cast only
     /// while it is still that hand object (CR 400.7).
-    pub fn miracle(ability: u32, mana: ManaCost, block: u32) -> Self {
+    pub fn miracle(ability: u32, cost: kir::Cost, block: u32) -> Self {
         let mut program = SpellProgram::instructions(SpellTiming::Instant);
         program.instructions.push(Instruction::Kernel {
             source_block: block,
             node: kir::Node::Do(kir::Verb::Play {
-                what: kir::SetExpr::source(),
-                action: kir::PlayAction::Cast,
-                spell: kir::Pred::default(),
-                cost: Some(kir::PlayPrice::instead(mana)),
-                any_number: false,
-                graveyard_exile: false,
+                permit: kir::Permit::cast_one(
+                    kir::SetExpr::source(),
+                    kir::PlayerExpr::you(Context::Triggered),
+                    kir::PlayPrice::instead(cost),
+                ),
             }),
         });
         Self::zone_trigger(
@@ -497,9 +502,9 @@ impl TriggeredAbility {
                     kir::Atom::Type {
                         kind: CardKind::Creature,
                     },
-                    kir::Atom::NotKeyword {
+                    kir::Atom::isnt(kir::Atom::Keyword {
                         keyword: KeywordAbility::Flanking,
-                    },
+                    }),
                 ]),
             }),
             program,
@@ -529,9 +534,10 @@ impl TriggeredAbility {
             waits: kir::Waits::next(),
             take: vec![kir::Take {
                 id: 0,
-                from: kir::TakeFrom::Event {
+                from: kir::Past::Event {
                     role: kir::EventObjectRole::Attacked,
                 },
+                is: kir::Pred::default(),
             }],
         };
         Self {
@@ -552,18 +558,6 @@ impl TriggeredAbility {
     }
 }
 
-impl kir::EventPattern {
-    /// "When the last time counter is removed from this" (CR 702.62a, 702.63a).
-    fn last_time_counter() -> Self {
-        Self::CounterThreshold {
-            object: kir::Pred::source(),
-            counter: kir::CounterKind::Time,
-            threshold: 1,
-            increasing: false,
-        }
-    }
-}
-
 impl StaticAbility {
     /// CR 702.35a: "If you would discard this card, discard it, but exile it
     /// instead of putting it into your graveyard." It functions in hand.
@@ -571,7 +565,7 @@ impl StaticAbility {
         Self {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement {
+                rule: kir::Rule::Replacement {
                     replacement: kir::Replacement::each(
                         kir::ReplacedEvent::Move {
                             object: kir::Scope::Source,
@@ -605,7 +599,7 @@ impl StaticAbility {
         Self {
             functioning_zone: FunctioningZone::Battlefield,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Replacement { replacement },
+                rule: kir::Rule::Replacement { replacement },
                 condition: None,
             },
         }
@@ -617,7 +611,7 @@ impl StaticAbility {
         Self {
             functioning_zone: FunctioningZone::Hand,
             effect: kir::StaticEffect::Rule {
-                rule: kir::StaticRule::RevealAsDrawn,
+                rule: kir::Rule::RevealAsDrawn,
                 condition: None,
             },
         }
@@ -634,9 +628,7 @@ impl ActivatedAbility {
         let delayed = kir::Node::delayed_permanent_move(
             block,
             crate::BeginningStep::End,
-            kir::TakeFrom::Past {
-                of: kir::Past::Kept { id: 0 },
-            },
+            kir::Past::Step { id: 0 },
             kir::Destination::exile(),
         );
         let returned = kir::Scope::one(kir::Ref::kept(0, kir::StepRole::Objects));
@@ -652,7 +644,7 @@ impl ActivatedAbility {
             Instruction::act(
                 kir::Verb::continuous(
                     kir::SetExpr::Past {
-                        of: kir::Past::Kept { id: 0 },
+                        of: kir::Past::Step { id: 0 },
                         reached: Some(kir::ZoneExpr::Battlefield),
                         filter: kir::Pred::default(),
                     },
@@ -711,11 +703,7 @@ impl kir::Node {
         let viewer = PlayerExpr::Is {
             who: Ref::BoundVar { id: actor },
         };
-        let shown = |filter| SetExpr::Revealed {
-            var,
-            filter,
-            except: None,
-        };
+        let shown = |filter| SetExpr::shown(var, filter);
         let land = shown(Pred(vec![Atom::Type {
             kind: CardKind::Land,
         }]));

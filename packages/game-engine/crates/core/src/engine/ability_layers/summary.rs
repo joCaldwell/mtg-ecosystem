@@ -1,13 +1,24 @@
 //! Cached static-ability summary, predicate-read classifiers, static source indexing, and fast-path checks.
 
-use super::{StaticKey, StaticSource};
 use crate::engine::{
-    CardId, Definition, FunctioningZone, Object, ResolvedChange, ResolvedEffect,
-    ResolvedEffectKind, RulesTxn, StaticEffect, Zone, state,
+    CardId, Definition, FunctioningZone, ResolvedChange, ResolvedEffect, ResolvedEffectKind,
+    RulesTxn, StaticEffect, Zone, state,
 };
 use mtg_contracts::kir::{
-    Change, ChangeOp, GrantedAbility, Lasting, Layer, Needs, Open, Scope, StaticRule, SubtypeFamily,
+    Change, ChangeOp, Deed, GrantedAbility, Lasting, Layer, Needs, Open, PermitHolder, Rule, Scope,
+    SubtypeFamily, Whom, ZoneExpr,
 };
+
+/// CR 113.6: graveyard rules and continuous effects share the source index.
+pub(in crate::engine) fn graveyard_static(definition: &Definition) -> bool {
+    definition.static_abilities.iter().any(|a| {
+        a.functioning_zone == FunctioningZone::Graveyard
+            && matches!(
+                a.effect,
+                StaticEffect::Rule { .. } | StaticEffect::Continuous(_)
+            )
+    })
+}
 
 /// CR 113.6b, 613.7a: the printed grant needs a timestamp even when
 /// its remaining condition is false. Other graveyard rules do not.
@@ -18,64 +29,17 @@ pub(in crate::engine) fn graveyard_grantor(definition: &Definition) -> bool {
     })
 }
 
-pub(super) fn indexed_statics<'a>(
-    txn: &'a RulesTxn,
-    sources: Option<&'a [CardId]>,
-    include_graveyard: bool,
-) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-    let sources = sources.unwrap_or_else(|| txn.static_source_index());
-    sources
-        .iter()
-        .filter_map(move |id| {
-            let source = txn.state.rules.objects.get(id)?;
-            let (zone, definition) = if source.present_on_battlefield() {
-                (
-                    FunctioningZone::Battlefield,
-                    txn.copiable_definition(source.id).ok()?,
-                )
-            } else if include_graveyard && matches!(source.zone, Zone::Graveyard { .. }) {
-                (
-                    FunctioningZone::Graveyard,
-                    txn.physical_definition(*id).ok()?,
-                )
-            } else {
-                return None;
-            };
-            Some((source, zone, definition))
-        })
-        .flat_map(move |(source, zone, definition)| {
-            definition
-                .static_abilities
-                .iter()
-                .enumerate()
-                .filter(move |(_, a)| a.functioning_zone == zone)
-                .map(move |(index, a)| {
-                    (
-                        source,
-                        StaticKey {
-                            source: StaticSource::Object(source.id),
-                            index: index as u32,
-                        },
-                        &a.effect,
-                    )
-                })
-        })
-}
 pub(super) fn any_static_change(
     txn: &RulesTxn,
     sources: Option<&[CardId]>,
     pred: impl Fn(&Change) -> bool,
 ) -> bool {
-    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous(Lasting { changes, .. }) if changes.iter().any(&pred));
-    // An unreadable emblem may change anything; its reader reports it.
-    txn.indexed_statics(sources, true)
-        .any(|(_, _, e)| changes(e))
-        || txn
-            .emblem_statics()
-            .map_or(true, |statics| statics.iter().any(|(_, _, e)| changes(e)))
+    txn.own_statics(sources, true)
+        .filter_map(|held| held.lasting())
+        .any(|lasting| lasting.changes.iter().any(&pred))
 }
-pub(super) fn static_summary(txn: &RulesTxn) -> state::StaticSummary {
-    *txn.state
+pub(super) fn static_summary(txn: &RulesTxn) -> &state::StaticSummary {
+    txn.state
         .rules
         .static_summary_cache()
         .get_or_init(|| compute_static_summary(txn))
@@ -111,13 +75,17 @@ fn mark_reads(s: &mut state::StaticSummary, needs: Needs) {
 
 fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
     match effect {
-        StaticEffect::Continuous(Lasting {
-            hold: Open {
-                scope: affects,
-                condition,
+        StaticEffect::Continuous(
+            lasting @ Lasting {
+                hold:
+                    Open {
+                        scope: affects,
+                        condition,
+                    },
+                changes,
             },
-            changes,
-        }) => {
+        ) => {
+            s.waiting |= super::held::waits(lasting);
             if affects.zone().is_some_and(|zone| !zone.is_battlefield()) {
                 s.zoned_continuous = true;
             }
@@ -148,17 +116,10 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
                         ..
                     } => s.land_type_setters = true,
                     Change::RemoveAllAbilities => s.ability_removers = true,
-                    Change::GrantAbility { ability } => {
-                        s.grant_ability = true;
-                        if let GrantedAbility::Static(given) = ability {
-                            let held = given.held_keywords().is_some();
-                            s.board_dependent_core_statics |= held;
-                            s.grants_entry |= !held;
-                        }
-                    }
-                    // CR 607.2a: read from the cards linked to the source.
+                    Change::GrantAbility { ability } => record_given(s, ability),
+                    // CR 113.10a: only activated abilities can be borrowed.
                     Change::AbilitiesOf { .. } => {
-                        s.grant_ability = true;
+                        s.gives_activated = true;
                         s.board_dependent_core_statics = true;
                     }
                     Change::PowerToughness { power, toughness }
@@ -180,40 +141,64 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
         }
         StaticEffect::DefinePowerToughness { .. } => {}
         StaticEffect::Rule { rule, condition } => match rule {
-            StaticRule::Combat { affects, rules } => {
+            Rule::Combat { affects, rules } => {
                 s.combat_rules = true;
                 // A published row shows outright bans alone.
-                if rules.iter().any(|rule| rule.banned().is_some()) {
-                    mark_core_rule(s, affects, condition.is_some());
+                if let Some(scope) = affects.scope()
+                    && rules.iter().any(|rule| rule.banned().is_some())
+                {
+                    mark_core_rule(s, scope, condition.is_some());
                 }
             }
-            StaticRule::Designate { affects, .. } => {
-                s.designates = true;
+            Rule::Mark { affects, .. } => {
+                s.marks = true;
                 mark_core_rule(s, affects, condition.is_some());
             }
-            StaticRule::ActivationProhibition(ban) => {
-                s.activation_prohibitions = true;
-                mark_core_rule(s, &ban.affects, condition.is_some());
+            Rule::Cant {
+                who: Whom::Things { things },
+                deed,
+            } => {
+                s.things_cant = true;
+                // A published row shows these bans alone.
+                if let (Deed::Activate { .. }, Some(scope)) = (deed, things.scope()) {
+                    mark_core_rule(s, scope, condition.is_some());
+                }
             }
-            StaticRule::PlayerRestriction(_) => {
-                s.player_restrictions = true;
+            Rule::Cant { .. } => {
+                s.players_cant = true;
                 if condition.is_some() {
                     s.board_dependent_core_statics = true;
                 }
             }
-            StaticRule::PlayerKeywords { .. } => s.player_keywords = true,
-            StaticRule::SpellAbility(_) => s.spell_ability = true,
-            StaticRule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
-            StaticRule::Skip { .. } => s.skips = true,
-            StaticRule::UnspentMana { .. } => s.unspent_mana = true,
-            StaticRule::SpendMana { .. } => s.spend_as = true,
-            StaticRule::CantTurnOver { .. } => s.holds_faces = true,
-            StaticRule::CostChange {
+            Rule::Off {
+                what: mtg_contracts::kir::GameRule::LegendRule { .. },
+            } => s.legend_rule_off = true,
+            Rule::MaximumHandSize { .. } => s.hand_sizes = true,
+            Rule::PlayerKeywords { .. } => s.player_keywords = true,
+            Rule::SpellAbility(_) => s.spell_ability = true,
+            Rule::AdditionalLandPlays { .. } => s.additional_land_plays = true,
+            Rule::Skip { .. } => s.skips = true,
+            Rule::UnspentMana { .. } => s.unspent_mana = true,
+            Rule::SpendMana { .. } => s.spend_as = true,
+            Rule::CostChange {
                 of: mtg_contracts::kir::Priced::Abilities { .. },
                 ..
             } => s.activation_costs = true,
-            StaticRule::PlayPermission { .. } => s.play_permissions = true,
-            StaticRule::Replacement { replacement } => {
+            Rule::Permit(permit) => match permit.live_zone() {
+                Some(ZoneExpr::Graveyard { of }) if of.is_you() => {
+                    s.opened.graveyards = true;
+                    s.opened.others_graveyards |= permit.who != PermitHolder::Is(of.clone());
+                }
+                Some(ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }) => {
+                    s.opened.graveyards = true;
+                    s.opened.others_graveyards = true;
+                }
+                Some(ZoneExpr::Library { .. }) => s.opened.libraries = true,
+                Some(ZoneExpr::Exile) => s.opened.exile = true,
+                // A card's own is read where the card is.
+                _ => {}
+            },
+            Rule::Replacement { replacement } => {
                 s.replaced_events |= 1 << replacement.event.kind() as u16;
             }
             _ => {}
@@ -222,9 +207,23 @@ fn record_static_effect(s: &mut state::StaticSummary, effect: &StaticEffect) {
     }
 }
 
+/// CR 113.10a: index quotes from both statics and resolved changes. A
+/// granted static may in turn give another kind of ability.
+fn record_given(s: &mut state::StaticSummary, ability: &GrantedAbility) {
+    match ability {
+        GrantedAbility::Triggered(_) => s.gives_triggers = true,
+        GrantedAbility::Activated(_) | GrantedAbility::Mana(_) => s.gives_activated = true,
+        GrantedAbility::Static(given) => {
+            s.gives_statics = true;
+            s.board_dependent_core_statics = true;
+            record_static_effect(s, &given.effect);
+        }
+    }
+}
+
 fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
     let mut s = state::StaticSummary::default();
-    let (mut unresolved, mut bestowed) = (false, false);
+    let (mut unresolved, mut bestowed, mut reconfigured) = (false, false, false);
 
     for id in txn.static_source_index() {
         let Some(source) = txn.state.rules.objects.get(id) else {
@@ -250,6 +249,7 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             continue;
         };
         bestowed |= source.bestowed;
+        reconfigured |= source.reconfigured;
         for ability in &definition.static_abilities {
             if ability.functioning_zone == zone
                 || matches!(ability.effect, StaticEffect::DefinePowerToughness { .. })
@@ -258,36 +258,48 @@ fn compute_static_summary(txn: &RulesTxn) -> state::StaticSummary {
             }
         }
     }
-    if !txn.state.rules.emblems.is_empty() {
-        match txn.emblem_statics() {
-            Ok(emblems) => {
-                for (_, _, effect) in emblems {
-                    if !matches!(
-                        effect,
-                        StaticEffect::Rule { .. }
-                            | StaticEffect::Continuous(Lasting {
-                                hold: Open {
-                                    scope: Scope::Matching {
-                                        zone: mtg_contracts::kir::ZoneExpr::Battlefield,
-                                        ..
-                                    },
-                                    condition: None
-                                },
-                                ..
-                            })
-                    ) {
-                        unresolved = true;
-                    }
-                    record_static_effect(&mut s, effect);
+    for emblem in &txn.state.rules.emblems {
+        match txn.emblem_abilities(emblem) {
+            Ok((_, statics)) => {
+                for ability in statics {
+                    record_static_effect(&mut s, &ability.effect);
                 }
             }
-            Err(_) => {
-                unresolved = true;
+            Err(_) => unresolved = true,
+        }
+    }
+    for effect in &txn.state.rules.effects {
+        let ResolvedEffectKind::Continuous { changes, .. } = &effect.kind else {
+            continue;
+        };
+        let steps = changes.iter().filter_map(|change| match change {
+            ResolvedChange::GrantAbility { step } => Some(*step as usize),
+            _ => None,
+        });
+        for step in steps {
+            match effect
+                .origin
+                .face_key()
+                .and_then(|key| txn.face_definition(key).ok())
+            {
+                Some(face) => {
+                    let quotes = (face.grant_steps().get(step).copied())
+                        .into_iter()
+                        .flat_map(|(_, verb)| mtg_contracts::step_grants(verb));
+                    let mut found = false;
+                    for quote in quotes {
+                        found = true;
+                        record_given(&mut s, quote);
+                    }
+                    unresolved |= !found;
+                }
+                None => unresolved = true,
             }
         }
     }
     s.unresolved = unresolved;
     s.bestowed = bestowed;
+    s.reconfigured = reconfigured;
     s
 }
 

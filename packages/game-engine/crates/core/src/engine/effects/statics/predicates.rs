@@ -3,15 +3,17 @@
 //! ([`Holder`]), and the scopes built on both.
 use std::borrow::Cow;
 
-use mtg_contracts::kir::{Amount, Atom, Cmp, Layer, Needs, Pred, Ref, Relation, Resolved, Scope};
+use mtg_contracts::kir::{
+    Amount, Atom, Layer, MarkForm, MarkIs, MarkName, Needs, Pred, Ref, Relation, Resolved, Scope,
+};
 use mtg_contracts::{Characteristics, KeywordAbility, KeywordList, Quantity};
 
+use crate::engine::ability_layers::Maker;
 use crate::engine::events::{BaseStats, ObjectBefore};
 use crate::engine::layers::types::Layer4;
 use crate::engine::object_facts::{self, unsupplied};
 use crate::engine::{
-    AttachmentHost, Binder, CardId, ExilePermission, Kept, Object, ObjectId, PlayerId, RulesTxn,
-    Zone, history_query,
+    AttachmentHost, Binder, CardId, Kept, Object, ObjectId, PlayerId, RulesTxn, Zone, history_query,
 };
 
 use super::enters_apart;
@@ -71,6 +73,20 @@ impl<'a> Facts<'a> {
         }
     }
 
+    /// CR 601.2f, 601.3e: a spell with these values, and the keywords its
+    /// definition gives it, as it is proposed or on the stack.
+    pub(in crate::engine) fn spell(
+        object: &'a Object,
+        characteristics: &'a Characteristics,
+        definition: &mtg_contracts::Definition,
+    ) -> Self {
+        let printed = definition.keywords.iter().map(|k| k.name);
+        Self {
+            keywords: Some(Cow::Owned(printed.collect())),
+            ..Self::draft(object, characteristics, Layer::PowerToughnessModify)
+        }
+    }
+
     /// CR 603.10a, 608.2h: an object as it was just before an event, or as
     /// it last existed.
     pub(in crate::engine) fn was(before: &'a ObjectBefore) -> Self {
@@ -89,6 +105,14 @@ impl<'a> Facts<'a> {
     /// The same values under another controller.
     pub(in crate::engine) fn under(self, controller: PlayerId) -> Self {
         Self { controller, ..self }
+    }
+
+    /// The same values with these keywords.
+    pub(in crate::engine) fn having(self, keywords: Vec<KeywordAbility>) -> Self {
+        Self {
+            keywords: Some(Cow::Owned(keywords)),
+            ..self
+        }
     }
 
     pub(in crate::engine) fn into_characteristics(self) -> Cow<'a, Characteristics> {
@@ -202,7 +226,7 @@ impl RulesTxn {
     pub(in crate::engine) fn declaration_matches(
         &self,
         filter: &Pred,
-        source: &Object,
+        source: Maker<'_>,
         target: ObjectId,
     ) -> Result<bool, String> {
         declaration_matches(self, filter, source, target)
@@ -226,7 +250,7 @@ impl RulesTxn {
     pub(in crate::engine) fn action_scope_matches(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         facts: &Facts,
         spell_x: Option<&Quantity>,
     ) -> Result<bool, String> {
@@ -238,7 +262,7 @@ impl RulesTxn {
     pub(in crate::engine) fn declaration_scope(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         target: ObjectId,
     ) -> Result<bool, String> {
         declaration_scope(self, scope, source, target)
@@ -248,7 +272,7 @@ impl RulesTxn {
     pub(in crate::engine) fn static_matches(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         facts: &Facts,
     ) -> Result<bool, String> {
         static_matches(self, scope, source, facts)
@@ -262,7 +286,7 @@ impl RulesTxn {
     pub(in crate::engine) fn attachment_matches(
         &self,
         rest: &[Atom],
-        source: &Object,
+        source: Maker<'_>,
         facts: &Facts,
     ) -> Result<bool, String> {
         attachment_matches(self, rest, source, facts)
@@ -273,7 +297,7 @@ impl RulesTxn {
     pub(in crate::engine) fn chosen_target_in(
         &self,
         scope: &Scope,
-        source: &Object,
+        source: Maker<'_>,
         chosen: &[ObjectId],
     ) -> Result<bool, String> {
         chosen_target_in(self, scope, source, chosen)
@@ -283,7 +307,7 @@ impl RulesTxn {
 fn attachment_matches(
     txn: &RulesTxn,
     rest: &[Atom],
-    source: &Object,
+    source: Maker<'_>,
     facts: &Facts,
 ) -> Result<bool, String> {
     let qualities = rest.iter().filter(|a| !matches!(a, Atom::Type { .. }));
@@ -311,26 +335,25 @@ pub(crate) struct Holder<'a> {
 }
 
 impl<'a> Holder<'a> {
-    pub(in crate::engine) fn of(txn: &RulesTxn, source: &'a Object) -> Self {
+    pub(in crate::engine) fn of(txn: &RulesTxn, maker: Maker<'a>) -> Self {
+        let Some(source) = maker.object() else {
+            return Self::resolved(maker.you());
+        };
         Self {
             enchanted_player: source.attached_to.and_then(AttachmentHost::player),
             attached_to: source.attached_to.and_then(AttachmentHost::object),
-            // CR 108.4a, 109.5: a graveyard card has no controller.
-            ..Self::permission(
-                match source.zone {
-                    Zone::Graveyard { owner } => owner,
-                    _ => source.controller,
-                },
-                source.id,
-                txn.kept(source),
-            )
+            ..Self::permission(maker.you(), Some(source.id), txn.kept(maker))
         }
     }
 
-    pub(in crate::engine) fn permission(you: PlayerId, source: ObjectId, kept: Kept<'a>) -> Self {
+    pub(in crate::engine) fn permission(
+        you: PlayerId,
+        source: Option<ObjectId>,
+        kept: Kept<'a>,
+    ) -> Self {
         Self {
             you,
-            source: Some(source),
+            source,
             kept,
             enchanted_player: None,
             attached_to: None,
@@ -354,10 +377,6 @@ impl<'a> Holder<'a> {
     /// CR 202.3e: a spell's mana value counts its announced X.
     pub(in crate::engine) fn with_spell_x(self, spell_x: Option<&'a Quantity>) -> Self {
         Self { spell_x, ..self }
-    }
-
-    pub(in crate::engine) fn you(&self) -> PlayerId {
-        self.you
     }
 
     pub(in crate::engine) fn affecting(self, recipient: ObjectId) -> Self {
@@ -398,9 +417,6 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn phased_out(&self) -> bool {
         self.target.phased_out.is_some()
     }
-    fn level_matches(&self, cmp: Cmp, level: u8) -> crate::query::Tri {
-        self.target.designations.level_matches(cmp, level).into()
-    }
     fn face_down(&self) -> crate::query::Tri {
         self.target.face_down.is_some().into()
     }
@@ -436,6 +452,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     }
     fn player_is_live(&self, player: PlayerId) -> crate::query::Tri {
         self.txn.is_live(player).into()
+    }
+    fn player_has(&self, player: PlayerId, name: MarkName) -> crate::query::Tri {
+        self.txn.holds_mark(player, name).into()
     }
     fn attacked(&self) -> Option<Option<crate::query::Attacked>> {
         match self.facts.before {
@@ -508,6 +527,9 @@ impl crate::query::ObjectFacts for StaticObject<'_> {
     fn transformed(&self) -> crate::query::Tri {
         self.live().transformed()
     }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        self.live().printed_as(layout)
+    }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         match &self.facts.base {
             Some(base) => Some(Cow::Owned(base.within(&self.facts.characteristics))),
@@ -530,18 +552,13 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
         self.txn.object_names(self.target).map(Some)
     }
-    fn try_designated(
-        &self,
-        designation: mtg_contracts::kir::ObjectDesignation,
-    ) -> Result<crate::query::Tri, String> {
-        use mtg_contracts::kir::ObjectDesignation::*;
-        Ok(match designation {
-            Monstrous | Prepared | Unlocked { .. } => self.target.designations.has(designation),
-            RingBearer => self.target.ring_bearer(),
-            Goaded => self.txn.object_designations(self.target)?.has(designation),
-            Exiled { designation } => {
-                ExilePermission::has(self.target.exile_permission, designation)
-            }
+    fn try_marked(&self, name: MarkName, is: Option<&MarkIs>) -> Result<crate::query::Tri, String> {
+        // Only a static ability's mark needs the others' abilities.
+        let own = self.target.marks.passes(name, is);
+        Ok(match name.form() {
+            MarkForm::Giver => own || self.txn.effective_marks(self.target)?.passes(name, is),
+            _ if self.target.present_on_battlefield() => own,
+            _ => self.txn.effective_marks(self.target)?.passes(name, is),
         }
         .into())
     }
@@ -563,6 +580,7 @@ impl crate::query::TryObjectFacts for StaticObject<'_> {
         let context = history_query::HistoryContext {
             candidate: Some(self.target.id),
             candidate_controller: Some(self.facts.controller),
+            candidate_before: self.facts.before,
             source: self.holder.source,
             ..history_query::HistoryContext::for_controller(self.holder.you)
         };
@@ -619,7 +637,7 @@ fn static_predicate(
 fn declaration_matches(
     txn: &RulesTxn,
     filter: &Pred,
-    source: &Object,
+    source: Maker<'_>,
     target: ObjectId,
 ) -> Result<bool, String> {
     holder_matches(txn, filter, Holder::of(txn, source), target)
@@ -643,12 +661,12 @@ fn holder_matches(
 fn action_scope_matches(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     facts: &Facts,
     spell_x: Option<&Quantity>,
 ) -> Result<bool, String> {
     match scope {
-        Scope::Source => Ok(source.id == facts.object.id),
+        Scope::Source => Ok(source.is(facts.object.id)),
         Scope::Matching { filter, .. } => {
             txn.static_predicate(filter, Holder::of(txn, source).with_spell_x(spell_x), facts)
         }
@@ -658,11 +676,11 @@ fn action_scope_matches(
 fn declaration_scope(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     target: ObjectId,
 ) -> Result<bool, String> {
     match scope {
-        Scope::Source => Ok(source.id == target && txn.current(target).is_ok()),
+        Scope::Source => Ok(source.is(target) && txn.current(target).is_ok()),
         Scope::Matching { filter, .. } => {
             txn.holder_matches(filter, Holder::of(txn, source), target)
         }
@@ -674,7 +692,7 @@ fn declaration_scope(
 fn chosen_target_in(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     chosen: &[ObjectId],
 ) -> Result<bool, String> {
     for id in chosen {
@@ -710,7 +728,7 @@ fn chosen_target_in(
 fn static_matches(
     txn: &RulesTxn,
     scope: &Scope,
-    source: &Object,
+    source: Maker<'_>,
     facts: &Facts,
 ) -> Result<bool, String> {
     Ok(!enters_apart(txn, source, &facts.object)

@@ -1,7 +1,7 @@
-import type { SeatResume } from '@multiverse/game-server-sdk';
-import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, citysBlessingBadge, classLevelMark, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exertedBadge, exiledMark, faceDownAbilityMarks, goadedBadge, handBadge, MONSTROUS, playerKeywordBadge, PREPARED, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
+import { allByName, byName, lowLife, seatAim, seatDeck, seatName } from './seat-names.ts';
+import type { PrintedCard, SeatResume } from '@multiverse/game-server-sdk';
+import { attachedKind, attackedBadge, attackedShort, blockedBadge, blockingBadge, commanderDamageBadge, commanderShort, commanderTaxMark, damageBadge, EXILED_FACE_DOWN, exiledMark, faceDownAbilityMarks, handBadge, markBadges, PLAYER_MARKS, playerKeywordBadge, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayCovered, PlayEffect, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
-import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { byOther, isRegeneration, liveEffects, protectionText, type EffectNames } from './live-effects.ts';
 import { COLOR_WORDS, cardTypes, counters, faceOf, facesOf, grantLines, landTypeMark, limitedAbilities, LOST_ABILITIES, lostKeywordMark, objectState, roomDoors } from './live-faces.ts';
 import { manaPool, unasked } from '../mana/cost.ts';
@@ -30,18 +30,18 @@ export interface LiveTableModel extends PlayTableModel {
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
  * only places what it supplies. Seats are `seat:N`; cards are core handles. */
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = textOnlyImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
+export function livePlayModel(read: SeatResume, cards: readonly PrintedCard[], images: CardImages = textOnlyImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
-  if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
-  const printed = printedCards(metadata, tokens, read.state.observation.card_looks);
+  const printed = printedCards(cards, tokens, read.state.observation.card_looks);
   const tones = seatTones(view);
   const ordered = orderOpponents(view);
   const name = (player: number) => playerName(view, player);
   const commanderName = (c: { readonly oracle_id: string }) => printed.cards.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
     const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
-    return names.length ? { commander: names.join(' & ') } : {};
+    const shown = names.join(' & ') || seatDeck(player);
+    return { ...(shown ? { commander: shown } : {}), ...lowLife() };
   };
   // Commander damage on a player, each commander on its own (CR 903.10a): the
   // viewer's always show on other players; any other once it has dealt some.
@@ -53,25 +53,32 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   });
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const graveyards = buildGraveyards(view, byHandle);
-  const card = createCardBuilder({ view, byHandle, printed, images, tones, name });
+  // The viewer's blocks have begun once core asks for them, and stay begun until combat ends; core's forecast says who has declared.
+  const blocksBegun = view.turn.step === 'declare_blockers'
+    ? view.priority === null && view.choosing?.chooser === view.viewer || !!read.state.observation.combat_forecast?.some((row) => row.player === view.viewer && row.blocks)
+    : ['first_strike_damage', 'combat_damage', 'end_combat'].includes(view.turn.step);
+  const card = createCardBuilder({ view, byHandle, printed, images, tones, name, blocksBegun });
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
   const lanes = (controller: number): PlayLane[][] => {
     const mine = field.filter((object) => object.controller === controller);
     const kind = (object: VisibleObject) => object.characteristics?.kind;
     const creature = (object: VisibleObject) => kind(object) === 'creature' || !!object.characteristics?.additional_types?.includes('creature');
     return [
-      [{ id: 'creatures', label: 'Creatures', cards: mine.filter(creature).map(card) }],
+      [{ id: 'creatures', label: 'Creatures', cards: apartLast(mine.filter(creature).map(card), seatHandle(view.viewer)) }],
       [{ id: 'permanents', label: 'Other permanents', cards: mine.filter((o) => !creature(o) && kind(o) !== 'land').map(card) }],
       [{ id: 'lands', label: 'Lands', cards: mine.filter((o) => !creature(o) && kind(o) === 'land').map(card) }],
     ];
   };
   const inZone = (zone: ZoneName, owner: number) => view.objects.filter((object) => object.zone.zone === zone && object.owner === owner);
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
-  const command = (id: string, owner: number): PlayZone => {
+  /** The command zone, or none in a game without commanders while it is empty. */
+  const command = (id: string, owner: number): PlayZone[] => {
     const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
       id: `emblem:${owner}:${index}`, name: emblemMaker(e, printed) ?? 'Unknown creator', text: e.abilities.join('\n'),
     }));
-    return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
+    const cards = inZone('command', owner);
+    if (!view.commanders.length && !cards.length && !emblems.length) return [];
+    return [{ ...zone(id, 'Command', cards), ...(emblems.length ? { emblems } : {}) }];
   };
   const viewer = view.players.find((player) => player.player === view.viewer);
   // Why a player is out, after their name, as the log words it.
@@ -81,7 +88,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
   // A seat that left the game, the viewer's own included, shrinks to a pill.
   const out = (player: View['players'][number]) => player.status === 'left'
-    ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : `Seat ${player.player + 1}`}, out` } } : {};
+    ? { out: { label: loss(player), short: `${player.player === view.viewer ? 'You' : seatName(player.player)}, out` } } : {};
   const skips = (player: number) => {
     // Whole turns lead: a narrow seat folds the last tags.
     const words = (view.turn.skips ?? []).filter((skip) => skip.player === player)
@@ -95,7 +102,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       keywords: player.keywords?.map(playerKeywordBadge) ?? [],
       designations: playerDesignations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       // A command zone is public (CR 408.2): shown in the rail with this seat's board.
-      zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
+      zones: command(`command:${seatHandle(player.player)}`, player.player).map((shown) => ({ ...shown, seat: seatHandle(player.player) })),
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       // Cards in another player's hand the view shows, such as one revealed while its ability is on the stack.
@@ -106,14 +113,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const stack = buildStack({ view, cursor: read.next, byHandle, printed, images, tones, name, card });
   const pileCards = new Map<string, readonly PlayCard[]>();
   const pilesOf = createPileBuilder({ view, byHandle, graveyards, printed, images, inZone, card, pileCards });
-  const { effects } = buildEffects({ view, byHandle, printed, images, name });
+  const effects = allByName(buildEffects({ view, byHandle, printed, images, name }).effects);
   // A seat that has left, or any seat once the game is over, holds no pool.
   const pool = (player: View['players'][number]) => read.outcome || player.status === 'left' ? {} : { pool: manaPool(player.mana.map(unasked)) };
   return withPlayerAttachments({
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? playerBadges(viewer) : [],
       keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
-      designations: viewer ? playerDesignations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
+      designations: viewer ? playerDesignations(viewer) : [], zones: command('command', view.viewer), damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...skips(view.viewer), ...(viewer ? { ...pool(viewer), ...out(viewer) } : {}),
     },
@@ -150,7 +157,19 @@ export function liveStackCards(view: View, cursor: string, printed: Printings, i
   return buildStack({ ...shared, cursor, card: createCardBuilder(shared) }).cards;
 }
 
-const playerName = (view: View, player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
+/** What attackers of several players share while they lie in one stack. */
+const TOGETHER = 'attacking';
+
+/** The cards with those that left a stack of attackers after its others: the
+ * blocked and targeted ones, then the ones attacking `viewer`. */
+function apartLast(cards: readonly PlayCard[], viewer: string): PlayCard[] {
+  const alike = new Map<string, PlayCard[]>(), rank = (card: PlayCard) => !card.attack || card.stackPart === TOGETHER ? 0 : card.attack.seat === viewer ? 2 : 1;
+  for (const card of cards) if (card.stackKey) alike.set(card.stackKey, [...alike.get(card.stackKey) ?? [], card]);
+  for (const copies of alike.values()) copies.sort((a, b) => rank(a) - rank(b));
+  return cards.map((card) => card.stackKey ? alike.get(card.stackKey)!.shift()! : card);
+}
+
+const playerName = (view: View, player: number) => player === view.viewer ? 'You' : seatName(player);
 
 /** The band after the viewer's chip: the engine's live turn order from the
  * viewer on, then seats that have left the game, which stay as pills. */
@@ -182,10 +201,7 @@ function playerBadges(player: View['players'][number]): PlayBadge[] {
 }
 
 function playerDesignations(player: View['players'][number]) {
-  return [
-    ...(player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : []),
-    ...(player.citys_blessing ? [citysBlessingBadge(true)] : []),
-  ];
+  return (player.marks ?? []).flatMap(({ name, number }) => PLAYER_MARKS[name] ? [{ ...PLAYER_MARKS[name], active: true, ...(number == null ? {} : { value: number }) }] : []);
 }
 
 type Skip = NonNullable<View['turn']['skips']>[number];
@@ -209,13 +225,14 @@ function buildGraveyards(view: View, byHandle: ReadonlyMap<string, VisibleObject
   return graveyards;
 }
 
-function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
+function createCardBuilder({ view, byHandle, printed, images, tones, name, blocksBegun = false }: {
   view: View;
   byHandle: ReadonlyMap<string, VisibleObject>;
   printed: Printings;
   images: CardImages;
   tones: ReadonlyMap<number, number>;
   name: (player: number) => string;
+  blocksBegun?: boolean;
 }) {
   // A commander card, by Oracle identity and owner (CR 903.3), in any zone.
   // A merged permanent is each commander that is one of its cards (CR 903.3c).
@@ -243,8 +260,16 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
   // the creature attacks nothing (CR 506.4).
   const walkerShort = (attack: View['combat'][number]) => attack.defender_removed || !attack.planeswalker ? undefined
     : attackedShort(faceOf(byHandle.get(attack.planeswalker), printed, images).typeLine);
-  const attackShort = (attack: View['combat'][number]) => attack.defender_removed ? 'none'
-    : walkerShort(attack) ?? (attack.defender === view.viewer ? 'You' : attack.defender + 1);
+  const attackShort = (attack: View['combat'][number]) => {
+    const word = attack.defender_removed ? 'none' : walkerShort(attack) ?? (attack.defender === view.viewer ? 'You' : null);
+    return word ? { short: `→ ${word}` } : seatAim(attack.defender);
+  };
+  const targeted = new Set(view.stack.flatMap((entry) => entry.targets.flatMap((t) => t.entity === 'object' && t.object.current ? [t.object.current] : [])));
+  /** Whether it lies in one stack with its like, whichever player each attacks: another seat's, while nothing tells it
+   * apart from them. One attacking the viewer leaves as their blocks begin, so that it is seen before it is picked. */
+  const together = (object: VisibleObject, attack: View['combat'][number]) => object.controller !== view.viewer && !attack.planeswalker && !attack.defender_removed
+    && !attack.blocked && !targeted.has(object.handle) && !(blocksBegun && attack.defender === view.viewer);
+  const rivals = view.live_turn_order.length - 1;
   const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
     : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
       : `Attacking ${name(attack.defender)}`;
@@ -269,9 +294,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
     const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
     const { linked = [], held = [] } = exiles.get(object.handle) ?? {};
-    const by = (player: number) => seatWords(view, player);
-    const goaders = object.designations?.goaders.map(by) ?? [], goaded = goaders.length ? goadedBadge(goaders) : null;
-    const exerters = object.designations?.exerted?.map(by) ?? [], exerted = exerters.length ? exertedBadge(exerters) : null;
+    const by = (player: number) => byName(seatWords(view, player));
+    const marks = markBadges(object.marks, by);
     const shown = facesOf(object, printed, images);
     const doors = roomDoors(object, printed);
     // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
@@ -296,7 +320,6 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ? `Now: ${unlegendary ? 'nonlegendary ' : ''}${colors ? `${colors} ` : ''}${types}` : null;
     // A token's art prints its own type line, not the current one its face carries.
     const land = landTypeMark(object, object.token && !object.copied_oracle_id && shown.face.image ? tokenPrinting(object, printed.tokens)?.type_line : line);
-    const level = object.designations?.class_level ?? null;
     // Another seat's card this seat controls, as core says (CR 108.3).
     const owned = object.zone.zone === 'battlefield' && object.owner !== object.controller;
     const lostQualities = object.keyword_changes?.lost_qualities ?? [];
@@ -305,10 +328,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const facts = [
       copy,
       lost ? LOST_ABILITIES.label : null,
-      object.designations?.monstrous ? MONSTROUS.label : null,
-      object.designations?.ring_bearer ? RING_BEARER.label : null,
-      goaded ? goaded.label : null,
-      exerted ? exerted.label : null,
+      ...marks.map((mark) => mark.label),
       commander && !covered.some((part) => part.tag) ? 'Commander' : null,
       owned ? `Owned by ${object.owner === view.viewer ? 'you' : name(object.owner)}` : null,
       faces?.active_face === 'back' && shown.face.name === faces.back_name ? `Active face: Back, ${faces.back_name}` : null,
@@ -319,7 +339,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       // CR 707.9a: show the engine's quote. A retained printed activation has only its source.
       ...copyAbilities.map(({ oracle_id, face, location, text }) => {
         if (location.kind === 'exception') return text ?? 'Gained an ability';
-        const source = printed.cards.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
+        const source = printed.cards.get(oracle_id)?.faces[face === 'back' ? 1 : 0];
         return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
       }),
       now,
@@ -346,7 +366,9 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
     const stackKey = (object.zone.zone === 'battlefield' || previewLand) && !object.attached_to && object.attached_player == null && !attached.length && !covered.length && !object.face_down
       ? JSON.stringify([rest, shown.face.image, attackers.get(object.handle) ?? null, !!regenerates, facts.filter((fact) => fact !== ENTERED && fact !== now && fact !== blocked?.label)]) : null;
     // Whom it attacks or blocks stands it beside its like; each blocked attacker stands alone, as its blockers are its own.
-    const stackPart = attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null, blocked && (attack!.blockers.length ? object.handle : 'blocked'), blocking.get(object.handle) ?? null]) : null;
+    // Another seat's stays there until combat ends, its blockers gone or not. A targeted one stands alone, so its arrow ends on it.
+    const stackPart = attack && together(object, attack) ? TOGETHER : attack || blocking.has(object.handle) ? JSON.stringify([attack ? attackLabel(attack) : null,
+      blocked && (attack!.blockers.length || object.controller !== view.viewer ? object.handle : 'blocked'), blocking.get(object.handle) ?? null, attack && targeted.has(object.handle) ? object.handle : null]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey, stackPart } : {}),
@@ -362,13 +384,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
         ...(attackers.has(object.handle) ? [attackedBadge(attackers.get(object.handle)!)] : []),
         ...(copy ? [{ key: 'copy', short: 'Copy', label: copy }] : []),
         ...faceDownAbilityMarks(object.face_down_abilities),
-        ...(object.designations?.monstrous ? [MONSTROUS] : []),
-        ...(object.designations?.ring_bearer ? [RING_BEARER] : []),
-        // CR 717.2b: absent is level 1, which the printed card already shows.
-        ...(level !== null ? [classLevelMark(level)] : []),
-        ...(object.designations?.prepared ? [PREPARED] : []),
-        ...(goaded ? [goaded] : []),
-        ...(exerted ? [exerted] : []),
+        ...marks,
         ...(object.choices ?? []).flatMap(({ label, value }) => value.chosen === 'card_name' ? [{ key: `named:${value.name}`, short: value.name, label: `${label}: ${value.name}`, wraps: true }] : []),
         ...(regenerates ? [{ key: 'regenerates', short: 'Regenerates', label: 'Regenerates this turn', effect: regenerates }] : []),
         ...(aside ? [aside] : []),
@@ -390,8 +406,8 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name }: {
       ...(owned ? { owner: { seat: seatHandle(object.owner), tone: object.owner === view.viewer ? 0 : tones.get(object.owner) ?? 0 } } : {}),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(covered.length ? { covered } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: `→ ${attackShort(attack)}`,
-        label: attackLabel(attack), tone, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), ...attackShort(attack),
+        label: attackLabel(attack), tone, rivals, ...walkerShort(attack) ? { planeswalker: true } : {} } } : {}),
       ...(object.attached_player != null ? { enchanting: { seat: seatHandle(object.attached_player),
         short: object.attached_player === view.viewer ? 'You' : String(object.attached_player + 1),
         label: `Attached to ${name(object.attached_player)}`, tone: tones.get(object.attached_player) ?? 0, ...attachedKind(object.characteristics?.subtypes ?? []) } } : {}),
@@ -485,10 +501,11 @@ function buildEffects({ view, byHandle, printed, images, name }: {
     card: (handle) => aliases.get(handle) ?? handle,
   };
   // Each permanent's printed static lines (CR 604.1), listed after the
-  // effects in force; a row never claims its condition holds.
+  // effects in force; `holds` is only what core reports for this viewer.
   const statics: PlayEffect[] = view.objects.flatMap((object) => (object.statics ?? []).map((line) => {
     const face = faceOf(object, printed, images);
     return { id: `${object.handle}:static:${line.index}`, text: line.text, ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed',
+      ...(typeof line.holds === 'boolean' ? { holds: line.holds } : {}),
       by: byOther(object.controller, names),
       source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
   }));

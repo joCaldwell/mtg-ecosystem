@@ -26,7 +26,7 @@ pub(super) fn lower(
             choose_object::decide(cx, with, None, |cx, other| Ok(contest(cx, other)))?
         }
         with @ ast::PlayerRef::DefendingPlayer(_) => {
-            let other = pilot_player(cx, with)?;
+            let other = cx.doer(with)?;
             contest(cx, other)
         }
         _ => return Err(step("clash", "with")),
@@ -41,11 +41,7 @@ fn contest(cx: &mut StepCx<'_>, other: PlayerExpr) -> Node {
     let you = PlayerExpr::you(cx.context);
     let (yours, theirs) = (cx.vars.bind(), cx.vars.bind());
     let sides = [(&other, &theirs, &yours), (&you, &yours, &theirs)];
-    let revealed = |var: u32| SetExpr::Revealed {
-        var,
-        filter: kir::Pred::default(),
-        except: None,
-    };
+    let revealed = |var: u32| SetExpr::shown(var, kir::Pred::default());
     let (place, asked, holder) = (cx.vars.bind(), cx.vars.bind(), cx.vars.bind());
     // CR 101.4: a player with no card has nothing to place.
     let placing = sides.iter().map(|(player, own, _)| PlayerExpr::Where {

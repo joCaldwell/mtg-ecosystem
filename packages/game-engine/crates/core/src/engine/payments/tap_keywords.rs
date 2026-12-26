@@ -115,7 +115,7 @@ pub(in crate::engine) fn entry_tap_keywords(
         waterbend,
         ..TapKeywords::printed(txn.stack_definition(entry)?)
     };
-    if any_gift(txn)
+    if spell_gifts::any(txn)
         && let Some(cast) = SpellCast::of(txn, entry)?
     {
         granted(txn, &cast, &mut keywords)?;
@@ -162,10 +162,11 @@ pub(in crate::engine) fn proposed_tap_keywords(
     characteristics: &Characteristics,
 ) -> Result<TapKeywords, String> {
     let mut keywords = TapKeywords::printed(definition).before_options(definition);
-    if any_gift(txn) {
+    if spell_gifts::any(txn) {
         let cast = SpellCast {
             caster: player,
             from: txn.current(card)?.zone,
+            object: std::borrow::Cow::Borrowed(txn.current(card)?),
             characteristics: std::borrow::Cow::Borrowed(characteristics),
             entry: None,
         };
@@ -174,15 +175,10 @@ pub(in crate::engine) fn proposed_tap_keywords(
     Ok(keywords)
 }
 
-fn any_gift(txn: &RulesTxn) -> bool {
-    let rule = |e: &ResolvedEffect| matches!(e.kind, ResolvedEffectKind::SpellRule { .. });
-    spell_gifts::any_static(txn) || txn.state.rules.effects.iter().any(rule)
-}
-
 fn granted(txn: &RulesTxn, cast: &SpellCast<'_>, keywords: &mut TapKeywords) -> Result<(), String> {
-    for (_, gives) in cast.rules(txn) {
-        if let SpellGift::TapPayment { keyword } = gives {
-            keywords.add(*keyword);
+    for (_, rule, _) in cast.rules(txn) {
+        if let SpellRuleGift::TapPayment { keyword } = rule.gives {
+            keywords.add(keyword);
         }
     }
     let tap = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::TapPayment { .. });

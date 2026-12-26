@@ -88,7 +88,7 @@ impl<'t> Purse<'t> {
     /// Whether `total` provably can't be paid.
     fn short(&self, total: &ManaCost) -> Option<bool> {
         let due = payable(total, self.spend);
-        short(self.txn, self.player, &due, self.mana, self.grave)
+        short(self.txn, self.player, &due, &self.mana, self.grave)
     }
 }
 
@@ -98,7 +98,7 @@ fn short(
     txn: &RulesTxn,
     player: PlayerId,
     cost: &ManaCost,
-    mana: Bound,
+    mana: &Bound,
     grave: usize,
 ) -> Option<bool> {
     let asks = cost.asks();
@@ -278,7 +278,7 @@ fn highest_x(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint> {
 /// `cost` is the least it asks: a chosen X counts as 0, and each hybrid
 /// outcome adds its symbol.
 fn offer_short(txn: &RulesTxn, d: &Decision<Rules>, cost: &ManaCost) -> Option<bool> {
-    let mana = chosen_cost::mana_ceiling(txn, d.player)?
+    let mana = &chosen_cost::mana_ceiling(txn, d.player)?
         .for_use(|| payments::payment_use(txn))
         .all;
     for candidate in &d.candidates {
@@ -326,7 +326,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
             purse.grave = purse.grave.saturating_sub(delved);
             purse.short(cost)?
         } else {
-            short(txn, player, cost, supply.all, 0)?
+            short(txn, player, cost, &supply.all, 0)?
         };
         return insufficient.then_some(ManaHint::Insufficient);
     }
@@ -387,7 +387,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 }
                 Action::ExileFromHand { card } => Some((SpecialActionKind::ExileFromHand, card)),
                 Action::UnlockDoor { permanent, half } => {
-                    Some((SpecialActionKind::Unlock { half: half.into() }, permanent))
+                    Some((SpecialActionKind::Unlock { half }, permanent))
                 }
                 _ => None,
             };
@@ -398,7 +398,7 @@ pub(super) fn mana_hint(txn: &RulesTxn, d: &Decision<Rules>) -> Option<ManaHint>
                 let use_on = payments::ManaUse::special(txn, player, kind, object, marks).ok()?;
                 let due = use_on.due(&mana.base);
                 let supply = ceiling.for_use(|| Ok(use_on));
-                return short(txn, player, &due, supply.all, 0)?.then_some(i as u32);
+                return short(txn, player, &due, &supply.all, 0)?.then_some(i as u32);
             }
             let cast = proposals::CastAction::of(action, |object| Ok(*object)).ok()??;
             let ways = match offering {
@@ -539,6 +539,7 @@ fn cast_short(
         let proposed = Object {
             id: source,
             controller: player,
+            face_down: FaceDown::cast(txn, card.card, cast.face_down).ok()?,
             ..object.clone()
         };
         let cut = reach.cast_cut(&proposed, &spell, def)?;
@@ -638,18 +639,24 @@ fn cost_outcomes(txn: &RulesTxn, d: &Decision<Rules>, cast: &Casting) -> Option<
             open.push((i as u32, total));
         }
     }
+    // CR 107.4f: a two-color Phyrexian symbol can't be turned while paying.
+    let turns = (txn.entry_hybrid_symbols(entry).ok()?.iter()).all(|symbol| {
+        symbol.colors.len() < 3 || !symbol.colors.contains(&HybridPayment::PayTwoLife)
+    });
     let announce = match open.as_slice() {
         _ if !free || !cast.origin.is_spell() || !txn.cancellable(player).ok()? => None,
         [(i, _)] => Some(*i),
-        _ => any_colors(txn, player, &purse, &open),
+        _ if turns => any_colors(txn, player, &purse, &open),
+        _ => None,
     };
     Some(ManaHint::CostOutcomes { short, announce })
 }
 
 /// CR 601.2f, 107.4e: of `open` outcomes whose totals differ only in color,
 /// which no text can read, the one that takes the most floating mana, then
-/// leaves the most of the color it leaves least of. None when mana of such a
-/// color may come with a rule or a price: then the color is the player's say.
+/// leaves the most of the color it leaves least of. What a source charges for
+/// a color is no reason to ask: the player turns each symbol until mana is made.
+/// None when no tap or floating mana of a rule can turn it for them.
 fn any_colors(
     txn: &RulesTxn,
     player: PlayerId,
@@ -675,26 +682,17 @@ fn any_colors(
             .any(|(_, t)| asks(t, color) != asks(first, color))
     };
     let pool = &txn.state.rules.players[usize::from(player.0)].mana;
+    // CR 106.6: the table turns no symbol to restricted mana that floats.
     if (pool.iter()).any(|unit| unit.kind.rule.is_some() && varies(unit.kind.color)) {
         return None;
     }
-    for candidate in txn.beginning_candidates(player, false).ok()? {
-        let Candidate::Action {
-            action: Action::ActivateMana { object },
-        } = candidate
-        else {
-            continue;
-        };
-        for option in txn.mana_options(player, object, None) {
-            let known = !option.outputs.is_empty();
-            let free = !option.restricted
-                && option.then <= mtg_view::ManaSteps::Harmless
-                && (option.effects.iter())
-                    .all(|effect| matches!(effect, mtg_view::ManaEffect::Step { .. }));
-            if !free && (!known || option.outputs.iter().flatten().any(|c| varies(*c))) {
-                return None;
-            }
-        }
+    // CR 702.51a: nor does tapping a creature turn one.
+    let keywords = payments::open_tap_keywords(txn, txn.top().ok()?).ok()?;
+    let taps = payments::tap_candidates_for(txn, player, keywords).ok()?;
+    if (taps.iter().flat_map(|(_, pays)| pays))
+        .any(|pay| matches!(pay.symbol, CostPart::Color(color) if varies(color)))
+    {
+        return None;
     }
     let floating = |total: &ManaCost| -> usize {
         let taken = |unit: &mtg_contracts::ManaUnit| {
@@ -708,6 +706,31 @@ fn any_colors(
         .rev()
         .max_by_key(|(_, total)| (floating(total), purse.mana.spare(&total.colored)))
         .map(|(i, _)| i)
+}
+
+/// CR 400.7d, 601.2h: whether a text on an object other than the spell being
+/// cast may ask which mana pays for that spell. What it asks about its own
+/// cast is already paid.
+fn reads_others_mana(text: &Definition) -> bool {
+    use crate::query::production::{given_to_spells, on_cast, spent_mana_matters};
+    use mtg_contracts::kir::{Change, Lasting, Scope};
+    use mtg_contracts::names_spent_mana_of_casts;
+    let triggered = text.triggered.iter().any(|ability| {
+        spent_mana_matters(ability) && (on_cast(ability) || names_spent_mana_of_casts(ability))
+    });
+    // A static reads another's cast where it gives a text away, or counts for
+    // other entrants by what each was paid with (CR 614.12).
+    let shared = |effect: &StaticEffect| match effect {
+        StaticEffect::Continuous(Lasting { changes, .. }) => (changes.iter())
+            .any(|c| matches!(c, Change::GrantAbility { .. } | Change::AbilitiesOf { .. })),
+        StaticEffect::EntersWithCounters { affects, .. } => !matches!(affects, Scope::Source),
+        effect => given_to_spells(effect).is_some(),
+    };
+    triggered
+        || text.static_abilities.iter().any(|ability| {
+            spent_mana_matters(ability)
+                && (shared(&ability.effect) || names_spent_mana_of_casts(ability))
+        })
 }
 
 /// CR 601.2h, 702.44a: whether a text this player can read may ask which
@@ -726,12 +749,15 @@ fn spent_colors_read(txn: &RulesTxn, player: PlayerId) -> Option<bool> {
             continue;
         }
         let text = txn.copiable_definition(object.id).ok()?;
-        if spent_mana_matters(&(&text.triggered, &text.static_abilities)) {
+        if reads_others_mana(text) {
             return Some(true);
         }
     }
-    for (_, _, effect) in txn.emblem_statics().ok()? {
-        if spent_mana_matters(effect) {
+    for held in txn
+        .own_statics(Some(&[]), false)
+        .chain(txn.given_statics().ok()?)
+    {
+        if spent_mana_matters(held.effect()) {
             return Some(true);
         }
     }

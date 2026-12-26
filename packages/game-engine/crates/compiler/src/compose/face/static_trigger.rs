@@ -1,6 +1,6 @@
 use super::*;
 
-/// Returns `Ok(true)` when the block finished early (empty level band or
+/// Returns `Ok(true)` when the block finished early (a level or station symbol or
 /// characteristic-defining static) before the shared post-block checks.
 pub(super) fn lower_static_block(
     ability: &ast::AbilityStatic,
@@ -16,7 +16,35 @@ pub(super) fn lower_static_block(
     let idx = block.block;
     let label = block.label;
     ability_word(word, &face.result.lines[idx].text)?;
-    if matches!(&**effect, ast::StaticEffect::LevelBand(b) if b.abilities.is_empty()) {
+    // CR 113.6n: a deck-construction rule belongs to the card alone.
+    if let ast::StaticEffect::DeckCopyLimit(rule) = &**effect {
+        let invalid = || unsupported("static", "invalid_deck_construction_rule");
+        if word.is_some()
+            || face.part != 0
+            || !face.card_source.layout.is_single()
+            || definition.deck_limit.is_some()
+            || rule.name.value != definition.name
+        {
+            return Err(invalid());
+        }
+        let maximum = rule
+            .maximum
+            .map(|n| {
+                u32::try_from(n)
+                    .ok()
+                    .and_then(std::num::NonZeroU32::new)
+                    .ok_or_else(invalid)
+            })
+            .transpose()?;
+        definition.deck_limit = Some(DeckLimit {
+            block: label,
+            maximum,
+        });
+        return Ok(true);
+    }
+    if matches!(&**effect, ast::StaticEffect::LevelBand(b) if b.abilities.is_empty())
+        || matches!(&**effect, ast::StaticEffect::StationBand(b) if b.abilities.is_empty())
+    {
         // The gate consumes this symbol and its P/T box with the body.
         return Ok(true);
     }
@@ -125,7 +153,6 @@ pub(super) fn lower_chapter_block(
         effects,
         &face.result.lines[idx].text,
         &site,
-        block.producer,
     )?;
     labels
         .triggered
@@ -254,11 +281,7 @@ pub(super) fn lower_triggered_block(
             // Read the original payment and body before peeling
             // control.
             modal::certify_reflexive(effects, &face.result.lines[idx], &site)?;
-            let mut ability = whole(&control::peel_triggered(ability)?)?;
-            if block.producer {
-                linked_exile::mark_producer(&mut ability.program.instructions)?;
-            }
-            ability
+            whole(&control::peel_triggered(ability)?)?
         };
         finish_printed_trigger(
             &mut ability,
@@ -324,8 +347,8 @@ pub(super) fn lower_exert_block(
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::Rule {
             condition: None,
-            rule: kir::StaticRule::Combat {
-                affects: kir::Scope::Source,
+            rule: kir::Rule::Combat {
+                affects: kir::Scope::Source.into(),
                 rules: vec![kir::CombatRule::Declare {
                     act: kir::CombatAct::Attack,
                     other: kir::CombatOther::Any,

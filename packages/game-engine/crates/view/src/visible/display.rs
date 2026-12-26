@@ -12,6 +12,7 @@ pub(crate) fn is_zero_u8(value: &u8) -> bool {
 }
 
 /// CR 731.2: one card or token of a merged permanent, as one viewer sees it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleComponent {
@@ -30,50 +31,13 @@ pub struct VisibleComponent {
     pub face_down: bool,
 }
 
-/// CR 709.5: one half of a split card (a Room's door).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum DoorHalf {
-    Left,
-    Right,
-}
-
-impl From<mtg_contracts::kir::SplitHalf> for DoorHalf {
-    fn from(half: mtg_contracts::kir::SplitHalf) -> Self {
-        match half {
-            mtg_contracts::kir::SplitHalf::Left => Self::Left,
-            mtg_contracts::kir::SplitHalf::Right => Self::Right,
-        }
-    }
-}
-
-impl From<DoorHalf> for mtg_contracts::kir::SplitHalf {
-    fn from(half: DoorHalf) -> Self {
-        match half {
-            DoorHalf::Left => Self::Left,
-            DoorHalf::Right => Self::Right,
-        }
-    }
-}
-
 /// Public text from a current ability, independent of any printed card or action key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(transparent)]
 pub struct VisibleAbilityLine(pub String);
 
 /// CR 602.5: a rule that forbids activating abilities of a permanent.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleActivationBan {
@@ -86,6 +50,7 @@ pub struct VisibleActivationBan {
 }
 
 /// CR 702.143c, 716.3d: public exile play-permission designation.
+#[mtg_de::via_value]
 #[derive(
     Clone,
     Copy,
@@ -123,6 +88,7 @@ impl From<mtg_contracts::ExileDesignation> for VisibleExileDesignation {
 /// What happens to a pick: another player's announced one (CR 101.4c, 400.2:
 /// only `kept` or `sacrificed`), or one this seat is asked for (CR 608.2c-d:
 /// never `sacrificed`).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisiblePickFate {
@@ -144,6 +110,7 @@ impl From<mtg_contracts::PickFate> for VisiblePickFate {
 }
 
 /// CR 602.2b, 701.13a: zone an exile cost takes its card from.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostZone {
@@ -165,6 +132,7 @@ impl From<mtg_contracts::CostCardZone> for CostZone {
 }
 
 /// CR 701.22a, 701.25a: destination for cards leaving a library-top partition.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LibraryPartitionEnd {
@@ -182,6 +150,7 @@ impl From<mtg_contracts::kir::LibraryPartitionDestination> for LibraryPartitionE
 }
 
 /// The kind of value a `Reason::ChooseValue` decision asks for.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChooseValueKind {
@@ -194,6 +163,8 @@ pub enum ChooseValueKind {
     Colors,
     CardName,
     Instruction,
+    Dungeon,
+    Room,
     /// One of several printed words: a vote when the question names one.
     Word,
 }
@@ -217,6 +188,7 @@ impl From<mtg_contracts::kir::ValueKind> for ChooseValueKind {
 
 /// CR 701.67a, 702.51a, 702.66a, 702.126a: the keyword under which a tapped
 /// permanent, or for delve a card exiled from the graveyard, pays a cost.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -249,6 +221,7 @@ impl From<mtg_contracts::kir::TapKeyword> for TapPayKind {
 }
 
 /// CR 712.6, 716.4: selected face of a card on the wire.
+#[mtg_de::via_value]
 #[derive(
     Clone,
     Copy,
@@ -297,6 +270,7 @@ impl From<ViewCardFace> for mtg_contracts::CardFace {
 }
 
 /// How the two printed parts of a physical card relate for display.
+#[mtg_de::via_value]
 #[derive(
     Clone,
     Copy,
@@ -317,6 +291,8 @@ pub enum ViewFaceLayout {
     ModalDoubleFaced,
     Transforming,
     Adventurer,
+    Omen,
+    Prototype,
     Preparation,
     Split,
 }
@@ -327,8 +303,12 @@ impl From<mtg_contracts::FaceLayout> for ViewFaceLayout {
             mtg_contracts::FaceLayout::Single => Self::Single,
             mtg_contracts::FaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
             mtg_contracts::FaceLayout::Transforming => Self::Transforming,
-            mtg_contracts::FaceLayout::Adventurer => Self::Adventurer,
-            mtg_contracts::FaceLayout::Preparation => Self::Preparation,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Adventure) => Self::Adventurer,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Preparation) => {
+                Self::Preparation
+            }
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Prototype) => Self::Prototype,
+            mtg_contracts::FaceLayout::Inset(mtg_contracts::Inset::Omen) => Self::Omen,
             mtg_contracts::FaceLayout::Split => Self::Split,
         }
     }
@@ -340,14 +320,17 @@ impl From<ViewFaceLayout> for mtg_contracts::FaceLayout {
             ViewFaceLayout::Single => Self::Single,
             ViewFaceLayout::ModalDoubleFaced => Self::ModalDoubleFaced,
             ViewFaceLayout::Transforming => Self::Transforming,
-            ViewFaceLayout::Adventurer => Self::Adventurer,
-            ViewFaceLayout::Preparation => Self::Preparation,
+            ViewFaceLayout::Adventurer => Self::Inset(mtg_contracts::Inset::Adventure),
+            ViewFaceLayout::Preparation => Self::Inset(mtg_contracts::Inset::Preparation),
+            ViewFaceLayout::Prototype => Self::Inset(mtg_contracts::Inset::Prototype),
+            ViewFaceLayout::Omen => Self::Inset(mtg_contracts::Inset::Omen),
             ViewFaceLayout::Split => Self::Split,
         }
     }
 }
 
 /// Flat kind of a granted ability for display and planning.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantedAbilityKind {
@@ -357,6 +340,7 @@ pub enum GrantedAbilityKind {
 }
 
 /// CR 707.9b: display summary of a copy's exceptions over `copied_oracle_id`.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCopyExceptions {
@@ -432,6 +416,7 @@ impl VisibleCopyExceptions {
 }
 
 /// Flat display characteristics of a visible object.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCharacteristics {
@@ -447,6 +432,8 @@ pub struct VisibleCharacteristics {
     pub snow: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_mana_cost: bool,
     pub mana_cost: ManaCost,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub mana_cost_x: u8,
@@ -527,6 +514,7 @@ impl VisibleCharacteristics {
             legendary: self.legendary,
             snow: self.snow,
             hybrid_mana: self.hybrid_mana.clone(),
+            no_mana_cost: self.no_mana_cost,
             mana_cost: self.mana_cost.clone(),
             mana_cost_x: self.mana_cost_x,
             colors: self.colors.clone(),
@@ -554,6 +542,7 @@ impl From<&Characteristics> for VisibleCharacteristics {
             legendary: c.legendary,
             snow: c.snow,
             hybrid_mana: c.hybrid_mana.clone(),
+            no_mana_cost: c.no_mana_cost,
             mana_cost: c.mana_cost.clone(),
             mana_cost_x: c.mana_cost_x,
             colors: c.colors.clone(),
@@ -573,6 +562,7 @@ impl From<Characteristics> for VisibleCharacteristics {
 
 /// CR 106.4a-b: some mana of one kind. Pools are public. In a payment, mana
 /// that nothing can tell apart is one entry, without `until` and `emptying`.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleMana {
@@ -594,6 +584,7 @@ pub struct VisibleMana {
 }
 
 /// CR 106.6: what mana may be spent on, and what spending it does.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleManaRule {
@@ -634,6 +625,7 @@ impl VisibleMana {
 }
 
 /// How much of one entry of `Shape::Pay.pool` is spent.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GroupSpend {
@@ -644,6 +636,7 @@ pub struct GroupSpend {
 
 /// CR 601.2c, 700.2c: display-only target slot metadata on [`Reason::Targets`],
 /// pairing each target slot with the announced mode it belongs to.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleTargetSpec {
@@ -652,6 +645,7 @@ pub struct VisibleTargetSpec {
     pub mode: Option<u8>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectMarkIcon {
@@ -671,6 +665,7 @@ pub enum EffectMarkIcon {
     Link,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectMarkTone {
@@ -680,6 +675,7 @@ pub enum EffectMarkTone {
     Neutral,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EffectMark {
@@ -693,6 +689,7 @@ impl EffectMark {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VisibleEffectKind {
@@ -705,6 +702,7 @@ pub enum VisibleEffectKind {
     Other,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisiblePlayerRule {
@@ -958,6 +956,7 @@ pub fn keyword_text(keyword: &Keyword) -> String {
 }
 
 /// One keyword an object has, and the words to show for it.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleKeyword {
@@ -977,69 +976,13 @@ impl VisibleKeyword {
     }
 }
 
-/// Display name for a `CounterKind` (matches `counter-name.ts` exactly).
-pub fn counter_kind_label(counter: &mtg_contracts::kir::CounterKind) -> String {
-    use mtg_contracts::kir::CounterKind as C;
-    match counter {
-        C::PlusOnePlusOne => "+1/+1".into(),
-        C::MinusOneMinusOne => "-1/-1".into(),
-        C::Keyword { keyword } => keyword_name(*keyword),
-        C::Named { name } => name.clone(),
-        other => serde_tag_string(other),
-    }
-}
-
 /// Display name for a `PlayerCounterKind`.
 pub fn player_counter_label(counter: mtg_contracts::kir::PlayerCounterKind) -> String {
     counter.name().into()
 }
 
-/// CR 701.15b, 701.37b, 709.5c: public designation event payload owned by the view crate.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum VisibleObjectDesignation {
-    Prepared,
-    Monstrous,
-    Goaded,
-    RingBearer,
-    Unlocked {
-        half: DoorHalf,
-    },
-    /// CR 702.170c: an exiled card.
-    Exiled {
-        designation: VisibleExileDesignation,
-    },
-}
-
-impl From<mtg_contracts::kir::ObjectDesignation> for VisibleObjectDesignation {
-    fn from(d: mtg_contracts::kir::ObjectDesignation) -> Self {
-        use mtg_contracts::kir::ObjectDesignation as D;
-        match d {
-            D::Prepared => Self::Prepared,
-            D::Monstrous => Self::Monstrous,
-            D::Goaded => Self::Goaded,
-            D::RingBearer => Self::RingBearer,
-            D::Unlocked { half } => Self::Unlocked { half: half.into() },
-            D::Exiled { designation } => Self::Exiled {
-                designation: designation.into(),
-            },
-        }
-    }
-}
-
 /// CR 508.1d, 509.1b: combat restriction key owned by the view crate.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -1075,6 +1018,7 @@ impl From<CreatureRestriction> for VisibleCreatureRestrictionKind {
 }
 
 /// One combat restriction on a visible creature: a view-owned enum key plus its display label.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleCreatureRestriction {
@@ -1215,7 +1159,7 @@ pub fn event_player_role_display(role: mtg_contracts::kir::EventPlayerRole) -> (
         R::DamagedPlayer => "Damaged player",
         R::DrawingPlayer => "Drawing player",
         R::DefendingPlayer => "Defending player",
-        R::AttackingPlayer | R::AttackingOpponent => "Attacking player",
+        R::AttackingPlayer => "Attacking player",
         R::ActivePlayer => "Active player",
         R::TargetingPlayer => "Targeting player",
         R::ActingPlayer => "Player who did it",

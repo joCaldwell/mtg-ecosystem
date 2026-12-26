@@ -5,17 +5,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 /// Data is discovered and embedded at build time; core performs no filesystem I/O.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommanderPolicy {
     pub color_identity: ColorIdentityPolicy,
     pub banned_list: String,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorIdentityPolicy {
     CommanderSubset,
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompletionLayout {
@@ -46,6 +49,7 @@ testkit_fields! {
         pub(crate) bans: Vec<BanRecord>,
     }
 }
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckEntry {
@@ -62,6 +66,7 @@ pub struct Decklist {
     pub cards: Vec<DeckEntry>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Feature {

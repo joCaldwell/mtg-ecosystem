@@ -21,14 +21,16 @@ COPY packages/game-server/sdk/tsconfig.json ./
 COPY packages/game-server/sdk/schema schema
 COPY packages/game-server/sdk/src src
 COPY packages/game-server/sdk/scripts/build.mjs packages/game-server/sdk/scripts/build-browser.mjs packages/game-server/sdk/scripts/generate.mjs packages/game-server/sdk/scripts/numeric-formats.mjs packages/game-server/sdk/scripts/protocol-schema.mjs packages/game-server/sdk/scripts/standalone.mjs scripts/
-COPY packages/game-server/tools/client-artifacts.ts packages/game-server/tools/presentation.schema.json ../tools/
 RUN npm run build
 
 # Browser bundle stage: copy only frontend inputs before `vite build` so
 # backend-only edits keep the web build layer cached.
 FROM dependencies AS build
 COPY tsconfig.base.json ./
+COPY packages/game-engine/crates/contracts/formats.json packages/game-engine/crates/contracts/formats.json
 COPY packages/deck-builder/src packages/deck-builder/src
+# The build context includes just the shared deck-limit reader and its runtime imports.
+COPY packages/oracle-parser/src packages/oracle-parser/src
 COPY packages/multiverse/web packages/multiverse/web
 COPY packages/multiverse/tsconfig.json packages/multiverse/vite.config.ts packages/multiverse/
 COPY packages/game-ui/src packages/game-ui/src
@@ -67,7 +69,13 @@ COPY --from=production-dependencies /app/packages/deck-builder/node_modules ./pa
 COPY --from=production-dependencies /app/packages/multiverse/node_modules ./packages/multiverse/node_modules
 COPY --from=production-dependencies /app/package.json ./package.json
 COPY --from=build /app/packages/deck-builder/package.json ./packages/deck-builder/package.json
+COPY --from=build /app/packages/game-engine/crates/contracts/formats.json ./packages/game-engine/crates/contracts/formats.json
 COPY --from=build /app/packages/deck-builder/src ./packages/deck-builder/src
+COPY --from=build /app/packages/oracle-parser/src/deck-limit.ts ./packages/oracle-parser/src/deck-limit.ts
+COPY --from=build /app/packages/oracle-parser/src/lexer.ts ./packages/oracle-parser/src/lexer.ts
+COPY --from=build /app/packages/oracle-parser/src/vocab.ts ./packages/oracle-parser/src/vocab.ts
+COPY --from=build /app/packages/oracle-parser/src/parser/cursor.ts ./packages/oracle-parser/src/parser/cursor.ts
+COPY --from=build /app/packages/oracle-parser/src/printed/capture.ts ./packages/oracle-parser/src/printed/capture.ts
 COPY --from=build /app/packages/deck-builder/runtime-imports.json ./packages/deck-builder/runtime-imports.json
 COPY --from=build /app/packages/multiverse/package.json ./packages/multiverse/package.json
 COPY --from=build /app/packages/multiverse/src ./packages/multiverse/src
@@ -82,7 +90,8 @@ COPY --from=build /app/packages/game/server ./packages/game/server
 COPY --from=build /app/packages/game/shared ./packages/game/shared
 # The saved replay format, which the server shares with the browser.
 COPY --from=build /app/packages/game/web/src/presentation/replay-format.ts ./packages/game/web/src/presentation/replay-format.ts
-# Bot precons (Pool B, MTGJSON; NOTICE beside it), read by game/server/precons.ts.
+# Bot decks (MTGJSON; a NOTICE beside each), read by game/server/bot-decks.ts.
+COPY packages/game/data/bot-decks.json packages/game/data/NOTICE ./packages/game/data/
 COPY packages/game-engine/rl/data/poolb-decks.json packages/game-engine/rl/data/NOTICE* ./packages/game-engine/rl/data/
 # Pure public qualification boundary used by the product even with native off.
 COPY --from=build /app/packages/game/package.json ./packages/game/package.json

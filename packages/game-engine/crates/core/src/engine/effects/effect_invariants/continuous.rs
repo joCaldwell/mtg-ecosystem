@@ -24,7 +24,10 @@ pub(super) fn validate_exchange_control(
     // controller; a player who has left is still named.
     once && e.duration.until == Until::Indefinite
         && targets.len() == 2
-        && (!what.parts().contains(&SetExpr::source()) || targets.contains(&e.origin.source))
+        && (!what.parts().contains(&SetExpr::source())
+            || e.origin
+                .source
+                .is_some_and(|source| targets.contains(&source)))
         && txn.valid_set_effect_targets(e, targets)
         && matches!(
             saved,
@@ -90,7 +93,7 @@ pub(super) fn validate_continuous_effect(
         && txn.valid_continuous_capture(e, program, what, targets)
         && match what {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: Some(ZoneExpr::Battlefield),
                 ..
             } => battlefield_capture(txn, e, program, *id, targets),
@@ -113,7 +116,11 @@ pub(super) fn validate_continuous_effect(
             } | SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 ..
-            } | SetExpr::Past { reached: None, .. }
+            } | SetExpr::Past {
+                of: Past::Step { .. },
+                reached: None,
+                ..
+            }
         )
         && *until == e.duration.until
         && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
@@ -212,8 +219,11 @@ pub(super) fn valid_resolved_changes(
         return false;
     };
     // CR 611.2c, 613.4c: one delta per captured member, read once, so every
-    // member holds the same value.
+    // member holds the same value unless it is a number of its own.
     let pump = |amount: &Amount, values: Vec<&Quantity>| {
+        if amount.reads_recipient() {
+            return values.iter().all(|value| delta(amount, value));
+        }
         values.windows(2).all(|pair| pair[0] == pair[1])
             && values.first().is_some_and(|value| delta(amount, value))
     };
@@ -299,21 +309,19 @@ pub(super) fn valid_resolved_changes(
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
                 (
-                    Change::QualityProtection { qualities },
-                    ResolvedChange::QualityProtection { qualities: saved },
+                    Change::Protection { from: mtg_contracts::kir::ProtectionFrom::Qualities(qualities), .. },
+                    ResolvedChange::Protection { qualities: saved },
                 ) => {
                     qualities.len() == saved.len()
                         && qualities.iter().zip(saved).all(|(q, saved)| q.answered_as(saved))
                 }
-                // CR 608.2d, 105.4: the saved keywords name the chosen colours.
+                // CR 608.2d, 105.4: the saved qualities name the chosen colors.
                 (
-                    Change::ColorProtection {
-                        colors: ColorsValue::Chosen { of },
-                    },
-                    ResolvedChange::AddKeywords { keywords },
-                ) => keywords
+                    Change::Protection { from: mtg_contracts::kir::ProtectionFrom::ChosenColors(of), .. },
+                    ResolvedChange::Protection { qualities },
+                ) => qualities
                     .iter()
-                    .map(|k| k.name.fixed_protection_color())
+                    .map(|q| mtg_contracts::kir::ProtectionFrom::keyword(q)?.fixed_protection_color())
                     .collect::<Option<Vec<_>>>()
                     .is_some_and(|colors| {
                         color_bounds(of).is_some_and(|(minimum, maximum)| {
@@ -349,9 +357,7 @@ pub(super) fn valid_resolved_changes(
                 }
                 // CR 113.10a, 611.2c: the saved step is this instruction
                 // on the effect's face.
-                (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
-                    .face_definition(effect.origin.face_key())
-                    .is_ok_and(|face| {
+                (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => effect.origin.face_key().and_then(|key|txn.face_definition(key).ok()).is_some_and(|face| {
                         matches!(
                             face.grant_steps().get(*step as usize),
                             Some((_, Verb::Continuous(Lasting { changes: own, .. }))) if own == changes
@@ -376,7 +382,10 @@ fn created_by_step(
             .and_then(|token| token.origin.as_ref())
             .is_some_and(|created| {
                 created.stack_id == origin.stack_id
-                    && created.key == origin.face_key()
+                    && created.key
+                        == origin
+                            .face_key()
+                            .map_or(origin.source_key, crate::engine::emblems::ProgramKey::Face)
                     && (created.instruction, &created.path) == (step.cursor, &step.path)
             })
 }
@@ -462,7 +471,9 @@ fn battlefield_capture(
             txn,
             &tokens::TokenOrigin {
                 stack_id: origin.stack_id,
-                key: origin.face_key(),
+                key: origin
+                    .face_key()
+                    .map_or(origin.source_key, crate::engine::emblems::ProgramKey::Face),
                 instruction: cursor,
                 path,
             },
@@ -539,6 +550,7 @@ pub(super) fn valid_continuous_capture(
     let exiled = matches!(
         what,
         SetExpr::Past {
+            of: Past::Step { .. },
             reached: Some(ZoneExpr::Exile),
             ..
         }
@@ -562,13 +574,14 @@ pub(super) fn valid_continuous_capture(
         && match what {
             SetExpr::One {
                 object: Ref::Source,
-            } => targets == [effect.origin.source],
+            } => targets == effect.origin.source.as_slice(),
             // CR 603.2, 608.2c: the one object a trigger's event
             // names ("whenever a creature attacks, it gets ...").
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
             }
             | SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Stack),
                 ..
             } => {
@@ -580,7 +593,7 @@ pub(super) fn valid_continuous_capture(
             // CR 603.7c, 611.2c: a delayed trigger's effect on the one object
             // it took, no step of its own. Replay proves its exact identity.
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 ..
             } if NamedStep::find(program, effect.origin.cursor, *id).is_none() => {
@@ -592,8 +605,12 @@ pub(super) fn valid_continuous_capture(
                             if spell.card == permanent.card
                                 && spell.incarnation < permanent.incarnation)
             }
-            SetExpr::Past { .. } if exiled => true,
             SetExpr::Past {
+                of: Past::Step { .. },
+                ..
+            } if exiled => true,
+            SetExpr::Past {
+                of: Past::Step { .. },
                 reached: Some(ZoneExpr::Battlefield),
                 ..
             } => {
@@ -609,7 +626,10 @@ pub(super) fn valid_continuous_capture(
             // CR 115.3, 608.2b: distinct members of the announced group, at
             // most one per slot, or any number from a variable occurrence's
             // sole slot (CR 601.2c).
-            SetExpr::EventMembers { .. } => {
+            SetExpr::Past {
+                of: Past::Event { .. },
+                ..
+            } => {
                 targets.len() <= txn.event_group_limit()
                     && targets
                         .iter()
@@ -631,7 +651,7 @@ pub(super) fn valid_continuous_capture(
                 ..
             } => targets.windows(2).all(|w| w[0].card < w[1].card),
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached: None,
                 ..
             } => {

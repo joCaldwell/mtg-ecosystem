@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { testThreads, engineCheckPlans, expectedTestTargets, parseCheckArguments, runCheckPhases, measuredCommand, nativeEnvironment, nativeLock, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { cargoRuntimeEnv, changedPaths, clippyExclusions, gateSelection, parsePackageId, runFastGate, rustGateCacheKey } from "./check-engine-fast-gate.ts";
+import { cargoRuntimeEnv, changedPaths, clippyExclusions, CRATE_DEPS, gateSelection, parsePackageId, runFastGate, rustGateCacheKey, testExclusions } from "./check-engine-fast-gate.ts";
 
 const commitArgs = ["-c", "commit.gpgsign=false", "-c", "user.name=Focused test", "-c", "user.email=focused@example.invalid", "commit", "--quiet", "-m", "fixture"];
 
@@ -288,7 +288,7 @@ test("cancellation cannot become success when a command handles the signal", asy
 });
 
 test("Cargo must execute each named harness and both authority doctests", async () => {
-  const names = ["cards", "host", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"];
+  const names = ["cards", "host", "mtg_catalog", "mtg_compiler", "mtg_env", "mtg_sim", "recovery", "rules"];
   const summary = (passed: number, ignored = 0) =>
     `test result: ok. ${passed} passed; 0 failed; ${ignored} ignored; 0 measured; 0 filtered out`;
   const harness = (name: string, passed = 1) => [
@@ -356,8 +356,36 @@ test("gate selection: guards always run; Rust and other phases run only when the
   assert.ok(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-oracle-ast"));
   assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-core"));
   assert.ok(!clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]).includes("mtg-server"));
+  // Inert scripts keep Clippy exclusions intact; lint config and build/gate/unknown scripts invalidate all crates.
+  assert.deepEqual(
+    clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", "scripts/sym.py", "scripts/test-sym.py"]),
+    clippyExclusions(["packages/game-engine/crates/core/src/lib.rs"]),
+  );
+  assert.deepEqual(clippyExclusions(["scripts/sym.py"]), Object.keys(CRATE_DEPS).sort());
+  for (const cfg of ["clippy.toml", ".clippy.toml"]) {
+    assert.equal(gateSelection([cfg]).rust, true, cfg);
+    assert.deepEqual(clippyExclusions([cfg, "scripts/sym.py"]), [], cfg);
+  }
+  for (const buildScript of ["scripts/engine-cargo.py", "scripts/engine-env.sh", "scripts/engine-dev.sh", "scripts/check-engine-fast-gate.ts", "scripts/generate-rust-ast.ts", "scripts/unknown-new.py"]) {
+    assert.deepEqual(clippyExclusions(["packages/game-engine/crates/core/src/lib.rs", buildScript]), [], buildScript);
+  }
   // A forced uncached gate stores its pass under the same key a later cached rerun looks up.
   assert.equal(rustGateCacheKey(process.cwd(), { ...process.env, MTG_ENGINE_GATE_NO_CACHE: "1" }), rustGateCacheKey(process.cwd(), process.env));
+  // Client fixture embedded by mtg-server triggers host tests; any member Cargo.toml forces unscoped tests & Clippy;
+  // cache keys distinguish exclusion scopes.
+  const openingFixture = "packages/game/fixtures/foundations-opening/opening-seat0.json";
+  assert.equal(gateSelection([openingFixture]).rust, true);
+  assert.equal(testExclusions([openingFixture, "packages/game-engine/crates/witness/tests/cards.rs"]).includes("mtg-server"), false);
+  assert.deepEqual(testExclusions(["packages/game-engine/crates/witness/Cargo.toml"]), []);
+  assert.deepEqual(clippyExclusions(["packages/game-engine/crates/witness/Cargo.toml"]), []);
+  assert.notEqual(
+    rustGateCacheKey(process.cwd(), process.env, { excludedTests: ["mtg-server"] }),
+    rustGateCacheKey(process.cwd(), process.env, { excludedTests: [] }),
+  );
+  assert.notEqual(
+    rustGateCacheKey(process.cwd(), process.env, { excludedClippy: ["mtg-server"] }),
+    rustGateCacheKey(process.cwd(), process.env, { excludedClippy: [] }),
+  );
 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "mtg-engine-selection-"));
   const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
@@ -489,6 +517,13 @@ process.exit(0);
     assert.equal(tsOnly.calls.some(c => c.cmd === "cargo" || c.kind === "test"), false);
     assert.ok(tsOnly.calls.some(c => c.cmd === "python3" && c.args.includes("scripts/check-docs.py")));
     assert.deepEqual(tsOnly.records.find(r => r.kind === "selection").rust, false);
+
+    // 2b. An inert-script-only diff keeps tests/doctests but skips redundant workspace Clippy.
+    const inertOnly = await runOnce({}, ["scripts/sym.py"]);
+    assert.equal(inertOnly.res.code, 0, JSON.stringify(inertOnly.res));
+    assert.equal(inertOnly.calls.some(c => c.cmd === "cargo" && c.args[0] === "clippy"), false);
+    assert.equal(inertOnly.calls.filter(c => c.cmd === "cargo" && c.args.includes("--doc")).length, 1);
+    assert.ok(inertOnly.res.completed.includes("clippy"));
 
     // 3. A failing phase fails the gate.
     const diffFail = await runOnce({ TEST_FAIL_ARG: "scripts/review_diff.py" });

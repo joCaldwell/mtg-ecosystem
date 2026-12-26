@@ -3,7 +3,7 @@
 use crate::{GroupSpend, TapPayKind, VisibleMana};
 use mtg_contracts::mana_spend::{self, Fund};
 use mtg_contracts::{
-    Color, ManaCost, Quantity,
+    Color, ColorHybridSymbol, HybridPayment, ManaCost, Quantity,
     card_names::CardNameFilter,
     kir::{Declaration, SpendAs},
 };
@@ -85,6 +85,7 @@ pub enum Shape<S: Space = Viewer> {
 }
 
 /// One name of the card `candidate`.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NameSuggestion {
@@ -93,6 +94,7 @@ pub struct NameSuggestion {
 }
 
 /// The symbols a spell owes and which mana may pay them.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnyMana {
@@ -187,6 +189,7 @@ impl<S: Space> Shape<S> {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
@@ -229,6 +232,7 @@ pub struct Declare {
     pub default: Option<Vec<Vec<u32>>>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareRow {
@@ -242,6 +246,7 @@ pub struct DeclareRow {
     pub others: u32,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclarePair {
@@ -253,6 +258,7 @@ pub struct DeclarePair {
 }
 
 /// The price of a row's `charge` were its creature declared alone.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclarePrice {
@@ -264,6 +270,7 @@ pub struct DeclarePrice {
     pub hybrid: Vec<mtg_contracts::ColorHybridSymbol>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareEnd {
@@ -279,6 +286,7 @@ pub struct DeclareEnd {
 }
 
 /// Obeyed when exactly `count` creatures are declared at the candidate.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareExactly {
@@ -287,10 +295,15 @@ pub struct DeclareExactly {
 }
 
 /// Counts the creatures declared at some candidates, each creature once.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeclareLimit {
-    /// None for every candidate. Only attacks name some.
+    /// CR 509.1c: one of these subjects must block the named attacker.
+    /// Empty for a rule over the whole declaration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subjects: Vec<u32>,
+    /// None for every candidate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidates: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,6 +347,7 @@ pub enum JointRule {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Bucket {
@@ -342,6 +356,7 @@ pub struct Bucket {
     pub max: Quantity,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Gate {
@@ -351,6 +366,7 @@ pub struct Gate {
 }
 
 /// All buckets of a source are contiguous in the answer, in group order.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CombatDistribution {
@@ -361,6 +377,7 @@ pub struct CombatDistribution {
 
 /// A positive player allocation requires lethal damage on this blocker
 /// from the combined assignments of all attacking creatures.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CombatLethal {
@@ -488,6 +505,12 @@ pub enum PayStep {
         /// waterbend: the generic mana of its cost that is left.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waterbend: Option<u32>,
+        /// CR 107.4e, 601.2b, 602.2b: the hybrid symbols of the spell or
+        /// ability being paid for, in the order of its announcement, while
+        /// `PayAnswer::Announce` may still change how they are paid: until
+        /// a mana ability is activated for it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hybrid: Vec<OpenHybrid>,
         equivalent: bool,
     },
     Spend {
@@ -496,6 +519,24 @@ pub enum PayStep {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forced: Option<PayAnswer>,
     },
+}
+
+/// A hybrid symbol, and the way it is announced to be paid.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OpenHybrid {
+    pub symbol: ColorHybridSymbol,
+    pub half: HybridPayment,
+}
+
+impl OpenHybrid {
+    /// Whether it may be announced as `half` now. What life pays was asked of
+    /// the player, and stays as it was answered.
+    pub fn admits(&self, half: HybridPayment) -> bool {
+        let life = |half| half == HybridPayment::PayTwoLife;
+        self.symbol.colors.contains(&half) && (half == self.half || !life(half) && !life(self.half))
+    }
 }
 
 /// A payer that is a creature, a land creature too. Automatic payments spare
@@ -513,6 +554,7 @@ pub enum CreaturePayer {
 /// A permanent that may tap to pay one of the listed ways (CR 701.67a,
 /// 702.51a, 702.126a), or a card in the payer's graveyard that delve may exile
 /// for generic mana (CR 702.66a).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPayer {
@@ -538,6 +580,7 @@ pub struct TapPick {
 /// waterbend cost; CR 702.66a delve: a graveyard card, exiled for generic)
 /// and the symbol it pays. Only a convoke tap convokes the
 /// spell (CR 702.51c).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapPay {
@@ -547,6 +590,7 @@ pub struct TapPay {
 
 /// A part of a mana cost: a symbol of one color, the generic mana, or mana that
 /// only some mana pays ([`mtg_contracts::ManaPart`]).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CostPart {
@@ -569,6 +613,7 @@ impl CostPart {
 /// One offered source: its candidate (`Action::ActivateMana`) and the mana
 /// abilities `PayAnswer::Activate.option` may name. Option order is the
 /// source's ability pick order, deterministic for a source in one state.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaSource {
@@ -579,6 +624,7 @@ pub struct ManaSource {
 }
 
 /// One mana ability of a source, as it would act now (CR 605.3).
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ManaOption {
@@ -627,10 +673,51 @@ pub struct ManaOption {
     /// them.
     #[serde(default, skip_serializing_if = "ManaSteps::is_none")]
     pub then: ManaSteps,
+    /// CR 118.3, 601.2h: the objects its cost may take, where the seat
+    /// chooses them; `effects` say what happens to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<ManaTakes>,
+}
+
+/// The pick `PayAnswer::Activate.takes` makes for a mana ability's cost.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManaTakes {
+    /// How many it takes, each another.
+    pub count: u32,
+    /// Indices of object candidates.
+    pub from: Vec<u32>,
+    /// What the rest of the payment needs of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<TakeLimit>,
+}
+
+/// CR 601.2h: all mana abilities of a payment together, their own sources
+/// counted, may use up at most `most` of the candidates `among`; its other
+/// costs need the rest. The same for every option of a decision.
+#[mtg_de::via_value]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TakeLimit {
+    pub among: Vec<u32>,
+    pub most: u32,
+    /// Whether tapping one uses it up, as giving it up does.
+    pub tapped: bool,
+}
+
+impl ManaTakes {
+    /// Whether `picks` pays the cost, `limit` aside.
+    pub fn admits(&self, picks: &[u32]) -> bool {
+        picks.len() == self.count as usize
+            && (picks.iter().enumerate())
+                .all(|(at, pick)| self.from.contains(pick) && !picks[..at].contains(pick))
+    }
 }
 
 /// What the steps of a mana ability after its mana mean to the player who
 /// activates it, the best first.
+#[mtg_de::via_value]
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -782,17 +869,27 @@ pub enum Answer {
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PayAnswer {
     /// `source` is a `ManaSource.candidate`. With `option`, that ability
-    /// starts at once; with `output` too, its production is chosen up front.
+    /// starts at once; with `output` too, its production is chosen up front,
+    /// and with `takes` the objects its cost takes ([`ManaTakes`]). Without
+    /// either, the engine asks.
     Activate {
         source: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         option: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        takes: Vec<u32>,
     },
     /// Replace all staged tap payments, clearing them with an empty list.
     Tap {
         picks: Vec<TapPick>,
+    },
+    /// CR 601.2b: announce the hybrid symbols anew, one way for each of the
+    /// step's `hybrid`; none changes to or from life. Everything else announced stays. The cost is set
+    /// again, and a staged tap payment that can pay none of it is dropped.
+    Announce {
+        halves: Vec<HybridPayment>,
     },
     Finish {
         undo_on_failure: bool,
@@ -810,6 +907,7 @@ impl PayAnswer {
             source,
             option: None,
             output: None,
+            takes: vec![],
         }
     }
     pub fn spending(&self) -> Option<&[GroupSpend]> {

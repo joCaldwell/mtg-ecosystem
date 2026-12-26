@@ -6,7 +6,6 @@
 //! - `declaration`: combat prompts, attacker/blocker requirements, and declaration refusal reasons.
 //! - `decline`: declining a move of an inspected card.
 //! - `menu`: short menu labels for activated abilities and instruction choices.
-//! - `nouns`: object and target filter descriptions in words.
 //! - `offers`: resolution selection prompts and optional/yes-no/payment offers.
 //! - `payment`: payment, mana, chosen-object cost, sacrifice, and mana-ability wording.
 //! - `replacement`: replacement, entry, anchor-word, merge-placement, and damage-replacement wording.
@@ -15,12 +14,13 @@
 
 use super::{identified_candidate_object, object_candidate_text};
 use crate::engine::{
-    Action, Answer, Candidate, CandidateLabel, CardKind, ChoiceGroup, Color, Decision,
-    DecisionContext, Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot,
-    SlotLabel, SlotRole, Viewer, Zone,
+    Action, Answer, Candidate, CandidateLabel, ChoiceGroup, Color, Decision, DecisionContext,
+    Frame, OrderDirection, PayFor, PlayerId, Reason, Rules, RulesTxn, Shape, Slot, SlotLabel,
+    SlotRole, Viewer, Zone,
 };
+use mtg_contracts::kir::nouns::{self, capital as title};
 use mtg_contracts::kir::{CounterKind, Declaration, Destination, Node};
-use mtg_view::{ChooseValueKind, keyword_name};
+use mtg_view::ChooseValueKind;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -29,7 +29,6 @@ mod choices;
 mod declaration;
 mod decline;
 mod menu;
-mod nouns;
 mod offers;
 mod payment;
 mod replacement;
@@ -55,24 +54,17 @@ pub(in crate::engine::decision_context) use replacement::{
     anchor_source, anchor_word, arranged_card, moved,
 };
 
-/// CR 608.2c, 614.1a: where a pending search or inspected pick is
-/// instructed to go, never the result after replacements (CR 903.9b's
-/// commander choice stays its own decision). A partial route (entry
-/// counters or effects, attacking, face down, another controller) is absent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PickRoute<'a> {
-    To(&'a Destination),
-    /// CR 701.23a: the split's chosen land enters tapped, the other goes to hand.
-    TappedRestHand,
-}
-
 impl RulesTxn {
+    /// CR 608.2c, 614.1a: where a pending search or inspected pick is
+    /// instructed to go, never the result after replacements (CR 903.9b's
+    /// commander choice stays its own decision). A partial route (entry
+    /// counters or effects, attacking, face down, another controller) is absent.
     #[cfg(feature = "testkit")]
     #[inline]
     pub(crate) fn pick_route<S: crate::engine::Space>(
         &self,
         reason: &Reason<S>,
-    ) -> Option<PickRoute<'_>> {
+    ) -> Option<&Destination> {
         pick_route_impl(self, reason)
     }
 }
@@ -81,7 +73,7 @@ impl RulesTxn {
 fn pick_route_impl<'txn, S: crate::engine::Space>(
     txn: &'txn RulesTxn,
     reason: &Reason<S>,
-) -> Option<PickRoute<'txn>> {
+) -> Option<&'txn Destination> {
     choices::pick_route(pending_node(txn), reason)
 }
 
@@ -99,27 +91,6 @@ fn counted(verb: &str, n: u32, noun: &str) -> String {
     format!("{verb} {n} {noun}{plural}")
 }
 
-fn title(text: &str) -> String {
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
-        None => String::new(),
-    }
-}
-
-fn kind_name(kind: &CardKind) -> &'static str {
-    match kind {
-        CardKind::Land => "land",
-        CardKind::Creature => "creature",
-        CardKind::Instant => "instant",
-        CardKind::Sorcery => "sorcery",
-        CardKind::Enchantment => "enchantment",
-        CardKind::Artifact => "artifact",
-        CardKind::Planeswalker => "planeswalker",
-        CardKind::Kindred => "kindred",
-    }
-}
-
 /// Two sentences for one detail line, or the one there is.
 fn both(first: Option<String>, then: Option<String>) -> Option<String> {
     match (first, then) {
@@ -128,13 +99,11 @@ fn both(first: Option<String>, then: Option<String>) -> Option<String> {
     }
 }
 
-fn counter_name(counter: &CounterKind) -> String {
-    match counter {
-        CounterKind::Named { name } => name.clone(),
-        CounterKind::Keyword { keyword } => keyword_name(*keyword),
-        CounterKind::PlusOnePlusOne => "+1/+1".into(),
-        CounterKind::MinusOneMinusOne => "−1/−1".into(),
-        _ => format!("{counter:?}").to_lowercase(),
+/// The kind in a sentence, a pair of numbers with its minus signs set.
+pub(in crate::engine) fn counter_name(counter: &CounterKind) -> String {
+    match counter.adds() {
+        Some(_) => counter.name().replace('-', "−"),
+        None => counter.name(),
     }
 }
 
@@ -412,14 +381,15 @@ fn dispatch_reason(
         | Discard
         | ResolveDiscard
         | OrderTriggers => turn::describe(txn, d, rules, ctx, n, name),
-        OptionalAttackCosts | Attackers | Blockers | AttackDestination | CombatDamage { .. } => {
-            declaration::describe_combat(txn, d, ctx, name)
-        }
+        OptionalAttackCosts
+        | Attackers
+        | Blockers
+        | AttackDestination { .. }
+        | CombatDamage { .. } => declaration::describe_combat(txn, d, ctx, name),
         OrderLibraryTop
         | OrderLibraryBottom
         | LibraryPartition { .. }
         | SearchLibrary
-        | SearchSplitBattlefield
         | OptionalEffect
         | OptionalResolution { .. }
         | ChooseForEach { .. }
@@ -480,7 +450,7 @@ fn overflow_prompt(reason: &Reason<Viewer>) -> &'static str {
         CombatDamage { .. } => "Assign combat damage",
         UntapStep { .. } => "Choose the next untap",
         StayTapped => "Keep it tapped?",
-        AttackDestination => "Choose what it attacks",
+        AttackDestination { .. } => "Choose what it attacks",
         ChosenObjectCost { .. } => "Choose what pays the cost",
         OptionalEffect => "Use this effect?",
         _ => "Choose cards",
@@ -497,7 +467,7 @@ pub(super) fn describe(
     let viewer = d.player;
     let frame = &txn.state.rules.frame;
     let node = pending_node(txn);
-    let caption = choices::route_text(choices::pick_route(node, &d.reason));
+    let caption = choices::pick_route(node, &d.reason).map(choices::destination);
     let slots: &[Slot] = match &d.shape {
         Shape::Pick { slots, .. } => slots,
         _ => &[],
@@ -583,7 +553,7 @@ pub(super) fn describe(
             picks: vec![vec![]; problem.rows.len()],
         }),
         Shape::Order { min: 0, .. } => {
-            empty = Some("Keep order");
+            empty = Some("Put none");
             Some(Answer::Order { order: vec![] })
         }
         _ => None,

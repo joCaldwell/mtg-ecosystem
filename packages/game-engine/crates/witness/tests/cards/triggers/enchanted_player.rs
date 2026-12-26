@@ -1,5 +1,6 @@
 //! CR 303.4m, 603.2, 113.7a: the Aura's player at observation and during continuous effects.
 use super::*;
+use mtg_sim::policy::{Policy, Strategy};
 
 #[test]
 fn enchanted_player() {
@@ -35,6 +36,13 @@ fn enchanted_player() {
             "0H Curse of Verbosity; 0B Island*3; 2B Grizzly Bears",
             "play 0 t=p1 pay=1,2,3; to_main 2; chk hand 2=1; atk 4->1; settle",
             "hand 0=1; hand 2=2",
+        ),
+        // CR 101.4, 508.3b: each opponent attacking that player.
+        (
+            &[record!(witness_only "b6689782-08d8-48e1-a05d-cd040dfe85bc")],
+            "0H Curse of Bounty; 0B Forest*2; 2B Grizzly Bears",
+            "play 0 t=p1 pay=1,2; to_main 2; atk 3->1; settle",
+            "tap 3=n; tap 1=y",
         ),
         (
             &[HOLD, HUNT, DISENCHANT],
@@ -72,4 +80,24 @@ fn enchanted_player() {
         }
         g.checked_recoverable();
     }
+}
+
+/// A Curse that only helps whoever attacks its player goes to an opponent.
+#[test]
+fn a_bot_curses_an_opponent() {
+    let mut g = setup(
+        &[record!("dc66dbed-f979-4ad1-b5f9-08538886167f")],
+        "0H Curse of Shallow Graves; 0B Swamp*3",
+    );
+    exec(&mut g, "cast 0");
+    let d = g.req();
+    assert!(matches!(d.reason, Reason::Targets { .. }));
+    let prepared = g.prepared.clone();
+    let answer = Strategy::new(&prepared.catalog, Policy::Develop)
+        .choose_with_game(&g.observe_seat(0), &g)
+        .unwrap();
+    let own = Candidate::Player {
+        player: PlayerId(0),
+    };
+    assert_ne!(answer, d.pick_one(&own).unwrap());
 }

@@ -14,14 +14,14 @@ use std::collections::BTreeSet;
 /// player. Replay proves exactly which destination the input chose.
 fn valid_attack_destination(
     txn: &RulesTxn,
-    defender: AttackDestination,
+    defender: &AttackDestination,
     attacker: &ObjectBefore,
 ) -> bool {
     let player = defender.defending_player();
     player != attacker.controller
         && txn.seating().has(player)
         && match defender {
-            AttackDestination::Player { .. } => true,
+            AttackDestination::Player { marks, .. } => marks.valid(true, |p| txn.seating().has(p)),
             AttackDestination::Planeswalker { object, .. } => {
                 object.card != attacker.object.card
                     && txn.state.rules.cards.contains_key(&object.card)
@@ -47,7 +47,7 @@ pub(super) fn validate_attack_declared(
     per_defender: bool,
 ) -> Result<bool, String> {
     let mut distinct = BTreeSet::new();
-    let group = attackers.first().map(|row| row.defender);
+    let group = attackers.first().map(|row| &row.defender);
     for DeclaredAttacker { attacker, defender } in attackers {
         txn.validate_fact_identity(attacker)?;
         // CR 508.1k: only the declaring player's actual creatures
@@ -56,8 +56,8 @@ pub(super) fn validate_attack_declared(
             || attacker.controller != player
             || !attacker.characteristics.has_type(CardKind::Creature)
             || !distinct.insert(attacker.object)
-            || (per_defender && Some(*defender) != group)
-            || !valid_attack_destination(txn, *defender, attacker)
+            || (per_defender && Some(defender) != group)
+            || !valid_attack_destination(txn, defender, attacker)
         {
             return Err("snapshot attack declaration member invariant".into());
         }
@@ -84,7 +84,7 @@ pub(super) fn validate_creature_attacked(
     pattern: &EventPattern,
     witness: &TriggerEventWitness,
     attacker: &ObjectBefore,
-    defender: AttackDestination,
+    defender: &AttackDestination,
 ) -> Result<bool, String> {
     let controller = players.you;
     // CR 603.3a: the controller of the attacking source at the
@@ -116,8 +116,9 @@ pub(super) fn validate_attacker_unblocked(
     source: Referents<'_>,
     players: PlayerView,
     pattern: &EventPattern,
+    witness: &TriggerEventWitness,
     attacker: &ObjectBefore,
-    defender: PlayerId,
+    defender: &AttackDestination,
     controller_at_match: PlayerId,
 ) -> Result<bool, String> {
     let controller = players.you;
@@ -126,10 +127,9 @@ pub(super) fn validate_attacker_unblocked(
     Ok(controller_at_match == controller
         && attacker.zone == Zone::Battlefield
         && attacker.characteristics.has_type(CardKind::Creature)
-        && txn.seating().has(defender)
+        && valid_attack_destination(txn, defender, attacker)
         && txn.seating().has(attacker.controller)
         && txn.seating().has(attacker.default_controller)
-        && defender != attacker.controller
         && source.controlled(attacker, controller)
         && txn
             .state
@@ -137,8 +137,7 @@ pub(super) fn validate_attacker_unblocked(
             .cards
             .get(&attacker.object.card)
             .is_some_and(|card| card.owner == attacker.owner)
-        && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
-            if holds(pred, Some(&branch_frozen(txn, attacker)), players, attacker.object, &branch_identity(source, attacker.object))))
+        && combatant_matched(txn, source, players, pattern, witness))
 }
 
 pub(super) fn validate_blocking_pair(

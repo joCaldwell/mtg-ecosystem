@@ -31,7 +31,7 @@ pub(super) use control::{
 pub(super) use exec::exchange_control::exchanged_control;
 pub(super) use exec::exchange_life::exchanged;
 pub(crate) use exec::library::EntryTerms;
-pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
+pub(super) use exec::library::{AttackingToken, EntryAnswer, EntryQuestion, EntryReveals};
 
 /// CR 400.7, 702.62a: exile counters belong to the proposed move. A
 /// replacement that changes its destination leaves no counters behind.
@@ -177,7 +177,6 @@ fn announcement_amount(
     let frame = Resolving {
         procedure: None,
         entrant_draw: None,
-        fight: None,
         condition_check: None,
         stack_id: entry.id,
         cursor: 0,
@@ -195,12 +194,6 @@ fn execute_kernel(
     node: Node,
     source_block: u32,
 ) -> Result<(), String> {
-    if matches!(node, Node::Do(Verb::CopyStackObject { .. })) {
-        return txn.begin_spell_copies(frame);
-    }
-    if matches!(node, Node::Do(Verb::RetargetStackObject { .. })) {
-        return txn.begin_retarget(frame);
-    }
     if let Node::Delayed { take, .. } = &node {
         txn.create_delayed_trigger(&frame, take)?;
         return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
@@ -212,31 +205,14 @@ fn execute_kernel(
     {
         return txn.move_resolving_spell(frame, source_block, to);
     }
-    if matches!(
+    // CR 608.2c, 603.7c: only a new continuous effect or rule begins here,
+    // and only when it reads nothing an earlier step did or the trigger took.
+    let installs = matches!(
         node,
-        Node::Do(
-            Verb::Attach { .. }
-                | Verb::AddMana { .. }
-                | Verb::GiveCounters { .. }
-                | Verb::RemovePlayerCounters { .. }
-                | Verb::RemoveCounters { .. }
-                | Verb::TransferCounters { .. }
-                | Verb::SetClassLevel { .. }
-                | Verb::DesignateObjects { .. }
-        )
-    ) || node.verb().is_some_and(Verb::is_evaluated)
-    {
-        return txn.begin_kernel_control(frame);
-    }
-    if !matches!(node, Node::Do(_)) {
-        return txn.begin_kernel_control(frame);
-    }
-    // CR 608.2c: only the control route reads what an earlier step did, but a
-    // fight finds its own fighters.
-    if frame.cursor > 0
-        && !matches!(node, Node::Do(Verb::Fight { .. }))
-        && mtg_contracts::kir::reads_past(&node)
-    {
+        Node::Do(Verb::Continuous(_) | Verb::InstallReplacement { .. } | Verb::InstallRule { .. })
+    );
+    let earlier = frame.cursor > 0 || txn.entry(frame.stack_id)?.kind.is_followup();
+    if !installs || earlier && mtg_contracts::kir::reads_past(&node) {
         return txn.begin_kernel_control(frame);
     }
     if let Node::Do(Verb::InstallReplacement { replacement, until }) = &node {
@@ -245,81 +221,10 @@ fn execute_kernel(
     if let Node::Do(Verb::InstallRule { rule, until }) = &node {
         return txn.kernel_install_rule(frame, rule, until, source_block);
     }
-    if let Node::Do(Verb::SetCombatRules {
-        affects,
-        rules,
-        until,
-    }) = &node
-    {
-        return txn.kernel_set_combat_rules(frame, affects, rules, until, source_block);
-    }
     if let Node::Do(verb @ Verb::Continuous(_)) = &node {
         return txn.kernel_continuous(frame, verb, source_block);
     }
-    let Node::Do(verb) = node else {
-        return Err("kernel control node has no audited executor".into());
-    };
-    match verb {
-        Verb::ReturnFromLinkedExile => {
-            txn.release_linked_exile(txn.entry(frame.stack_id)?.source_id()?);
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::SetDesignation {
-            designation,
-            holder,
-        } => {
-            txn.designate_player(&frame, designation, &holder)?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::CreateEmblem { ref player, .. } => {
-            txn.create_emblems(&frame, player, &verb)?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::GameResult { player, result } => {
-            txn.kernel_game_result(frame, &player, result, source_block)
-        }
-        Verb::ExchangeLife {
-            player,
-            object,
-            stat,
-        } => txn.kernel_exchange_life(frame, &player, &object, stat, source_block),
-        Verb::AddPhases { phases } => {
-            txn.add_phases(&phases);
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::AddTurns { player, count } => {
-            let players = txn.kernel_players(&frame, &player)?;
-            txn.add_turns(&players, count)?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::LoseMana { player } => {
-            let players = txn.kernel_players(&frame, &player)?;
-            let cause = txn.instruction_cause(&frame, source_block)?;
-            emptying::lose_all(txn, &players, cause)?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::Skip {
-            player,
-            what,
-            times,
-            during,
-        } => {
-            let players = txn.kernel_players(&frame, &player)?;
-            txn.add_skips(&players, (what, times, during))?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::SetDayNight { to } => {
-            let cause = txn.instruction_cause(&frame, source_block)?;
-            day_night::set(txn, to, cause)?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::EndTurn {} => {
-            txn.end_turn(&frame, source_block)?;
-            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
-        }
-        Verb::Fight { first, second } => txn.execute_fight(frame, &first, &second, source_block),
-        _ => Err("kernel verb has no audited executor".into()),
-    }
+    Err("kernel control node has no audited executor".into())
 }
 fn legal_kernel_object_targets(
     txn: &RulesTxn,
@@ -338,7 +243,12 @@ fn kernel_players(
     frame: &Resolving,
     player: &PlayerExpr,
 ) -> Result<Vec<PlayerId>, String> {
-    match control::denoted_players_in_frame(txn, frame, None, player)? {
+    // CR 608.2c: inside a choice or a loop, "that player" is the one it binds.
+    let players = match frame.procedure {
+        Some(link) => txn.procedure_players(link, player)?,
+        None => control::denoted_players_in_frame(txn, frame, None, player)?,
+    };
+    match players {
         mtg_contracts::kir::Resolved::Present(players) => Ok(players),
         mtg_contracts::kir::Resolved::Absent(_) => Ok(Vec::new()),
     }

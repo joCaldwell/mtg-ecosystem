@@ -112,6 +112,10 @@ pub(crate) trait Knows {
     fn targets(&self, _things: &[TargetKind]) -> Result<(), KirError> {
         unread("targets")
     }
+    /// CR 113.7: what the source of an ability is.
+    fn from(&self, _source: &Pred) -> bool {
+        false
+    }
     /// CR 607.2d: whether "none of these" may stand here, for a choice that
     /// was never made.
     fn unanswered(&self) -> bool {
@@ -148,24 +152,37 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             }
             return alternatives.iter().try_for_each(|is| terms(site, is, true));
         }
+        if let Atom::Not { is } = atom {
+            // A missing choice or number answers no, which a denial would
+            // make a yes.
+            let missing = is.reads_answer() || is.computed_bounds().next().is_some();
+            return match is.is_empty() || missing {
+                true => unread("negation"),
+                false => terms(site, is, true),
+            };
+        }
         if !atom.found_on().covers(site.here()) {
             return unread("fact its place lacks");
         }
         if !site.moment().supplies(atom.needs().settled) {
             return unread("fact a later layer changes");
         }
-        if atom.unreadable_attack() || site.closed(atom, part) {
+        // An effect gives these to a card as leave to cast or use it, which a
+        // reader of what the card has doesn't ask.
+        let given = matches!(atom, Atom::Keyword { keyword } if site.here().card && keyword.given_to_cards());
+        if atom.unreadable_attack() || given || site.closed(atom, part) {
             return unread("closed term");
         }
         let known = match atom {
             Atom::AnyType { kinds } => !kinds.is_empty(),
-            Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
+            Atom::Subtype { subtype } => !subtype.is_empty(),
             Atom::ControlledBy { player } => site.player(player),
             Atom::OwnedBy { player } | Atom::CommanderOf { player } => site.owner(player),
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => {
                 value.as_fixed().is_some()
+                    || value.described_stat().is_some()
                     || site.number(value)
                     || (atom.answer_read()).is_some_and(|(of, what)| site.answer(what, &of))
             }
@@ -185,14 +202,25 @@ fn terms(site: &impl Knows, is: &Pred, part: bool) -> Result<(), KirError> {
             Atom::History { query, value, .. } if !value.is_negative() => {
                 return site.history(query);
             }
+            // Its host's own facts, read with nothing of the asker's.
+            Atom::Attached { to } if !to.is_empty() => {
+                return described(&Plain::within(&ZoneExpr::Battlefield), to);
+            }
             Atom::Targets { things, .. } if !things.is_empty() => return site.targets(things),
-            Atom::ClassLevel {
-                cmp: Cmp::Exactly | Cmp::AtLeast,
-                level: 1..,
+            Atom::Marked {
+                name: MarkName::Level,
+                is:
+                    Some(MarkIs::Number {
+                        cmp: Cmp::Exactly | Cmp::AtLeast,
+                        number: 1..,
+                    }),
             } => site.level(),
-            // Told of an ability on the stack.
-            Atom::ClassLevel { .. }
-            | Atom::From { .. }
+            Atom::From { source } => site.from(source),
+            Atom::Marked {
+                name: MarkName::Level,
+                ..
+            }
+            | Atom::Attached { .. }
             | Atom::Targets { .. }
             | Atom::History { .. } => false,
             _ => true,
@@ -220,7 +248,7 @@ pub(crate) fn candidate_history(query: &HistoryQuery) -> Result<(), KirError> {
 impl Pred {
     /// Whether `test` holds of an object this names, besides the one it is
     /// asked of.
-    pub(crate) fn any_object(&self, test: &impl Fn(&Ref) -> bool) -> bool {
+    pub fn any_object(&self, test: &impl Fn(&Ref) -> bool) -> bool {
         self.0.iter().any(|atom| match atom {
             Atom::Is { object } | Atom::IsNot { object } => test(object),
             Atom::SharesValue {
@@ -228,13 +256,20 @@ impl Pred {
                 ..
             } => test(object),
             Atom::SharesValue {
-                set: SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter },
+                set:
+                    SetExpr::Matching { filter, .. }
+                    | SetExpr::Past {
+                        of: Past::Linked { .. },
+                        filter,
+                        ..
+                    },
                 ..
             } => filter.any_object(test),
             Atom::Power { value, .. }
             | Atom::Toughness { value, .. }
             | Atom::ManaValue { value, .. } => value.any_ask(|ask| ask.names_missing(test)),
             Atom::AnyOf { alternatives } => alternatives.iter().any(|is| is.any_object(test)),
+            Atom::Not { is } | Atom::Attached { to: is } => is.any_object(test),
             atom => atom.relation().is_some_and(|(_, other)| test(other)),
         })
     }
@@ -244,13 +279,16 @@ impl Ask<'_> {
     /// Whether `test` holds of an object this names.
     pub(crate) fn names_missing(self, test: &impl Fn(&Ref) -> bool) -> bool {
         match self {
-            Self::Things { set, .. } => match set {
+            Self::Things { set, .. } => set.parts().iter().any(|part| match part {
                 SetExpr::One { object } => test(object),
-                SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter } => {
-                    filter.any_object(test)
-                }
+                SetExpr::Matching { filter, .. }
+                | SetExpr::Past {
+                    of: Past::Linked { .. },
+                    filter,
+                    ..
+                } => filter.any_object(test),
                 _ => false,
-            },
+            }),
             // CR 702.30a: its controller may no longer be that player.
             Self::Thing {
                 fact: OfThing::Upkeeps(_),
@@ -292,8 +330,8 @@ impl Knows for Plain {
     fn player(&self, player: &PlayerExpr) -> bool {
         self.players && everyone(player)
     }
-    // A card's keywords are read in no hidden zone.
+    // Printed characteristics alone say no keyword.
     fn closed(&self, atom: &Atom, _part: bool) -> bool {
-        !self.players && matches!(atom, Atom::Keyword { .. } | Atom::NotKeyword { .. })
+        !self.players && matches!(atom, Atom::Keyword { .. })
     }
 }

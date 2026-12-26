@@ -8,8 +8,8 @@ import type { EffectContext } from "./effects.ts";
 import { parseBeholdEffect } from "./behold.ts";
 import { parseVoteStep } from "./votes.ts";
 import { parseUnlockDoor } from "./rooms.ts";
-import { parseCount, parseDuration, parseEqualTo, isPluralPlayerRef, parseObjectRef, parsePlayerRef } from "./refs.ts";
-import { parseOpponentUnit } from "./player-counts.ts";
+import { parseCount, parseDuration, parseEqualTo, parseObjectRef, parsePlayerRef, targetSelectionProvenance } from "./refs.ts";
+import { parseUnit } from "./units.ts";
 
 const ROLES: Readonly<Record<string, RoleName>> = {
   cursed: "Cursed", monster: "Monster", royal: "Royal", sorcerer: "Sorcerer",
@@ -133,7 +133,7 @@ function parseRepeatableAction(c: Cursor, ctx: EffectContext): Effect[] | null {
       let times: Amount | null | undefined = again ? { amount: "fixed", value: 2 } as const : additional ? undefined : parseTimes(c, true);
       // "investigate once for each opponent who …": the action happens once per
       // counted player, which is that many times (CR 701.16a).
-      if (times === null) times = c.attempt(c => c.word("once") !== null && c.words("for", "each") ? parseOpponentUnit(c, { parsePlayerRef, isPluralPlayerRef }) : null);
+      if (times === null) times = c.attempt(c => c.word("once") !== null && c.words("for", "each") ? parseUnit(c) : null);
       // "investigate once for each X" is "investigate for each X" (CR 701.16a
       // repeated per matching object); the per-object rider is attached later.
       const once = !times && c.attempt(c => (c.word("once") !== null && c.isWord("for") ? true : null)) === true;
@@ -176,9 +176,14 @@ function parseIncubate(c: Cursor, ctx: EffectContext): Effect[] | null {
 function parseEarthbend(c: Cursor, ctx: EffectContext): Effect[] | null {
   const who = parseActorPhrase(c, ctx, ["earthbend"], ["earthbends"]);
   if (!who || who.player !== "you") return null;
+  // The keyword's own word announces its target (CR 601.2c).
+  const action = c.peek(-1);
   const amount = parseCount(c);
   if (!amount) return null;
-  const what: ObjectRef = { ref: "target", filter: { types: ["land"], control: "you" }, count: { amount: "fixed", value: 1 } };
+  const what: ObjectRef = {
+    ref: "target", filter: { types: ["land"], control: "you" }, count: { amount: "fixed", value: 1 },
+    ...targetSelectionProvenance(action),
+  };
   return [{ effect: "earthbend", who, amount, what }];
 }
 

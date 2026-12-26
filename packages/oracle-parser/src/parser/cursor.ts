@@ -27,7 +27,7 @@ const PARSER_FRAME = /^\s*at (?:async )?(?:[\w$<>.]+\.)?([\w$]+) \(.*\/parser\/(
 
 export class Cursor {
   private position = 0;
-  readonly printed?: PrintedCapture;
+  readonly printed: PrintedCapture | undefined;
   private readonly writes: { position: number; start: number; end: number }[] = [];
 
   get pos(): number { return this.position; }
@@ -121,6 +121,16 @@ export class Cursor {
     }
   }
 
+  /** Attribute a completing clause to `node`, which may have been rebuilt
+   * and so carry no production of its own. */
+  complete(node: object, tokens: readonly Token[]): void {
+    if (!this.printed) return;
+    if (this.printed.origin(node)) return this.foldTokens(node, tokens);
+    const checkpoint = this.printed.checkpoint();
+    this.printed.hull(node, tokens);
+    this.noteWrite(checkpoint);
+  }
+
   foldOrigin(node: object, clause: object): void {
     if (this.printed) {
       const checkpoint = this.printed.checkpoint();
@@ -149,7 +159,7 @@ export class Cursor {
     const proof = this.printed && previous?.player === "you" && Object.keys(previous).length === 1
       ? this.printed.proof(previous) : undefined;
     if (proof) for (let i = this.pos - 1; i >= 0; i--) {
-      const token = this.tokens[i];
+      const token = this.tokens[i]!;
       if (token.kind === "punct" && token.value === ".") break;
       const at = this.printed!.occurrence(token);
       if (at && proof.some(({ line, index }) => line === at.line && index === at.index))

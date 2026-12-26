@@ -6,7 +6,7 @@ use mtg_contracts::{
 };
 
 use super::super::super::Task;
-use super::super::{ResultObject, StepResult};
+use super::super::{ResultObject, StepResult, movement::origins::one_present};
 use crate::engine::{
     BatchCause, CounterAmount, EventGroup, InstructionOutcome, ObjectId, ProposedEvent, Quantity,
     RulesTxn, TokenCreationSpec, Zone, resolution_triggers, tokens,
@@ -30,11 +30,12 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
         tapped,
         attacking,
         counters,
+        attached,
     } = operands
     else {
         return Err("expected token creation operands".into());
     };
-    let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+    let source = txn.entry(txn.kernel_root()?.stack_id)?.source;
     let members = txn.player_action_members(task)?;
     let mut wave = TokenCreations {
         events: vec![],
@@ -45,6 +46,14 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
             return Ok(false);
         };
         let attack = txn.evaluated_entry_attack(reader, attacking)?;
+        // CR 303.4i: attached to nothing, an Aura token isn't created.
+        let host = match attached {
+            Some(host) => match one_present(txn, reader, host)? {
+                Some(host) => Some(host),
+                None => return Ok(true),
+            },
+            None => None,
+        };
         let mut given = Vec::new();
         for entry in counters {
             // CR 107.1b, 107.2: a number below zero, or none, is zero.
@@ -84,6 +93,7 @@ pub(in crate::engine::kir::control::evaluated) fn token_creations(
                     tapped,
                     attacking: attack,
                     counters: given.clone(),
+                    attached: host,
                 });
             }
         }
@@ -127,7 +137,7 @@ fn validate_token_group(
     let (Node::Do(verb), block) = txn.node_at(task)? else {
         return Err("missing creation verb".into());
     };
-    let (_, operands) = verb.evaluated().ok_or("missing creation operands")?;
+    let (_, operands) = verb.row().evaluated.ok_or("missing creation operands")?;
     let frame = txn.kernel_root()?;
     let payer = txn.entry(frame.stack_id)?.controller;
     let wave = token_creations(txn, task, operands)?.ok_or("absent creation operands")?;
@@ -349,10 +359,10 @@ pub(in crate::engine::kir::control::evaluated) fn perform_card_copies(
                 card,
                 controller,
                 tokens::TokenIdentity {
-                    source,
+                    source: Some(source),
                     origin: Some(tokens::TokenOrigin {
                         stack_id,
-                        key: program_key,
+                        key: crate::engine::emblems::ProgramKey::Face(program_key),
                         instruction: cursor,
                         path: task.path.clone(),
                     }),

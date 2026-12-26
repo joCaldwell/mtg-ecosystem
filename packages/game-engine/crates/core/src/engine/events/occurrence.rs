@@ -1,5 +1,5 @@
 use super::*;
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 
 impl RulesTxn {
     #[inline]
@@ -114,9 +114,13 @@ fn apply_occurrence_leaf(
         }
     }
     let actual = match proposed {
-        ProposedEvent::SetClassLevel { .. } | ProposedEvent::DesignateObject { .. } => {
-            designations::apply_designation(_txn, proposed, authority)?
-        }
+        ProposedEvent::Mark { holder, mark, by } => marks::apply(_txn, *holder, *mark, *by)?,
+        ProposedEvent::Unmark { holder, mark, .. } => marks::lose(_txn, *holder, mark)?,
+        ProposedEvent::MarkExiled {
+            object,
+            designation,
+            ..
+        } => marks::apply_exiled(_txn, *object, *designation)?,
         ProposedEvent::CompleteAction { completion }
             if matches!(**completion, CompletedAction::Paid { .. }) =>
         {
@@ -146,6 +150,25 @@ fn apply_occurrence_leaf(
                 player: Some(completion.player()),
                 keyword_action: Some(action),
                 completion: Some(completion.clone()),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::Venture {
+            player,
+            destination,
+        } => {
+            crate::engine::dungeons::enter(_txn, *player, *destination)?;
+            EventFacts {
+                player: Some(*player),
+                keyword_action: Some(mtg_contracts::kir::KeywordAction::Venture),
+                ..Default::default()
+            }
+        }
+        ProposedEvent::CompleteDungeon { player, dungeon } => {
+            crate::engine::dungeons::complete(_txn, *player, *dungeon)?;
+            EventFacts {
+                player: Some(*player),
+                keyword_action: Some(mtg_contracts::kir::KeywordAction::CompleteDungeon),
                 ..Default::default()
             }
         }
@@ -180,15 +203,14 @@ fn apply_occurrence_leaf(
         } => {
             _txn.apply_library_partition(*player, looked, top, selected, *destination, movement)?
         }
-        ProposedEvent::ShuffleLibrary { player } => _txn.apply_library_shuffle(*player, None)?,
-        ProposedEvent::ShuffleLibraryToTop { player, found } => {
-            _txn.apply_library_shuffle(*player, *found)?
+        ProposedEvent::ShuffleLibrary { player, except } => {
+            _txn.apply_library_shuffle(*player, except)?
         }
-        ProposedEvent::RevealFound {
+        ProposedEvent::RevealFromHand {
             player,
             objects,
             source,
-        } => _txn.apply_found_reveal(*player, objects, *source)?,
+        } => _txn.apply_hand_reveal(*player, objects, *source)?,
         ProposedEvent::Attach { object, target } => {
             let prior = entry_state.unwrap_or(_txn);
             let current = prior.current(*object)?;
@@ -218,6 +240,7 @@ fn apply_occurrence_leaf(
                 return Err("invalid attachment event".into());
             }
             let previous = current.attached_to;
+            let reconfigures = target.is_some() && attachments::reconfigures(prior, *object)?;
             let target = target.map(AttachmentHost::Object);
             let rank = prior.apnap_rank(current.controller);
             let allocation = if previous != target && target.is_some() {
@@ -234,6 +257,8 @@ fn apply_occurrence_leaf(
                 o.attached_to = target;
                 // CR 702.103f.
                 o.bestowed &= target.is_some();
+                // CR 702.151b.
+                o.reconfigured = target.is_some() && reconfigures;
                 o.attachment_timestamp = allocation;
                 if let Some(timestamp) = allocation {
                     o.keyword_timestamp = Some(timestamp);
@@ -376,12 +401,13 @@ fn apply_occurrence_leaf(
             tapped,
             attacking,
             counters,
+            attached,
         } => _txn.apply_token_creation(
             *controller,
             *source,
             *count,
             spec,
-            (*tapped, *attacking, counters),
+            (*tapped, *attacking, counters, *attached),
             entry_state,
         )?,
         event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {
@@ -439,7 +465,7 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
-        ProposedEvent::CounterStackObject { target, .. } => {
+        ProposedEvent::CounterStackObject { target, to, .. } => {
             if !matches!(authority, BatchAuthority::CounterStackObject) {
                 return Err("counter requires authenticated resolution".into());
             }
@@ -467,24 +493,17 @@ fn apply_occurrence_leaf(
             }
             let spell = entry.kind.is_spell();
             let source = entry.source;
-            let movement = if spell {
+            let (movement, library) = if spell {
                 let source = entry.source_id()?;
-                let owner = _txn
-                    .state
-                    .rules
-                    .cards
-                    .get(&source.card)
-                    .ok_or("missing countered spell physical card")?
-                    .owner;
-                let destination = Zone::Graveyard { owner };
+                let to = to
+                    .as_ref()
+                    .unwrap_or(&mtg_contracts::kir::Destination::OwnerGraveyard);
                 let EventFacts {
                     movement: Some(movement),
+                    library,
                     ..
                 } = _txn.apply_occurrence_leaf(
-                    &ProposedEvent::Move {
-                        object: source,
-                        destination,
-                    },
+                    &_txn.moving_event(source, to)?,
                     before,
                     authority,
                     movement,
@@ -492,15 +511,16 @@ fn apply_occurrence_leaf(
                 else {
                     return Err("missing countered spell movement".into());
                 };
-                Some(movement)
+                (Some(movement), library)
             } else {
-                None
+                (None, None)
             };
             // CR 608.2m: if the counter names the resolving spell,
             // its instruction still owns the detached invocation.
             _txn.unstack(index)?;
             EventFacts {
                 movement,
+                library,
                 stack: Some(StackChange {
                     target: *target,
                     source,
@@ -688,7 +708,7 @@ fn apply_occurrence_leaf(
         ProposedEvent::Lose { player, reason } => {
             // CR 104.3: the wave left out every player who can't lose.
             if !_txn.is_live(*player)
-                || _txn.player_restricted(*player, PlayerAction::LoseGame)?
+                || _txn.player_restricted(*player, Deed::LoseGame)?
                 || match reason {
                     // The singleton instruction and target were checked at the
                     // batch boundary before any occurrence could change state.
@@ -791,6 +811,10 @@ fn apply_occurrence_leaf(
             }
             // CR 121.6a-b, 614.11: replace each attempt, even with an
             // empty library. The caller drains child draws before siblings.
+            // CR 121.3, 614.17c: a draw that can't happen isn't replaced.
+            if _txn.draws_left(*player)? == Some(Quantity::zero()) {
+                return Ok(EventFacts::default());
+            }
             let card = _txn.top_library_card(*player);
             let settled = replacement::replace_draw(_txn, *player, inherited);
             let settled = _txn.defer_replacement(settled)?;
@@ -926,99 +950,8 @@ fn apply_occurrence_leaf(
             spell,
             over,
         } => merge::apply(_txn, *object, *spell, *over, movement)?,
-        // CR 701.27a, 708.8, 712.15: the same permanent changes face.
-        // CR 613.7f-g,m: both operations refresh its keyword timestamp.
         ProposedEvent::ChangeFace { object, change, .. } => {
-            let prior = _txn.current(*object)?;
-            if !prior.present_on_battlefield() {
-                return Err("face change requires a present permanent".into());
-            }
-            let definition = _txn.physical_definition(object.card)?;
-            let (turns, megamorph) = match change {
-                FaceChange::OtherPrintedFace => {
-                    let turns = faces::turned(_txn, prior)?;
-                    (turns.ok_or("invalid other printed face")?, false)
-                }
-                // CR 702.37b, 701.40b: only a paid megamorph cost puts its
-                // counter; a manifested creature card can turn up for its
-                // mana cost.
-                FaceChange::RevealFront => {
-                    if prior.face_down.is_none() || !object.face.is_front() {
-                        return Err("invalid turn face up event".into());
-                    }
-                    let megamorph = match movement.face_up {
-                        Some(mtg_view::FaceUpRoute::Morph) => {
-                            definition
-                                .face_down
-                                .as_ref()
-                                .ok_or("revealing a card without morph")?
-                                .kind
-                                == FaceDownKind::Megamorph
-                        }
-                        Some(mtg_view::FaceUpRoute::ManaCost)
-                            if prior.face_down.is_some_and(|origin| {
-                                origin.mana_turn_up(&definition.characteristics)
-                            }) =>
-                        {
-                            false
-                        }
-                        _ => return Err("turning face up without its permission".into()),
-                    };
-                    (prior.transforms, megamorph)
-                }
-            };
-            // CR 614.1e, 614.16, 702.37b: the megamorph counter is put
-            // as the permanent turns face up. The prospective face
-            // determines whether it is a creature.
-            let controller = prior.controller;
-            let application = if megamorph {
-                let mut face_up = _txn.fork();
-                face_up
-                    .rules_mut()
-                    .objects
-                    .get_mut(&object.card)
-                    .ok_or("missing face-down object")?
-                    .face_down = None;
-                let application = _txn.replace_quantity(
-                    replacement::QuantityMember::Counters {
-                        holder: TargetEntity::Object { object: *object },
-                        controller: Some(controller),
-                        placer: movement.placer,
-                        counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
-                        shown: Some(*object),
-                        damage_source: None,
-                        seen: Some(&face_up),
-                    },
-                    &Quantity::from(1),
-                    true,
-                );
-                Some(_txn.defer_replacement(application)?)
-            } else {
-                None
-            };
-            let rank = _txn.apnap_rank(controller);
-            let timestamp = _txn.allocate_timestamp(movement.prior)?;
-            let permanent = _txn
-                .rules_mut()
-                .objects
-                .get_mut(&object.card)
-                .ok_or("missing face-change object")?;
-            permanent.transforms = turns;
-            permanent.face_down = None;
-            permanent.keyword_timestamp = Some(timestamp);
-            permanent.keyword_rank = rank;
-            if let Some(application) = application {
-                permanent.plus_one_counters.add(&application.amount);
-                _txn.record_quantity(application);
-            }
-            // CR 506.4: a permanent that stops being a creature leaves combat.
-            if !_txn.is_battlefield_creature(*object)? {
-                combat::remove_creature_from_combat(_txn, *object);
-            }
-            EventFacts {
-                object: Some(*object),
-                ..Default::default()
-            }
+            change_face(_txn, *object, *change, movement)?
         }
         // CR 702.26b: every selected member is a present permanent; the
         // instruction dropped any that were not.
@@ -1123,9 +1056,6 @@ fn apply_occurrence_leaf(
             for library in _txn.rules_mut().libraries.values_mut() {
                 library.retain(|c| *c != object.card);
             }
-            _txn.rules_mut()
-                .mana_ability_uses
-                .retain(|k| k.source != *object);
             _txn.rules_mut()
                 .activation_uses
                 .retain(|k| k.source != *object);
@@ -1240,4 +1170,125 @@ fn apply_occurrence_leaf(
     };
     _txn.update_library_position_memory(proposed, &actual);
     Ok(actual)
+}
+
+/// CR 701.27a, 708.2a, 708.8, 712.15: the same permanent changes face. CR
+/// 613.7f-g,m: each way refreshes its keyword timestamp.
+fn change_face(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    change: FaceChange,
+    movement: MoveContext<'_>,
+) -> Result<EventFacts, String> {
+    let prior = txn.current(object)?;
+    if !prior.present_on_battlefield() {
+        return Err("face change requires a present permanent".into());
+    }
+    let controller = prior.controller;
+    let mut turns = prior.transforms;
+    let mut counters = vec![];
+    match change {
+        FaceChange::OtherPrintedFace => {
+            turns = faces::turned(txn, prior)?.ok_or("invalid other printed face")?;
+        }
+        FaceChange::TurnUp => {
+            // CR 702.37e, 701.40b: a special action has its own permission.
+            let paid = match movement.face_up {
+                Some(FaceUpRoute::ManaCost) => {
+                    let front = &txn.physical_definition(object.card)?.characteristics;
+                    (prior.face_down).is_some_and(|origin| origin.mana_turn_up(front))
+                }
+                _ => true,
+            };
+            if !paid || !object.face.is_front() || !face_down::turns_up(txn, prior)? {
+                return Err("invalid turn face up event".into());
+            }
+            counters = turn_up_counters(txn, object, movement)?;
+        }
+        FaceChange::TurnDown { origin } => {
+            if !face_down::turns_down(txn, prior)? || origin.definition(txn).is_err() {
+                return Err("invalid turn face down event".into());
+            }
+        }
+    }
+    let rank = txn.apnap_rank(controller);
+    let timestamp = txn.allocate_timestamp(movement.prior)?;
+    match change {
+        FaceChange::OtherPrintedFace => {}
+        FaceChange::TurnUp => face_down::show_front(txn, object)?,
+        FaceChange::TurnDown { origin } => face_down::hide_front(txn, object, origin)?,
+    }
+    let permanent =
+        (txn.rules_mut().objects.get_mut(&object.card)).ok_or("missing face-change object")?;
+    permanent.transforms = turns;
+    permanent.keyword_timestamp = Some(timestamp);
+    permanent.keyword_rank = rank;
+    if !counters.is_empty() {
+        let placements = (counters.into_iter())
+            .map(|application| counter_placement::SettledCounterPlacement {
+                placer: movement.placer,
+                application,
+            })
+            .collect();
+        txn.settle_counter_placement(object, placements, movement.prior)?;
+    }
+    // CR 506.4: a permanent that stops being a creature leaves combat.
+    if !txn.is_battlefield_creature(object)? {
+        combat::remove_creature_from_combat(txn, object);
+    }
+    Ok(EventFacts {
+        object: Some(object),
+        ..Default::default()
+    })
+}
+
+/// CR 614.1e, 614.16, 702.37b, 708.11: the counters put on `object` as it
+/// turns face up, one placement of each kind. The prospective face says what
+/// they are and whether it is a creature.
+fn turn_up_counters(
+    txn: &mut RulesTxn,
+    object: ObjectId,
+    movement: MoveContext<'_>,
+) -> Result<Vec<replacement::QuantityApplication>, String> {
+    use mtg_contracts::kir::CounterKind;
+    let face_up = face_down::as_face_up(txn, object)?;
+    let holder = face_up.current(object)?;
+    let controller = holder.controller;
+    let definition = face_up.copiable_definition(object)?;
+    let mut counters = BTreeMap::<CounterKind, Quantity>::new();
+    // CR 702.37b: only a paid megamorph cost puts its counter.
+    if movement.face_up == Some(FaceUpRoute::Morph) {
+        let ability = (definition.face_down.as_ref()).ok_or("turning up a card without morph")?;
+        if ability.kind == FaceDownKind::Megamorph {
+            counters.insert(CounterKind::PlusOnePlusOne, Quantity::from(1));
+        }
+    }
+    if !face_up.printed_abilities_lost(object)? {
+        for ability in &definition.static_abilities {
+            if let StaticEffect::TurnsUpWithCounters { kind, amount } = &ability.effect {
+                let count =
+                    Binder::holding(holder, effects::ReadAt::Now).amount(&face_up, amount)?;
+                counters.entry(kind.clone()).or_default().add(&count);
+            }
+        }
+    }
+    counters.retain(|_, count| *count > Quantity::zero());
+    (counters.iter())
+        .map(|(counter, count)| {
+            let application = txn.replace_quantity(
+                replacement::QuantityMember::Counters {
+                    holder: TargetEntity::Object { object },
+                    controller: Some(controller),
+                    placer: movement.placer,
+                    counter,
+                    shown: Some(object),
+                    damage_source: None,
+                    seen: Some(&face_up),
+                },
+                count,
+                true,
+            );
+            txn.defer_replacement(application)
+        })
+        .collect()
 }

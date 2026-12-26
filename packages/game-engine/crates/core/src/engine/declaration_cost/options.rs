@@ -6,6 +6,7 @@ use mtg_contracts::kir::KeywordAction;
 
 /// A chosen attacker its controller may exert, and its static ability that
 /// offers it.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AttackOffer {
@@ -160,16 +161,8 @@ fn apply_paid_action(
         return Err("unbound paid action".into());
     }
     if *action == KeywordAction::Exert {
-        let players = &mut txn
-            .rules_mut()
-            .objects
-            .get_mut(&object.card)
-            .ok_or("missing exerted creature")?
-            .designations
-            .exerted;
-        if let Err(at) = players.binary_search(&player) {
-            players.insert(at, player);
-        }
+        let exerted = Mark::by(MarkName::Exerted, player);
+        marks::give(txn, AttachmentHost::Object(object), exerted)?;
     }
     Ok(EventFacts {
         player: Some(player),

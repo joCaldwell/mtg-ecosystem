@@ -102,9 +102,9 @@ fn offer(txn: &RulesTxn, task: &Task, choice: &Choice<'_>, asked: Asked) -> Resu
             kind: ValueDomain::CounterKind,
         } => ask(!task.movable_kinds(txn)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Offer::Ask,
-        ChoiceDomain::Instructions { .. } => {
-            ask(!txn.possible_options(task, choice.domain)?.is_empty())
-        }
+        ChoiceDomain::Instructions { .. } => ask(!txn
+            .possible_options(task, choice.domain, Some(asked.by))?
+            .is_empty()),
         // CR 700.3d: either pile may be empty; only when both are is there
         // nothing to choose.
         ChoiceDomain::Pile { set, .. } => {
@@ -223,8 +223,8 @@ fn parts(
         }
         ChoiceDomain::Objects {
             set,
-            minimum,
-            maximum,
+            together: None,
+            ..
         } => {
             let mut candidates = txn.control_objects(&probe, set)?;
             // CR 701.38a: the options are those the vote began with.
@@ -234,17 +234,12 @@ fn parts(
             {
                 candidates.retain(|object| txn.voted_objects(vote).contains(object));
             }
-            let min = txn.amount(&probe, minimum)?;
-            let max = txn.amount(&probe, maximum)?;
-            if min.is_negative() || max < min {
-                return Err("invalid kernel choice bounds".into());
-            }
-            let minimum = capped(&min, candidates.len());
+            let (minimum, maximum) = finding::pick_bounds(txn, &probe, choice.domain, &candidates)?;
             parts.push(Part {
                 kind: None,
                 hidden: hidden_pick(txn, &probe, set, candidates.len(), minimum)?,
                 minimum,
-                maximum: capped(&max, candidates.len()),
+                maximum,
                 candidates,
             });
         }
@@ -585,9 +580,12 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
     {
         txn.keep_choice(source, link, answer.clone(), choice.chooser.is_secret());
     }
-    // What each chose in secret is shown once all have chosen.
-    if choice.keep.is_none() && choice.chooser.is_secret() {
-        publish::table_events::choices_revealed(txn, &answers);
+    // What each chose in secret is shown once all have chosen; one a
+    // permanent keeps stays secret. Ballots and each "you may" are told as
+    // they are given.
+    let secretly = choice.chooser.is_secret();
+    if !(secretly && choice.keep.is_some()) && vote.is_none() && !choice.yes_or_no() {
+        publish::table_events::choices_made(txn, secretly, &answers);
     }
     let mut child = task.child(0);
     let picked: Vec<_> = (answers.iter())
@@ -601,6 +599,7 @@ fn finish(txn: &mut RulesTxn, mut task: Task, choice: &Choice<'_>) -> Result<(),
         binding = Binding::Inspected {
             cards: picked,
             shown_to: *shown_to,
+            searched: false,
         };
     }
     child.bindings.insert(choice.var, binding);
@@ -679,7 +678,10 @@ fn picked(
                 return Err("expected an instruction option".into());
             };
             // CR 608.2d: the answer is one of the options offered.
-            if !txn.possible_options(task, choice.domain)?.contains(&index) {
+            if !txn
+                .possible_options(task, choice.domain, Some(asked.by))?
+                .contains(&index)
+            {
                 return Err("instruction option not possible".into());
             }
             Ok(Picked::Option(u32::from(index)))
@@ -689,7 +691,7 @@ fn picked(
                 return Err("expected one of the piles".into());
             };
             let [first, second] = txn.piles(task, choice.domain)?;
-            if matches!(set, SetExpr::Revealed { .. })
+            if set.shown_cards().is_some()
                 && let Some(events) = &mut txn.table_events
             {
                 events.push(publish::table_events::Beat::PileChosen(asked.by, index));
@@ -763,7 +765,8 @@ pub(super) fn request(
         return Err("missing choice".into());
     };
     let asked = *remaining.first().ok_or("missing member")?;
-    let choice = choice(txn.node_at(task)?.0)?;
+    let node = txn.node_at(task)?.0;
+    let choice = choice(node)?;
     let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
     match choice.domain {
         ChoiceDomain::Value { .. }
@@ -828,9 +831,12 @@ pub(super) fn request(
     Ok(Some(
         txn.decision(
             player,
-            Reason::ChooseForEach {
-                member: asked.for_,
-                types: parts.iter().filter_map(|part| part.kind).collect(),
+            match task.finds(node) {
+                true => Reason::SearchLibrary,
+                false => Reason::ChooseForEach {
+                    member: asked.for_,
+                    types: parts.iter().filter_map(|part| part.kind).collect(),
+                },
             },
             offered
                 .into_iter()
@@ -914,6 +920,22 @@ pub(super) fn validate(txn: &RulesTxn, task: &Task, node: &Node) -> Result<(), S
             && fits(answer, choice.domain)
     }) {
         return invalid();
+    }
+    // CR 701.23a: each searcher found no more than they could, among their own.
+    if let ChoiceDomain::Objects { set, maximum, .. } = choice.domain
+        && task.searched(set).is_some()
+    {
+        for (answer, asked) in (answers.iter())
+            .filter_map(|answer| Some((answer, done.iter().find(|a| a.for_ == answer.for_)?)))
+            .filter(|(answer, _)| txn.is_live(answer.for_))
+        {
+            let (found, probe) = (answer.picked.objects(), asking(task, &choice, *asked));
+            let there = txn.control_objects(&probe, set)?;
+            let most = super::execution::capped(&txn.amount(&probe, maximum)?, there.len());
+            if found.len() > most || !found.iter().all(|card| there.contains(card)) {
+                return invalid();
+            }
+        }
     }
     match (vote, choice.domain) {
         (None, _) if !choice.vote() => Ok(()),

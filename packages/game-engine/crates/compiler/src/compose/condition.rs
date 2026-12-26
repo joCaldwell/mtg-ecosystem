@@ -14,10 +14,10 @@ pub(crate) use board::status_atom;
 mod players;
 
 use super::*;
+use crate::operands::{Printed, Thing};
 use kir::{Atom, Cmp, Cond};
 
-pub(super) use players::another_opponent;
-pub(crate) use players::{of_choice, who};
+pub(crate) use players::{Whom, of_choice, of_member};
 
 /// The block's resolution of a printed player path.
 pub(crate) type PlayerAt<'a> = dyn Fn(&str) -> Result<Option<PlayerExpr>, Failure> + 'a;
@@ -30,40 +30,20 @@ pub(crate) type SetAt<'a> =
 /// CR 109.5, 201.5, 404.2 and 613: trigger and activation conditions count
 /// permanents as they are now or cards in the ability controller's graveyard.
 /// Their condition checker bounds the predicates the readers can evaluate.
-pub(super) fn public_set(
+pub(crate) fn public_set(
     filter: &ast::ObjectFilter,
     you: &PlayerExpr,
     controller: Option<PlayerExpr>,
-    reject: impl Fn() -> Failure,
+    vars: &VarIds,
 ) -> Result<kir::SetExpr, Failure> {
     // CR 607.2a: the cards exiled with the condition's own source.
     if controller.is_none()
-        && let Some(set) = super::linked_exile::counted(filter)?
+        && let Some(set) = super::links::counted(filter)?
     {
         return Ok(set);
     }
-    let printed = filter;
-    let mut filter = printed.clone();
-    let zone =
-        crate::operands::counted_zone(filter.zone.take().as_deref(), you, controller.clone())?;
-    if zone != kir::ZoneExpr::Battlefield {
-        if zone.hidden() && present_fields(&filter) != ["cls"] {
-            return Err(reject());
-        }
-        return Ok(kir::SetExpr::Matching {
-            zone,
-            filter: lower_card_filter(&filter)?,
-        });
-    }
-    if controller.is_some() && filter.control.is_some() {
-        return Err(reject());
-    }
-    let filter = crate::references::copied(printed, filter);
-    let mut filter = lower_permanent_filter(&filter, you)?;
-    if let Some(player) = controller {
-        filter.0.push(Atom::ControlledBy { player });
-    }
-    Ok(kir::SetExpr::battlefield(filter))
+    let at = Printed::by(you.clone()).naming(vars);
+    crate::operands::held(filter, controller, at)
 }
 
 /// CR 608.2c, 608.2h: the object a printed mention at a path names, where
@@ -124,7 +104,7 @@ pub(crate) struct Site<'a> {
     pub(crate) asker: Option<kir::Asker<'a>>,
     pub(crate) leaf: Option<&'a LeafAt<'a>>,
     /// The ability's bound-variable ids.
-    pub(crate) vars: &'a VarIds,
+    pub(crate) vars: &'a VarIds<'a>,
     /// CR 508.5: "defending player", in a rule read for each of them.
     pub(crate) defending: Option<PlayerExpr>,
 }
@@ -147,7 +127,6 @@ fn lower_history(
     path: &str,
     clause: &ast::Condition,
 ) -> Result<Option<Cond>, Failure> {
-    use ast::Condition as C;
     let Some(turn_facts::Check {
         mut query,
         cmp,
@@ -173,13 +152,10 @@ fn lower_history(
     // actors, with no scalar player to bind.
     if query.player == kir::HistoryPlayer::Controller
         && let Some(resolved) = site.resolved
-        && let Some(field) = match clause {
-            C::Attacked(_) | C::CastCount(_) | C::LifeChange(_) | C::PlayerActionHistory(_) => {
-                Some("who")
-            }
-            C::ZoneChangeHistory(moved) if moved.controller_at_move.is_some() => {
-                Some("controllerAtMove")
-            }
+        && let ast::Condition::Happened(said) = clause
+        && let Some(field) = match (said.of.who.is_some(), said.of.under.is_some()) {
+            (true, _) => Some("of/who"),
+            (_, true) => Some("of/under"),
             _ => None,
         }
     {
@@ -233,33 +209,85 @@ fn conditions_group(
     Ok(if any { not(all) } else { all })
 }
 
-/// CR 400.7: "if this land entered this turn", the source itself.
-fn source_entered_this_turn(
-    site: &Site<'_>,
-    history: &ast::ConditionZoneChangeHistory,
-) -> Result<Cond, Failure> {
-    let reject = |what: &str| (site.reject)(what);
-    let ast::ConditionZoneChangeHistory {
-        event: ast::PlayerFilterZoneChangeHistoryEvent::Enters,
-        subject,
-        from: None,
-        to: Some(to),
-        controller_at_move: None,
-        during: ast::PlayerFilterZoneChangeHistoryDuring::ThisTurn,
-    } = history
-    else {
-        return Err(reject("zone_change_history"));
-    };
-    let ast::PlayerFilterZoneChangeHistorySubject::Object(subject) = subject.as_ref() else {
-        return Err(reject("zone_change_history"));
-    };
-    let ast::PlayerFilterZoneChangeHistorySubjectObject { what } = subject.as_ref();
-    require(
-        site,
-        crate::references::names_source(what) && is_zone(to, ast::Zone::Battlefield, false),
-        "zone_change_history",
-    )?;
-    Ok(Cond::source_entered())
+/// CR 608.2i: a look back at what one thing the site names did, or had done
+/// to it.
+fn happened_to(site: &Site<'_>, path: &str, said: &ast::Happened) -> Result<Cond, Failure> {
+    use ast::HappenedAct as Act;
+    let refuse = |why: &str| (site.reject)(&turn_facts::happened::refusal(said, why));
+    match said.act {
+        // CR 601.2: "if you cast it", of the source or the thing that
+        // entered.
+        Act::Cast => {
+            let what = turn_facts::own_cast(said).ok_or_else(|| refuse("subject"))?;
+            let of = match board::named(site, &format!("{path}/what/what"), what, Read::Now)? {
+                Ref::Source => Some(None),
+                entered @ Ref::EventObject {
+                    role: kir::EventObjectRole::Entered,
+                } => Some(Some(entered)),
+                _ => None,
+            };
+            of.and_then(|of| turn_facts::was_cast(said, of))
+                .ok_or_else(|| refuse("shape"))
+        }
+        // CR 400.7: "if this land entered this turn", the source itself.
+        Act::Enter => {
+            turn_facts::happened::only(said, &["what"]).map_err(refuse)?;
+            let own = turn_facts::happened::named(said.what.as_deref())
+                .is_some_and(crate::references::names_source);
+            let turn = turn_facts::happened::window(said) == Ok(kir::HistoryWindow::Turn);
+            (own && turn)
+                .then(Cond::source_entered)
+                .ok_or_else(|| refuse("subject"))
+        }
+        // CR 500.7, 508.1b: "if that player attacked you during their last turn".
+        Act::Attack
+            if matches!(
+                said.during.as_deref(),
+                Some(ast::HappenedPeriod::OwnLastTurn)
+            ) =>
+        {
+            let Some(ast::HappenedWho::PlayerRef(who)) = said.who.as_deref() else {
+                return Err(refuse("who"));
+            };
+            if !turn_facts::says_you_attacked(said, &["who", "other"]) {
+                return Err(refuse("shape"));
+            }
+            let attacked = |by| turn_facts::you_attacked(kir::HistoryWindow::OwnLastTurn, by);
+            // CR 800.4i: "a player" may have left since.
+            if matches!(**who, ast::PlayerRef::APlayer(_)) {
+                return Ok(attacked(kir::HistoryPlayer::Any));
+            }
+            let who = players::player(site, &format!("{path}/who"), who)?;
+            let var = site.vars.bind().id();
+            Ok(Cond::some_player(
+                var,
+                who,
+                attacked(kir::HistoryPlayer::BoundVar { id: var }),
+            ))
+        }
+        // CR 508.1a, 608.2i: what one thing attacked or blocked.
+        Act::Attack | Act::Block => {
+            let (at, what, did) =
+                turn_facts::named_declaration(said).ok_or_else(|| refuse("shape"))?;
+            // What it did is the same of the thing there and of the one that left.
+            let at = format!("{path}/{at}");
+            let object = board::named(site, &at, what, Read::Now)
+                .or_else(|_| board::named(site, &at, what, Read::Was))?;
+            Ok(Cond::Satisfies {
+                object,
+                filter: kir::Pred(vec![did]),
+            })
+        }
+        // CR 120.3, 608.2i: what one thing dealt or was dealt.
+        Act::DealDamage => {
+            let (at, what, did) = turn_facts::named_damage(said).ok_or_else(|| refuse("shape"))?;
+            Ok(Cond::Satisfies {
+                object: board::named(site, &format!("{path}/{at}"), what, Read::Was)?,
+                filter: kir::Pred(vec![did]),
+            })
+        }
+        _ => Err(refuse("subject")),
+    }
 }
 
 fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Cond, Failure> {
@@ -285,15 +313,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             }
         }
         // CR 505.1: whose turn it is.
-        C::YourTurn(_) => Cond::Among {
-            player: PlayerExpr::active(),
-            players: site.you.clone(),
-        },
-        C::NotYourTurn(_) => not(Cond::Among {
-            player: PlayerExpr::active(),
-            players: site.you.clone(),
-        }),
-        C::TurnOf(turn) => Cond::Among {
+        C::Turn(turn) => Cond::Among {
             player: PlayerExpr::active(),
             players: players::player(site, &format!("{path}/who"), &turn.who)?,
         },
@@ -307,19 +327,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         C::CurrentPhase(now) => players::current_phase(site, path, now)?,
         C::Not(negated) => not(lower_part(site, &format!("{path}/of"), &negated.of)?),
         C::Conditions(group) => conditions_group(site, path, group)?,
-        // CR 601.2: "if you cast it", of the source or the thing that
-        // entered.
-        C::WasCast(cast) => {
-            let of = match board::named(site, &format!("{path}/what"), &cast.what, Read::Now)? {
-                Ref::Source => Some(None),
-                entered @ Ref::EventObject {
-                    role: kir::EventObjectRole::Entered,
-                } => Some(Some(entered)),
-                _ => None,
-            };
-            of.and_then(|of| super::turn_facts::was_cast(cast, of))
-                .ok_or_else(|| reject("was_cast"))?
-        }
         C::Control(control) => {
             let ast::ConditionControl {
                 who,
@@ -331,26 +338,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 return Err(reject("control"));
             };
             board::control_one(site, path, who, what, Read::at(time.is_some()))?
-        }
-        C::ControlCount(count) => {
-            let ast::ConditionControlCount {
-                who,
-                of,
-                comparison,
-            } = count.as_ref();
-            board::control_count(site, path, who, of, comparison)?
-        }
-        // CR 102.3: the number of opponents.
-        C::OpponentCount(count) => {
-            require(site, matches!(*count.who, ast::PlayerRef::You(_)), "player")?;
-            let (cmp, n) = compared(site, &count.comparison)?;
-            fixed_compare(
-                kir::Amount::CountPlayers {
-                    players: PlayerExpr::opponents_of(site.you.clone()),
-                },
-                cmp,
-                n,
-            )
         }
         // CR 608.2: "if this is the second time this ability has resolved".
         C::AbilityResolutionOrdinal(time) => {
@@ -369,14 +356,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
             let made = kir::UseMade::Activated;
             fixed_compare(kir::Amount::AbilityUses { made }, cmp, n)
         }
-        // CR 700.8c: one of each of the four types.
-        C::FullParty(party) => fixed_compare(
-            kir::Amount::Party {
-                player: players::player(site, &format!("{path}/who"), &party.who)?,
-            },
-            Cmp::AtLeast,
-            4.into(),
-        ),
         C::MostCommonColor(most) => board::most_common_color(site, most)?,
         C::Compare(compare) => board::compare(site, path, compare)?,
         // CR 400.1: the cards in a zone or the permanents matching a filter.
@@ -397,7 +376,6 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 _ => count(None)?,
             }
         }
-        C::CardsInHand(hand) => players::cards_in_hand(site, path, hand)?,
         // CR 508.6, 603.4: the creatures of the triggering declaration.
         C::DeclaredAttackers(test) => {
             let ast::ConditionDeclaredAttackers {
@@ -420,66 +398,7 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
         C::LifeTotal(life) => players::life_total(site, path, life)?,
         C::PlayerCounters(counters) => players::player_counters(site, path, counters)?,
         C::ChoseOption(chosen) => players::chose_option(site, path, chosen)?,
-        C::ZoneChangeHistory(history) => source_entered_this_turn(site, history)?,
-        // CR 508.1a, 608.2i: what one thing attacked or blocked.
-        C::CombatActionHistory(clause) => {
-            let said =
-                super::object_declared(clause).ok_or_else(|| reject("combat_action_history"))?;
-            // What it did is the same of the thing there and of the one that left.
-            let at = format!("{path}/what");
-            let object = board::named(site, &at, &clause.what, Read::Now)
-                .or_else(|_| board::named(site, &at, &clause.what, Read::Was))?;
-            Cond::Satisfies {
-                object,
-                filter: kir::Pred(vec![said]),
-            }
-        }
-        // CR 500.7, 508.1b: "if that player attacked you during their last turn".
-        C::AttackedPlayer(attack) => {
-            let ast::ConditionAttackedPlayer {
-                who,
-                defending,
-                during: ast::LitOwnLastTurn::OwnLastTurn,
-            } = attack.as_ref();
-            require(
-                site,
-                matches!(**defending, ast::PlayerRef::You(_)),
-                "attacked_player",
-            )?;
-            let attacked = |player| {
-                kir::HistoryQuery {
-                    aggregate: kir::HistoryAggregate::Exists {},
-                    ..kir::HistoryQuery::count(
-                        kir::HistoryWindow::OwnLastTurn,
-                        kir::HistoryEvent::CombatDeclaration {
-                            role: kir::HistoryCombatRole::Attacker,
-                            participant: kir::Pred::default(),
-                            defender: Some(kir::HistoryPlayer::Controller),
-                            counterpart: None,
-                            candidate: false,
-                        },
-                        player,
-                    )
-                }
-                .compare(Cmp::AtLeast, 1.into())
-            };
-            // CR 800.4i: "a player" may have left since.
-            if matches!(**who, ast::PlayerRef::APlayer(_)) {
-                return Ok(attacked(kir::HistoryPlayer::Any));
-            }
-            let who = players::player(site, &format!("{path}/who"), who)?;
-            let var = site.vars.bind().id();
-            Cond::some_player(var, who, attacked(kir::HistoryPlayer::BoundVar { id: var }))
-        }
-        // CR 120.3, 608.2i: what one thing dealt or was dealt.
-        C::DamageHistory(damage) => {
-            let (at, what, said) =
-                super::object_damage(damage).ok_or_else(|| reject("damage_history"))?;
-            Cond::Satisfies {
-                object: board::named(site, &format!("{path}/{at}"), what, Read::Was)?,
-                filter: kir::Pred(vec![said]),
-            }
-        }
+        C::Happened(said) => happened_to(site, &format!("{path}/of"), &said.of)?,
         C::ControlsSubset(subset) => board::controls_subset(site, path, subset)?,
         C::RingTempted(t) if matches!(t.who.as_ref(), ast::PlayerRef::You(_)) => {
             let (cmp, value) = compared(site, &t.comparison)?;
@@ -491,19 +410,19 @@ fn lower_part(site: &Site<'_>, path: &str, clause: &ast::Condition) -> Result<Co
                 object: Ref::EventObject {
                     role: kir::EventObjectRole::Chosen,
                 },
-                filter: crate::operands::lower_static_filter(&c.chosen)?,
+                filter: Printed::rule().describe(&c.chosen, Thing::Permanent)?,
             }
         }
         C::IsFilter(is) => board::is_filter(site, path, is)?,
-        C::CharacteristicRelation(shares) => board::characteristic_relation(site, path, shares)?,
-        C::StrictAttributeExtremum(strict) if let Some(object) = site.object => {
-            board::strict_extremum(
-                site,
-                object(&format!("{path}/what"), &strict.what, Read::Now)?,
-                strict,
-            )?
+        C::CompletedDungeon(done) => {
+            let who = players::one_of(site, &format!("{path}/who"), &done.who)?;
+            players::those(site, who, &|player| {
+                Ok(Cond::CompletedDungeon { player, name: None })
+            })?
         }
+        C::Compared(said) => board::compared_with(site, path, said)?,
         C::Designation(held) => players::designation(site, path, held)?,
+        C::MaxSpeed(max) => players::max_speed(site, path, max)?,
         C::Status(status) => board::status_clause(site, path, status)?,
         C::HasKeyword(has) => {
             let keyword = crate::operands::held_keyword(&has.keyword)
@@ -529,8 +448,8 @@ pub(crate) fn is_zone(zone: &ast::ZoneRef, expected: ast::Zone, yours: bool) -> 
     *zone == expected
         && match owner.as_deref() {
             None => !yours,
-            Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your) => yours,
-            Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::PlayerRef(who)) => {
+            Some(ast::ZoneRefOwner::Your) => yours,
+            Some(ast::ZoneRefOwner::PlayerRef(who)) => {
                 yours && matches!(who.as_ref(), ast::PlayerRef::You(_))
             }
             Some(_) => false,
@@ -539,7 +458,7 @@ pub(crate) fn is_zone(zone: &ast::ZoneRef, expected: ast::Zone, yours: bool) -> 
 
 /// The player whose zone `filter` counts in.
 fn zone_owner(filter: &ast::ObjectFilter) -> Option<&ast::PlayerRef> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+    use ast::ZoneRefOwner as Owner;
     match filter.zone.as_deref()?.owner.as_deref()? {
         Owner::PlayerRef(who) => Some(who),
         _ => None,
@@ -672,16 +591,4 @@ pub(crate) fn counter_comparison(
         }
         _ => None,
     }
-}
-
-/// CR 400.7d, 601.2a: "you cast it from your hand" on this entrant.
-pub(crate) fn own_hand_cast(cast: &ast::ConditionWasCast) -> bool {
-    matches!(cast.what.as_ref(), ast::ObjectRef::It(_))
-        && matches!(cast.by.as_deref(), Some(ast::PlayerRef::You(_)))
-        && cast
-            .from
-            .as_deref()
-            .is_some_and(|zone| is_zone(zone, ast::Zone::Hand, true))
-        && cast.not_from.is_none()
-        && cast.when.is_none()
 }

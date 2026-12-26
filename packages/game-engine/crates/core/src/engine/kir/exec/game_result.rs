@@ -2,20 +2,9 @@
 //! 104.3e, 104.5 and 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{PlayerAction, PlayerResult};
+use mtg_contracts::kir::{Deed, PlayerResult};
 
 impl RulesTxn {
-    #[inline]
-    pub(in crate::engine) fn kernel_game_result(
-        &mut self,
-        frame: Resolving,
-        player: &PlayerExpr,
-        result: PlayerResult,
-        source_block: u32,
-    ) -> Result<(), String> {
-        kernel_game_result(self, frame, player, result, source_block)
-    }
-
     #[inline]
     pub(in crate::engine) fn game_result(
         &mut self,
@@ -33,25 +22,13 @@ impl RulesTxn {
 /// winner, opponents still in it. A player under a "can't lose" or "can't
 /// win" rule is left out (CR 101.2); both read `player_restricted`.
 ///
-/// When the game ends here the instruction isn't finished: the frame is
+/// When the game or its replacement's body ends here the instruction isn't finished: the frame is
 /// `Finished`, and the resolving entry and everything under it stay on the
 /// stack as they were.
-fn kernel_game_result(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    player: &PlayerExpr,
-    result: PlayerResult,
-    source_block: u32,
-) -> Result<(), String> {
-    let players = txn.kernel_players(&frame, player)?;
-    let cause = txn.instruction_cause(&frame, source_block)?;
-    match game_result(txn, players, result, cause)? {
-        true => Ok(()),
-        false => txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None }),
-    }
-}
-
-/// Whether the game is over once `denoted` won or lost.
+///
+/// Returns whether nothing is left of the instruction once `denoted` won or
+/// lost: the game is over or, CR 800.4a, the replacement's body it was part of
+/// is, whose controller lost.
 fn game_result(
     txn: &mut RulesTxn,
     denoted: Vec<PlayerId>,
@@ -61,8 +38,8 @@ fn game_result(
     let mut players = Vec::new();
     for p in denoted {
         let action = match result {
-            PlayerResult::Wins => PlayerAction::WinGame,
-            PlayerResult::Loses => PlayerAction::LoseGame,
+            PlayerResult::Wins => Deed::WinGame,
+            PlayerResult::Loses => Deed::LoseGame,
         };
         // CR 104.3a: a player who conceded has lost, though their departure waits.
         let conceded = txn.state.rules.pending_concessions.contains(&p);
@@ -101,7 +78,9 @@ fn game_result(
                 })
                 .collect();
             let batch = txn.commit_batch(cause, EventGroup::Simultaneous { occurrences })?;
-            return txn.finish_committed_player_losses(&batch);
+            let body = |txn: &RulesTxn| txn.state.rules.interrupted.last().map(|level| level.body);
+            let running = body(txn);
+            return Ok(txn.finish_committed_player_losses(&batch)? || body(txn) != running);
         }
     }
     Ok(false)

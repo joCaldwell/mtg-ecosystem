@@ -104,7 +104,13 @@ fn act_mana(g: &mut Game, c: u32) {
 }
 fn play_land(g: &mut Game, c: u32) {
     let object = g.obj(c);
-    Driver::action(g, Action::PlayLand { object });
+    Driver::action(
+        g,
+        Action::PlayLand {
+            object,
+            under: None,
+        },
+    );
 }
 fn pick_obj(g: &mut Game, c: u32) {
     let o = g.obj(c);
@@ -419,9 +425,9 @@ fn qty_repl_cat() -> Catalog {
 
 fn suspended_declaration(block: bool) -> Game {
     let raw = if block {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"subject":"live","scope":{"filter":[{"atom":"type","kind":"creature"}],"scope":"matching"}},"rule":"combat","rules":[{"combat":"declare","act":"block","other":{"kind":"any"},"says":{"says":"price","mana":{"colored":[],"generic":"0"},"hybrid_mana":[{"colors":["W","pay_two_life"]}]}}]}}},"functioning_zone":"battlefield"}"#
     } else {
-        r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
+        r#"{"effect":{"rule":{"rule":{"affects":{"subject":"live","scope":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"}},"rule":"combat","rules":[{"combat":"declare","act":"attack","other":{"kind":"defender","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}},"says":{"says":"price","mana":{"colored":[],"generic":"1"}}}]}}},"functioning_zone":"battlefield"}"#
     };
     let cat = add_sa(W, "Darksteel Relic", raw);
     let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic;1:Grizzly Bears";
@@ -528,7 +534,7 @@ fn any_removed(kind: &str) -> CostTerm {
     CostTerm::Counters {
         put: false,
         on: On::The(mtg_contracts::kir::Ref::Source),
-        kind: Some(j(kind)),
+        kind: mtg_contracts::kir::CounterPick::Named(j(kind)),
         n: CostN::Any,
     }
 }
@@ -673,7 +679,7 @@ fn registered_move_capture() -> Game {
 }
 
 fn registered_death_watch() -> Game {
-    let raw = r#"[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"past","of":{"past":"kept","id":0},"role":"objects"}}]}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next","until":"end_of_turn"},"take":[{"id":0,"from":{"take":"target","slot":0}}]}},"op":"kernel","source_block":0}]"#;
+    let raw = r#"[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"past","of":{"past":"step","id":0},"role":"objects"}}]}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next","until":"end_of_turn"},"take":[{"id":0,"from":{"past":"target","slot":0}}]}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| {
         let any = TargetKind::permanent(Pred::default());
         (p.targets[0].things, p.instructions) = (vec![any], j(raw));
@@ -869,6 +875,7 @@ fn mana_and_cost_games() -> (Vec<Game>, Game) {
         grantor,
         static_ability: sa,
         change: 0,
+        inner: None,
     };
     let ability = ManaAbilityIdentity::Granted { grant };
     pick_cand(&mut g, &Candidate::ManaAbility { ability });
@@ -1048,7 +1055,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         {"keep":{"id":0,"node":{"pay":{
             "who":you, "price":[{"terms":[term]}]
         }}}},
-        {"if":{"condition":{"cond":"past","of":{"past":"kept","id":0},"is":"accepted"},
+        {"if":{"condition":{"cond":"past","of":{"past":"step","id":0},"is":"accepted"},
             "then":{"do":{"verb":"draw","player":you,"amount":one}}}}
     ]}});
     let mut cat = edit_sp(W, "Unsummon", |p| {
@@ -1189,7 +1196,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
         .iter()
         .find(|d| d.name == "The Birth of Meletis");
     let mut trig = d.unwrap().triggered[0].clone();
-    let cp = r#"{"event":{"pattern":{"event":"counters_placed","object":[],"counter":{"counter":"lore"},"per_counter":true}}}"#;
+    let cp = r#"{"event":{"pattern":{"event":"counters_changed","object":[],"counter":{"named":{"counter":"lore"}},"occurs":"each"}}}"#;
     (trig.chapter, trig.condition) = (None, j(cp));
     patch_def(&mut cat, "Sol Ring", |w| w.triggered.push(trig));
     let mut g = g0(cat, "The Birth of Meletis", "0:Plains;0:Plains;0:Sol Ring");
@@ -1229,7 +1236,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert!(matches!(g.req().reason, Reason::Mana { .. }));
     push_r(&mut out, g);
 
-    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","price":[{"mana":{"base":{"generic":"0","colored":["G"]}}}],"completion":{"delayed":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"became"}}]}},"grant_haste":true}}"#;
+    let dash = r#"{"keyword":"dash","label":"Dash","role":"instead","price":[{"mana":{"base":{"generic":"0","colored":["G"]}}}],"completion":{"delayed":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"past","of":{"past":"step","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"past":"next","of":"resolving"}}]}},"grant_haste":true}}"#;
     let cat = edit_def(B, "Grizzly Bears", |b| b.cast_options.push(j(dash)));
     let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
     Driver::cast(&mut g, CardId(0));
@@ -1247,7 +1254,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     out.push(g);
 
     // Exile capture + event capture + copied mode cost + token copy entry
-    let ex_i = r#"[{"node":{"keep":{"id":0,"node":{"do":{"to":{"to":"exile"},"verb":"move","what":{"object":{"ref":"target","slot":0},"set":"one"}}}}},"op":"kernel","source_block":0},{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"for_each":{"body":{"do":{"to":{"controller":{"object":{"id":0,"ref":"bound_var"},"player":"owner_of"},"to":"battlefield"},"verb":"move","what":{"object":{"id":0,"ref":"bound_var"},"set":"one"}}},"over":{"over":"objects","set":{"set":"past","of":{"past":"kept","id":0}}},"var":0}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"past","of":{"past":"kept","id":0}}}]}},"op":"kernel","source_block":0}]"#;
+    let ex_i = r#"[{"node":{"keep":{"id":0,"node":{"do":{"to":{"to":"exile"},"verb":"move","what":{"object":{"ref":"target","slot":0},"set":"one"}}}}},"op":"kernel","source_block":0},{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"for_each":{"body":{"do":{"to":{"controller":{"object":{"id":0,"ref":"bound_var"},"player":"owner_of"},"to":"battlefield"},"verb":"move","what":{"object":{"id":0,"ref":"bound_var"},"set":"one"}}},"over":{"over":"objects","set":{"set":"past","of":{"past":"step","id":0}}},"var":0}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"past":"step","id":0}}]}},"op":"kernel","source_block":0}]"#;
     let cat = edit_sp(W, "Unsummon", |p| p.instructions = j(ex_i));
     let mut g = g4(cat, "Unsummon", "1:Grizzly Bears;0:Island", "Island");
     cast_res(&mut g, 0, Some(1), &[2]);
@@ -1255,7 +1262,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
     out.push(g);
 
-    let ev_t = r#"{"condition":{"event":{"pattern":{"event":"deals_damage","kind":"combat","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"past","of":{"past":"kept","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"take":"event","role":"damaged"}}]}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let ev_t = r#"{"condition":{"event":{"pattern":{"event":"deals_damage","kind":"combat","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"ability":{"functioning_zone":"command","condition":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"past","of":{"past":"step","id":0}}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},"waits":{"times":"next"},"take":[{"id":0,"from":{"past":"event","role":"damaged"}}]}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
     let cat = edit_def(W, "Grizzly Bears", |s| s.triggered.push(j(ev_t)));
     let bf = "0:Grizzly Bears;1:Colossal Dreadmaw";
     let p = step_p(cat, TurnStep::BeginningCombat, bf, Some(("Island", 4)));
@@ -1478,7 +1485,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     });
     patch_def(&mut cat, "Grizzly Bears", |d| {
         d.static_abilities.push(j(r#"{"effect":{"rule":{"rule":{"contribution":{"abilities":["crew"],"value":{"amount":"2","value":"power_plus"}},"rule":"cost_contribution"}}},"functioning_zone":"battlefield"}"#));
-        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"keep":{"id":1,"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}}}},{"do":{"parts":[{"amount":{"amount":"count","set":{"set":"past","of":{"past":"kept","id":1},"filter":[{"atom":"not_type","kind":"land"}]}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"participant":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
+        d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"perform":{"action":"connive","actor":0,"body":{"seq":[{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"draw"}},{"keep":{"id":1,"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"id":0,"ref":"bound_var"}},"verb":"discard"}}}},{"do":{"parts":[{"amount":{"amount":"count","set":{"set":"past","of":{"past":"step","id":1},"filter":[{"atom":"not","is":[{"atom":"type","kind":"land"}]}]}},"counter":{"counter":"plus_one_plus_one"},"on":{"object":{"ref":"event_object","role":"entered"},"set":"one"}}],"verb":"put_counters"}}]},"participant":{"ref":"event_object","role":"entered"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
         d.triggered.push(j(r#"{"condition":{"event":{"pattern":{"event":"becomes_tapped","object":[{"atom":"is","object":{"ref":"source"}}],"payment":{"keyword":"crew","source":[{"atom":"type","kind":"artifact"},{"atom":"subtype","subtype":"Vehicle"}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"continuous","hold":{"what":{"object":{"ref":"event_object","role":"ability_source"},"set":"one"},"until":"end_of_turn"},"changes":[{"change":"power_toughness","power":{"amount":"fixed","value":"1"},"toughness":{"amount":"fixed","value":"1"}}]}},"op":"kernel","source_block":1}],"resolution":"instructions","targets":[],"timing":"instant"}}"#));
     });
     let mut g = g4(
@@ -1531,22 +1538,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         add_sa(
             W,
             "Darksteel Relic",
-            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"subject":"live","scope":{"scope":"matching","filter":[{"atom":"type","kind":"creature"}]}},"rules":[{"combat":"declare","act":"attack","other":{"kind":"any"},"says":{"says":"together","most":1}}]}}}}"#,
         ),
         TurnStep::BeginningCombat,
         "0:Grizzly Bears;0:Darksteel Relic",
         None,
     ));
-    let marks = &mut g
-        .state
-        .rules
-        .objects
-        .get_mut(&CardId(0))
-        .unwrap()
-        .designations;
-    marks.class_level = Some(2);
-    marks.monstrous = true;
-    marks.goaders.push(PlayerId(1));
+    let marks = &mut g.state.rules.objects.get_mut(&CardId(0)).unwrap().marks;
+    marks.give(Mark::number(MarkName::Level, 2));
+    marks.give(Mark::flag(MarkName::Monstrous));
+    marks.give(Mark::by(MarkName::Goaded, PlayerId(1)));
     let d = pass_to(&mut g, Reason::Attackers);
     g.reply(&d, d.attack(vec![(g.obj(0), PlayerId(2))]));
     out.push(g.snapshot().unwrap());
@@ -1623,7 +1624,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         let player = body["instructions"][0]["node"]["do"]["player"].clone();
         let trigger = json!({"functioning_zone":"command", "program":body,
             "condition":{"event":{"pattern":{"event":"draws","player":{"player":"each_player"}}}}});
-        let rule = mtg_contracts::kir::StaticRule::PlayerKeywords {
+        let rule = mtg_contracts::kir::Rule::PlayerKeywords {
+            protection: None,
             player: mtg_contracts::kir::PlayerExpr::static_controller(),
             keywords: vec![mtg_contracts::KeywordAbility::Hexproof],
         };
@@ -1696,7 +1698,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     assert_restorable(&rg);
     out.push(rg.snapshot().unwrap());
 
-    // Library entry + search + partition_captured shapes
+    // Library entry, found-card picks, moves and partition_captured shapes
     let mut ent = snap(entry_g);
     ent["state"]["frame"]["entry"]["force_tapped"] = true.into();
     let lib_out = |end, rnd| {
@@ -1713,10 +1715,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         json!([{"action": "library_bottom_randomized", "count": 2}]);
     out.extend([ent, comp, bot].iter().map(jstr));
     let stages = json!([
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "entry", "found": [obj], "answers": {"hosts": [[obj, obj]], "paid": [[obj, true]], "revealed": [[obj, obj], [obj, null]]}}}},
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "split", "found": [obj, obj]}}},
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "pick", "found": [obj]}}},
-        {"stage": "step", "progress": "search", "search": {"chooser": 0, "maximum": 1, "phase": {"phase": "settle", "found": [obj]}}},
+        {"stage": "choose", "chooser": 0, "remaining": [obj], "minimum": 0, "maximum": 2, "picked": [obj]},
+        {"stage": "step", "progress": "moves", "objects": [obj], "controller": 0, "hosts": [[obj, obj]], "paid": [[obj, true]], "revealed": [[obj, obj], [obj, null]], "orders": [[0, [obj]]]},
         {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "pick"}}},
         {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "order_top", "selected": []}}},
         {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "order_bottom", "selected": [obj], "top": []}}}
@@ -1744,7 +1744,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
             {"by": 3, "for": 3, "picked": "nothing"},
         ]}}}],
         [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": "all"}}}],
-        [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": {"only": 0}}}}]
+        [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": {"only": 0}}}}],
+        [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": "own", "searched": true}}}]
     ]);
     for pair in kcases.as_array().unwrap() {
         let mut s = kcs.clone();
@@ -1807,7 +1808,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "prevented": true, "undestroyed": {"effect": {"source": obj}}}],
         [{"proposal": "draw_attempt", "player": 0, "inherited":[key]}, {}],
         [{"proposal": "counter_stack_object", "target": 0, "countering": 1}, {}],
-        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "source": obj, "ability": 0}}], "printed": {"key": {"card": obj.card}, "ability": 0}}}}]
+        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"by": "effect", "effect": {"effect": "static_ability", "ability": StaticKey::printed(obj, 0)}}], "printed": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}}}}]
     ]);
     sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
     let outs: Vec<InstructionOutcome> =
@@ -1821,7 +1822,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let pend_dmg: PendingInput = j(pd_s);
     let orig_rec = json!({"recipient": "player", "player": 1});
     let eff1 = json!({"effect": "resolved", "id": 1});
-    let st = json!({"effect": "static_ability", "source": obj, "ability": 0});
+    let st = json!(EffectKey::StaticAbility {
+        ability: StaticKey::printed(obj, 0)
+    });
     let app0 = json!({"damage": 0, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
     let perm_rec = json!({"recipient": "permanent", "object": obj});
     let app1 = json!({"damage": 0, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});
@@ -1900,16 +1903,16 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
-    let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
-    let used = json!({"source": obj, "key": {"card": obj.card}, "ability": 0});
+    let grant = json!({"static": {"source": {"object": obj}, "of": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}}});
+    let used = json!({"source": {"object": obj}, "of": {"key": {"card": obj.card}, "at": {"from": "printed", "index": 0}}});
     ex["state"]["cast_uses"] = json!([[{"of": used, "count": 1}], [], [], []]);
     ex["state"]["stack"][0]["cast"]["permission"] = grant;
     ex["state"]["visibility"][0]["last_view"]["stack"][0]["permission_oracle_id"] =
         json!(B.get().definitions[0].oracle_id);
     ex["state"]["stack"][0]["cast"]["permission"]["static"]["selection"] =
         json!({"chosen": "creature_type", "kind": "Bear"});
-    ex["state"]["citys_blessing"] = json!([0, 1]);
-    (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
+    ex["state"]["players"][0]["marks"] = json!([{"name": "citys_blessing"}, {"name": "monarch"}]);
+    ex["state"]["stack"][0]["copy_of"] = json!(0);
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");
     ex["state"]["stack"][0]["mode_condition"] = ce(true, "1");
@@ -1919,7 +1922,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let orig = copy0.state.rules.stack[0].source.unwrap();
     let def = B.get().definitions[0].clone();
     let p = &def.oracle_id;
-    let o42 = json!({"stack_id": 42, "key": {"card": orig.card}, "instruction": 0, "path": []});
+    let o42 =
+        json!({"stack_id": 42, "key": {"face": {"card": orig.card}}, "instruction": 0, "path": []});
     let tok_rows = json!([
         ["100000", null, {"original": orig, "stack_id": 42, "original_face_down": true}],
         ["100001", o42, mtg_contracts::PredefinedToken::Treasure.recipe()],
@@ -1966,8 +1970,8 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         out.push(jstr(&s));
     }
     let mut lr = base;
-    let link = json!({"source": obj, "exiled": mid.obj(1), "movement": {"batch": 1, "path": []}, "linked_ability": true});
-    lr["state"]["linked_exile"] = json!([link]);
+    let link = json!({"source": obj, "link": 0, "kept": {"Exiled": mid.obj(1)}, "movement": {"batch": 1, "path": []}});
+    lr["state"]["linked_exile"] = json!([link, {"source":obj,"link":1,"kept":{"Player":1}}]);
     out.push(jstr(&lr));
     lr["state"].as_object_mut().unwrap().remove("linked_exile");
     lr["state"]["linked_returns"] = json!([[link]]);
@@ -2023,7 +2027,7 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     let units = (6 + g.state.rules.objects.len() + g.state.rules.stack.len()) as u64;
     samples.push(obs_work(&g, PlayerId(0), units));
 
-    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"scope":"source"},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
+    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"combat","affects":{"subject":"live","scope":{"scope":"source"}},"rules":[{"combat":"declare","act":"be_blocked","other":{"kind":"any"},"says":{"says":"count","most":1}}]}}}}"#;
     let bf = "0:Grizzly Bears;1:Grizzly Bears;1:Grizzly Bears";
     let cat = add_sa(W, "Grizzly Bears", blk_sa);
     let mut bg = Game::new(step_p(cat, TurnStep::BeginningCombat, bf, None));

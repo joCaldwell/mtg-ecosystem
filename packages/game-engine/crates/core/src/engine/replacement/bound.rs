@@ -37,6 +37,10 @@ pub enum Bound {
 pub struct Bindings(Vec<Binding>);
 
 impl Bindings {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// CR 609.7a: a chosen permanent spell goes on as `permanent`. Whether
     /// one of these was `spell`.
     pub(in crate::engine) fn carry(&mut self, spell: ObjectId, permanent: ObjectId) -> bool {
@@ -188,7 +192,7 @@ pub(in crate::engine) fn bind(
     for of in named {
         let entity = match of {
             Ref::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 role: StepRole::Objects,
                 ..
             } => {
@@ -197,7 +201,7 @@ pub(in crate::engine) fn bind(
                 let task = task.ok_or("missing instruction sequence")?;
                 let objects = if departs {
                     let permanents = SetExpr::Past {
-                        of: Past::Kept { id },
+                        of: Past::Step { id },
                         reached: Some(ZoneExpr::Battlefield),
                         filter: Pred::default(),
                     };
@@ -245,14 +249,10 @@ pub(in crate::engine) fn bind(
             Ref::BoundVar { .. } => {
                 let task = task.ok_or("missing instruction sequence")?;
                 let pool = SetExpr::Pool { pool: of };
-                let mut objects = txn.control_objects(task, &pool)?;
-                let [chosen] = objects.as_slice() else {
+                let objects = txn.control_objects(task, &pool)?;
+                if objects.len() != 1 {
                     return Ok(None);
-                };
-                // Its card stood for what the stack still refers to.
-                let sources = txn.damage_sources(&Pred::default(), entry.controller)?;
-                let departed = sources.get(chosen).cloned();
-                objects.extend(departed.unwrap_or_default());
+                }
                 bound.push(Binding {
                     of,
                     to: Bound::Objects { objects },

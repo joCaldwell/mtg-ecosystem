@@ -137,15 +137,8 @@ impl<'a> Meaning<'a> {
         atom: &Atom,
     ) -> Result<Option<Tri>, String> {
         if let Atom::History { query, cmp, value } = atom {
-            let observed = txn.read_history(
-                query,
-                history_query::HistoryContext {
-                    candidate: Some(thing.id),
-                    candidate_controller: Some(thing.controller),
-                    source: self.source,
-                    ..history_query::HistoryContext::for_controller(self.players.you)
-                },
-            )?;
+            let observed = (facts.did(query, self.players.you, self.source))
+                .ok_or("a history nothing here holds")?;
             return Ok(Some(condition::compare(&observed, *cmp, value).into()));
         }
         let Some((_, known)) = self.known.iter().find(|(term, _)| term == atom) else {
@@ -263,8 +256,8 @@ impl<'a> Binder<'a> {
                     characteristic,
                     set,
                 } => Known::Shares(self.shared(txn, *characteristic, set)?),
-                Atom::AnyOf { alternatives } => {
-                    for alternative in alternatives {
+                Atom::AnyOf { .. } | Atom::Not { .. } => {
+                    for alternative in atom.parts() {
                         if let Resolved::Absent(reason) = self.terms(txn, alternative, known)? {
                             return Ok(Resolved::Absent(reason));
                         }
@@ -345,10 +338,13 @@ impl<'a> Binder<'a> {
     pub(super) fn facts(&self, txn: &RulesTxn, set: &SetExpr) -> Result<Vec<ObjectBefore>, String> {
         match set {
             SetExpr::One { object } => Ok(self.measured(txn, object)?.into_iter().collect()),
-            set => match self.evaluated_set(txn, set)? {
-                Resolved::Present(ids) => {
-                    (ids.into_iter()).map(|id| txn.object_before(id)).collect()
-                }
+            set => match self.known_things(txn, set)? {
+                Resolved::Present(found) => (found.iter())
+                    .filter_map(|found| match found {
+                        Found::Now(row) => Some(txn.object_before(row.id)),
+                        Found::Last(_) => None,
+                    })
+                    .collect(),
                 Resolved::Absent(_) => Ok(vec![]),
             },
         }
@@ -368,7 +364,7 @@ impl<'a> Binder<'a> {
             }
             (_, Ref::AttachedTo) => {
                 let host = self.host(txn)?;
-                host.map(|host| txn.current_source_facts(host)).transpose()
+                Ok(host.and_then(|host| last_known::known(txn, host)))
             }
             (Some(frame), object) => control::measured_object(txn, frame, self.task, object),
             (None, Ref::EventObject { role }) => match self.event() {
@@ -423,6 +419,14 @@ impl<'a> Binder<'a> {
             && let Some(Named::Player(player)) = self.var(*id)
         {
             return Ok(Resolved::Present(vec![player]));
+        }
+        // CR 608.2h: "its controller" of each thing the step acts on.
+        if let PlayerExpr::ControllerOf {
+            object: Ref::Recipient,
+        } = player
+            && let Some(recipient) = self.recipient()
+        {
+            return Ok(Resolved::Present(vec![txn.current(recipient)?.controller]));
         }
         if let Some(frame) = self.frame {
             return control::denoted_players_in_frame(txn, frame, self.task, player);
@@ -618,6 +622,25 @@ impl<'a> Binder<'a> {
         txn: &RulesTxn,
         set: &SetExpr,
     ) -> Result<Resolved<Vec<ObjectId>>, String> {
+        if let SetExpr::Past {
+            of: Past::Cost { term },
+            filter,
+            ..
+        } = set
+        {
+            let paid = self.found_paid(txn, *term, filter)?;
+            return Ok(match paid {
+                Resolved::Present(paid) => Resolved::Present(
+                    (paid.iter())
+                        .filter_map(|paid| match paid {
+                            Found::Last(paid) => txn.became(paid.object),
+                            Found::Now(row) => Some(row.id),
+                        })
+                        .collect(),
+                ),
+                Resolved::Absent(reason) => Resolved::Absent(reason),
+            });
+        }
         Ok(match self.found(txn, set)? {
             Resolved::Present(found) => Resolved::Present(
                 (found.into_iter())
@@ -639,17 +662,38 @@ impl<'a> Binder<'a> {
         set: &'t SetExpr,
     ) -> Result<Resolved<Vec<Found<'t>>>, String> {
         let (zone, filter) = match set {
+            // CR 608.2h: a part that names nobody's cards adds none.
+            SetExpr::Union { parts } => {
+                let mut found = vec![];
+                for part in parts {
+                    if let Resolved::Present(part) = self.found(txn, part)? {
+                        found.extend(part);
+                    }
+                }
+                return Ok(Resolved::Present(found));
+            }
             SetExpr::Matching { zone, filter } => (Some(zone), filter),
-            SetExpr::LinkedExile { filter } => (None, filter),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => (None, filter),
             SetExpr::One { object } => return self.found_one(txn, object),
+            SetExpr::Past {
+                of: Past::Cost { term },
+                filter,
+                ..
+            } => return self.found_paid(txn, *term, filter),
             set => return self.found_before(txn, set),
         };
         if let (Some(holder), Some(zone)) = (self.holder, zone) {
             // CR 614.12: what is there before it enters.
             let members = match self.entering && *zone == ZoneExpr::Battlefield {
-                true => (txn.entry_candidates(holder, filter)?.into_iter())
-                    .map(|id| txn.current(id))
-                    .collect::<Result<Vec<_>, _>>()?,
+                true => (txn
+                    .entry_candidates(holder.object().ok_or("no emblem enters")?, filter)?)
+                .into_iter()
+                .map(|id| txn.current(id))
+                .collect::<Result<Vec<_>, _>>()?,
                 false => txn.static_members(holder, set, self.at, self.vars)?,
             };
             let mut found: Vec<_> = members.into_iter().map(Found::Now).collect();
@@ -673,28 +717,34 @@ impl<'a> Binder<'a> {
         };
         // CR 400.3, 404.2, 408.3: whose hand, graveyard or commanders.
         let owners = match zone {
-            Some(ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of } | ZoneExpr::Command { of }) => {
-                match self.owners(txn, of)? {
-                    Resolved::Present(owners) => owners,
-                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                }
-            }
+            Some(
+                ZoneExpr::Hand { of }
+                | ZoneExpr::Library { of }
+                | ZoneExpr::Graveyard { of }
+                | ZoneExpr::Command { of },
+            ) => match self.owners(txn, of)? {
+                Resolved::Present(owners) => owners,
+                Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+            },
             _ => vec![],
         };
-        // CR 111.7, 406.3: a token is no card, and nothing is known of a card
-        // exiled face down.
+        // CR 111.7, 406.3a: a token is no card, and only its owner is known of
+        // a card exiled face down.
         let card = |row: &Object| !txn.state.rules.tokens.contains_key(&row.id.card);
         let there = |row: &Object| match (zone, row.zone) {
             // CR 800.4a: "as long as" doesn't see what a departing player owns.
             (Some(ZoneExpr::Battlefield), _) => {
                 row.present_on_battlefield() && (!self.lasting || txn.duration_battlefield(row.id))
             }
-            (Some(ZoneExpr::Exile), Zone::Exile) => card(row) && row.exiled_face_down.is_none(),
+            (Some(ZoneExpr::Exile), Zone::Exile) => {
+                card(row) && (row.exiled_face_down.is_none() || filter.asks_owner())
+            }
             (Some(ZoneExpr::Graveyards), Zone::Graveyard { .. }) => card(row),
             (Some(ZoneExpr::Graveyard { .. }), Zone::Graveyard { owner }) => {
                 card(row) && owners.contains(&owner)
             }
             (Some(ZoneExpr::Hand { .. }), Zone::Hand { owner })
+            | (Some(ZoneExpr::Library { .. }), Zone::Library { owner })
             | (Some(ZoneExpr::Command { .. }), Zone::Command { owner }) => owners.contains(&owner),
             _ => false,
         };
@@ -739,6 +789,20 @@ impl<'a> Binder<'a> {
         Ok(Resolved::Present(found))
     }
 
+    /// CR 406.3a: what a set names whose characteristics can be measured: a
+    /// card exiled face down has none.
+    pub(super) fn known_things<'t>(
+        &'t self,
+        txn: &'t RulesTxn,
+        set: &'t SetExpr,
+    ) -> Result<Resolved<Vec<Found<'t>>>, String> {
+        let mut found = self.found(txn, set)?;
+        if let Resolved::Present(found) = &mut found {
+            found.retain(|one| !matches!(one, Found::Now(row) if row.exiled_face_down.is_some()));
+        }
+        Ok(found)
+    }
+
     /// One named thing, as it is here or as it last was.
     fn found_one<'t>(
         &'t self,
@@ -754,6 +818,27 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// CR 601.2h, 608.2h: what the cost took, as it last was.
+    fn found_paid<'t>(
+        &self,
+        txn: &'t RulesTxn,
+        term: Option<u8>,
+        filter: &Pred,
+    ) -> Result<Resolved<Vec<Found<'t>>>, String> {
+        let entry = self.entry.ok_or("a paid group before its cost is paid")?;
+        let meaning = match self.bind(txn, filter)? {
+            Resolved::Present(meaning) => meaning,
+            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+        };
+        let mut found = vec![];
+        for facts in txn.paid_cost_objects(entry, term)? {
+            if meaning.holds(txn, &txn.frozen_event_fact(facts), facts.into())? {
+                found.push(Found::Last(Cow::Owned(facts.clone())));
+            }
+        }
+        Ok(Resolved::Present(found))
+    }
+
     /// CR 608.2c, 608.2h, 701.20a: the things an earlier step moved or shows.
     fn found_before<'t>(
         &self,
@@ -765,22 +850,17 @@ impl<'a> Binder<'a> {
             .ok_or("an earlier step's things outside its steps")?;
         let facts = match set {
             SetExpr::Past {
-                of: Past::Kept { id },
+                of: Past::Step { id },
                 reached,
                 filter,
             } => match txn.result_facts(task, *id, filter, reached.as_ref())? {
                 Resolved::Present(facts) => facts,
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
-            SetExpr::Revealed {
-                var,
-                filter,
-                except,
-            } => (txn
-                .revealed_objects(task, *var, filter, *except)?
-                .into_iter())
-            .map(|card| txn.object_before(card))
-            .collect::<Result<_, _>>()?,
+            set if let Some(shown) = set.shown_cards() => {
+                let shown = txn.shown_before(task, shown)?.into_iter();
+                shown.map(|(_, facts)| facts).collect()
+            }
             _ => return Err("a set no number measures".into()),
         };
         let found = facts
@@ -815,6 +895,15 @@ impl<'a> Binder<'a> {
         set: &SetExpr,
     ) -> Result<Resolved<Quantity>, String> {
         let count = match set {
+            SetExpr::Union { parts } => {
+                let mut sum = Quantity::zero();
+                for part in parts {
+                    if let Resolved::Present(part) = self.size(txn, part)? {
+                        sum.add(&part);
+                    }
+                }
+                return Ok(Resolved::Present(sum));
+            }
             SetExpr::One {
                 object: Ref::Source,
             } if self.holder.is_some() => 1,
@@ -839,7 +928,14 @@ impl<'a> Binder<'a> {
                 Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
             },
             set if let Some(task) = self.task
-                && !matches!(set, SetExpr::Matching { .. } | SetExpr::LinkedExile { .. }) =>
+                && !matches!(
+                    set,
+                    SetExpr::Matching { .. }
+                        | SetExpr::Past {
+                            of: Past::Linked { .. } | Past::Cost { .. },
+                            ..
+                        }
+                ) =>
             {
                 match txn.counted_objects(task, set)? {
                     Resolved::Present(objects) => objects.len(),

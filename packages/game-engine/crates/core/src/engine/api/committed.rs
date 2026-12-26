@@ -98,6 +98,7 @@ impl EventFacts {
 /// CR 701.19a-b, 122.1c, 702.12b, 702.89a: what replaced or forbade a
 /// permanent's destruction. A regeneration shield's id stays in
 /// `EventFacts::replacement`.
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Undestroyed {
@@ -110,6 +111,7 @@ pub enum Undestroyed {
     },
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenCreation {
@@ -125,6 +127,7 @@ pub struct TokenCreation {
     pub token: Option<Box<mtg_contracts::TokenRecipe>>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LibraryChange {
@@ -142,6 +145,7 @@ pub struct LibraryChange {
 
 /// CR 401.4, 400.7: cards already in a library put on one end of it, top
 /// first, in the order chosen or drawn at random. Not a zone change.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryPlacement {
@@ -151,6 +155,7 @@ pub struct LibraryPlacement {
     pub random: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttachmentChange {
@@ -162,6 +167,7 @@ pub struct AttachmentChange {
     pub timestamp: Option<u64>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamageSettlement {
@@ -177,6 +183,7 @@ pub struct DamageSettlement {
 
 /// CR 120.3b,d,g: the counters of one source's positive final hits to one
 /// recipient: as many as the damage, or the source's total toxic value.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DamagePlacement {
@@ -186,6 +193,7 @@ pub struct DamagePlacement {
     pub toxic: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackChange {
@@ -195,6 +203,7 @@ pub struct StackChange {
     pub spell: bool,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ManaChange {
@@ -213,10 +222,11 @@ pub struct ManaChange {
 }
 
 /// CR 106.12a: the activated ability and its own paid tap, when it had one.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaActivationEvidence {
-    pub ability: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
+    pub ability: ManaAbilityIdentity<ObjectId, crate::GrantEffect>,
     pub source: ObjectId,
     pub activator: PlayerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,6 +234,7 @@ pub struct ManaActivationEvidence {
 }
 
 /// CR 106.3, 106.12: a single committed production, even with several types.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaProductionFacts {
@@ -244,6 +255,7 @@ impl ManaProductionFacts {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LandPlayChange {
@@ -251,6 +263,7 @@ pub struct LandPlayChange {
     pub current: u32,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnChange {

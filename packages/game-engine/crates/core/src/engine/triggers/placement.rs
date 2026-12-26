@@ -199,10 +199,11 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     }
     // CR 603.3b: an order among copies of one ability whose labels (source,
     // read facts) its controller cannot tell apart is no choice; they go in
-    // id order. A rule trigger's label omits the player it reads. A delayed
-    // or reflexive trigger's omits facts of its creation, and an emblem's
-    // can omit what a trigger it creates takes, so their order is always
-    // asked.
+    // id order. Nor does it matter which source an ability is from that does
+    // nothing with it. A rule trigger's label omits the player it reads. A
+    // delayed or reflexive trigger's omits facts of its creation, and an
+    // emblem's can omit what a trigger it creates takes, so their order is
+    // always asked.
     let group: Vec<_> = (txn.state.rules.pending_triggers.iter())
         .filter(|t| t.id.0 < placement.before && t.controller == player)
         .collect();
@@ -210,28 +211,57 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     if rest.is_empty() {
         return None;
     }
-    let alike = matches!(
-        first.ability,
-        EffectiveTriggerAbility::Gained { .. }
-            | EffectiveTriggerAbility::FaceDown { .. }
-            | EffectiveTriggerAbility::Intrinsic { .. }
-            | EffectiveTriggerAbility::Granted { .. }
-            | EffectiveTriggerAbility::Rule { .. }
-    ) && rest.iter().all(|t| {
+    let labelled = |t: &PendingTrigger| {
+        matches!(
+            t.ability,
+            EffectiveTriggerAbility::Gained { .. }
+                | EffectiveTriggerAbility::FaceDown { .. }
+                | EffectiveTriggerAbility::Intrinsic { .. }
+                | EffectiveTriggerAbility::Granted { .. }
+                | EffectiveTriggerAbility::Rule { .. }
+        )
+    };
+    let one_source = rest.iter().all(|t| {
         t.ability == first.ability
+            && t.source == first.source
             && t.source_key == first.source_key
             && rule_reads(txn, t) == rule_reads(txn, first)
-    }) && trigger_order_labels(txn, player)
-        .windows(2)
-        .all(|pair| pair[0].0 == pair[1].0);
+    });
+    let alike = group.iter().all(|t| labelled(t))
+        && (one_source || rest.iter().all(|t| alike_from_any_source(txn, first, t)))
+        && {
+            let mut labels = trigger_order_labels(txn, player);
+            if !one_source {
+                for ((_, source, _, bearer, _), _) in &mut labels {
+                    *bearer = None;
+                    if let Some(source) = source {
+                        source.object = None;
+                    }
+                }
+            }
+            labels.windows(2).all(|pair| pair[0].0 == pair[1].0)
+        };
     (!alike).then_some(player)
 }
 
-/// CR 726.2: the player a rule trigger's program reads besides its own
-/// controller, by the reader its resolution uses: who becomes the monarch.
+/// Whether two pending triggers have one ability that does the same from
+/// either of their sources.
+fn alike_from_any_source(txn: &RulesTxn, a: &PendingTrigger, b: &PendingTrigger) -> bool {
+    let ability = |t: &PendingTrigger| {
+        let defined = txn.has_definition(t.ability).ok()?;
+        (defined.then(|| txn.effective_trigger(t.source_key, t.ability))?).ok()
+    };
+    a.enchanted_player == b.enchanted_player
+        && matches!((ability(a), ability(b)), (Some(a), Some(b))
+            if a == b && kir::acts_without_source(&a))
+}
+
+/// CR 726.2, 727.2: the player a rule trigger's program reads besides its own
+/// controller, by the reader its resolution uses for a transfer.
 fn rule_reads(txn: &RulesTxn, trigger: &PendingTrigger) -> Option<PlayerId> {
     let EffectiveTriggerAbility::Rule {
-        ability: RuleTriggeredAbility::TransferDesignationOnCombatDamage,
+        ability:
+            RuleTriggeredAbility::MonarchIsDealtDamage | RuleTriggeredAbility::InitiativeIsDealtDamage,
     } = trigger.ability
     else {
         return None;

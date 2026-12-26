@@ -2,12 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use mtg_contracts::kir::{
-    Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, Pred, SetExpr, Verb,
-};
+use mtg_contracts::kir::{Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, SetExpr, Verb};
 
 use super::super::{
-    AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, in_turn,
+    AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, finding, in_turn,
 };
 use super::choose::{capped, current_pick, inspected_pick};
 use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, RulesTxn, Zone};
@@ -52,18 +50,14 @@ fn validate_optional_draws_stage(
     txn: &RulesTxn,
     task: &Task,
     named: &PlayerExpr,
-    up_to: bool,
     remaining: &[PlayerId],
     choices: &[(PlayerId, Quantity)],
 ) -> Result<(), String> {
-    // CR 107.1c: a count from 0 to N, or all or none of the draw.
-    let most = txn.optional_draw_count(task)?;
-    if choices.iter().any(|(_, count)| {
-        count.is_negative()
-            || *count > most
-            || (!up_to && *count != Quantity::zero() && *count != most)
-    }) {
-        return Err("invalid optional draw count".into());
+    // CR 107.1c: a count from 0 to N.
+    for (player, count) in choices {
+        if count.is_negative() || *count > txn.optional_draw_count(task, *player)? {
+            return Err("invalid optional draw count".into());
+        }
     }
     if !named.is_group() {
         return if remaining.len() == 1 && choices.is_empty() {
@@ -132,15 +126,96 @@ fn validate_pick_stage(
     // CR 800.4a: a departure can change eligibility in either
     // direction. The saved bounds describe the original offer.
     let bound = |amount: &Amount| -> Result<usize, String> {
-        if matches!(amount, Amount::Count { set } if set == from) {
+        if amount.counts_all_of(from) {
             return Ok(remaining.len());
         }
         Ok(capped(&txn.amount(task, amount)?, remaining.len()))
     };
-    if minimum != bound(admitted_minimum)? || maximum != bound(admitted_maximum)? {
+    // CR 608.2h: a computed number was read once, before anyone left.
+    let left = || remaining.iter().any(|card| txn.current(*card).is_err());
+    let known = |amount: &Amount| amount.as_fixed().is_some() || amount.counts_all_of(from);
+    // One question for each card that must fit: how many could ever fit is
+    // no limit of its own (`finding::pick_bounds`).
+    let most = |amount: &Amount| match node.found_together() {
+        Some(_) if !amount.counts_all_of(from) => {
+            Ok(capped(&txn.amount(task, amount)?, usize::MAX))
+        }
+        _ => bound(amount),
+    };
+    let same = |now: usize, bound: Result<usize, String>| Ok::<_, String>(bound? == now);
+    let lawful = match known(admitted_minimum) && known(admitted_maximum) {
+        true => same(minimum, bound(admitted_minimum))? && same(maximum, most(admitted_maximum))?,
+        false => {
+            (maximum <= remaining.len() || node.found_together().is_some())
+                && (left()
+                    || same(minimum, bound(admitted_minimum))?
+                        && same(maximum, most(admitted_maximum))?)
+        }
+    };
+    if !lawful {
         return Err("kernel choice differs from its bounds".into());
     }
+    if let Some((picked, _)) = task.found_so_far()
+        && let Some(together) = node.found_together()
+        && !picked.is_empty()
+        && !(picked.len() < maximum
+            && picked.iter().all(|card| remaining.contains(card))
+            && (picked.iter().any(|card| txn.current(*card).is_err())
+                || finding::fits(txn, task, together, picked)?))
+    {
+        return Err("picked objects don't fit together".into());
+    }
     Ok(())
+}
+
+/// CR 701.23a-b: the cards on offer are the ones the search shows that fit,
+/// and those found so far are among them, fit together and leave room.
+fn validate_finding_stage(
+    txn: &RulesTxn,
+    task: &Task,
+    node: &Node,
+    chooser: PlayerId,
+    named: &PlayerExpr,
+    domain: &ChoiceDomain,
+) -> Result<(), String> {
+    chosen_by(txn, task, named, chooser)?;
+    let (
+        Stage::Ask(AskKind::Pick {
+            remaining,
+            minimum,
+            maximum,
+            picked,
+            ..
+        }),
+        ChoiceDomain::Objects { set, .. },
+    ) = (&task.stage, domain)
+    else {
+        return Err("missing search".into());
+    };
+    let gone = |card: &ObjectId| txn.current(*card).is_err();
+    let offered = txn.control_objects(task, set)?;
+    let lawful = remaining
+        .iter()
+        .all(|card| gone(card) || offered.contains(card))
+        && offered.iter().all(|card| remaining.contains(card))
+        && (remaining.iter().any(gone)
+            || finding::pick_bounds(txn, task, domain, remaining)? == (*minimum, *maximum))
+        && match node.found_together() {
+            // A found card whose owner has left the game is gone too.
+            None => (picked.iter().filter(|card| !gone(card)).copied())
+                .eq(finding::found_first(txn, task, domain, remaining)?),
+            _ if picked.is_empty() => true,
+            Some(together) => {
+                picked.len() < *maximum
+                    && picked.iter().all(|card| remaining.contains(card))
+                    && (picked.iter().any(gone) || finding::fits(txn, task, together, picked)?)
+            }
+        };
+    if lawful {
+        Ok(())
+    } else {
+        Err("invalid search progress".into())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -154,8 +229,6 @@ fn validate_pick_inspected_stage(
     maximum: usize,
     named: &PlayerExpr,
     from: &SetExpr,
-    pool_var: u32,
-    except: Option<u32>,
     admitted_minimum: &Amount,
     admitted_maximum: &Amount,
 ) -> Result<(), String> {
@@ -166,8 +239,9 @@ fn validate_pick_inspected_stage(
     let bound = |q: Quantity| (q.to_u32().unwrap_or(u32::MAX) as usize).min(eligible.len());
     // CR 800.4a: a concession may remove inspected cards after the
     // question was installed; the rest are still the eligible ones.
-    let pool = txn.revealed_objects(task, pool_var, &Pred::default(), except)?;
-    if !inspected_pick(task, node, pool_var)
+    let shown = from.shown_cards().ok_or("missing inspected pool")?;
+    let pool = txn.revealed_objects(task, shown.any())?;
+    if !inspected_pick(task, node, shown.var)
         || eligible
             .iter()
             .any(|object| txn.current(*object).is_ok() && !pool.contains(object))
@@ -190,6 +264,14 @@ fn validate_ask_stage(
     node: &Node,
 ) -> Result<(), String> {
     match (ask, node) {
+        (AskKind::Route { chooser }, Node::Do(Verb::Venture { player, .. })) => {
+            if txn.control_players(task, player)? != [*chooser]
+                || crate::engine::dungeons::destinations(txn, *chooser, None).len() < 2
+            {
+                return Err("invalid route choice".into());
+            }
+            Ok(())
+        }
         (AskKind::Divide { .. }, node) => txn.validate_division(task, node),
         (AskKind::Mana { .. }, node) => txn.validate_mana(task, node),
         (AskKind::Choosing { .. }, node) => choosing::validate(txn, task, node),
@@ -203,7 +285,8 @@ fn validate_ask_stage(
             },
         ) => {
             if txn.control_players(task, named)? != [*chooser]
-                || (child.attachment_operands().is_some() && !txn.performable(task, child)?)
+                || (child.attachment_operands().is_some()
+                    && !txn.performable(&task.child(0), child)?)
             {
                 return Err("kernel chooser differs from its node".into());
             }
@@ -213,13 +296,11 @@ fn validate_ask_stage(
             AskKind::OptionalDraws { remaining, choices },
             Node::Optional {
                 chooser: named,
-                up_to,
+                up_to: true,
                 node,
             },
-        ) if (named.is_group() || *up_to)
-            && matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) =>
-        {
-            validate_optional_draws_stage(txn, task, named, *up_to, remaining, choices)
+        ) if matches!(node.verb(), Some(Verb::Draw { player, .. }) if player == named) => {
+            validate_optional_draws_stage(txn, task, named, remaining, choices)
         }
         (
             AskKind::Pick {
@@ -227,23 +308,30 @@ fn validate_ask_stage(
                 remaining,
                 minimum,
                 maximum,
-                ..
+                picked,
             },
             Node::Choose {
                 chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
-                    ChoiceDomain::Objects {
+                    domain @ ChoiceDomain::Objects {
                         set: from,
                         minimum: admitted_minimum,
                         maximum: admitted_maximum,
+                        ..
                     },
                 ..
             },
-        ) if !matches!(from, SetExpr::Revealed { var, .. } if inspected_pick(task, node, *var))
+        ) if (node.found_together().is_some()
+            || !(from.shown_cards())
+                .is_some_and(|shown| inspected_pick(task, node, shown.var)))
             && minimum <= maximum
-            && (*maximum > 0 || node.card_pick().is_some_and(|pick| pick.hidden()))
+            && (*maximum > 0 || task.picks_hidden(node))
+            && (picked.is_empty() || task.finds(node) || node.found_together().is_some())
             && remaining.iter().collect::<BTreeSet<_>>().len() == remaining.len() =>
         {
+            if task.finds(node) {
+                return validate_finding_stage(txn, task, node, *chooser, named, domain);
+            }
             validate_pick_stage(
                 txn,
                 task,
@@ -271,14 +359,10 @@ fn validate_ask_stage(
                 chooser: ChoiceBy::Decision { player: named, .. },
                 domain:
                     ChoiceDomain::Objects {
-                        set:
-                            from @ SetExpr::Revealed {
-                                var: pool_var,
-                                except,
-                                ..
-                            },
+                        set: from,
                         minimum: admitted_minimum,
                         maximum: admitted_maximum,
+                        together: None,
                     },
                 ..
             },
@@ -292,8 +376,6 @@ fn validate_ask_stage(
             *maximum,
             named,
             from,
-            *pool_var,
-            *except,
             admitted_minimum,
             admitted_maximum,
         ),
@@ -327,11 +409,6 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
     let resumed = txn.state.rules.frame.parent() == Some(FrameLink(depth));
     let active = depth == txn.state.rules.frames.len() || resumed;
     match (&task.stage, node) {
-        (Stage::Step(StepProgress::Search { search: progress }), Node::Do(Verb::Search { .. }))
-            if active =>
-        {
-            txn.validate_search(task, progress)
-        }
         (Stage::Step(StepProgress::PartitionCaptured { captured }), Node::Do(_)) if active => {
             txn.validate_partition(task, captured)
         }
@@ -375,11 +452,14 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             Ok(())
         }
         // A specialist transaction holds this saved task as its parent.
-        (Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }), Node::Do(_))
-            if txn.specialist_resumes(depth) =>
-        {
-            Ok(())
-        }
+        (
+            Stage::Step(
+                StepProgress::Damage { .. }
+                | StepProgress::Fight { .. }
+                | StepProgress::Counters { .. },
+            ),
+            Node::Do(_),
+        ) if txn.specialist_resumes(depth) => Ok(()),
         (Stage::Complete { outcomes, .. }, _)
             if task.resume == FrameLink(0)
                 && task.path.is_empty()

@@ -1,5 +1,5 @@
 import { GameClient, HttpError, ProtocolError, ViewMismatch, resolvePage, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
-import type { Observation, PresentationArtifact, SeatResume, StreamPage, ResolvedPage } from '@multiverse/game-server-sdk';
+import type { Observation, PrintedCard, SeatResume, StreamPage, ResolvedPage } from '@multiverse/game-server-sdk';
 /** The protocol schema this bundle was built against: an SDK build constant, never server-supplied. */
 export { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
@@ -40,19 +40,6 @@ async function bounded<T>(signal: AbortSignal, operation: (signal: AbortSignal) 
   finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
 }
 
-/** Presentation is fixed for one match build, so a reconnect or a return to
- * the same game reuses it (a relay round trip and up to 183 KB). Only the
- * last game's reads are kept. */
-let fixed = { game: '', reads: new Map<string, unknown>() };
-async function fixedRead<T>(game: string, kind: string, read: () => Promise<T>): Promise<T> {
-  if (fixed.game !== game) fixed = { game, reads: new Map() };
-  const { reads } = fixed;
-  if (reads.has(kind)) return reads.get(kind) as T;
-  const value = await read();
-  reads.set(kind, value);
-  return value;
-}
-
 async function proxiedClientConfig(fetcher: typeof fetch, url: string, signal: AbortSignal): Promise<ClientConfig> {
   let response: Response;
   try { response = await fetcher(url, { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'error', cache: 'no-store', signal }); }
@@ -73,24 +60,24 @@ export function sameOriginRead(url: string, requestFetch?: typeof fetch): Promis
 export interface BundledOpening {
   readonly client_config: string;
   readonly resume: string;
-  readonly presentation_descriptor: string | null;
-  readonly presentation_body: string | null;
 }
 
 /** Command-enabled composition requires the explicitly qualified SDK build
  * identity. The app separately gates reviewed opening-hand interactions. */
 export function browserCommandSession(protocolSchemaHash: string, options?: {
   readonly endpoint: string;
+  /** The seat this session may play. */
+  readonly viewer: number;
   readonly requestFetch?: typeof fetch;
   readonly opening?: BundledOpening;
   readonly cardImages?: string;
 }): ReadSession<File> {
   if (!/^[0-9a-f]{64}$/.test(protocolSchemaHash)) throw new SessionFailure('incompatible');
   if (options && !/^\/api\/games\/[a-f0-9]{1,64}\/native$/.test(options.endpoint)) throw new SessionFailure('incompatible');
-  return makeBrowserSession(protocolSchemaHash, options?.endpoint, options?.requestFetch, options?.opening, options?.cardImages);
+  return makeBrowserSession(protocolSchemaHash, options?.endpoint, options?.viewer, options?.requestFetch, options?.opening, options?.cardImages);
 }
 export function browserReadSession(): ReadSession<File> { return makeBrowserSession(); }
-function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requestFetch?: typeof fetch, opening?: BundledOpening, cardImages?: string): ReadSession<File> {
+function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, viewer?: number, requestFetch?: typeof fetch, opening?: BundledOpening, cardImages?: string): ReadSession<File> {
   // Consume bundled opening wire payloads at most once; retries and reconnects
   // always read live from the host.
   let initialOpening: BundledOpening | undefined = opening;
@@ -106,7 +93,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       try { bootstrap = parseSeatBootstrap(await file.text()); }
       catch { throw new SessionFailure('invalid-file'); }
       if (signal.aborted) throw new SessionFailure('disconnected');
-      if (endpoint && (bootstrap.match_id !== endpoint.split('/')[3] || bootstrap.viewer !== 0)) throw new SessionFailure('invalid-file');
+      if (endpoint && (bootstrap.match_id !== endpoint.split('/')[3] || bootstrap.viewer !== viewer)) throw new SessionFailure('invalid-file');
       const origin = window.location.origin;
       const baseURL = `${origin}${endpoint ?? ''}`;
       let retryNotBefore = 0;
@@ -116,17 +103,6 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       if (oneshot && endpoint) {
         buffered.set(`${endpoint}/client-config.json`, { status: 200, body: oneshot.client_config, auth: false });
         buffered.set(`${endpoint}/v1/matches/${bootstrap.match_id}/resume`, { status: 200, body: oneshot.resume, auth: true });
-        if (oneshot.presentation_descriptor === null) {
-          buffered.set(`${endpoint}/v1/matches/${bootstrap.match_id}/presentation`, { status: 404, body: '{}', auth: true });
-        } else if (oneshot.presentation_body !== null) {
-          buffered.set(`${endpoint}/v1/matches/${bootstrap.match_id}/presentation`, { status: 200, body: oneshot.presentation_descriptor, auth: true });
-          try {
-            const parsed = JSON.parse(oneshot.presentation_descriptor) as { path?: unknown };
-            if (typeof parsed?.path === 'string' && /^\/presentation\/[a-f0-9]{64}\.json$/.test(parsed.path)) {
-              buffered.set(`${endpoint}${parsed.path}`, { status: 200, body: oneshot.presentation_body, auth: false });
-            }
-          } catch { /* presentationDescriptor will fail closed on malformed JSON */ }
-        }
       }
       // Only the app-selected same-origin proxy needs account cookies as well as
       // native seat authorization. Keep the standalone SDK's omit policy intact.
@@ -153,11 +129,11 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       const preloads: HTMLImageElement[] = [];
       let preloadedOpening = false;
       signal.addEventListener('abort', () => { preloads.length = 0; }, { once: true });
-      const onOpening = (read: SeatResume, metadata: PresentationArtifact | null) => {
+      const onOpening = (read: SeatResume, cards: readonly PrintedCard[]) => {
         if (preloadedOpening || !cardImages || typeof Image === 'undefined' || read.state.status !== 'available') return;
         preloadedOpening = true;
         const images = ownOriginImages(cardImages);
-        const printed = printedCards(metadata, undefined, read.state.observation.card_looks);
+        const printed = printedCards(cards, undefined, read.state.observation.card_looks);
         const { view } = read.state.observation;
         const urls = new Set<string>();
         for (const object of view.objects) {
@@ -189,7 +165,6 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       const { capability, bootstrap_version: _version, ...identity } = bootstrap;
       const binding = immutable(identity);
       const sdk = new GameClient({ baseURL, matchId: binding.match_id, capability, fetch: sessionFetch });
-      const fixedKey = [baseURL, binding.match_id, binding.engine_build_id, binding.server_build_id, binding.catalog_sha256].join('|');
       const codec = { prepare: prepareCommand, parse: parsePreparedCommand };
       return { binding, ...(protocolSchemaHash ? { commands: {
         protocol: protocolSchemaHash, protocolVersion: PROTOCOL_VERSION, codec,
@@ -207,8 +182,8 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         retryAfter: () => Math.max(0, retryNotBefore - performance.now()),
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
         onOpening,
-        poll: async (after, readSignal, base) => {
-          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: PAGE_ENTRIES, waitMs: 20_000, signal: deadline }));
+        poll: async (after, readSignal, base, waitMs = 20_000) => {
+          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: PAGE_ENTRIES, waitMs, signal: deadline }));
           return resolved(base, page);
         },
         async checkDraft(request, readSignal) {
@@ -233,16 +208,6 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         autopilot: ({ stops, pay, answer }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,
           ...(stops && { stops }), ...(answer && { answer }),
           ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token, ...(pay.plan && { plan: pay.plan, taps: pay.taps ?? [] }), ...(pay.reserve && { reserve: [...pay.reserve] }) } } : {}) }, { signal: deadline })),
-        async presentation(readSignal) {
-          try {
-            const { descriptor, artifact } = await fixedRead(fixedKey, 'presentation', () => bounded(readSignal, deadline => sdk.presentation({ signal: deadline })));
-            if (descriptor.catalog_sha256 !== binding.catalog_sha256 || artifact.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
-            return artifact;
-          } catch (error) {
-            if (error instanceof HttpError && error.status === 404) return null;
-            throw error;
-          }
-        },
       } };
     },
   };

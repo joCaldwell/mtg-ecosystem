@@ -113,8 +113,10 @@ pub(in crate::engine) fn validate_object_row(
     {
         return Err("snapshot loyalty invariant".into());
     }
-    if !object.designations.valid(object.zone, num_players) {
-        return Err("invalid object designations".into());
+    if !(object.zone == Zone::Battlefield || object.marks.is_empty())
+        || !(object.marks).valid(false, |p| usize::from(p.0) < num_players)
+    {
+        return Err("invalid marks of a permanent".into());
     }
     let physical = txn.physical_definition(object.id.card)?;
     // CR 709.5: a battlefield Room is its whole card.
@@ -165,11 +167,15 @@ pub(in crate::engine) fn validate_object_row(
             || object.transforms != 0
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
+                && !matches!(origin, FaceDown::Turned | FaceDown::Listed(_))
             || match origin {
                 FaceDown::Cast | FaceDown::Disguised => {
                     FaceDown::cast(txn, object.id.card, true)? != Some(origin)
                 }
-                FaceDown::Cloaked | FaceDown::Manifested | FaceDown::Listed(_) => {
+                FaceDown::Cloaked
+                | FaceDown::Manifested
+                | FaceDown::Turned
+                | FaceDown::Listed(_) => {
                     object.zone != Zone::Battlefield || origin.definition(txn).is_err()
                 }
             }
@@ -238,6 +244,10 @@ pub(in crate::engine) fn validate_object_row(
     if object.bestowed && (object.zone != Zone::Battlefield || object.attached_to.is_none()) {
         return Err("snapshot has an impossible bestowed object".into());
     }
+    // CR 702.151b: nor is any other called attached that way.
+    if object.reconfigured && (object.zone != Zone::Battlefield || object.attached_to.is_none()) {
+        return Err("snapshot has an impossible reconfigured object".into());
+    }
     if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
         return Err("snapshot has a face-down card outside exile".into());
     }
@@ -283,8 +293,8 @@ pub(in crate::engine) fn validate_object_row(
             }
         }
     }
-    // CR 702.109a: only a battlefield incarnation is given haste as it enters.
-    if object.entry_haste && object.zone != Zone::Battlefield {
+    // CR 614.1c, 702.109a: only a battlefield incarnation entered with any.
+    if !object.entered_with.is_empty() && object.zone != Zone::Battlefield {
         return Err("battlefield-only rule grant outside the battlefield".into());
     }
     Ok(())
@@ -398,23 +408,19 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     for object in s.rules.objects.values() {
         validate_object_row(txn, object)?;
     }
-    if s.rules
-        .citys_blessing
-        .iter()
-        .any(|p| usize::from(p.0) >= s.rules.players.len())
-    {
-        return Err("snapshot blessing holder is absent".into());
-    }
     if (s.rules.previous_turn_owner).is_some_and(|p| usize::from(p.0) >= s.rules.players.len()) {
         return Err("snapshot previous turn owner is absent".into());
     }
-    if s.rules.monarch.is_some_and(|player| {
-        s.rules
-            .players
-            .get(player.0 as usize)
-            .is_none_or(|row| row.status != PlayerStatus::Live)
+    let mut unique = BTreeSet::new();
+    if !s.rules.players.iter().all(|row| {
+        row.marks.valid(true, |_| false)
+            && row
+                .marks
+                .iter()
+                .filter(|m| m.name.share() == mtg_contracts::marks::MarkShare::One)
+                .all(|m| row.status == PlayerStatus::Live && unique.insert(m.name))
     }) {
-        return Err("snapshot designation holder is absent".into());
+        return Err("invalid marks of a player".into());
     }
     // CR 113.7a, 701.27g: an ability's face and transform baseline name
     // a face its source card has; a spell has neither.
@@ -553,7 +559,6 @@ fn validate_tables(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_tokens_state()?;
     txn.validate_emblems_state()?;
     txn.validate_counter_placement_state()?;
-    txn.validate_mana_uses()?;
     txn.validate_activation_uses()?;
     txn.validate_ability_uses()?;
     txn.validate_activated_entries()?;

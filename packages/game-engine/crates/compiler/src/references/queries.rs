@@ -3,7 +3,8 @@
 use super::tracking::{selection_of, step_path};
 use super::{BLOCK, Node, Owned, Owner, Resolved, in_quoted, lookup, selection, typed_node};
 use crate::ast;
-use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
+use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
+use mtg_contracts::kir::Past as Paid;
 
 /// The account's entry for an object node of the block lowering now.
 pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
@@ -20,14 +21,12 @@ pub(crate) fn object(node: &ast::ObjectRef) -> Option<Resolved> {
 }
 
 /// CR 608.2c: the earlier step whose result the account names by this node.
-pub(crate) fn step_result(
-    node: &ast::ObjectRef,
-) -> Option<crate::resolution::vocabulary::ResolvedRefStepResult> {
+pub(crate) fn step_result(node: &ast::ObjectRef) -> Option<Past> {
     let RefEntry::Ref(entry) = object(node)?.entry else {
         return None;
     };
     match *entry.r#ref {
-        ResolvedRef::StepResult(result) => Some(*result),
+        ResolvedRef::Past(past) if past.own() => Some(past),
         _ => None,
     }
 }
@@ -35,32 +34,21 @@ pub(crate) fn step_result(
 /// CR 608.2c: whether `sentence` mentions an object the account resolves to
 /// what the earlier step `step` acted on.
 pub(crate) fn names_objects_of(sentence: &ast::Sentence, step: &ast::Effect) -> bool {
-    use crate::resolution::vocabulary::StepResultRole;
     let Some(path) = step_path(step) else {
         return false;
     };
     names(sentence, |named| {
-        matches!(named, ResolvedRef::StepResult(result)
-            if matches!(result.role, StepResultRole::Objects | StepResultRole::Selection)
-                && result.step.strip_prefix(path.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+        (named.past().and_then(Past::objects))
+            .and_then(|at| at.strip_prefix(path.as_str()))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     })
 }
 
 /// CR 608.2c: whether `sentence` names a result of a step `of` accepts.
 pub(crate) fn names_result(sentence: &ast::Sentence, of: impl Fn(&str) -> bool) -> bool {
-    names(
-        sentence,
-        |named| matches!(named, ResolvedRef::StepResult(result) if of(&result.step)),
-    )
-}
-
-/// CR 608.2c: whether `sentence` names "the rest" of an earlier group.
-pub(crate) fn names_remainder(sentence: &ast::Sentence) -> bool {
-    names(
-        sentence,
-        |named| matches!(named, ResolvedRef::StepResult(result) if result.role == crate::resolution::vocabulary::StepResultRole::Remainder),
-    )
+    names(sentence, |named| {
+        (named.past()).is_some_and(|past| past.own() && past.path().is_some_and(&of))
+    })
 }
 
 /// CR 601.2c: whether `sentence` names a target that `earlier` announces.
@@ -103,18 +91,16 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     })
 }
 
-/// CR 601.2h, 602.2b: the account names this object node the one object a
-/// cost term (`/costs/N/what`) acted on: the invocation's own cost, or a
-/// spell's additional cost in an earlier block of the face.
-pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
-    object(node).is_some_and(|resolved| match &resolved.entry {
-        RefEntry::Ref(entry) => match entry.r#ref.as_ref() {
-            ResolvedRef::StepResult(result) => result.step.starts_with("/costs/"),
-            ResolvedRef::LinkedResult(result) => result.step.starts_with("/costs/"),
-            _ => false,
-        },
-        _ => false,
-    })
+/// CR 601.2h, 602.2b: the payment whose objects the account names by this
+/// object node.
+pub(crate) fn paid_as(node: &ast::ObjectRef) -> Option<Paid> {
+    let resolved = object(node)?;
+    BLOCK.with(|block| block.borrow().as_ref()?.payment(&resolved))
+}
+
+/// The payment of the cost term at the archive path `at`.
+pub(crate) fn payment_at(at: &str) -> Option<Paid> {
+    BLOCK.with(|block| block.borrow().as_ref()?.paid_at(at))
 }
 
 /// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
@@ -188,6 +174,34 @@ pub(crate) fn names_attached_host(node: &ast::ObjectRef) -> bool {
         })
 }
 
+/// "Its power" in "toughness greater than its power": the thing the
+/// enclosing description describes.
+pub(crate) fn describes(node: &ast::ObjectRef) -> bool {
+    object(node).is_some_and(|resolved| {
+        matches!(&resolved.entry, RefEntry::Ref(entry)
+            if matches!(*entry.r#ref, ResolvedRef::Described))
+    })
+}
+
+/// The whole group described at `at` that an instruction acts on.
+pub(crate) fn acted_group(at: &str) -> Option<ast::ObjectFilter> {
+    if !(at.ends_with("/on") || at.ends_with("/what")) {
+        return None;
+    }
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        (block.as_ref()?.nodes.values()).find_map(|held| match &held.node {
+            Owned::Object(ast::ObjectRef::Each(each)) if held.path == at => {
+                Some((*each.filter).clone())
+            }
+            Owned::Object(ast::ObjectRef::All(all)) if held.path == at => {
+                Some((*all.filter).clone())
+            }
+            _ => None,
+        })
+    })
+}
+
 /// The block path of an object node of the block lowering now.
 pub(crate) fn path(node: &ast::ObjectRef) -> Option<String> {
     BLOCK.with(|block| {
@@ -204,7 +218,7 @@ pub(crate) fn distinct_target(node: &ast::ObjectRef) -> Option<String> {
         let slot = held.distinct_target?;
         table.excluded(&format!("{}/filter", held.path));
         table.excluded(&held.path);
-        table.selections.get(&slot).cloned()
+        table.selections.get(&(in_quoted(), slot)).cloned()
     })
 }
 
@@ -279,6 +293,31 @@ pub(crate) fn other(node: &ast::ObjectFilter) -> Option<Resolved> {
         let held = table.held(Node::Filter(node))?;
         table.excluded(&held.path);
         held.other.clone()
+    })
+}
+
+/// CR 602.2b, 608.2h: the payment that removed `counter`s, for "each counter
+/// removed this way" in the ability lowering now.
+pub(crate) fn removed_as_cost(
+    counter: &ast::ObjectFilterCounterConstraintsItemCounter,
+) -> Option<Paid> {
+    let quoted = in_quoted();
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let mut own = (table.removals.iter())
+            .filter(|(at, kind)| at.starts_with("/costs/") != quoted && kind == counter);
+        let (at, _) = own.next().filter(|_| own.next().is_none())?;
+        table.paid_at(at)
+    })
+}
+
+/// CR 601.2h, 608.2h: a filter's "sacrificed this way" names what the
+/// block's cost took.
+pub(crate) fn paid(node: &ast::ObjectFilter) -> Option<Paid> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        block.as_ref()?.held(Node::Filter(node))?.paid
     })
 }
 

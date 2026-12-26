@@ -21,7 +21,11 @@ fn seats(g: &Game, at: impl Fn(u8) -> bool) -> Vec<u8> {
 fn a_creature_goaded_by_the_only_opponent_attacks_them() {
     let board = "players=2; 0H Disrupt Decorum; 0B Mountain*4; 1B Grizzly Bears; libs Forest*8";
     let mut g = setup(&[DISRUPT_DECORUM], board);
-    exec(&mut g, "play 0 pay=1..=4; to_main 1; to Attackers");
+    exec(
+        &mut g,
+        "play 0 pay=1..=4; to_main 1; to Attackers; \
+         chk must 1=Grizzly Bears must attack a player other than Seat 1 if able",
+    );
     let d = g.req();
     assert!(d.shape.check(&d.attack(vec![])).is_err());
     exec(&mut g, "atk 5->0; to_main 0; chk life 0=38; recover");

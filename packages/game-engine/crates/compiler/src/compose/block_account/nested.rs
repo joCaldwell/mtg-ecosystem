@@ -40,7 +40,7 @@ impl Walker<'_> {
         let rows = refs(
             &AbilityPaths::new(&typed),
             &Tree::new(&typed, None),
-            &starts,
+            (&starts, self.text),
             self.permanent,
             self.line,
             XCosts::default(),
@@ -103,7 +103,7 @@ impl Walker<'_> {
         let rows = refs(
             &inner,
             &tree,
-            &starts,
+            (&starts, self.text),
             true,
             None,
             XCosts::default(),
@@ -142,11 +142,37 @@ impl Walker<'_> {
         };
         let mut mentions = source_rows().filter_map(mentioned);
         // `Some(true)`: every mention names the grantor. With no mention, an
-        // implied source is the object that has the ability (CR 113.7);
-        // mixed mentions leave a pronoun unbound.
+        // implied source is the object that has the ability (CR 113.7).
         let pronoun = match mentions.next() {
             None => Some(false),
             Some(first) => mentions.all(|kind| kind == first).then_some(first),
+        };
+        // CR 608.2c: where the quotation mentions both, a pronoun is what its
+        // own step mentions ("this creature deals damage equal to its
+        // power"). Anything less plain leaves it unbound.
+        let step = |at: &str| {
+            let mut parts = at.split('/').skip(1);
+            let mut prefix = String::new();
+            for name in ["effects", "steps"] {
+                if parts.next()? != name {
+                    return None;
+                }
+                prefix.push_str(&format!("/{name}/{}", parts.next()?));
+            }
+            Some(prefix + "/")
+        };
+        let spoken: Vec<(String, bool)> = source_rows()
+            .filter_map(|at| Some((at.to_owned(), mentioned(at)?)))
+            .collect();
+        let pronoun = |at: &str| {
+            pronoun.or_else(|| {
+                let step = step(at)?;
+                let mut kinds = (spoken.iter())
+                    .filter(|(at, _)| at.starts_with(&step))
+                    .map(|(_, kind)| *kind);
+                let first = kinds.next()?;
+                kinds.all(|kind| kind == first).then_some(first)
+            })
         };
         for mut entry in rows {
             // Its references and scopes are paths in the granting block.
@@ -156,7 +182,7 @@ impl Walker<'_> {
                     match &*row.r#ref {
                         ResolvedRef::Source(_) => match mentioned(&row.path)
                             .or_else(|| holder(&row.path))
-                            .or(pronoun)
+                            .or_else(|| pronoun(&row.path))
                         {
                             Some(true) => None,
                             Some(false) => Some(grant),
@@ -164,15 +190,8 @@ impl Walker<'_> {
                         },
                         ResolvedRef::Controller(_)
                         | ResolvedRef::Target(_)
-                        | ResolvedRef::BoundVar(_) => Some(path),
-                        ResolvedRef::StepResult(result)
-                            if matches!(
-                                result.role,
-                                StepResultRole::Selection | StepResultRole::Remainder
-                            ) =>
-                        {
-                            Some(path)
-                        }
+                        | ResolvedRef::BoundVar(_)
+                        | ResolvedRef::Past(Past::Picked(_) | Past::Rest(_)) => Some(path),
                         // CR 702.21a: ward's payer is of the ward trigger's event.
                         ResolvedRef::EventPlayer(event) if event.role == "becomes-target" => {
                             Some(path)
@@ -182,7 +201,8 @@ impl Walker<'_> {
                 }
                 RefEntry::Derived(row) => {
                     // A relation of the grantor has no scope to evaluate in.
-                    if matches!(&*row.derived.of, ResolvedRef::Source(_)) && pronoun != Some(false)
+                    if matches!(&*row.derived.of, ResolvedRef::Source(_))
+                        && pronoun(&row.path) != Some(false)
                     {
                         return Err(no("scope:quoted-antecedent"));
                     }
@@ -257,7 +277,9 @@ impl Walker<'_> {
     fn announces(&self, at: &str, slot: i64, inner: &str) -> bool {
         at.starts_with(inner)
             && self.paths.selection_id(at).is_some()
-            && self.named.contains(&(Named::Target(slot), at.to_owned()))
+            && self
+                .mentions
+                .contains(&(Named::Target(slot), at.to_owned()))
     }
 
     /// CR 603.12: a reflexive body chooses targets on its own stack
@@ -282,17 +304,19 @@ impl Walker<'_> {
         let performed = sentence.map(|index| format!("/effects/{}/", index - 1));
         let mut body = self.clone();
         body.printed_block = false;
-        body.player_rows
-            .retain(|row| row.at.starts_with("/trigger"));
         body.player_anaphors.clear();
         body.copies.clear();
-        body.permanent_targets.clear();
-        body.named.retain(|(named, at)| {
+        // CR 603.12: the action may name a permanent without moving it,
+        // e.g. the host of a token created attached. Its target belongs
+        // to the creator, distinct from the trigger's own targets.
+        let retained = |at: &str| performed.as_ref().is_some_and(|p| at.starts_with(p));
+        body.mentions.retain(|(named, at)| {
             matches!(
                 named,
                 Named::TriggerRole { .. } | Named::Produced { .. } | Named::Selection
-            ) || (matches!(named, Named::Source)
-                && (at == "/trigger/what" || performed.as_ref().is_some_and(|p| at.starts_with(p))))
+            ) || (matches!(named, Named::Player(_)) && at.starts_with("/trigger"))
+                || (matches!(named, Named::Source) && (at == "/trigger/what" || retained(at)))
+                || (matches!(named, Named::Target(_)) && retained(at))
         });
         // CR 603.12, 608.2h: after "you may sacrifice [an object]",
         // the payment is the body's event, and its sacrificed
@@ -304,9 +328,9 @@ impl Walker<'_> {
                 self.paths.sentence(&format!("/effects/{index}")),
             ) && super::super::control::reflexive_sacrifice(payment, reader)
             {
-                body.named
+                body.mentions
                     .retain(|(_, at)| !at.starts_with(&format!("{paid}/")));
-                body.named.push((
+                body.mentions.push((
                     Named::TriggerRole {
                         role: EventObjectRole::Sacrificed,
                         alias: false,
@@ -325,9 +349,9 @@ impl Walker<'_> {
         // made, or an earlier step left.
         let own = |r: &ResolvedRef| match r {
             ResolvedRef::Target(target) => {
-                (body.named.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
+                (body.mentions.iter()).any(|(_, at)| body.announces(at, target.slot, &inner))
             }
-            ResolvedRef::StepResult(_) => true,
+            ResolvedRef::Past(past) => past.own(),
             ResolvedRef::BoundVar(var) => var.id.starts_with(&inner),
             _ => false,
         };
@@ -353,7 +377,21 @@ impl Walker<'_> {
                         ResolvedRef::BoundVar(var) if Some(&var.id) == self.priced_x.as_ref() => {
                             *row.r#ref = announced_x()
                         }
+                        ResolvedRef::Past(Past::Number(payment))
+                            if Some(payment) == self.priced_x.as_ref() =>
+                        {
+                            *row.r#ref = announced_x()
+                        }
                         ResolvedRef::Target(_) if self.paths.selection_id(&row.path).is_some() => {}
+                        ResolvedRef::Target(target)
+                            if self.mentions.iter().any(|(named, at)| {
+                                matches!(named, Named::Target(slot) if *slot == target.slot)
+                                    && retained(at)
+                            }) =>
+                        {
+                            self.out.push(entry);
+                            continue;
+                        }
                         r if own(r) => {}
                         _ => return Err(no("scope:nested-ability")),
                     },
@@ -438,7 +476,7 @@ impl Walker<'_> {
         let mut rows = refs(
             &inner,
             &Tree::new(&typed, None),
-            &self.starts_within(path),
+            (&self.starts_within(path), self.text),
             self.permanent,
             self.line,
             XCosts::default(),

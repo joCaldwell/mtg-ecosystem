@@ -209,7 +209,7 @@ pub(super) fn create_delayed_trigger(
     frame: &Resolving,
     take: &[Take],
 ) -> Result<(), String> {
-    let (entries, found) = taken::take_entries(txn, frame, take)?;
+    let (entries, found) = taken::take_entries(txn, frame, take, None)?;
     if found {
         let key = txn.register_resolution_trigger(frame, entries)?;
         if let Some(row) = txn.resolution_trigger_row(key) {
@@ -225,6 +225,7 @@ pub(super) fn create_delayed_trigger(
 /// `gone` as it last existed (CR 608.2h).
 pub(super) fn collect_reflexive_paid(
     txn: &mut RulesTxn,
+    task: &crate::engine::kir::Task,
     event: OccurrenceId,
     gone: Option<Box<ObjectBefore>>,
     x: Option<Quantity>,
@@ -239,13 +240,14 @@ pub(super) fn collect_reflexive_paid(
     let departed = gone.map(|gone| *gone);
     let binding =
         triggers::EventBinding::from_witness(&witness, None, txn, txn, departed.as_slice())?;
-    fire_reflexive(txn, event, witness, binding)
+    fire_reflexive(txn, task, event, witness, binding)
 }
 
 /// CR 603.12, 603.12a: the controller's action, whose first occurrence is
 /// `event`, was performed; the trigger fires once for it.
 pub(super) fn collect_reflexive_performed(
     txn: &mut RulesTxn,
+    task: &crate::engine::kir::Task,
     event: OccurrenceId,
     movement: Option<MoveOutcome>,
 ) -> Result<(), String> {
@@ -254,11 +256,12 @@ pub(super) fn collect_reflexive_performed(
         named: event_players(txn, txn.kernel_root()?.stack_id)?,
     };
     let binding = txn.followup_event_binding(&witness)?;
-    fire_reflexive(txn, event, witness, binding)
+    fire_reflexive(txn, task, event, witness, binding)
 }
 
 fn fire_reflexive(
     txn: &mut RulesTxn,
+    task: &crate::engine::kir::Task,
     event: OccurrenceId,
     witness: TriggerEventWitness,
     binding: triggers::EventBinding,
@@ -267,7 +270,7 @@ fn fire_reflexive(
     if !txn.is_live(txn.entry(frame.stack_id)?.controller) {
         return Ok(());
     }
-    let entries = taken::take_reflexive(txn, &frame)?;
+    let entries = taken::take_reflexive(txn, &frame, task)?;
     let key = txn.register_resolution_trigger(&frame, entries)?;
     // Day and night may have turned permanents since (CR 702.145c), so the
     // row names the batch after its event, not the next one.

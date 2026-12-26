@@ -6,7 +6,7 @@ use super::BoardSubject as At;
 use super::*;
 use crate::engine::casting::designates;
 use mtg_contracts::RememberedFact;
-use mtg_contracts::kir::{ObjectDesignation, SetExpr, StaticEffect, StaticRule, Verb};
+use mtg_contracts::kir::{MarkChange, Past, Rule, SetExpr, StaticEffect, Verb};
 use std::borrow::Cow;
 
 /// Turn numbers stay exact in every client's number type.
@@ -85,15 +85,11 @@ pub(super) fn single_facts(
         &At::Board,
         Code::OutOfTurnRange,
     );
-    out.unless(
-        playing(board.active) && board.monarch.is_none_or(playing),
-        &At::Board,
-        Code::BadReference,
-    );
+    out.unless(playing(board.active), &At::Board, Code::BadReference);
     // CR 723.3c: a prepared permanent's copy takes a token's place too.
     let slots = board.battlefield.iter().map(|p| {
         let tokens = p.parts().filter(|part| part.kind.card().is_none());
-        tokens.count() + usize::from(p.prepared)
+        tokens.count() + usize::from(p.marks.has(MarkName::Prepared))
     });
     out.unless(
         slots.sum::<usize>() <= capacities::BOARD_TOKENS,
@@ -101,6 +97,19 @@ pub(super) fn single_facts(
         Code::TooManyTokens,
     );
     out.unexplained(&At::Board, &board.unexplained);
+    let mut unique = BTreeSet::new();
+    for (seat, player) in board.players() {
+        out.unless(
+            marks_valid(&player.marks, true)
+                && player
+                    .marks
+                    .iter()
+                    .filter(|m| m.name.share() == mtg_contracts::marks::MarkShare::One)
+                    .all(|m| unique.insert(m.name)),
+            &At::Player(seat),
+            Code::BadValue,
+        );
+    }
 
     let mut handles = BTreeSet::new();
     let parts = board.battlefield.iter().flat_map(BoardPermanent::parts);
@@ -132,7 +141,9 @@ fn player_facts(
     let at = &At::Player(seat);
     let amounts = player.counters.values().chain(player.mana.values());
     out.unless(
-        player.starting_life > Quantity::zero()
+        player.dungeon.is_none_or(|d| d.current().is_some())
+            && player.completed.values().all(|&count| count > 0)
+            && player.starting_life > Quantity::zero()
             && !(amounts.chain([&player.ring_temptations])).any(Quantity::is_negative),
         at,
         Code::BadValue,
@@ -180,7 +191,9 @@ fn player_facts(
             );
             match zone {
                 Zone::Exile => {
-                    let adventurer = |d: &Definition| d.layout == FaceLayout::Adventurer;
+                    let adventurer = |d: &Definition| {
+                        d.layout == FaceLayout::Inset(mtg_contracts::Inset::Adventure)
+                    };
                     match card.exiled {
                         Some(BoardExile::FaceUp) => {}
                         Some(BoardExile::FaceDown) => out.add(at, Code::ExileStatusUnknown),
@@ -250,7 +263,7 @@ fn permanent_facts(
     };
     let mut players = [permanent.owner, permanent.controller]
         .into_iter()
-        .chain(permanent.goaded_by.iter().copied());
+        .chain(permanent.marks.iter().filter_map(|mark| mark.by));
     out.unless(
         host_exists && players.all(|p| board.player(p).is_some()),
         at,
@@ -258,18 +271,20 @@ fn permanent_facts(
     );
     out.unless(
         !permanent.damage.is_negative()
-            && distinct(permanent.goaded_by.iter())
-            && distinct(permanent.unlocked.iter()),
+            && marks_valid(&permanent.marks, false)
+            && distinct(permanent.unknown_marks.iter())
+            && !(permanent.unknown_marks.iter()).any(|name| permanent.marks.has(*name)),
         at,
         Code::BadValue,
     );
     out.counters(at, &permanent.counters);
     out.unexplained(at, &permanent.unexplained);
     // CR 701.54a: a tempted player chooses one bearer.
-    if permanent.ring_bearer {
+    if permanent.marks.has(MarkName::RingBearer) {
         let controller = permanent.controller;
-        let mut bearers = (board.battlefield.iter())
-            .filter(|other| other.ring_bearer && other.controller == controller);
+        let mut bearers = (board.battlefield.iter()).filter(|other| {
+            other.marks.has(MarkName::RingBearer) && other.controller == controller
+        });
         let tempted = board
             .player(controller)
             .is_none_or(|player| player.ring_temptations != Quantity::zero());
@@ -420,46 +435,50 @@ impl<'a> Shown<'a> {
         self.lasting.iter().any(|face| face_does(face, wanted))
     }
 
-    fn has_monstrosity(&self) -> bool {
-        self.does(&|verb| {
-            matches!(
-                verb,
-                Verb::DesignateObjects {
-                    designation: ObjectDesignation::Monstrous,
-                    ..
-                }
-            )
-        })
+    fn gives(&self, name: MarkName) -> bool {
+        self.does(&|verb| matches!(verb, Verb::Mark { name: given, .. } if *given == name))
     }
 
-    fn has_level(&self, level: u8) -> bool {
-        self.subtype("Class")
-            && (level == 1
-                || self.does(
-                    &|verb| matches!(verb, Verb::SetClassLevel { level: to } if *to == level),
-                ))
+    /// Whether what this card shows can have given the permanent `mark`.
+    pub(super) fn allows(&self, mark: &Mark) -> bool {
+        match mark.name {
+            MarkName::Level => self.subtype("Class") && self.does(&|verb| {
+                matches!(verb, Verb::Mark { name: MarkName::Level, change: MarkChange::Set(to), .. }
+                            if Some(u32::from(*to)) == mark.number)
+            }),
+            MarkName::Unlocked => self.face.room.is_some(),
+            MarkName::Prepared => {
+                self.face.layout == FaceLayout::Inset(mtg_contracts::Inset::Preparation)
+            }
+            MarkName::Monstrous => self.gives(MarkName::Monstrous),
+            // Another card's text gives these.
+            MarkName::Goaded
+            | MarkName::Exerted
+            | MarkName::RingBearer
+            | MarkName::Renowned
+            | MarkName::Suspected
+            | MarkName::Saddled => true,
+            MarkName::Solved => self.subtype("Case"),
+            MarkName::CitysBlessing
+            | MarkName::EnduringStory
+            | MarkName::Monarch
+            | MarkName::Initiative
+            | MarkName::Speed => false,
+        }
     }
 }
 
-/// Which statuses a permanent can have.
-pub(super) struct Allowed {
-    pub(super) class_level: bool,
-    pub(super) unlocked: bool,
-    pub(super) prepared: bool,
-    pub(super) monstrous: bool,
-}
-
-/// The statuses that what each of a permanent's cards shows allows. What
+/// Whether what one of a permanent's cards shows allows `mark`. What
 /// another's text gave it stays when a card merges over that one (CR 702.140e,
-/// 723.3c). `level` is the one it has, and none is always allowed.
-pub(super) fn allowed(shown: &[Shown<'_>], level: Option<u8>) -> Allowed {
-    let one = |allows: &dyn Fn(&Shown<'_>) -> bool| shown.iter().any(allows);
-    Allowed {
-        class_level: level.is_none_or(|level| one(&|card| card.has_level(level))),
-        unlocked: one(&|card| card.face.room.is_some()),
-        prepared: one(&|card| card.face.layout == FaceLayout::Preparation),
-        monstrous: one(&|card| card.has_monstrosity()),
-    }
+/// 723.3c).
+pub(super) fn allowed(shown: &[Shown<'_>], mark: &Mark) -> bool {
+    shown.iter().any(|card| card.allows(mark))
+}
+
+/// Whether one holder could have exactly these, in any order.
+fn marks_valid(marks: &Marks, of_player: bool) -> bool {
+    let sorted: Marks = marks.iter().copied().collect();
+    sorted.len() == marks.len() && sorted.valid(of_player, |_| true)
 }
 
 pub(super) fn face_does(face: &Definition, wanted: &dyn Fn(&Verb) -> bool) -> bool {
@@ -490,7 +509,10 @@ impl ExileMemory {
             matches!(
                 verb,
                 Verb::CopyCard {
-                    what: SetExpr::LinkedExile { .. },
+                    what: SetExpr::Past {
+                        of: Past::Linked { .. },
+                        ..
+                    },
                     ..
                 }
             )
@@ -499,7 +521,7 @@ impl ExileMemory {
             matches!(
                 ability.effect,
                 StaticEffect::Rule {
-                    rule: StaticRule::LinkedExileLook,
+                    rule: Rule::LinkedExileLook,
                     ..
                 }
             )
@@ -510,11 +532,11 @@ impl ExileMemory {
         self.until_it_leaves || self.linked_ability
     }
 
-    /// Whether a linked ability exiled its cards (CR 607.2a), not an effect
-    /// that lasts until it leaves (CR 610.3). `None`: neither, or both, and a
+    /// Whether an effect that lasts until it leaves exiled its cards (CR
+    /// 610.3), not a linked ability's own exile (CR 607.2a). `None`: neither, or both, and a
     /// board can't tell which card is whose.
     pub(super) fn kind(&self) -> Option<bool> {
-        (self.until_it_leaves != self.linked_ability).then_some(self.linked_ability)
+        (self.until_it_leaves != self.linked_ability).then_some(self.until_it_leaves)
     }
 
     /// Whether the permanent could name `card`, in exile with `status`. A card
@@ -665,19 +687,15 @@ fn status_facts(
     first: &Shown<'_>,
     names: &Nameable<'_>,
 ) {
-    let allowed = allowed(shown, permanent.class_level);
     let attaches = shown[0].face.attaches();
     out.unless(
         (permanent.attached_to.is_none() || attaches)
-            && allowed.class_level
-            && (permanent.unlocked.is_empty() || allowed.unlocked)
-            && (!permanent.prepared || allowed.prepared)
-            && (permanent.monstrous != Some(true) || allowed.monstrous),
+            && permanent.marks.iter().all(|mark| allowed(shown, mark)),
         at,
         Code::StatusNotAllowed,
     );
     out.unless(
-        permanent.monstrous.is_some() || !allowed.monstrous,
+        !(permanent.unknown_marks.iter()).any(|name| allowed(shown, &Mark::flag(*name))),
         at,
         Code::StatusUnknown,
     );

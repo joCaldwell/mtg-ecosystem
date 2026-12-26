@@ -1,17 +1,18 @@
+import { formatOf } from "@mtg-ecosystem/deck-builder/formats";
 import type { GameAdmission, GameLaunchResult } from "../../../shared/contracts.ts";
 
 // CardGapCode from the host's deck inspection. Keep diagnostic details out of Play.
-function cardReason(code: string): string {
+function cardReason(code: string, format: string): string {
   switch (code) {
     case "unsupported_commander_type": return "can't be a commander";
-    case "not_commander_legal": return "isn't legal in Commander";
-    case "banned": return "is banned in Commander";
+    case "not_legal": return `isn't legal in ${format}`;
+    case "banned": return `is banned in ${format}`;
+    case "restricted": return `is limited to one copy in ${format}`;
     case "color_identity": return "is outside the commander's color identity";
     case "basic_land_color": return "can produce a color outside the commander's color identity";
     case "invalid_quantity": return "has an invalid quantity";
     case "duplicate_oracle_id": return "is listed more than once";
-    case "singleton_name": return "appears more than once under the same name";
-    case "unsupported_repeat_quantity": return "has too many copies for this game";
+    case "too_many_copies": return `has more copies than ${format} allows`;
     case "invalid_oracle_id":
     case "archive_missing": return "wasn't found in the card catalog";
     default: return "isn't playable in live games yet";
@@ -21,10 +22,14 @@ function cardReason(code: string): string {
 /** Show a single refusal inline. Keep the list for decks with several issues. */
 export function admissionNotice(admission: GameAdmission) {
   if (admission.state !== "unsupported") return { message: statusMessage(admission), cards: [] };
+  if (admission.deck_issues?.includes("outside_with_sideboard")) {
+    return { message: "Learn and outside-game cards require empty sideboards at this table.", cards: [] };
+  }
   const prefix = admission.seat ? `Bot ${admission.seat}'s deck: ` : "";
+  const format = formatOf(admission.format).name;
   const cards = (admission.unplayable ?? []).map(card => {
     const codes = card.reasons.map(reason => reason.split(":", 1)[0]!);
-    const reason = [...new Set(codes.map(cardReason))].join(" and ");
+    const reason = [...new Set(codes.map(code => cardReason(code, format)))].join(" and ");
     const hint = codes.includes("unsupported_commander_type") ? " Try a legendary creature." : "";
     return { id: card.oracle_id, name: card.name || "This card", reason: `${reason}.${hint}` };
   });

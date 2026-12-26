@@ -2,37 +2,30 @@
 //! kind of event reads its static and installed effects here.
 use super::*;
 use mtg_contracts::kir::{
-    PlayerExpr, Pred, Ref, ReplacedKind, Replacement, ReplacementUses, Scope, StaticRule,
+    PlayerExpr, Pred, Ref, ReplacedKind, Replacement, ReplacementUses, Rule, Scope,
 };
-
-/// One functioning static rule of a permanent.
-#[derive(Clone, Copy)]
-pub(in crate::engine) struct LiveRule<'a> {
-    pub(in crate::engine) holder: &'a Object,
-    pub(in crate::engine) ability: u32,
-    pub(in crate::engine) rule: &'a StaticRule,
-}
 
 /// One functioning static replacement.
 #[derive(Clone, Copy)]
 pub(in crate::engine) struct LiveReplacement<'a> {
     pub(in crate::engine) key: ReplacementKey,
-    pub(in crate::engine) holder: &'a Object,
+    pub(in crate::engine) ability: StaticKey,
+    pub(in crate::engine) maker: Maker<'a>,
     pub(in crate::engine) source: ObjectId,
-    pub(in crate::engine) ability: u32,
     pub(in crate::engine) replacement: &'a Replacement,
 }
 
 impl<'a> LiveReplacement<'a> {
-    fn of(live: LiveRule<'a>) -> Option<Self> {
-        let StaticRule::Replacement { replacement } = live.rule else {
+    /// No emblem replaces an event (`kir::given`).
+    fn of(held: HeldRule<'a>) -> Option<Self> {
+        let Rule::Replacement { replacement } = held.rule else {
             return None;
         };
         Some(Self {
-            key: ReplacementKey::static_ability(live.holder.id, live.ability),
-            holder: live.holder,
-            source: live.holder.id,
-            ability: live.ability,
+            key: ReplacementKey::static_ability(held.key),
+            ability: held.key,
+            maker: held.maker,
+            source: held.maker.id()?,
             replacement,
         })
     }
@@ -41,8 +34,8 @@ impl<'a> LiveReplacement<'a> {
 /// Whose "you" and names a replacement effect is read with.
 #[derive(Clone, Copy)]
 pub(in crate::engine) enum Reader<'a> {
-    /// CR 611.3a: a static ability of this permanent, read as it is now.
-    Static(&'a Object),
+    /// CR 611.3a: a static ability of this, read as it is now.
+    Static(Maker<'a>),
     /// CR 608.2h, 611.2c: an installed effect's "you", and what it named as
     /// it was created.
     Installed { you: PlayerId, bound: &'a Bindings },
@@ -51,7 +44,7 @@ pub(in crate::engine) enum Reader<'a> {
 impl Reader<'_> {
     pub(in crate::engine) fn you(self) -> PlayerId {
         match self {
-            Self::Static(holder) => holder.controller,
+            Self::Static(holder) => holder.you(),
             Self::Installed { you, .. } => you,
         }
     }
@@ -147,91 +140,51 @@ pub(in crate::engine) fn active_replacements<'t>(
         .into_iter()
         .map(|live| ActiveReplacement {
             key: live.key,
-            reader: Reader::Static(live.holder),
+            reader: Reader::Static(live.maker),
             source: live.source,
             replacement: live.replacement,
         });
     let installed = installed_replacements(txn)
         .filter(|(_, replacement, _)| kinds.contains(&replacement.event.kind()))
-        .map(|(effect, replacement, bound)| ActiveReplacement {
-            key: ReplacementKey::Effect {
-                effect: EffectKey::Resolved { id: effect.id },
-            },
-            reader: Reader::Installed {
-                you: effect.origin.controller,
-                bound,
-            },
-            source: effect.origin.source,
-            replacement,
+        .filter_map(|(effect, replacement, bound)| {
+            Some(ActiveReplacement {
+                key: ReplacementKey::Effect {
+                    effect: EffectKey::Resolved { id: effect.id },
+                },
+                reader: Reader::Installed {
+                    you: effect.origin.controller,
+                    bound,
+                },
+                source: effect.origin.source?,
+                replacement,
+            })
         });
     Ok(printed.chain(installed).collect())
 }
 
-/// The battlefield statics `watches` selects whose condition holds, by
+/// The rules `watches` selects of static abilities whose condition holds, by
 /// source and printed order.
 pub(in crate::engine) fn live_rules<'t>(
     txn: &'t RulesTxn,
-    watches: impl Fn(&StaticRule) -> bool,
-) -> Result<Vec<LiveRule<'t>>, String> {
-    let mut rules = vec![];
-    for holder in txn.battlefield_static_sources(None) {
-        let mut functions = None;
-        for (index, ability) in (0u32..).zip(&txn.copiable_definition(holder.id)?.static_abilities)
-        {
-            let StaticEffect::Rule { rule, condition } = &ability.effect else {
-                continue;
-            };
-            if ability.functioning_zone != FunctioningZone::Battlefield || !watches(rule) {
-                continue;
-            }
-            let functions = match functions {
-                Some(functions) => functions,
-                None => *functions.insert(!txn.printed_abilities_lost(holder.id)?),
-            };
-            if functions && txn.rule_holds(holder, condition.as_ref())? {
-                rules.push(LiveRule {
-                    holder,
-                    ability: index,
-                    rule,
-                });
-            }
-        }
-    }
-    rules.sort_by_key(|live| (live.holder.id, live.ability));
+    watches: impl Fn(&Rule) -> bool,
+) -> Result<Vec<HeldRule<'t>>, String> {
+    let mut rules = txn.static_rules(None, watches)?;
+    rules.sort_by_key(|held| held.key);
     Ok(rules)
 }
 
-/// The static rule `ability` of the permanent `source`, if it functions.
+/// The rule of the static ability `key`, if it functions.
 pub(in crate::engine) fn live_rule(
     txn: &RulesTxn,
-    source: ObjectId,
-    ability: u32,
-) -> Result<Option<LiveRule<'_>>, String> {
-    let Some(holder) = txn
-        .battlefield_static_sources(None)
-        .find(|holder| holder.id == source)
-    else {
-        return Ok(None);
-    };
-    let definition = txn.copiable_definition(source)?;
-    let Some(StaticAbility {
-        effect: StaticEffect::Rule { rule, condition },
-        functioning_zone: FunctioningZone::Battlefield,
-        ..
-    }) = definition.static_abilities.get(ability as usize)
-    else {
-        return Ok(None);
-    };
-    let functions =
-        !txn.printed_abilities_lost(source)? && txn.rule_holds(holder, condition.as_ref())?;
-    Ok(functions.then_some(LiveRule {
-        holder,
-        ability,
-        rule,
-    }))
+    key: StaticKey,
+) -> Result<Option<HeldRule<'_>>, String> {
+    match txn.held_static(key)? {
+        Some(held) => txn.rule_now(&held),
+        None => Ok(None),
+    }
 }
 
-/// The functioning battlefield replacements of events of these `kinds`, in
+/// The functioning replacements of events of these `kinds`, in
 /// instance order.
 pub(in crate::engine) fn live_replacements<'t>(
     txn: &'t RulesTxn,
@@ -245,29 +198,31 @@ pub(in crate::engine) fn live_replacements<'t>(
     }
     let rules = live_rules(
         txn,
-        |rule| matches!(rule, StaticRule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
+        |rule| matches!(rule, Rule::Replacement { replacement } if kinds.contains(&replacement.event.kind())),
     )?;
     Ok(rules.into_iter().filter_map(LiveReplacement::of).collect())
 }
 
-/// CR 614.1: whether an effect of the permanent `holder` watches what
+/// CR 614.1: whether an effect of `maker` watches what
 /// happens to the permanent `object`.
 pub(in crate::engine) fn watches_permanent(
     txn: &RulesTxn,
     scope: &Scope,
-    holder: &Object,
+    maker: Maker<'_>,
     object: ObjectId,
 ) -> Result<bool, String> {
     let Some(filter) = scope.filter() else {
-        return Ok(holder.id == object);
+        return Ok(maker.is(object));
     };
-    if scope.attachment().is_some() && !holder.is_attached_to(object) {
+    if scope.attachment().is_some()
+        && !(maker.object()).is_some_and(|holder| holder.is_attached_to(object))
+    {
         return Ok(false);
     }
     if filter.0.is_empty() {
         return Ok(true);
     }
-    permanent_meets(txn, &filter, effects::Holder::of(txn, holder), object)
+    permanent_meets(txn, &filter, effects::Holder::of(txn, maker), object)
 }
 
 /// CR 611.2c: whether an installed effect watches what happens to the
@@ -337,32 +292,30 @@ pub(in crate::engine) fn applied_replacement<'t>(
             effect: EffectKey::Resolved { id },
         } => {
             let installed = installed_replacements(txn).find(|(effect, ..)| effect.id == *id);
-            Ok(installed.map(|(effect, replacement, _)| {
+            Ok(installed.and_then(|(effect, replacement, _)| {
                 let origin = &effect.origin;
-                AppliedReplacement {
+                Some(AppliedReplacement {
                     replacement,
                     controller: origin.controller,
-                    source: origin.source,
+                    source: origin.source?,
                     source_facts: origin.source_facts.as_deref(),
-                    values: Some(origin.face_key()),
+                    values: origin.face_key(),
                     source_block: origin.source_block,
-                }
+                })
             }))
         }
         ReplacementKey::Effect {
-            effect: EffectKey::StaticAbility { source, ability },
+            effect: EffectKey::StaticAbility { ability },
         } => {
-            let definition = txn.copiable_definition(*source)?;
-            let index = *ability as usize;
-            let Some(StaticEffect::Rule {
-                rule: StaticRule::Replacement { replacement },
+            let StaticEffect::Rule {
+                rule: Rule::Replacement { replacement },
                 ..
-            }) = (definition.static_abilities.get(index)).map(|ability| &ability.effect)
+            } = &txn.static_ability(*ability)?.effect
             else {
                 return Err("an applied replacement is not a static ability".into());
             };
-            let blocks = definition.source_labels.as_ref();
-            let holder = txn.current(*source)?;
+            let source = (ability.source.object()).ok_or("an emblem replaces no event")?;
+            let holder = txn.current(source)?;
             Ok(Some(AppliedReplacement {
                 replacement,
                 // CR 108.4a, 109.5: a card outside the battlefield and the
@@ -371,13 +324,13 @@ pub(in crate::engine) fn applied_replacement<'t>(
                     Zone::Battlefield | Zone::Stack => holder.controller,
                     _ => txn.state.rules.cards[&source.card].owner,
                 },
-                source: *source,
+                source,
                 source_facts: None,
-                values: txn.values_key(*source).ok(),
-                source_block: blocks
-                    .and_then(|labels| labels.statics.get(index))
-                    .copied()
-                    .unwrap_or(0),
+                values: match ability.at {
+                    StaticAt::Given { .. } => Some(txn.static_origin(*ability)?.key),
+                    _ => txn.values_key(source).ok(),
+                },
+                source_block: txn.static_block(*ability).unwrap_or(0),
             }))
         }
         _ => Ok(None),

@@ -1,9 +1,7 @@
 //! Decided object choices (`ChoiceDomain::Objects`) and bound audits.
 use crate::kir::check::{CardPool, KirError, RefKind, Walk, kind, names_object, unaudited};
-use crate::kir::{
-    Amount, Atom, CardPick, Node, PlayerExpr, Ref, SetExpr, ZoneExpr, damage_source_pred_valid,
-};
-use crate::{Capability, Quantity};
+use crate::kir::{Acting, Amount, Atom, CardPick, Node, Past, PlayerExpr, Ref, SetExpr, ZoneExpr};
+use crate::{Capability, Compared, Quantity, Together};
 
 impl Walk<'_, '_> {
     #[allow(clippy::too_many_arguments)]
@@ -37,12 +35,12 @@ impl Walk<'_, '_> {
         } else {
             self.nonnegative_question_amount(maximum)?;
         }
-        let revealed = matches!(from, SetExpr::Revealed { .. });
+        let revealed = from.shown_cards().is_some();
         if !self.scan {
-            if let SetExpr::Revealed { var: pool, .. } = from
+            if let Some(shown) = from.shown_cards()
                 && !self.dread_actor(chooser)
                 && !match self
-                    .inspected_zone(*pool)
+                    .inspected_zone(shown.var)
                     .and_then(|zone| zone.viewer.as_ref())
                 {
                     Some(viewer) => viewer == chooser,
@@ -52,7 +50,7 @@ impl Walk<'_, '_> {
                 return unaudited("inspected choice by a player who can't see it");
             }
             if node.separated().is_none() {
-                Self::audit_choice(from, minimum, maximum)?;
+                self.audit_choice(from, minimum, maximum)?;
             }
             if !revealed {
                 self.out.capabilities.insert(if cards.is_some() {
@@ -102,17 +100,16 @@ impl Walk<'_, '_> {
         binding_attachment: bool,
         body: &Node,
     ) -> Result<(), KirError> {
-        let revealed = matches!(from, SetExpr::Revealed { .. });
+        let pool = from.shown_cards().map(|shown| shown.var);
         self.bind(
             var,
-            if revealed {
+            if pool.is_some() {
                 RefKind::Inspected
             } else {
                 RefKind::Pool
             },
         )?;
-        let shown = matches!(from, SetExpr::Revealed { var, .. }
-            if self.shown_vars.contains(var));
+        let shown = pool.is_some_and(|pool| self.shown_vars.contains(&pool));
         self.pick(var, maximum.as_fixed() == Some(&Quantity::from(1)), shown);
         let permanents = matches!(
             from,
@@ -135,6 +132,7 @@ impl Walk<'_, '_> {
                 hand: cards.as_ref().is_some_and(CardPick::hidden),
                 command: (cards.as_ref())
                     .is_some_and(|pick| matches!(pick.zone, ZoneExpr::Command { .. })),
+                exiled: from.exiled_by_step(),
                 taker: Some(chooser.clone()),
                 owner: match from {
                     SetExpr::Matching {
@@ -151,8 +149,8 @@ impl Walk<'_, '_> {
             self.attachment_choices.push(var);
         }
         let zones = self.inspected_zones.len();
-        if let SetExpr::Revealed { var: pool, .. } = from
-            && let Some(zone) = self.inspected_zone(*pool)
+        if let Some(pool) = pool
+            && let Some(zone) = self.inspected_zone(pool)
         {
             let zone = super::super::InspectedZone {
                 var,
@@ -160,11 +158,11 @@ impl Walk<'_, '_> {
             };
             self.inspected_zones.push(zone);
         }
-        let looked = matches!(from, SetExpr::Revealed { var: pool, .. }
-            if self.looked.contains(pool));
+        let looked = pool.is_some_and(|pool| self.looked.contains(&pool));
         if looked {
             self.looked.push(var);
         }
+        self.linked_pool = from.reads_links().then_some(var);
         // A single attachment choice only binds an operand of
         // this action. Its host can read the enclosing token step.
         let result = if binding_attachment {
@@ -173,6 +171,7 @@ impl Walk<'_, '_> {
             // CR 608.2d: one choice performs its body once.
             self.nested_with(body, true, false)
         };
+        self.linked_pool = None;
         self.inspected_zones.truncate(zones);
         if looked {
             self.looked.pop();
@@ -196,6 +195,9 @@ impl Walk<'_, '_> {
         self.set(from)?;
         if self.scan {
             return Ok(());
+        }
+        if matches!(pick.zone, ZoneExpr::Graveyards) {
+            return self.reads(pick.zone, pick.filter);
         }
         if !pick.of.names_one() {
             return unaudited("card choice from several players' zones");
@@ -237,12 +239,16 @@ impl Walk<'_, '_> {
             self.pred(filter)?;
             if !self.scan
                 && (!chooser.is_you()
-                    || !damage_source_pred_valid(&filter.without_answers())
+                    || !Acting::Permanent.reads(&filter.without_answers())
                     || names_object(&filter.without_answers()))
             {
                 return unaudited("damage source choice");
             }
-        } else if let SetExpr::Past { .. } | SetExpr::LinkedExile { .. } = from {
+        } else if let SetExpr::Past {
+            of: Past::Step { .. } | Past::Linked { .. } | Past::Event { .. },
+            ..
+        } = from
+        {
             self.set(from)?;
             if !self.scan && !self.earlier_permanents(from) && !self.earlier_cards(from) {
                 return unaudited("live result choice");
@@ -287,36 +293,124 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    fn audit_choice(from: &SetExpr, minimum: &Amount, maximum: &Amount) -> Result<(), KirError> {
+    /// CR 701.23a: what the cards a search finds must have in common. A
+    /// stated quality lets the searcher find fewer, so a lone card fits.
+    pub(super) fn picked_together(
+        &mut self,
+        from: &SetExpr,
+        together: Option<&Together>,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
+        let Some(together) = together else {
+            return Ok(());
+        };
+        let searched = (from.shown_cards())
+            .filter(|shown| !shown.filter.is_empty() && shown.except.is_none())
+            .and_then(|shown| self.inspected_zone(shown.var))
+            .is_some_and(|zone| zone.searched);
+        let fits = match together {
+            Together::Same {
+                by: Compared::LandType,
+                with: None,
+            }
+            | Together::Different { by: Compared::Name } => true,
+            Together::Each { of } => {
+                for one in of {
+                    self.pred(one)?;
+                    self.reads_cards(one)?;
+                }
+                maximum.as_fixed() == Some(&Quantity::from(of.len() as i64))
+                    && of.iter().all(|one| !one.is_empty())
+            }
+            _ => false,
+        };
+        let fixed = minimum.as_fixed().is_some() && maximum.as_fixed().is_some();
+        // CR 608.2d: any number up to a limit, one after another, of what
+        // everyone sees: a stop is always lawful.
+        let public = match together {
+            Together::Different { by } => {
+                matches!(by, Compared::Name | Compared::Power | Compared::ManaValue)
+            }
+            Together::TotalAtMost { amount, .. } => {
+                self.question_amount(amount)?;
+                true
+            }
+            _ => false,
+        } && matches!(from, SetExpr::Matching { zone, .. } if !zone.hidden())
+            && minimum.as_fixed() == Some(&Quantity::zero());
+        // CR 608.2d: a card for each slot, of any cards the player sees. As
+        // many as can be are found one at a time: no card that still fits
+        // keeps another slot from being filled.
+        let slots = matches!(together, Together::Each { .. }) && fits && fixed;
+        if !self.scan && !(searched && fits && fixed) && !slots && !public {
+            return unaudited("what the picked objects have in common");
+        }
+        Ok(())
+    }
+
+    fn audit_choice(
+        &self,
+        from: &SetExpr,
+        minimum: &Amount,
+        maximum: &Amount,
+    ) -> Result<(), KirError> {
         if let (Some(min), Some(max)) = (minimum.as_fixed(), maximum.as_fixed())
             && min > max
         {
             return kind("reversed choice bounds");
         }
-        // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
-        // Core caps both bounds at the available candidates.
-        if matches!(
-            from,
-            SetExpr::Revealed { .. }
-                | SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield
-                        | ZoneExpr::Hand { .. }
-                        | ZoneExpr::Graveyard { .. }
-                        | ZoneExpr::Command { .. },
-                    ..
-                }
-                | SetExpr::Past { .. }
-                | SetExpr::LinkedExile { .. }
-        ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
-            && (*min == Quantity::zero() || minimum == maximum)
+        let one = Quantity::from(1);
+        // CR 608.2h: how many to find is counted once, as they are picked.
+        if (minimum == maximum || minimum.as_fixed() == Some(&Quantity::zero()))
+            && (from.shown_cards())
+                .and_then(|shown| self.inspected_zone(shown.var))
+                .is_some_and(|zone| zone.searched)
+        {
+            return Ok(());
+        }
+        // CR 608.2d, 609.3, 800.4a: one pick of as many as a number read once,
+        // or of up to so many. Core caps both bounds at the candidates left.
+        let zoned = matches!(
+            from.whole(),
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield
+                    | ZoneExpr::Hand { .. }
+                    | ZoneExpr::Graveyard { .. }
+                    | ZoneExpr::Graveyards
+                    | ZoneExpr::Command { .. },
+                ..
+            }
+        );
+        let earlier = matches!(
+            from.whole(),
+            SetExpr::Past {
+                of: Past::Shown { .. }
+                    | Past::Step { .. }
+                    | Past::Linked { .. }
+                    | Past::Event { .. },
+                ..
+            }
+        );
+        let shown = matches!(
+            from.whole(),
+            SetExpr::Past {
+                of: Past::Shown { .. },
+                ..
+            }
+        );
+        if (zoned || shown || earlier && maximum.as_fixed().is_some())
+            && (minimum == maximum || minimum.as_fixed().is_some_and(|least| *least <= one))
         {
             return Ok(());
         }
         if !matches!(
             from,
             SetExpr::Matching { .. }
-                | SetExpr::Past { .. }
-                | SetExpr::LinkedExile { .. }
+                | SetExpr::Past {
+                    of: Past::Step { .. } | Past::Linked { .. },
+                    ..
+                }
                 | SetExpr::Union { .. }
                 | SetExpr::DamageSources { .. }
                 | SetExpr::Targets { .. }

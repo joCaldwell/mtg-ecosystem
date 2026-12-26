@@ -328,6 +328,10 @@
 .slot[data-tapped]:has(> .token) > .fights { inset-inline-start: calc(var(--game-token-room) + .125rem); }
 /* Past the "⋯N" chip a full column leaves no room for (PlayCardBadges). */
 .slot[data-tapped]:has(> .badges[data-tall]) > .fights { inset-inline-start: calc(.4375rem + 2.6 * clamp(.625rem, var(--game-w) * .085, .75rem)); }
+/* A small standing card has no room beside that chip: the keyword stays and the chip goes. Over whom it
+   attacks and that it is blocked, the keywords stand at its top edge. */
+.slot:not([data-tapped]):has(> .fights) > .badges[data-tall] > .fold { visibility: hidden; }
+.slot:not([data-tapped]):has(> .badges[data-high]) > .fights { inset-block-start: calc(var(--game-h) * .125 - 1.2rem); }
 [data-overlap] > .slot[data-attacking]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-shift, 0px); }
 [data-overlap] > .slot[data-attacking][data-tapped]:not(:last-child) > .fights { --game-amount-shift: var(--game-attacker-wide, 0px); }
 
@@ -366,7 +370,8 @@
 /* Tapped, the card is wide: the column sits low on the left, beside the
    power/toughness in the lower-right. Where a lane of creatures overlaps, the
    next card's column would cover that, so each sits above its line instead. */
-[data-overlap]:has(> .slot > .stats) > .slot[data-tapped] { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
+[data-overlap]:has(> .slot > .stats) > .slot[data-tapped],
+.slot[data-tapped][data-stacked][data-attacking]:has(> .card[data-text]):has(> .stats) { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
 .slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-badge-lift, .25rem)); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
 /* On a card's art the column grows up from the art's lower-left corner,
@@ -379,18 +384,22 @@
 .slot:not([data-tapped], [data-size='mini']):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .43 - .125rem - var(--game-fights-room, 0px)); }
 /* A banner's name is at its foot, so its column has the height above. */
 .slot[data-size='banner']:not([data-tapped]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-h) * .55 - .25rem); }
-/* A stack whose copies are all used has their mana across the middle: its count stands at the foot. */
-.slot[data-stacked]:not([data-tapped]):has(> .used:not([data-free])) > .badges { inset-block-end: calc(var(--game-h) * .03); }
+/* A stack whose copies are all used, or a used card the cost also gives up, has its mana across the middle:
+   the count or the word stands at the foot. */
+.slot:is([data-stacked], :has(> .badges > [data-choice])):not([data-tapped]):has(> .used:not([data-free])) > .badges { inset-block-end: calc(var(--game-h) * .03); }
 .slot[data-tapped]:not([data-edge]):has(> .card:not([data-text])) > .badges { max-block-size: calc(var(--game-w) - .25rem - var(--game-badge-lift, .25rem) - max(var(--game-token-room, 0px), var(--game-fights-room, 0px))); }
 /* A text-only face has no art to hold them: its words end clear of a foot
    that holds the current power/toughness and the badges, laid in one row
-   there; only a decision's mark too wide for it goes above. Tapped, that foot is the rotated face's right edge. */
+   there; a decision's mark or a pile's extra badges can wrap above it. Tapped, that foot is the rotated face's right edge. */
 .slot:not([data-size='mini']):has(> .card[data-text]) {
   --game-badge-row: calc(clamp(.625rem, var(--game-w) * .085, .75rem) * 1.8 + .1875rem);
   --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
 }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
-.slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice]) { flex-flow: row wrap-reverse; align-items: flex-start; }
+/* Above the stats the row has the whole card. The aim still leaves the
+   same room at the right, now for the pile count. */
+.slot[data-tapped][data-stacked][data-attacking]:has(> .card[data-text]) > .badges { max-inline-size: calc(var(--game-h) - .5rem); }
+.slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice], > [data-identity]) { flex-flow: row wrap-reverse; align-items: flex-start; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
 /* What does not fit folds into the "⋯N" chip (PlayCardView), whose width the fit assumes. */
@@ -456,6 +465,11 @@
 .badges { --game-mark-room: min(var(--game-w) - .5rem, var(--game-w) + var(--game-lane-shift, 0px)); }
 .slot[data-tapped] > .badges { --game-mark-room: min(var(--game-h) - 3.25rem, var(--game-h) + var(--game-lane-wide, 0px)); }
 .slot[data-attacking] > .badges { --game-lane-shift: var(--game-attacker-shift, 0px); --game-lane-wide: var(--game-attacker-wide, 0px); }
+/* No card covers the last one. */
+[data-overlap] > .slot:last-child > .badges { --game-lane-shift: 0px; --game-lane-wide: 0px; }
+/* Show "Blocks" and "Blocked" whole or leave them to the preview when
+   wider than the exposed strip (100% here is the badge width). */
+[data-overlap] .badges [data-lined] { clip-path: inset(0 clamp(0%, (100% - var(--game-mark-room)) * 9999, 100%) 0 0); }
 .badgeNamed {
   display: inline-block;
   max-inline-size: clamp(0px, (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999, 100vw);
@@ -664,13 +678,15 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 [data-opponent-mat] [data-overlap] .slot > .stats,
 [data-compact-mat] [data-overlap] > .slot > .stats { inset-inline: .125rem auto; }
-[data-compact-mat] .slot[data-tapped]:not([data-edge]) > .badges {
+[data-compact-mat] .slot[data-tapped]:not([data-edge], [data-stacked][data-attacking]:has(> .card[data-text])) > .badges {
   --game-mark-room: min(var(--game-h) - .25rem, var(--game-h) + var(--game-lane-wide, 0px));
   max-inline-size: calc(var(--game-h) - .25rem);
 }
 [data-compact-mat] .slot[data-tapped]:has(> .stats) > .badges { --game-badge-lift: 1rem; }
 /* A small attacker's mark pads less, so its seat's name still shows. */
 [data-compact-mat] .badges .attack { --game-mark-frame: .8em; padding-inline: .1875rem; }
+/* So does any mark where the next card covers part of this one. */
+[data-compact-mat] [data-overlap] .badges .badgeBody { padding-inline: .25em; }
 /* An ability of it is switched off (PlayCard.off): a disc in the free corner under
    standing art's text, above power/toughness that take that corner; among the badges, one of them. */
 .off {
@@ -722,14 +738,34 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 /* The player it is attached to: a link glyph before the seat. */
 .attack[data-attached] { display: inline-flex; align-items: center; gap: .2rem; }
-/* A stack split between seats: each seat's count in its colour. */
-.attack[data-split] { display: inline-flex; gap: .4rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
-.attack[data-split] > [data-tone='0'] { color: var(--game-seat-0); }
-.attack[data-split] > [data-tone='1'] { color: var(--game-seat-1); }
-.attack[data-split] > [data-tone='2'] { color: var(--game-seat-2); }
-.attack[data-split] > [data-tone='3'] { color: var(--game-seat-3); }
-.attack[data-split] > [data-tone='4'] { color: var(--game-seat-4); }
-.attack[data-split] > [data-tone='5'] { color: var(--game-seat-5); }
+/* A stack split between seats: each in its colour. Names, or how many attack each, show
+   whole where the card has room for their letters, else the seats' numbers, on two lines if need be. */
+.slot[data-tone='mixed'] { --game-seat: #8f928d; }
+.attack[data-split] { border-color: rgb(255 255 255 / .3); border-radius: .8em; color: var(--game-soft); }
+.attack { --game-aim-room: max(1.4em, var(--game-mark-room, 100vw) - var(--game-mark-frame, 2.1em) - .8em); }
+.aims { display: inline-flex; flex-wrap: wrap; row-gap: .1em; max-inline-size: calc(var(--game-aim-room) + .3em); vertical-align: top; }
+.aimsLong, .aimsShort { --game-aim-spare: (var(--game-mark-room, 100vw) - var(--game-mark-letters) * .54em - var(--game-mark-frame, 2.1em)) * 9999; overflow: clip; }
+.aims > * { padding-inline-start: .3em; }
+.aimsLong > * + * { padding-inline-start: .6em; }
+.aimsLong { flex-wrap: nowrap; max-inline-size: clamp(0px, var(--game-aim-spare), 100vw); max-block-size: clamp(0px, var(--game-aim-spare), 100vh); }
+.aimsShort { max-inline-size: clamp(0px, -1 * var(--game-aim-spare), var(--game-aim-room) + .3em); max-block-size: clamp(0px, -1 * var(--game-aim-spare), 100vh); }
+/* A person's name, cut to the letters that fit the card's visible share. */
+.aimPerson {
+  display: inline-block;
+  box-sizing: border-box;
+  max-inline-size: calc(var(--game-aim-room) + .3em);
+  block-size: 1lh;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-all;
+  vertical-align: top;
+}
+.aims > [data-tone='0'] { color: var(--game-seat-0); }
+.aims > [data-tone='1'] { color: var(--game-seat-1); }
+.aims > [data-tone='2'] { color: var(--game-seat-2); }
+.aims > [data-tone='3'] { color: var(--game-seat-3); }
+.aims > [data-tone='4'] { color: var(--game-seat-4); }
+.aims > [data-tone='5'] { color: var(--game-seat-5); }
 /* A token: a folded top-right corner, small enough to leave the card in view. */
 .token {
   position: absolute;

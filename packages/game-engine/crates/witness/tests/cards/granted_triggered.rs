@@ -16,14 +16,16 @@ const EXALTED_ANGEL: &str = record!("2f6e9ab8-6951-4c5f-bcde-0e96e0fe87f2");
 const ASHNODS_INTERVENTION: &str = record!("c1a7d108-8073-42a5-ade0-a0643d078268");
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
 
-fn granted(a: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
+fn granted(
+    a: EffectiveTriggerAbility,
+) -> Option<GrantedAbilityId<ObjectId, mtg_core::GrantEffect>> {
     match a {
         EffectiveTriggerAbility::Granted { grant, .. } => Some(grant),
         _ => None,
     }
 }
 
-fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId, mtg_core::EffectKey>, PlayerId)> {
+fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId, mtg_core::GrantEffect>, PlayerId)> {
     g.state
         .rules
         .stack
@@ -96,7 +98,10 @@ fn granted_triggers_independence_stacking_kataki_and_wards() {
     let mut lands = vec![6u32, 7, 8, 9, 10, 11];
     let mut paid = vec![];
     for _ in 0..2 {
-        exec(&mut g, "to_choice; chk reason=1:OptionalEffect");
+        exec(
+            &mut g,
+            "to_choice; chk reason=1:OptionalEffect; chk priced 1=y",
+        );
         let (gr, _) = *stacked(&g).last().unwrap();
         exec(&mut g, "opt y");
         let pay: Vec<u32> = lands.drain(..if gr == guardian { 2 } else { 4 }).collect();

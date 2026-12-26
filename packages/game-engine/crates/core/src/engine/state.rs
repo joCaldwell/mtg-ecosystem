@@ -191,6 +191,10 @@ impl RulesState {
         &self.layers.get().static_summary
     }
     #[inline]
+    pub(in crate::engine) fn given_cache(&self) -> &crate::engine::ability_layers::GivenStatics {
+        &self.layers.get().given
+    }
+    #[inline]
     pub(in crate::engine) fn state_trigger_source_cache(
         &self,
     ) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
@@ -273,19 +277,29 @@ pub(in crate::engine) struct StaticSummary {
     pub layer_type: bool,
     /// CR 702.103b: a permanent is bestowed, a layer-4 effect of its own.
     pub bestowed: bool,
+    /// CR 702.151b: an attached Equipment isn't a creature, likewise.
+    pub reconfigured: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
-    pub grant_ability: bool,
-    /// CR 614.12: a static gives others an ability read as they enter.
-    pub grants_entry: bool,
+    pub gives_activated: bool,
+    pub gives_triggers: bool,
+    /// CR 113.10a: something gives a static ability, so what one says counts
+    /// here too.
+    pub gives_statics: bool,
+    /// CR 613.8b: whom a layer-6 static affects depends on abilities.
+    pub waiting: bool,
     pub layer_pt_set: bool,
     pub layer_pt_mod: bool,
     pub layer_control: bool,
     pub zoned_continuous: bool,
     pub combat_rules: bool,
-    pub designates: bool,
-    pub activation_prohibitions: bool,
-    pub player_restrictions: bool,
+    /// CR 701.15b: a static marks permanents.
+    pub marks: bool,
+    /// CR 101.2: a static says things, or players, can't do something.
+    pub things_cant: bool,
+    pub players_cant: bool,
+    pub legend_rule_off: bool,
+    pub hand_sizes: bool,
     pub player_keywords: bool,
     pub spell_ability: bool,
     pub additional_land_plays: bool,
@@ -293,15 +307,22 @@ pub(in crate::engine) struct StaticSummary {
     pub unspent_mana: bool,
     /// Something lets a player spend mana as though it were another kind.
     pub spend_as: bool,
-    pub holds_faces: bool,
     pub activation_costs: bool,
-    pub play_permissions: bool,
+    pub opened: OpenedZones,
     /// The kinds of event a static replacement watches, one bit each.
     pub replaced_events: u16,
     pub reads_pt: bool,
     pub combat_dependent_core_statics: bool,
     pub board_dependent_core_statics: bool,
     pub unresolved: bool,
+}
+/// CR 601.3: where a permanent lets somebody play cards from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::engine) struct OpenedZones {
+    pub graveyards: bool,
+    pub others_graveyards: bool,
+    pub libraries: bool,
+    pub exile: bool,
 }
 /// Equal for every pair, so the cache never distinguishes two states.
 /// Behind one `OnceLock<Arc<LayerCacheData>>` so cloning/dropping a `RulesState`
@@ -312,6 +333,7 @@ pub struct LayerCache(std::sync::OnceLock<Arc<LayerCacheData>>);
 struct LayerCacheData {
     static_sources: std::sync::OnceLock<Arc<[CardId]>>,
     static_summary: std::sync::OnceLock<StaticSummary>,
+    given: crate::engine::ability_layers::GivenStatics,
     /// CR 603.8: the battlefield objects whose values print a state trigger.
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
@@ -476,8 +498,6 @@ state_layout! {
     cold_rules {
         turn_order: TurnOrder,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         activation_uses: Shared<BTreeSet<stack_costs::ActivationUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         trigger_uses: Shared<BTreeSet<triggers::TriggerUse>>,
@@ -564,24 +584,20 @@ state_layout! {
         losing_players: Vec<PlayerId>,
         #[serde(with = "shared_map")]
         cards: Arc<BTreeMap<CardId, Card>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        monarch: Option<PlayerId>,
         /// CR 732.1: day or night; none until something makes it either.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         day_night: Option<mtg_contracts::kir::DayNight>,
         /// CR 502.2: whose turn the previous one was, for the untap step.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         previous_turn_owner: Option<PlayerId>,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        citys_blessing: BTreeSet<PlayerId>,
         cast_uses: Seats<Vec<cast_uses::CastUse>>,
         commanders: Shared<CommanderLedger>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         commander_returns: BTreeSet<ObjectId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        linked_exile: Vec<linked_returns::ExileLink>,
+        linked_exile: Vec<linked_returns::LinkRow>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        linked_returns: Vec<Vec<linked_returns::ExileLink>>,
+        linked_returns: Vec<Vec<linked_returns::LinkRow>>,
         pending_concessions: Vec<PlayerId>,
         /// Invocations a frame is still resolving after their entry left the
         /// stack (CR 608.2m). Keyed by identity; empty between resolutions.

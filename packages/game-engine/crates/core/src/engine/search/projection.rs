@@ -7,6 +7,7 @@ use crate::engine::history_query::{
 };
 use mtg_contracts::kir::HistoryCombatRole;
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SampledWorldProjection {
@@ -20,10 +21,6 @@ pub struct SampledWorldProjection {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) last_turns: BTreeMap<PlayerId, u64>,
     pub(super) timestamp_count: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) monarch: Option<PlayerId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(super) citys_blessing: BTreeSet<PlayerId>,
 }
 
 #[cfg(feature = "testkit")]
@@ -47,6 +44,7 @@ impl SampledWorldProjection {
     }
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PublicEmblem {
@@ -56,6 +54,7 @@ pub(super) struct PublicEmblem {
 }
 
 /// `emblems::EmblemSource` without the physical card.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum PublicEmblemSource {
@@ -65,8 +64,10 @@ pub(super) enum PublicEmblemSource {
         step: u32,
     },
     Ring,
+    Dungeon(mtg_contracts::dungeons::DungeonName),
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ProjectedHistoryRow {
@@ -77,6 +78,7 @@ pub(super) struct ProjectedHistoryRow {
     fact: ProjectedHistoryFact,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectedAppearance {
@@ -104,6 +106,7 @@ pub(super) fn public_destination(zone: Zone) -> bool {
 }
 
 /// CR 107.3m, 601.2b, 707.10: the public choices of the completing spell.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectedCompletion {
@@ -410,6 +413,7 @@ impl SampledWorldProjection {
 }
 
 /// CR 613.7a,d,m: only public relative time and the owner's rank at arrival.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct GraveyardGrant {
@@ -417,6 +421,7 @@ pub(super) struct GraveyardGrant {
     pub(super) rank: u8,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct BattlefieldHistory {
@@ -429,13 +434,13 @@ pub(super) struct BattlefieldHistory {
     pub(super) attached_player: Option<PlayerId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) bestowed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) reconfigured: bool,
     pub(super) attachment_timestamp: Option<u64>,
     pub(super) battlefield_entry_timestamp: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "mtg_view::ObjectDesignations::is_empty"
-    )]
-    pub(super) designations: mtg_view::ObjectDesignations,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    pub(super) marks: Marks,
+    pub(super) suspected_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) completion_costs: Option<Box<CompletionCosts>>,
     pub(super) battlefield_entry_turn: Option<u64>,
@@ -448,6 +453,7 @@ pub(super) struct BattlefieldHistory {
     pub(super) counters: Vec<CounterStack>,
 }
 
+#[mtg_de::via_value]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlayerHistory {
@@ -530,14 +536,16 @@ fn project_sampled_world(
     // turn isn't public, and no row says that a permanent without its
     // abilities has used one.
     let unlisted = |source, limit| {
-        let stack = rules.activation_uses.iter().map(|k| k.source);
-        let mana = rules.mana_ability_uses.iter().map(|k| k.source);
-        let uses = stack.chain(mana).filter(|used| *used == source).count();
+        let uses = rules.activation_uses.iter();
+        let uses = uses.filter(|used| used.source == source).count();
         limit != Some(Limit::Once {})
             || txn.handle_for(view.viewer, source).map_or(true, |handle| {
                 let row = view.objects.iter().find(|row| row.handle == handle);
                 let rows = row.iter().flat_map(|row| &row.limited_abilities);
-                rows.filter(|a| a.once && a.used).count() < uses
+                let mode = |a: &mtg_view::VisibleLimitedAbility| {
+                    matches!(a.ability, mtg_view::LimitedAbilityId::Mode { .. })
+                };
+                rows.filter(|a| a.once && a.used && !mode(a)).count() < uses
             })
     };
     for (populated, path) in [
@@ -546,19 +554,12 @@ fn project_sampled_world(
             "cast_uses",
         ),
         (
-            rules.activation_uses.iter().any(|k| {
-                let limit = txn.activation_limit(k.key, k.ability).ok().flatten();
-                unlisted(k.source, limit)
-            }),
+            (rules.activation_uses.iter()).any(|k| unlisted(k.source, txn.activation_limit(k))),
             "activation_uses",
         ),
         (!rules.trigger_uses.is_empty(), "trigger_uses"),
         (!rules.action_uses.is_empty(), "action_uses"),
         (!rules.ability_uses.is_empty(), "ability_uses"),
-        (
-            (rules.mana_ability_uses.iter()).any(|k| unlisted(k.source, txn.mana_limit(k))),
-            "mana_ability_uses",
-        ),
         (!rules.resolution_triggers.is_empty(), "resolution_triggers"),
     ] {
         if populated {
@@ -580,6 +581,7 @@ fn project_sampled_world(
                 face: face.face(),
                 step,
             },
+            emblems::EmblemSource::Dungeon(name) => PublicEmblemSource::Dungeon(name),
             emblems::EmblemSource::Ring => PublicEmblemSource::Ring,
         };
         times.insert(grant.timestamp);
@@ -648,7 +650,7 @@ fn project_sampled_world(
             || object.transforms != 0
             || object.exile_permission.is_some()
             || object.id.face != CardFace::Front
-            || object.entry_haste
+            || !object.entered_with.is_empty()
             || object.deathtouch_damage
             // CR 514.2: a temporary copy also needs its cleanup transition.
             || object.copy_ends.is_some()
@@ -696,7 +698,7 @@ fn project_sampled_world(
             )));
         }
         // A sampled world would copy the real answer.
-        if txn.kept(object).has_hidden() {
+        if txn.kept(*object).has_hidden() {
             return Err(unsupported("a secret choice still hidden"));
         }
         times.extend(
@@ -704,6 +706,7 @@ fn project_sampled_world(
                 object.keyword_timestamp,
                 object.battlefield_entry_timestamp,
                 object.attachment_timestamp,
+                object.suspected_at,
             ]
             .into_iter()
             .flatten(),
@@ -717,9 +720,11 @@ fn project_sampled_world(
                 attached_to: row.attached_to.clone(),
                 attached_player: row.attached_player,
                 bestowed: object.bestowed,
+                reconfigured: object.reconfigured,
                 attachment_timestamp: object.attachment_timestamp,
                 battlefield_entry_timestamp: object.battlefield_entry_timestamp,
-                designations: object.designations.clone(),
+                marks: object.marks.clone(),
+                suspected_at: object.suspected_at,
                 completion_costs: object.completion_costs.clone(),
                 battlefield_entry_turn: object.battlefield_entry_turn,
                 keyword_timestamp: object.keyword_timestamp,
@@ -746,6 +751,7 @@ fn project_sampled_world(
         object.keyword_timestamp = object.keyword_timestamp.map(rank);
         object.battlefield_entry_timestamp = object.battlefield_entry_timestamp.map(rank);
         object.attachment_timestamp = object.attachment_timestamp.map(rank);
+        object.suspected_at = object.suspected_at.map(rank);
         for stack in &mut object.counters {
             stack.timestamp = rank(stack.timestamp);
         }
@@ -828,7 +834,7 @@ fn project_sampled_world(
             // Sampled worlds restore no live trigger from these receipts, and
             // a condition reading a counter placement, sacrifice or target never
             // earns Search (`HistoryEvent::sampled`).
-            HistoryFact::CountersPlaced { .. }
+            HistoryFact::CountersChanged { .. }
             | HistoryFact::Sacrificed { .. }
             | HistoryFact::Targeted { .. }
             | HistoryFact::TargetUpdate { .. } => continue,
@@ -916,16 +922,5 @@ fn project_sampled_world(
         history,
         last_turns: rules.history.last_turns.clone(),
         timestamp_count: ranks.len() as u64,
-        citys_blessing: view
-            .players
-            .iter()
-            .filter(|p| p.citys_blessing)
-            .map(|p| p.player)
-            .collect(),
-        monarch: view
-            .players
-            .iter()
-            .find(|player| player.monarch)
-            .map(|player| player.player),
     })
 }

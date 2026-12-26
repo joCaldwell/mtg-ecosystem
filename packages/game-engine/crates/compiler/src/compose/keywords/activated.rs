@@ -1,5 +1,6 @@
 //! Activated keyword abilities: crew, equip, cycling, ninjutsu, graveyard copies (CR 702).
 use super::*;
+use crate::operands::{Printed, Thing};
 
 /// An ability with this cost and program, with no other term of its own.
 fn activation(
@@ -28,6 +29,8 @@ fn made(ability: ActivatedAbility) -> Result<Vec<Piece>, Failure> {
 /// "This permanent becomes an artifact creature" holds of any holder.
 pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    let tapped = CostTerm::Things(kir::Things::crewed_by(i.n()?));
+    let paid = Cost::of(None, vec![tapped]);
     program.instructions.push(Instruction::Kernel {
         source_block: i.block,
         node: kir::Node::Do(kir::Verb::Continuous(kir::Lasting {
@@ -42,8 +45,43 @@ pub(super) fn crew(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             }],
         })),
     });
+    made(activation(FunctioningZone::Battlefield, paid, program))
+}
+
+/// CR 702.171a: "Tap any number of other untapped creatures you control with
+/// total power N or greater: This permanent becomes saddled until end of
+/// turn. Activate only as a sorcery."
+pub(super) fn saddle(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+    let saddled = kir::Verb::give_mark(SetExpr::source(), kir::MarkName::Saddled);
+    (program.instructions).push(kernel(kir::Node::Do(saddled), i.block));
     let tapped = CostTerm::Things(kir::Things::crewed_by(i.n()?));
     let paid = Cost::of(None, vec![tapped]);
+    made(activation(FunctioningZone::Battlefield, paid, program))
+}
+
+/// CR 702.184a: "Tap another untapped creature you control: Put a number of
+/// charge counters on this permanent equal to the tapped creature's power.
+/// Activate only as a sorcery."
+pub(super) fn station(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let power = Amount::StatOf {
+        object: Ref::Past {
+            of: kir::Past::COST,
+            role: kir::StepRole::Objects,
+            side: Some(kir::Side::Was),
+        },
+        stat: kir::Stat::Power,
+    };
+    let charge = kir::CounterKind::Named {
+        name: "charge".into(),
+    };
+    let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+    program.instructions.push(kernel(
+        kir::Node::Do(kir::Verb::put_counters(SetExpr::source(), charge, power)),
+        i.block,
+    ));
+    let tapped = kir::Things::new(kir::Act::Tap, Pred::creatures(), 1).another(true);
+    let paid = Cost::of(None, vec![CostTerm::Things(tapped)]);
     made(activation(FunctioningZone::Battlefield, paid, program))
 }
 
@@ -70,7 +108,7 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     program.instructions.push(Instruction::Kernel {
         source_block: i.block,
         node: kir::Node::Do(kir::Verb::Attach {
-            what: kir::Ref::Source,
+            what: kir::SetExpr::source(),
             to: kir::Ref::Target {
                 slot: 0,
                 member: None,
@@ -85,6 +123,59 @@ pub(super) fn equip(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
             .collect::<Result<_, _>>()?,
         ..activation(FunctioningZone::Battlefield, i.cost()?, program)
     })
+}
+
+/// CR 702.151a: two activated abilities, each at sorcery speed. That it stops
+/// being a creature (CR 702.151b) comes with the attaching, whatever does it.
+pub(super) fn reconfigure(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
+    let ability = |target: Option<TargetSpec>, verb, restriction| -> Result<Piece, Failure> {
+        let mut program = SpellProgram::instructions(SpellTiming::MainPhase);
+        program.targets.extend(target);
+        program.instructions.push(Instruction::Kernel {
+            source_block: i.block,
+            node: kir::Node::Do(verb),
+        });
+        Ok(Piece::Activated(ActivatedAbility {
+            restriction,
+            ..activation(FunctioningZone::Battlefield, i.cost()?, program)
+        }))
+    };
+    let mut creature = Pred::creatures();
+    creature.0.push(kir::Atom::ControlledBy {
+        player: kir::PlayerExpr::you(Context::Activated),
+    });
+    creature.0.push(kir::Atom::IsNot {
+        object: kir::Ref::Source,
+    });
+    let attached = ActivationRestriction {
+        window: None,
+        limit: None,
+        condition: Some(kir::Cond::Satisfies {
+            object: kir::Ref::AttachedTo,
+            filter: Pred::creatures(),
+        }),
+    };
+    Ok(vec![
+        ability(
+            Some(TargetSpec::enchant(kir::TargetKind::permanent(creature))),
+            kir::Verb::Attach {
+                what: kir::SetExpr::source(),
+                to: kir::Ref::Target {
+                    slot: 0,
+                    member: None,
+                },
+            },
+            None,
+        )?,
+        ability(
+            None,
+            kir::Verb::ClearStatus {
+                what: kir::SetExpr::source(),
+                status: kir::ClearedStatus::Attachment,
+            },
+            Some(attached),
+        )?,
+    ])
 }
 
 /// The words of "equip [quality]" and what they ask of the creature.
@@ -198,7 +289,7 @@ pub(super) fn ninjutsu(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
                 counters: vec![],
                 attacking: Some(kir::AttackEntry::SameAs {
                     object: Ref::Past {
-                        of: kir::Past::Cost,
+                        of: kir::Past::COST,
                         role: StepRole::Objects,
                         side: None,
                     },
@@ -289,20 +380,13 @@ fn discard_this(
 fn search_to_hand(quality: Vec<kir::Atom>, block: u32) -> [Instruction; 2] {
     let player = PlayerExpr::you(Context::Activated);
     [
-        Instruction::act(
-            Verb::Search {
-                player: player.clone(),
-                search: kir::SearchSpec {
-                    group: None,
-                    filter: Pred(quality),
-                    maximum: Amount::fixed(1),
-                    to: kir::Destination::OwnerHand,
-                    reveal: true,
-                },
-            },
-            block,
-        ),
-        Instruction::act(Verb::Shuffle { player }, block),
+        Instruction::Kernel {
+            node: kir::Search::library(player.clone(), Pred(quality))
+                .revealed()
+                .put([0, 1, 2], kir::Destination::OwnerHand),
+            source_block: block,
+        },
+        Instruction::act(Verb::shuffle(player), block),
     ]
 }
 
@@ -379,23 +463,25 @@ pub(super) fn unearth(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
 
 /// CR 702.141a, 611.2a: the attack obligation expires at cleanup. Haste has no duration.
 pub(super) fn encore(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
-    use kir::{Change, CombatAct, CombatOther, CombatRule, CombatScope, Domain, Node, Until};
+    use kir::{Change, CombatAct, CombatOther, CombatRule, Domain, Node, Rule, Subject, Until};
     let tokens = SetExpr::kept(0);
     let copies = Node::ForEach {
         var: 0,
         over: Domain::players(PlayerExpr::opponents(Context::Activated)),
         body: Box::new(Node::Seq(vec![
             source_copy(Context::Activated, Amount::fixed(1), false, None, vec![]).keep(0),
-            Node::Do(Verb::SetCombatRules {
-                affects: CombatScope::Target {
-                    target: tokens.clone(),
+            Node::Do(Verb::InstallRule {
+                rule: Rule::Combat {
+                    affects: Subject::Held {
+                        what: tokens.clone(),
+                    },
+                    rules: vec![CombatRule::must(
+                        CombatAct::Attack,
+                        CombatOther::player(PlayerExpr::Is {
+                            who: Ref::BoundVar { id: 0 },
+                        }),
+                    )],
                 },
-                rules: vec![CombatRule::must(
-                    CombatAct::Attack,
-                    CombatOther::player(PlayerExpr::Is {
-                        who: Ref::BoundVar { id: 0 },
-                    }),
-                )],
                 until: Until::EndOfTurn,
             }),
             Node::Do(Verb::continuous(
@@ -474,7 +560,7 @@ pub(super) fn craft(i: &Instance<'_>) -> Result<Vec<Piece>, Failure> {
     ]);
     let back = kir::Node::Do(kir::Verb::Move {
         what: SetExpr::One {
-            object: kir::Ref::SourceSuccessor,
+            object: kir::Ref::NEXT_OF_SOURCE,
         },
         to: kir::Destination::Battlefield {
             controller: PlayerExpr::OwnerOf {
@@ -518,6 +604,6 @@ pub(in crate::compose) fn materials(keyword: &ast::KeywordInstance) -> Option<(S
         1 => name.clone(),
         _ => format!("{} {name}s", NUMBERS[count as usize - 2]),
     };
-    let filter = crate::operands::lower_card_filter(filter).ok()?;
+    let filter = Printed::cost().describe(filter, Thing::Card(None)).ok()?;
     Some((words, filter, count))
 }

@@ -1,4 +1,4 @@
-//! Resolving modifications: continuous effects, combat restrictions,
+//! Resolving modifications: continuous effects,
 //! installed replacements and rules, and attachments (CR 611.2c, 613,
 //! 614, 701.3).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -6,7 +6,7 @@
 //! - `continuous`: continuous characteristic, type, control, copy and keyword changes.
 //! - `pump`: P/T pumps, base-stat reads, and P/T switches.
 //! - `replacements`: installed replacement and damage-prevention effects.
-//! - `rules`: installed combat restrictions and game-rule effects.
+//! - `rules`: installed rules.
 use super::*;
 
 mod continuous;
@@ -30,72 +30,11 @@ impl VerbDesc for Modify {
             }
             Verb::ExchangeControl { what } => walk.set(what),
             Verb::Attach { what, to } => {
-                walk.expect(what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+                walk.battlefield_recipient(what)?;
                 walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
                     .map(drop)
             }
-            Verb::InstallRule { rule, .. } => match rule {
-                InstallableRule::Player(PlayerRestriction { player, action }) => {
-                    if !action.admitted() {
-                        return unaudited(match action {
-                            PlayerAction::Activate { .. } => "player_restriction:activate:sources",
-                            _ => "player_restriction:cast:spell_filter",
-                        });
-                    }
-                    walk.player(player)
-                }
-                InstallableRule::PlayerKeywords { player, .. }
-                | InstallableRule::MaximumHandSize { player, .. } => walk.player(player),
-                InstallableRule::DamageCantBePrevented { .. } => Ok(()),
-                InstallableRule::CantBeReplaced { event } => walk.replaced_names(&event.named()),
-                InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
-                    .expect(affects, &[RefKind::Object], "activation-banned permanent")
-                    .map(drop),
-                InstallableRule::UntapSkip { affects, .. } => walk.set(affects),
-                InstallableRule::SpellRule(rule) => {
-                    walk.player(&rule.caster)?;
-                    match &rule.gives {
-                        SpellRuleGift::Cost(CostChange {
-                            for_each: Some(by), ..
-                        }) => walk.amount(by),
-                        _ => Ok(()),
-                    }
-                }
-            },
-            Verb::SetCombatRules { affects, rules, .. } => {
-                rules
-                    .iter()
-                    .flat_map(CombatRule::players)
-                    .try_for_each(|player| walk.player(player.all_but().0))?;
-                rules
-                    .iter()
-                    .filter_map(CombatRule::multiplier)
-                    .try_for_each(|by| walk.amount(by))?;
-                for object in rules.iter().filter_map(CombatRule::object) {
-                    walk.expect(object, &[RefKind::Object], "other creature")?;
-                }
-                match affects {
-                    CombatScope::Target {
-                        target: SetExpr::One { object },
-                    } => walk
-                        .expect(object, &[RefKind::Object], "restricted creature")
-                        .map(drop),
-                    CombatScope::Target {
-                        target:
-                            set
-                            @ (SetExpr::Targets { .. } | SetExpr::Pool { .. } | SetExpr::Past { .. }),
-                    } => walk.set(set),
-                    CombatScope::Target { .. } => unaudited("restricted creature set"),
-                    // Its filter binds only "you" (`audit_combat_rules`).
-                    CombatScope::Matching { of, except, .. } => {
-                        of.iter().try_for_each(|player| walk.player(player))?;
-                        except.iter().try_for_each(|object| {
-                            walk.expect(object, &[RefKind::Object], "excepted creature")
-                                .map(drop)
-                        })
-                    }
-                }
-            }
+            Verb::InstallRule { rule, .. } => walk.rule_names(rule),
             Verb::Continuous(Lasting {
                 hold: Fixed { what, .. },
                 changes,
@@ -161,12 +100,7 @@ impl VerbDesc for Modify {
                 hold: Fixed { what, until },
                 changes,
             }) => return walk.audit_continuous(what, changes, until),
-            Verb::SetCombatRules {
-                affects,
-                rules,
-                until,
-            } => walk.audit_combat_rules(affects, rules, until),
-            Verb::InstallRule { rule, until } => walk.audit_installed_rule(rule, until),
+            Verb::InstallRule { rule, until } => walk.audit_rule(rule, until),
             Verb::InstallReplacement { replacement, until } => {
                 return walk.audit_installed_replacement(replacement, until);
             }
@@ -199,81 +133,20 @@ impl VerbDesc for Modify {
                 _ => unaudited("an exchange of control needs two permanents"),
             },
             Verb::Attach { what, to } => {
-                // CR 400.7, 608.2b, 701.3: each operand independently
-                // denotes one permanent, possibly absent at resolution.
-                for reference in [what, to] {
-                    match reference {
-                        Ref::Source
-                            if walk.env.context != Context::Spell
-                                && walk.env.source_zone == FunctioningZone::Battlefield => {}
-                        Ref::Target { slot, .. } if walk.permanent_target(*slot)? => {}
-                        Ref::EventObject { role }
-                            if walk.scan
-                                || walk.env.event.is_some_and(|event| {
-                                    event.supplies_battlefield_object(*role)
-                                }) => {}
-                        Ref::BoundVar { id } if walk.attachment_choices.contains(id) => {}
-                        _ => return unaudited("attachment needs a single battlefield object"),
-                    }
+                walk.attachment_end(to)?;
+                match what {
+                    SetExpr::One { object } => walk.attachment_end(object),
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                    } if filter.only_attachments() => walk.reads(&ZoneExpr::Battlefield, filter),
+                    _ if walk.chosen_permanents(what) || walk.earlier_permanents(what) => Ok(()),
+                    _ => unaudited("attachment needs battlefield attachments"),
                 }
-                Ok(())
             }
             _ => foreign(verb),
         }?;
         Ok(Tiers::EXECUTES)
-    }
-
-    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::Continuous(Lasting {
-                hold:
-                    Fixed {
-                        what:
-                            SetExpr::Pool {
-                                pool: Ref::BoundVar { .. },
-                            },
-                        ..
-                    },
-                ..
-            }) => Ok(()),
-            // CR 611.2c: one restriction for each chosen object, which it
-            // saves, so its origin needs no binding.
-            Verb::SetCombatRules {
-                affects:
-                    CombatScope::Target {
-                        target:
-                            SetExpr::Pool {
-                                pool: Ref::BoundVar { .. },
-                            },
-                    },
-                ..
-            } if !walk.iterated => Ok(()),
-            // CR 701.3a: an attachment completes as it is performed.
-            Verb::Attach { .. } => Ok(()),
-            Verb::Continuous(_)
-            | Verb::SetCombatRules { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. } => {
-                walk.nested_durable(verb)?;
-                match verb {
-                    // CR 115.1d: the direct executor retains announced slot
-                    // order in the effect capture. The nested executor
-                    // normalizes a set.
-                    Verb::Continuous(Lasting {
-                        hold:
-                            Fixed {
-                                what: SetExpr::Targets { slots },
-                                ..
-                            },
-                        ..
-                    }) if slots.len() > 1 => {
-                        unaudited("multiple continuous target slots need a direct instruction")
-                    }
-                    _ => Ok(()),
-                }
-            }
-            _ => nested_default(verb),
-        }
     }
 
     fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
@@ -298,24 +171,12 @@ impl VerbDesc for Modify {
                 hold: Fixed { what, until },
                 changes,
             }) => continuous::capabilities(what, changes, until, out),
-            Verb::SetCombatRules { .. } => {
-                out.insert(Capability::TemporaryCombatProhibitionV1);
-            }
             // Each installed rule shares its static form's readers and
             // capability.
             Verb::InstallRule { rule, .. } => {
                 out.insert(match rule {
-                    InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
-                    InstallableRule::PlayerKeywords { .. } => Capability::PlayerKeywordsV1,
-                    InstallableRule::MaximumHandSize { .. } => Capability::RuleStaticsV1,
-                    InstallableRule::DamageCantBePrevented { .. } => {
-                        Capability::UnpreventableDamageV1
-                    }
-                    InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                    InstallableRule::CantBeReplaced { .. } => Capability::RegenerationShieldV1,
-                    InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
-                        Capability::RuleStaticsV1
-                    }
+                    Rule::Combat { .. } => Capability::TemporaryCombatProhibitionV1,
+                    rule => rule.capability(),
                 });
             }
             // CR 701.3a: attaching can use a target or a host chosen during
@@ -332,25 +193,65 @@ impl VerbDesc for Modify {
 }
 
 impl Walk<'_, '_> {
-    /// CR 301.5c, 608.2d: the printed decision selects an Equipment.
-    /// Only that Equipment's controller chooses among multiplied hosts.
+    /// CR 400.7, 608.2b, 701.3: one permanent, possibly absent at
+    /// resolution, as an attachment or its host.
+    fn attachment_end(&self, object: &Ref) -> Result<(), KirError> {
+        match object {
+            Ref::Source
+                if self.env.context != Context::Spell
+                    && self.env.source_zone == FunctioningZone::Battlefield =>
+            {
+                Ok(())
+            }
+            // CR 201.5a, 303.4: "attach [the granting Aura]".
+            Ref::Grantor if self.env.granted => Ok(()),
+            Ref::Target { slot, .. } if self.permanent_target(*slot)? => Ok(()),
+            Ref::EventObject { role }
+                if self.scan
+                    || (self.env.event)
+                        .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
+            Ref::BoundVar { id } if self.attachment_choices.contains(id) => Ok(()),
+            _ if self.chosen_permanent(object) => Ok(()),
+            _ => unaudited("attachment needs a single battlefield object"),
+        }
+    }
+
+    /// CR 301.5c, 303.4d, 608.2d: the printed decision selects an Equipment
+    /// or a host. Only the attachment's controller chooses among multiplied
+    /// hosts.
     pub(super) fn attachment_choice(
         &mut self,
         var: u32,
         chooser: &PlayerExpr,
         from: &SetExpr,
-        what: Ref,
+        what: &SetExpr,
         to: Ref,
     ) -> Result<(), KirError> {
         if to == (Ref::BoundVar { id: var }) {
-            self.expect(&what, &[RefKind::Object, RefKind::Pool], "attachment")?;
+            self.battlefield_recipient(what)?;
+            let printed = matches!(
+                from,
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+            );
+            if printed {
+                self.control_player(chooser, true)?;
+            }
+            let object = match what {
+                SetExpr::One { object } | SetExpr::Pool { pool: object } => Some(*object),
+                _ => None,
+            };
             if !self.scan
+                && !(printed && chooser.is_you())
                 && (!self.earlier_permanents(from)
-                    || *chooser != (PlayerExpr::ControllerOf { object: what })
-                    || !(what == Ref::Source
-                        || matches!(what, Ref::BoundVar { id } if self.attachment_choices.contains(&id))))
+                    || object.is_none_or(|object| *chooser != PlayerExpr::ControllerOf { object }))
             {
-                return unaudited("live host choice requires its Equipment controller");
+                return unaudited("live host choice requires its attachment's controller");
             }
         } else {
             self.control_player(chooser, true)?;

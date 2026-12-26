@@ -1,5 +1,7 @@
 //! CR 109.1, 201.5, 608.2c: prove which object an "other" set excludes.
-use super::{AbilityPaths, BlockKind, BlockResolution, RefEntry, ResolvedRef, ast, entry_path};
+use super::{
+    AbilityPaths, BlockKind, BlockResolution, Past, RefEntry, ResolvedRef, ast, entry_path,
+};
 use ast::{AbilityNode, ObjectRef};
 
 /// The referent is still proved in printed field order by the block walker.
@@ -57,17 +59,15 @@ pub(crate) fn attack_count(paths: &AbilityPaths<'_>, refs: &[RefEntry], path: &s
     if !matches!(paths.trigger("/trigger"), Some(ast::Trigger::Attacks(t)) if t.grouping.is_none())
         || !matches!(paths.effect(step), Some(ast::Effect::Pump(_)))
         || !matches!(
-            paths
-                .filter(path)
-                .and_then(|f| f.characteristic_relations.as_deref()),
-            Some([ast::CharacteristicRelation::SharedValue(_)])
+            paths.filter(path).and_then(|f| f.compared.as_deref()),
+            Some([ast::Compared::Shares(_)])
         )
     {
         return false;
     }
     [
         format!("{step}/what"),
-        format!("{path}/characteristicRelations/0/with/what"),
+        format!("{path}/compared/0/with/what"),
     ]
     .iter()
     .all(|at| attack_subject(refs, at))
@@ -132,7 +132,9 @@ fn antecedent_excluded(block: &BlockResolution, mention: &str) -> bool {
             &*entry.r#ref,
             ResolvedRef::Target(_)
                 | ResolvedRef::SpellTarget(_)
-                | ResolvedRef::StepResult(_)
+                | ResolvedRef::Past(
+                    Past::Step(_) | Past::Picked(_) | Past::Rest(_) | Past::Group(_)
+                )
                 | ResolvedRef::EventObject(_)
                 | ResolvedRef::AttachedTo(_)
         )

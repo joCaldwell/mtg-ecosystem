@@ -24,6 +24,22 @@ impl RulesTxn {
         back_to(self)
     }
 
+    /// CR 601.2b: the hybrid symbols of what `cast` pays for, while they may
+    /// be announced again.
+    #[inline]
+    pub(in crate::engine) fn open_hybrid(&self, cast: &Casting) -> Result<Vec<OpenHybrid>, String> {
+        open_hybrid(self, cast)
+    }
+
+    #[inline]
+    pub(in crate::engine) fn announce_again(
+        &mut self,
+        cast: Casting,
+        halves: Vec<HybridPayment>,
+    ) -> Result<(), String> {
+        announce_again(self, cast, halves)
+    }
+
     #[inline]
     pub(in crate::engine) fn go_back(&mut self) -> Result<(), String> {
         go_back(self)
@@ -88,6 +104,59 @@ fn go_back(txn: &mut RulesTxn) -> Result<(), String> {
     Ok(txn.stabilize()?)
 }
 
+fn open_hybrid(txn: &RulesTxn, cast: &Casting) -> Result<Vec<OpenHybrid>, String> {
+    let entry = txn.top()?;
+    if !cast.mana_activations.is_empty()
+        || cast.spending.is_some()
+        || cast.stack_id != entry.id
+        || entry.payment.paid.is_some()
+        || !txn.cancellable(entry.controller)?
+    {
+        return Ok(vec![]);
+    }
+    let symbols = txn.entry_hybrid_symbols(entry)?.into_owned();
+    Ok((symbols.into_iter().zip(&entry.declaration.hybrid))
+        .map(|(symbol, half)| OpenHybrid {
+            symbol,
+            half: *half,
+        })
+        .collect())
+}
+
+/// CR 601.2b, 601.2f: the halves only set the mana owed, so what was
+/// announced after them stands, and so do the locked changes to the cost.
+fn announce_again(
+    txn: &mut RulesTxn,
+    mut cast: Casting,
+    halves: Vec<HybridPayment>,
+) -> Result<(), String> {
+    if txn.open_hybrid(&cast)?.is_empty() {
+        return Err("no hybrid symbols to announce again".into());
+    }
+    let entry = txn.top()?;
+    stack_costs::validate_hybrid_choice(&txn.entry_hybrid_symbols(entry)?, &halves)?;
+    let mut declared = entry.declaration.clone();
+    declared.hybrid = halves;
+    let lock = entry.payment.lock.as_ref();
+    let total = if entry.kind.is_spell() {
+        let lock = lock.ok_or("missing locked price")?;
+        txn.construct_spell_cost(entry.source_id()?, entry.cast_facts()?, &declared, lock)?
+    } else {
+        let cost = txn.entry_activated(entry)?.cost();
+        costs::locked_activation_total(
+            cost.announced_mana(&declared.hybrid, declared.x.as_ref()),
+            lock,
+        )?
+    };
+    let staged = cast.tap_payment.take().unwrap_or_default();
+    let rules = txn.rules_mut();
+    let entry = rules.stack.last_mut().ok_or("missing entry")?;
+    entry.declaration = declared;
+    entry.payment.total = total;
+    rules.frame = Frame::Mana { cast };
+    txn.stage_taps_again(&staged)
+}
+
 /// The frame below the mana-ability activations on top.
 fn mana_root(txn: &RulesTxn) -> Result<&Frame, String> {
     let mut frame = &txn.state.rules.frame;
@@ -140,9 +209,8 @@ fn cancel_payment(txn: &mut RulesTxn) -> Result<(), String> {
         txn.rules_mut().frame = txn.saved_frame(a.resume)?.clone();
     }
     // Each root's own abandon path reverses its payment, oldest receipts first.
-    if let Frame::Paying { mut payment } = txn.working_frame() {
-        payment.receipts.append(&mut receipts);
-        return payment::paying::abandon(txn, &payment, true, true);
+    if let Frame::Paying { payment } = txn.working_frame() {
+        return payment::paying::cancel(txn, *payment, receipts);
     }
     if let Some(cast) = txn.state.rules.frame.announcement() {
         let mut cast = cast.clone();

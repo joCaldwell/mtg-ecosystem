@@ -1,10 +1,13 @@
 //! Card-zone and battlefield result queries (exiled, public, captured, recipient, counter sets).
 
 use super::super::{
-    Failure, Instruction, Ref, SetExpr, StepCx, Verb, ast, exile, kir, named, operand,
-    present_fields,
+    Failure, Instruction, PlayerExpr, Ref, SetExpr, StepCx, Verb, ast, kir, named, operand,
+    present_fields, selection,
 };
-use super::{ResultFamily, bare_card_filter, keep, link, produced, producer, reached, this_way};
+use super::{Arrival, Did, action_of, bare_card_filter, keep, link, producer, reached, this_way};
+use crate::compose::turn_facts::happened;
+
+use ast::ObjectRelationEventResultEvent as Event;
 
 /// The one earlier instruction of this block that exiled cards.
 fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
@@ -15,65 +18,60 @@ fn exile_producer(cx: &StepCx<'_>) -> Result<usize, Failure> {
         .rposition(|instruction| instruction.source_block() != cx.source_block)
         .map_or(start, |index| start + index + 1);
     let nodes = (instructions[base..].iter()).map(|Instruction::Kernel { node, .. }| node);
-    Ok(base + producer(nodes, ResultFamily::Exile)?)
+    Ok(base + producer(nodes, Did::Event(Event::Exile))?)
 }
 
-/// CR 406.2, 608.2c: the cards this block's one exile put in exile that a
-/// cast among them left there ("the rest", "the exiled cards that weren't
-/// cast this way"), and whether they came from your own library. The cast
-/// is the step lowered just before, and names that exile. `None` for any
-/// other object.
-pub(in super::super) fn uncast_exiled(
+/// CR 400.7j, 406.2, 608.2c: the cards an earlier step of the block exiled
+/// that are in exile still, and whose they are when they came from one
+/// player's library: "the exiled cards that weren't cast this way", or "the
+/// rest" once some were cast. `None` for any other object.
+pub(in super::super) fn exiled_cards(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,
-) -> Result<Option<(SetExpr, bool)>, Failure> {
-    if crate::references::remainder(what).is_none() && !exile::uncast_cards(what) {
-        return Ok(None);
-    }
-    let Some((index, last)) = cx.program.instructions.iter().enumerate().next_back() else {
-        return Ok(None);
-    };
-    if index < cx.floor.instructions || last.source_block() != cx.source_block {
-        return Ok(None);
-    }
-    let Some(Verb::Play {
-        what:
+) -> Result<Option<(SetExpr, Option<PlayerExpr>)>, Failure> {
+    let exiled = |set: &SetExpr| {
+        matches!(
+            set,
             SetExpr::Past {
-                of: kir::Past::Kept { id },
+                of: kir::Past::Step { .. },
                 reached: Some(kir::ZoneExpr::Exile),
                 ..
-            },
-        ..
-    }) = last.verb()
-    else {
-        return Ok(None);
+            }
+        )
     };
-    let Some(exile) = (cx.program.instructions.iter())
-        .position(|Instruction::Kernel { node, .. }| node.kept() == Some(*id))
-    else {
-        return Ok(None);
-    };
-    // "This way" and "the rest" name every card exiled, so the cast's exile
-    // must be the block's only one.
-    let mut exiles = 0;
-    for Instruction::Kernel { node, source_block } in
-        &cx.program.instructions[cx.floor.instructions..]
-    {
-        if *source_block == cx.source_block {
-            kir::visit_verbs(node, &mut |verb| {
-                exiles += usize::from(ResultFamily::Exile.produces(verb));
-            });
+    if let Some(pool) = crate::references::rest_of(what) {
+        let Some(exile) = named::instruction(cx, &pool) else {
+            return Ok(None);
+        };
+        let Some(Verb::Play { permit }) =
+            (cx.program.instructions.last()).and_then(Instruction::verb)
+        else {
+            return Ok(None);
+        };
+        let Instruction::Kernel { node, .. } = &cx.program.instructions[exile];
+        let of_it = permit.cards.kept_id().is_some() && permit.cards.kept_id() == node.kept();
+        let owner = named::library_owner(node).cloned();
+        let left = of_it && exiled(&permit.cards);
+        return Ok(left.then(|| (reached(keep(cx, exile), kir::ZoneExpr::Exile), owner)));
+    }
+    if let ast::ObjectRef::All(all) = what {
+        let Some((set, filter, owner)) = public_cards(cx, &all.filter)? else {
+            return Ok(None);
+        };
+        if !exiled(&set) || owner.is_none() {
+            return Ok(None);
         }
+        let filter = cx.cards(&filter)?;
+        return Ok(Some((selection::matching(set, filter), owner)));
     }
-    if exiles != 1 {
-        return Err(operand("result", "ambiguous_event_result"));
+    if named::plural(what) != Some(true) {
+        return Ok(None);
     }
-    let own = matches!(
-        cx.program.instructions[exile].verb(),
-        Some(Verb::ExileLibraryTop { player, .. }) if player.is_you()
-    );
-    let id = keep(cx, exile);
-    Ok(Some((reached(id, kir::ZoneExpr::Exile), own)))
+    let Some(found) = named::earlier(cx, what)?.filter(|found| found.owner.is_some()) else {
+        return Ok(None);
+    };
+    let set = named::acted(cx, &found)?;
+    Ok(exiled(&set).then_some((set, found.owner)))
 }
 
 /// CR 406.2, 608.2c: "each player puts ... all cards they exiled this way":
@@ -104,30 +102,27 @@ pub(in super::super) fn exiled_by_each(
             .zip(crate::references::player_path(who))
             .is_some_and(|(they, who)| they.names_member(&who));
     if !same || present_fields(filter) != ["cls", "relation"] {
-        return Err(operand("result", "qualified_event_result"));
+        return Err(operand("this_way", "who"));
     }
     let index = exile_producer(cx)?;
     let id = crate::references::each_player_performs(index)
         .then(|| keep(cx, index))
-        .ok_or_else(|| operand("result", "qualified_event_result"))?;
+        .ok_or_else(|| operand("this_way", "who"))?;
     Ok(Some(reached(id, kir::ZoneExpr::Exile)))
 }
 
 /// CR 608.2h: the lexical pool counted at the account's operand.
 pub(in super::super) fn counted_group(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let RefEntry::Ref(row) = crate::references::object(object)?.entry else {
         return None;
     };
-    let ResolvedRef::StepResult(result) = *row.r#ref else {
+    let ResolvedRef::Past(Past::Group(at)) = *row.r#ref else {
         return None;
     };
-    if result.role != StepResultRole::Group {
-        return None;
-    }
     Some(SetExpr::Pool {
         pool: Ref::BoundVar {
-            id: cx.vars.named(&result.step)?,
+            id: cx.vars.named(&at)?,
         },
     })
 }
@@ -138,17 +133,16 @@ pub(in super::super) fn linked_capture(
     cx: &mut StepCx<'_>,
     resolved: Option<crate::references::Resolved>,
 ) -> Option<SetExpr> {
-    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::{Past, RefEntry, ResolvedRef};
     let RefEntry::Ref(row) = resolved?.entry else {
         return None;
     };
-    let ResolvedRef::LinkedResult(link) = *row.r#ref else {
+    let ResolvedRef::Past(Past::Linked { block, of }) = *row.r#ref else {
         return None;
     };
     let producer = cx.program.instructions.first()?;
-    let captured = link.role == StepResultRole::Group
-        && link.step == "/effects/0/steps/0/what"
-        && link.block == i64::from(producer.source_block())
+    let captured = matches!(*of, Past::Group(at) if at == "/effects/0/steps/0/what")
+        && block == producer.source_block() as usize
         && producer.source_block() < cx.source_block
         && matches!(
             producer.verb(),
@@ -185,7 +179,15 @@ pub(in super::super) fn recipient_result(
     if let RefEntry::Ref(entry) = &resolved.entry
         && let ResolvedRef::Target(target) = &*entry.r#ref
     {
-        return Ok(acted_targets(cx, target.slot));
+        return match acted_targets(cx, target.slot) {
+            Some(set) => Ok(Some(set)),
+            None => super::referent::together(cx, &entry.r#ref).map(Some),
+        };
+    }
+    if let RefEntry::Ref(entry) = &resolved.entry
+        && let ResolvedRef::Past(crate::resolution::vocabulary::Past::Event { .. }) = &*entry.r#ref
+    {
+        return super::referent::together(cx, &entry.r#ref).map(Some);
     }
     named::recipients(cx, what)
 }
@@ -215,25 +217,32 @@ fn acted_targets(cx: &StepCx<'_>, slot: i64) -> Option<SetExpr> {
 /// every object that step recorded (the account's antecedent `result`).
 pub(in super::super) fn excluded_result(
     cx: &mut StepCx<'_>,
-    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+    result: &crate::resolution::vocabulary::Past,
 ) -> Result<Ref, Failure> {
     if let Some(chosen) = crate::operands::chosen_result(result, false) {
         return Ok(chosen);
     }
     let found = named::step(cx, result).ok_or_else(|| operand("filter", "other:step_result"))?;
+    // CR 608.2c: "another" after each player sacrificed is other than yours.
+    if let Some(Verb::Sacrifice { player, .. }) = found.verb(cx)
+        && !player.names_one()
+    {
+        return Err(operand("filter", "other:each_players"));
+    }
     Ok(Ref::kept(found.name(cx), kir::StepRole::Objects))
 }
 
 /// CR 400.7j, 608.2c, 701.17c: the cards an earlier step of the block put in
 /// a public zone, which "from among them" or "this way" in `filter` names,
-/// each still there, and the filter without that mention; `true` when they
-/// are all yours. `None` when it names no such step.
+/// each still there, the filter without that mention, and whose they are when
+/// they are all one player's. `None` when it names no such step.
 pub(in super::super) fn public_cards(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
-) -> Result<Option<(SetExpr, ast::ObjectFilter, bool)>, Failure> {
+) -> Result<Option<(SetExpr, ast::ObjectFilter, Option<PlayerExpr>)>, Failure> {
+    use ast::ZoneRefOwner as Owner;
     // CR 607.2a: "a [filter] card exiled with this".
-    if let Some(cards) = crate::compose::linked_exile::matching(filter) {
+    if let Some(cards) = crate::compose::links::matching(filter) {
         let yours = cards.own == Some(ast::ObjectFilterOwn::You);
         let mut plain = cards.clone();
         plain.types = None;
@@ -241,9 +250,12 @@ pub(in super::super) fn public_cards(
         plain.permanent = None;
         plain.own = None;
         plain.other = None;
-        return Ok(Some((named::linked(cx, cards)?, plain, yours)));
+        let owner = yours.then(|| PlayerExpr::you(cx.context));
+        return Ok(Some((named::linked(cx, cards)?, plain, owner)));
     }
     let mut rest = filter.clone();
+    // CR 614.6: a card a replacement sent elsewhere isn't there.
+    let (mut reached, mut in_yours) = (None, false);
     let (index, id, supply) = if let Some(among) = rest.from_among.take() {
         match *among {
             ast::ObjectRef::Related(related) => {
@@ -261,32 +273,87 @@ pub(in super::super) fn public_cards(
                 if !bare_card_filter(&way.filter) || way.reached.is_some() {
                     return Err(reject_pool());
                 }
-                let (index, id) = link(cx, way.family)?;
+                let (index, id) = link(cx, way.did)?;
                 (index, id, named::supply(&cx.program.instructions, index))
             }
             _ => {
                 let among = filter.from_among.as_deref().expect("taken above");
-                let Some(found) = named::earlier(cx, among)? else {
-                    return Ok(None);
-                };
-                let id = found.name(cx);
-                let Some(index) = (cx.program.instructions.iter())
-                    .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
-                else {
-                    return Err(reject_pool());
-                };
-                (index, id, named::supply(&cx.program.instructions, index))
+                let cards = pool_cards(cx, among)?;
+                return Ok(cards.map(|(set, owner)| (set, rest, owner)));
             }
         }
     } else {
-        let Some(way) = this_way(filter)?.filter(|way| way.who.is_none() && way.reached.is_none())
-        else {
+        let Some(way) = this_way(filter)?.filter(|way| way.who.is_none()) else {
             return Ok(None);
         };
-        let (index, id) = link(cx, way.family)?;
+        (reached, in_yours) = match way.reached {
+            None => (None, false),
+            Some(Arrival::Graveyard(Owner::Any)) => (Some(kir::ZoneExpr::Graveyards), false),
+            Some(Arrival::Graveyard(Owner::Your)) => {
+                let of = PlayerExpr::you(cx.context);
+                (Some(kir::ZoneExpr::Graveyard { of }), true)
+            }
+            _ => return Ok(None),
+        };
+        let (index, id) = link(cx, way.did)?;
         rest = way.filter;
         (index, id, named::supply(&cx.program.instructions, index))
     };
+    let (mut set, whose) = still_there(cx, index, id, supply)?;
+    if let (
+        SetExpr::Past {
+            of: kir::Past::Step { .. },
+            reached: at,
+            ..
+        },
+        Some(zone),
+    ) = (&mut set, reached)
+    {
+        *at = Some(zone);
+    }
+    // CR 601.2a: a card cast from exile has left it.
+    if matches!(
+        &set,
+        SetExpr::Past {
+            reached: Some(kir::ZoneExpr::Exile),
+            ..
+        }
+    ) {
+        let said = rest.happened.take().into_iter().flatten();
+        let said: Vec<_> = (said.filter(|said| !happened::uncast_this_way(said))).collect();
+        rest.happened = (!said.is_empty()).then_some(said);
+    }
+    let owner = match in_yours {
+        true => Some(PlayerExpr::you(cx.context)),
+        false => whose,
+    };
+    Ok(Some((set, rest, owner)))
+}
+
+/// CR 400.7j, 608.2c: the cards the earlier step that `among` ("them", "the
+/// milled cards") names put in a public zone, each still there, and whose they
+/// are when they are all one player's. `None` when it names no such step.
+pub(in super::super) fn pool_cards(
+    cx: &mut StepCx<'_>,
+    among: &ast::ObjectRef,
+) -> Result<Option<(SetExpr, Option<PlayerExpr>)>, Failure> {
+    let Some(found) = named::earlier(cx, among)? else {
+        return Ok(None);
+    };
+    let id = found.name(cx);
+    let index = (cx.program.instructions.iter())
+        .position(|Instruction::Kernel { node, .. }| node.kept() == Some(id))
+        .ok_or_else(reject_pool)?;
+    let supply = named::supply(&cx.program.instructions, index);
+    still_there(cx, index, id, supply).map(Some)
+}
+
+fn still_there(
+    cx: &StepCx<'_>,
+    index: usize,
+    id: u32,
+    supply: Option<kir::Supply>,
+) -> Result<(SetExpr, Option<PlayerExpr>), Failure> {
     let supply = supply
         .filter(|supply| {
             matches!(
@@ -296,13 +363,40 @@ pub(in super::super) fn public_cards(
         })
         .ok_or_else(reject_pool)?;
     let set = supply.live(id).ok_or_else(reject_pool)?;
-    let yours = match produced(cx, index) {
+    let owner = match action_of(cx, index) {
         Verb::Mill { player, .. }
         | Verb::Discard { player, .. }
-        | Verb::ExileLibraryTop { player, .. } => player.is_you(),
-        _ => false,
+        | Verb::ExileLibraryTop { player, .. } => Some(player.clone()),
+        _ => None,
     };
-    Ok(Some((set, rest, yours)))
+    Ok((set, owner.filter(|owner| !owner.is_group())))
+}
+
+/// CR 608.2c: the objects "all" or "each ... this way" names, to act on: the
+/// permanents a step gave counters or damage, or the cards it put in a
+/// public zone. `None` for any other set.
+pub(in super::super) fn set_this_way(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Option<SetExpr>, Failure> {
+    let filter = match what {
+        ast::ObjectRef::All(set) => &set.filter,
+        ast::ObjectRef::Each(set) => &set.filter,
+        _ => return Ok(None),
+    };
+    if let Some(set) = given_counters(cx, what)? {
+        return Ok(Some(set));
+    }
+    if let Some(way) = this_way(filter)?.filter(|way| way.did == Did::Damage) {
+        let hit = cx.permanents(&way.filter, None)?;
+        let (_, id) = link(cx, way.did)?;
+        return Ok(Some(selection::matching(SetExpr::kept(id), hit)));
+    }
+    let Some((set, filter, _)) = public_cards(cx, filter)? else {
+        return Ok(None);
+    };
+    let filter = cx.cards(&filter)?;
+    Ok(Some(selection::matching(set, filter)))
 }
 
 fn reject_pool() -> Failure {
@@ -312,10 +406,7 @@ fn reject_pool() -> Failure {
 /// CR 122.6, 608.2c: "each creature that had a [kind] counter put on it this
 /// way": the permanents the block's one placement of that kind put any on.
 /// `None` for any other set.
-pub(in super::super) fn given_counters(
-    cx: &mut StepCx<'_>,
-    what: &ast::ObjectRef,
-) -> Result<Option<SetExpr>, Failure> {
+fn given_counters(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
     let ast::ObjectRef::Each(set) = what else {
         return Ok(None);
     };
@@ -335,8 +426,8 @@ pub(in super::super) fn given_counters(
         return Err(refused());
     }
     let kind = crate::operands::object_counter_kind(&counter.r#type)?;
-    let (index, id) = link(cx, ResultFamily::PutCounters)?;
-    let Verb::PutCounters { parts } = produced(cx, index) else {
+    let (index, id) = link(cx, Did::Counters { put: true })?;
+    let Verb::PutCounters { parts } = action_of(cx, index) else {
         return Err(refused());
     };
     let creatures = |set: &SetExpr| match set {

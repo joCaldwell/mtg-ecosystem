@@ -62,7 +62,11 @@ pub(super) fn lower_spell_block(
     lower_spell_program(effects, branch(false), face, block, &site, program)?;
     if let Some(program) = paid {
         // Each program reads its own steps' results.
-        let _references = crate::references::install(block.installed, block.refs);
+        let _references = crate::references::install(
+            block.installed,
+            block.refs,
+            &face.result.lines[block.block].node_starts,
+        );
         lower_spell_program(effects, branch(true), face, block, &site, program)?;
     }
     Ok(false)
@@ -105,7 +109,7 @@ fn lower_spell_program(
         if !peeled.is_plain() {
             return Err(unsupported("compose.control", "conditional_count"));
         }
-        control::bind_counted(&mut program.instructions, base, path, binding.id())?;
+        control::bind_snapshot(&mut program.instructions, base, path, binding.id())?;
     }
     control::capture_scope(refs, &program.instructions, base)?;
     control::admitted(
@@ -327,8 +331,13 @@ fn lower_priced(
     let printed_restriction = restriction.as_deref();
     let (timing, restriction) =
         activation_restrictions::lower(*keyword, printed_restriction, &|path| {
-            face.resolution
-                .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+            face.resolution.control_player(
+                idx,
+                &face.typed_blocks[idx],
+                path,
+                Context::Activated,
+                |_| None,
+            )
         })?;
     let keyword = keyword.and_then(|k| KeywordAbility::named(k.as_str()));
     // The whole ability as one that uses the stack.
@@ -415,8 +424,13 @@ fn lower_priced(
     }
     if adds_mana
         && let Some(mana) = conditional_mana::lower(effects, costs, idx, &|path| {
-            face.resolution
-                .control_player(idx, &face.typed_blocks[idx], path, Context::Activated)
+            face.resolution.control_player(
+                idx,
+                &face.typed_blocks[idx],
+                path,
+                Context::Activated,
+                |_| None,
+            )
         })?
     {
         if face.spell_kind
@@ -430,13 +444,7 @@ fn lower_priced(
         definition.mana_abilities.push(mana);
         return Ok(true);
     }
-    let lower_all = |effects: &[ast::Sentence]| {
-        let mut ability = whole(&control::peel(effects)?)?;
-        if block.producer {
-            linked_exile::mark_producer(&mut ability.program.instructions)?;
-        }
-        Ok(ability)
-    };
+    let lower_all = |effects: &[ast::Sentence]| whole(&control::peel(effects)?);
     // CR 605.1a: nor is one whose cost moves a card from a library.
     let mills = costs
         .iter()

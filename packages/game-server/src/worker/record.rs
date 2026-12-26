@@ -26,6 +26,13 @@ pub(super) fn write_canonical_host_state(
     let start = out.len();
     out.extend_from_slice(br#"{"decisions":"#);
     serde_json::to_writer(&mut *out, &host.decisions).map_err(|e| e.to_string())?;
+    if host.go_on != 0 {
+        write!(out, r#","go_on":{}"#, host.go_on).map_err(|e| e.to_string())?;
+    }
+    if !host.handed.is_empty() {
+        out.extend_from_slice(br#","handed":"#);
+        mtg_contracts::canonical_into(&host.handed, out)?;
+    }
     if let Some(stop) = &host.limit_stop {
         out.extend_from_slice(br#","limit_stop":"#);
         mtg_contracts::canonical_into(stop, out)?;
@@ -213,8 +220,10 @@ pub(super) fn publications(
             }
             after.decisions[index] = decision;
             // Exact equality with this seat's previously published observation
-            // proves identical canonical bytes and safe-integer check.
-            if previous.view(index) == Some(&committed) {
+            // proves identical canonical bytes and safe-integer check. What the
+            // table saw happen meanwhile is still told.
+            let told = (events.as_ref()).is_some_and(|events| !events[index].is_empty());
+            if !told && previous.view(index) == Some(&committed) {
                 if committed.decision.is_some() {
                     output.ready_observations[index] = Some(committed);
                 }
@@ -273,7 +282,10 @@ pub(super) fn publications(
             && before.phase.execution_status() != status;
         for (seat, row) in output.rows.iter_mut().enumerate() {
             let stop = after.stop(seat);
-            if moved || before.stop(seat) != stop {
+            // A change of player ends the seat's revision: what was sent for
+            // it before, a concession too, is stale.
+            let handed = before.handed(seat as u8) != after.handed(seat as u8);
+            if moved || handed || before.stop(seat) != stop {
                 let status = status.clone();
                 row.push(Encoded::of(&Publication::Lifecycle { status, stop })?);
             }

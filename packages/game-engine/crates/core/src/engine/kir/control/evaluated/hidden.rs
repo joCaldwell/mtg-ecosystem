@@ -87,6 +87,19 @@ impl RulesTxn {
         result_cards(self, task, step, filter, destination)
     }
 
+    /// CR 603.12a: the objects of the step `id` that are `filter`.
+    pub(in crate::engine) fn done_objects(
+        &self,
+        task: &Task,
+        id: u32,
+        filter: &Pred,
+    ) -> Result<Vec<ObjectId>, String> {
+        Ok(match result_cards(self, task, id, filter, None)? {
+            Resolved::Present(found) => found,
+            Resolved::Absent(_) => vec![],
+        })
+    }
+
     /// CR 608.2h: the facts of each object [`Self::result_cards`] finds: a
     /// permanent as it last was, a card as it is, or as it was seen.
     #[inline]
@@ -306,25 +319,24 @@ fn result_members(
     let to_hand = matches!(destination, Some(ZoneExpr::Hand { .. }));
     let read_last_known = matches!(verb, Verb::Destroy { .. } | Verb::Sacrifice { .. })
         || matches!(verb, Verb::Move { .. }) && !filter.0.is_empty() && !to_hand;
-    let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
-    let destination = match destination {
-        None | Some(ZoneExpr::Graveyards) => None,
-        Some(ZoneExpr::Graveyard { of }) => match txn.measured_player(task, of)? {
-            Resolved::Present(owner) => Some(Zone::Graveyard { owner }),
+    // CR 614.6: a member a replacement put elsewhere instead is not one. A
+    // commander exiled is in exile until the next state-based check (CR
+    // 903.9a), so it is one.
+    let place = match destination {
+        None => None,
+        Some(zone) => match super::operands::result_place(txn, task, zone)? {
+            Resolved::Present(place) => Some(place),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
         },
-        Some(ZoneExpr::Hand { of }) => match txn.measured_player(task, of)? {
-            Resolved::Present(owner) => Some(Zone::Hand { owner }),
-            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-        },
-        // CR 614.6: a member a replacement put elsewhere instead is
-        // not one. A commander exiled is in exile until the next
-        // state-based check (CR 903.9a), so it is one.
-        Some(fixed) => Some(super::operands::result_zone(fixed)?),
     };
     let binder = Binder::resolving(txn, txn.kernel_root()?, Some(task))?;
     let Resolved::Present(is) = binder.bind(txn, filter)? else {
         return Ok(Resolved::Present(vec![]));
+    };
+    // CR 108.3: whose card it is can be told wherever it went.
+    let owner = match filter.0.as_slice() {
+        [kir::Atom::OwnedBy { player }] if !measured => Some(txn.control_players(task, player)?),
+        _ => None,
     };
     let mut matching = vec![];
     // CR 731.3a: a merged permanent counts once as the permanent it was, and
@@ -342,9 +354,7 @@ fn result_members(
             .map(move |part| (member, permanent, part))
     });
     for (member, permanent, (prior, successor, reached)) in parts {
-        if any_graveyard && !matches!(reached, Some(Zone::Graveyard { .. }))
-            || destination.is_some() && reached != destination
-        {
+        if place.is_some_and(|place| !reached.is_some_and(|zone| place.is(zone))) {
             continue;
         }
         // CR 111.7: a token is still in the hand it was put into until
@@ -359,6 +369,10 @@ fn result_members(
         let known = |facts: &ObjectBefore| measured.then(|| facts.clone());
         if filter.0.is_empty() && !measured {
             matching.push((prior, None));
+        } else if let Some(owner) = &owner {
+            if (txn.card_owner(prior.card)).is_some_and(|player| owner.contains(&player)) {
+                matching.push((prior, None));
+            }
         } else if let Some(facts) = permanent {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as
@@ -366,6 +380,18 @@ fn result_members(
             if is.held_by(txn, facts)? {
                 let successor = successor.ok_or("missing result card successor")?;
                 matching.push((successor, known(facts)));
+            }
+        } else if reached.is_none() {
+            // CR 608.2h: a permanent the step left where it was, as it is now
+            // or as it last was.
+            let facts = match txn.current(prior) {
+                Ok(_) => txn.object_before(prior)?,
+                Err(_) => (crate::engine::last_known::departed(txn, prior))
+                    .ok_or("missing last-known acted permanent")?
+                    .clone(),
+            };
+            if is.held_by(txn, &facts)? {
+                matching.push((prior, known(&facts)));
             }
         } else if let Some(facts) = &member.public_card {
             let object = successor.ok_or("missing result card successor")?;
@@ -485,7 +511,11 @@ fn validate_sample(txn: &RulesTxn, task: &Task, state: &StepProgress) -> Result<
             random: true,
             what: None,
         },
-    )) = txn.node_at(task)?.0.verb().and_then(Verb::evaluated)
+    )) = txn
+        .node_at(task)?
+        .0
+        .verb()
+        .and_then(|verb| verb.row().evaluated)
     else {
         return Err("missing random discard signature".into());
     };
@@ -616,7 +646,7 @@ fn perform_library_exile(
         );
         movements.push(movement.clone());
     }
-    link_library_exile(txn, task, &batch)?;
+    link_library_exile(txn, &batch)?;
     txn.complete_evaluated(
         task,
         Some(result),
@@ -625,19 +655,11 @@ fn perform_library_exile(
 }
 /// CR 607.2a: the cards a linked library exile just put into exile are
 /// exiled with the ability's source.
-fn link_library_exile(
-    txn: &mut RulesTxn,
-    task: &Task,
-    batch: &CommittedBatch,
-) -> Result<(), String> {
-    let (node, _) = txn.node_at(task)?;
-    if !matches!(
-        node.verb(),
-        Some(kir::Verb::ExileLibraryTop { linked: true, .. })
-    ) {
-        return Ok(());
+fn link_library_exile(txn: &mut RulesTxn, batch: &CommittedBatch) -> Result<(), String> {
+    if let Some(link) = txn.instruction_link()? {
+        txn.link_exiled_batch(batch, link)?;
     }
-    txn.link_exiled_batch(batch)
+    Ok(())
 }
 fn perform_library_exile_until(
     txn: &mut RulesTxn,
@@ -673,7 +695,7 @@ fn perform_library_exile_until(
                         }],
                     },
                 )?;
-                link_library_exile(txn, task, &batch)?;
+                link_library_exile(txn, &batch)?;
                 let mut moved = false;
                 for receipt in &batch.occurrences {
                     let Some(movement) = &receipt.actual.movement else {

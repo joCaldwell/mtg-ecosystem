@@ -14,6 +14,8 @@ pub struct ProjectionIndex {
     pub(super) core_static_sources: Vec<CardId>,
     pub(super) cda_cards: Vec<CardId>,
     pub(super) self_dynamic_sources: Vec<CardId>,
+    /// Permanents whose static rows answer a condition.
+    pub(super) conditional_sources: Vec<CardId>,
 }
 // Derived publication data. The index and characteristics are shared by forks
 // and by every viewer. Each is carried forward only across its dependencies.
@@ -24,6 +26,14 @@ pub(in crate::engine::publish) struct ProjectionCache {
     pub(super) static_summary: state::StaticSummary,
     pub(super) cores: Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>,
     pub(super) has_visible_tops: bool,
+}
+
+impl ProjectionCache {
+    /// Whether a row answers a static ability's condition, which may read
+    /// anything of the game.
+    pub(in crate::engine::publish) fn answers_conditions(&self) -> bool {
+        !self.index.conditional_sources.is_empty()
+    }
 }
 
 impl RulesTxn {
@@ -62,11 +72,13 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
     if matches!(object.zone, Zone::Graveyard { .. }) {
         return txn
             .physical_definition(object.id.card)
-            .is_ok_and(ability_layers::graveyard_grantor);
+            .is_ok_and(ability_layers::graveyard_static);
     }
-    // A bestowed Aura's own type change applies like a static's.
+    // The type change of being bestowed or reconfigured applies like a
+    // static's.
     object.present_on_battlefield()
         && (object.bestowed
+            || object.reconfigured
             || !(txn.copiable_definition(object.id))
                 .is_ok_and(|definition| definition.static_abilities.is_empty()))
 }
@@ -74,7 +86,7 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
     if matches!(object.zone, Zone::Graveyard { .. }) {
         return txn
             .physical_definition(object.id.card)
-            .map_or(true, ability_layers::graveyard_grantor);
+            .map_or(true, ability_layers::graveyard_static);
     }
     if !object.present_on_battlefield() {
         return false;
@@ -93,23 +105,21 @@ fn has_other_core_static(txn: &RulesTxn, object: &Object) -> bool {
                         && !matches!(affects, mtg_contracts::kir::Scope::Source)
                 }
                 mtg_contracts::kir::StaticEffect::Rule { rule, .. } => match rule {
-                    mtg_contracts::kir::StaticRule::Combat { affects, rules } => {
-                        !matches!(affects, mtg_contracts::kir::Scope::Source)
+                    mtg_contracts::kir::Rule::Combat { affects, rules } => {
+                        affects.scope() != Some(&mtg_contracts::kir::Scope::Source)
                             && rules.iter().any(|rule| rule.banned().is_some())
                     }
-                    mtg_contracts::kir::StaticRule::Designate { affects, .. } => {
+                    mtg_contracts::kir::Rule::Mark { affects, .. } => {
                         !matches!(affects, mtg_contracts::kir::Scope::Source)
                     }
-                    mtg_contracts::kir::StaticRule::ActivationProhibition(ban) => {
-                        !matches!(ban.affects, mtg_contracts::kir::Scope::Source)
-                    }
-                    mtg_contracts::kir::StaticRule::SpellAbility(_) => true,
+                    mtg_contracts::kir::Rule::SpellAbility(_) => true,
                     // CR 602.5: shown on each permanent it covers.
-                    mtg_contracts::kir::StaticRule::PlayerRestriction(ban) => {
-                        matches!(
-                            ban.action,
-                            mtg_contracts::kir::PlayerAction::Activate { .. }
-                        )
+                    mtg_contracts::kir::Rule::Cant {
+                        deed: mtg_contracts::kir::Deed::Activate { .. },
+                        ..
+                    } => {
+                        rule.subject().and_then(|things| things.scope())
+                            != Some(&mtg_contracts::kir::Scope::Source)
                     }
                     _ => false,
                 },
@@ -146,8 +156,10 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         copy_ends: old_copy_ends,
         merged: old_merged,
         bestowed: old_bestowed,
-        entry_haste: old_entry_haste,
-        designations: old_designations,
+        reconfigured: old_reconfigured,
+        entered_with: old_entered_with,
+        marks: old_marks,
+        suspected_at: old_suspected_at,
         // Purely self-local state that cannot alter static effects on other
         // objects when no board-dependent static is active:
         control_upkeeps: _,
@@ -183,8 +195,10 @@ pub(super) fn static_source_unchanged_for_others(old: &Object, now: &Object) -> 
         && *old_copy_ends == now.copy_ends
         && *old_merged == now.merged
         && *old_bestowed == now.bestowed
-        && *old_entry_haste == now.entry_haste
-        && *old_designations == now.designations
+        && *old_reconfigured == now.reconfigured
+        && *old_entered_with == now.entered_with
+        && *old_marks == now.marks
+        && *old_suspected_at == now.suspected_at
 }
 fn has_cda_static(txn: &RulesTxn, object: &Object) -> bool {
     let def = if object.present_on_battlefield() {
@@ -281,6 +295,7 @@ fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
         core_static_sources: vec![],
         cda_cards: vec![],
         self_dynamic_sources: vec![],
+        conditional_sources: vec![],
     };
     for (card, object) in &txn.state.rules.objects {
         if !matches!(object.zone, Zone::Library { .. }) {
@@ -316,6 +331,9 @@ fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
         }
         if has_self_dynamic_pt_static(txn, object) {
             index.self_dynamic_sources.push(card);
+        }
+        if static_rows::conditional(txn, object) {
+            index.conditional_sources.push(card);
         }
     }
     index
@@ -424,6 +442,14 @@ fn update_projection_index(
                 &mut Arc::make_mut(&mut index).self_dynamic_sources,
                 *card,
                 is_self_dyn,
+            );
+        }
+        let is_conditional = now.is_some_and(|object| static_rows::conditional(txn, object));
+        if index.conditional_sources.binary_search(card).is_ok() != is_conditional {
+            member(
+                &mut Arc::make_mut(&mut index).conditional_sources,
+                *card,
+                is_conditional,
             );
         }
     }

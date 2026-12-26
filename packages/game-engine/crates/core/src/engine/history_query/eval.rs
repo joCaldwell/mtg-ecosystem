@@ -10,6 +10,7 @@ use crate::engine::{
     CardFace, Characteristics, Color, ObjectId, PaidOptions, Phase, PlayerId, Quantity, RulesTxn,
     StackInstance, StackKind, TriggerOccurrenceId, Zone, triggers,
 };
+use crate::query::Tri;
 use mtg_contracts::ManaUnits;
 use mtg_contracts::kir::{
     Atom, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryDamageRole, HistoryEvent,
@@ -31,13 +32,7 @@ pub(super) fn source_successor(
     // CR 400.7j: the restored payment proves its cost's exile, the one move
     // to there an incarnation can make.
     if entry.kind.activated().is_some() {
-        let row = txn.state.rules.objects.get(&source.card);
-        return Ok(row
-            .filter(|row| {
-                row.zone == Zone::Exile
-                    && source.incarnation.checked_add(1) == Some(row.id.incarnation)
-            })
-            .map(|row| row.id));
+        return Ok(txn.became(source));
     }
     let StackKind::Triggered {
         event: TriggerOccurrenceId::Batch(trigger),
@@ -89,7 +84,11 @@ pub(super) fn source_successor(
 
 /// CR 702.33d: whether this cast paid one of the options asked about. A
 /// keyword names options of another spell, read from the face it was cast as.
-fn cast_paid(txn: &RulesTxn, cast: &HistoryCastFacts, asked: &PaidOptions) -> Result<bool, String> {
+pub(super) fn cast_paid(
+    txn: &RulesTxn,
+    cast: &HistoryCastFacts,
+    asked: &PaidOptions,
+) -> Result<bool, String> {
     match asked {
         PaidOptions::Own(keys) => Ok(cast.paid_costs.iter().any(|row| row.option.is_any(keys))),
         PaidOptions::Keyword(_) if cast.paid_costs.is_empty() => Ok(false),
@@ -151,7 +150,13 @@ pub(super) fn read_history(
     } = &query.event
     {
         let candidate = context.candidate.ok_or("no candidate")?;
-        let moved = txn.entered_this_turn(candidate)?;
+        let moved = match context.candidate_before {
+            Some(before) => {
+                before.zone == Zone::Battlefield
+                    && before.battlefield_entry_turn == Some(txn.state.rules.turn.number)
+            }
+            None => txn.entered_this_turn(candidate)?,
+        };
         return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
@@ -262,12 +267,13 @@ pub(super) fn read_history(
                 }
             }
             HistoryAggregate::Sum { field } => total.add(&record.field(*field)?),
+            // CR 508.6, 608.2i, 800.4i: count whom the player declared
+            // attacks against, including defenders who have since left.
             HistoryAggregate::DistinctDefenders {} => {
                 if let HistoryFact::Declared {
                     defender: Some(player),
                     ..
                 } = record.fact
-                    && txn.is_live(player)
                 {
                     defenders.insert(player);
                 }
@@ -401,13 +407,13 @@ pub(super) fn history_matches(
             .flatten()
     };
     let characteristic = |atom: &Atom, characteristics: &Characteristics| {
-        atom.matches_characteristics(characteristics) == Some(true)
+        (atom.matches_characteristics(characteristics)).map_or(Tri::Unknown, Tri::from)
     };
     let holds = |filter: &Pred, object: Option<ObjectId>, characteristics: &Characteristics| {
         let object = object.map(same_incarnation);
         triggers::all_hold(filter, &|atom| {
             triggers::names(atom, object, &identity)
-                .unwrap_or_else(|| characteristic(atom, characteristics).into())
+                .unwrap_or_else(|| characteristic(atom, characteristics))
         })
     };
     let appearance_holds = |filter: &Pred, appearance: &HistoryAppearance| {
@@ -450,14 +456,12 @@ pub(super) fn history_matches(
                 && reached
                 && triggers::all_hold(object, &|atom| match atom {
                     // CR 111.1, 111.7: a token that left is still known as one.
-                    Atom::NotToken => {
-                        (!(appearance.token || txn.is_token_card(appearance.components()))).into()
+                    Atom::Token => {
+                        (appearance.token || txn.is_token_card(appearance.components())).into()
                     }
                     atom => {
                         triggers::names(atom, appearance.object.map(same_incarnation), &identity)
-                            .unwrap_or_else(|| {
-                                characteristic(atom, &appearance.characteristics).into()
-                            })
+                            .unwrap_or_else(|| characteristic(atom, &appearance.characteristics))
                     }
                 })
         }
@@ -577,7 +581,7 @@ pub(super) fn history_matches(
                         })
                         .into(),
                     atom => triggers::names(atom, facts.object.map(same_incarnation), &identity)
-                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics).into()),
+                        .unwrap_or_else(|| characteristic(atom, &facts.characteristics)),
                 })
         }
         (HistoryEvent::Life { gain }, HistoryFact::Life { gain: actual, .. }) => gain == actual,
@@ -610,8 +614,8 @@ pub(super) fn history_matches(
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.
         (
-            HistoryEvent::CountersPlaced { holder, counter },
-            HistoryFact::CountersPlaced {
+            HistoryEvent::CountersChanged { holder, counter },
+            HistoryFact::CountersChanged {
                 holder: Some(facts),
                 change,
                 ..

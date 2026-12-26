@@ -38,7 +38,7 @@ pub(in crate::engine) fn validate_row_counters(txn: &RulesTxn, o: &Object) -> Re
     }
     // CR 122.1, 122.2: other kinds are positive, in kind order, and
     // exist on permanents (even phased out) and exiled cards.
-    if !counter_kinds_admitted(&o.counters) {
+    if !counter_kinds_valid(&o.counters) {
         return Err("snapshot counter kind admission".into());
     }
     if !counter_stacks_valid(&o.counters)
@@ -97,10 +97,11 @@ fn validate_prepare_copy(
     // CR 723.3c: after casting, the source may be unprepared or gone.
     // Replay proves the selected printing at creation, even if the
     // source has since acquired different copiable values.
+    let source = t.source.ok_or("missing prepare source")?;
     if t.definition.is_some()
         || t.origin.is_some()
-        || t.source.card >= id
-        || !txn.state.rules.cards.contains_key(&t.source.card)
+        || source.card >= id
+        || !txn.state.rules.cards.contains_key(&source.card)
         || !(txn.prepared.cards_with_text()).contains(prepare_oracle_id)
         || txn.physical_definition(id)?.oracle_id != *prepare_oracle_id
         || txn
@@ -117,7 +118,7 @@ fn validate_prepare_copy(
                 && txn.cessation(o).is_some()
                 && (matches!(txn.state.rules.frame, Frame::Priority)
                     || txn
-                        .current(t.source)
+                        .current(source)
                         .is_ok_and(|p| p.present_on_battlefield()))
         })
     {
@@ -168,7 +169,9 @@ fn validate_token_copy(
         }
     };
     if !provenance
-        || txn.state.rules.tokens.contains_key(&t.source.card) && t.source.card.0 >= id.0
+        || t.source.is_some_and(|source| {
+            txn.state.rules.tokens.contains_key(&source.card) && source.card.0 >= id.0
+        })
         || !creator_program_holds(txn, t.origin.as_ref(), &mut |program| {
             // CR 707.2: a sibling instruction's copy does
             // not establish the origin of this one.
@@ -224,7 +227,7 @@ fn validate_spell_copy(
     original_face_down: bool,
     copied_oracle_id: Option<&String>,
 ) -> Result<Definition, String> {
-    if original != t.source
+    if Some(original) != t.source
         || original.card >= id
         || stack_id.0 >= txn.state.rules.next_stack_id
         || (original_face_down
@@ -488,7 +491,7 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             || txn.prepared.config.cards.iter().any(|c| c.id == *id)
             || txn.state.rules.commanders.history(*id).is_some()
             || t.origin.as_ref().is_some_and(|origin| {
-                origin.stack_id.0 >= txn.state.rules.next_stack_id || t.is_copy()
+                origin.stack_id.0 >= txn.state.rules.next_stack_id || t.is_copy() || origin.key.face().is_some()!=t.source.is_some()
             })
             // CR 707.12: a card copy always records the verb that made it.
             || t.origin.is_none() && t.form() == IdentityForm::CardCopy
@@ -554,16 +557,16 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
 
 /// CR 122.1: every stack is an admitted kind other than +1/+1, which
 /// `Object::plus_one_counters` holds.
-pub(in crate::engine) fn counter_kinds_admitted(stacks: &[CounterStack]) -> bool {
+pub(in crate::engine) fn counter_kinds_valid(stacks: &[CounterStack]) -> bool {
     stacks
         .iter()
-        .all(|stack| stack.kind != CounterKind::PlusOnePlusOne && stack.kind.admitted())
+        .all(|stack| stack.kind != CounterKind::PlusOnePlusOne && stack.kind.valid())
 }
 
 /// CR 122.1: positive stacks of admitted non-+1/+1 kinds in strictly
 /// increasing kind order, as every placement leaves them.
 pub(in crate::engine) fn counter_stacks_valid(stacks: &[CounterStack]) -> bool {
-    counter_kinds_admitted(stacks)
+    counter_kinds_valid(stacks)
         && stacks.windows(2).all(|w| w[0].kind < w[1].kind)
         && stacks.iter().all(|stack| stack.count > Quantity::zero())
 }

@@ -9,7 +9,7 @@
 use super::*;
 use crate::engine::publish::stored_history::StoredRow;
 use actuals::CounterPlacementRoute;
-use mtg_contracts::kir::{HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery};
+use mtg_contracts::kir::{HistoryCombatRole, HistoryEvent, HistoryPlayer, HistoryQuery, Past};
 
 mod eval;
 mod invariants;
@@ -176,7 +176,7 @@ pub enum HistoryFact {
         card: Option<ObjectId>,
     },
     CreatedToken {},
-    CountersPlaced {
+    CountersChanged {
         change: Box<CounterChange>,
         holder: Option<Box<ObjectBefore>>,
         route: CounterPlacementRoute,
@@ -263,8 +263,7 @@ fn receipt<'a>(
             transforms: object.transforms,
             face_down: object.face_down,
             copy: txn.effective_copy(object),
-            lock: (object.zone == Zone::Battlefield)
-                .then(|| rooms::LockState::of(&object.designations)),
+            lock: (object.zone == Zone::Battlefield).then(|| rooms::LockState::of(&object.marks)),
         })?;
         if values.card.is_none() {
             return Ok(&[]);
@@ -582,9 +581,9 @@ impl HistoryLedger {
         // CR 400.7, 608.2f: the zone each card came from, where the text
         // names it; any other set may span zones.
         let from = match producer {
-            Verb::Search { .. } => Some(Zone::Library { owner }),
             Verb::Move { what, .. } => match what {
                 SetExpr::Past {
+                    of: Past::Step { .. },
                     reached: Some(ZoneExpr::Exile),
                     ..
                 } => Some(Zone::Exile),
@@ -611,6 +610,26 @@ impl HistoryLedger {
                 } if from.map_or(*zone != Zone::Battlefield, |from| *zone == from)
                     && appearance.object == Some(successor))
         })
+    }
+
+    /// CR 120.10: the damage beyond lethal that these events dealt.
+    pub(super) fn excess_damage(&self, events: &[OccurrenceId]) -> Quantity {
+        let first = events.iter().map(|event| event.batch).min();
+        let mut total = Quantity::zero();
+        for row in self.records.iter().rev() {
+            let HistoryId::Actual(id) = &row.id else {
+                continue;
+            };
+            if first.is_none_or(|first| id.occurrence.batch < first) {
+                break;
+            }
+            if let HistoryFact::ObjectDamaged { excess, .. } = &row.fact
+                && events.contains(&id.occurrence)
+            {
+                total.add(excess);
+            }
+        }
+        total
     }
 
     /// The committed cast identified by this exact battlefield entry.
@@ -690,6 +709,8 @@ pub struct HistoryContext<'a> {
     pub spell: Option<&'a Characteristics>,
     pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
+    /// CR 608.2h: the candidate as it was, when it is asked about as such.
+    pub candidate_before: Option<&'a ObjectBefore>,
     pub event_player: Option<PlayerId>,
     /// CR 608.2h: the member a player filter is testing.
     pub bound_player: Option<PlayerId>,
@@ -710,6 +731,7 @@ impl HistoryContext<'_> {
             spell: None,
             candidate: None,
             candidate_controller: None,
+            candidate_before: None,
             event_player: None,
             bound_player: None,
             event: None,
@@ -790,6 +812,15 @@ impl RulesTxn {
         entered_this_turn(self, object)
     }
 
+    /// CR 400.7j: the card the payment of a cost put into a public zone as
+    /// it took `paid`, while it is still there.
+    pub(super) fn became(&self, paid: ObjectId) -> Option<ObjectId> {
+        let row = self.state.rules.objects.get(&paid.card)?;
+        (matches!(row.zone, Zone::Graveyard { .. } | Zone::Exile)
+            && paid.incarnation.checked_add(1) == Some(row.id.incarnation))
+        .then_some(row.id)
+    }
+
     /// CR 400.7f, 603.6e, 704.5m: the card an Aura source became in its
     /// owner's graveyard when its host left. The source's own move there
     /// must be in the trigger's batch, or the first move after it and
@@ -813,6 +844,13 @@ impl RulesTxn {
 
     /// CR 608.2i: what the record says of one object and its controller, asked
     /// by an ability of `source` that `you` control.
+    /// CR 702.33d: whether the spell cast as `spell` paid one of the options
+    /// `asked` about.
+    pub(super) fn cast_paid(&self, spell: StackId, asked: &mtg_contracts::PaidOptions) -> bool {
+        (self.state.rules.history.cast(spell))
+            .is_some_and(|cast| eval::cast_paid(self, cast, asked).unwrap_or(false))
+    }
+
     pub(super) fn history_of(
         &self,
         (object, controller): (ObjectId, PlayerId),
@@ -823,6 +861,24 @@ impl RulesTxn {
         let context = HistoryContext {
             candidate: Some(object),
             candidate_controller: Some(controller),
+            source,
+            ..HistoryContext::for_controller(you)
+        };
+        self.read_history(query, context).ok()
+    }
+
+    /// CR 608.2h: [`Self::history_of`] an object as it was.
+    pub(super) fn history_before(
+        &self,
+        before: &ObjectBefore,
+        query: &HistoryQuery,
+        you: PlayerId,
+        source: Option<ObjectId>,
+    ) -> Option<Quantity> {
+        let context = HistoryContext {
+            candidate: Some(before.object),
+            candidate_controller: Some(before.controller),
+            candidate_before: Some(before),
             source,
             ..HistoryContext::for_controller(you)
         };

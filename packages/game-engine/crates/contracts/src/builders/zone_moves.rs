@@ -36,7 +36,7 @@ fn moves_card(instructions: &[Instruction]) -> bool {
 
 impl TriggeredAbility {
     /// CR 113.6m, 603.3a, 400.7: a trigger whose effect moves this card out
-    /// of its graveyard, optionally after a mana payment or a discard, and
+    /// of its graveyard, optionally after a mana or life payment or a discard, and
     /// reads nothing of it there in any other step, functions from that
     /// graveyard unless its event put the card there or reads it leaving the
     /// battlefield. CR 603.10a: another object's death or a sacrifice looks
@@ -67,9 +67,10 @@ impl TriggeredAbility {
                 [
                     Instruction::Kernel { node: pay, .. },
                     Instruction::Kernel { node: moved, .. },
-                ] if matches!(pay.bought(moved), Some((pay, true, moved))
-                        if pay.price.sole().is_some_and(|cost| cost.mana.is_some())
-                            && moves_source(moved)) =>
+                ] if matches!(pay.bought(moved), Some((pay, true, paid))
+                        if pay.price.sole().is_some_and(|cost| cost.mana.is_some()
+                            || matches!(cost.terms[..], [kir::CostTerm::Life(_)]))
+                            && moves_source(paid) && unpaid_moves_source(moved)) =>
                 {
                     true
                 }
@@ -82,12 +83,20 @@ impl TriggeredAbility {
     }
 }
 
+/// CR 118.12: "Otherwise, [move this card]", where it is printed.
+fn unpaid_moves_source(moved: &kir::Node) -> bool {
+    match moved.unnamed() {
+        kir::Node::If { otherwise, .. } => otherwise.as_deref().is_none_or(moves_source),
+        _ => false,
+    }
+}
+
 /// CR 118.12, 608.2c: "you may discard ... If you do, [move this card]".
 fn discard_moves_source(discard: &kir::Node, moved: &kir::Node) -> bool {
     let kir::Node::If {
         condition:
             kir::Cond::Past {
-                of: kir::Past::Kept { id },
+                of: kir::Past::Step { id },
                 is: kir::StepDecision::Accepted,
             },
         then,
@@ -105,25 +114,20 @@ fn discard_moves_source(discard: &kir::Node, moved: &kir::Node) -> bool {
 
 /// CR 400.7: the move of this ability's own card, optionally ("you may").
 fn moves_own_card(node: &kir::Node) -> bool {
-    moves_source(node) || matches!(node, kir::Node::Optional { node, .. } if moves_source(node))
+    let first = |node: &kir::Node| match node {
+        // CR 608.2c, 701.3a: "return this card ..., then attach it to".
+        kir::Node::Seq(steps) => matches!(&steps[..], [moved, attached]
+            if moves_source(moved) && matches!(attached.verb(), Some(kir::Verb::Attach { .. }))),
+        node => moves_source(node),
+    };
+    first(node) || matches!(node, kir::Node::Optional { node, .. } if first(node))
 }
 
 /// Moves this ability's own card, or offers to cast it (CR 608.2g).
 fn moves_source(node: &kir::Node) -> bool {
-    matches!(
-        node.verb(),
-        Some(
-            kir::Verb::Move {
-                what: kir::SetExpr::One {
-                    object: kir::Ref::Source
-                },
-                ..
-            } | kir::Verb::Play {
-                what: kir::SetExpr::One {
-                    object: kir::Ref::Source
-                },
-                ..
-            }
-        )
-    )
+    match node.verb() {
+        Some(kir::Verb::Move { what, .. }) => *what == kir::SetExpr::source(),
+        Some(kir::Verb::Play { permit }) => permit.cards == kir::SetExpr::source(),
+        _ => false,
+    }
 }

@@ -6,8 +6,8 @@ use crate::kir::history::Recall;
 use crate::kir::{
     Amount, Answer, Ask, Atom, Cond, CounterKind, DistinctCharacteristic, EventObjectRole,
     EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings,
-    PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked, described,
-    numbered,
+    Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked,
+    described, numbered,
 };
 use crate::{Color, FunctioningZone};
 
@@ -51,6 +51,11 @@ impl<'a> Asker<'a> {
     /// used or applied.
     pub const PERMANENT: Asker<'static> = Asker {
         source: Source::There,
+        ..Self::GAME
+    };
+    /// CR 113.6m: a card's own rule in the public zone where it functions.
+    pub const CARD: Asker<'static> = Asker {
+        source: Source::WhileThere,
         ..Self::GAME
     };
     /// CR 601.2b: a spell, as its modes or an alternative cost are chosen.
@@ -161,6 +166,15 @@ impl<'a> Asker<'a> {
 
     /// CR 400.2, 402.3, 404.2: whether the things of `set` are public.
     fn set(&self, set: &SetExpr) -> Result<(), KirError> {
+        if let SetExpr::Union { parts } = set {
+            super::super::check::union_shape(parts)?;
+            // CR 608.2h: summing counts requires disjoint parts. A named
+            // object may also belong to another part of this union.
+            if parts.iter().any(|part| matches!(part, SetExpr::One { .. })) {
+                return Err(unread("set"));
+            }
+            return parts.iter().try_for_each(|set| self.set(set));
+        }
         match set {
             SetExpr::Matching { zone, filter } => match zone {
                 ZoneExpr::Battlefield | ZoneExpr::Graveyards | ZoneExpr::Exile => {}
@@ -177,13 +191,20 @@ impl<'a> Asker<'a> {
                 | ZoneExpr::NotBattlefield => return Err(unread("set")),
             },
             // CR 406.3, 607.2a: a face-down card is counted, unseen.
-            SetExpr::LinkedExile { .. } => open(self.source != Source::Unknown, "set")?,
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                ..
+            } => open(self.source != Source::Unknown, "set")?,
             SetExpr::One { object } => return open(self.thing(object).is_some(), "set"),
             _ => return Err(unread("set")),
         }
         let (here, filter) = match set {
             SetExpr::Matching { zone, filter } => (FoundOn::within(zone), filter),
-            SetExpr::LinkedExile { filter } => (FoundOn::CARD, filter),
+            SetExpr::Past {
+                of: Past::Linked { .. },
+                filter,
+                ..
+            } => (FoundOn::CARD, filter),
             _ => return Ok(()),
         };
         described(&self.within(here), filter)
@@ -225,12 +246,19 @@ impl Knows for Asker<'_> {
         Some(Self { members, ..*self })
     }
     fn player(&self, player: &PlayerExpr) -> bool {
-        everyone(player) || self.one(player)
+        everyone(player)
+            || self.one(player)
+            || matches!(player, PlayerExpr::OpponentsOf { player } if self.one(player))
     }
     fn measures(&self, ask: Ask<'_>) -> Result<(), KirError> {
         match ask {
             Ask::Things { set, fact } => {
                 self.set(set)?;
+                // CR 401.3, 402.3: only how many there are is public.
+                let hidden =
+                    |set: &SetExpr| matches!(set, SetExpr::Matching { zone, .. } if zone.hidden());
+                let any_hidden = set.parts().iter().any(hidden);
+                open(fact == OfThings::Number || !any_hidden, "hidden_zone")?;
                 let stat = match fact {
                     OfThings::Greatest(stat) | OfThings::Least(stat) | OfThings::Total(stat) => {
                         stat != Stat::ManaValue
@@ -240,12 +268,15 @@ impl Knows for Asker<'_> {
                     OfThings::Other => return Err(unread("amount")),
                 };
                 // CR 208.3: only a creature has power or toughness.
-                let creatures = match set {
-                    SetExpr::Matching { filter, .. } | SetExpr::LinkedExile { filter } => {
-                        filter.only_creatures()
-                    }
+                let creatures = set.parts().iter().all(|set| match set {
+                    SetExpr::Matching { filter, .. }
+                    | SetExpr::Past {
+                        of: Past::Linked { .. },
+                        filter,
+                        ..
+                    } => filter.only_creatures(),
                     _ => true,
-                };
+                });
                 open(!stat || creatures, "stat_of_noncreatures")
             }
             Ask::Thing { object, fact } => {
@@ -253,7 +284,7 @@ impl Knows for Asker<'_> {
                 match fact {
                     OfThing::Stat(_) => Ok(()),
                     OfThing::Counters(kind) => {
-                        open(kind.is_none_or(CounterKind::admitted), "counter_kind")
+                        open(kind.is_none_or(CounterKind::valid), "counter_kind")
                     }
                     OfThing::Upkeeps(player) => open(self.one(player), "player"),
                     OfThing::Blockers | OfThing::Merged => open(*object == Ref::Source, "object"),
@@ -319,7 +350,7 @@ impl Knows for Asker<'_> {
                 open(self.one(player) && self.player(players), "player")?;
                 return Ok(Answer::Always);
             }
-            Fact::Designated { players } => {
+            Fact::Marked { players } => {
                 open(self.player(players), "designation")?;
                 // CR 800.4a: an event's player can have left the game, where
                 // no rule says what "isn't the monarch" means.

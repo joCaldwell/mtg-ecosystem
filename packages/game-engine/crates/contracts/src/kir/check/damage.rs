@@ -13,7 +13,7 @@ impl VerbDesc for Damage {
                 walk.expect(second, &[RefKind::Object], "second fighter")
                     .map(|_| ())
             }
-            Verb::Damage { source, hits } => {
+            Verb::Damage { source, hits, .. } => {
                 // CR 120.1: a spell can deal damage as its own source. This
                 // attribution does not select the spell as a permanent.
                 if *source != Ref::Source {
@@ -41,13 +41,6 @@ impl VerbDesc for Damage {
                 Ok(Tiers::EXECUTES)
             }
             _ => foreign(verb),
-        }
-    }
-
-    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::Fight { .. } => unaudited("keyword action needs a top-level instruction"),
-            _ => nested_default(verb),
         }
     }
 
@@ -233,7 +226,7 @@ impl Walk<'_, '_> {
             // noncreature target or entered object has no power, so it
             // deals 0, which is no damage.
             Ref::Target { slot, .. } if self.permanent_target(*slot)? => {}
-            Ref::EventObject { .. } => {}
+            Ref::EventObject { .. } | Ref::AttachedTo => {}
             earlier if self.earlier_permanent(earlier) => {}
             _ => return unaudited("damage source"),
         }
@@ -312,7 +305,7 @@ impl Walk<'_, '_> {
                 ..
             }
             | Ref::Past {
-                of: Past::Cost,
+                of: Past::Cost { .. },
                 role: StepRole::Objects,
                 ..
             } => Ok(()),

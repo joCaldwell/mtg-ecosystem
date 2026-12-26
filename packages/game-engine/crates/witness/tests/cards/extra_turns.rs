@@ -3,7 +3,9 @@ use mtg_contracts::kir::{PhaseKind, SkipDuring, SkipTimes, TurnPart};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
-const CARDS: [&str; 13] = [
+const CARDS: [&str; 15] = [
+    record!("6e422d5e-d9f5-492d-b82a-31f7274d4153"), // Teferi's Curse
+    record!("e11926bf-ca14-4e1e-aca5-9ffedb91868c"), // Sandbar Crocodile
     record!("72e56963-a9dd-44dc-a4d3-992b4d89dd28"), // Time Stretch
     record!("8d0adc5c-3fdd-4e22-b783-5651f8e57b65"), // Final Fortune
     record!("01591d42-4ef8-471d-beda-d31186bba6a6"), // Gerrard's Hourglass Pendant
@@ -164,13 +166,7 @@ fn a_skipped_next_turn_may_be_an_extra_one_and_ends_no_goad() {
         "0H Meditate; 0H Final Fortune; 0H Disrupt Decorum; 0B Island*3; 0B Mountain*6; \
          1B Fog Bank; libs Island*9",
     );
-    let goaded = |g: &Game| {
-        !g.current(g.obj(12))
-            .unwrap()
-            .designations
-            .goaders
-            .is_empty()
-    };
+    let goaded = |g: &Game| g.current(g.obj(12)).unwrap().marks.has(MarkName::Goaded);
     let skip = VisibleScheduleChange::Skip {
         what: TurnPart::Turn,
         times: SkipTimes::Next { count: 1 },
@@ -249,9 +245,12 @@ fn all_combat_phases_of_a_turn_are_skipped_and_an_added_main_phase_is_not() {
 fn a_permanent_stays_phased_out_while_its_controllers_untap_step_is_skipped() {
     let mut g = setup(
         &CARDS,
-        "0H Reality Ripple; 0B Stasis; 0B Island*2; 1B Fog Bank; libs Island*9",
+        "0H Reality Ripple; 0B Stasis; 0B Island*2; 1B Sandbar Crocodile; 1B Fog Bank; 0H Teferi's Curse; 0B Island*2; libs Island*9",
     );
-    exec(&mut g, "play 0 t=4 check; chk phased 4=y");
+    exec(
+        &mut g,
+        "play 6 t=5 pay=7,8; play 0 t=4 pay=2,3 check; chk phased 4=y; chk phased 5=n",
+    );
     let without = |g: &Game| g.observe_seat(2).view.turn.without;
     // The untap step before Stasis came did happen.
     assert_eq!(without(&g), []);
@@ -266,8 +265,11 @@ fn a_permanent_stays_phased_out_while_its_controllers_untap_step_is_skipped() {
     assert_eq!(parts, [1, 2, 3, 0].map(untap));
     exec(
         &mut g,
-        "chk step=Upkeep; chk phased 4=y; settle; chk zone 1=G0; restore",
+        "chk step=Upkeep; chk phased 4=y; chk phased 5=n; settle; chk zone 1=G0; restore",
     );
     assert_eq!(without(&g), [TurnPart::Untap]);
-    exec(&mut g, "to_turn 1; restore; chk phased 4=n");
+    exec(
+        &mut g,
+        "to_turn 1; restore; chk phased 4=n; chk phased 5=y; chk phased 6=y; to_turn 0; chk phased 6=y; to_turn 1; recover; chk phased 4=y; chk phased 5=n; chk attach 6=5; chk inc 5=0",
+    );
 }

@@ -15,7 +15,7 @@ export function deckTokens(db: Database, actor: Actor, deckId: number) {
     FROM deck_cards dc JOIN card_token_links l ON l.oracle_id = dc.oracle_id
     JOIN token_catalog t ON t.oracle_id = l.token_oracle_id
     JOIN cards c ON c.oracle_id = dc.oracle_id
-    WHERE dc.deck_id = ? AND dc.maybe = 0 ORDER BY c.name, c.oracle_id`).all(deckId) as unknown as Array<TokenProducer & {facts_json: string}>;
+    WHERE dc.deck_id = ? AND dc.maybe = 0 AND dc.quantity > 0 ORDER BY c.name, c.oracle_id`).all(deckId) as unknown as Array<TokenProducer & {facts_json: string}>;
   const tokens = new Map<string, DeckToken>();
   for (const { facts_json, ...producer } of rows) {
     const facts = JSON.parse(facts_json) as TokenFacts;

@@ -229,8 +229,9 @@ struct PaymentAttempt {
     announced_cost: Option<ManaCost>,
     turn: u64,
     failed: [Vec<PaymentAction>; PlayerCount::MAX],
-    /// Each seat's activations this turn, one row per use.
-    used: [Vec<PaymentAction>; PlayerCount::MAX],
+    /// Each seat's activations this turn, one row per use, each with the game
+    /// as the seat saw it when it chose that use.
+    used: [Vec<(PaymentAction, mtg_core::PermittedView)>; PlayerCount::MAX],
     /// CR 734.1: each seat's casts chosen from a resolving instruction this
     /// turn. The same one is offered again only once it was reversed, and the
     /// reversal can give the card a new handle.
@@ -248,6 +249,32 @@ impl PaymentAttempt {
             self.used.iter_mut().for_each(Vec::clear);
             self.resolution_casts.iter_mut().for_each(Vec::clear);
         }
+    }
+
+    /// Whether the viewer used `action` this turn when the game was as it is
+    /// now: what was done since then changed nothing, so again it would not.
+    fn changed_nothing(&self, view: &mtg_core::PermittedView, action: &PaymentAction) -> bool {
+        let mut uses = self.used[usize::from(view.viewer.0)]
+            .iter()
+            .filter(|(used, _)| used == action)
+            .map(|(_, before)| before)
+            .peekable();
+        if uses.peek().is_none() {
+            return false;
+        }
+        let mut now = view.clone();
+        uses.any(|before| {
+            // Moving on to a later step alone is no change; a phase added in
+            // the same step is.
+            now.passed.clone_from(&before.passed);
+            now.turn.step = before.turn.step;
+            if view.turn.step == before.turn.step {
+                now.turn.schedule.clone_from(&view.turn.schedule);
+            } else {
+                now.turn.schedule.clone_from(&before.turn.schedule);
+            }
+            now == *before
+        })
     }
 
     /// Whether an optional effect's object can be chosen, or its cast is of a
@@ -707,6 +734,8 @@ impl Strategy<'_> {
                         | mtg_core::ChooseValueKind::Parity
                         | mtg_core::ChooseValueKind::CardType
                         | mtg_core::ChooseValueKind::Instruction
+                        | mtg_core::ChooseValueKind::Dungeon
+                        | mtg_core::ChooseValueKind::Room
                         | mtg_core::ChooseValueKind::Word,
                 },
                 Shape::Pick { .. },
@@ -724,7 +753,7 @@ impl Strategy<'_> {
             (_, Shape::Name { fallback, .. }) => Answer::Name {
                 name: fallback.clone(),
             },
-            (Reason::AttackDestination, _) => {
+            (Reason::AttackDestination { .. }, _) => {
                 let defender = d
                     .candidates
                     .iter()
@@ -765,7 +794,7 @@ impl Strategy<'_> {
                                 matches!(
                                     &a.effect,
                                     mtg_contracts::kir::StaticEffect::Rule {
-                                        rule: mtg_contracts::kir::StaticRule::Replacement {
+                                        rule: mtg_contracts::kir::Rule::Replacement {
                                             replacement: mtg_contracts::kir::Replacement {
                                                 change: mtg_contracts::kir::EventChange::Amount {
                                                     change: mtg_contracts::QuantityModification::Add { .. },
@@ -1291,7 +1320,6 @@ impl Strategy<'_> {
             // permanents as a choice for each player allows.
             (
                 Reason::SearchLibrary
-                | Reason::SearchSplitBattlefield
                 | Reason::ChooseInspected
                 | Reason::ResolveCardChoice
                 | Reason::ChooseForEach { .. },

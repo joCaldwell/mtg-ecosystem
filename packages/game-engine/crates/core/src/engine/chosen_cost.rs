@@ -30,12 +30,13 @@ pub(super) use ceiling::{
     power_may_rise, uses_staying,
 };
 pub(super) use choose::{
-    coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice, total_pick,
+    Choices, coverable, open_choices, pay_chosen_costs, pick_reason, reverse_unpayable_choice,
+    total_pick,
 };
 pub(super) use mana::{ChosenFunding, FundingVerdict};
 pub(super) use payable::{SpellPayer, apart};
 pub(super) use reach::count_in_reach;
-pub(super) use record::payment_reads;
+pub(super) use record::{payment_reads, read_term};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,12 +54,58 @@ pub(in crate::engine) struct PaidObject {
     pub(in crate::engine) name: Option<String>,
     /// Which of the invocation's chosen-object costs it paid, in their order.
     #[serde(default, skip_serializing_if = "first_group")]
-    group: u8,
+    pub(super) group: u8,
 }
 fn first_group(group: &u8) -> bool {
     *group == 0
 }
+
+/// CR 400.7, 601.2h: a public payment can outlive the object it names.
+/// A choice referring to that incarnation must reuse its recorded handles.
+pub(super) fn payment_handles(
+    txn: &RulesTxn,
+    id: ObjectId,
+) -> Option<&Seats<Option<publish::StoredObjectHandle>>> {
+    let rules = &txn.state.rules;
+    for declaration in last_known::declarations(rules) {
+        if let Some(handles) = declaration
+            .paid
+            .iter()
+            .find(|row| row.before.object == id && !row.hidden_origin())
+            .and_then(|row| row.handles.as_ref())
+        {
+            return Some(handles);
+        }
+        if let Some(row) = declaration.convoked_by.iter().find(|row| row.object == id) {
+            return Some(&row.handles);
+        }
+    }
+    rules
+        .stack
+        .iter()
+        .chain(rules.detached.values())
+        .filter_map(|entry| entry.payment.receipt.as_deref())
+        .flat_map(|costs| {
+            costs
+                .improvised
+                .iter()
+                .chain(&costs.waterbent)
+                .chain(costs.counters.iter().filter_map(|row| row.on.as_ref()))
+        })
+        .find(|row| row.object == id)
+        .map(|row| &row.handles)
+}
+
 impl PaidObject {
+    /// CR 608.2h: a permanent the payment left in place still has a live identity.
+    pub(in crate::engine) fn stayed(&self) -> Option<ObjectId> {
+        matches!(
+            self.outcome,
+            CostOutcome::Tapped { .. } | CostOutcome::Stayed
+        )
+        .then_some(self.before.object)
+    }
+
     /// The payment fact alone: the stack entry keeps its display handles and name.
     pub(in crate::engine) fn without_display(self) -> Self {
         Self {
@@ -263,7 +310,7 @@ pub(super) fn counter_term_recipient<A: CostNumber>(
                 ..
             } => txn
                 .current(object)
-                .is_ok_and(|row| row.counters_of(kind.as_ref().or(bound)) >= n.least()),
+                .is_ok_and(|row| row.counters_of(kind.named().or(bound)) >= n.least()),
             _ => true,
         }
 }
@@ -443,7 +490,7 @@ fn spell_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<ChoosingTerm
         terms.extend(owed.map(|term| (term, None)));
     }
     if let Some(from) = entry.cast_zone() {
-        let route = txn.route_terms(definition, from, entry.permission());
+        let route = txn.route_terms(definition, from, entry.permission(), entry.effect_price());
         let picked = entry.cast.as_ref().and_then(|cast| cast.picked.as_ref());
         for term in &*route {
             match (picked, term.things()) {
@@ -570,7 +617,7 @@ fn object_x_limit(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quanti
             Some(CostTerm::Counters { .. }) => {
                 let (kind, _) = terms.picked_removal().ok_or("counters of no kind")?;
                 return txn
-                    .counter_removal_balance(entry.controller, entry.source_id()?, kind)
+                    .counter_removal_balance(entry.source_id()?, kind)
                     .map(Some);
             }
             Some(_) => {

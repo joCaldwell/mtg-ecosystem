@@ -14,10 +14,9 @@ impl RulesTxn {
         tapped_for(self)
     }
 
-    /// The members of an open order question that have left the battlefield,
-    /// as the cost named them.
+    /// CR 609.7a, 701.44d, 701.50c: old objects still offered for a choice.
     #[inline]
-    pub(in crate::engine) fn departed_offers(&self) -> Result<Vec<&PaidPermanent>, String> {
+    pub(in crate::engine) fn departed_offers(&self) -> Result<publish::DepartedOffers, String> {
         departed_offers(self)
     }
 }
@@ -43,10 +42,14 @@ fn tapped_for(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
 /// CR 608.2h, 701.44c, 701.50b: a member as it is, or as it last existed on
 /// the battlefield.
 pub(super) fn member_facts(txn: &RulesTxn, member: ObjectId) -> Result<ObjectBefore, String> {
-    match last_known::departed(txn, member) {
-        Some(facts) => Ok(facts.clone()),
-        None => txn.object_before(member),
+    // CR 702.26b: a phased-out member is still the same incarnation.
+    // Its retained appearance must not put it back in the action.
+    if txn.current(member).is_err()
+        && let Some(facts) = last_known::departed(txn, member)
+    {
+        return Ok(facts.clone());
     }
+    txn.object_before(member)
 }
 
 /// CR 101.4, 701.44d: the first player in APNAP order who controls, or last
@@ -143,15 +146,32 @@ pub(super) fn request(
         }))
 }
 
-fn departed_offers(txn: &RulesTxn) -> Result<Vec<&PaidPermanent>, String> {
+fn departed_offers(txn: &RulesTxn) -> Result<publish::DepartedOffers, String> {
     let Frame::Kernel { task } = &txn.state.rules.frame else {
-        return Ok(vec![]);
+        return Ok(BTreeMap::new());
     };
+    if let Some((_, remaining, min, max)) = task.object_pick()
+        && let node @ Node::Choose {
+            domain:
+                ChoiceDomain::Objects {
+                    set: SetExpr::DamageSources { .. },
+                    ..
+                },
+            ..
+        } = txn.node_at(task)?.0
+    {
+        let (offered, _, _) = queries::offered_pick(txn, task, node, remaining, min, max)?;
+        return Ok(offered
+            .into_iter()
+            .filter(|id| txn.current(*id).is_err())
+            .map(|id| (id, txn.issued_object_handles(id)))
+            .collect());
+    }
     let Stage::Order { remaining, .. } = &task.stage else {
-        return Ok(vec![]);
+        return Ok(BTreeMap::new());
     };
     let Some((_, own)) = offer(txn, remaining)?.filter(|(_, own)| own.len() > 1) else {
-        return Ok(vec![]);
+        return Ok(BTreeMap::new());
     };
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
     Ok(entry
@@ -159,6 +179,7 @@ fn departed_offers(txn: &RulesTxn) -> Result<Vec<&PaidPermanent>, String> {
         .convoked_by
         .iter()
         .filter(|row| own.contains(&row.object) && txn.current(row.object).is_err())
+        .map(|row| (row.object, row.handles.clone()))
         .collect())
 }
 

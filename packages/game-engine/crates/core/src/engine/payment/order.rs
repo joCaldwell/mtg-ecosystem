@@ -1,6 +1,6 @@
 //! Binding nonmana cost terms into a payment batch and pruning equivalent payment orders.
 use super::{ILLEGAL_ORDER, PaymentBinding, has_cards_on_top, life_cost_event, object_cost_event};
-use crate::engine::history_query::{HistoryId, HistoryLedger};
+use crate::engine::history_query::{HistoryFact, HistoryId, HistoryLedger};
 use crate::engine::replacement::OrderAnswer;
 use crate::engine::{
     Act, BatchCause, Candidate, CommittedBatch, CounterAmount, CounterCost, Decision, EventGroup,
@@ -214,7 +214,7 @@ impl BoundCostTerm {
                         .ok_or("missing counter cost subject")?,
                 };
                 let counters = CounterAmount {
-                    counter: (kind.as_ref().or(self.counter.as_ref()))
+                    counter: (kind.named().or(self.counter.as_ref()))
                         .ok_or(ILLEGAL_ORDER)?
                         .clone(),
                     amount: self.number()?.clone(),
@@ -236,6 +236,16 @@ impl BoundCostTerm {
         txn: &RulesTxn,
         group: &EventGroup,
     ) -> Result<(), String> {
+        self.payable(txn)?;
+        if self.group(txn)? != *group {
+            return Err("cost term settlement evidence mismatch".into());
+        }
+        Ok(())
+    }
+
+    /// CR 118.3: whether it can be paid as chosen. What replaces the payment
+    /// is settled as it is made.
+    fn payable(&self, txn: &RulesTxn) -> Result<(), String> {
         if let CostTerm::Things(cost) = &self.term {
             // CR 601.2h: bind the chosen tap predicate before the batch.
             // In each position, the same subject must still be able to tap.
@@ -268,10 +278,8 @@ impl BoundCostTerm {
         } else if !matches!(&self.term, CostTerm::Life(CostN::Is(life)) if txn.can_pay_life(self.player, life)?)
             && !matches!(&self.term, CostTerm::Player { kind, n: CostN::Is(n) } if txn.can_pay_counters(self.player, *kind, n))
         {
-            txn.check_cost_term(self.player, self.source.ok_or(ILLEGAL_ORDER)?, &self.term)?;
-        }
-        if self.group(txn)? != *group {
-            return Err("cost term settlement evidence mismatch".into());
+            let source = self.source.ok_or(ILLEGAL_ORDER)?;
+            txn.check_cost_term(self.player, source, Some(source), &self.term)?;
         }
         Ok(())
     }
@@ -309,6 +317,11 @@ impl BoundPayment {
             terms.push(CostTerm::Life(CostN::Is(additional_life)));
         }
         let source = source.into();
+        // CR 201.5a: a cost that names the grantor acts on it.
+        let grantor = match &cause {
+            BatchCause::AbilityActivation { ability, .. } => super::grantor_of(ability),
+            _ => None,
+        };
         let mut selected = binding.selected.into_iter();
         Self {
             player,
@@ -320,7 +333,13 @@ impl BoundPayment {
                 .into_iter()
                 .map(|term| BoundCostTerm {
                     player,
-                    source,
+                    source: match term {
+                        CostTerm::The {
+                            what: mtg_contracts::kir::Ref::Grantor,
+                            ..
+                        } => grantor,
+                        _ => source,
+                    },
                     selected: if term.things().is_some() || term.counters_on_one().is_some() {
                         selected.next().unwrap_or_default()
                     } else {
@@ -379,6 +398,49 @@ impl BoundPayment {
                 chosen_cost::left_for(&fork, payer, &terms, &selected, index as usize)?;
         }
         Ok(bound)
+    }
+
+    /// CR 118.3: each of its costs can still be paid as it was chosen.
+    pub(in crate::engine) fn stands(&self, txn: &RulesTxn) -> bool {
+        // What a cost that takes all of something takes is read as it is paid.
+        let mut chosen = (self.terms.iter())
+            .filter(|bound| !(bound.term.things()).is_some_and(|cost| cost.takes_all()));
+        chosen.all(|term| term.payable(txn).is_ok())
+    }
+
+    /// CR 101.4, 608.2f: several players' payments, each in its order, whose
+    /// first costs are paid at once, then their second ones.
+    pub(in crate::engine) fn settle_together(
+        txn: &mut RulesTxn,
+        payments: &[(Self, &[u8])],
+    ) -> Result<Option<CommittedBatch>, String> {
+        let mut children: Vec<_> = (payments.iter().flat_map(|(payment, _)| &payment.fixed))
+            .map(|proposed| EventGroup::Occurrence {
+                proposed: proposed.clone(),
+            })
+            .collect();
+        let most = payments.iter().map(|(_, order)| order.len()).max();
+        for position in 0..most.unwrap_or(0) {
+            let mut occurrences = vec![];
+            for (payment, order) in payments {
+                let Some(&index) = order.get(position) else {
+                    continue;
+                };
+                match payment.terms[index as usize].group(txn)? {
+                    EventGroup::Occurrence { proposed } => occurrences.push(proposed),
+                    EventGroup::Simultaneous { occurrences: more } => occurrences.extend(more),
+                    EventGroup::Ordered { .. } => return Err("a cost of several steps".into()),
+                }
+            }
+            if !occurrences.is_empty() {
+                children.push(EventGroup::Simultaneous { occurrences });
+            }
+        }
+        let (Some((first, _)), false) = (payments.first(), children.is_empty()) else {
+            return Ok(None);
+        };
+        let proof = vec![None; children.len()];
+        (txn.commit_ordered_payment_batch(first.cause.clone(), children, &proof)).map(Some)
     }
 
     pub(in crate::engine) fn settle(
@@ -489,17 +551,28 @@ impl BoundPayment {
                             erase_position(&mut id.occurrence);
                             id.member = 0;
                         }
+                        // CR 122.1: what was counted reads what the holder is,
+                        // never whether another cost had already tapped it.
+                        if let HistoryFact::CountersChanged {
+                            holder: Some(holder),
+                            ..
+                        } = &mut row.fact
+                        {
+                            holder.tapped = false;
+                        }
                     }
                     // Evidence bytes vary with the order of otherwise equal
                     // occurrences. The fork already checked the capacity,
                     // so that trace accounting is not a payment outcome.
                     fork.rules_mut().retained_auxiliary_charge =
                         txn.state.rules.retained_auxiliary_charge;
-                    // CR 111.7, 704.5d: a token there ceases to exist before
-                    // anything reads its place. Cards keep theirs (CR 404.2).
+                    // CR 404.2: a card keeps its place in a graveyard, but no
+                    // admitted text reads it. CR 111.7, 704.5d: a token there
+                    // ceases to exist.
                     let tokens = fork.state.rules.tokens.clone();
                     for pile in fork.rules_mut().graveyards.iter_mut() {
                         pile.retain(|id| !tokens.contains_key(&id.card));
+                        pile.sort_unstable();
                     }
                     let outcome = OrderOutcome {
                         state: fork.state.rules,

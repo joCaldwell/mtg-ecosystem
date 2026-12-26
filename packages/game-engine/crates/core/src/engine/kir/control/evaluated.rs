@@ -18,11 +18,11 @@ mod movement;
 mod partition;
 use partition::CapturedPartition;
 mod perform;
+pub(super) use perform::{fight, fighters};
 mod play;
 use play::PlayProgress;
 mod random_choice;
-mod search;
-pub(super) use search::SearchProgress;
+mod shuffle;
 mod taken;
 pub(in crate::engine) use taken::Taken;
 
@@ -67,6 +67,9 @@ pub(super) struct StepResult {
     objects: Vec<ResultObject>,
     players: Vec<PlayerId>,
     amount: Option<Quantity>,
+    /// CR 120.10, 614.9: excess that stayed with the proposed recipient.
+    #[serde(default, skip_serializing_if = "Quantity::is_zero")]
+    named_excess: Quantity,
 }
 
 /// CR 608.2c: control results use the same path and iteration address as actions.
@@ -85,13 +88,8 @@ pub(super) fn record_number(
 }
 
 /// CR 118.12: what `paid` did: its events, what it gave up as last known
-/// (CR 608.2h), and the price's number. Payments `again` join the earlier.
-pub(super) fn record_payment(
-    txn: &mut RulesTxn,
-    task: &Task,
-    paid: Paid,
-    again: bool,
-) -> Result<(), String> {
+/// (CR 608.2h), who paid, and the price's number.
+pub(super) fn record_payment(txn: &mut RulesTxn, task: &Task, paid: Paid) -> Result<(), String> {
     let batch = paid.batch.as_ref();
     let mut result = StepResult {
         amount: Some(Quantity::zero()),
@@ -100,15 +98,19 @@ pub(super) fn record_payment(
     for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
         result.events.push(receipt.id.clone());
         for movement in &receipt.actual.movements {
-            result.record_move(paid.payer, movement, None, departed_facts(movement, batch));
+            let owner = txn.state.rules.cards.get(&movement.previous.card);
+            let payer = match paid.payers[..] {
+                [payer] => payer,
+                _ => owner.ok_or("a paid object without its card")?.owner,
+            };
+            let last_known = departed_facts(movement, batch);
+            let payer = last_known.as_ref().map_or(payer, |facts| facts.controller);
+            result.record_move(payer, movement, None, last_known);
         }
     }
-    result.players.clear();
+    result.players = if paid.each { paid.payers } else { vec![] };
     result.amount = paid.number;
-    match again {
-        true => txn.add_result(task, &result),
-        false => txn.record_result(task, result),
-    }
+    txn.record_result(task, result)
 }
 
 /// CR 608.2c: adds what one payer paid to the number of `task`'s loop.
@@ -132,6 +134,20 @@ pub(super) fn record_acted_on(
     objects.retain(|&object| txn.is_battlefield_object(object));
     objects.sort_unstable();
     let result = operands::battlefield_result(txn, &objects)?;
+    txn.record_result(task, result)
+}
+
+/// CR 608.2c, 609.3: how many counters `objects` lost, and in which events.
+pub(super) fn record_removed(
+    txn: &mut RulesTxn,
+    task: &Task,
+    objects: &[ObjectId],
+    events: Vec<OccurrenceId>,
+    removed: Quantity,
+) -> Result<(), String> {
+    let mut result = operands::battlefield_result(txn, objects)?;
+    result.events = events;
+    result.amount = Some(removed);
     txn.record_result(task, result)
 }
 
@@ -166,9 +182,6 @@ pub(super) struct DamageRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "progress", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum StepProgress {
-    Search {
-        search: SearchProgress,
-    },
     /// CR 608.2g: casting cards of the step one at a time while resolving.
     Plays {
         play: PlayProgress,
@@ -188,6 +201,11 @@ pub(super) enum StepProgress {
         settled_counts: Vec<Option<DrawProgress>>,
         result: StepResult,
         last: Option<InstructionOutcome>,
+    },
+    /// CR 701.14a: the two creatures as the fight began, while its one damage
+    /// event settles.
+    Fight {
+        fighters: Box<[ObjectBefore; 2]>,
     },
     /// CR 120.3, 120.4: the step's one damage event is resolving in its
     /// damage transaction. Each hit's amount (in hit order) and the merged

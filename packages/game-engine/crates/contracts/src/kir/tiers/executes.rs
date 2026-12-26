@@ -21,13 +21,15 @@ mod programs;
 mod shells;
 mod statics;
 mod targets;
-mod triggers;
+pub(in crate::kir) mod triggers;
 
-pub(in crate::kir) use costs::given_cost_admitted;
+pub(in crate::kir) use activated::given_activation;
+pub(in crate::kir) use costs::{alternative_mana, given_cost_admitted, given_terms};
 pub(in crate::kir) use programs::modal_shape;
 pub(super) use programs::program;
 pub(crate) use shells::{labels_fit, validate, validate_detached};
 pub(in crate::kir) use targets::validate_resolution_targets;
+pub(in crate::kir) use triggers::given_trigger;
 
 /// The snake-case name of a variant, for a cell code.
 fn name<T: std::fmt::Debug>(value: &T) -> String {
@@ -55,14 +57,14 @@ fn cell<T>(surface: &str, detail: impl AsRef<str>) -> Result<T, String> {
 // type. Only Equipment can have a choice among multiplied hosts.
 fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), String> {
     let c = &d.characteristics;
-    if c.subtypes != ["Equipment"]
+    if !c.has_subtype("Equipment")
         && program
             .instructions
             .iter()
             .any(|Instruction::Kernel { node, .. }| {
                 node.any_verb(&mut |verb| {
                     matches!(verb,
-            kir::Verb::Attach { what: kir::Ref::Source, to }
+            kir::Verb::Attach { what: kir::SetExpr::One { object: kir::Ref::Source }, to }
                 if !c.is_aura() || matches!(to, kir::Ref::BoundVar { .. }))
                 })
             })
@@ -78,8 +80,15 @@ fn attachment_source(d: &Definition, program: &SpellProgram) -> Result<(), Strin
 /// earns no tier, regardless of its capability and execution reviews.
 pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     let (linked_exiles, linked_reads) = triggers::count_linked_exile(d)?;
+    // CR 610.3: an exile until the source leaves needs no reader.
+    let until = || {
+        let programs = d.face_programs().into_iter();
+        let mut nodes = (programs.flat_map(|program| &program.instructions))
+            .map(|crate::Instruction::Kernel { node, .. }| node);
+        nodes.any(|node| node.any_verb(&mut kir::Verb::exiles_for_source))
+    };
     shells::check_saga_shell(d)?;
-    if (linked_exiles == 0) != (linked_reads == 0) {
+    if (linked_exiles == 0) != (linked_reads == 0) && !(linked_reads > 0 && until()) {
         return cell("trigger", "linked_exile_pair");
     }
     shells::check_opening_hand(d)?;

@@ -55,14 +55,13 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["StaticEffectCastRestrictionWhat", "CastRestrictionObject"],
     ["StaticEffectCommanderPregameChoiceWhat", "PregameChoiceObject"],
     ["StaticEffectPaymentRestrictionWhat", "PaymentRestrictionObject"],
-    ["AmountLifeLostOnEntryWhat", "EntryObject"],
     ["EffectGainAbilitiesWhatRecipient", "AbilityRecipient"],
     ["EffectGrantCastKeywordWhat", "CastKeywordRecipient"],
     ["PlayerRef", "Player"],
     ["PlayerFilter", "PlayerFilter"],
     ["VoteChoicesPlayers", "VotePlayers"],
     ["DamageTarget", "DamageTarget"],
-    ["ObjectFilterZoneChangeHistoryFromZoneRefOwner", "ZoneOwner"],
+    ["ZoneRefOwner", "ZoneOwner"],
   ]);
   // A single step's antecedent and X facts need these operands. The ability
   // walk keeps its existing node stream for the block's account evidence.
@@ -74,7 +73,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["ObjectFilterOtherThan", "OtherThan"],
     ["ObjectRefTargetedBySource", "TargetedBySource"],
     ["AmountTargetCountOf", "TargetCountOf"],
-    ["AmountTimesCastWhat", "TimesCastWhat"],
+    ["HappenedThingObjectWhat", "HappenedObject"],
     ["EffectPutCountersOfCountersThoseCounters", "CountersRef"],
     ["CascadeExiledCards", "CascadeExiledCards"],
     ["TextReplacement", "TextReplacement"],
@@ -85,6 +84,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
   // Only the tree walk observes them, so the other walks keep their streams.
   const treeNodes = new Map([
     ["KeywordInstance", "Keyword"],
+    ["CounterSpec", "Counter"],
     ["Duration", "Duration"],
     ["EffectGrantPlayPermissionDuration", "PermissionDuration"],
     ["CardPlayInstructionAlternativeCost", "PlayCost"],
@@ -196,7 +196,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
       if (key === "countered") onlyIf(present, "Condition");
       // CR 707.9f: an entry counter's "if it's a creature".
-      if (key === "entrantType") onlyIf(present, "Condition");
+      if (key === "entrantType" || key === "entrant") onlyIf(present, "Condition");
       // The nested condition already carries the printed "if".
       if (key === "conditionalCount") onlyIf(present, "May");
       if (key === "conditionKind") {
@@ -524,6 +524,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     }
     return `            Self::${variant}(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },`;
   });
+  const offers = unions.get("Effect")!.map(({ variant }) =>
+    `            Self::${variant}(m) => (&mut m.optional, &mut m.decided_by),`);
   const triggerGrouped = unions.get("Trigger")!.map(({ variant }) => `            Self::${variant}(t) => t.grouping.is_some(),`);
 
   const headers = unions.get("Ability")!.map(({ variant, type }) => {
@@ -569,14 +571,13 @@ pub enum AbilityNode<'a> {
     CastRestrictionObject(&'a StaticEffectCastRestrictionWhat),
     PregameChoiceObject(&'a StaticEffectCommanderPregameChoiceWhat),
     PaymentRestrictionObject(&'a StaticEffectPaymentRestrictionWhat),
-    EntryObject(&'a AmountLifeLostOnEntryWhat),
     AbilityRecipient(&'a EffectGainAbilitiesWhatRecipient),
     CastKeywordRecipient(&'a EffectGrantCastKeywordWhat),
     Player(&'a PlayerRef),
     PlayerFilter(&'a PlayerFilter),
     VotePlayers(&'a VoteChoicesPlayers),
     DamageTarget(&'a DamageTarget),
-    ZoneOwner(&'a ObjectFilterZoneChangeHistoryFromZoneRefOwner),
+    ZoneOwner(&'a ZoneRefOwner),
 ${[...operandNodes, ...treeNodes].map(([type, node]) => `    ${node}(&'a ${type}),`).join("\n")}
 }
 
@@ -737,6 +738,13 @@ impl ObjectFilter {
     }
 }
 
+impl Trigger {
+    /// Visit an event's operands at trigger-relative paths.
+    pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
+        self.visit(&mut String::new(), &mut Walk { steps_only: false, operands: true, tree: false, node: &mut node, printed: None, scalars: None });
+    }
+}
+
 impl TriggerCastWhatObjectFilter {
     /// Visit a trigger's filter as [\`ObjectFilter::visit_operands\`] does.
     pub fn visit_operands<'a>(&'a self, mut node: impl FnMut(&str, AbilityNode<'a>)) {
@@ -770,6 +778,32 @@ ${tagArms("Effect")}
 ${stepModifiers.join("\n")}
         }
     }
+
+    fn offer_fields(&mut self) -> (&mut Option<crate::True>, &mut Option<Box<PlayerRef>>) {
+        match self {
+${offers.join("\n")}
+        }
+    }
+
+    /// CR 608.2d: the printed "may" of this instruction, and the instruction
+    /// without it.
+    pub fn take_offer(&self) -> (Option<Offer>, Self) {
+        let mut bare = self.clone();
+        let (optional, decided_by) = bare.offer_fields();
+        let offer = optional.take().map(|_| Offer { who: decided_by.take() });
+        (offer, bare)
+    }
+
+    /// This instruction with the player \`who\` named beside it.
+    pub fn named_beside(mut self, who: Option<Box<PlayerRef>>) -> Self {
+        *self.offer_fields().1 = who;
+        self
+    }
+}
+
+/// CR 608.2d: "[who] may" or "[who] may have"; you when no one is named.
+pub struct Offer {
+    pub who: Option<Box<PlayerRef>>,
 }
 
 /// The archived modifiers common to every instruction.
@@ -1163,18 +1197,18 @@ for (const [, kind, name, body] of source.matchAll(/^pub (struct|enum) (\w+) \{\
 // Custom encoders spell unit variants, tag object variants and pass untagged
 // payloads through. Derived unions only spell unit variants.
 const rustString = (literal: string) => JSON.parse(literal) as string;
-for (const [, name, body] of source.matchAll(/^impl Serialize for (\w+) \{\n([\s\S]+?)^\}/gm)) {
+for (const [, name, body] of source.matchAll(/^impl (\w+) \{\n    #\[inline\(never\)\]\n    fn to_json_value\(&self\) -> Result<Value, String> \{\n([\s\S]+?)^\}/gm)) {
   const variants = unions.get(name);
   if (!variants) continue;
   for (const variant of variants) variant.encoding = undefined;
   for (const [, owner, variant, rest] of body.matchAll(/^ {12}(\w+)::(\w+)(.*)$/gm)) {
     const member = owner === name ? variants.find(v => v.variant === variant) : undefined;
     if (!member) continue;
-    const spelled = rest.match(/^ => serializer\.serialize_str\(("(?:[^"\\]|\\.)*")\),$/);
-    const tagged = rest.match(/^\(member\) => tagged\(member, &\[(.*)\], serializer\),$/);
+    const spelled = rest.match(/^ => Ok\(Value::String\(String::from\(("(?:[^"\\]|\\.)*")\)\)\),$/);
+    const tagged = rest.match(/^\(member\) => tagged_value\(member, &\[(.*)\]\),$/);
     if (spelled) member.encoding = { spelling: rustString(spelled[1]) };
-    else if (/^ => serializer\.serialize_i64\(-?\d+\),$/.test(rest)) member.encoding = { number: true };
-    else if (/^\(member\) => member\.serialize\(serializer\),$/.test(rest)) member.encoding = { untagged: true };
+    else if (/^ => Ok\(Value::Number\(\(-?\d+i64\)\.into\(\)\)\),$/.test(rest)) member.encoding = { number: true };
+    else if (/^\(member\) => serde_json::to_value\(member\)\.map_err\(\|e\| e\.to_string\(\)\),$/.test(rest)) member.encoding = { untagged: true };
     else if (tagged) member.encoding = {
       pairs: [...tagged[1].matchAll(/\(("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")\)/g)]
         .map(([, key, value]) => [rustString(key), JSON.parse(rustString(value))]),
@@ -1191,9 +1225,9 @@ for (const [name, variants] of unions) {
 // A union's archived discriminant: the literal pair its encoder adds, else
 // its payload's own literal field.
 for (const [name, key] of [["Effect", "effect"], ["Ability", "kind"], ["StaticEffect", "static"]]) {
-  const encoder = source.match(new RegExp(`^impl Serialize for ${name} \\{\\n[\\s\\S]+?^\\}`, "m"));
+  const encoder = source.match(new RegExp(`^impl ${name} \\{\\n    #\\[inline\\(never\\)\\]\\n    fn to_json_value\\(&self\\) -> Result<Value, String> \\{\\n[\\s\\S]+?^\\}`, "m"));
   if (!encoder) throw new Error(`missing ${name} encoder`);
-  const pair = new RegExp(`${name}::(\\w+)\\(member\\) => tagged\\(member, &\\[.*?\\("${key}", ("(?:[^"\\\\]|\\\\.)*")\\)`, "g");
+  const pair = new RegExp(`${name}::(\\w+)\\(member\\) => tagged_value\\(member, &\\[.*?\\("${key}", ("(?:[^"\\\\]|\\\\.)*")\\)`, "g");
   const tags = new Map([...encoder[0].matchAll(pair)]
     .map(([, variant, encodedTag]) => [variant, JSON.parse(encodedTag) as string]));
   for (const variant of unions.get(name) ?? []) {

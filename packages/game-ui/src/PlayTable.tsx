@@ -18,7 +18,7 @@ import { PlayAnswer } from './PlayAnswer.tsx';
 import { PlayStackButton, type StackPeek } from './PlayStackButton.tsx';
 import { PlayManaPoolView } from './PlayMana.tsx';
 import mana from './PlayMana.module.css';
-import { useRailNames } from './play-table-motion.ts';
+import { useRailNames, useSlide } from './play-table-motion.ts';
 import { HandView, moveFocus, OpeningField, PlayTableRail } from './PlayTableZones.tsx';
 import { PlayTableDrawer, PlayTableNotices, PlayTablePopups } from './PlayTablePanels.tsx';
 import { useOverlayBox, usePreviewDock, useStageBox, useTableStage } from './use-play-placements.ts';
@@ -137,7 +137,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     model, view, actable, selected, onSelectionChange, onHoverChange, focus, onFocusChange,
   });
   const { lit, hover, inspect, hold, yields, beginDrag, registerDrop, refocus, pointerOver } = useTableHover({
-    root, model, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
+    root, model, cards, settings, setShown, timer, showing, shownRef, hoverChange, setDragging, setOver,
   });
   const openMenu = useCallback((target: PlayMenuTarget, x: number, y: number, element: HTMLElement) => {
     if (!adapter.menu(target).length) return;
@@ -171,6 +171,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const { shownSeat, seats, litSeats, attached, selectedSeats, rollSeat, rollAnchor, landedDiceId, setLandedDiceId, rollAnnouncement, announceRoll, listOpen, setListOpen, fit, fitted, plain, sizing } = useTableSeats({
     model, view, adapter, settings, access, cards, selected, focusId, visibleSeats: panorama?.seats, opening, lighting, rollNotice, band, box, tableWidth, promptRow, revealShown, revealRoom, noticeRow, setNoticeRoom,
   });
+  useSlide(band, seats.map(({ seat }) => seat.designations.filter((d) => d.active).map((d) => d.key).join()).join('|'), '[data-play-title]');
   const [stageBox, setStageBox] = useState<CSSProperties | null>(null);
   usePreviewDock({ root, layout, stageRef, shown, setShown, setDock, model, adapter, box, cards, alternate, frameHeight, stageBox, givenStage: given_stage });
   const { overlayBox, overlayBelow } = useOverlayBox({ layout, overlayRef, promptRef, overlay, overlayAnchor, overlayPlacement, dockHeight, box, model });
@@ -237,7 +238,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           style={{ '--game-seat': `var(--game-seat-${matTone.current})` } as CSSProperties}>{!panorama && <Playmat seat={board ? 'opponent' : 'viewer'} />}</div>
         {seats.length > 0 && <div ref={band} className={styles.seats} role="group" aria-label="Players" data-play-seats="">
           {seats.map(({ seat, shown, readOnly, self, player, handle }, i) => <PlaySeatView key={seat.id} seat={seat} attached={attached.filter((on) => on.seat === seat.id)}
-            width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit === seat.id || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
+            width={fit?.seatWidths[i]} cells={fit?.seatCells} plain={plain} lit={lit?.includes(seat.id) || selectedSeats.has(seat.id) || Boolean(litSeats?.has(seat.id)) || (!rollAnchor && rollSeat === seat.id)} self={self} shown={shown} readOnly={readOnly} handle={handle}
             visible={panorama?.seats.includes(seat.id) ?? false} onDragSeat={panorama && !self && seat.battlefield ? setDraggedSeat : undefined}
             onShow={shown && (self || player) ? undefined : self || shown ? () => setFocus(null) : seat.battlefield && !seat.out ? () => setFocus(seat.id) : undefined} />)}
         </div>}

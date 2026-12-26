@@ -25,8 +25,10 @@ pub enum TokenCreationSpec {
 pub enum FaceChange {
     /// CR 701.27, 712.15: expose the other printed face on the same object.
     OtherPrintedFace,
-    /// CR 708.8: reveal the front face of a face-down permanent.
-    RevealFront,
+    /// CR 708.8: a face-down permanent turns face up.
+    TurnUp,
+    /// CR 708.2a: a face-up permanent turns face down.
+    TurnDown { origin: FaceDown },
 }
 
 /// CR 401.4: what chose the order of cards put on an end of a library.
@@ -48,15 +50,24 @@ pub enum ProposedEvent {
         object: ObjectId,
         link: u32,
     },
-    /// CR 717.2a: a change in the level of the bar’s source.
-    SetClassLevel {
-        object: ObjectId,
-        level: u8,
+    /// CR 701.37b, 709.5c, 717.2a, 726.1: a permanent or a player gains a
+    /// mark it doesn't have; `by` is the player who did it.
+    Mark {
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
     },
-    DesignateObject {
+    /// CR 701.60a, 709.5g: a permanent loses a mark it has.
+    Unmark {
+        holder: AttachmentHost,
+        mark: Mark,
+        by: PlayerId,
+    },
+    /// CR 702.170c, 702.185a: a card in exile.
+    MarkExiled {
         object: ObjectId,
-        designation: mtg_contracts::kir::ObjectDesignation,
-        controller: PlayerId,
+        designation: ExileDesignation,
+        by: PlayerId,
     },
     CompleteAction {
         completion: Box<CompletedAction>,
@@ -73,6 +84,14 @@ pub enum ProposedEvent {
         /// CR 107.3a: the X announced for turning it face up.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         x: Option<Quantity>,
+    },
+    Venture {
+        player: PlayerId,
+        destination: mtg_contracts::dungeons::Dungeon,
+    },
+    CompleteDungeon {
+        player: PlayerId,
+        dungeon: mtg_contracts::dungeons::DungeonName,
     },
     /// CR 732.1: it becomes day or night.
     SetDayNight {
@@ -110,18 +129,16 @@ pub enum ProposedEvent {
         destination: mtg_contracts::kir::LibraryPartitionDestination,
     },
     /// CR 701.24a: a whole resolving shuffle of one library.
+    /// CR 701.24b: the cards left out are not shuffled, and are put on top
+    /// until the instruction puts them where it says.
     ShuffleLibrary {
         player: PlayerId,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        except: Vec<ObjectId>,
     },
-    /// CR 701.24b: shuffle every card except the found singleton, then
-    /// put it on top. An unsuccessful search still shuffles.
-    ShuffleLibraryToTop {
-        player: PlayerId,
-        found: Option<ObjectId>,
-    },
-    /// CR 701.23e: the found cards, now in their owner's hand, were revealed;
-    /// CR 701.20a: or a cost revealed cards from its payer's hand.
-    RevealFound {
+    /// CR 701.20a: a cost, or a card as it is drawn, is revealed from its
+    /// player's hand.
+    RevealFromHand {
         player: PlayerId,
         objects: Vec<ObjectId>,
         /// The object whose ability or cost reveals them.
@@ -142,7 +159,7 @@ pub enum ProposedEvent {
     /// CR 111.1–3: one simultaneous creation under the creating player's control.
     CreateTokens {
         controller: PlayerId,
-        source: ObjectId,
+        source: Option<ObjectId>,
         count: u32,
         spec: TokenCreationSpec,
         /// CR 614.1c: the tokens enter tapped.
@@ -154,6 +171,9 @@ pub enum ProposedEvent {
         /// CR 122.6, 614.1c: each token enters with these counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<CounterAmount>,
+        /// CR 303.4i: the one permanent an Aura token is created attached to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attached: Option<ObjectId>,
     },
     RemovePlayerCounters {
         player: PlayerId,
@@ -207,6 +227,10 @@ pub enum ProposedEvent {
     CounterStackObject {
         target: StackId,
         countering: StackId,
+        /// CR 614.6: where a countered spell goes instead of its owner's
+        /// graveyard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<mtg_contracts::kir::Destination>,
     },
     Sacrifice {
         object: ObjectId,
@@ -315,16 +339,7 @@ pub struct ZoneRedirect {
     /// The printed ability of the static rule among `applied`. One at most
     /// applies: each replaces a move to a graveyard with one elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub printed: Option<PrintedStatic>,
-}
-
-/// The values whose static ability `ability` indexes (CR 113.7a, 707.2), a
-/// copied static's included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrintedStatic {
-    pub key: crate::engine::copiable_identity::ValuesKey,
-    pub ability: u32,
+    pub printed: Option<crate::engine::ability_layers::StaticOrigin>,
 }
 
 /// The game rules that replace a zone change.
@@ -338,8 +353,9 @@ pub enum MoveRule {
     Buyback {
         stack: StackId,
     },
-    Adventure {
+    Inset {
         stack: StackId,
+        finish: mtg_contracts::Finish,
     },
     /// CR 702.88a: the resolving spell's rebound static.
     Rebound {
@@ -473,11 +489,6 @@ impl InstructionOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    DesignationChanged {
-        designation: mtg_contracts::kir::PlayerDesignation,
-        previous: Option<PlayerId>,
-        next: Option<PlayerId>,
-    },
     XAnnounced {
         stack_id: StackId,
         player: PlayerId,

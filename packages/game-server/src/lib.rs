@@ -18,6 +18,8 @@ pub mod network;
 pub mod process;
 
 pub mod http;
+pub mod printed;
+pub mod seat_desk;
 
 pub mod codec;
 pub mod registry;

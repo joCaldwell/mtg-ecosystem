@@ -15,14 +15,32 @@ impl Walk<'_, '_> {
         visibility: InspectVisibility,
         body: &Node,
     ) -> Result<(), KirError> {
-        self.single_player(viewer)?;
-        if visibility == InspectVisibility::Unshown {
-            return self.manifest_prefix(var, viewer, source, body);
+        // CR 701.23i: several players search their own zones at once.
+        if let InspectSource::Search { of, .. } = source
+            && of.is_group()
+            && viewer == of
+        {
+            self.control_player(viewer, false)?;
+        } else {
+            self.single_player(viewer)?;
+            if visibility == InspectVisibility::Unshown {
+                return self.manifest_prefix(var, viewer, source, body);
+            }
+            // CR 701.20e: a look shows cards to one player, who stays the one
+            // viewer while the body is performed.
+            self.inspected_player(viewer)?;
         }
-        // CR 701.20e: a look shows cards to one player, who stays the one
-        // viewer while the body is performed.
-        self.inspected_player(viewer)?;
         let until = match source {
+            InspectSource::Outside { owner } => {
+                if owner != viewer
+                    || !owner.is_you()
+                    || visibility != InspectVisibility::Private
+                    || !outside_import(var, owner, body)
+                {
+                    return unaudited("outside inspection");
+                }
+                None
+            }
             InspectSource::LibraryTop {
                 player,
                 count,
@@ -62,7 +80,7 @@ impl Walk<'_, '_> {
                 } else {
                     self.inspected_player(player)?;
                 }
-                self.shows_cards(count, until.is_some())?;
+                self.shows_cards(count)?;
                 // CR 701.20a: only a reveal runs "until" a match.
                 if until.is_some() && visibility != InspectVisibility::Public {
                     return unaudited("private inspection until");
@@ -80,7 +98,26 @@ impl Walk<'_, '_> {
                     return unaudited("inspected objects");
                 }
                 match set {
-                    SetExpr::Revealed { .. } => self.control_set(set)?,
+                    // CR 121.6c, 400.7j: only the actual draws that remain
+                    // in this player's hand. No test of hidden characteristics.
+                    SetExpr::Past {
+                        of: Past::Step { id },
+                        reached: Some(ZoneExpr::Hand { of }),
+                        filter,
+                    } if of.is_you() && of == viewer && filter.is_empty() => {
+                        self.expect(
+                            &Ref::kept(*id, StepRole::Objects),
+                            &[RefKind::Pool],
+                            "drawn cards",
+                        )?;
+                        if !self.scan
+                            && self.producer(*id).and_then(StepProducer::verb)
+                                != Some(EvaluatedVerb::Draw)
+                        {
+                            return unaudited("reveal without a draw");
+                        }
+                    }
+                    set if set.shown_cards().is_some() => self.control_set(set)?,
                     SetExpr::Pool {
                         pool: Ref::BoundVar { id },
                     } if self.scan || self.card_pool(*id).is_some_and(|pool| pool.hand) => {
@@ -90,20 +127,37 @@ impl Walk<'_, '_> {
                 }
                 None
             }
+            InspectSource::Search { of, zones } => {
+                if of != viewer {
+                    self.inspected_player(of)?;
+                }
+                if visibility != InspectVisibility::Private
+                    || zones.is_empty()
+                    || zones.iter().collect::<BTreeSet<_>>().len() != zones.len()
+                {
+                    return unaudited("searched zones");
+                }
+                None
+            }
         };
         self.bind(var, RefKind::Inspected)?;
-        let single = matches!(source, InspectSource::LibraryTop { player, count, until: None }
-            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)))
+        let one = matches!(source, InspectSource::LibraryTop { player, count, .. }
+            if !player.is_group() && count.as_fixed() == Some(&Quantity::from(1)));
+        let single = one && until.is_none()
             || matches!(source, InspectSource::Objects {
-                set: SetExpr::Revealed { var, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
+                set: SetExpr::Past { of: Past::Shown { var }, .. } | SetExpr::Pool { pool: Ref::BoundVar { id: var } },
             } if self.single_vars.contains(var));
         self.pick(var, single, visibility == InspectVisibility::Public);
         // CR 701.20a: the found cards are revealed library cards;
         // their filter reads no hidden or private state.
         if let Some(until) = until {
             let found = (self.pred(&until.filter))
-                .and_then(|()| self.reads_cards(&until.filter))
+                .and_then(|()| match self.scan {
+                    true => Ok(()),
+                    false => self.reads_cards(&until.filter),
+                })
                 .and_then(|()| self.bind(until.found, RefKind::Inspected));
+            self.pick(until.found, one, true);
             if let Err(error) = found {
                 self.bound.pop();
                 return Err(error);
@@ -111,10 +165,22 @@ impl Walk<'_, '_> {
         }
         let outer = self.inspected_zones.len();
         let zone = match source {
+            InspectSource::Outside { owner } => Some((owner.clone(), false)),
             InspectSource::LibraryTop { player, .. } => Some((player.clone(), false)),
             InspectSource::Hand { player } => Some((player.clone(), true)),
-            InspectSource::Objects { set } => match set {
-                SetExpr::Revealed { var, .. } => self
+            InspectSource::Search { of, zones } => {
+                Some((of.clone(), zones[..] == [SearchZone::Hand]))
+            }
+            InspectSource::Objects { set } => match set.whole() {
+                SetExpr::Past {
+                    of: Past::Step { .. },
+                    reached: Some(ZoneExpr::Hand { of }),
+                    ..
+                } => Some((of.clone(), true)),
+                SetExpr::Past {
+                    of: Past::Shown { var },
+                    ..
+                } => self
                     .inspected_zone(*var)
                     .map(|zone| (zone.player.clone(), zone.hand)),
                 SetExpr::Pool {
@@ -125,19 +191,25 @@ impl Walk<'_, '_> {
                 _ => None,
             },
         };
-        if let Some((player, hand)) = zone.filter(|(player, _)| !player.is_group()) {
+        let searched = matches!(source, InspectSource::Search { .. });
+        if let Some((player, hand)) = zone.filter(|(player, _)| searched || !player.is_group()) {
             for var in std::iter::once(var).chain(until.map(|until| until.found)) {
                 self.inspected_zones.push(InspectedZone {
                     var,
                     player: player.clone(),
                     hand,
+                    searched,
+                    outside: matches!(source, InspectSource::Outside { .. }),
                     viewer: (visibility == InspectVisibility::Private).then(|| viewer.clone()),
                 });
             }
         }
         let looked = visibility == InspectVisibility::Private
             && viewer.is_you()
-            && matches!(source, InspectSource::LibraryTop { .. });
+            && matches!(
+                source,
+                InspectSource::LibraryTop { .. } | InspectSource::Search { .. }
+            );
         if looked {
             self.looked.push(var);
         }
@@ -169,13 +241,13 @@ impl Walk<'_, '_> {
 
     /// CR 107.3a, 608.2h: how many cards an inspection shows: a fixed
     /// positive number, the announced X, or a number the game state supplies
-    /// as it begins. A reveal "until" stops at a fixed number of matches.
-    fn shows_cards(&mut self, count: &Amount, until: bool) -> Result<(), KirError> {
+    /// as it begins. A reveal "until" stops at that many matches.
+    fn shows_cards(&mut self, count: &Amount) -> Result<(), KirError> {
         self.amount(count)?;
         if fixed_count(count).is_some() {
             return Ok(());
         }
-        if until || count.as_fixed().is_some() {
+        if count.as_fixed().is_some() {
             return unaudited("inspected library count");
         }
         if self.scan || count.is_announced_x() {
@@ -189,6 +261,7 @@ impl Walk<'_, '_> {
     /// its only reader is the face-down move of each member under that
     /// player's control. The player is the controller, or the current or
     /// last known controller of the sole announced target (CR 608.2h).
+    /// Or cards leave it for exile, face down.
     fn manifest_prefix(
         &mut self,
         var: u32,
@@ -204,6 +277,21 @@ impl Walk<'_, '_> {
         else {
             return unaudited("unshown inspection source");
         };
+        // CR 406.3: cards exiled face down from one player's library, which
+        // nobody sees.
+        if let Node::Do(Verb::Move { what, to }) = body
+            && *what == SetExpr::shown(var, Pred::default())
+            && match to {
+                Destination::Exile {
+                    counters,
+                    face_down,
+                } => *face_down && counters.is_empty(),
+                _ => false,
+            }
+        {
+            self.inspected_player(player)?;
+            return self.shows_cards(count);
+        }
         let actor = self.scan
             || viewer.is_you()
             || matches!(viewer, PlayerExpr::ControllerOf { object: Ref::Target { slot, .. } }
@@ -220,10 +308,10 @@ impl Walk<'_, '_> {
             over:
                 Domain::Objects {
                     set:
-                        SetExpr::Revealed {
-                            var: pool,
+                        SetExpr::Past {
+                            of: Past::Shown { var: pool },
                             filter,
-                            except: None,
+                            ..
                         },
                 },
             body: step,
@@ -240,7 +328,12 @@ impl Walk<'_, '_> {
                     controller,
                     tapped: false,
                     counters,
-                    face: EntryFace::FaceDown(FaceDownEntry { listing: None, .. }),
+                    face:
+                        EntryFace::FaceDown(FaceDownEntry {
+                            listing: None,
+                            mana_turn_up: true,
+                            ..
+                        }),
                     ..
                 },
         }) = step.as_ref()
@@ -264,4 +357,48 @@ impl Walk<'_, '_> {
         self.bound.pop();
         result
     }
+}
+
+/// CR 400.11: an outside pool has a single reader. Only the picked card
+/// can be revealed and imported, with no further use of either binding.
+fn outside_import(pool: u32, owner: &PlayerExpr, body: &Node) -> bool {
+    let Node::Choose {
+        var,
+        chooser,
+        keep: None,
+        domain:
+            ChoiceDomain::Objects {
+                set:
+                    SetExpr::Past {
+                        of: Past::Shown { var: from },
+                        reached: None,
+                        ..
+                    },
+                minimum,
+                maximum,
+                together: None,
+            },
+        body,
+    } = body
+    else {
+        return false;
+    };
+    let Node::Inspect {
+        viewer,
+        source: InspectSource::Objects { set },
+        visibility: InspectVisibility::Public,
+        body,
+        ..
+    } = &**body
+    else {
+        return false;
+    };
+    *from == pool
+        && *var != pool
+        && *chooser == ChoiceBy::decision(owner.clone())
+        && *minimum == Amount::fixed(0)
+        && *maximum == Amount::fixed(1)
+        && viewer == owner
+        && *set == SetExpr::shown(*var, Pred::default())
+        && matches!(&**body, Node::Do(Verb::Move { what, to: Destination::OwnerHand }) if what == set)
 }

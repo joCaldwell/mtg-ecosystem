@@ -3,30 +3,25 @@ use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, PolicyMemory};
 use mtg_witness::{exec, record, setup};
 
+/// The bot answers the pending decision, whoever's it is.
+fn bot_answers(g: &mut Game, bots: &mut PolicyMemory) {
+    let (d, prepared) = (g.req(), g.prepared.clone());
+    let seen = g.observe_seat(d.player.0);
+    let answer = bots.choose(&prepared.catalog, Policy::Develop, &seen);
+    g.reply(&d, answer.unwrap());
+}
+
 /// Sets the board up, performs `steps`, and settles the stack: every seat
 /// passes at priority, and the bot answers everything else for all of them.
 fn bots_settle(cards: &[&str], board: &str, steps: &str, checks: &str) {
     let mut g = setup(cards, board);
     exec(&mut g, steps);
-    let prepared = g.prepared.clone();
-    let mut bots = [(); 4].map(|()| PolicyMemory::default());
+    let mut bots = PolicyMemory::default();
     while !g.state.rules.stack.is_empty() {
-        let d = g.req();
-        let answer = match d.reason {
-            Reason::Priority => d
-                .pick_one(&Candidate::Action {
-                    action: Action::Pass,
-                })
-                .unwrap(),
-            _ => bots[d.player.0 as usize]
-                .choose(
-                    &prepared.catalog,
-                    Policy::Develop,
-                    &g.observe_seat(d.player.0),
-                )
-                .unwrap(),
-        };
-        g.reply(&d, answer);
+        match g.req().reason {
+            Reason::Priority => exec(&mut g, "pass"),
+            _ => bot_answers(&mut g, &mut bots),
+        }
     }
     exec(&mut g, checks);
 }
@@ -79,7 +74,7 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
         (
             &[record!("49136bdc-bc50-49a2-999a-1ef9c16ea130")],
             "any; 0B Smuggler's Copter; 0B Grizzly Bears; 0H Forest; libs Island*3".into(),
-            "act 0; pickc 1; settle; atk 0->1",
+            "act 0; pickc 1; settle; atk 0->1; to_choice; chk priced 0=y",
             "chk hand 0=1; chk gy 0=0",
         ),
         // CR 614.12a: the land is free, but the life it then asks for isn't.
@@ -120,4 +115,18 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
     ] {
         bots_settle(cards, &board, steps, checks);
     }
+}
+
+#[test]
+fn a_bot_does_not_repeat_an_activation_that_changes_nothing() {
+    // It untaps itself with its own mana, and the others are asked to pass once.
+    let cards = [record!("6b8cf2a0-b045-4d91-9d91-c602d40c6237")];
+    let mut g = setup(&cards, "any; empty; 0B Basalt Monolith; libs Island*3");
+    let (mut bots, turn, mut asked) = (PolicyMemory::default(), g.turn().number, 0);
+    while g.turn().number == turn {
+        let d = g.req();
+        asked += u32::from(d.player.0 == 1 && !g.state.rules.stack.is_empty());
+        bot_answers(&mut g, &mut bots);
+    }
+    assert_eq!(asked, 1);
 }

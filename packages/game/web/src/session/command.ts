@@ -44,13 +44,15 @@ export interface CommandSnapshot {
   readonly phase: CommandPhase;
   readonly commandId: string | null;
   readonly disposition: DefinitiveDisposition | null;
+  /** Identifies a confirmed move even if recovery finished before the table mounted. */
+  readonly consumedId: string | null;
   readonly rejection: RejectionReason | null;
   readonly failure: JournalFailureKind | 'binding' | 'transport' | null;
 }
-export const disabledCommand = (): CommandSnapshot => ({ phase: 'disabled', commandId: null, disposition: null, rejection: null, failure: null });
+export const disabledCommand = (): CommandSnapshot => ({ phase: 'disabled', commandId: null, disposition: null, consumedId: null, rejection: null, failure: null });
 export function journalBinding(binding: import('./read-state.ts').ReadBinding, protocol: string): JournalBinding {
   return immutable({ origin: binding.server_origin, match: binding.match_id, seat: String(binding.viewer), engineBuild: binding.engine_build_id,
-    serverBuild: binding.server_build_id, catalog: binding.catalog_sha256, protocol });
+    serverBuild: binding.server_build_id, protocol });
 }
 function sameContext(a: CommandContext | null, b: CommandContext): boolean {
   return !!a && a.incarnation === b.incarnation && a.revision === b.revision && a.token === b.token && sameBinding(a.binding, b.binding);
@@ -113,7 +115,7 @@ export class CommandLifecycle {
     if (!this.#active()) return;
     const record = this.#record!;
     this.#record = null; this.#accepted = false;
-    this.#update({ phase: 'ready', commandId: null, disposition, failure: null });
+    this.#update({ phase: 'ready', commandId: null, disposition, consumedId: disposition === 'consumed' ? record.envelope.command_id : null, failure: null });
     this.#store(() => this.#effects.journal.resolve(record, disposition));
   }
   /** An accepted decision binds to the host's next advance, which commits a
@@ -126,7 +128,7 @@ export class CommandLifecycle {
     if (!record || !this.#accepted || !this.#active() || this.#state.phase !== 'unresolved'
       || position.revision === record.envelope.expected_revision || command?.kind !== 'decision' || position.token === command.token) return null;
     this.#record = null; this.#accepted = false;
-    this.#state = immutable({ ...this.#state, phase: 'ready', commandId: null, disposition: 'consumed', failure: null });
+    this.#state = immutable({ ...this.#state, phase: 'ready', commandId: null, disposition: 'consumed', consumedId: record.envelope.command_id, failure: null });
     this.#store(() => this.#effects.journal.resolve(record, 'consumed'));
     return this.#state;
   }
@@ -188,7 +190,7 @@ export class CommandLifecycle {
           : { expected_revision: intent.revision, command: { kind: 'concede' } } });
       const record: JournalRecord<CommandEnvelope> = immutable({ version: 1, binding: this.#binding, ...prepared });
       this.#record = record; this.#accepted = false; this.#attempts = 0;
-      this.#update({ phase: 'sending', commandId: record.envelope.command_id, disposition: null, rejection: null, failure: null });
+      this.#update({ phase: 'sending', commandId: record.envelope.command_id, disposition: null, consumedId: null, rejection: null, failure: null });
       // Saved beside the send, so a reload mid-move still finds it; the
       // host deduplicates by command id, so nothing waits on storage.
       this.#store(() => this.#effects.journal.persist(record));

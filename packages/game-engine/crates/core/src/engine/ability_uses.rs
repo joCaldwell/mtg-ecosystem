@@ -5,6 +5,7 @@ use mtg_contracts::kir::UseMade;
 
 /// CR 113.7a, 400.7: one ability of one object, named as the stack names it;
 /// a mana ability by its place among them on its face (CR 605.3b).
+#[mtg_de::via_value]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum UsedAbility {
@@ -14,6 +15,7 @@ pub enum UsedAbility {
 }
 
 /// The uses of one ability this turn. They outlast its source.
+#[mtg_de::via_value]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AbilityUses {
@@ -21,6 +23,8 @@ pub struct AbilityUses {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<copiable_identity::ValuesKey>,
     pub ability: UsedAbility,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lenders: Vec<ability_layers::GrantKey>,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     pub activated: u32,
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
@@ -31,7 +35,7 @@ impl AbilityUses {
     /// CR 707.10: a copy is of the same ability of the same source.
     fn of(entry: &StackInstance) -> Option<Self> {
         let ability = match &entry.kind {
-            StackKind::Activated { ability, .. } => UsedAbility::Activated(*ability),
+            StackKind::Activated { .. } => UsedAbility::Activated(entry.kind.used_activation()?),
             StackKind::Triggered { ability, .. } => UsedAbility::Triggered(*ability),
             StackKind::Body {
                 by: BodyCause::ManaAbility { index, .. },
@@ -43,6 +47,7 @@ impl AbilityUses {
             source: entry.source?,
             key: entry.source_key,
             ability,
+            lenders: entry.kind.lenders().to_vec(),
             activated: 0,
             resolved: 0,
         })
@@ -50,6 +55,7 @@ impl AbilityUses {
 
     fn names(&self, other: &Self) -> bool {
         (self.source, self.key, self.ability) == (other.source, other.key, other.ability)
+            && self.lenders == other.lenders
     }
 }
 

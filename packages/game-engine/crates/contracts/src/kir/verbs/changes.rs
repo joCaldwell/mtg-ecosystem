@@ -1,6 +1,7 @@
 use super::*;
 
 /// CR 613.1: the layer a continuous change applies in.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -41,10 +42,59 @@ pub enum GrantedAbility {
     /// CR 113.10a, 603.1: a triggered ability whose source is the
     /// object that has it, in the ability's functioning zone.
     Triggered(crate::TriggeredAbility),
-    /// CR 113.10a, 604.1: a static ability that affects only its holder: it
-    /// has keywords while a condition holds, or enters with counters
-    /// ([`granted_static_supported`]).
+    /// CR 113.10a, 604.1: a static ability of the object that has it.
     Static(crate::StaticAbility),
+}
+
+/// CR 702.16a,g-k: each quality is an independent protection.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProtectionFrom {
+    Qualities(Vec<Pred>),
+    Player(PlayerExpr),
+    Everything,
+    /// CR 608.2d, 607.2d: colors named when the effect applies.
+    ChosenColors(Ref),
+    OutsideCommanderIdentity,
+}
+
+/// CR 702.16n: an exception applies only to this grant and only at SBA time.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Keeps {
+    Nothing,
+    ThisAura,
+    Auras,
+}
+
+impl ProtectionFrom {
+    /// A projection for the keyword display and for losing a named keyword.
+    pub fn keyword(quality: &Pred) -> Option<KeywordAbility> {
+        match quality.0.as_slice() {
+            [Atom::Color { color }] => {
+                crate::fixed_color_protection::keyword_for_color(*color).copied()
+            }
+            _ => None,
+        }
+    }
+    /// CR 702.16g: fixed colors are qualities just like card types.
+    pub fn colors(colors: impl IntoIterator<Item = Color>) -> Self {
+        Self::Qualities(
+            colors
+                .into_iter()
+                .map(|color| Pred(vec![Atom::Color { color }]))
+                .collect(),
+        )
+    }
+
+    pub fn grant(self) -> Change {
+        Change::Protection {
+            from: self,
+            keeps: Keeps::Nothing,
+        }
+    }
 }
 
 #[mtg_de::via_value(crate)]
@@ -76,24 +126,15 @@ pub enum Change {
     /// values, after every 7a-7c effect and counter.
     SwitchPowerToughness,
     /// Layer 6. Never a fixed-colour protection keyword: those are
-    /// [`Change::ColorProtection`]. The abilities that come with a keyword
+    /// [`Change::Protection`]. The abilities that come with a keyword
     /// are [`Change::GrantAbility`]s of the same effect (CR 613.7).
     AddKeywords {
         keywords: Vec<Keyword>,
     },
-    /// Layer 6 (CR 702.16a, 702.16g): protection from each of `colors`, one
-    /// separate quality per colour. A chosen colour is named as the effect
-    /// is applied and saved with it (CR 608.2d, 105.4).
-    ColorProtection {
-        colors: ColorsValue,
-    },
-    /// CR 702.16a,g: protection from fixed characteristic predicates.
-    QualityProtection {
-        qualities: Vec<Pred>,
-    },
-    /// CR 702.16k: protection from a player the source keeps.
-    PlayerProtection {
-        player: PlayerExpr,
+    /// CR 702.16: layer 6, on any permanent.
+    Protection {
+        from: ProtectionFrom,
+        keeps: Keeps,
     },
     /// Layer 6 (CR 113.10b): every instance of each listed keyword the
     /// recipient has when the change applies.
@@ -118,7 +159,7 @@ pub enum Change {
     },
     /// Layer 6 (CR 607.2a, 613.1f): every activated ability, mana abilities
     /// included (CR 605.1a), of the cards in `of`, read as the change
-    /// applies. A static alone gives it, from its own linked exile; each
+    /// applies. The set names public objects or cards in linked exile. Each
     /// ability belongs to the object that has it, as a quoted one does.
     AbilitiesOf {
         of: SetExpr,
@@ -294,6 +335,7 @@ impl CopyException {
 }
 
 /// CR 205.4a: a supertype an effect adds or removes.
+#[mtg_de::via_value(crate)]
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -364,8 +406,6 @@ impl SubtypesValue {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "value", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ColorsValue {
-    /// CR 903.4f, 702.124c: colors outside the controller's combined commander identity.
-    OutsideCommanderIdentity {},
     /// The printed colors.
     Listed { colors: Vec<Color> },
     /// CR 607.2d, 608.2d: the colors the answer `of` names. A resolving
@@ -379,7 +419,7 @@ impl ColorsValue {
     pub fn listed(&self) -> Option<&[Color]> {
         match self {
             Self::Listed { colors } => Some(colors),
-            Self::Chosen { .. } | Self::OutsideCommanderIdentity {} => None,
+            Self::Chosen { .. } => None,
         }
     }
 }
@@ -404,11 +444,7 @@ impl Change {
 
     /// CR 613.1f: unquoted grants precede any quoted abilities.
     pub fn grants_unquoted(&self) -> bool {
-        self.grants_keywords()
-            || matches!(
-                self,
-                Self::QualityProtection { .. } | Self::PlayerProtection { .. }
-            )
+        matches!(self, Self::AddKeywords { .. } | Self::Protection { .. })
     }
 
     /// CR 113.10a, 607.2a: whether this gives an ability other than a
@@ -419,26 +455,33 @@ impl Change {
 
     /// Grants representable by KeywordAbility only.
     pub fn grants_keywords(&self) -> bool {
-        matches!(
-            self,
-            Self::AddKeywords { .. } | Self::ColorProtection { .. }
-        )
+        match self {
+            Self::AddKeywords { .. } => true,
+            Self::Protection { from, .. } => match from {
+                ProtectionFrom::Player(_) => false,
+                ProtectionFrom::Qualities(q) => {
+                    q.iter().all(|q| ProtectionFrom::keyword(q).is_some())
+                }
+                _ => true,
+            },
+            _ => false,
+        }
     }
 
     /// The keywords this grant can give: a chosen colour may be any of the
     /// five (CR 105.1).
     pub fn possible_keywords(&self) -> Vec<KeywordAbility> {
-        use crate::fixed_color_protection::{KEYWORDS, keyword_for_color};
+        use crate::fixed_color_protection::KEYWORDS;
         match self {
             Self::AddKeywords { keywords } => keywords.iter().map(|k| k.name).collect(),
-            Self::ColorProtection {
-                colors: ColorsValue::Listed { colors },
-            } => colors
-                .iter()
-                .filter_map(|c| keyword_for_color(*c))
-                .copied()
-                .collect(),
-            Self::ColorProtection { .. } => KEYWORDS.to_vec(),
+            Self::Protection { from, .. } => match from {
+                ProtectionFrom::Qualities(q) => {
+                    q.iter().filter_map(ProtectionFrom::keyword).collect()
+                }
+                ProtectionFrom::Everything => vec![KeywordAbility::ProtectionFromEverything],
+                ProtectionFrom::Player(_) => vec![],
+                _ => KEYWORDS.to_vec(),
+            },
             _ => Vec::new(),
         }
     }
@@ -452,9 +495,7 @@ impl Change {
             | Self::SwitchPowerToughness => Layer::PowerToughnessModify,
             Self::SetPowerToughness { .. } => Layer::PowerToughnessSet,
             Self::AddKeywords { .. }
-            | Self::ColorProtection { .. }
-            | Self::QualityProtection { .. }
-            | Self::PlayerProtection { .. }
+            | Self::Protection { .. }
             | Self::RemoveKeywords { .. }
             | Self::RemoveAllAbilities
             | Self::ForbidKeywords { .. }
@@ -476,6 +517,7 @@ impl Change {
 
 /// Whether a change adds to or replaces a recipient's subtypes of one family
 /// or its colors (CR 105.3, 205.1b).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeOp {
@@ -484,6 +526,7 @@ pub enum ChangeOp {
 }
 
 /// The card type a subtype correlates with (CR 205.3d, 205.3g-m).
+#[mtg_de::via_value(crate)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtypeFamily {

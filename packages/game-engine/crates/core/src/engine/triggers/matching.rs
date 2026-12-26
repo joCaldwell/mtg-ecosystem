@@ -9,6 +9,7 @@ use crate::engine::{condition, history_query};
 use crate::query::{self, Attacked, ObjectFacts, PlayerView, Tri, player_in};
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{self, Atom, EventObjectRole, EventPattern, Place, Pred, Ref, TargetKind};
+use mtg_contracts::marks::{MarkIs, MarkName};
 use mtg_view::Candidate;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -81,7 +82,7 @@ impl<'a> SharedValues<'a> {
     }
 
     /// The same of anything but a name, which no characteristics hold.
-    fn of_characteristics<'c>(
+    pub(in crate::engine) fn of_characteristics<'c>(
         characteristic: kir::SharedCharacteristic,
         objects: impl Iterator<Item = &'c Characteristics>,
     ) -> Self {
@@ -177,7 +178,7 @@ pub(super) fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you:
             Some(&mana_value),
             you.into(),
             &identity,
-            &|_| false,
+            &|_| None,
         ),
     })
 }
@@ -249,14 +250,8 @@ impl ObjectFacts for Frozen<'_> {
     fn phased_out(&self) -> bool {
         false
     }
-    fn level_matches(&self, cmp: mtg_contracts::kir::Cmp, level: u8) -> Tri {
-        self.facts
-            .effective_designations
-            .level_matches(cmp, level)
-            .into()
-    }
-    fn designated(&self, designation: mtg_contracts::kir::ObjectDesignation) -> Tri {
-        self.facts.effective_designations.has(designation).into()
+    fn marked(&self, name: MarkName, is: Option<&MarkIs>) -> Tri {
+        self.facts.effective_marks.passes(name, is).into()
     }
     fn face_down(&self) -> Tri {
         self.facts.face_down.is_some().into()
@@ -289,8 +284,7 @@ impl ObjectFacts for Frozen<'_> {
         you: PlayerId,
         source: Option<ObjectId>,
     ) -> Option<Quantity> {
-        let of = (self.facts.object, self.facts.controller);
-        self.game.history_of(of, query, you, source)
+        self.game.history_before(self.facts, query, you, source)
     }
     fn copiable(&self) -> Option<Cow<'_, Characteristics>> {
         Some(Cow::Borrowed(&self.facts.characteristics))
@@ -326,8 +320,17 @@ impl ObjectFacts for Frozen<'_> {
     fn bears(&self, attachment: &str) -> Tri {
         self.facts.bore(attachment).into()
     }
+    fn modified(&self) -> Tri {
+        self.facts.modified().into()
+    }
     fn transformed(&self) -> Tri {
         self.game.was_transformed(self.facts).into()
+    }
+    fn printed_as(&self, layout: mtg_contracts::FaceLayout) -> crate::query::Tri {
+        (self
+            .game
+            .printed_as(self.facts.object, self.facts.view(), layout))
+        .into()
     }
     fn base(&self) -> Option<Cow<'_, Characteristics>> {
         Some(self.facts.base_characteristics())
@@ -464,10 +467,14 @@ pub(in crate::engine) fn cast_spell_holds(
             live,
             identity,
             &|atom| match atom {
-                Atom::Targets { things, only } => {
-                    cast_targets_hold(txn, things, *only, cast, players, identity)
-                }
-                _ => false,
+                Atom::Targets { things, only } => Some(cast_targets_hold(
+                    txn, things, *only, cast, players, identity,
+                )),
+                Atom::History { query, cmp, value } => query.paid_options().map(|paid| {
+                    let paid = i64::from(txn.cast_paid(cast.stack_id, paid));
+                    condition::compare(&Quantity::from(paid), *cmp, value)
+                }),
+                _ => None,
             },
         )
 }
@@ -523,7 +530,7 @@ pub(in crate::engine) fn cast_facts_hold(
         players,
         live,
         identity,
-        &|_| false,
+        &|_| None,
     )
 }
 
@@ -536,7 +543,7 @@ fn cast_as_holds(
     players: PlayerView,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    told: &impl Fn(&Atom) -> bool,
+    told: &impl Fn(&Atom) -> Option<bool>,
 ) -> bool {
     let mana_value = txn
         .state
@@ -567,11 +574,11 @@ pub(super) fn copy_spell_holds(
         Some(&mana_value),
         players,
         identity,
-        &|_| false,
+        &|_| None,
     )
 }
 
-/// A cast or copied spell's facts, whose events no commander atom filters.
+/// A cast or copied spell's facts. A copy is no commander (CR 903.3).
 pub(super) fn cast_facts<'a>(
     txn: &'a RulesTxn,
     facts: &'a ObjectBefore,
@@ -583,7 +590,9 @@ pub(super) fn cast_facts<'a>(
         game: txn,
         facts,
         token: copy,
-        commander: None,
+        commander: (!copy)
+            .then(|| txn.commander_of(facts.components()))
+            .flatten(),
         live,
     }
 }
@@ -611,7 +620,7 @@ pub(super) fn spell_facts_hold(
     mana_value: Option<&Quantity>,
     players: PlayerView,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
-    told: &impl Fn(&Atom) -> bool,
+    told: &impl Fn(&Atom) -> Option<bool>,
 ) -> bool {
     let object = frozen.facts.object;
     let spell_facts = SpellFrozen {
@@ -620,7 +629,7 @@ pub(super) fn spell_facts_hold(
     };
     all_hold(spell, &|atom| match names(atom, Some(object), identity) {
         Some(answer) => answer,
-        None if told(atom) => Tri::Yes,
+        None if let Some(answer) = told(atom) => answer.into(),
         None => query::try_matches_atom(&spell_facts, players, atom)
             .unwrap_or_else(|never| match never {}),
     })
@@ -639,35 +648,34 @@ pub(super) fn counter_pattern_holds(
     // card. A threshold on the source observes its own incarnation.
     if facts.facts.zone != Zone::Battlefield
         && !matches!(pattern,
-        EventPattern::CounterThreshold { object, .. } if *object == Pred::source())
+        EventPattern::CountersChanged {
+            object,
+            occurs: mtg_contracts::kir::CounterOccurrence::Reaching(_),
+            ..
+        } if *object == Pred::source())
     {
         return false;
     }
-    let (pred, counter) = match pattern {
-        EventPattern::CounterThreshold {
-            object,
-            counter,
-            threshold,
-            increasing,
-        } if change.crosses(*threshold, *increasing) => (object, Some(counter)),
-        EventPattern::CountersPlaced {
-            object,
-            counter,
-            placer,
-            ..
-        } if change.current > change.previous
-            && change.placed_by.iter().copied().any(|player| {
-                placer
-                    .as_ref()
-                    .is_none_or(|who| player_in(who, Some(player), players))
-            }) =>
-        {
-            (object, counter.as_ref())
-        }
-        _ => return false,
+    let EventPattern::CountersChanged {
+        object,
+        counter,
+        removed,
+        by,
+        occurs,
+    } = pattern
+    else {
+        return false;
     };
-    counter.is_none_or(|kind| change.counter == *kind)
-        && holds(pred, Some(facts), players, facts.facts.object, identity)
+    let changed = match occurs {
+        mtg_contracts::kir::CounterOccurrence::Reaching(count) => change.crosses(*count, !removed),
+        _ => change.current != change.previous && (change.current < change.previous) == *removed,
+    };
+    changed
+        && by.as_ref().is_none_or(|who| {
+            (change.placed_by.iter()).any(|player| player_in(who, Some(*player), players))
+        })
+        && counter.named().is_none_or(|kind| change.counter == *kind)
+        && holds(object, Some(facts), players, facts.facts.object, identity)
 }
 
 /// The identity atoms alone: what a snapshot can recheck for an event that
@@ -677,29 +685,39 @@ pub(super) fn identity_holds(
     subject: ObjectId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    all_hold(pred, &|atom| {
-        names(atom, Some(subject), identity).unwrap_or(Tri::Yes)
+    query::match_pred(pred, &|atom| {
+        Ok::<_, std::convert::Infallible>(
+            names(atom, Some(subject), identity).unwrap_or(Tri::Unknown),
+        )
     })
+    .is_ok_and(|answer| answer != Tri::No)
 }
 
 pub(super) fn attack_defender_holds(
     test: Option<&kir::AttackDefenderTest>,
-    defender: AttackDestination,
+    defender: &AttackDestination,
     players: PlayerView,
 ) -> bool {
     let Some(test) = test else {
         return true;
     };
     match defender {
-        AttackDestination::Player { player, most_life } => match &test.player {
-            Some(kir::AttackPlayerTest::Player { who }) => player_in(who, Some(player), players),
-            Some(kir::AttackPlayerTest::MostLife) => most_life,
+        AttackDestination::Player {
+            player,
+            most_life,
+            marks,
+        } => match &test.player {
+            Some(kir::AttackPlayerTest::Player { who }) => who.marked().map_or_else(
+                || player_in(who, Some(*player), players),
+                |name| marks.has(name),
+            ),
+            Some(kir::AttackPlayerTest::MostLife) => *most_life,
             None => false,
         },
         AttackDestination::Planeswalker { controller, .. } => test
             .planeswalker_controller
             .as_ref()
-            .is_some_and(|who| player_in(who, Some(controller), players)),
+            .is_some_and(|who| player_in(who, Some(*controller), players)),
     }
 }
 
@@ -727,7 +745,7 @@ pub(super) fn combatant_holds<'a>(
             W::CreatureAttacked {
                 attacker, defender, ..
             },
-        ) => attack_defender_holds(test.as_ref(), *defender, players) && facts(attacker, pred),
+        ) => attack_defender_holds(test.as_ref(), defender, players) && facts(attacker, pred),
         (
             EventPattern::AttacksAlone {
                 attacker: pred,
@@ -742,9 +760,18 @@ pub(super) fn combatant_holds<'a>(
             },
         ) => {
             (if test.is_some() { *alone_there } else { *alone })
-                && attack_defender_holds(test.as_ref(), *defender, players)
+                && attack_defender_holds(test.as_ref(), defender, players)
                 && facts(attacker, pred)
         }
+        (
+            EventPattern::AttacksUnblocked {
+                attacker: pred,
+                defender: test,
+            },
+            W::AttackerUnblocked {
+                attacker, defender, ..
+            },
+        ) => attack_defender_holds(test.as_ref(), defender, players) && facts(attacker, pred),
         (
             EventPattern::AttacksWithGreaterPower { attacker: pred },
             W::CreatureAttacked {
@@ -787,16 +814,16 @@ pub(super) fn attack_declaration_holds<'a>(
     players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
 ) -> bool {
-    attack_count(pattern, witness, players, facts).is_some()
+    counted_attackers(pattern, witness, players, facts).is_some()
 }
 
-/// How many attackers of a declaration that `pattern` holds for it counts.
-pub(super) fn attack_count<'a>(
+/// The attackers `pattern` counts of a declaration that it holds for.
+pub(super) fn counted_attackers<'a>(
     pattern: &EventPattern,
     witness: &'a TriggerEventWitness,
     players: PlayerView,
     facts: impl Fn(&'a ObjectBefore, &Pred) -> bool,
-) -> Option<usize> {
+) -> Option<Vec<ObjectId>> {
     let EventPattern::AttackDeclaration {
         player,
         attackers: pred,
@@ -805,6 +832,7 @@ pub(super) fn attack_count<'a>(
         count,
         defender,
         per_defender,
+        unblocked,
     } = pattern
     else {
         return None;
@@ -813,12 +841,12 @@ pub(super) fn attack_count<'a>(
         player: active,
         attackers,
         per_defender: grouped,
-        ..
+        unblocked: were,
     } = witness
     else {
         return None;
     };
-    if per_defender != grouped || !player_in(player, Some(*active), players) {
+    if per_defender != grouped || unblocked != were || !player_in(player, Some(*active), players) {
         return None;
     }
     if let Some(required) = including
@@ -826,19 +854,21 @@ pub(super) fn attack_count<'a>(
     {
         return None;
     }
-    let matches = attackers
+    let counted: Vec<_> = attackers
         .iter()
         .filter(|row| {
-            attack_defender_holds(defender.as_ref(), row.defender, players)
+            attack_defender_holds(defender.as_ref(), &row.defender, players)
                 && facts(&row.attacker, pred)
         })
-        .count();
+        .map(|row| row.attacker.object)
+        .collect();
+    let matches = counted.len();
     let holds = match cmp {
         mtg_contracts::kir::Cmp::AtLeast => matches >= *count as usize,
         mtg_contracts::kir::Cmp::Exactly => matches == *count as usize,
         mtg_contracts::kir::Cmp::AtMost => false,
     };
-    holds.then_some(matches)
+    holds.then_some(counted)
 }
 
 /// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second

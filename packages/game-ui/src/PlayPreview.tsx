@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { PlayCandidate } from './play-adapter.ts';
-import type { PlayEffect } from './play-effect-model.ts';
+import { staticLabel, type PlayEffect } from './play-effect-model.ts';
 import { attachmentTree } from './play-groups.ts';
 import type { PlayCard } from './play-model.ts';
 import { limitedState, limitedText } from './play-badges.ts';
@@ -12,6 +12,7 @@ import { PlayManaText } from './PlayMana.tsx';
 import { FIT } from './play-fit.ts';
 import { boxAt, freeSpot, PREVIEW_W, roomUnder, type PreviewBox, type PreviewStage } from './preview-place.ts';
 import { TableSleeve } from './TableLook.tsx';
+import effectStyles from './PlayEffects.module.css';
 import styles from './PlayPreview.module.css';
 
 /** The least size, in px, a preview's rules text steps down to before the face grows taller. */
@@ -151,6 +152,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, u
   // What it holds on others while something lasts (CR 611.2b), after what is on it.
   const on = effects?.filter((effect) => effect.cards?.includes(current.id)) ?? [];
   const holds = effects?.filter((effect) => effect.ends === 'while' && effect.source.id === current.id && effect.cards?.length && !on.includes(effect)) ?? [];
+  const statics = effects?.filter((effect) => effect.source.id === current.id && typeof effect.holds === 'boolean') ?? [];
   // Only rules text and a stack object's modes, X and costs (card and core text)
   // show mana as symbols; other facts can carry a player's own name.
   const rules = new Set([...current.rules ?? [], ...current.onStack?.lines ?? []]);
@@ -232,6 +234,11 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, u
           </ul>}
           {facts.length > 0 && <ul className={styles.facts}>
             {facts.map((fact, i) => <li key={i}>{factText(fact)}</li>)}
+          </ul>}
+          {statics.length > 0 && <ul className={effectStyles.statics}>
+            {statics.map((effect) => <li key={effect.id}><PlayManaText text={staticLabel(effect.text)} />{' '}
+              <span className={effectStyles.holds} data-on={effect.holds || undefined}>{effect.holds ? 'on now' : 'not on now'}</span>
+            </li>)}
           </ul>}
           {on.length + holds.length > 0 && <PlayEffectLines effects={[...on, ...holds]} card={current.id} className={styles.effects} />}
           {current.otherFace && !current.faceDown && <p className={styles.hint}>{alternate && !under ? `Showing ${face.name}` : `Shift: ${current.otherFace.name}`}</p>}

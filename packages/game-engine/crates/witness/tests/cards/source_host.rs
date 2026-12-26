@@ -1,7 +1,7 @@
 //! Source & attachment-host mentions: last-known host/source LKI, combat restrictions, regeneration,
 //! equipment self-sacrifice, and Mark of Eviction (destroyed, moved, flickered).
 //! CR 113.7a, 301.5f, 303.4m, 400.7, 608.2h, 611.2c, 700.7, 701.19a, 704.5m.
-use mtg_contracts::kir::{CombatAct, CombatRule, CombatScope};
+use mtg_contracts::kir::{CombatAct, CombatRule};
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -60,13 +60,11 @@ fn source_and_host_lki_regeneration_sacrifice_and_combat_restriction() {
     exec(&mut g, "play 0 t=1 pay=2,3 check");
     let last_abil = g.definition(CardId(0)).unwrap().activated.len() as u32 - 1;
     exec(&mut g, &format!("use 0.{last_abil} pay=4 check"));
-    assert!(g.state.rules.effects.iter().any(|e| matches!(
-        &e.kind,
-        ResolvedEffectKind::Combat {
-            affects: CombatScope::Target { target },
-            rules,
-        } if *target == bears && *rules == [CombatRule::cant(CombatAct::Block)]
-    )));
+    assert!(g.state.rules.effects.iter().any(|e| {
+        (e.rule()).is_some_and(|(_, bound)| {
+            bound.object == Some(bears) && bound.combat == [CombatRule::cant(CombatAct::Block)]
+        })
+    }));
 
     // Two Lightning Spears: activating the second sacrifices only the second.
     let mut g = setup(

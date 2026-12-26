@@ -299,7 +299,7 @@ pub(super) fn board_interference(
             }
         }
         board.reads_pt |= abilities.iter().any(|ability| mana_reads_pt(ability));
-        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+        for effect in txn.statics_in(object, FunctioningZone::Battlefield)? {
             static_reads(effect, &mut board);
         }
         battlefield.push((object, definition, abilities));
@@ -443,7 +443,7 @@ fn check_battlefield_interference<'a>(
         if proof && triggers.len() > held {
             return Ok(None);
         }
-        for effect in txn.static_abilities_in(object, FunctioningZone::Battlefield)? {
+        for effect in txn.statics_in(object, FunctioningZone::Battlefield)? {
             follows |= follows_creatures(effect);
             // Every source may be a producer in the unbounded ceiling.
             if static_interference(effect, Holder::Bound, board, |_| true, |_| Some(()))
@@ -502,7 +502,7 @@ pub(super) fn leaving_frees_mana(
     if keeping.iter().any(|kept| kept.id == object.id) {
         return Ok(true);
     }
-    if (txn.static_abilities_in(object, FunctioningZone::Battlefield)?).any(holds_mana_back) {
+    if (txn.statics_in(object, FunctioningZone::Battlefield)?).any(holds_mana_back) {
         return Ok(true);
     }
     for card in object.components() {
@@ -546,7 +546,7 @@ pub(super) fn effect_end<'a>(
     let Until::AsLongAs { cond } = &effect.duration.until else {
         return EffectEnd::Never;
     };
-    let Ok(source) = txn.current(effect.origin.source) else {
+    let Some(source) = effect.origin.source.and_then(|s| txn.current(s).ok()) else {
         return EffectEnd::Unsure;
     };
     let keeps_place = |filter: &Pred| {
@@ -627,7 +627,7 @@ fn ending_interferes(
             board.haste_matters && keywords.contains(&KeywordAbility::Haste)
         }
         // CR 702.16: protection never changes what a tap can do.
-        ResolvedChange::QualityProtection { .. } => false,
+        ResolvedChange::Protection { .. } => false,
         ResolvedChange::RemoveAllAbilities
         | ResolvedChange::GrantAbility { .. }
         | ResolvedChange::Colors { .. }
@@ -672,7 +672,7 @@ fn chosen_funding_options(
         // producer. An inactive independent source cannot become available
         // during this query. Chosen-object validation may reenter funding.
         if txn
-            .check_activation_source_terms(player, source, &ability.cost().terms)
+            .check_activation_source_terms(player, source, None, &ability.cost().terms)
             .is_err()
         {
             continue;

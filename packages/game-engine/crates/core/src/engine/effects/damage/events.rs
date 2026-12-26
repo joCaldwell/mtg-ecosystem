@@ -8,9 +8,10 @@ use crate::engine::effects::{
 };
 use crate::engine::kir::{Task, exchanged, exchanged_control};
 use crate::engine::{
-    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, ProposedEvent, Quantity,
-    Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, replacement,
+    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, ProposedEvent, Resolving,
+    RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, marks, replacement,
 };
+use mtg_contracts::marks::MarkEnd;
 
 impl RulesTxn {
     /// CR 500.5a, 511.2, 725.2d: as the combat phase ends, every effect
@@ -72,7 +73,7 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
     };
     let mut ended = BTreeSet::new();
     for effect in txn.state.rules.effects.iter() {
-        if holds(effect)? == Some(false) {
+        if !effect.over() && holds(effect)? == Some(false) {
             ended.insert(effect.id);
         }
     }
@@ -86,9 +87,26 @@ fn end_durations(txn: &mut RulesTxn) -> Result<bool, String> {
         return Ok(false);
     }
     let rules = txn.rules_mut();
-    rules.effects.retain(|effect| !ended.contains(&effect.id));
+    end_effects(rules, |effect| ended.contains(&effect.id));
     start_pending(rules, |effect| started.contains(&effect.id));
     Ok(true)
+}
+
+/// Ends the effects `ends` names in the middle of a turn.
+pub(in crate::engine) fn end_effects(
+    rules: &mut RulesTables,
+    ends: impl Fn(&ResolvedEffect) -> bool,
+) {
+    rules.effects.retain_mut(|effect| {
+        let ended = ends(effect);
+        match &mut effect.kind {
+            ResolvedEffectKind::Permit { over, .. } => {
+                *over |= ended;
+                true
+            }
+            _ => !ended,
+        }
+    });
 }
 
 /// Start the waiting effects `starts` names. Effects stay in creation order
@@ -158,7 +176,10 @@ fn create_effect_event(
         || effect.timestamp != timestamp
         || effect.duration.turn != txn.state.rules.turn.number
         || !txn.seating().has(effect.origin.controller)
-        || !txn.handles_fit(&effect.origin.source_handles, 1)
+        || !txn.handles_fit(
+            &effect.origin.source_handles,
+            usize::from(effect.origin.source.is_some()),
+        )
     {
         return Err("invalid effect creation identity".into());
     }
@@ -179,8 +200,8 @@ fn create_effect_event(
     }
     let entry = txn.entry(frame.stack_id)?;
     if entry.kind.activated() != effect.origin.activated_ability
-        || entry.source_id()? != effect.origin.source
-        || entry.program_key()? != effect.origin.source_key
+        || entry.source != effect.origin.source
+        || crate::engine::emblems::ProgramKey::of(txn, entry)? != effect.origin.source_key
         || frame.stack_id != effect.origin.stack_id
         || entry.controller != effect.origin.controller
         || frame.cursor != effect.origin.cursor
@@ -318,63 +339,33 @@ fn valid_effect_creation(
                 && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
         }
         (
-            kernel!(GrantPlay {
-                what,
-                action,
-                holder,
-                cost,
-                spend,
+            kernel!(Permit {
+                permit: printed,
                 until
             }),
-            ResolvedEffectKind::PlayPermission {
-                action: granted,
-                holder: held,
-                ..
+            ResolvedEffectKind::Permit {
+                permit,
+                players,
+                objects,
+                of,
+                used,
+                over: false,
             },
         ) => {
             txn.is_live(effect.origin.controller)
-                && action == granted
-                && holder == held
                 && *until == effect.duration.until
-                && txn.valid_play_scope(
-                    what,
+                && of.is_some() == permit.names_zone_owner().is_some()
+                && used.is_empty()
+                && txn.valid_lasting_permit(
+                    printed,
                     effect.origin.controller,
-                    &effect.kind,
-                    cost.as_ref(),
-                    *spend,
+                    (permit, players, objects),
                     true,
                 )
         }
-        (
-            kernel!(AdditionalLandPlays { amount, .. }),
-            ResolvedEffectKind::AdditionalLandPlays { count },
-        ) => {
-            txn.is_live(effect.origin.controller)
-                && amount.as_fixed() == Some(count)
-                && *count > Quantity::zero()
-        }
-        (
-            kernel!(SetCombatRules { affects, rules, .. }),
-            kind @ ResolvedEffectKind::Combat { .. },
-        ) => txn
-            .combat_rule_kinds(frame, member, affects, rules)?
+        (kernel!(InstallRule { rule, until }), kind @ ResolvedEffectKind::Rule { .. }) => txn
+            .installed_rule_kinds(frame, member, rule, until)?
             .contains(kind),
-        (
-            kernel!(InstallRule { rule, until }),
-            kind @ (ResolvedEffectKind::PlayerRestriction { .. }
-            | ResolvedEffectKind::PlayerKeywords { .. }
-            | ResolvedEffectKind::MaximumHandSize { .. }
-            | ResolvedEffectKind::DamageCantBePrevented { .. }
-            | ResolvedEffectKind::ActivationProhibition { .. }
-            | ResolvedEffectKind::UntapSkip { .. }
-            | ResolvedEffectKind::CantBeReplaced { .. }
-            | ResolvedEffectKind::SpellRule { .. }),
-        ) => {
-            until.admits(&Lasts::Rule(rule))
-                && txn
-                    .installed_rule_kinds(frame, member, rule, until)?
-                    .contains(kind)
-        }
         _ => false,
     })
 }
@@ -386,13 +377,14 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
         .rules
         .effects
         .iter()
-        .filter(|e| !e.lasts().survives_cleanup(owner, turn) || spent(txn, e))
+        .filter(|e| !e.lasts().survives_cleanup(owner, turn) || e.over() || spent(txn, e))
         .map(|e| e.id)
         .collect();
     if !expired.is_empty() {
         txn.rules_mut().effects.retain(|e| !expired.contains(&e.id));
     }
     txn.end_waiting_rows(|lasts| !lasts.survives_cleanup(owner, turn));
+    marks::expire(txn, MarkEnd::EndOfTurn, &[]);
     // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
     // turn" ends; the copy it covered is in effect again.
     if txn
@@ -402,17 +394,21 @@ fn cleanup_effects_event(txn: &mut RulesTxn) -> Result<EventFacts, String> {
         .values()
         .any(|o| o.copy_ends.is_some())
     {
+        let objects = &txn.state.rules.objects;
+        let ending = (objects.iter()).filter(|(_, o)| o.copy_ends.is_some());
+        let ending: Vec<_> = ending.map(|(card, _)| card).collect();
         txn.rules_mut().objects.mutate_where(
             |o| o.copy_ends.is_some(),
             |object| {
                 if let Some(CopyEnd { then }) = object.copy_ends.take() {
                     let merges = object.merged.len().saturating_sub(1);
                     object.copy = CopiedValues::rebased(object.copy.take(), merges, then);
-                    // CR 607.2d: what the ended copy's abilities asked goes with it.
-                    object.choices.retain(|row| !row.copied);
                 }
             },
         );
+        for card in ending {
+            txn.forget_copied_choices(card);
+        }
     }
     let mut previous = Vec::new();
     if txn

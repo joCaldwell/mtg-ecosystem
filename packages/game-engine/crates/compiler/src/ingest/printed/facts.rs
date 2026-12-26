@@ -1,5 +1,5 @@
 use super::{Failure, invalid, nodes::BlockNodes, tokens::Line};
-use mtg_oracle_ast::printed::PrintedFact;
+use mtg_oracle_ast::printed::{PrintedFact, PrintedFactPunctRole};
 use std::ops::Range;
 
 fn location(fact: &PrintedFact) -> Option<(&str, [u32; 3])> {
@@ -46,4 +46,24 @@ pub(super) fn verify(
         }
     }
     Ok(())
+}
+
+/// Where each full stop and closing quote ends in the block's text, and the
+/// innermost node it belongs to, which [`verify`] proved.
+pub(super) fn stops(
+    facts: &[PrintedFact],
+    offset: usize,
+    lines: &[Line<'_>],
+) -> std::collections::BTreeMap<usize, String> {
+    use PrintedFactPunctRole as Role;
+    (facts.iter())
+        .filter_map(|fact| match fact {
+            PrintedFact::Punct(stop) if matches!(stop.role, Role::SentenceEnd | Role::Quote) => {
+                let [line, _, end] = stop.tok.0;
+                let end = lines[line as usize].tokens[end as usize - 1].n[1];
+                Some((end as usize - offset, stop.at.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }

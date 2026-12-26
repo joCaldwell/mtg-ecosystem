@@ -1,6 +1,7 @@
 use super::costs::hybrid_symbol;
 use super::programs::{modal_links, modal_shape, program, validate_program};
 use super::{attachment_source, cell};
+use crate::kir::PaidObjects;
 use crate::*;
 
 fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
@@ -9,7 +10,7 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     if a.counts_as(KeywordAbility::Equip)
         && !(a.functioning_zone == FunctioningZone::Battlefield
             && a.modal.is_none()
-            && d.characteristics.subtypes == ["Equipment"]
+            && d.characteristics.has_subtype("Equipment")
             && a.program.timing == SpellTiming::MainPhase
             && matches!(a.program.targets.as_slice(), [t]
                 if t.number.is_one() && t.permanent().is_some_and(equip_filter))
@@ -17,7 +18,9 @@ fn check_equip_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), St
                 a.program.instructions.as_slice(),
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Attach {
-                        what: kir::Ref::Source,
+                        what: kir::SetExpr::One {
+                            object: kir::Ref::Source,
+                        },
                         to: kir::Ref::Target { slot: 0, .. }
                     }),
                     ..
@@ -101,12 +104,6 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
     // its mana window pays.
-    if a.cost_changes
-        .iter()
-        .any(|change| kir::counts_all_counter_kinds(change.for_each.as_ref(), change.when.as_ref()))
-    {
-        return cell("activated", "all_kinds_counter_count");
-    }
     if !a.cost_changes.is_empty()
         && (a.cost().base().is_none()
             || !a
@@ -189,8 +186,18 @@ fn check_crew_activation(d: &Definition, a: &ActivatedAbility) -> Result<(), Str
     if total_power && (a.cost().terms.len() != 1 || a.cost().mana.is_some()) {
         return cell("activated", "total_power_beside_another_cost");
     }
-    if crew && !total_power
-        || a.counts_as(KeywordAbility::Saddle)
+    let saddle = a.counts_as(KeywordAbility::Saddle);
+    // CR 702.171a: of any permanent, at sorcery speed.
+    let saddles = || {
+        a.modal.is_none()
+            && a.restriction.is_none()
+            && a.program.timing == SpellTiming::MainPhase
+            && a.program.targets.is_empty()
+            && matches!(a.program.instructions.as_slice(), [i] if matches!(i.verb(),
+                crate::kernel!(Mark { name: kir::MarkName::Saddled, .. })))
+    };
+    if (crew || saddle) && !total_power
+        || saddle && !saddles()
         || unsupported_animation
         || crew
             && (d.characteristics.subtypes != ["Vehicle"]
@@ -253,7 +260,7 @@ fn try_off_battlefield_activation(
             None,
             false,
             false,
-            false,
+            PaidObjects::None,
             d.characteristics.kind == CardKind::Creature,
             false,
             false,
@@ -329,42 +336,11 @@ fn try_off_battlefield_activation(
 }
 
 pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
-    check_equip_activation(d, a)?;
-    check_activation_costs(d, a)?;
-    check_crew_activation(d, a)?;
-    // CR 602.2b, 700.2: a modal activation is a battlefield ability whose
-    // every selection is checked below as its own program.
-    if let Some(modal) = &a.modal {
-        if a.functioning_zone != FunctioningZone::Battlefield {
-            return cell("modal", "activation_source");
-        }
-        if modal.up_to_x {
-            return cell("modal", "announced_count");
-        }
-        modal_shape(&a.program, modal, Context::Activated)?;
-        modal_links(d, modal)?;
-    }
+    activation_shape(d, a)?;
     if let Some(result) = try_off_battlefield_activation(d, a) {
         return result;
     }
-    // CR 113.6, 602.2a: any other hand ability (CR 702.49a's ninjutsu among
-    // them) is checked as a permanent's is, from its hand source.
-    if a.functioning_zone != FunctioningZone::Hand
-        && (a.functioning_zone != FunctioningZone::Battlefield
-            || !matches!(
-                d.characteristics.kind,
-                CardKind::Creature
-                    | CardKind::Artifact
-                    | CardKind::Enchantment
-                    | CardKind::Land
-                    | CardKind::Planeswalker
-            ))
-    {
-        return cell("activated", "source");
-    }
-    if !restriction_supported(a, true) {
-        return cell("activated", "restriction");
-    }
+    activation_site(d, a)?;
     for p in a.programs() {
         if a.modal.as_ref().and_then(|m| m.selections.get(&0)) != Some(p) {
             attachment_source(d, p)?;
@@ -386,6 +362,65 @@ pub(super) fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// The cost, modes and keyword of an activated ability of `d`.
+fn activation_shape(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    check_equip_activation(d, a)?;
+    check_activation_costs(d, a)?;
+    check_crew_activation(d, a)?;
+    // CR 602.2b, 700.2: a modal activation is a battlefield ability whose
+    // every selection is checked below as its own program.
+    if let Some(modal) = &a.modal {
+        if a.functioning_zone != FunctioningZone::Battlefield {
+            return cell("modal", "activation_source");
+        }
+        if modal.up_to_x {
+            return cell("modal", "announced_count");
+        }
+        modal_shape(&a.program, modal, Context::Activated)?;
+        modal_links(d, modal)?;
+    }
+    Ok(())
+}
+
+/// Where the ability is activated from, and when.
+fn activation_site(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
+    // CR 113.6, 602.2a: any other hand ability (CR 702.49a's ninjutsu among
+    // them) is checked as a permanent's is, from its hand source.
+    if a.functioning_zone != FunctioningZone::Hand
+        && (a.functioning_zone != FunctioningZone::Battlefield
+            || !matches!(
+                d.characteristics.kind,
+                CardKind::Creature
+                    | CardKind::Artifact
+                    | CardKind::Enchantment
+                    | CardKind::Land
+                    | CardKind::Planeswalker
+            ))
+    {
+        return cell("activated", "source");
+    }
+    if !restriction_supported(a, true) {
+        return cell("activated", "restriction");
+    }
+    Ok(())
+}
+
+/// CR 113.10a: whether an object like `holder` may be given this ability.
+/// Its programs are checked with the card that says them, which they may
+/// name (CR 201.5a).
+pub(in crate::kir) fn given_activation(
+    holder: &Definition,
+    a: &ActivatedAbility,
+) -> Result<(), String> {
+    match a.functioning_zone {
+        FunctioningZone::Battlefield => {
+            activation_shape(holder, a)?;
+            activation_site(holder, a)
+        }
+        _ => activated(holder, a),
+    }
 }
 
 /// CR 702.6c: additional equip restrictions apply only while targeting.

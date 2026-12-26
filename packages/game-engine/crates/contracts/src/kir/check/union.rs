@@ -23,12 +23,15 @@ pub(super) fn status_parts(parts: &[SetExpr]) -> Result<(), KirError> {
     distinct_parts(parts)?;
     let mut plain = 0;
     for part in parts {
-        let SetExpr::Matching {
-            zone: ZoneExpr::Battlefield,
-            filter,
-        } = part
-        else {
-            return unaudited("status union requires battlefield filters");
+        let filter = match part {
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => filter,
+            // CR 701.26a: "tap [this] and all [others]": an object the text
+            // names is a part of its own.
+            SetExpr::One { .. } | SetExpr::Targets { .. } => continue,
+            _ => return unaudited("status union requires battlefield objects"),
         };
         if !filter.needs_controller_binding() {
             plain += 1;
@@ -43,7 +46,7 @@ pub(super) fn status_parts(parts: &[SetExpr]) -> Result<(), KirError> {
 /// CR 608.2c, 700.1: a union holds two or more distinct, non-union parts
 /// that no simpler set denotes: announced parts are one `Targets` part and
 /// filters of one zone are one `Matching` part with `AnyOf`.
-pub(super) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
+pub(in crate::kir) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
     distinct_parts(parts)?;
 
     let announced = parts.iter().filter(|part| {
@@ -65,11 +68,15 @@ pub(super) fn union_shape(parts: &[SetExpr]) -> Result<(), KirError> {
             _ => None,
         })
         .collect();
-    if zones
-        .iter()
-        .enumerate()
-        .any(|(i, zone)| zones[..i].contains(zone))
-    {
+    // Two graveyards may be one player's, and a card counts once.
+    let wide = |zone: &ZoneExpr| matches!(zone, ZoneExpr::Anywhere | ZoneExpr::NotBattlefield);
+    let overlap = |a: &ZoneExpr, b: &ZoneExpr| {
+        let graveyards = [a, b]
+            .iter()
+            .all(|zone| matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. }));
+        wide(a) || wide(b) || graveyards || std::mem::discriminant(a) == std::mem::discriminant(b)
+    };
+    if (zones.iter().enumerate()).any(|(i, zone)| zones[..i].iter().any(|one| overlap(one, zone))) {
         return kind("one zone's union filters are one matching set");
     }
     Ok(())

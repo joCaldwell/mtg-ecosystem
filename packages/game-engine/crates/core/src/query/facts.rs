@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use super::{Attacked, Tri};
 use crate::{ObjectId, PlayerId, Zone};
 use mtg_contracts::kir::{
-    Amount, Cmp, CounterKind, HistoryQuery, ObjectDesignation, PickedValue, Ref, Relation, SetExpr,
+    Amount, CounterKind, HistoryQuery, MarkIs, MarkName, PickedValue, Ref, Relation, SetExpr,
     SharedCharacteristic,
 };
 use mtg_contracts::{Characteristics, KeywordAbility, Quantity};
@@ -34,11 +34,8 @@ pub trait ObjectFacts {
     fn phased_out(&self) -> bool {
         false
     }
-    fn level_matches(&self, _cmp: Cmp, _level: u8) -> Tri {
-        self.unsupplied();
-        Tri::Unknown
-    }
-    fn designated(&self, _designation: ObjectDesignation) -> Tri {
+    /// CR 701.37b, 709.5c, 717.2d: whether it is that.
+    fn marked(&self, _name: MarkName, _is: Option<&MarkIs>) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -79,6 +76,11 @@ pub trait ObjectFacts {
         Tri::Unknown
     }
     fn controller_is_live(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// CR 726.3, 702.131c: whether `player` has it.
+    fn player_has(&self, _player: PlayerId, _name: MarkName) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -125,6 +127,12 @@ pub trait ObjectFacts {
     }
     /// CR 701.27h: a double-faced permanent with its back face up.
     fn transformed(&self) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
+    /// Whether the card it is, or copies, is printed so; a face-down object
+    /// is of no card.
+    fn printed_as(&self, _layout: mtg_contracts::FaceLayout) -> Tri {
         self.unsupplied();
         Tri::Unknown
     }
@@ -184,6 +192,11 @@ pub trait ObjectFacts {
         self.unsupplied();
         Tri::Unknown
     }
+    /// CR 301.5, 303.4: whether it's attached to a permanent that is `to`.
+    fn on_a(&self, _view: super::PlayerView, _to: &mtg_contracts::kir::Pred) -> Tri {
+        self.unsupplied();
+        Tri::Unknown
+    }
     /// Whether this object stands so to `other`.
     fn related(&self, _how: Relation, _other: &Ref) -> Tri {
         self.unsupplied();
@@ -205,8 +218,8 @@ pub(crate) trait TryObjectFacts {
     fn try_names(&self) -> Result<Option<Vec<&str>>, Self::Error> {
         Ok(self.facts().names())
     }
-    fn try_designated(&self, designation: ObjectDesignation) -> Result<Tri, Self::Error> {
-        Ok(self.facts().designated(designation))
+    fn try_marked(&self, name: MarkName, is: Option<&MarkIs>) -> Result<Tri, Self::Error> {
+        Ok(self.facts().marked(name, is))
     }
     fn try_modified(&self) -> Result<Tri, Self::Error> {
         Ok(self.facts().modified())

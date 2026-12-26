@@ -3,7 +3,7 @@
 //! line. Any other count keeps the line; a clause is never required.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Change, StaticEffect, StaticRule};
+use mtg_contracts::kir::{Change, Rule, StaticEffect};
 use mtg_contracts::{ClauseAt, SourceClause};
 
 /// The face's clauses, sorted by key.
@@ -149,7 +149,7 @@ fn grants<'a>(
                 }
             }
             StaticEffect::Rule {
-                rule: StaticRule::SpellAbility(_),
+                rule: Rule::SpellAbility(_),
                 ..
             } => found.push(None),
             _ => {}

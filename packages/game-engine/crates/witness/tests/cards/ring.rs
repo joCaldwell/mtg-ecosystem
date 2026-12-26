@@ -16,6 +16,9 @@ fn mandatory_choice_loses_every_candidate() {
         &mut g,
         "play 0 t=3 pay=6..=8; play 1 t=4 pay=9..=11; cast 2; pay 12; choice; chk has_offer=3; recover",
     );
+    let seat = g.req().player.0;
+    let asked = g.observe_seat(seat).decision_context.unwrap().prompt;
+    assert_eq!(asked, "Choose your Ring-bearer");
     let v = g.observe_seat(2).view;
     assert_eq!(v.emblems[0].name.as_deref(), Some("The Ring"));
     assert_eq!(v.players[0].temptations, 0.into());
@@ -40,7 +43,7 @@ fn choosing_again_counts_without_a_second_grant() {
     assert_eq!(v.players[0].temptations, 2.into());
     assert_eq!(v.emblems.len(), 1);
     assert_eq!(v.emblems[0].abilities.len(), 2);
-    assert!(v.objects.iter().any(|o| o.designations.ring_bearer));
+    assert!(v.objects.iter().any(|o| o.marks.has(MarkName::RingBearer)));
 }
 
 #[test]

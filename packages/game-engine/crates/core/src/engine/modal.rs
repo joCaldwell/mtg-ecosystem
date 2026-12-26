@@ -240,6 +240,34 @@ fn announced_count(
     Ok(Quantity::from(i64::from(key.count_ones())) <= paid)
 }
 
+/// CR 607.2d: the modal abilities of `definition` that choose each mode only
+/// once, with the rule each keeps them under.
+pub(super) fn limited_modals(
+    definition: &Definition,
+) -> impl Iterator<Item = (&ModalSpell, Unchosen)> {
+    (definition.activated.iter().map(|a| &a.modal))
+        .chain(definition.triggered.iter().map(|a| &a.modal))
+        .filter_map(|modal| modal.as_ref().and_then(|m| Some((m, m.unchosen?))))
+}
+
+/// CR 607.2d: the modes the ability being announced can't choose again, in
+/// words.
+pub(super) fn used_words(txn: &RulesTxn) -> Option<String> {
+    let entry = txn.top().ok()?;
+    let modal = txn.modal_declaration(entry).ok()??;
+    let used = used_modes(txn, modal, entry.source).ok()?;
+    let lines: Vec<_> = (0..)
+        .zip(&modal.labels)
+        .filter(|(mode, _)| used & (1 << mode) != 0)
+        .map(|(_, line)| line.trim_end_matches('.'))
+        .collect();
+    let when = match modal.unchosen?.this_turn {
+        true => "Already chosen this turn",
+        false => "Already chosen",
+    };
+    (!lines.is_empty()).then(|| format!("{when}: {}", lines.join(" · ")))
+}
+
 /// CR 607.2d: as bits, the modes of `modal` that `source` can't choose again.
 /// Those of an entry still on the stack count though `source` may be gone.
 fn used_modes(txn: &RulesTxn, modal: &ModalSpell, source: Option<ObjectId>) -> Result<u8, String> {
@@ -273,6 +301,8 @@ fn legal_selections<'a>(
 ) -> impl Iterator<Item = Result<u8, String>> + 'a {
     let condition_holds = evidence.is_some_and(|e| e.passed);
     let used = used_modes(txn, modal, source_object);
+    // A cast not yet on the stack names no source.
+    let spell = entry.map_or(source_object.is_none(), |entry| entry.kind.is_spell());
     modal.selections.iter().filter_map(move |(&key, program)| {
         if !modal.allows_selection(key, condition_holds) {
             return None;
@@ -290,7 +320,7 @@ fn legal_selections<'a>(
         let legal = txn
             .has_required_targets(
                 program,
-                &targets::Targeting::proposed(player, source, source_object, entry),
+                &targets::Targeting::proposed(player, spell, source, source_object, entry),
             )
             .and_then(|has_targets| match entry {
                 Some(entry) if payable && has_targets => can_pay_mode(txn, entry, key),
@@ -361,7 +391,14 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
     if txn.open_target_cut(source, entry.controller, cast.from)? != costs::OpenCut::None {
         return Ok(true);
     }
-    let lock = txn.cost_lock_inputs(source, entry.controller, cast.from, 0, &[], None)?;
+    let lock = txn.cost_lock_inputs(
+        source,
+        entry.controller,
+        (cast.from, entry.permission()),
+        0,
+        &[],
+        None,
+    )?;
     let declared = cast::Declaration {
         modes: Some(mask),
         ..Default::default()
@@ -387,7 +424,7 @@ fn modal_declaration<'txn>(
     if matches!(
         entry.kind,
         StackKind::Triggered {
-            // An emblem's trigger is never modal (`kir::emblem_triggered_supported`).
+            // An emblem's trigger is never modal (`kir::given::emblem_trigger`).
             ability: EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. },
             ..
         }
