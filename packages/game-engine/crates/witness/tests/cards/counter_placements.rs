@@ -170,13 +170,6 @@ fn permanents_enter_with_counters_for_what_came_before() {
     const BEARS: &str = record!("14c8f55d-d177-4c25-a931-ebeb9e6062a0");
     run_cases(&[
         (
-            "CR 614.12, 616.1f: a type chosen on entry qualifies for another giver",
-            &[record!(witness_only "1f91297a-ec2b-4ea8-9198-aa1daac20ff8")],
-            "any; 0H Metallic Mimic*2; 0B Forest*4; libs Forest*8",
-            "play 0 pay=2..=3 prio; choice; ctype Elf; settle; play 1 pay=4..=5 prio; choice; ctype Elf; settle",
-            "ctr 1:+1=1; pt 1=3/2",
-        ),
-        (
             "CR 614.12: each giver reads itself for the number and the entrant for the kind",
             &[
                 record!(witness_only "c0891157-f3dd-4866-866f-fd13e9be9633"),

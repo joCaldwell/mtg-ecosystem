@@ -394,6 +394,19 @@ fn champion_backup_recover_and_earthbend() {
             "ctr 0:charge=5",
         ),
         (
+            "CR 702.26b,k: when the owner leaves, station still reads the creature as it phased out",
+            &[
+                SKIFF,
+                BEARS,
+                record!("e3886fe8-9b76-4613-8891-4ec74657c087"),
+                record!("504d5c29-7c37-4c31-8549-2a49eeef74c8"),
+                record!("9d08af23-9f4a-4097-9abc-3b17475ab744"),
+            ],
+            "any; 0B Rescue Skiff; 1B Grizzly Bears; 0B Glorious Anthem; 0H Reality Ripple; 0B Island*2; 0H Act of Treason; 0B Mountain*3; libs Forest*8",
+            "play 6 t=1 pay=7..=9; chk pt 1=3/3; act 0; pickc 1; play 3 t=1 pay=4,5 prio; pass 4; req; chk phased 1=y; concede 1; recover; settle",
+            "ctr 0:charge=3",
+        ),
+        (
             "CR 702.72a: another Elf is exiled until the champion leaves",
             &[PACKMASTER, ELVES, BEARS, MURDER],
             "any; 0H Wren's Run Packmaster; 0B Llanowar Elves; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; 0B Forest*4; libs Forest*9",

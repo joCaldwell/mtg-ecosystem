@@ -306,39 +306,6 @@ fn apply_entry_replacements(
         }
         entrant.tapped |= tapped;
     }
-    // CR 614.12: the choices belong to this incoming incarnation. Any
-    // unanswered request suspends the entire entry transaction.
-    if definition.entry_choices().next().is_some()
-        && !txn
-            .prospective_entry(entrant, token)?
-            .printed_abilities_lost
-    {
-        let shown = |chooser: PlayerId| {
-            txn.current(previous)
-                .ok()
-                .filter(|object| {
-                    object.face_down.is_none()
-                        && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
-                            || matches!(object.zone, Zone::Hand { owner } if owner == chooser))
-                })
-                .map(|object| object.id)
-        };
-        let turn = txn.state.rules.turn.number;
-        for choice in definition.entry_choices() {
-            // CR 702.104a: or the player just chosen.
-            let chooser = match &choice.chooser {
-                ChoiceBy::Decision { player, .. } if let Some(link) = player.answer_link() => {
-                    (txn.kept(entrant).player(link)).ok_or("no player was chosen on entry")?
-                }
-                _ => entrant.controller,
-            };
-            let picked = txn.chosen_on_entry(previous, chooser, shown(chooser), choice.clone())?;
-            let hidden = choice.chooser.is_secret();
-            entrant.keep(choice.link, hidden, turn, chooser, picked);
-        }
-    }
-    // CR 614.12, 616.1f: a choice can change the entrant's types.
-    // Test the remaining replacements against that new appearance.
     let cast = resolving_cast(txn, previous, modifiers)?.map(|spell| spell.id);
     let rules = replacement::entry_rules(txn, entrant, token, definition, cast)?;
     entrant.tapped |= rules.tapped;
@@ -511,7 +478,7 @@ pub(in crate::engine) fn entry_counter_asks(
         .collect())
 }
 
-/// The entrant's own tapped entry and the counters it
+/// The entrant's own entry statics: its entry choice and the counters it
 /// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
     txn: &RulesTxn,
@@ -534,6 +501,7 @@ fn own_entry_statics(
                         affects: Scope::Source,
                         ..
                     }
+                    | StaticEffect::ChooseOnEntry { .. }
             )
         })
     {
@@ -557,6 +525,33 @@ fn own_entry_statics(
                 return Err("payable entry requires a battlefield entry continuation".into());
             }
         };
+    }
+    // CR 614.12: the choices belong to this incoming incarnation. Any
+    // unanswered request suspends the entire entry transaction.
+    if !lost && definition.entry_choices().next().is_some() {
+        let shown = |chooser: PlayerId| {
+            txn.current(previous)
+                .ok()
+                .filter(|object| {
+                    object.face_down.is_none()
+                        && (!matches!(object.zone, Zone::Library { .. } | Zone::Hand { .. })
+                            || matches!(object.zone, Zone::Hand { owner } if owner == chooser))
+                })
+                .map(|object| object.id)
+        };
+        let turn = txn.state.rules.turn.number;
+        for choice in definition.entry_choices() {
+            // CR 702.104a: or the player just chosen.
+            let chooser = match &choice.chooser {
+                ChoiceBy::Decision { player, .. } if let Some(link) = player.answer_link() => {
+                    (txn.kept(entrant).player(link)).ok_or("no player was chosen on entry")?
+                }
+                _ => entrant.controller,
+            };
+            let picked = txn.chosen_on_entry(previous, chooser, shown(chooser), choice.clone())?;
+            let hidden = choice.chooser.is_secret();
+            entrant.keep(choice.link, hidden, turn, chooser, picked);
+        }
     }
     // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
