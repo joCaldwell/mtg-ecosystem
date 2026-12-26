@@ -1,4 +1,4 @@
-//! A scry's count, prevented damage, added mana, a permanent kept from
+//! Prevented damage, added mana, a permanent kept from
 //! destruction and control changes for the table log, read from what core
 //! settled. Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
@@ -29,25 +29,6 @@ pub(super) fn beats(facts: &OccurrenceResult) -> Vec<Beat> {
         beats.push(Beat::Attached(object, host));
     }
     beats
-}
-
-/// CR 701.22a, 701.22d: only a scry partitions a library top to its bottom
-/// (a surveil goes to the graveyard and names its own action). It completes
-/// even when the library was empty, and follows the placement it made, as
-/// every keyword action follows its results.
-pub(super) fn scry(facts: &OccurrenceResult) -> Option<Beat> {
-    let ProposedEvent::PartitionLibraryTop {
-        player,
-        destination: mtg_contracts::kir::LibraryPartitionDestination::Bottom,
-        ..
-    } = &facts.proposed
-    else {
-        return None;
-    };
-    let change = facts.actual.library.as_ref()?;
-    let looked = u32::try_from(change.top.len() + change.bottom.len()).unwrap_or(u32::MAX);
-    let action = TableKeywordAction::Scry { looked };
-    Some(Beat::Did(*player, action, vec![], None))
 }
 
 /// CR 615.1a, 120.8: each settled hit a prevention applied to, with the

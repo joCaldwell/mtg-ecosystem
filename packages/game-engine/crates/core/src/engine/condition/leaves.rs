@@ -277,7 +277,7 @@ pub(in crate::engine) fn entry_paid_cost(
 ) -> Result<Quantity, String> {
     // CR 603.10a: a dying permanent's ability looks back at it. Another
     // object's move says nothing of the source; a step's beginning does.
-    let plays = |act| matches!(act, EventAct::Discards | EventAct::PlaysLand);
+    let plays = |act| matches!(act, EventAct::Discards | EventAct::Plays);
     if let Some(change) = read.deed.change()
         && !read.deed.enters()
         && !read.deed.act.is_some_and(plays)

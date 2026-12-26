@@ -7,7 +7,7 @@ import { causer, END_WORDS, eventAt, ZONE_WORDS, type Draft, type Lines, type Of
 import { seatHandle, type View } from './live-printings.ts';
 import { fromTop } from './library-words.ts';
 import { madeBy, type Under } from './log-causes.ts';
-import { amount, cardPart, changeWords, joined, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
+import { amount, cardPart, changeWords, joined, list, lossWords, lower, plural, sameCard, seatOwns, seatWords, upper, type Card, type LogPart, type VisibleObject } from './log-lines.ts';
 import { revealsIn } from './reveal-feed.ts';
 
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
@@ -228,35 +228,36 @@ export function turned(lines: Lines, was: ReadonlyMap<string, VisibleObject>, no
   }
 }
 
+/** The keyword actions a permanent does itself (CR 701.44a, 701.50a). */
+const THEIRS: ReadonlySet<string> = new Set(['explores', 'connives']);
 /** Each keyword action core says was completed (CR 701), at its event, holding
  * the moves it made: "Milled 4 cards: …", "Bears explored, got 1 +1/+1 counter".
  * Surveil and manifest dread say no more than the moves this seat saw. */
 export function keyworded(lines: Lines, before: View, view: View, was: ReadonlyMap<string, VisibleObject>, now: ReadonlyMap<string, VisibleObject>, events: readonly VisibleTableEvent[]): void {
   for (const [i, e] of events.entries()) {
     if (e.kind !== 'did') continue;
-    const { player, action } = e, cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), [object] = cards;
+    const { player, act } = e, cards = e.objects.flatMap((h) => now.get(h) ?? was.get(h) ?? []), [object] = cards;
     lines.at = i;
-    if (action.keyword === 'mill') {
+    if (act === 'mills') {
       // CR 701.17c: the count is core's; a card that moved on since has no name here, and one a replacement exiled has its own line.
-      const { count } = action, named = cards.filter((c) => c.zone.zone === 'graveyard');
+      const count = e.count ?? cards.length, named = cards.filter((c) => c.zone.zone === 'graveyard');
       lines.add(player, count === 1 && named[0] ? ['Milled ', { object: named[0] }] : [`Milled ${plural(count, 'card')}`, ...(named.length ? [': ', ...list(named, Math.max(0, count - cards.length))] : [])], { did: { what: 'milled', cards: named, n: count } });
       continue;
     }
     // A spell copy shows no payment of its own (CR 707.10). The original
     // can still name a departed participant by this seat's receipt handle.
-    const departed = !object && e.objects.length && (action.keyword === 'connive' || action.keyword === 'explore')
+    const departed = !object && e.objects.length && THEIRS.has(act)
       ? [...view.stack, ...before.stack].flatMap((entry) => entry.paid_costs?.objects ?? []).find((row) => row.handle === e.objects[0])?.name : null;
-    const head: LogPart[] | null = action.keyword === 'surveil' ? ['Surveiled'] : action.keyword === 'win_clash' ? ['Won the clash'] : action.keyword === 'manifest_dread' ? ['Manifested dread']
+    // Core's words follow what it happened to, or tell what its player did.
+    const head: LogPart[] = THEIRS.has(act) ? [object ? { object } : departed ?? 'A permanent', e.words]
       // CR 701.22a: the count is public; the cards stay with their placement line.
-      : action.keyword === 'scry' ? [`Scried ${action.looked}`]
-      : action.keyword === 'tempt' ? (object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`] : ['Got tempted by the Ring'])
-      : action.keyword === 'exert' ? ['Exerted ', object ? { object } : 'a permanent']
-      : action.keyword === 'explore' || action.keyword === 'connive' ? [object ? { object } : departed ?? 'A permanent', action.keyword === 'explore' ? ' explored' : ' connived']
-      : null;
-    if (!head) continue;
+      : act === 'scries' ? [`Scried ${e.count}`]
+      : act === 'tempts' && object ? ['Chose ', { object }, ` as ${player === view.viewer ? 'your' : 'their'} Ring-bearer`]
+      : act === 'exerts' ? ['Exerted ', object ? { object } : 'a permanent']
+      : [upper(e.words.trimStart())];
     const made = madeBy(events, lines.causes, i);
     // CR 701.22a: the headline says how many went to the bottom, which is public.
-    const bottomed = action.keyword === 'scry' ? [...made].reduce((n, k) => { const x = events[k]!; return n + (x.kind === 'library_placed' ? x.count : 0); }, 0) : 0;
+    const bottomed = act === 'scries' ? [...made].reduce((n, k) => { const x = events[k]!; return n + (x.kind === 'library_placed' ? x.count : 0); }, 0) : 0;
     const held = lines.take(made).flatMap(([first, ...rest]): LogPart[] => {
       const own = typeof first === 'object' && 'object' in first && first.object.handle === object?.handle, [lead, ...more] = own ? rest : [first!, ...rest];
       const brief = more.map((p) => (typeof p === 'string' ? p.replace(' from the library', '') : p));

@@ -262,9 +262,7 @@ pub(super) fn refs(
     // A cast's printed spell filter can be an ObjectFilter rather than
     // an ObjectRef. It still names the cast spell (CR 601.2i).
     let players = match typed {
-        ast::Ability::Triggered(block) => {
-            trigger_player_mentions(paths, &block.trigger, "/trigger")
-        }
+        ast::Ability::Triggered(block) => players_named(paths, &block.trigger, "/trigger"),
         _ => vec![],
     };
     let mentions = event_objects

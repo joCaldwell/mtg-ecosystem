@@ -76,6 +76,7 @@ export const MAX_NAMES = 5;
 export const seatWords = (view: View, player: number) => (player === view.viewer ? 'you' : `Seat ${player + 1}`);
 export const seatOwns = (view: View, player: number) => (player === view.viewer ? 'your' : `Seat ${player + 1}'s`);
 export const amount = (value: string | undefined) => { const n = Number(value ?? 0); return Number.isFinite(n) ? n : 0; };
+export const upper = (text: string) => `${text[0]?.toUpperCase() ?? ''}${text.slice(1)}`;
 export const lower = (text: string) => `${text[0]?.toLowerCase() ?? ''}${text.slice(1)}`;
 export const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 type Skip = NonNullable<View['turn']['skips']>[number];

@@ -39,7 +39,7 @@ pub enum EventAct {
     /// matches. One that moved no card is none.
     Mills,
     /// CR 116.2a, 305.4: matched on the permanent the land became.
-    PlaysLand,
+    Plays,
     /// CR 121.1-2: a player draws one card.
     Draws,
     /// CR 119.9: each source's gain is its own.
@@ -272,6 +272,9 @@ pub struct ActRow {
     pub(super) together: &'static [EventGroupBy],
     pub in_combat: bool,
     pub(super) carries: Carries,
+    /// The table log's words for it, after who did it or what it happened to.
+    /// None where the moves, counters or another line already tell it.
+    pub told: Option<&'static str>,
 }
 
 const BY_EVENT: &[EventGroupBy] = &[EventGroupBy::Event];
@@ -304,6 +307,7 @@ impl ActRow {
             together: &[],
             in_combat: false,
             carries: Carries::Nothing,
+            told: None,
         }
     }
     /// It happens to a permanent.
@@ -367,6 +371,12 @@ impl ActRow {
             stands: false,
             asks: Asks::NO_TAP.and(Asks::NO_MARK).and(asks),
             ..Self::of(key)
+        }
+    }
+    const fn told(self, words: &'static str) -> Self {
+        Self {
+            told: Some(words),
+            ..self
         }
     }
     const fn unwatched(self) -> Self {
@@ -449,10 +459,10 @@ impl EventAct {
                 carries: Carries::Ability,
                 ..Row::card("discards", Asks::PRINTED)
             },
-            Self::Mills => Row::card("mills", Asks::PRINTED),
-            Self::PlaysLand => Row {
+            Self::Mills => Row::card("mills", Asks::PRINTED).told(" milled"),
+            Self::Plays => Row {
                 from: Said::May,
-                ..Row::card("plays_land", NONE)
+                ..Row::card("plays", NONE)
             },
             Self::Draws => Row::by("draws"),
             Self::GainsLife => Row {
@@ -463,25 +473,27 @@ impl EventAct {
                 counts: true,
                 ..Row::by("loses_life")
             },
-            Self::Surveils => Row::by("surveils"),
-            Self::Explores => Row::of("explores"),
-            Self::Connives => Row::of("connives"),
-            Self::Tempts => Row::by("tempts"),
+            Self::Surveils => Row::by("surveils").told(" surveiled"),
+            Self::Explores => Row::of("explores").told(" explored"),
+            Self::Connives => Row::of("connives").told(" connived"),
+            Self::Tempts => Row::by("tempts").told(" got tempted by the Ring"),
             Self::Ventures => Row::by("ventures"),
             Self::CompletesDungeon => Row::by("completes_dungeon"),
-            Self::ManifestsDread => Row::by("manifests_dread").unwatched(),
-            Self::Exerts => Row::of("exerts"),
+            Self::ManifestsDread => Row::by("manifests_dread")
+                .unwatched()
+                .told(" manifested dread"),
+            Self::Exerts => Row::of("exerts").told(" exerted"),
             Self::Beholds => Row::of("beholds"),
             // CR 701.22a: the cards the scry looked at.
             Self::Scries => Row {
                 counts: true,
-                ..Row::by("scries")
+                ..Row::by("scries").told(" scried")
             },
             Self::Shuffles => Row::by("shuffles"),
             Self::Searches => Row::by("searches"),
-            Self::Proliferates => Row::by("proliferates"),
+            Self::Proliferates => Row::by("proliferates").told(" proliferated"),
             Self::CommitsCrime => Row::by("commits_crime"),
-            Self::WinsClash => Row::by("wins_clash"),
+            Self::WinsClash => Row::by("wins_clash").told(" won the clash"),
             Self::Exploits => Row::of("exploits").unwatched(),
             Self::FlipsCoin => Row {
                 carries: Carries::Turned,

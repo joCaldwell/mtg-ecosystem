@@ -349,7 +349,9 @@ fn group_discard_smallpox_random_hymn_and_short_library_mill() {
                 objects.sort();
                 VisibleTableEvent::Did {
                     player: PlayerId(player),
-                    action: TableKeywordAction::Mill { count: 2 },
+                    act: mtg_contracts::kir::EventAct::Mills,
+                    words: " milled".into(),
+                    count: Some(2),
                     objects: objects.map(ObjectHandle::from).to_vec(),
                 }
             });

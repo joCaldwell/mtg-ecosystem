@@ -89,7 +89,7 @@ impl Bundle {
     /// The card it put somewhere, as it is there.
     pub(in crate::engine) fn landed(&self) -> Option<ObjectId> {
         let deed = self.first()?;
-        (!deed.is(EventAct::PlaysLand))
+        (!deed.is(EventAct::Plays))
             .then(|| deed.change().map(|change| change.successor))
             .flatten()
     }
@@ -975,7 +975,7 @@ impl<'a> Deeds<'a> {
     /// an effect puts onto the battlefield isn't played.
     fn land_play(&self, member: &Actual, out: &mut Vec<Bundle>) -> Result<(), String> {
         if let BatchCause::LandPlay { player, source, .. } = &member.cause
-            && self.watched(EventAct::PlaysLand)
+            && self.watched(EventAct::Plays)
             && let Some(change) = member.zone_change()
             && change.previous.card == source.card
             && change.previous.incarnation == source.incarnation
@@ -990,7 +990,7 @@ impl<'a> Deeds<'a> {
                         part: None,
                     })),
                     member: Some(member.id.clone()),
-                    ..Deed::of(EventAct::PlaysLand)
+                    ..Deed::of(EventAct::Plays)
                 }
                 .into(),
             );

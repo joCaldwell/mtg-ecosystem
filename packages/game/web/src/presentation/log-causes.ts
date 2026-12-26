@@ -65,23 +65,23 @@ export function latest(events: readonly VisibleTableEvent[], causes: readonly (U
 type Moved = Extract<VisibleTableEvent, { kind: 'moved' }>;
 type Action = Extract<VisibleTableEvent, { kind: 'did' }>;
 /** The results a keyword action is made of (CR 701.25, 701.44, 701.50, 701.62). */
-const MADE: Partial<Record<Action['action']['keyword'], (by: number, e: Moved) => boolean>> = {
-  surveil: (by, { from, to }) => from.zone === 'library' && from.owner === by && to.zone === 'graveyard',
-  manifest_dread: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'battlefield' || to.zone === 'graveyard'),
-  explore: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'hand' || to.zone === 'graveyard'),
-  connive: (by, { from, to }) => from.zone === 'hand' && from.owner === by && to.zone === 'graveyard',
+const MADE: Partial<Record<Action['act'], (by: number, e: Moved) => boolean>> = {
+  surveils: (by, { from, to }) => from.zone === 'library' && from.owner === by && to.zone === 'graveyard',
+  manifests_dread: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'battlefield' || to.zone === 'graveyard'),
+  explores: (by, { from, to }) => from.zone === 'library' && from.owner === by && (to.zone === 'hand' || to.zone === 'graveyard'),
+  connives: (by, { from, to }) => from.zone === 'hand' && from.owner === by && to.zone === 'graveyard',
   // CR 701.22a: a scry moves nothing; its bottom cards are a placement.
-  scry: () => false,
+  scries: () => false,
 };
 /** The events a keyword action made: core sends it after them, so the unbroken run just
  * before it, of one cause, of what the action does. A mill names its own cards. */
 export function madeBy(events: readonly VisibleTableEvent[], under: readonly (Under | null)[], at: number): ReadonlySet<number> {
-  const action = events[at] as Action, made = MADE[action.action.keyword], out = new Set<number>();
+  const action = events[at] as Action, made = MADE[action.act], out = new Set<number>();
   for (let i = at - 1; made && i >= 0; i--) {
     const e = events[i]!;
     if (e.kind === 'batch') continue;
     const counters = e.kind === 'counters_changed' && e.holder.entity === 'object' && action.objects.includes(e.holder.object);
-    const bottom = e.kind === 'library_placed' && action.action.keyword === 'scry' && e.owner === action.player && e.end === 'bottom';
+    const bottom = e.kind === 'library_placed' && action.act === 'scries' && e.owner === action.player && e.end === 'bottom';
     if (under[i] !== under[at] || !(counters || bottom || (e.kind === 'moved' && made(action.player, e)))) break;
     out.add(i);
   }

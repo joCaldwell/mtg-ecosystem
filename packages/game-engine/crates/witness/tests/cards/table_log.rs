@@ -20,6 +20,8 @@ enum Told {
     /// Who chose to keep how many permanents tapped.
     Stayed(u8, usize),
     Scry(u32),
+    /// CR 701.1: the words of an action without a line of its own.
+    Did(String),
     /// The new life total, and whether an effect set it.
     Life(Quantity, bool),
     /// The amount, and whether it was combat damage.
@@ -79,9 +81,11 @@ fn told(events: Vec<VisibleTableEvent>) -> Vec<Told> {
         E::TokenCreated { name, .. } => Some(Told::Token(name)),
         E::KeptTapped { player, objects } => Some(Told::Stayed(player.0, objects.len())),
         E::Did {
-            action: TableKeywordAction::Scry { looked },
+            act: mtg_contracts::kir::EventAct::Scries,
+            count: Some(looked),
             ..
         } => Some(Told::Scry(looked)),
+        E::Did { words, .. } => Some(Told::Did(words)),
         E::LifeChanged { current, set, .. } => Some(Told::Life(current, set)),
         E::DamagePrevented { amount, combat, .. } => Some(Told::Prevented(amount, combat)),
         E::DestructionReplaced { by, .. } => Some(match by {
@@ -124,7 +128,7 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         "4163aa30-7e3d-424f-b003-f4a300f0071e",
         "b34bb2dc-c1af-4d77-b0b3-a0fb342a5fc6",
     ]);
-    let rows: [Row; 20] = [
+    let rows: [Row; 21] = [
         // Tidal Visionary's color is chosen in the open as its ability resolves.
         (&[record!("8fc72080-8d4d-427d-ae30-065bc8ee9a28")], "any; 0B Tidal Visionary; 1B Grizzly Bears".into(), "act 0; t 1; choice; col U; settle",
             "col 1=U", vec![Told::Tap(1, true), Told::Chose(false, vec![(0, VisibleAnswer::Color { color: Color::U })])]),
@@ -161,6 +165,9 @@ fn library_ends_shuffles_and_effect_taps_reach_every_seat() {
         (&[record!("713332c1-5bd8-400f-bfff-c1ca0697a043")],
             "profile=r4-library-witness; unstarted; empty; 0H Opt; 0B Island; 0L Grizzly Bears; 0L Island; 0L Swamp; 1L Forest".into(),
             "cast 0; pay 1; choice; recover; pickc -; settle", "zone 2=H0; lib_order 0=3,4", vec![Told::Scry(1)]),
+        // Contentious Plan proliferates though nothing has a counter.
+        (&[record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c")], "any; 0H Contentious Plan; 0B Island*2; libs Forest*4".into(),
+            "play 0 pay=1,2 check", "hand 0=1", vec![Told::Did(" proliferated".into())]),
         // Fog: each attacker's whole hit is prevented.
         (&[record!("27e9db49-7af7-4bef-ad4c-bf5dfb92030d")], "0H Fog; 0B Forest; 0B Grizzly Bears*2; libs Forest*6".into(),
             "play 0 pay=1 check; atk 2->1,3->1; blk -; to Main2", "life 1=40", vec![Told::Prevented(2.into(), true); 2]),

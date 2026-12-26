@@ -349,7 +349,7 @@ fn check_alternatives(pattern: &EventPattern) -> Result<(), KirError> {
             _ if grouped => return Err(overlap()),
             // CR 305.1, 603.6a: playing a land or moving a card out of a
             // graveyard can be the very same entry.
-            EventAct::PlaysLand | EventAct::LeavesGraveyard => &mut entry,
+            EventAct::Plays | EventAct::LeavesGraveyard => &mut entry,
             _ => continue,
         };
         if previous

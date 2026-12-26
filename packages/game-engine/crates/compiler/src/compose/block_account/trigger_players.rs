@@ -4,7 +4,7 @@ use crate::resolution::printed_events::{Branch, branches, only_events, shared};
 use mtg_contracts::kir::EventPlayerRole as Role;
 
 /// CR 603.2, 608.2c: the participants the printed event actually names.
-pub(super) fn trigger_player_mentions(
+pub(super) fn players_named(
     paths: &AbilityPaths<'_>,
     trigger: &ast::Trigger,
     at: &str,

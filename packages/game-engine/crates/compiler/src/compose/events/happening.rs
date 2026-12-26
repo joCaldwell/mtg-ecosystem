@@ -41,7 +41,7 @@ pub(crate) fn act(printed: Act) -> Option<EventAct> {
         Act::Sacrifices | Act::Exploits => EventAct::Sacrifices,
         Act::Casts => EventAct::Casts,
         Act::Copies => EventAct::Copies,
-        Act::Plays => EventAct::PlaysLand,
+        Act::Plays => EventAct::Plays,
         Act::Activates => EventAct::Activates,
         Act::BecomesTarget => EventAct::BecomesTarget,
         Act::Expends => EventAct::Expends,
@@ -637,13 +637,13 @@ impl<'a> Event<'a> {
         };
         match what.cls {
             None => Ok(vec![event(
-                EventAct::PlaysLand,
+                EventAct::Plays,
                 Printed::event().describe(what, Thing::Card(None))?,
             )]),
             Some(ast::ObjectFilterCls::Card) if present_fields(what) == ["cls"] => {
                 let card = Pred(vec![Atom::isnt(Atom::Token)]);
                 Ok(vec![
-                    event(EventAct::PlaysLand, Pred::default()),
+                    event(EventAct::Plays, Pred::default()),
                     event(EventAct::Casts, card),
                 ])
             }

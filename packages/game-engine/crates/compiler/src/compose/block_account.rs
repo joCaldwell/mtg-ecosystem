@@ -169,7 +169,7 @@ use tree::{
     names_choice, operand, paid_event, path_and_scope, permanent, previous_step, printed_number,
     quoted_at, reference_entry, reroot, source, source_nouns, step_of, step_position, target_ref,
 };
-use trigger_players::trigger_player_mentions;
+use trigger_players::players_named;
 use walker::{Payer, Walker, XCosts, You, refs};
 
 /// The account Rust proves for `card` with each face's typed abilities,

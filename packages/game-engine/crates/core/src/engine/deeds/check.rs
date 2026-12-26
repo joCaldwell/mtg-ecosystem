@@ -255,7 +255,7 @@ fn moved(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
             | Act::LeavesGraveyard
             | Act::PutIntoGraveyard
             | Act::PutIntoExile
-            | Act::PlaysLand
+            | Act::Plays
             | Act::Discards => false,
             _ => true,
         });
@@ -300,7 +300,7 @@ fn moved(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
             // CR 614.6, 701.9a: discarded wherever a replacement sent it.
             Act::Discards => deed.who.is_some_and(hand),
             // CR 116.2a, 305.4: a nontoken card, which another player may own.
-            Act::PlaysLand => {
+            Act::Plays => {
                 !rules.tokens.contains_key(&previous.card)
                     && deed.who.is_some()
                     && change.from != Zone::Battlefield
@@ -368,7 +368,7 @@ fn proven(txn: &RulesTxn, deed: &Deed, act: EventAct) -> Result<bool, String> {
             | Act::LeavesGraveyard
             | Act::PutIntoGraveyard
             | Act::PutIntoExile
-            | Act::PlaysLand,
+            | Act::Plays,
         ) => true,
         (Proof::During(done), Act::Sacrifices) => {
             facts.is_some_and(|facts| standing(facts) && Some(facts.controller) == who)

@@ -2,6 +2,7 @@
 //! project its private suffix, against the two handle maps at that boundary.
 use crate::engine::*;
 use VisibleTableEvent as Event;
+use mtg_contracts::kir::EventAct;
 
 mod facts;
 mod library;
@@ -131,11 +132,12 @@ pub(in crate::engine) enum Beat {
     Reveal(Reveal),
     /// CR 701.23a.
     Searched(PlayerId, Vec<Zone>),
-    /// CR 701.1: who completed the action, and the objects it names.
+    /// CR 701.1: who completed the action, the objects it names and its number.
     Did(
         PlayerId,
-        TableKeywordAction,
+        EventAct,
         Vec<ObjectId>,
+        Option<u32>,
         Option<Box<Seats<Option<publish::StoredObjectHandle>>>>,
     ),
     PilesSeparated(PlayerId, kir::Shown, Vec<VisiblePile>),
@@ -506,7 +508,6 @@ impl TableEvents {
             for beat in facts::beats(facts)
                 .into_iter()
                 .chain(library::beats(before, cause, facts, occurrence, mover))
-                .chain(facts::scry(facts))
             {
                 push(beat);
             }
@@ -649,16 +650,21 @@ impl TableEvents {
                                 .map(|m| m.successor)
                                 .collect();
                             let count = *count as u32;
-                            Beat::Did(*player, TableKeywordAction::Mill { count }, milled, None)
+                            Beat::Did(*player, EventAct::Mills, milled, Some(count), None)
                         }
                         Facet::Did {
                             player,
                             action,
                             completion,
                         } => {
-                            let Some(action) = TableKeywordAction::of(*action) else {
+                            if action.row().told.is_none() {
                                 continue;
-                            };
+                            }
+                            // CR 701.22a, 701.22d: fewer than instructed when
+                            // the library ran out.
+                            let looked = (facts.actual.library.as_ref())
+                                .filter(|_| *action == EventAct::Scries)
+                                .map(|seen| (seen.top.len() + seen.bottom.len()) as u32);
                             // CR 701.50b, 707.10: read the resolving entry, including
                             // a copy, before it leaves the stack. Never retain handles.
                             let (named, receipt) = match completion.as_deref() {
@@ -680,7 +686,8 @@ impl TableEvents {
                                 Some(CompletedAction::Player { chosen, .. }) => (*chosen, None),
                                 None => (None, None),
                             };
-                            Beat::Did(*player, action, named.into_iter().collect(), receipt)
+                            let named = named.into_iter().collect();
+                            Beat::Did(*player, *action, named, looked, receipt)
                         }
                         _ => continue,
                     };
@@ -1315,7 +1322,7 @@ impl Beat {
                 zones: zones.clone(),
             },
             // CR 701.17a: in this seat's handle order, never the library's.
-            Self::Did(player, action, ref ids, ref receipt) => {
+            Self::Did(player, act, ref ids, count, ref receipt) => {
                 let mut objects: Vec<_> = ids
                     .iter()
                     .filter_map(|&id| {
@@ -1328,7 +1335,9 @@ impl Beat {
                 objects.sort();
                 Event::Did {
                     player,
-                    action,
+                    act,
+                    words: act.row().told.unwrap_or_default().into(),
+                    count,
                     objects: objects.into_iter().map(ObjectHandle::from).collect(),
                 }
             }
