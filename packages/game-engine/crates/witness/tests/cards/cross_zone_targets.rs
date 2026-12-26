@@ -141,6 +141,16 @@ fn surviving_target_zones() {
             "zone 0=E; zone 1=G0; zone 2=G0",
         ),
         (
+            "one choice covers both a suspended card and a nonland permanent",
+            &[
+                record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c"),
+                record!("048f4bb9-c5da-42d4-9af0-bd8754afce1a"),
+            ],
+            "any; 0H Search for Tomorrow; 0H Venser's Diffusion; 0B Island*3; 0B Forest; 1B Grizzly Bears; libs Island*4",
+            "req; exile_hand 0; pay 5; cast 1; chk offer_objs=6,0; t 0; pay 2,3,4; recover; settle",
+            "zone 0=H0; zone 6=B",
+        ),
+        (
             "only a face-up card in exile goes to its owner's graveyard",
             &[record!("2903bd66-6948-445b-a18a-12e2ce1a86c3")],
             "any; 0H Pull from Eternity; 0B Plains; 1E Grizzly Bears; 1G Llanowar Elves; libs Forest*4",

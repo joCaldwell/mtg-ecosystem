@@ -253,6 +253,25 @@ pub(super) fn aimed(
     };
     let mut things = crate::operands::things(printed, &mut at)?;
     for kind in &mut things {
+        // CR 406.3a: only a face-up card can have a printed keyword.
+        // Consume explicit visibility here, not on untargeted sets.
+        if matches!(
+            kind.place,
+            kir::Place::Cards {
+                zone: kir::ZoneExpr::Exile
+            }
+        ) {
+            if let Some(index) = kind.is.0.iter().position(|atom| *atom == Atom::FaceUp) {
+                kind.is.0.remove(index);
+            } else if !kind
+                .is
+                .0
+                .iter()
+                .any(|atom| matches!(atom, Atom::Keyword { .. }))
+            {
+                return Err(operand("target", "exile visibility"));
+            }
+        }
         // CR 115.4: an untyped "another target" is a damage recipient.
         if kind.place == kir::Place::Battlefield && untyped(printed) {
             return Err(operand("things", "untyped"));

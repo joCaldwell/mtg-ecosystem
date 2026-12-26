@@ -50,6 +50,7 @@ pub(super) enum At {
     Battlefield,
     /// CR 109.2: permanents and cards in graveyards, named together.
     BattlefieldOrGraveyard,
+    BattlefieldOrExile,
     Graveyard,
     Hand,
     /// A library, or a hand an inspection shows.
@@ -140,6 +141,9 @@ impl Walk<'_, '_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let all = |test: &dyn Fn(&Announced) -> bool| parts.iter().all(test);
                 let within = |part: &Announced, at| match at {
+                    At::BattlefieldOrExile => {
+                        matches!(part.at, At::Exile | At::Battlefield) || part.at == at
+                    }
                     At::BattlefieldOrGraveyard => {
                         matches!(part.at, At::Graveyard | At::Battlefield) || part.at == at
                     }
@@ -150,6 +154,7 @@ impl Walk<'_, '_> {
                     At::Exile,
                     At::Battlefield,
                     At::BattlefieldOrGraveyard,
+                    At::BattlefieldOrExile,
                 ]
                 .into_iter()
                 .find(|at| all(&|part| within(part, *at)));
@@ -383,6 +388,7 @@ impl Walk<'_, '_> {
                 Some((false, true, false)) => At::Graveyard,
                 Some((false, false, true)) => At::Exile,
                 Some((true, true, false)) => At::BattlefieldOrGraveyard,
+                Some((true, false, true)) => At::BattlefieldOrExile,
                 _ => return unaudited("mixed target movement"),
             },
             Some(TargetRoute::Stack) if !holds(StackPlace::SPELLS) => At::StackObject,

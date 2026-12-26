@@ -125,15 +125,6 @@ pub(crate) fn things(
             Site::Cards(of) => {
                 let owner = at.owner(of)?;
                 let zone = counted_zone(of.zone.as_deref(), owner, at)?;
-                // CR 406.3a: an explicit face-up requirement is consumed
-                // by the target domain, never as a permanent status test.
-                let mut is = is;
-                if zone == kir::ZoneExpr::Exile {
-                    let Some(index) = is.0.iter().position(|atom| *atom == Atom::FaceUp) else {
-                        return Err(refused("exile visibility"));
-                    };
-                    is.0.remove(index);
-                }
                 kinds.push(TargetKind::card(zone, is));
             }
             Site::Outside => kinds.push(TargetKind::card(kir::ZoneExpr::NotBattlefield, is)),

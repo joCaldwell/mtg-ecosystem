@@ -135,7 +135,24 @@ pub fn target_need(node: &Node, target: TargetUse) -> Option<Need> {
         target_uses(&Node::Do(Verb::shuffle(player.clone()))).contains(&target)
     };
     match node.unnamed() {
-        Node::Do(_) => {
+        Node::Do(verb) => {
+            // CR 608.2b: without its sole actor the action cannot happen,
+            // even if a second operand also measures that player.
+            let actor = match verb {
+                Verb::Sacrifice { player, .. }
+                | Verb::GainLife { player, .. }
+                | Verb::LoseLife { player, .. }
+                | Verb::SetLife { player, .. }
+                | Verb::Draw { player, .. }
+                | Verb::Discard { player, .. }
+                | Verb::CreateTokens {
+                    controller: player, ..
+                } => Some(player),
+                _ => None,
+            };
+            if matches!(actor, Some(PlayerExpr::Is { who }) if *who == target.reference()) {
+                return required;
+            }
             let env = scan_env();
             let mut walk = Walk::scan(&env, None);
             walk.required_target = Some(target);
@@ -248,6 +265,7 @@ impl Walk<'_, '_> {
     /// Whether all the scan met is its controller, its event and the game.
     pub(super) fn source_free(&self) -> bool {
         !self.reads_links
+            && self.out.target_uses.is_empty()
             && self.reads.iter().all(|reference| {
                 matches!(
                     reference,

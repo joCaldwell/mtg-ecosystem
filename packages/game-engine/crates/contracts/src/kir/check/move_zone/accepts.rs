@@ -369,8 +369,11 @@ impl Walk<'_, '_> {
         };
         let place = self.place(to);
         if matches!(from.named, Named::Target | Named::Targets)
-            && from.at == At::Exile
-            && !matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard)
+            && match from.at {
+                At::Exile => !matches!(to, Destination::OwnerHand | Destination::OwnerGraveyard),
+                At::BattlefieldOrExile => !matches!(to, Destination::OwnerHand),
+                _ => false,
+            }
         {
             return unaudited("unsupported targeted exile move");
         }
