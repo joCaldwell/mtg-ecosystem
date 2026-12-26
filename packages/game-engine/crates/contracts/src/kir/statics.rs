@@ -38,7 +38,7 @@ use scopes::{
     action_scope_valid, declaration_scope_valid, host_bound, scope_answered, scope_read, scope_told,
 };
 use spells::all_hands;
-pub(crate) use spells::counts_all_counter_kinds;
+
 pub(in crate::kir) use spells::spell_told;
 use spells::validate_spell_or_player_rule;
 pub use spells::{
@@ -654,13 +654,6 @@ fn validate_rule(
     on_battlefield: bool,
 ) -> Result<(), String> {
     let invalid = |reason| Err(format!("cell:static:{reason}"));
-    let multiplier = match rule {
-        Rule::CostChange { change, .. } => change.for_each.as_ref(),
-        _ => None,
-    };
-    if counts_all_counter_kinds(multiplier, condition) {
-        return invalid("all-kinds-counter-count");
-    }
     if let Rule::CostChange {
         of:
             Priced::Spells {

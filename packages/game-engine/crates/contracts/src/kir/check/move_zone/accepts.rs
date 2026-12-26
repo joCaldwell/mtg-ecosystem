@@ -3,8 +3,8 @@
 use super::super::{KirError, Tiers, Walk, unaudited, union_shape};
 use super::origin::{At, CROSS_ZONE, Named, Origin, Whose};
 use crate::kir::{
-    Context, Destination, EntryFace, EventObjectRole, EventPattern, LibraryOrder, LibraryPlace,
-    Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
+    Change, Context, Destination, EntryFace, EventObjectRole, EventPattern, LibraryOrder,
+    LibraryPlace, Past, PlayerExpr, Pred, Ref, SetExpr, ZoneExpr,
 };
 
 /// The place of a [`Destination`], without how the cards arrive there.
@@ -436,10 +436,19 @@ impl Walk<'_, '_> {
             {
                 return unaudited("face-down entry of unseen cards");
             }
-            // CR 611.2e: a stated power and toughness needs a creature card.
-            // What a permanent became is the card the text describes.
-            if !changes.is_empty()
-                && !from.is_some_and(|from| from.creature || from.named == Named::Became)
+            // CR 611.2e, 205.3d: color, keywords and added creature types
+            // apply on entry. Types apply only with a matching card type.
+            if changes.iter().any(|change| {
+                !matches!(
+                    change,
+                    Change::Colors { .. }
+                        | Change::AddKeywords { .. }
+                        | Change::Subtypes {
+                            op: crate::kir::ChangeOp::Add,
+                            ..
+                        }
+                )
+            }) && !from.is_some_and(|from| from.creature || from.named == Named::Became)
             {
                 return unaudited("entry characteristics on this move");
             }

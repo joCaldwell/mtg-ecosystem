@@ -625,27 +625,6 @@ fn chosen_scope(scope: &Scope) -> bool {
     }
 }
 
-/// CR 122.1: a cost change's multiplier or a static condition that counts
-/// counters of all kinds on its source is rejected with its own reason until
-/// that count is reviewed; one named kind is read as before.
-pub(crate) fn counts_all_counter_kinds(
-    multiplier: Option<&Amount>,
-    condition: Option<&Cond>,
-) -> bool {
-    fn amount(a: &Amount) -> bool {
-        matches!(a, Amount::CountersOn { counter: None, .. })
-    }
-    fn cond(c: &Cond) -> bool {
-        match c {
-            Cond::Compare { left, right, .. } => amount(left) || amount(right),
-            Cond::Not { condition } => cond(condition),
-            Cond::All { conditions } => conditions.iter().any(cond),
-            _ => false,
-        }
-    }
-    multiplier.is_some_and(amount) || condition.is_some_and(cond)
-}
-
 fn spell_scope(s: &Scope, definition: &crate::Definition) -> bool {
     s.attachment().is_none() && scope_read(s, definition, Acting::Proposal)
 }

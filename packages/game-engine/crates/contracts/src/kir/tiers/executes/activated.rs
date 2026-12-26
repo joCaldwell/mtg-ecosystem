@@ -104,12 +104,6 @@ fn check_activation_costs(d: &Definition, a: &ActivatedAbility) -> Result<(), St
     }
     // CR 601.2f, 602.2b: an ability's own cost change applies to the mana
     // its mana window pays.
-    if a.cost_changes
-        .iter()
-        .any(|change| kir::counts_all_counter_kinds(change.for_each.as_ref(), change.when.as_ref()))
-    {
-        return cell("activated", "all_kinds_counter_count");
-    }
     if !a.cost_changes.is_empty()
         && (a.cost().base().is_none()
             || !a

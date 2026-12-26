@@ -177,7 +177,9 @@ fn step_kernel_task(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
             }
             // CR 609.3: what can't be done whole is still done in part.
             let able = txn.performable(&task.child(0), child)?;
-            return txn.decide(task, &node, able, true);
+            // CR 121.2b: a mandatory draw cost cannot be paid in part.
+            let start = able || !matches!(child.unnamed(), Node::Do(Verb::Draw { .. }));
+            return txn.decide(task, &node, able, start);
         }
         Node::ForEach {
             over: Domain::Players { .. },

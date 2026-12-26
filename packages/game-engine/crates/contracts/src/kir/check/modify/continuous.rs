@@ -2,7 +2,7 @@
 use std::collections::BTreeSet;
 
 use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
-use crate::kir::lasting::{Holder, Holders, Lasts, vehicles};
+use crate::kir::lasting::{Holder, Holders, Lasts};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
     GrantedAbility, Past, PlayerExpr, Ref, RefKind, SetExpr, SubtypeFamily, SubtypesValue, Until,
@@ -218,7 +218,7 @@ impl Walk<'_, '_> {
             SetExpr::One {
                 object: Ref::Target { slot, .. },
             } => (self.creature_target(*slot)?, self.vehicle_target(*slot)?),
-            SetExpr::Matching { filter, .. } => (false, vehicles(filter)),
+            SetExpr::Matching { filter, .. } => (false, filter.only_vehicles()),
             _ => (bound, false),
         };
         // CR 208.3, 301.7b: an ability's own source, or an announced
@@ -426,7 +426,7 @@ impl Walk<'_, '_> {
         self.audit_continuous_source(what)?;
         match what {
             SetExpr::One {
-                object: Ref::Source,
+                object: Ref::Source | Ref::AttachedTo,
             } => Ok(()),
             // CR 400.7, 611.2c: every trigger alternative must name a
             // battlefield incarnation. Resolution captures it only if still live.

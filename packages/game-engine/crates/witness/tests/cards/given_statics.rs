@@ -16,6 +16,30 @@ const WORLD_TREE: &str = record!(witness_only "3437d504-bf62-4c27-b15f-f6330182f
 fn what_is_given_works_like_what_is_printed() {
     run_cases(&[
         (
+            "a Vehicle has flying before and after being crewed",
+            &[
+                record!(witness_only "dcde1a62-33a5-4454-a389-9bf7a3521a4c"),
+                record!("c1eb530c-dd36-40ae-8617-6bb6969565e1"),
+            ],
+            "any; 0B Cultivator's Caravan; 0B Aeronaut Admiral; libs Forest*8",
+            "chk has_kw 0=Flying; act 0; pickc 1; settle; recover",
+            "pt 0=5/5; has_kw 0=Flying",
+        ),
+        (
+            "a negative modifier follows the controller's life",
+            &[record!(witness_only "e08722b3-0f79-4c82-b298-603e04a37857")],
+            "life 0=10; 0B Death's Shadow; 1B Grizzly Bears; libs Forest*8",
+            "chk pt 0=3/3; to_main 1; atk 1->0; to Main2",
+            "life 0=8; pt 0=5/5",
+        ),
+        (
+            "the returned card enters as a Spirit and still receives its counter",
+            &[record!(witness_only "9038a457-ce01-4f6d-9e2b-5220f08b4290")],
+            "0H Call a Surprise Witness; 0G Grizzly Bears; 0B Plains*2; libs Forest*8",
+            "play 0 t=1 pay=2,3; recover; next_turn",
+            "subtypes 1=Bear,Spirit; has_kw 1=Flying",
+        ),
+        (
             "a spell gives a blocking rule, which a later removal takes away",
             &[FULL_STEAM_AHEAD, TURN_TO_FROG],
             "0H Full Steam Ahead; 0H Turn to Frog; 0B Grizzly Bears*2; 0B Forest*5; 0B Island*2; 1B Grizzly Bears*2; libs Forest*8",

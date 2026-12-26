@@ -112,7 +112,7 @@ impl<'a> Holders<'a> {
             },
             printed_stats: match scope {
                 Scope::Source => printed.characteristics.power.is_some(),
-                Scope::Matching { .. } => scope.filter().is_some_and(|f| vehicles(&f)),
+                Scope::Matching { .. } => scope.filter().is_some_and(|f| f.only_vehicles()),
             },
         }
     }
@@ -161,15 +161,6 @@ fn animated_by(printed: &crate::Definition, condition: &Cond) -> bool {
     })
 }
 
-/// CR 301.7a: a Vehicle has a printed power and toughness.
-pub(super) fn vehicles(filter: &Pred) -> bool {
-    filter
-        .0
-        .iter()
-        .any(|a| matches!(a, Atom::Subtype { subtype } if subtype == "Vehicle"))
-}
-
-/// Keywords an effect may give, none twice but those whose numbers add up.
 pub(super) fn given_keywords(keywords: &[Keyword]) -> bool {
     !keywords.is_empty()
         && keywords.iter().all(|k| k.name.facts().given)
@@ -197,7 +188,7 @@ impl Change {
         let alone = all.len() == 1;
         let any = |test: fn(&Change) -> bool| all.iter().any(test);
         // CR 208.3a: a change to power, toughness or creature keywords waits
-        // until its holder is a creature. A static names creatures.
+        // until its holder is a creature.
         // CR 208.3, 613.6: the same effect can make its holders creatures in
         // layer 4 and set both base values in 7b.
         let becomes = |kind: CardKind| {
@@ -235,20 +226,16 @@ impl Change {
             // CR 613.4c, 613.8a: live opponents and counters on objects are
             // independent of layer-7 results.
             Self::PowerToughness { power, toughness } => match to.holder {
-                H::Source | H::Attached | H::Set => {
-                    creatures
-                        && [power, toughness].into_iter().all(|n| {
-                            n.as_fixed().is_some()
-                                || Counting::modifying(to.printed, to.scope.member()).supplies(n)
-                        })
-                }
+                H::Source | H::Attached | H::Set => [power, toughness].into_iter().all(|n| {
+                    n.as_fixed().is_some()
+                        || Counting::modifying(to.printed, to.scope.member()).supplies(n)
+                }),
                 H::Captured => true,
                 _ => false,
             },
             Self::SetPowerToughness { power, toughness } => match to.holder {
                 H::Source | H::Attached | H::Set => {
-                    creatures
-                        && (power.is_some() || toughness.is_some())
+                    (power.is_some() || toughness.is_some())
                         && (power.iter().chain(toughness))
                             .all(|n| n.as_fixed().is_some() || member_mana_value(to.scope, n))
                 }
@@ -265,14 +252,9 @@ impl Change {
             }
             Self::SwitchPowerToughness => at(&[H::Captured]) && alone,
             Self::AddKeywords { keywords } => match to.holder {
-                H::Source | H::Attached | H::Set | H::FromGraveyard => {
+                H::Source | H::Attached | H::Set | H::FromGraveyard | H::Captured => {
                     given_keywords(keywords)
-                        && (creatures
-                            || keywords
-                                .iter()
-                                .all(|k| k.name.facts().holder != crate::KeywordHolder::Creature))
                 }
-                H::Captured => given_keywords(keywords),
                 H::Entering => given_keywords(keywords) && !keywords.has(KeywordAbility::Haste),
                 // CR 113.6, 702.62a: only markers read in exile.
                 H::Exiled => *keywords == [KeywordAbility::Suspend.into()],
@@ -310,7 +292,6 @@ impl Change {
             // came with it, and a name no effect gives is read elsewhere.
             Self::RemoveKeywords { keywords } | Self::ForbidKeywords { keywords } => {
                 at(&[H::Attached, H::Set, H::Captured])
-                    && creatures
                     && distinct(keywords)
                     && keywords.iter().all(|k| {
                         let facts = k.facts();

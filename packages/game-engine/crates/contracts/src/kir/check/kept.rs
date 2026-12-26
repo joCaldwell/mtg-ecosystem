@@ -721,8 +721,20 @@ impl Walk<'_, '_> {
             && !self.scan
         {
             let producer = self.saved(node);
-            let decision = crate::kir::decided_step(node)
-                .map(|(step, path)| !path.is_empty() && !crate::kir::plays(step));
+            let decided = crate::kir::decided_step(node);
+            // CR 118.12, 121.2b: an action followed by "if you do" is a
+            // cost. A sequence can do something even if a draw within it
+            // is impossible. Only a single draw instruction proves payment.
+            if let Some((
+                Node::Optional { node: action, .. } | Node::Attempt { node: action, .. },
+                _,
+            )) = decided
+                && action.any_node(&mut |n| matches!(n, Node::Do(Verb::Draw { .. })))
+                && !matches!(action.unnamed(), Node::Do(Verb::Draw { player, .. }) if !player.is_group())
+            {
+                return unaudited("compound draw cost");
+            }
+            let decision = decided.map(|(step, path)| !path.is_empty() && !crate::kir::plays(step));
             if producer.is_none() && decision.is_none() {
                 return scope(format!("the step named {id} saves nothing"));
             }

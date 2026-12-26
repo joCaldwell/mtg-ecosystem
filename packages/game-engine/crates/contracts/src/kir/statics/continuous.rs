@@ -49,9 +49,6 @@ pub(super) fn validate_continuous(
     on_battlefield: bool,
 ) -> Result<(), String> {
     let invalid = |reason| Err(format!("cell:static:{reason}"));
-    if counts_all_counter_kinds(None, condition) {
-        return invalid("all-kinds-counter-count");
-    }
     let Some(first_layer) = changes.iter().map(Change::layer).min() else {
         return invalid("empty-continuous");
     };
