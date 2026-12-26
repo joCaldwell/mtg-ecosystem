@@ -1,7 +1,7 @@
 //! Resolving continuous effects: characteristic, type, control, copy and keyword changes.
 use std::collections::BTreeSet;
 
-use crate::kir::check::{KirError, Read, Tiers, Walk, kind, scope, unaudited};
+use crate::kir::check::{KirError, Read, Recipient, Tiers, Walk, kind, scope, unaudited};
 use crate::kir::lasting::{Holder, Holders, Lasts};
 use crate::kir::{
     Change, ChangeOp, ColorsValue, Context, CopyException, EventObjectRole, EventPattern,
@@ -174,7 +174,12 @@ impl Walk<'_, '_> {
             };
         }
         if grants {
-            return self.audit_temporary_grant(what, changes);
+            return self.recipients(
+                what,
+                Recipient::Grant {
+                    quoted: changes.iter().any(Change::grants_ability),
+                },
+            );
         }
         let mut tiers = Tiers::ALL;
         for change in changes {
@@ -186,17 +191,27 @@ impl Walk<'_, '_> {
                 // CR 611.2a, 800.4m: a pump that outlives its turn is
                 // reviewed for execution only.
                 Change::PowerToughness { power, toughness } => {
-                    let tiers = self.audit_pump(what, power, toughness)?;
+                    let fixed = power.as_fixed().is_some() && toughness.as_fixed().is_some();
+                    for delta in [power, toughness] {
+                        if delta.as_fixed().is_none() {
+                            self.counts(Read::MAGNITUDE, delta.sign_split().1)?;
+                        }
+                    }
+                    let tiers = self.recipients(what, Recipient::Pump { fixed })?;
                     match until {
                         Until::EndOfTurn => tiers,
                         _ => tiers.meet(Tiers::EXECUTES),
                     }
                 }
-                Change::MultiplyPowerToughness { .. } => self.counted_pump_recipient(what)?,
-                Change::SwitchPowerToughness => {
-                    self.audit_switch(what)?;
-                    Tiers::EXECUTES
+                Change::MultiplyPowerToughness { .. } | Change::SwitchPowerToughness => {
+                    self.recipients(what, Recipient::Pump { fixed: false })?
                 }
+                change if change.grants() => self.recipients(
+                    what,
+                    Recipient::Grant {
+                        quoted: change.grants_ability(),
+                    },
+                )?,
                 change => {
                     self.audit_characteristic(what, change, until)?;
                     Tiers::EXECUTES
@@ -292,7 +307,7 @@ impl Walk<'_, '_> {
         // battlefield incarnation proved by its creator's event.
         match what {
             what if self.earlier_permanents(what) => Ok(()),
-            _ => self.audit_continuous_objects(what),
+            _ => self.recipients(what, Recipient::Change).map(|_| ()),
         }
     }
 
@@ -319,7 +334,7 @@ impl Walk<'_, '_> {
                 _ => Ok(()),
             };
         }
-        self.audit_continuous_objects(what)
+        self.recipients(what, Recipient::Change).map(|_| ())
     }
 
     /// CR 611.2e: fixed characteristics applied with a creature card's
@@ -351,120 +366,6 @@ impl Walk<'_, '_> {
             Some(holds) => holds == StackPlace::SPELLS,
             None => target.route() == Some(TargetRoute::StackOrBattlefield),
         })
-    }
-
-    /// CR 611.2c, 613.1f, 514.2: admitted keywords, for as long as
-    /// [`Until::admits`] says, on the
-    /// source of an ability that functions on the battlefield (the
-    /// incarnation it names, CR 400.7), one announced permanent, the
-    /// source's host, a trigger's permanent or a checked board set.
-    /// The keyword's own rules govern its operation (CR 702).
-    fn audit_temporary_grant(&self, what: &SetExpr, changes: &[Change]) -> Result<Tiers, KirError> {
-        // CR 113.6, 611.2c, 702.62a: a live exiled result.
-        if matches!(
-            what,
-            SetExpr::Past {
-                of: Past::Step { .. },
-                reached: Some(ZoneExpr::Exile),
-                ..
-            }
-        ) {
-            return Ok(Tiers::EXECUTES);
-        }
-        match what {
-            SetExpr::One {
-                object: Ref::Source,
-            } => self.audit_continuous_source(what).map(|()| Tiers::EXECUTES),
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } if self.permanent_target(*slot)? => Ok(Tiers::EXECUTES),
-            // CR 301.5f, 303.4m: the source's host.
-            SetExpr::One {
-                object: Ref::AttachedTo,
-            } => Ok(Tiers::EXECUTES),
-            // CR 702.122b: quoted abilities remain restricted to the
-            // permanent whose ability was paid for.
-            SetExpr::One {
-                object: Ref::EventObject { role },
-            } if !changes.iter().any(Change::grants_ability)
-                || *role == EventObjectRole::AbilitySource =>
-            {
-                self.audit_continuous_event_object(*role)
-            }
-            // CR 608.2b: each announced permanent still legal as the effect
-            // begins ("each gain double strike").
-            SetExpr::Targets { slots } => {
-                self.battlefield_target_set(slots).map(|()| Tiers::EXECUTES)
-            }
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => {
-                self.reads(&ZoneExpr::Battlefield, filter)?;
-                Ok(Tiers::EXECUTES)
-            }
-            // CR 611.2c, 608.2c: "they" is the set an earlier step of this
-            // sequence acted on, every member a battlefield incarnation.
-            // The reference walk proves the step dominates.
-            what if self.earlier_permanents(what) => Ok(Tiers::EXECUTES),
-            // CR 603.2c: the permanents of a "one or more" event.
-            SetExpr::Past {
-                of: Past::Event { role },
-                ..
-            } if *role != EventObjectRole::ZoneChangeSuccessor => {
-                self.event_members(*role).map(|()| Tiers::EXECUTES)
-            }
-            // CR 400.7h, 400.7a: the spells an earlier resolution cast of
-            // this sequence put onto the stack, and the permanents each
-            // becomes.
-            SetExpr::Past {
-                of: Past::Step { .. },
-                reached: Some(ZoneExpr::Stack),
-                ..
-            } => Ok(Tiers::EXECUTES),
-            _ => unaudited("keyword grant targets"),
-        }
-    }
-
-    pub(super) fn audit_continuous_objects(&self, what: &SetExpr) -> Result<(), KirError> {
-        self.audit_continuous_source(what)?;
-        match what {
-            SetExpr::One {
-                object: Ref::Source | Ref::AttachedTo,
-            } => Ok(()),
-            // CR 400.7, 611.2c: every trigger alternative must name a
-            // battlefield incarnation. Resolution captures it only if still live.
-            SetExpr::One {
-                object: Ref::EventObject { role },
-            } if self.scan
-                || self
-                    .env
-                    .event
-                    .is_some_and(|event| event.supplies_battlefield_object(*role)) =>
-            {
-                Ok(())
-            }
-            SetExpr::One {
-                object: Ref::Target { slot, .. },
-            } if self.permanent_target(*slot)? => Ok(()),
-            // CR 608.2b: each announced permanent still legal as the effect
-            // begins.
-            SetExpr::Targets { slots } => self.battlefield_target_set(slots),
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                filter,
-            } => self.reads(&ZoneExpr::Battlefield, filter),
-            // CR 608.2c, 611.2c: what an earlier step acted on or put there.
-            what if self.earlier_permanents(what) => Ok(()),
-            what if self.chosen_permanents(what) => Ok(()),
-            // One permanent an enclosing choice or loop took.
-            SetExpr::One {
-                object: Ref::BoundVar { id },
-            } if (self.permanent_choices.iter()).any(|(var, _, single)| var == id && *single) => {
-                Ok(())
-            }
-            _ => unaudited("continuous effect objects"),
-        }
     }
 }
 

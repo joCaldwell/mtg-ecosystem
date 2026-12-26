@@ -320,7 +320,7 @@ fn act(txn: &RulesTxn, task: &Task, node: &Node, verb: &Verb) -> Result<bool, St
             }
         }
         // The capture the effect itself makes, without installing it.
-        Verb::Continuous(_) => txn.nested_continuous_kind(task, verb)?.is_some(),
+        Verb::Continuous(_) => txn.capture_effect(task, verb)?.is_some(),
         Verb::InstallRule { rule, until } => !txn
             .installed_rule_kinds(txn.kernel_root()?, Some(task), rule, until)?
             .is_empty(),

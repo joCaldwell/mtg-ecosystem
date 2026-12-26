@@ -287,9 +287,8 @@ impl Walk<'_, '_> {
                     ..
                 }) if *on == pool)
             });
-            if goads && !matches!(set, SetExpr::Matching { filter, .. } if filter.only_creatures())
-            {
-                return unaudited("goaded set of noncreatures");
+            if goads {
+                self.recipients(set, Recipient::Goad)?;
             }
         }
         self.bind(var, RefKind::Pool)?;

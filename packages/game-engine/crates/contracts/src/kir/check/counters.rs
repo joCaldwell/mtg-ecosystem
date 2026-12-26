@@ -245,47 +245,9 @@ impl VerbDesc for Counters {
                             object: Ref::Source,
                         },
                     ) if walk.env.source_zone == FunctioningZone::Battlefield => {}
-                    (
-                        MarkName::Goaded,
-                        SetExpr::One {
-                            object: Ref::Target { slot, .. },
-                        },
-                    ) if walk.creature_target(*slot)? => {}
-                    (MarkName::Goaded, SetExpr::Targets { slots }) => {
-                        for slot in slots {
-                            if !walk.creature_target(*slot)? {
-                                return unaudited("goaded set of noncreatures");
-                            }
-                        }
+                    (MarkName::Goaded, on) => {
+                        walk.recipients(on, Recipient::Goad)?;
                     }
-                    (
-                        MarkName::Goaded,
-                        SetExpr::Matching {
-                            zone: ZoneExpr::Battlefield,
-                            filter,
-                        },
-                    ) if filter.only_creatures() => {}
-                    // CR 608.2c, 701.15a: "goad each creature that had
-                    // counters put on it this way" reads the placement.
-                    (
-                        MarkName::Goaded,
-                        on @ SetExpr::Past {
-                            of: Past::Step { .. },
-                            ..
-                        },
-                    ) if walk.acted_creatures(on) => {}
-                    (
-                        MarkName::Goaded,
-                        SetExpr::Past {
-                            of: Past::Step { .. },
-                            ..
-                        },
-                    ) => {
-                        return unaudited("goaded set of noncreatures");
-                    }
-                    // `bind_objects` proves a goaded snapshot is of creatures.
-                    (MarkName::Goaded, on)
-                        if walk.chosen_creatures(on) || walk.counted_permanents(on) => {}
                     _ => return unaudited("marked permanents"),
                 }
                 Ok(Tiers::EXECUTES)

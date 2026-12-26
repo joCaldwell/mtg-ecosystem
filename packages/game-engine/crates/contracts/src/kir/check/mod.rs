@@ -63,6 +63,7 @@ pub use reads::{
     reads_event_subject,
 };
 use scope::{AbsentRead, event_supplies};
+use sets::Recipient;
 pub(super) use target::TargetSite;
 #[doc(hidden)]
 pub use tokens::copy_capabilities;

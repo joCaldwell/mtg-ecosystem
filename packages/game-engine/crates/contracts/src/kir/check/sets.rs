@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn count_parts(parts: &[SetExpr]) -> Result<(), KirError> {
     if !parts
         .iter()
-        .all(|part| matches!(part, SetExpr::Matching { .. }))
+        .all(|part| matches!(part, SetExpr::Matching { filter, .. } if !filter.needs_controller_binding()))
     {
         return unaudited("potentially overlapping count");
     }
@@ -66,7 +66,181 @@ impl Counting<'_, '_, '_> {
     }
 }
 
+/// Which guarantees a simultaneous action requires, after scope checking.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Recipient {
+    Status,
+    Destroy { no_regeneration: bool },
+    Pump { fixed: bool },
+    Change,
+    Grant { quoted: bool },
+    Attachment,
+    Goad,
+}
+
 impl Walk<'_, '_> {
+    /// CR 400.7, 608.2b,f, 611.2c: each part must supply live objects
+    /// to the same action. A union can rely only on their common guarantees.
+    pub(super) fn recipients(&self, what: &SetExpr, need: Recipient) -> Result<Tiers, KirError> {
+        use Recipient::*;
+        let executes = Ok(Tiers::EXECUTES);
+        let capture = matches!(need, Pump { .. } | Change | Grant { .. });
+        match what {
+            SetExpr::Union { parts }
+                if !matches!(need, Attachment | Goad | Change | Grant { quoted: true }) =>
+            {
+                for part in parts {
+                    if capture
+                        && !matches!(
+                            part,
+                            SetExpr::One { .. }
+                                | SetExpr::Targets { .. }
+                                | SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    ..
+                                }
+                        )
+                    {
+                        return unaudited("capture requires battlefield parts");
+                    }
+                    self.recipients(part, need)?;
+                }
+                executes
+            }
+            SetExpr::Without { from, less } if matches!(need, Status | Destroy { .. }) => {
+                self.recipients(from, need)?;
+                for part in less {
+                    self.recipients(part, need)?;
+                }
+                executes
+            }
+            SetExpr::One { object } if need == Attachment => {
+                self.attachment_end(object)?;
+                executes
+            }
+            SetExpr::One {
+                object: Ref::Source,
+            } if need != Goad
+                && (need == Status || self.env.source_zone == FunctioningZone::Battlefield) =>
+            {
+                Ok(if need == (Pump { fixed: true }) {
+                    Tiers::ALL
+                } else {
+                    Tiers::EXECUTES
+                })
+            }
+            SetExpr::One {
+                object: Ref::AttachedTo,
+            } if need != Goad => executes,
+            SetExpr::One {
+                object: Ref::EventObject { role },
+            } if need != Goad => {
+                if need == (Grant { quoted: true }) && *role != EventObjectRole::AbilitySource {
+                    return unaudited("granted ability source");
+                }
+                if capture && need != Change {
+                    return self.audit_continuous_event_object(*role);
+                }
+                if !self.scan
+                    && !self
+                        .env
+                        .event
+                        .is_some_and(|e| e.supplies_battlefield_object(*role))
+                {
+                    return unaudited("event recipient zone");
+                }
+                executes
+            }
+            SetExpr::One {
+                object: Ref::Target { slot, .. },
+            } => {
+                if !self.permanent_target(*slot)? || need == Goad && !self.creature_target(*slot)? {
+                    return unaudited("recipient target domain");
+                }
+                match need {
+                    Pump { fixed: true } => Ok(Tiers::ALL),
+                    Destroy {
+                        no_regeneration: false,
+                    } if self.unqualified_creature_target(*slot)? => Ok(Tiers::HOSTING),
+                    _ => executes,
+                }
+            }
+            SetExpr::Targets { slots } if need != Attachment => {
+                for slot in slots {
+                    self.recipients(&SetExpr::target(*slot), need)?;
+                }
+                executes
+            }
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => {
+                if (need == Goad && !filter.only_creatures())
+                    || (need == Attachment && !filter.only_attachments())
+                {
+                    return unaudited("recipient type");
+                }
+                self.reads(&ZoneExpr::Battlefield, filter)?;
+                if need
+                    == (Destroy {
+                        no_regeneration: false,
+                    })
+                    && *filter == Pred::creatures()
+                {
+                    return Ok(Tiers::HOSTING);
+                }
+                executes
+            }
+            SetExpr::Past {
+                of: Past::Event { role },
+                ..
+            } if matches!(need, Grant { .. }) && *role != EventObjectRole::ZoneChangeSuccessor
+                || matches!(need, Pump { .. }) && *role == EventObjectRole::Attacked =>
+            {
+                self.event_members(*role)?;
+                executes
+            }
+            SetExpr::Past {
+                of: Past::Step { .. },
+                reached: Some(ZoneExpr::Stack | ZoneExpr::Exile),
+                ..
+            } if matches!(need, Grant { .. }) => executes,
+            SetExpr::Past {
+                of: Past::Step { .. },
+                ..
+            } if need == Goad && self.acted_creatures(what) => executes,
+            SetExpr::One {
+                object: Ref::BoundVar { id },
+            } if need == Change
+                && self
+                    .permanent_choices
+                    .iter()
+                    .any(|(var, _, single)| var == id && *single) =>
+            {
+                executes
+            }
+            _ if need == Goad && (self.chosen_creatures(what) || self.counted_permanents(what)) => {
+                executes
+            }
+            _ if need == Status && self.counted_permanents(what) => executes,
+            _ if matches!(need, Status | Destroy { .. } | Change | Attachment)
+                && self.chosen_permanents(what) =>
+            {
+                executes
+            }
+            _ if !matches!(need, Goad | Status) && self.earlier_permanents(what) => executes,
+            _ if need
+                == (Destroy {
+                    no_regeneration: false,
+                })
+                && self.takes(what) =>
+            {
+                executes
+            }
+            _ => unaudited("recipient without a live route"),
+        }
+    }
+
     /// CR 400.7j, 608.2c: only this direct operand may read a search
     /// successor. Recursion into other sets and amounts uses the ordinary
     /// reference walk. Creation grants must capture the whole fresh batch.

@@ -317,7 +317,7 @@ fn valid_effect_creation(
             kind @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
         ) if let Some(task) = member => {
             until.admits(&Lasts::Changes { what, changes })
-                && txn.nested_continuous_kind(task, verb)?.as_ref() == Some(kind)
+                && txn.capture_effect(task, verb)?.as_ref() == Some(kind)
         }
         (
             kernel!(InstallReplacement {
@@ -326,18 +326,6 @@ fn valid_effect_creation(
             }),
             kind @ ResolvedEffectKind::Replacement { .. },
         ) => replacement::installed(txn, frame, member, rule)?.contains(kind),
-        (
-            Some(
-                verb @ Verb::Continuous(Lasting {
-                    hold: Fixed { what, until },
-                    changes,
-                }),
-            ),
-            kind @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
-        ) => {
-            until.admits(&Lasts::Changes { what, changes })
-                && txn.continuous_kind(frame, verb)?.as_ref() == Some(kind)
-        }
         (
             kernel!(Permit {
                 permit: printed,

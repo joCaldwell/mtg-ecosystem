@@ -243,6 +243,27 @@ fn is_one(amount: &Amount) -> bool {
 }
 
 impl Verb {
+    /// CR 608.2f, 700.1: only a whole-set operand can be replaced by
+    /// the union of identical actions. Hits and recipes retain multiplicity.
+    pub fn joint_set(&mut self) -> Option<&mut SetExpr> {
+        self.row().on()?;
+        match self {
+            Self::Destroy { what, .. }
+            | Self::Move { what, .. }
+            | Self::Tap { what }
+            | Self::Untap { what }
+            | Self::PhaseOut { what } => Some(what),
+            Self::Continuous(effect)
+                if effect.changes.iter().all(|change| {
+                    matches!(change, Change::PowerToughness { .. }) || change.grants_unquoted()
+                }) =>
+            {
+                Some(&mut effect.hold.what)
+            }
+            _ => None,
+        }
+    }
+
     /// What this verb takes, leaves and counts. A new verb states its row
     /// here; there is no default.
     pub fn row(&self) -> StepRow<'_> {

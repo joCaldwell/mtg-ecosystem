@@ -26,7 +26,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, CopyException, Fixed, Lasting, SubtypesValue};
+use mtg_contracts::kir::{Amount, Change, CopyException, SubtypesValue};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -71,25 +71,6 @@ impl RulesTxn {
         entry: &StackInstance,
     ) -> Result<Option<ResolvedEffectKind>, String> {
         copy_effect(self, targets, original, exceptions, entry)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn continuous_kind(
-        &self,
-        frame: &Resolving,
-        verb: &Verb,
-    ) -> Result<Option<ResolvedEffectKind>, String> {
-        continuous_kind(self, frame, verb)
-    }
-
-    #[inline]
-    pub(in crate::engine) fn kernel_continuous(
-        &mut self,
-        frame: Resolving,
-        verb: &Verb,
-        source_block: u32,
-    ) -> Result<(), String> {
-        kernel_continuous(self, frame, verb, source_block)
     }
 }
 
@@ -147,10 +128,10 @@ fn fixed_resolved_change(
                 op: *op,
                 colors: colors.to_vec(),
             },
-            // CR 608.2d: read only by `nested_continuous_kind`.
+            // CR 608.2d: read only by `capture_effect`.
             None => return Ok(None),
         },
-        // CR 608.2d: read only by `nested_continuous_kind`.
+        // CR 608.2d: read only by `capture_effect`.
         Change::Subtypes {
             subtypes: SubtypesValue::Chosen { .. },
             ..
@@ -195,168 +176,6 @@ fn reads_announced_x(change: &Change) -> bool {
         Change::SetPowerToughness { power, toughness } => power.iter().chain(toughness).any(reads),
         _ => false,
     }
-}
-fn continuous_kind(
-    txn: &RulesTxn,
-    frame: &Resolving,
-    verb: &Verb,
-) -> Result<Option<ResolvedEffectKind>, String> {
-    let Verb::Continuous(Lasting {
-        hold: Fixed { what, .. },
-        changes,
-    }) = verb
-    else {
-        return Err("unexpected continuous effect".into());
-    };
-    let entry = txn.entry(frame.stack_id)?;
-    let spell = txn.stack_spell_target(frame, what)?;
-    let mut targets = match what {
-        SetExpr::One {
-            object: Ref::Source,
-        } => vec![entry.source_id()?],
-        SetExpr::One {
-            object: Ref::Target { slot, member },
-        } => {
-            if !frame.legal(TargetUse::of(slot, member)) {
-                return Ok(None);
-            }
-            // CR 109.2b: the spell arm of a checked target is a live stack
-            // object.
-            if let Some(spell) = spell {
-                vec![spell.source.ok_or("missing continuous effect target")?]
-            } else {
-                vec![
-                    (entry.targets.object(TargetUse::of(slot, member)))
-                        .ok_or("missing continuous effect target")?,
-                ]
-            }
-        }
-        SetExpr::One {
-            object: Ref::EventObject { role },
-        } => entry
-            .kind
-            .event_binding()?
-            .live_object(txn, *role)?
-            .into_iter()
-            .collect(),
-        SetExpr::One {
-            object: Ref::AttachedTo,
-        } => txn.source_host(entry)?.into_iter().collect(),
-        // CR 603.7c, 611.2c: fix the layer-2 recipient from the delayed
-        // invocation's live taken incarnation as the effect begins.
-        SetExpr::Past {
-            of: Past::Step { id },
-            reached: None,
-            filter,
-        } => match txn.taken_entry(frame, *id)? {
-            Some(taken) => {
-                let binder = Binder::resolving(txn, frame, None)?;
-                match binder.bind(txn, filter)? {
-                    Resolved::Present(is) => is.among(txn, taken.live(txn))?,
-                    Resolved::Absent(_) => vec![],
-                }
-            }
-            None => return Err("continuous effect over an untaken entry".into()),
-        },
-        set @ SetExpr::Matching { .. } => txn.kernel_set(frame, set)?,
-        // CR 608.2b: only the announced objects still legal, every member
-        // of a variable occurrence included.
-        SetExpr::Targets { slots } => txn.legal_kernel_object_targets(frame, slots)?,
-        SetExpr::Past {
-            of: Past::Event { role },
-            ..
-        } => {
-            let StackKind::Triggered {
-                witness, binding, ..
-            } = &entry.kind
-            else {
-                return Err("event members outside a triggered ability".into());
-            };
-            witness.live_event_members(binding, txn, *role)?
-        }
-        _ => return Err("unexpected continuous effect operand".into()),
-    };
-    // CR 208.3a, 611.2c: capture the permanent even when it has no P/T.
-    // Whether a P/T change applies is determined in layer 7. Every set
-    // the checker admits names battlefield incarnations or a spell, so
-    // this drops only one that has left since it was named: a new object
-    // (CR 400.7) that the effect never affects (CR 611.2c).
-    targets.retain(|&object| {
-        txn.current(object)
-            .is_ok_and(|o| o.present_on_battlefield())
-            || spell.is_some_and(|spell| spell.source == Some(object))
-    });
-    if targets.is_empty() {
-        return Ok(None);
-    }
-    if let [Change::Copy { of, exceptions }] = changes.as_slice() {
-        let original = txn.copied_original(frame, None, of)?;
-        return txn.copy_effect(&targets, original, exceptions, entry);
-    }
-    let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
-        let x = txn.announced_x(entry)?.ok_or("missing announced X")?;
-        if x.is_negative() {
-            return Err("negative announced X".into());
-        }
-        Some(x)
-    } else {
-        None
-    };
-    let mut resolved = Vec::with_capacity(changes.len());
-    for change in changes {
-        resolved.push(match change {
-            // CR 108.3: each member's owner, whom the layer reads.
-            Change::Controller {
-                player:
-                    PlayerExpr::OwnerOf {
-                        object: Ref::Recipient,
-                    },
-            } => ResolvedChange::Owners,
-            Change::Controller { player } => {
-                let players = txn.kernel_players(frame, player)?;
-                let [player] = players.as_slice() else {
-                    return Ok(None);
-                };
-                if !txn.is_live(*player) {
-                    return Ok(None);
-                }
-                ResolvedChange::Controller { player: *player }
-            }
-            Change::PowerToughness { power, toughness } => {
-                let binder = Binder::resolving(txn, frame, None)?;
-                match pump(&targets, power, toughness, |n, of| {
-                    binder.acting_on(of).number(txn, n)
-                })? {
-                    Some(pump) => pump,
-                    None => return Ok(None),
-                }
-            }
-            Change::MultiplyPowerToughness { power, toughness } => {
-                multiplied(txn, &targets, *power, *toughness)?
-            }
-            // CR 611.2d: a shared base stat is read once; setting power or
-            // toughness keeps a negative value (CR 107.1b, 613.4b).
-            Change::SetPowerToughness { power, toughness } => {
-                let binder = Binder::resolving(txn, frame, None)?;
-                match set_stats(power, toughness, |n| binder.number(txn, n))? {
-                    Some(set) => set,
-                    None => return Ok(None),
-                }
-            }
-            // CR 113.10a, 611.2c: the grant names its step; the ability
-            // stays in the face's KIR.
-            Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
-                step: txn.grant_step(frame.stack_id, |step| step == verb)?,
-            },
-            change => RulesTxn::fixed_resolved_change(change, targets.len())?
-                .ok_or("unexpected continuous change operand")?,
-        });
-    }
-    Ok(Some(ResolvedEffectKind::Continuous {
-        targets,
-        changes: resolved,
-        announced_x,
-    }))
 }
 fn copy_effect(
     txn: &RulesTxn,
@@ -471,22 +290,4 @@ pub(in crate::engine::kir) fn set_stats(
     }
     let [power, toughness] = stats;
     Ok(Some(ResolvedChange::SetPowerToughness { power, toughness }))
-}
-fn kernel_continuous(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    verb: &Verb,
-    source_block: u32,
-) -> Result<(), String> {
-    let Verb::Continuous(Lasting {
-        hold: Fixed { until, .. },
-        ..
-    }) = verb
-    else {
-        return Err("unexpected continuous effect verb".into());
-    };
-    let Some(kind) = txn.continuous_kind(&frame, verb)? else {
-        return txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None });
-    };
-    txn.commit_resolved_effect(frame, kind, until, source_block)
 }

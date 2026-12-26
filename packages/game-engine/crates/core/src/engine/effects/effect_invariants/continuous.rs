@@ -494,6 +494,10 @@ pub(super) fn valid_entry_effect(
         return false;
     };
     effect.duration.until == Until::Indefinite
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(i, id)| !targets[..i].contains(id))
         && txn.valid_set_effect_targets(effect, targets)
         && confirmed_arrival(txn, effect, verb, targets)
         && characteristics::entry_kind(changes, *id).as_ref() == Ok(&effect.kind)
@@ -550,6 +554,10 @@ pub(super) fn valid_continuous_capture(
         }
     );
     !targets.is_empty()
+        && targets
+            .iter()
+            .enumerate()
+            .all(|(i, id)| !targets[..i].contains(id))
         && txn.valid_set_effect_targets(effect, targets)
         && targets.iter().all(|id| {
             txn.state.rules.objects.get(&id.card).map_or_else(
@@ -629,6 +637,24 @@ pub(super) fn valid_continuous_capture(
                         .iter()
                         .enumerate()
                         .all(|(i, t)| !targets[..i].contains(t))
+            }
+            // CR 611.2c: replay establishes the historical membership.
+            // Do not test a captured filter against today's board.
+            SetExpr::Union { parts } => {
+                let limit = parts.iter().try_fold(0usize, |sum, part| {
+                    let n = match part {
+                        SetExpr::One { .. } => 1,
+                        SetExpr::Targets { slots } if !names_several(txn, effect, slots) => {
+                            slots.len()
+                        }
+                        _ => return None,
+                    };
+                    sum.checked_add(n)
+                });
+                limit.is_none_or(|max| targets.len() <= max)
+                    && targets.iter().all(|id| {
+                        txn.current(*id).is_err() || txn.zone(*id) == Some(Zone::Battlefield)
+                    })
             }
             SetExpr::Targets { slots } => {
                 (targets.len() <= slots.len() || names_several(txn, effect, slots))

@@ -8,17 +8,13 @@ import type { Amount, Effect, GainedAbility, ObjectRef, PlayerRef, Sentence, Sig
 import type { Cursor } from "./cursor.ts";
 import { parsePhrases } from "./filter-lists.ts";
 
-/** A modifier applies once to every object in the union of its subjects
- * (CR 611.2c, 611.3a), so separate per-subject effects are only faithful when
- * no object can be in two subjects. Subjects that are all filters become one
- * union filter. Otherwise every later subject must carry the printed
- * "other"/"another" contrast with the single objects named before it. A
- * possibly overlapping list ("~ and Drakes you control") needs a union
- * reference that the AST does not have, and is rejected. */
-export function unionSubjects(c: Cursor, objects: ObjectRef[]): ObjectRef[] | null {
+/** CR 611.3a: independently emitted static effects must be disjoint.
+ * CR 611.2c: resolving subjects stay in one simultaneous instruction. */
+export function unionSubjects(c: Cursor, objects: ObjectRef[], simultaneous = false): ObjectRef[] | null {
   if (objects.length < 2) return objects;
   if (objects.every((object): object is Extract<ObjectRef, { ref: "each" }> => object.ref === "each"))
     return [{ ref: "each", filter: { anyOf: objects.map(object => object.filter) } }];
+  if (simultaneous) return objects;
   const single = (ref: ObjectRef): boolean => ["self", "this", "it", "enchanted", "equipped"].includes(ref.ref)
     || (ref.ref === "that" && !ref.plural)
     || (ref.ref === "target" && !ref.upTo && ref.count.amount === "fixed" && ref.count.value === 1);
@@ -103,7 +99,8 @@ export function parseCoordinatedSubjects(c: Cursor, g: SubjectListGrammar): Effe
     const verb = c.word("get", "gain");
     if (!verb) return null;
     const players = subjects.filter((subject): subject is PlayerRef => "player" in subject);
-    const objects = unionSubjects(c, subjects.filter((subject): subject is ObjectRef => "ref" in subject));
+    const printed = subjects.filter((subject): subject is ObjectRef => "ref" in subject);
+    const objects = unionSubjects(c, printed, true);
     if (!objects) return null;
     if (verb === "get") {
       const pt = g.parsePtModifier(c);
