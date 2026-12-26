@@ -380,13 +380,14 @@ fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action, player: PlayerE
                         },
                     },
                     body: Box::new(kir::Node::Do(Verb::AddExistingCounters {
-                        on: SetExpr::Pool {
+                        on: Some(SetExpr::Pool {
                             pool: Ref::BoundVar { id: objects.id() },
-                        },
+                        }),
                         players: Some(PlayerExpr::Is {
                             who: Ref::BoundVar { id: players.id() },
                         }),
-                        amount: Amount::fixed(1),
+                        number: kir::OfEachKind::Fixed { count: 1.into() },
+                        proliferate: true,
                     })),
                     keep: None,
                 }),

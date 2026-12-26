@@ -85,17 +85,33 @@ impl VerbDesc for Counters {
             Verb::AddExistingCounters {
                 on,
                 players,
-                amount,
+                number,
+                proliferate,
             } => {
-                walk.set(on)?;
-                if players.is_none() != amount.kinds_held_by().is_some() {
-                    return kind("only a number of each kind omits players");
+                if on.is_none() && players.is_none() {
+                    return kind("counters on nothing");
                 }
-                if let Some(players) = players {
-                    walk.player(players)?;
+                if *proliferate && !matches!(number, OfEachKind::Fixed { .. }) {
+                    return kind("proliferating adds one of each kind");
                 }
-                if amount.kinds_held_by() != Some(&Ref::Recipient) {
-                    walk.amount(amount)?;
+                if let Some(on) = on {
+                    walk.set(on)?;
+                }
+                match (on, players) {
+                    // CR 608.2b: "target permanent or player" is either.
+                    (
+                        Some(SetExpr::One { object }),
+                        Some(PlayerExpr::Is {
+                            who: who @ Ref::Target { .. },
+                        }),
+                    ) if who == object => walk
+                        .expect(who, &[RefKind::Entity], "permanent or player")
+                        .map(drop)?,
+                    (_, Some(players)) => walk.player(players)?,
+                    _ => {}
+                }
+                if let OfEachKind::HeldBy { object } = number {
+                    walk.expect(object, &[RefKind::Object], "whose counters")?;
                 }
                 Ok(())
             }
@@ -269,28 +285,42 @@ impl VerbDesc for Counters {
                 }
                 Ok(tiers)
             }
-            // CR 701.34a, 701.10e: proliferate adds a fixed amount to
-            // bound holders. Doubling adds each target's own balance.
-            (_, Some((_, Evaluated::ExistingCounters { on, amount, .. }))) => {
-                match amount.kinds_held_by() {
-                    Some(Ref::Recipient) => walk.audit_counter_targets(on)?,
+            // CR 701.10e, 701.34a: of a fixed number or their own, each
+            // holder gets it by itself.
+            (
+                _,
+                Some((
+                    _,
+                    Evaluated::ExistingCounters {
+                        on,
+                        players,
+                        number,
+                        ..
+                    },
+                )),
+            ) => {
+                match number {
+                    OfEachKind::Fixed { count } if !count.is_positive() => {
+                        return kind("existing counter number");
+                    }
                     // CR 122.8, 608.2h: the counters on an object as it last was.
-                    Some(Ref::Source | Ref::EventObject { .. }) => {
-                        walk.audit_counter_holder(on)?;
-                        walk.counts(Read::QUANTITY, amount)?;
-                    }
-                    Some(_) => return unaudited("whose counters"),
-                    None => {
-                        if !matches!(
-                            on,
-                            SetExpr::Pool {
-                                pool: Ref::BoundVar { .. }
-                            }
-                        ) {
-                            return unaudited("existing counter recipients");
-                        }
-                        Walk::fixed_at_least(amount, 1, "existing counter amount")?;
-                    }
+                    OfEachKind::HeldBy {
+                        object: Ref::Source | Ref::EventObject { .. },
+                    } if players.is_none() => {}
+                    OfEachKind::HeldBy { .. } => return unaudited("whose counters"),
+                    _ => {}
+                }
+                let either = players.is_some();
+                match on {
+                    None => {}
+                    // The checked target is a permanent or a player.
+                    Some(SetExpr::One {
+                        object: Ref::Target { .. },
+                    }) if either => {}
+                    Some(on) => walk.audit_counter_holder(on)?,
+                }
+                if let Some(players) = players {
+                    walk.names(players)?;
                 }
                 Ok(Tiers::EXECUTES)
             }
@@ -384,8 +414,11 @@ impl VerbDesc for Counters {
                 out.insert(Capability::PlayerCountersV1);
             }
             // CR 701.34a.
-            Verb::AddExistingCounters { .. } => {
+            Verb::AddExistingCounters { players, .. } => {
                 out.insert(Capability::ProliferateV1);
+                if players.is_some() {
+                    out.insert(Capability::PlayerCountersV1);
+                }
             }
             Verb::PutCounters { parts } => {
                 for part in parts {

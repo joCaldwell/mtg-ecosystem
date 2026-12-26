@@ -1078,8 +1078,9 @@ impl Node {
         minimum.as_fixed() == zero
             && least.as_fixed() == zero
             && matches!(body.verb(), Some(Verb::AddExistingCounters {
-                on: SetExpr::Pool { pool: Ref::BoundVar { id: on } },
+                on: Some(SetExpr::Pool { pool: Ref::BoundVar { id: on } }),
                 players: Some(PlayerExpr::Is { who: Ref::BoundVar { id: who } }),
+                proliferate: true,
                 ..
             }) if on == objects && who == players)
     }

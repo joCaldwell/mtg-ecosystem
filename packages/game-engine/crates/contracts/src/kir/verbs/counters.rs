@@ -120,6 +120,19 @@ pub fn plain_counter_name(name: &str) -> bool {
         && !RULES_COUNTER_NAMES.contains(&name)
 }
 
+/// How many counters of each kind already there a placement adds.
+#[mtg_de::via_value(crate)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "number", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OfEachKind {
+    /// CR 701.34a: this many more of every kind the holder has.
+    Fixed { count: Quantity },
+    /// CR 701.10e: as many as the holder has of it.
+    AsHeld,
+    /// CR 122.8: as many as `object` has, or last had, of every kind there.
+    HeldBy { object: Ref },
+}
+
 /// CR 122.1: which kinds of counter an instruction, a cost or a watch means.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]

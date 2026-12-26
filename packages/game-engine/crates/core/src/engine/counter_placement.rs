@@ -181,7 +181,7 @@ impl RulesTxn {
     fn existing_player_counters(
         &self,
         player: PlayerId,
-        amount: &Quantity,
+        amount: Option<&Quantity>,
     ) -> Option<PlayerCounterPlacement> {
         existing_player_counters(self, player, amount)
     }
@@ -719,13 +719,12 @@ fn authorize_counter_removal(
     Ok(())
 }
 fn has_player_counters(txn: &RulesTxn, player: PlayerId) -> bool {
-    txn.existing_player_counters(player, &Quantity::from(1))
-        .is_some()
+    txn.existing_player_counters(player, None).is_some()
 }
 fn existing_player_counters(
     txn: &RulesTxn,
     player: PlayerId,
-    amount: &Quantity,
+    amount: Option<&Quantity>,
 ) -> Option<PlayerCounterPlacement> {
     if !txn.is_live(player) {
         return None;
@@ -733,7 +732,9 @@ fn existing_player_counters(
     let held = &txn.state.rules.players[player.0 as usize].counters;
     (!held.is_empty()).then(|| PlayerCounterPlacement {
         player,
-        counters: held.keys().map(|kind| (*kind, amount.clone())).collect(),
+        counters: (held.iter())
+            .map(|(kind, own)| (*kind, amount.unwrap_or(own).clone()))
+            .collect(),
     })
 }
 fn begin_kernel_existing_counters(
@@ -745,17 +746,13 @@ fn begin_kernel_existing_counters(
     cause: BatchCause,
     kernel: FrameLink,
 ) -> Result<(), String> {
-    let players = match amount {
-        Some(amount) => players
-            .iter()
-            .map(|player| {
-                txn.existing_player_counters(*player, amount)
-                    .ok_or("counter addition selected a player without counters")
-            })
-            .collect::<Result<_, _>>()?,
-        None if players.is_empty() => vec![],
-        None => return Err("counter doubling cannot name players".into()),
-    };
+    let players = players
+        .iter()
+        .map(|player| {
+            txn.existing_player_counters(*player, amount)
+                .ok_or("counter addition selected a player without counters")
+        })
+        .collect::<Result<_, _>>()?;
     txn.begin_counter_transaction(frame, members, players, cause, kernel)
 }
 fn validate_existing_allocation(
@@ -784,13 +781,6 @@ fn validate_existing_allocation(
     if runs.next().is_some() {
         return Err("unexpected existing counter holder".into());
     }
-    let Some(amount) = amount else {
-        return if players.is_empty() && !tx.has_players() {
-            Ok(())
-        } else {
-            Err("counter doubling cannot name players".into())
-        };
-    };
     let players_match = tx.players.len() == players.len()
         && tx.players.iter().zip(players).all(|(row, player)| {
             row.player == *player
@@ -799,7 +789,10 @@ fn validate_existing_allocation(
                     None => {
                         !txn.is_live(*player)
                             && !row.counters.is_empty()
-                            && row.counters.values().all(|n| n == amount)
+                            && row
+                                .counters
+                                .values()
+                                .all(|n| amount.is_none_or(|own| n == own))
                     }
                 }
         });

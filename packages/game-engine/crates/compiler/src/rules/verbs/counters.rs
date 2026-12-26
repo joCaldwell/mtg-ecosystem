@@ -25,9 +25,10 @@ pub(super) fn double(
             Verb::put_counters(on, kind, own)
         }
         None => Verb::AddExistingCounters {
-            on,
+            on: Some(on),
             players: None,
-            amount: Amount::each_kind_on(Ref::Recipient),
+            number: kir::OfEachKind::AsHeld,
+            proliferate: false,
         },
     }))
 }
@@ -57,9 +58,10 @@ pub(super) fn put_of(
     };
     let on = named::acts_on(cx, &e.on, TargetRequirement::Permanent)?;
     Ok(cx.act(Verb::AddExistingCounters {
-        on,
+        on: Some(on),
         players: None,
-        amount: Amount::each_kind_on(held),
+        number: kir::OfEachKind::HeldBy { object: held },
+        proliferate: false,
     }))
 }
 

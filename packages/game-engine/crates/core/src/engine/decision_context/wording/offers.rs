@@ -120,7 +120,10 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
         }) => {
             if matches!(
                 first_step(body).verb(),
-                Some(Verb::AddExistingCounters { .. })
+                Some(Verb::AddExistingCounters {
+                    proliferate: true,
+                    ..
+                })
             ) {
                 return ("Choose players to proliferate", "Proliferate", "No players");
             }
@@ -187,7 +190,10 @@ pub(super) fn selection(node: Option<&Node>, inspected: bool, max: u32) -> Selec
             if let Node::Choose { body, .. } = first
                 && matches!(
                     first_step(body).verb(),
-                    Some(Verb::AddExistingCounters { .. })
+                    Some(Verb::AddExistingCounters {
+                        proliferate: true,
+                        ..
+                    })
                 )
             {
                 return (
