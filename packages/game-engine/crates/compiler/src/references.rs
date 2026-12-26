@@ -30,7 +30,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 use crate::ast;
-use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
+use ast::ZoneRefOwner as Owner;
 
 use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
@@ -49,8 +49,8 @@ pub(crate) use shown::{
 pub(crate) use tracking::{
     each_player_performs, enclosed, instruction_enclosing, instruction_of, is_payment, lowered,
     lowered_at, lowered_steps, name_event_spell, objects_step, own_program, payment,
-    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shifted,
-    slot_of_selection, step_path, target_player,
+    payment_binds_x, performed_reflexive, printed_x, reflexive_event, selection_of, shares_subject,
+    shifted, slot_of_selection, step_path, target_player,
 };
 
 /// The account's entry for one node.
@@ -156,6 +156,9 @@ struct Table {
     /// The program instruction each step path lowered to, as the block
     /// lowers (CR 608.2c: the objects that instruction affected).
     lowered: HashMap<String, usize>,
+    /// Printed positions of the subjects of coordinated changes. The
+    /// archive gives an elided subject the original's position.
+    subjects: HashMap<String, usize>,
     /// The cards each step showed or picked, by where the text names them
     /// (CR 701.20a, 701.20e): a later "it" or "that card" reads them.
     shown: HashMap<String, Shown>,
@@ -350,7 +353,11 @@ impl Drop for Installed<'_> {
 
 /// Install `refs` (the block's account entries) for `ability`, the typed
 /// block about to lower, until the returned guard drops.
-pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Installed<'a> {
+pub(crate) fn install<'a>(
+    ability: &'a ast::Ability,
+    refs: &[RefEntry],
+    starts: &std::collections::BTreeMap<String, Option<usize>>,
+) -> Installed<'a> {
     let by_path: HashMap<&str, &RefEntry> = refs
         .iter()
         .map(|entry| (crate::resolution::entry_path(entry), entry))
@@ -360,6 +367,10 @@ pub(crate) fn install<'a>(ability: &'a ast::Ability, refs: &[RefEntry]) -> Insta
             tables.set(tables.get() + 1);
             tables.get()
         }),
+        subjects: starts
+            .iter()
+            .filter_map(|(path, start)| Some((path.strip_suffix("/what")?.to_owned(), (*start)?)))
+            .collect(),
         exclusions: RefCell::new(
             refs.iter()
                 .filter_map(|entry| match entry {

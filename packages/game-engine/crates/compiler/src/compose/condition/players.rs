@@ -2,7 +2,7 @@
 
 use mtg_contracts::kir::{self, Cond, PlayerExpr};
 
-use super::{Site, compare_amounts, compared, fixed, fixed_compare, is_zone, not, require};
+use super::{Site, compare_amounts, compared, fixed, fixed_compare, not, require};
 use crate::ast;
 use crate::compose::{Context, Failure, VarIds, present_fields};
 use crate::operands::Who;
@@ -46,19 +46,13 @@ pub(super) fn current_phase(
 pub(super) fn cards_in_hand(
     site: &Site<'_>,
     path: &str,
-    hand: &ast::ConditionCardsInHand,
+    who: &ast::PlayerRef,
+    comparison: &ast::Comparison,
 ) -> Result<Cond, Failure> {
-    let ast::ConditionCardsInHand { who, comparison } = hand;
     let of = one_of(site, &format!("{path}/who"), who)?;
     if let ast::Amount::Count(count) = comparison.value.as_ref() {
-        let of_you = &count.of;
-        require(
-            site,
-            present_fields(of_you) == ["cls", "zone"]
-                && of_you.cls == Some(ast::ObjectFilterCls::Card)
-                && (of_you.zone.as_deref()).is_some_and(|z| is_zone(z, ast::Zone::Hand, true)),
-            "comparison",
-        )?;
+        let yours = matches!(whole_hand(&count.of), Some(Some(ast::ZoneRefOwner::Your)));
+        require(site, count.who.is_none() && yours, "comparison")?;
         let you = Who::One(site.you.clone());
         return than(site, of, comparison.op, you, &|player| {
             Ok(hand_size(player))
@@ -68,6 +62,17 @@ pub(super) fn cards_in_hand(
     those(site, of, &|player| {
         Ok(fixed_compare(hand_size(player), cmp, n.clone()))
     })
+}
+
+/// Whose hand, if it says one, when `of` is the cards in a hand and no more.
+pub(super) fn whole_hand(of: &ast::ObjectFilter) -> Option<Option<&ast::ZoneRefOwner>> {
+    let zone = of.zone.as_deref()?;
+    (present_fields(of) == ["cls", "zone"]
+        && of.cls == Some(ast::ObjectFilterCls::Card)
+        && zone.zone == ast::Zone::Hand
+        && zone.position.is_none()
+        && zone.depth.is_none())
+    .then_some(zone.owner.as_deref())
 }
 
 fn hand_size(of: PlayerExpr) -> kir::Amount {
@@ -463,16 +468,22 @@ fn passes(
     var: u32,
     asked: &mut Vec<Cond>,
 ) -> Result<(), Failure> {
-    if crate::compose::reads_player_history(filter) {
+    for said in filter.happened.iter().flatten() {
         let player = kir::HistoryPlayer::BoundVar { id: var };
-        asked.push(crate::compose::player_history(filter, player, site.reject)?);
-        return Ok(());
+        asked.push(crate::compose::turn_facts::of_member(
+            said,
+            player,
+            site.reject,
+        )?);
     }
     for part in filter.all_of.iter().flatten() {
         passes(site, part, var, asked)?;
     }
     for field in crate::operands::player_filter_fields(filter) {
-        if !matches!(field, "allOf" | "other" | "otherThan" | "attackingPlayer") {
+        if !matches!(
+            field,
+            "allOf" | "happened" | "other" | "otherThan" | "attackingPlayer"
+        ) {
             asked.push(passes_one(site, filter, field, var)?);
         }
     }

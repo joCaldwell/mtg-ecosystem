@@ -1,3 +1,4 @@
+import { seatName } from '../presentation/seat-names.ts';
 import type { ReadSnapshot } from './controller.ts';
 
 export function connectionLabel(snapshot: ReadSnapshot): string {
@@ -9,7 +10,7 @@ export function connectionLabel(snapshot: ReadSnapshot): string {
     case 'locks-unavailable': return 'Browser ownership unavailable';
     case 'authenticating': return snapshot.retry > 0 ? 'Reconnecting' : 'Verifying table identity';
     case 'pending': return 'Waiting for a committed view';
-    case 'ready': return `Connected, Seat ${(snapshot.binding?.viewer ?? 0) + 1}`;
+    case 'ready': return `Connected, ${seatName(snapshot.binding?.viewer ?? 0)}`;
     case 'retrying': return snapshot.read ? 'Reconnecting' : `Reconnecting, attempt ${snapshot.retry} of 4`;
     case 'rate-limited': return 'Rate limit or possible contention';
     case 'unavailable': return 'Host temporarily unavailable';

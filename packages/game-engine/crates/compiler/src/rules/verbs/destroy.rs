@@ -9,7 +9,7 @@ pub(super) fn lower(
     // CR 608.2h, 701.19c: the prohibition applies to the entire
     // destruction event, regardless of how its permanents are selected.
     let what = if is_set(what) {
-        destroy_set(cx, what)?
+        referent::board_set(cx, what)?
     } else {
         named::acts_on(cx, what, TargetRequirement::Permanent)?
     };
@@ -22,83 +22,4 @@ pub(super) fn lower(
             regeneration_forbidden,
         }),
     })
-}
-
-/// CR 120.2a, 400.7, 608.2h: the historical recipient is each candidate's
-/// current controller, and the damage must be from this source incarnation.
-fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    let context = cx.context;
-    let filter = match what {
-        ast::ObjectRef::All(set) => &set.filter,
-        ast::ObjectRef::Each(set) => &set.filter,
-        _ => return referent::board_set(cx, what),
-    };
-    if context != Context::Activated || !source_combat_damage(filter.controller_matches.as_deref())
-    {
-        return referent::board_set(cx, what);
-    }
-    if filter.zone.is_some() {
-        return Err(operand("filter", "controller_matches:zone"));
-    }
-    let mut plain = (**filter).clone();
-    plain.controller_matches = None;
-    let plain = crate::references::copied(filter.as_ref(), plain);
-    let mut filter = cx.permanents(&plain, None)?;
-    filter.0.push(Atom::History {
-        query: Box::new(kir::HistoryQuery {
-            aggregate: kir::HistoryAggregate::Exists {},
-            ..kir::HistoryQuery::count(
-                kir::HistoryWindow::Turn,
-                kir::HistoryEvent::Damage {
-                    source: Pred::source(),
-                    kind: kir::DamageKindFilter::Combat,
-                    candidate: false,
-                },
-                kir::HistoryPlayer::CandidateController,
-            )
-        }),
-        cmp: kir::Cmp::AtLeast,
-        value: Quantity::from(1),
-    });
-    Ok(SetExpr::battlefield(filter))
-}
-
-fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
-    let Some(ast::PlayerFilter {
-        all_of: None,
-        damage_history: Some(history),
-        hand_size: None,
-        life_total: None,
-        counter_constraints: None,
-        controls: None,
-        life_change: None,
-        chose_option: None,
-        cast_history: None,
-        attack_history: None,
-        other_than: None,
-        other: None,
-        attacking_player: None,
-        preceding_action: None,
-        event_results: None,
-        friend_or_foe: None,
-        searched: None,
-        voted_for: None,
-        zone_change_history: None,
-    }) = filter
-    else {
-        return false;
-    };
-    let ast::PlayerFilterDamageHistory {
-        damage,
-        window,
-        role,
-        source,
-    } = history.as_ref();
-    *damage == Some(ast::PlayerFilterDamageHistoryDamage::Combat)
-        && *role == ast::LitRecipient::Recipient
-        && matches!(&**window, ast::PlayerFilterDamageHistoryWindow::During(during)
-            if during.during == ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn)
-        // CR 510.2: combat damage the source dealt this turn, whatever it is now.
-        && matches!(source.as_deref(), Some(ast::PlayerFilterDamageHistorySource::ObjectRef(source))
-            if crate::references::names_source(source))
 }

@@ -264,7 +264,7 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
   // initiative and what may soon end the game, whatever the seat's width, then the cards attached to
   // the player, then the rest; a compact seat's most telling ones before its counters, as fewer fit
   // (PlaySeatTags). The wide skips come after poison and crowns on every seat, so they fold first.
-  const glyph = form === 'stack' && width! < FIT.seatWords;
+  const glyph = form === 'stack' ? width! < FIT.seatWords : narrow && !!forecast;
   const badgeTag = (badge: PlayBadge): PlaySeatTag => ({ key: badge.key, label: `${badge.label}: ${badge.value}`, view: () => {
     const hand = badge.key === 'hand';
     // An icon stands for its counter's name, which stays its label. The viewer's own step on hover where there is room.
@@ -360,11 +360,11 @@ export function PlaySeatView({ seat, onDragSeat, visible = false, width, cells, 
         {below && count}
       </div>
     </div>
-    {forecast ? <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
+    {forecast && <div className={styles.forecast} title={forecast.label} data-lethal={forecast.lethal || undefined}>
       <span className={styles.hidden}>{forecast.label}</span>
       <span aria-hidden="true" className={styles.total}>{forecast.lead && <span className={styles.lead} data-word={/\w/.test(forecast.lead) || undefined}><PlayArrowText text={forecast.lead} /></span>}{forecast.total}</span>
       <span aria-hidden="true" className={styles.note} data-words={forecast.note.includes(' · ') ? undefined : ''}>{forecast.note.includes(' · ') ? forecast.note : forecast.note.split(' ').map((word, i) => <span key={i}>{word}</span>)}</span>
-    </div> : forecast === null && candidate && <div className={styles.forecast} />}
+    </div>}
     <button ref={opened} type="button" className={styles.more} aria-label={`${seat.name}: actions, counters and designations`}
       title="Actions" aria-haspopup="menu" aria-expanded={menu !== null || panel !== null}
       onClick={(e) => { if (panel || menu) { setPanel(null); setMenu(null); return; }

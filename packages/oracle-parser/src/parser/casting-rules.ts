@@ -83,8 +83,6 @@ function parseCastWindow(c: Cursor): CastWindow | null {
 function parseCastCondition(c: Cursor): Condition | null {
   return c.attempt((c): Condition | null => {
     if (c.word("if") === null) return null;
-    if (c.words("you've", "been", "attacked", "this", "step"))
-      return { condition: "was-attacked", who: { player: "you" }, during: "this-step" };
     return parseCondition(c);
   });
 }

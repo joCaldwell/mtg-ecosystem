@@ -1,10 +1,12 @@
 // Atomic condition productions and ConditionGrammar wiring.
 
+import { parsePrintedName } from "./token-names.ts";
 import type { Condition, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { STATUS_WORDS } from "../vocab.ts";
 import { isManaSymbol } from "../symbols.ts";
 import { Cursor } from "./cursor.ts";
 import { parseConditionExpression, type ConditionGrammar } from "./conditions.ts";
+import { parseStatePredicate } from "./condition-state.ts";
 import { parseAttachmentCondition } from "./attachment-conditions.ts";
 import { parsePaidCosts } from "./paid-costs.ts";
 import { parseChosenNameQualifier } from "./choices.ts";
@@ -47,7 +49,10 @@ function parseTargetingAndTurnCondition(c: Cursor): Condition | null {
     if (targeting) return targeting;
     const compared = c.attempt((c): Condition | null => {
       const value = parseAmount(c);
-      if (!value || c.word("is", "are") === null) return null;
+      // "the amount of mana spent to cast it was less than its mana value": what
+      // was paid is a fixed fact of the casting (CR 601.2h), so the past tense
+      // states the same comparison. An object's past power is another question.
+      if (!value || (c.word("is", "are") === null && !(value.amount === "mana-spent" && c.word("was") !== null))) return null;
       // "~'s power is odd": the object's characteristic has that parity, the
       // same test as "with odd power" (zero is even).
       const parity = value.amount === "attribute" && (value.attribute === "power" || value.attribute === "mana-value")
@@ -96,9 +101,6 @@ function parseTargetingAndTurnCondition(c: Cursor): Condition | null {
     });
     if (notCast) return notCast;
     if (c.words("you", "don't")) return { condition: "you-dont" };
-    if (c.words("it's", "your", "turn")) return { condition: "your-turn" };
-    if (c.words("it's", "not", "your", "turn")) return { condition: "not-your-turn" };
-    if (c.words("it", "is", "your", "turn")) return { condition: "your-turn" };
     return null;
 }
 
@@ -128,7 +130,7 @@ function parseControlCondition(c: Cursor): Condition | null {
         const comparison = parseComparison(c);
         if (!comparison || comparison.op === "eq") return null;
         const of = parseFilter(c);
-        return of ? { condition: "control-count", who, of, comparison } : null;
+        return of ? { condition: "compare", value: { amount: "count", who, of }, comparison } : null;
       });
       if (counted) return counted;
       // "the creature with the greatest power or tied for the greatest
@@ -152,6 +154,16 @@ function parseControlCondition(c: Cursor): Condition | null {
         const second = parseObjectRef(c);
         return second && isSingleIndefinite(second) ? second : null;
       }) : null;
+      // "you control artifacts named Crown of Empires and Throne of Empires":
+      // one of each, as no artifact has both names (CR 201.2).
+      const named = what.ref === "each" && what.filter.name?.name === "literal" ? c.attempt((c): Condition | null => {
+        const start = c.pos + 1;
+        const value = c.word("and") !== null ? parsePrintedName(c) : null;
+        if (!value) return null;
+        const one = (filter: ObjectFilter): Condition => ({ condition: "control", who: structuredClone(who), what: { ref: "filter", filter, count: { amount: "fixed", value: 1 } } });
+        return { condition: "all-of", conditions: [one(what.filter), one({ ...structuredClone(what.filter), name: c.mark({ name: "literal", value }, start) })] };
+      }) : null;
+      if (named) return named;
       if (also) return { condition: "all-of", conditions: [{ condition: "control", who, what }, { condition: "control", who: structuredClone(who), what: also }] };
       // "you control a God, a Demigod, or a legendary enchantment": a comma
       // list of indefinites ending in "or" is satisfied by any one of them.
@@ -307,6 +319,8 @@ function parseStatusFilterAndRemainsCondition(c: Cursor): Condition | null {
         if (verb === "was" || verb === "wasn't") time = "previous";
         negate = verb === "isn't" || verb === "wasn't" || c.word("not") !== null;
       }
+      // "Still" only restates that it was so before.
+      if (!negate) c.word("still");
       const wrap = (of: Condition): Condition => negate ? { condition: "not", of } : of;
       // "A creature is attacking you": at least one matching creature attacks that
       // player or permanent (CR 508.1b); the status node carries no defender.
@@ -355,7 +369,7 @@ function parseStatusFilterAndRemainsCondition(c: Cursor): Condition | null {
         return chained && wrap(chained);
       }
       // A predicate may be adjective-only: "isn't legendary", "it's red".
-      const filter = parseColorSetPredicate(c) ?? parseFilter(c) ?? parseFilterExpression(c, true);
+      const filter = parseColorSetPredicate(c) ?? parseFilter(c) ?? (what.ref === "filter" ? parseFilterExpression(c, { predicate: true }) : parseStatePredicate(c, { parseZoneRef }));
       if (!filter) return null;
       const chained = moreStatuses({ condition: "is-filter", what, filter, ...(time ? { time } : {}) });
       return chained && wrap(chained);

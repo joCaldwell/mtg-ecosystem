@@ -72,7 +72,7 @@ fn read_sentence(paths: &AbilityPaths<'_>, path: &str) -> Option<String> {
 pub(super) fn decider_field(
     paths: &AbilityPaths<'_>,
     prior: &str,
-    outcome: ast::PlayerFilterPrecedingAction,
+    outcome: ast::ConditionPrecedingActionOutcome,
 ) -> Option<String> {
     let ast::Sentence {
         condition,
@@ -98,7 +98,7 @@ pub(super) fn decider_field(
         // CR 608.2c: "If C, you may X. If you do, ..." reads X's decision,
         // which a failed C never offered; only "does" reads through it.
         (Some(condition), Some(ast::SentenceConditionKind::If))
-            if (outcome == ast::PlayerFilterPrecedingAction::Performed
+            if (outcome == ast::ConditionPrecedingActionOutcome::Performed
                 || steps
                     .iter()
                     .any(|step| matches!(step, ast::Effect::PlayCard(_))))
@@ -362,10 +362,7 @@ pub(super) fn target_relation(target: &ast::ObjectRefTarget) -> Option<PlayerRel
         .as_deref()
         .filter(|zone| {
             zone.zone == ast::Zone::Graveyard
-                && matches!(
-                    zone.owner.as_deref(),
-                    Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::AnOpponent)
-                )
+                && matches!(zone.owner.as_deref(), Some(ast::ZoneRefOwner::AnOpponent))
         })
         .map(|_| PlayerRelation::Owner)
 }
@@ -430,7 +427,7 @@ pub(super) fn affected_move(
         return None;
     }
     // CR 614.1a: "... and it wasn't cast" asks about the same object.
-    let asked = "/effect/replacement/condition/of/what";
+    let asked = "/effect/replacement/condition/of/of/what/what";
     let first = "/effect/replacement/replace/effects/0/steps/0/what";
     let path = if path == asked { first } else { path };
     if let Some(cast) = cast_with_permission(ability, path) {
@@ -445,7 +442,7 @@ pub(super) fn affected_move(
     match subject {
         ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_) => Some(source()),
         ast::ObjectRef::Filter(_) => {
-            use ast::ObjectFilterZoneChangeHistoryFrom as From;
+            use ast::ObjectRelationZoneChangeFrom as From;
             let event = moved?;
             if path.ends_with("/effects/0/steps/0/what") {
                 return Some(bound_var("/effect/replacement/event/what"));
@@ -573,7 +570,7 @@ impl Walker<'_> {
         path: &str,
         quantity: &ast::AmountVariant,
     ) -> Proof<Option<String>> {
-        use ast::PlayerFilterLifeChangeChange::{Gained, Lost};
+        use ast::AmountVariantLifeChangeChange::{Gained, Lost};
         use ast::{AmountVariant as Q, ReplacementEventVariant4Event as Life, Trigger};
         let (scope, step): (_, &dyn Fn(&ast::Effect) -> bool) = match quantity {
             Q::Damage(damage) => (damage.scope, &|step| matches!(step, ast::Effect::Damage(_))),
@@ -599,7 +596,7 @@ impl Walker<'_> {
             }
             (Some(Trigger::DealsDamage(_)), Q::Damage(_)) => true,
             _ => false,
-        } && scope == ast::AmountVariantLifeChangeScope::Contextual;
+        } && scope == ast::ObjectRelationEventResultScope::Contextual;
         // CR 603.7c: a delayed trigger's own instructions are what it reads.
         let block = match body {
             "" => mode_split(path).0,
@@ -796,7 +793,7 @@ impl Walker<'_> {
                         .condition
                         .as_deref()
                         .and_then(super::super::control::decision_read)
-                        == Some((None, ast::PlayerFilterPrecedingAction::Performed))
+                        == Some((None, ast::ConditionPrecedingActionOutcome::Performed))
             })
     }
 

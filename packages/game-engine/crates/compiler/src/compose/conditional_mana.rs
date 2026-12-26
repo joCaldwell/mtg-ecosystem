@@ -120,13 +120,7 @@ pub(super) fn lower(
             return Err(reject());
         }
     }
-    let condition = if land_played(condition) {
-        // CR 305.1: "if you played a land this turn".
-        if player(&format!("{path}/who"))? != Some(PlayerExpr::you(Context::Activated)) {
-            return Err(reject());
-        }
-        kir::Cond::lands_played()
-    } else if linked_exile::read_exists(condition) {
+    let condition = if linked_exile::read_exists(condition) {
         // CR 607.2a: "if a card is exiled with this land".
         kir::Cond::Exists {
             set: kir::SetExpr::linked(kir::Pred::default()),
@@ -139,27 +133,4 @@ pub(super) fn lower(
         production: replacement,
     }));
     Ok(Some(ability))
-}
-
-/// "if you played a land this turn": at least one land play by the
-/// activator this turn.
-fn land_played(condition: &ast::Condition) -> bool {
-    let ast::Condition::PlayerActionHistory(history) = condition else {
-        return false;
-    };
-    let ast::ConditionPlayerActionHistory {
-        who,
-        action,
-        comparison,
-        during,
-    } = history.as_ref();
-    matches!(who.as_ref(), ast::PlayerRef::You(_))
-        && matches!(
-            action.as_ref(),
-            ast::PlayerHistoryAction::Variant2(action)
-                if action.action == ast::PlayerHistoryActionVariant2Action::PlayLand
-        )
-        && comparison.op == ast::ComparisonOp::Ge
-        && matches!(comparison.value.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
-        && *during == ast::ConditionLifeChangeDuring::ThisTurn
 }

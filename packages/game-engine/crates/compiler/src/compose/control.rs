@@ -44,7 +44,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ast::PlayerFilterPrecedingAction as Outcome;
+use ast::ConditionPrecedingActionOutcome as Outcome;
 use kir::{Cmp, Cond, Node, Ref};
 use resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 

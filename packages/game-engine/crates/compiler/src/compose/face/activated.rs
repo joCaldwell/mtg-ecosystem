@@ -62,7 +62,11 @@ pub(super) fn lower_spell_block(
     lower_spell_program(effects, branch(false), face, block, &site, program)?;
     if let Some(program) = paid {
         // Each program reads its own steps' results.
-        let _references = crate::references::install(block.installed, block.refs);
+        let _references = crate::references::install(
+            block.installed,
+            block.refs,
+            &face.result.lines[block.block].node_starts,
+        );
         lower_spell_program(effects, branch(true), face, block, &site, program)?;
     }
     Ok(false)

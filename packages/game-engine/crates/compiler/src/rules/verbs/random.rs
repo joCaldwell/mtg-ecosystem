@@ -213,7 +213,7 @@ pub(super) fn pick(
         return Err(reject_pick("unlowered"));
     };
     reads_only(s, &["what"])?;
-    let ast::AmountCounterCountOn::ObjectRef(what) = pick.what.as_ref() else {
+    let ast::ConditionTargetsTarget::ObjectRef(what) = pick.what.as_ref() else {
         return Err(reject_pick("object"));
     };
     let ast::ObjectRef::Filter(selection) = what.as_ref() else {

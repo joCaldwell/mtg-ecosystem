@@ -298,7 +298,7 @@ export interface KeywordInstance {
  * zones are the keyword's rule and are not repeated in `filter`. `count` is
  * exact, or a chosen number with a minimum ("one or more"). Several listed
  * descriptions are met by that many different objects. */
-export interface CraftMaterial { count: Amount; filter: ObjectFilter; groupConstraints?: GroupConstraint[] }
+export interface CraftMaterial { count: Amount; filter: ObjectFilter; groupConstraints?: Compared[] }
 
 /** CR 702.139a-b: what the owner's starting deck (after sideboard cards are
  * set aside) must fulfil before the game for this card to be their companion.
@@ -308,7 +308,7 @@ export interface CraftMaterial { count: Amount; filter: ObjectFilter; groupConst
  * constraint (all different names, or one card type common to all). */
 export type CompanionCondition =
   | { deck: "each"; of: ObjectFilter; matches: ObjectFilter }
-  | { deck: "group"; of: ObjectFilter; constraint: GroupConstraint };
+  | { deck: "group"; of: ObjectFilter; constraint: Compared };
 
 export type ProtectionScope =
   /** The fresh color fixed by another modifier of this same effect (CR 611.2d). */
@@ -1217,9 +1217,9 @@ export type Effect = EffectBase &
     | { effect: "sacrifice"; who: PlayerRef; what: ObjectRef; chosenBy?: PlayerRef }
     | { effect: "discard"; who: PlayerRef; what: ObjectRef | "hand"; random?: boolean }
     | { effect: "mill"; who: PlayerRef; amount: Amount;
-        /** CR 105.2, 608.2c, 701.17a: check the two cards from this iteration
-         * only. Repeat the mill on the same player while they share a color. */
-        repeatWhile?: { from: "last-iteration"; condition: "two-cards-share-color" } }
+        /** CR 608.2c, 701.17a: repeat the mill on the same player while the cards
+         * of the iteration just made compare this way with each other. */
+        repeatWhile?: { from: "last-iteration"; compared: Compared } }
     | { effect: "scry" | "surveil"; amount: Amount; who?: PlayerRef }
     /** CR 701.29a: `who` looks at the top `amount` cards of an opponent's library
      * (the opponent is chosen as it is performed) and rearranges them. */
@@ -2737,72 +2737,19 @@ export interface ReplacementInstruction {
 // Conditions & durations
 // ---------------------------------------------------------------------------
 
-/** A completed movement by the stated actor, within the referenced resolving
- * instruction sequence. This is not a current-zone test, a new choice, or
- * the choice to pay an optional resolution cost (CR118.12, 608.2c/i, 609.3).
- * Definite descriptions need an antecedent; filters query historical moved
- * objects, with their characteristics at the event. */
-export type PutActionSubject =
-  | { match: "object"; what: ObjectRef }
-  | { match: "definite-description"; filter: ObjectFilter }
-  | { match: "filter"; filter: ObjectFilter; comparison: Comparison };
-
 export type Condition =
   /** CR 601.2a/e, 601.3e: compare the resulting proposed spell to the spell
    * that caused the trigger, with the chosen face and casting choices. */
   | { condition: "proposed-spell-matches-trigger-mana-value"; triggerSpell: { ref: "trigger-event-object"; event: "cast" } }
   /** CR 508.5: identity of the defender relative to the triggering attacker. */
   | { condition: "is-defending-player"; who: PlayerRef }
-  | { condition: "put-action-history"; who: PlayerRef; subject: PutActionSubject; to: ZoneRef; scope: "contextual" | "this-way" }
   /** The currently occurring phase, not the phase in which a spell was
    * cast. Ordinals count only matching phases of this turn (CR505.1b). */
   | { condition: "current-phase"; phase: "main" | "combat"; whose?: PlayerRef; ordinal?: number }
   | { condition: "damage-prevented"; source?: ObjectFilter }
   | { condition: "dice-result"; roll: { roll: "contextual" }; who?: PlayerRef; test: DiceResultTest; quantifier: "single" | "any" }
-  /** The referenced search happened in this resolving instruction sequence;
-   * whether it found a card is independent (CR 701.23b-d). */
-  | { condition: "searched-zone"; who: PlayerRef; zone: ZoneRef; scope: "this-way" }
-  /** CR 508.4: having attacked requires declaring an attacker; merely
-   * controlling a creature put onto the battlefield attacking is insufficient. */
-  | { condition: "attacked"; who: PlayerRef; during: "this-turn" | "this-combat"; with?: ObjectFilter;
-      /** "attacked with three or more creatures": how many different creatures
-       * matching `with` were declared as attackers in the window (CR 508.1a). */
-      count?: Comparison;
-      /** "attacked with creatures with total power 6 or greater": the
-       * creatures `who` attacked with in the window (matching `with`), taken
-       * together, satisfy these; signed values add (CR 107.1b). */
-      groupConstraints?: GroupConstraint[] }
-  /** Passive counterpart: a creature was declared as an attacker against
-   * this player during the current step (CR 508.1b). The printed text does
-   * not say whether an attack on the player's planeswalker or battle
-   * qualifies; this node asserts only the printed predicate. */
-  | { condition: "was-attacked"; who: PlayerRef; during: "this-step" }
-  /** Historical declared combat actions, distinct from current attacking or
-   * blocking status. Shared-subject alternatives use explicit any-of nodes. */
-  /** "was-blocked": it became a blocked creature (CR 509.1h), whether or
-   * not it is still blocked or its blockers remain in combat. */
-  | { condition: "combat-action-history"; what: ObjectRef; action: "attacked" | "blocked" | "was-blocked";
-      /** `{ lastTurnOf }` is that player's own most recent previous turn
-       * ("during your last turn"), not simply the turn before this one
-       * (CR 800.4i uses "their last turn" this way). */
-      during: "this-turn" | "this-combat" | { lastTurnOf: PlayerRef } }
-  /** CR 400.7d: an entering permanent can ask about its originating spell.
-   * when tests the casting event's phase, never the current resolving phase. */
-  | { condition: "was-cast"; what: ObjectRef; by?: PlayerRef; from?: ZoneRef;
-      /** Cast from any zone except this one ("from anywhere other than your hand"). */
-      notFrom?: ZoneRef; when?: { phase: PhaseName; whose: PlayerRef } }
-  /** Actual damage events, not life lost or damage still marked. Singular
-   * source/recipient descriptions instantiate one matching object/player;
-   * total sums matching damage over the period for those same referents. */
-  | { condition: "damage-history"; source?: ObjectRef; to?: ObjectRef | PlayerRef;
-      damage?: "combat" | "noncombat"; quantity: "positive-event" | "total";
-      comparison: Comparison;
-      /** "was dealt excess damage": only damage events that dealt the
-       * recipient excess damage (CR 120.10) qualify. */
-      excess?: true;
-      /** object-lifetime ("hasn't dealt damage yet"): since the source became
-       * this object; a zone change makes a new object with no history (400.7). */
-      during: "this-turn" | "this-combat" | "last-turn" | "object-lifetime" }
+  /** What happened over the stated period, as `of` describes it. */
+  | { condition: "happened"; of: Happened }
   /** Mana actually spent, never the spell's cost or mana value (CR 609.4b).
    * Snow is a source quality rather than a mana color/type (CR 107.4h).
    * source is evaluated when that mana was produced (CR 106.3). */
@@ -2816,23 +2763,9 @@ export type Condition =
    * describes the creature it is paired with. A creature is paired with at
    * most one other (702.95d) and unpairing follows 702.95e. */
   | { condition: "paired"; what: ObjectRef; with: ObjectFilter }
-  /** Each qualifying object movement counts separately. Filters and control
-   * are evaluated at that movement, not using the object's current state.
-   * A dies history is battlefield -> graveyard (CR 700.4). */
-  | { condition: "zone-change-history";
-      event: "dies" | "enters" | "leaves-battlefield" | "leaves-zone" | "put-into-zone";
-      subject: { match: "filter"; filter: ObjectFilter; comparison: Comparison } | { match: "object"; what: ObjectRef };
-      from?: ZoneRef | "anywhere"; to?: ZoneRef; controllerAtMove?: PlayerRef; during: "this-turn" | "this-combat" | "last-turn" }
-  /** CR 603.6a, 400.7: the zone this permanent moved to the battlefield from
-   * in the entry event that made it this object. It is never where the object
-   * is now, and a resolved permanent spell entered from the stack whatever
-   * zone it was cast from (that is `was-cast`). */
-  | { condition: "entered-from"; what: ObjectRef; from: ZoneRef }
   | { condition: "targets"; what: ObjectRef; target: ObjectRef | PlayerRef }
-  | { condition: "characteristic-relation"; what: ObjectRef; test: CharacteristicRelation }
+  | { condition: "compared"; what: ObjectRef; is: Compared }
   | { condition: "compare"; value: Amount; comparison: Comparison }
-  /** Compare the identified object with every other member, excluding its own incarnation. */
-  | { condition: "strict-attribute-extremum"; what: ObjectRef; attribute: "power" | "toughness"; extremum: "maximum" | "minimum"; among: ObjectFilter }
   /** Quantified players retain their quantifier: an opponent is existential,
    * while each player is tested independently, never a combined counter sum. */
   | { condition: "player-counters"; who: PlayerRef; counter: CounterSpec | "any"; comparison: Comparison }
@@ -2864,47 +2797,25 @@ export type Condition =
    * counting the current one; a copy counts as the same ability (CR
    * 707.10b). True when that count is any listed ordinal. */
   | { condition: "ability-resolution-ordinal"; ordinals: number[]; during: "this-turn" }
-  /** CR 603.4: the event that triggered this ability is the first event
-   * matching `event` during the period; any earlier matching event, whatever
-   * caused it, makes this false. */
-  | { condition: "first-event"; event: Trigger; during: "this-turn" }
   /** Activations of this same ability of this source during the period,
    * including the one resolving (CR 602.2). */
   | { condition: "ability-activation-count"; comparison: Comparison; during: "this-turn" }
-  /** Gross life gained/lost over the period, not a net life-total change. */
-  | { condition: "life-change"; who: PlayerRef; change: "gained" | "lost"; comparison: Comparison; during: "this-turn" | "last-turn" }
-  /** Completed actions by one matching player during the period. The
-   * comparison counts objects (sacrifice, discard, draw, create-token,
-   * cycle) or occurrences (the rest). Filters describe each object as the
-   * action happened, not its current state (CR 608.2i). */
-  | { condition: "player-action-history"; who: PlayerRef; action: PlayerHistoryAction; comparison: Comparison;
-      during: "this-turn" | "last-turn" }
-  /** CR 601.2i, 400.7d: `what` (a spell, or the permanent it became) is the
-   * `ordinal`-th spell matching `of` that `who` cast during the period,
-   * counting spells as they were cast; copies are not cast (707.10). */
-  | { condition: "cast-ordinal"; what: ObjectRef; who: PlayerRef; of: ObjectFilter; ordinal: number; during: "this-turn" }
-  | { condition: "cast-count"; who: PlayerRef | "all-players-combined"; what: ObjectFilter; comparison: Comparison; during: "this-turn" | "last-turn" | "this-game"; from?: ZoneRef }
   /** time "previous" is the referenced object's last existence before the
    * instruction just applied to it moved or destroyed it (CR 608.2h). */
   | { condition: "control"; who: PlayerRef; what: ObjectRef; time?: "previous";
       /** "if you controlled a Faerie as you cast this spell": control at that moment. */
       asOf?: AnnouncementTime }
-  | { condition: "control-count"; who: PlayerRef; of: ObjectFilter; comparison: Comparison }
   /** The same quantity measured for two player operands. Each operand keeps
    * its printed quantifier: an opponent / a player is existential, each
    * opponent / each other player universal. Every pair is compared
    * separately; quantities of several players are never summed. */
   | { condition: "player-comparison"; who: PlayerRef; quantity: PlayerQuantity; op: "gt" | "lt";
       than: PlayerRef | { player: "each-other-player" } }
-  /** CR 102.2–102.3: how many opponents this player currently has; players
-   * who have left the game are no longer opponents. Players are counted,
-   * never the objects they control. */
-  | { condition: "opponent-count"; who: PlayerRef; comparison: Comparison }
   /** There exists a subset of the controlled eligible objects of at least
    * minimum size satisfying all group constraints. This makes no choice and
    * need not include every controlled object. Names obey CR201.2b, including
    * objects with multiple names and nameless objects. */
-  | { condition: "controls-subset"; who: PlayerRef; of: ObjectFilter; minimum: Amount; groupConstraints: GroupConstraint[] }
+  | { condition: "controls-subset"; who: PlayerRef; of: ObjectFilter; minimum: Amount; groupConstraints: Compared[] }
   /** CR 701.38: the result of the preceding vote. "more" is strictly more
    * votes than the other choice; "most" is strictly the most votes;
    * "-or-tied" also holds when the vote is tied (for "more": "or the vote is
@@ -2957,10 +2868,8 @@ export type Condition =
    * An object counts toward each of its colors (CR 105.2). */
   | { condition: "most-common-color"; color: Color; among: ObjectRef; ties: "included" | "excluded" }
   | { condition: "life-total"; who: PlayerRef; comparison: Comparison }
-  | { condition: "your-turn" }
-  | { condition: "not-your-turn" }
   /** The active player is one of the stated players (CR 102.1). */
-  | { condition: "turn-of"; who: PlayerRef }
+  | { condition: "turn"; who: PlayerRef }
   /** Monarch (CR 726) and the initiative (727) have at most one holder; any
    * number of players can have the city's blessing (702.131c). `a-player`
    * asks whether any player currently holds the designation. */
@@ -2970,8 +2879,6 @@ export type Condition =
   | { condition: "day-night"; state: "day" | "night" | "neither" }
   /** CR 309.7: this player has completed at least one dungeon this game. */
   | { condition: "completed-dungeon"; who: PlayerRef }
-  /** CR 700.8c: four creatures in that player's party. */
-  | { condition: "full-party"; who: PlayerRef }
   | { condition: "remains"; what: ObjectRef; zone: ZoneRef }
   /** CR 404.2: a graveyard keeps its order. `what` is in that one
    * graveyard and the cards above it there satisfy `above`: "directly", the
@@ -2979,7 +2886,6 @@ export type Condition =
    * anywhere above it is compared. False when `what` is not in it. */
   | { condition: "graveyard-position"; what: ObjectRef; graveyard: ZoneRef;
       above: { match: "directly"; filter: ObjectFilter } | { match: "count"; filter: ObjectFilter; comparison: Comparison } }
-  | { condition: "cards-in-hand"; who: PlayerRef; comparison: Comparison }
   /** How many creatures of the enclosing player-attacks trigger's
    * declaration have one of `defenders`. "declared": "if they attacked you",
    * "none of those creatures attacked you", as declared (CR 508.6).
@@ -2992,11 +2898,6 @@ export type Condition =
    * directly preceding one; it is neither a new instruction nor a fresh
    * test of whether the action is possible now. */
   | { condition: "restated-action-unable"; who: PlayerRef; action: { action: "sacrifice"; what: ObjectRef } }
-  /** "that player attacked you during their last turn": `who` declared an
-   * attacker attacking the player `defending` itself, not a planeswalker or
-   * battle (CR 506.3, 508.1b), during `who`'s own most recent turn (CR 800.4i
-   * uses "their last turn" this way). */
-  | { condition: "attacked-player"; who: PlayerRef; defending: PlayerRef; during: "own-last-turn" }
   /** "if it isn't being declared as an attacker": `what` became tapped as
    * part of the attack declaration in progress (CR 508.1f), not otherwise. */
   | { condition: "being-declared-attacker"; what: ObjectRef };
@@ -3018,19 +2919,92 @@ export type PlayerQuantity =
   | { quantity: "cards-in-hand" }
   | { quantity: "life-total" };
 
-/** CR 701.21 (sacrifice), 701.9 (discard), 121 (draw), 111 (tokens),
- * 702.29 (cycle), 305 (land plays), 700.13 (crimes), 701.22/701.25. */
-export type PlayerHistoryAction =
-  | { action: "sacrifice" | "discard" | "create-token" | "cycle"; what: ObjectFilter }
-  /** CR 602.2: activating a matching ability (counted per activation);
-   * mana abilities included unless the filter excludes them (605.3a). */
-  | { action: "activate"; what: ObjectFilter }
-  | { action: "draw" | "play-land" | "commit-crime" | "scry" | "surveil" }
-  /** CR 122.6: counters this player put on a matching recipient, including
-   * counters a permanent was given as it entered. The comparison counts
-   * counters; a filter recipient is matched as each counter was put. */
-  | { action: "put-counters"; counter: CounterSpec | "any";
-      on: { match: "object"; what: ObjectRef } | { match: "filter"; filter: ObjectFilter } };
+/** What someone or something did, or had done to it. "die" is put into a
+ * graveyard from the battlefield (CR 700.4), "become-blocked" is 509.1h, "warp"
+ * a cast for the warp cost (702.185c). "occur" is the triggering event itself,
+ * described by `event`. */
+export type HappenedAct =
+  | "attack" | "block" | "become-blocked" | "deal-damage"
+  | "die" | "enter" | "leave-battlefield" | "leave-zone" | "put-into-zone"
+  | "cast" | "warp" | "gain-life" | "lose-life" | "pay-or-lose-energy"
+  | "sacrifice" | "discard" | "create-token" | "cycle" | "activate" | "draw"
+  | "play-land" | "commit-crime" | "scry" | "surveil" | "search" | "put-counters" | "occur";
+
+/** When it happened. "own-last-turn" is `who`'s own most recent previous turn
+ * (CR 800.4i), `lastTurnOf` that of the stated player; neither is "last turn",
+ * the turn before this one. "object-lifetime" ("hasn't dealt damage yet") runs
+ * since the thing became this object (400.7). "own-entry" and "own-cast" are
+ * the entry or cast that made the object what it is (400.7d, 603.6a);
+ * `entryOf` is that entry of the stated object. */
+export type HappenedPeriod = "this-turn" | "last-turn" | "this-combat" | "this-step" | "this-game"
+  | "own-last-turn" | "object-lifetime" | "own-entry" | "own-cast"
+  | { lastTurnOf: PlayerRef } | { entryOf: ObjectRef };
+
+/** A participant. "candidate" is the object or player the enclosing filter
+ * describes. "filter" is some matching object, as it was then; it chooses
+ * nothing. "any-of" ("by ~ or a Dragon") is any one of a printed list. */
+export type HappenedThing =
+  | { match: "candidate" }
+  | { match: "player"; who: PlayerRef }
+  | { match: "object"; what: ObjectRef | { ref: "affected-object" } }
+  | { match: "filter"; filter: ObjectFilter }
+  /** "the card": the one an earlier instruction named, by its description. */
+  | { match: "definite-description"; filter: ObjectFilter }
+  | { match: "any-of"; things: HappenedThing[] };
+
+/** A look back at what happened (CR 608.2i): completed events, each with its
+ * participants as they were then, never the present state. Only what is printed
+ * is recorded; an absent participant is anyone or anything. */
+export interface Happened {
+  act: HappenedAct;
+  during?: HappenedPeriod;
+  /** Only as an earlier instruction of this same resolution did it (608.2c),
+   * after replacements and impossibility (609.3, 614.6). "contextual": "if you
+   * don't put the card into your hand", which names no instruction. */
+  scope?: "this-way" | "contextual";
+  /** Who did it, or whose life or energy changed. A quantified player keeps
+   * its quantifier in a condition: "an opponent" is some one of them. Absent
+   * is the passive that names nobody: everyone's together. */
+  who?: PlayerRef | "candidate";
+  /** What did it, for the acts of objects; else what it was done to. */
+  what?: HappenedThing;
+  /** The other participant: the damage's recipient, the attacked player, the
+   * blocked or blocking creature, or what the counters were put on. */
+  other?: { role: "recipient" | "defender" | "attacker" | "blocker" | "holder"; thing: HappenedThing };
+  /** Who controlled the moving object as it moved, or a damage source as it
+   * dealt the damage. */
+  under?: PlayerRef | "candidate";
+  from?: ZoneRef | "anywhere";
+  /** "from anywhere other than your hand". */
+  notFrom?: ZoneRef;
+  to?: ZoneRef;
+  /** The zone searched, whether or not a card was found (CR 701.23a-b). */
+  zone?: ZoneRef;
+  /** The phase and whose turn a spell was cast in, never the present one. */
+  when?: { phase: PhaseName; whose: PlayerRef };
+  damage?: "combat" | "noncombat";
+  /** Only damage beyond lethal damage, loyalty or defense (CR 120.10). */
+  excess?: true;
+  counter?: CounterSpec | "any";
+  /** What is compared or counted. Absent counts the things it was done to, or
+   * the occurrences where there are none. "amount": life, damage, energy or
+   * counters, summed. "attackers" and "defenders": different creatures, or
+   * different players, however often they attacked or were attacked (CR 508.1).
+   * "mana-value": summed over the spells as cast (202.3e). */
+  measure?: "amount" | "attackers" | "defenders" | "mana-value";
+  /** Absent in a condition or filter: it happened at all. */
+  comparison?: Comparison;
+  /** "with creatures with total power 6 or greater": the attackers together. */
+  groupConstraints?: Compared[];
+  /** "the second creature spell you cast this turn": `what` is that one among
+   * the matching spells, counted as cast (CR 601.2i). */
+  ordinal?: { nth: number; among: ObjectFilter };
+  /** "other spells": this one left out of the sum. */
+  excluding?: ObjectRef;
+  /** "the first time ...": the event that triggered this ability is the first
+   * of its kind in the period (CR 603.4); no later one changes that. */
+  event?: Trigger;
+}
 
 export type Duration =
   | { duration: "end-of-turn" }
@@ -3213,46 +3187,24 @@ export type PlayerRef =
    * player met going that way. */
   | { player: "in-direction"; seat: "next-player" | "nearest-opponent"; direction: SeatDirectionRef };
 
-/** Existence of a positive actual damage event involving the candidate,
- * never damage currently marked or life lost (CR 120.3/7). Query operands
- * constrain the historical counterpart; they do not choose new participants.
- * Historical source incarnation/controller binding is a separate obligation. */
-export type DamageHistoryPredicate = {
-  damage?: "combat" | "noncombat";
-  window: { during: "this-turn" | "this-combat" } | { event: "this-way" };
-} & (
-  /** A printed list of sources ("by ~ or a Dragon") admits damage from any
-   * one of them. */
-  | { role: "recipient"; source?: ObjectRef | ObjectRef[] }
-  | { role: "source"; to?: ObjectRef | PlayerRef }
-);
-
 /** Restrictions are conjunctive. Each candidate player supplies the subject
  * of hand/life/control predicates; no shared player is picked for a set. */
 export interface PlayerFilter {
   allOf?: PlayerFilter[];
-  damageHistory?: Extract<DamageHistoryPredicate, { role: "recipient" }>;
+  /** What each candidate did, or had done to them; every entry holds. */
+  happened?: Happened[];
+  /** "Being attacked", "you're attacking": attacked at the moment, by that
+   * player's creatures if stated (CR 506.3). */
+  beingAttacked?: { by?: PlayerRef };
   handSize?: Comparison;
   lifeTotal?: Comparison;
   /** Each candidate player's counters are counted independently (CR 122.1). */
   counterConstraints?: { counter: CounterSpec | "any"; comparison: Comparison }[];
   controls?: { filter: ObjectFilter; comparison: Comparison };
-  /** The candidate gained or lost any life during the period (CR 119.3):
-   * at least one such event, of any size and from any cause, damage and
-   * life payments included; a net change of life total is irrelevant. */
-  lifeChange?: { change: "gained" | "lost"; during: "this-turn"; comparison?: Comparison };
   /** "Players who chose war": the candidate's own choice in the named-option
    * choice of this object's linked ability was this printed option (CR
    * 607.2d). A player who made no such choice did not choose it. */
   choseOption?: { option: string };
-  /** "Who cast a spell this turn": the candidate cast at least one spell
-   * matching `what` during the period (CR 601.2i). */
-  castHistory?: { what: ObjectFilter; during: "this-turn" };
-  /** "Who attacked with a creature this turn": the candidate declared at
-   * least one creature matching `with` as an attacker during the period;
-   * a creature put onto the battlefield attacking was not declared (CR
-   * 508.1, 508.4). */
-  attackHistory?: { with: ObjectFilter; during: "this-turn" };
   otherThan?: PlayerRef;
   /** Unresolved lexical "other" ("each other player", "each other
    * opponent"): every candidate except one contrasted player the wording
@@ -3273,35 +3225,14 @@ export interface PlayerFilter {
    * `of` carries the event-result relation without an actor; the candidate
    * is its actor. A negated existential is a count of zero. */
   eventResults?: { of: ObjectFilter; comparison: Comparison };
-  /** "who had two or more lands enter the battlefield under their control
-   * this turn": the candidate controlled each counted object as it moved. */
-  zoneChangeHistory?: Omit<Extract<Condition, { condition: "zone-change-history" }>, "condition" | "controllerAtMove">;
   /** "Each friend" / "each foe": the candidate received this label from the
    * preceding choose-friend-or-foe instruction of the same ability. */
   friendOrFoe?: "friend" | "foe";
-  /** "Who searched their library this way": the candidate searched that zone
-   * (`their`: the candidate's own) in the search instruction earlier in this
-   * resolution, whether or not they found a card (CR 701.23a-b); the player
-   * counterpart of the searched-zone condition. */
-  searched?: { zone: ZoneRef; scope: "this-way" };
   /** "Who voted for a choice you voted for / didn't vote for": in the vote
    * just finished (CR 701.38a), the candidate voted for at least one choice
    * that `as` did (`same`) or did not (`!same`) vote for. */
   votedFor?: { as: PlayerRef; same: boolean };
 }
-
-/** Conjunctive restrictions on the complete selected group. These never
- * restrict a single candidate independently. Different names uses CR201.2b:
- * every object has at least one name and no pair shares a name. Sums include
- * signed values (CR107.1b); zero selected objects have an empty sum of zero. */
-export type GroupConstraint =
-  | { constraint: "shared-value"; characteristic: SharedCharacteristic }
-  | { constraint: "attribute-sum"; attribute: "power" | "toughness" | "mana-value"; comparison: Comparison }
-  /** "controlled by the same player": one player controls every selected
-   * object. With "controlled by different players" (pairwise-different
-   * "controller") no player controls two of them (CR 108.4). */
-  | { constraint: "same-controller" }
-  | { constraint: "pairwise-different"; property: "name" | "power" | "mana-value" | "controller" };
 
 /** A separately counted, untargeted card-extraction slot. A fixed count is
  * not weakened to up-to by hidden-zone search's failure-to-find rule. */
@@ -3309,7 +3240,7 @@ export interface CardExtractionSlot {
   filter: ObjectFilter;
   count: Amount;
   upTo?: boolean;
-  groupConstraints?: GroupConstraint[];
+  groupConstraints?: Compared[];
 }
 
 export type ObjectRef =
@@ -3352,7 +3283,7 @@ export type ObjectRef =
    * As a trigger's subject ("whenever either of those creatures deals …") it
    * matches any one member of the pool that performs the event, like "a
    * creature you control" with count 1. */
-  | { ref: "from-pool"; pool: ObjectRef; count: Amount; upTo?: true; groupConstraints?: GroupConstraint[]; random?: true }
+  | { ref: "from-pool"; pool: ObjectRef; count: Amount; upTo?: true; groupConstraints?: Compared[]; random?: true }
   /** Distinct card allocations for search/reveal/move instructions, e.g.
    * "a creature card and/or an enchantment card". This is not a filter OR
    * under one count, nor reusable representative roles (Tragic Arrogance).
@@ -3365,7 +3296,7 @@ export type ObjectRef =
    * choice"): that player, not the controller, chooses this target as the
    * spell or ability is put on the stack (CR 601.2c, 603.3d); it is still a
    * target of that spell or ability. "their" stays the pronoun `they`. */
-  | ({ ref: "target"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: GroupConstraint[]; random?: true; chosenBy?: PlayerRef } & TargetSelection)
+  | ({ ref: "target"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: Compared[]; random?: true; chosenBy?: PlayerRef } & TargetSelection)
   /** CR 115.4: "any target", "another target", "two targets". `other` is the
    * unresolved lexical contrast, exactly as ObjectFilter.other. */
   /** `excluding` ("any target that isn't a Dragon"): an object matching it
@@ -3399,7 +3330,7 @@ export type ObjectRef =
   | { ref: "all"; filter: ObjectFilter }
   /** `random`: the game selects the stated number at random from the matching
    * objects ("a card at random from your hand"); no player chooses. */
-  | { ref: "filter"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: GroupConstraint[]; random?: true } // "a creature", "up to seven lands"
+  | { ref: "filter"; filter: ObjectFilter; count: Amount; upTo?: boolean; groupConstraints?: Compared[]; random?: true } // "a creature", "up to seven lands"
   /** CR 702.55b: the object targeted by this card's haunt ability ("the
    * creature it haunts", "the creature this card haunts"), whether or not it
    * still is a creature; never a description of haunted creatures in general. */
@@ -3431,11 +3362,9 @@ export type ObjectRelation = {
    * "choose" ("each permanent chosen this way", only with "this-way"): the
    * objects the preceding "choose" instructions of this ability selected
    * (resolution choices, CR 608.2d, or "choose target …" declarations,
-   * 601.2c), by whichever players chose; never a fresh choice.
-   * "this-turn" ("each opponent who drew two or more cards this turn"): every
-   * such event of the turn so far, not one instruction's (CR 608.2i). */
+   * 601.2c), by whichever players chose; never a fresh choice. */
   | { relation: "event-result"; event: "exile" | "sacrifice" | "discard" | "reveal" | "destroy"
-      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" | "this-turn" }
+      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" }
   /** A completed move into the stated zone ("put into your graveyard from
    * the battlefield this turn", "returned to your hand this way", "exiled
    * from their hand this way": to exile, with that origin). Each move
@@ -3496,32 +3425,50 @@ export type CharacteristicOperand =
    * "it" in "for each other creature that shares a creature type with it"
    * (CR 611.3a). */
   | { operand: "object"; what: ObjectRef | { ref: "affected-object" } }
-  | { operand: "matching-set"; filter: ObjectFilter; quantifier: "any" | "every" };
-export type CharacteristicRelation =
-  | { relation: "shared-value"; characteristic: SharedCharacteristic; with: CharacteristicOperand;
+  | { operand: "matching-set"; filter: ObjectFilter; quantifier: "any" | "every" }
+  /** The other members of the group being picked, counted or tested. They
+   * share one value common to all of them; they differ pair by pair. */
+  | { operand: "each-other" }
+  /** An object the words leave out ("with the same controller", "with the
+   * same name"): one named earlier, which has to be found and is never
+   * assumed to be the source. */
+  | { operand: "unstated" };
+
+/** How one thing compares with others, or the members of a group with each
+ * other. As a restriction on a picked group (`groupConstraints`) it holds for
+ * the complete group and never restricts one candidate by itself; an empty
+ * group satisfies it (CR 601.2c, 608.2d). */
+export type Compared =
+  /** At least one value in common (CR 105.2, 201.2a, 205). Same controller:
+   * CR 108.4. */
+  | { compared: "shares"; characteristic: SharedCharacteristic | "controller"; with: CharacteristicOperand;
       /** "shares one of those types with it": only the card types listed in
        * the nearest preceding type list count as shared; that list is not
        * resolved here, like a pronoun's antecedent. */
       among?: "those-types" }
-  /** Candidate must have a name and share none with the compared object(s).
-   * This is NOT the negation of shared-name for a nameless candidate. */
-  | { relation: "different-name"; from: CharacteristicOperand }
-  | { relation: "not"; of: CharacteristicRelation };
+  /** Each has a value and they have none in common. For names this is NOT the
+   * negation of sharing one: a nameless object neither shares a name nor has
+   * a different one (CR 201.2b-c). */
+  | { compared: "differs"; characteristic: "name" | "power" | "mana-value" | "controller"; with: CharacteristicOperand }
+  /** "with greater power", "with equal or lesser mana value": against the same
+   * attribute of an unstated standard (CR 208.1, 202.3). */
+  | { compared: "ranks"; attribute: "power" | "toughness" | "mana-value"; op: "gt" | "lt" | "ge" | "le" }
+  /** Strictly more, or less, than every other member; a tie fails. */
+  | { compared: "extremum"; attribute: "power" | "toughness" | "mana-value"; extremum: "maximum" | "minimum"; among: ObjectFilter }
+  /** A group's sum; it includes signed values (CR 107.1b). */
+  | { compared: "total"; attribute: "power" | "toughness" | "mana-value"; comparison: Comparison }
+  | { compared: "not"; of: Compared };
 
 export interface ObjectFilter {
-  characteristicRelations?: CharacteristicRelation[];
+  /** How it compares with other things; every entry holds. A comparison with
+   * a stated number is in `properties`. */
+  compared?: Compared[];
   allOf?: ObjectFilter[];
-  damageHistory?: DamageHistoryPredicate;
-  /** The object itself made this zone change in the window; the fields are
-   * those of the zone-change-history condition, and the other parts of the
-   * filter and `controllerAtMove` describe it as it moved (CR 608.2i).
-   * "Card in your graveyard that was put there …" repeats that zone as `to`.
-   * The predicate does not say where the object is now: a selection can only
-   * take objects that still exist as the same object (400.7), while a count
-   * ("for each creature that died this turn") looks back at every one.
-   * `negated`: the object made no such move ("that didn't enter this turn"). */
-  zoneChangeHistory?: { event: "dies" | "enters" | "put-into-zone"; from?: ZoneRef | "anywhere"; to?: ZoneRef;
-    controllerAtMove?: PlayerRef; during: "this-turn"; negated?: true };
+  /** What the object did, or had done to it, as it was then (CR 608.2i); every
+   * entry holds. It does not say where the object is now: a selection only
+   * takes objects that are still the same object (400.7), while a count ("for
+   * each creature that died this turn") looks back at every one. */
+  happened?: Happened[];
   anyOf?: ObjectFilter[];
   /** Printed "except for <A>, <B>, and <C>": the object matches none of
    * these descriptions, each read in the enclosing instruction's context.
@@ -3590,17 +3537,6 @@ export interface ObjectFilter {
   /** "that isn't enchanted": has none of these statuses. Only statuses
    * without a printed antonym ("isn't tapped" is status untapped). */
   nonStatus?: string[];
-  /** A declared attacker earlier in the explicit window; a creature put
-   * onto the battlefield attacking has not attacked (CR508.4). */
-  combatHistory?: { during: "this-turn" | "this-combat" } & (
-    /** negated: was not declared as an attacker in the window. */
-    | { action: "attacked"; negated?: true }
-    /** CR 509.1g, 509.4: was declared as a blocker or made to block by an
-     * effect; never by entering the battlefield blocking. attacker limits
-     * what it blocked (membership for a set operand). */
-    | { action: "blocked"; attacker?: ObjectRef }
-    /** CR 509.1h: became a blocked creature; blocker limits by what. */
-    | { action: "was-blocked"; blocker?: ObjectRef });
   /** Unresolved lexical "another"/"other". Its excluded antecedent is
    * contextual; it must never be assumed to mean the source by default. */
   other?: boolean;
@@ -3626,10 +3562,6 @@ export interface ObjectFilter {
   /** CR 702.185c: the spell was cast for the alternative cost of this
    * keyword ("a spell was warped this turn"). */
   castForKeywordCost?: "warp";
-  /** "that weren't cast this way" / "not cast this way": of the described
-   * cards, only those not cast with the cast instruction or permission
-   * earlier in this same resolving sequence (CR 608.2c). */
-  notCastThisWay?: true;
   /** Literal name is unchanged when the source's name changes (CR 201.5). */
   name?: { name: "literal"; value: string };
   /** "not named X": none of the object's names is this literal name (CR
@@ -3669,19 +3601,6 @@ export interface ObjectFilter {
   /** In any zone other than this one ("that aren't on the battlefield"). */
   outsideZone?: ZoneRef;
   properties?: PropertyConstraint[];
-  /** "with greater power", "with lesser mana value": strictly greater (gt)
-   * or less (lt) — "with equal or lesser/greater …": at most (le) or at
-   * least (ge) — than the same attribute of a standard the text leaves
-   * unstated — the creature a blocking restriction applies to, the spell
-   * that was cast, the creature that died … (CR 208.1, 202.3). That standard
-   * is contextual and must be bound; it is never assumed to be the source. */
-  implicitComparison?: { attribute: "power" | "toughness" | "mana-value"; op: "gt" | "lt" | "ge" | "le" };
-  /** "with the same controller" (Bioshift, Fear, Fire, Foes!): controlled by
-   * the same player as a standard the text leaves unstated — an object named
-   * earlier in the same instruction ("target creature"). Like
-   * implicitComparison, that standard is contextual, must be bound, and is
-   * never assumed to be the source (CR 108.4, 110.2). */
-  implicitSameController?: true;
   /** "that targets …" */
   targets?: ObjectRef | PlayerRef;
   /** "that targets only …" (CR 115.9c): the different objects and players
@@ -3775,7 +3694,11 @@ export type Amount =
   | ({ amount: "event-quantity" } & EventQuantity)
   | { amount: "x" }
   | { amount: "chosen"; minimum: number; maximum?: Amount }
-  | { amount: "count"; of: ObjectFilter }                    // "the number of Elves you control"
+  /** "The number of Elves you control". A condition that says whose they are
+   * by its subject ("an opponent controls more lands than you", "you have no
+   * cards in hand") names that player in `who`, with the quantifier: "an
+   * opponent" is some one of them, "your opponents" all of them together. */
+  | { amount: "count"; of: ObjectFilter; who?: PlayerRef }
   /** CR 709.5c, 709.5j: halves with an unlocked designation among the Room
    * permanents matched by `among`. */
   | { amount: "unlocked-door-count"; among: ObjectFilter }
@@ -3790,26 +3713,8 @@ export type Amount =
    * only the targets that are objects of that description ("for each
    * creature it targets"); a target that is not one adds nothing. */
   | { amount: "target-count"; of: ObjectRef | { ref: "affected-object" }; beyond?: number; matching?: ObjectFilter }
-  /** How much `who` did over the period: the objects (sacrifice, discard,
-   * draw, create-token, cycle) or occurrences that the player-action-history
-   * condition counts, each as the action happened. Several players' actions
-   * are added together; "all-players-combined" is the passive wording that
-   * names no player. */
-  | { amount: "player-action-count"; who: PlayerRef | "all-players-combined"; action: PlayerHistoryAction; during: "this-turn" }
-  /** Matching spells cast over the period (CR 601.2i; copies are not cast),
-   * described as they were cast. Several players' spells are added together. */
-  | { amount: "cast-count"; who: PlayerRef | "all-players-combined"; what: ObjectFilter; during: "this-turn" | "this-game";
-      /** The zone the spells were cast from (a commander cast from the command zone, CR 903.8). */
-      from?: ZoneRef; notFrom?: ZoneRef }
-  /** CR 202.3e, 601.2i, 608.2i: sum the mana values at the completed casts. */
-  | { amount: "cast-mana-value-sum"; who: PlayerRef; during: "this-turn"; excluding: ObjectRef }
-  /** CR 107.14: energy counters `who` has paid (as a cost) or lost (to any
-   * effect) over the period, counted per {E}. */
-  | { amount: "energy-paid-or-lost"; who: PlayerRef; during: "this-turn" }
-  /** CR 903.8: how many times that one object (a commander) has been cast
-   * from that zone this game, as the commander tax counts it per card.
-   * "affected-object" is each spell the enclosing cost modification adjusts. */
-  | { amount: "times-cast"; what: ObjectRef | { ref: "affected-object" }; from: ZoneRef; during: "this-game" }
+  /** How much or how often it happened. Several players' are added together. */
+  | { amount: "happened"; of: Happened }
   /** CR 700.8a–b: the number of creatures in that player's party, computed
    * by the game to the highest result from zero to four. */
   | { amount: "party-size"; who: PlayerRef }
@@ -3817,15 +3722,6 @@ export type Amount =
    * are counted, never the objects they control; a player who has left the
    * game is no longer an opponent. */
   | { amount: "opponent-count"; who: PlayerRef }
-  /** CR 506.3: only a player, planeswalker or battle can be attacked. Counts
-   * players, never creatures: those currently being attacked in the printed
-   * combat, or those `by` declared an attack against in the window. With
-   * "opponents", only opponents of the source's controller (resp. of `by`)
-   * are counted (CR 102.2). `by` with a status limits the current attackers
-   * to that player's creatures ("opponents you're attacking"). Whether an attack on a player's planeswalker or
-   * battle makes that player counted is not stated by the printed text. */
-  | { amount: "attacked-player-count"; players: "players" | "opponents";
-      which: { status: "being-attacked"; by?: PlayerRef } | { by: PlayerRef; during: "this-turn" | "this-combat" } }
   /** How many players the quantified reference ranges over: "the number of
    * opponents who control more lands than you", "for each player who lost
    * life this turn". Each qualifying player counts once, whatever the size
@@ -3836,14 +3732,6 @@ export type Amount =
   /** Players who have lost the game. A player who loses leaves the game
    * (CR 104.3, 800.4a), so these are never counted by `player-count`. */
   | { amount: "lost-player-count" }
-  /** Distinct creature incarnations declared as attackers in this window,
-   * across all players. Repeated attacks by the same incarnation count once;
-   * leaving the battlefield or ceasing to be a creature does not erase the
-   * recorded attack. Entering attacking is excluded (CR400.7,508.4). This is
-   * a historical set cardinality, not a query of current battlefield objects. */
-  | { amount: "combat-history-count"; action: "attacked"; during: "this-turn" | "this-combat"; distinct: "object-incarnations";
-      /** Only attackers declared by this player ("creatures you attacked with"). */
-      by?: PlayerRef }
   /** Cardinality of the UNION of represented values, not number of objects.
    * Basic land types are Plains/Island/Swamp/Mountain/Forest, regardless of
    * whether a qualifying land has the Basic supertype (CR 305.6). An artifact
@@ -3908,20 +3796,6 @@ export type Amount =
   | { amount: "per-player-extremum"; extremum: "maximum"; among: PlayerRef; count: PerPlayerCount }
   /** CR 103.4: fixed when the game begins; unaffected by later life changes. */
   | { amount: "starting-life-total"; of: PlayerRef }
-  /** CR 103.4 / 119.1: the format-defined total the player began the game
-   * with, not their current, previous or highest life total. */
-  /** Gross life gained or lost over the period, summed over every such event
-   * (damage and life payments are life loss, CR 119.2–4); never a net change
-   * of life total. "all-players-combined" is the printed total across players.
-   * A contextual player ("they", "that player") is evaluated for that player;
-   * with a group ("your opponents have lost") their changes are added together. */
-  | { amount: "life-change"; who: PlayerRef | "all-players-combined"; change: "gained" | "lost"; during: "this-turn" }
-  /** CR 201.5, 603.10a, 608.2i: actual loss from the entering object's
-   * own enters ability, read for that same battlefield incarnation. */
-  | { amount: "life-lost-on-entry"; who: PlayerRef; what: { ref: "it" } }
-  /** CR 120.4, 608.2i: sum damage actually dealt to the referenced
-   * incarnation. Read each source's controller as that damage was dealt. */
-  | { amount: "damage-history-total"; to: ObjectRef; during: "this-turn"; sourceControllerAtDamage: PlayerRef }
   /** CR 122.2, 603.10a: captured from the permanent as it died; the
    * graveyard card has no counters to count. */
   | { amount: "counter-count-before-zone-change"; counter: CounterSpec; of: ObjectRef; event: "dies" }
@@ -3934,7 +3808,8 @@ export type Amount =
    * fractional is generated, so no rounding is stated (CR 107.1a). */
   | { amount: "half"; of: Amount; round: "up" | "down" | "exact" }
   | { amount: "plus"; a: Amount; b: Amount }
-  | { amount: "minus"; a: Amount; b: Amount }
+  /** `absolute`: "the difference between A and B", whichever is larger. */
+  | { amount: "minus"; a: Amount; b: Amount; absolute?: true }
   | { amount: "that-number" }
   /** "the chosen number" / "the last chosen number": the value of a linked
    * number choice (CR 607.2d), not a fresh choice. */

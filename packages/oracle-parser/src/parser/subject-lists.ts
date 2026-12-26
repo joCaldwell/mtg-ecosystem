@@ -6,7 +6,7 @@
 // (109.1, 113.1). https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, GainedAbility, ObjectRef, PlayerRef, Sentence, SignedAmount, StaticEffect, StaticModifier } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
-import { splitsSharedScope } from "./shared-scope.ts";
+import { parsePhrases } from "./filter-lists.ts";
 
 /** A modifier applies once to every object in the union of its subjects
  * (CR 611.2c, 611.3a), so separate per-subject effects are only faithful when
@@ -94,21 +94,11 @@ export function parseCopyPairFollowup(
  * plural whose qualifier may belong to the previous noun is rejected. */
 export function parseCoordinatedSubjects(c: Cursor, g: SubjectListGrammar): Effect[] | null {
   return c.attempt((c): Effect[] | null => {
-    const subjects: (ObjectRef | PlayerRef)[] = [];
-    for (;;) {
-      const start = c.peek();
-      const subject = c.attempt(c => {
-        const player = g.parsePlayerRef(c);
-        return player && c.isWord("and", "each", "gain") ? player : null;
-      }) ?? g.parseObjectRef(c);
-      if (!subject) return null;
-      const previous = subjects.at(-1);
-      if (previous && splitsSharedScope(previous, subject, start))
-        return c.fail("represented shared qualifier of coordinated subjects");
-      subjects.push(subject);
-      if (c.word("and") === null) break;
-    }
-    if (subjects.length < 2) return null;
+    const subjects = parsePhrases<ObjectRef | PlayerRef>(c, c => c.attempt(c => {
+      const player = g.parsePlayerRef(c);
+      return player && c.isWord("and", "each", "gain") ? player : null;
+    }) ?? g.parseObjectRef(c))?.phrases;
+    if (!subjects || subjects.length < 2) return null;
     c.word("each");
     const verb = c.word("get", "gain");
     if (!verb) return null;
@@ -155,32 +145,11 @@ export interface StaticSubjectListGrammar {
  * can only have the abilities (113.1b), so any other modifier rejects it. */
 export function parseStaticSubjectList(c: Cursor, g: StaticSubjectListGrammar): StaticEffect | null {
   return c.attempt((c): StaticEffect | null => {
-    const subjects: (ObjectRef | PlayerRef)[] = [];
-    // "A and B", or the serial "A, B, and C".
-    let commas = false;
-    let last = false;
-    for (;;) {
-      const start = c.peek();
-      const subject = c.attempt(c => {
-        const player = g.parsePlayerRef(c);
-        const next = c.peek();
-        return player && (c.isWord("and", "each", "have") || (next?.kind === "punct" && next.value === ",")) ? player : null;
-      }) ?? g.parseStaticSubject(c);
-      if (!subject || ("ref" in subject && subject.ref === "target")) return null;
-      const previous = subjects.at(-1);
-      if (previous && splitsSharedScope(previous, subject, start))
-        return c.fail("represented shared qualifier of coordinated subjects");
-      subjects.push(subject);
-      if (last) break;
-      if (c.punct(",")) {
-        commas = true;
-        last = c.word("and") !== null;
-        continue;
-      }
-      if (c.word("and") === null) break;
-      if (commas) return null;
-    }
-    if (commas && !last) return null;
+    const subjects = parsePhrases<ObjectRef | PlayerRef>(c, c => c.attempt(c => {
+      const player = g.parsePlayerRef(c);
+      return player && (c.isWord("and", "each", "have") || c.isPunct(",")) ? player : null;
+    }) ?? g.parseStaticSubject(c))?.phrases;
+    if (!subjects || subjects.some(subject => "ref" in subject && subject.ref === "target")) return null;
     const printed = subjects.filter((subject): subject is ObjectRef => "ref" in subject);
     if (subjects.length < 2 || !printed.length) return null;
     const objects = unionSubjects(c, printed);

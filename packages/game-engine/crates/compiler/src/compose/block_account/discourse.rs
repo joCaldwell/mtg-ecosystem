@@ -695,10 +695,7 @@ fn library_cards(effect: &ast::Effect) -> Option<(&ast::Amount, bool)> {
         },
         _ => return None,
     };
-    let yours = matches!(
-        of.owner.as_deref(),
-        Some(ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Your)
-    );
+    let yours = matches!(of.owner.as_deref(), Some(ast::ZoneRefOwner::Your));
     Some((count, yours && for_each.is_none()))
 }
 

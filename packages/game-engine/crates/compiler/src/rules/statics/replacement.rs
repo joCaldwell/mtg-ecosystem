@@ -52,9 +52,9 @@ pub(in crate::rules) trait Replacing {
     /// counters names.
     fn recipients(
         &mut self,
-        to: &[ast::AmountCounterCountOn],
+        to: &[ast::ConditionTargetsTarget],
     ) -> Result<kir::EventRecipients, Failure> {
-        use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+        use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
         if let [ObjectRef(what)] = to
             && let Some(announced) = self.announced(what)?
         {

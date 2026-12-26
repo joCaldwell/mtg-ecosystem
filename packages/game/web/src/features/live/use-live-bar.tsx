@@ -1,9 +1,10 @@
+import { byName } from '../../presentation/seat-names.ts';
 import { useRef, useState } from 'react';
 import type { Company } from './company.ts';
 import type { PlayCard, PlayFace, TableMenuItem } from '@multiverse/game-ui';
 import type { DecisionBinding, DecisionRequest } from '../../decisions/controls.ts';
 import type { PilotNamed, PilotPass } from '../../decisions/payment.ts';
-import { DECLARE_LABELS, answerLabel, passes, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey, type TurnStep } from '../../decisions/priority-stops.ts';
+import { DECLARE_LABELS, type AnswerRule, passes, pausedLabel, sameKey, stepName, toggleStop, yieldLabel, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey, type TurnStep } from '../../decisions/priority-stops.ts';
 import { offeredPass, seatHandle } from '../../decisions/table-choice.ts';
 import type { LiveTableModel } from '../../presentation/live-play.ts';
 import { decisionImage, type PrintedSource, type View } from '../../presentation/live-printings.ts';
@@ -17,6 +18,12 @@ import type { LiveAutopilot } from './use-live-autopilot.ts';
 
 const ORDINAL = new Intl.PluralRules('en', { type: 'ordinal' });
 const ENDINGS: Partial<Record<Intl.LDMLPluralRule, string>> = { one: 'st', two: 'nd', few: 'rd' };
+/** What a standing answer does: "Always gain life", "Never draw". */
+export function answerLabel({ yes, no, accept }: Pick<AnswerRule, 'yes' | 'no' | 'accept'>): string {
+  const words = byName(accept ? yes : no), never = /^Don't (.+)/.exec(words);
+  return never ? `Never ${never[1]}` : `Always ${words[0]!.toLowerCase()}${words.slice(1)}`;
+}
+
 /** 2 as "2nd". */
 export const nth = (n: number) => `${n}${ENDINGS[ORDINAL.select(n)] ?? 'th'}`;
 const NO_TRAIL: readonly TrailStep[] = [];

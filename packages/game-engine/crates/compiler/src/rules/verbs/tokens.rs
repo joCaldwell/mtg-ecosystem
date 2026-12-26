@@ -294,7 +294,7 @@ fn recipe(
 fn entry_attack(
     cx: &mut StepCx<'_>,
     attacking: Option<bool>,
-    defender: Option<&ast::DamageHistoryPredicateSourceTo>,
+    defender: Option<&ast::ObjectFilterAttachedTo>,
     or_planeswalker: bool,
     blocking: bool,
 ) -> Result<Option<kir::AttackEntry>, Failure> {
@@ -302,7 +302,7 @@ fn entry_attack(
         return Err(operand("token", "blocking"));
     }
     match (attacking, defender) {
-        (Some(true), Some(ast::DamageHistoryPredicateSourceTo::PlayerRef(who))) => {
+        (Some(true), Some(ast::ObjectFilterAttachedTo::PlayerRef(who))) => {
             combat::entry_defender(cx, who, or_planeswalker)
                 .map(Some)
                 .ok_or_else(|| operand("token", "attacking_defender"))

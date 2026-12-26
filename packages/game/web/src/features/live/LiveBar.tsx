@@ -23,6 +23,7 @@ export interface KeptMoment { readonly turn: string; readonly phase: string }
  * stopped at a limit kept, null for nothing; `playtest` goes once the
  * game is over. `report` is there for a game that can be reported, over or not. */
 export interface LiveBack {
+  readonly rematch?: { note: string; busy: boolean; join(): void } | undefined;
   readonly recap?: (result: number | 'draw' | undefined, replay?: import('../../presentation/replay.ts').ReplayLink) => void;
   readonly record?: (rounds: import('../../presentation/round-types.ts').GameRound[]) => void;
   readonly saveReplay?: (pack: (startIndex?: number) => import('../../presentation/replay.ts').PackedReplay | null, options?: { final?: boolean }) => Promise<boolean>;
@@ -36,7 +37,7 @@ export interface LiveBack {
   readonly go: () => void;
   readonly leave?: { readonly words: string; readonly go: () => Promise<string | null> } | undefined;
   /** Set by the table: saves the replay and rounds as far as this tab saw them, also once the seat is gone. */
-  readonly keep?: { current: (() => Promise<unknown> | undefined) | undefined } | undefined;
+  readonly keep?: { current: (() => Promise<unknown> | undefined) | undefined; restoring?: Promise<void> | undefined } | undefined;
   readonly end?: (() => void) | undefined;
   readonly rulesOff?: (() => void) | undefined;
   readonly keepBoard?: { readonly notNow: () => Promise<string | null>; readonly kept?: () => Promise<KeptMoment | null>; readonly ask: () => void } | undefined;

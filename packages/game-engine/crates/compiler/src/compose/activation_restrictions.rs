@@ -137,7 +137,9 @@ fn lower_term(
         }
         R::Timing(timing) => cast_restriction::activation(timing).ok_or_else(reject)?,
         R::Condition(clause)
-            if matches!(clause.condition.as_ref(), ast::Condition::NotYourTurn(_)) =>
+            if matches!(clause.condition.as_ref(), ast::Condition::Not(not)
+                if matches!(not.of.as_ref(), ast::Condition::Turn(turn)
+                    if matches!(*turn.who, ast::PlayerRef::You(_)))) =>
         {
             PlayWindow::on_turn(TurnWindow::Opponent)
         }
@@ -175,14 +177,7 @@ pub(super) fn condition(
         set: &set,
         amount: None,
         reject: &|what| {
-            if [
-                "life_change:",
-                "player_action_history:",
-                "zone_change_history:",
-            ]
-            .iter()
-            .any(|prefix| what.starts_with(prefix))
-            {
+            if what.starts_with("history:") {
                 unsupported("restriction", what)
             } else {
                 reject()

@@ -20,7 +20,7 @@ fn countered(
     cx: &mut StepCx<'_>,
     instead: &ast::CounteredSpellDestination,
 ) -> Result<(Option<Destination>, Option<kir::Pred>), Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;
+    use ast::ZoneRefPosition as Position;
     use kir::LibraryPlace as Place;
     let ast::CounteredSpellDestination {
         to,
@@ -31,7 +31,7 @@ fn countered(
     else {
         return Err(step("counter", "countered:entry"));
     };
-    let its = ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::ItsOwner;
+    let its = ast::ZoneRefOwner::ItsOwner;
     let to = match () {
         () if library::zone_is(to, ast::Zone::Exile, None, None) => Destination::exile(),
         () if library::zone_is(to, ast::Zone::Hand, Some(&its), None) => Destination::OwnerHand,

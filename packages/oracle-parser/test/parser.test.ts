@@ -66,7 +66,7 @@ test("triggered abilities: ETB, filtered dies, cast, phases, intervening-if and 
 
   const cond = parseOne("When ~ dies, if it's your turn, draw a card.");
   assert.ok(cond.kind === "triggered");
-  assert.deepEqual(cond.condition, { condition: "your-turn" });
+  assert.deepEqual(cond.condition, { condition: "turn", who: { player: "you" } });
 
   const aw = parseOne("Landfall — Whenever a land you control enters, draw a card.");
   assert.ok(aw.kind === "triggered");

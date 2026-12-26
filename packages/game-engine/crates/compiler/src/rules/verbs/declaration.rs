@@ -26,7 +26,7 @@ pub(super) fn announce<'a>(
     {
         return Err(reject());
     }
-    use ast::AmountCounterCountOn::{ObjectRef, PlayerRef};
+    use ast::ConditionTargetsTarget::{ObjectRef, PlayerRef};
     let group = match declaration.what.as_ref() {
         // The later instruction acting on “the chosen cards” announces a
         // mandatory counted group.

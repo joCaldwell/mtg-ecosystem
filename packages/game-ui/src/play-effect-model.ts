@@ -16,7 +16,7 @@ export interface PlayEffect {
   /** Its controller's name when another player's: their "you" in `text`. */
   readonly by?: string | null;
   /** Its source; `id` is the source's card on the table, when it is there. */
-  readonly source: { readonly name: string; readonly image?: string | null; readonly id?: string | null };
+  readonly source: { readonly name: string; readonly image?: string | null; readonly id?: string | null; readonly copies?: readonly string[] };
   /** What it applies to, after the source's name: `Baneslayer Angel`, `everyone`. */
   readonly affects?: string | null;
   readonly ends: PlayEffectEnds;
@@ -73,12 +73,15 @@ export function groupEffects(effects: readonly PlayEffect[]): { readonly label: 
     .map(({ label, effects }) => ({ label, effects }));
 }
 
+/** All the sources to light for a panel line, including its other copies. */
+export const effectSources = ({ source }: Pick<PlayEffect, 'source'>) => source.copies ?? (source.id ? [source.id] : []);
+
 /** The board that shows an effect: the first battlefield holding a card it
  * applies to (or its source), else the first seat whose piles or command
  * zone hold one (the table lights the pile), else the first player it
  * applies to. Null is the viewer's own board; undefined, no board. */
 export function effectBoard(model: PlayTableModel, effect: PlayEffect): string | null | undefined {
-  const ids = [...(effect.cards ?? []), ...(effect.source.id ? [effect.source.id] : [])];
+  const ids = [...(effect.cards ?? []), ...effectSources(effect)];
   const board = (seat: string) => seat === ownSeat(model) ? null : seat;
   const boards = boardSeats(model);
   for (const id of ids) {
@@ -157,7 +160,7 @@ export function alike(group: readonly PlayEffect[], more: (effect: PlayEffect) =
 const alikeKey = (effect: PlayEffect, more: (effect: PlayEffect) => string) => `${effect.text}\u0000${effect.pending ? 1 : 0}\u0000${more(effect)}`;
 
 /** The rest of what a side panel line shows: alike there means the same whole line. */
-export const panelLine = (effect: PlayEffect) => [effect.by, effect.source.id ?? effect.source.name, effect.affects, effect.unmet, effect.holds ?? ''].join('\u0000');
+export const panelLine = (effect: PlayEffect) => [effect.by, effect.source.name, effect.affects, effect.unmet, effect.holds ?? ''].join('\u0000');
 
 /** The side panel line holding effect `id`, as it is now, its alike effects
  * joined: what the table lights while that line is pointed at. Null once
@@ -173,7 +176,8 @@ export function effectLine(effects: readonly PlayEffect[], id: string): PlayEffe
 export function joined(all: readonly PlayEffect[]): PlayEffect {
   const [first] = all;
   if (all.length === 1) return first!;
-  return { ...first!, cards: [...new Set(all.flatMap((effect) => effect.cards ?? []))], seats: [...new Set(all.flatMap((effect) => effect.seats ?? []))],
+  return { ...first!, source: { ...first!.source, copies: [...new Set(all.flatMap(effectSources))] },
+    cards: [...new Set(all.flatMap((effect) => effect.cards ?? []))], seats: [...new Set(all.flatMap((effect) => effect.seats ?? []))],
     table: all.some((effect) => effect.table) };
 }
 

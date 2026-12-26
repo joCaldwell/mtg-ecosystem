@@ -136,6 +136,8 @@ fn mana_hints_match_the_payment_that_follows() {
         COUNTED_SIZES[2],
         COUNTED_SIZES[3],
         COUNTED_SIZES[5],
+        record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b"),
+        record!(witness_only "3b7d4206-0d88-407b-ace5-d5d28881bf95"),
         record!("15679808-baba-4a11-b111-f313ce24197f"),
         record!(witness_only "5502741a-e3b9-454e-8121-4360a6db6750"),
     ];
@@ -147,6 +149,8 @@ fn mana_hints_match_the_payment_that_follows() {
     let ranks = "0H Endless Ranks of the Dead; 0B Sol Ring";
     let own_ban = format!("{ranks}; 0B Clarion Conqueror");
     let their_ban = format!("{ranks}; 1B Clarion Conqueror; 0B Grizzly Bears");
+    let sphere = |spell: &str| format!("0H {spell}; 0B Glistening Sphere; 0B Glistener Elf*3");
+    let corrupted = "atk 2->1,3->1,4->1; to PostcombatMain; chk poison 1=3";
     for (board, steps, take, short) in [
         (&*suns, "", "cast 0", true),
         ("0B Glassworks; 0B Mountain*5", "", "unlock_right 0", false),
@@ -297,6 +301,9 @@ fn mana_hints_match_the_payment_that_follows() {
             "cast 0",
             false,
         ),
+        // CR 107.4a-b: three of one color pays {1}{W}{W}, never {W}{B}{G}.
+        (&sphere("Glorious Anthem"), corrupted, "cast 0", false),
+        (&sphere("Abzan Ascendancy"), corrupted, "cast 0", true),
         // CR 118.9, 608.2g: the resolving trigger's {1}{U}, not {3}{U}{U}.
         (
             "step=Upkeep; 0L Devastation Tide; 0B Island",

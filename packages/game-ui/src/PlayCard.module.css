@@ -370,7 +370,8 @@
 /* Tapped, the card is wide: the column sits low on the left, beside the
    power/toughness in the lower-right. Where a lane of creatures overlaps, the
    next card's column would cover that, so each sits above its line instead. */
-[data-overlap]:has(> .slot > .stats) > .slot[data-tapped] { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
+[data-overlap]:has(> .slot > .stats) > .slot[data-tapped],
+.slot[data-tapped][data-stacked][data-attacking]:has(> .card[data-text]):has(> .stats) { --game-badge-lift: calc(var(--game-w) * .04 + max(var(--game-h) * .066, 1.125rem) + .1875rem); }
 .slot[data-tapped] > .badges { inset-block-end: calc((var(--game-h) - var(--game-w)) / 2 + var(--game-badge-lift, .25rem)); max-inline-size: calc(var(--game-h) - 3.25rem); }
 .slot[data-size='tucked'] > .badges { display: none; }
 /* On a card's art the column grows up from the art's lower-left corner,
@@ -395,6 +396,9 @@
   --game-stats-top: calc(var(--game-h) * .039 + max(var(--game-h) * .066, 1.125rem) + .1875rem);
 }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges { flex-flow: row nowrap; align-items: flex-end; }
+/* Above the stats the row has the whole card. The aim still leaves the
+   same room at the right, now for the pile count. */
+.slot[data-tapped][data-stacked][data-attacking]:has(> .card[data-text]) > .badges { max-inline-size: calc(var(--game-h) - .5rem); }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges:has(> [data-choice]) { flex-flow: row wrap-reverse; align-items: flex-start; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > * { flex-shrink: 0; }
 .slot:not([data-size='mini']):has(> .card[data-text]) > .badges > .counters { flex-direction: row; }
@@ -671,7 +675,7 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
 }
 [data-opponent-mat] [data-overlap] .slot > .stats,
 [data-compact-mat] [data-overlap] > .slot > .stats { inset-inline: .125rem auto; }
-[data-compact-mat] .slot[data-tapped]:not([data-edge]) > .badges {
+[data-compact-mat] .slot[data-tapped]:not([data-edge], [data-stacked][data-attacking]:has(> .card[data-text])) > .badges {
   --game-mark-room: min(var(--game-h) - .25rem, var(--game-h) + var(--game-lane-wide, 0px));
   max-inline-size: calc(var(--game-h) - .25rem);
 }
