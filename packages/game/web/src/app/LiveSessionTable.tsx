@@ -160,8 +160,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // One bridge path for both reload/new browser (index 0 with cursor > 1) and lost connection
   // or seat handback (a resumed step after an earlier cursor, missing `events`): restore any
   // stored checkpoint if starting mid-game, then page missed steps from the host's recent ring
-  // in the background — never blocking the live table or a decision.
-  const pendingGap = useMemo(() => {
+  // in the background — never blocking the live table or a decision. Effects ask for the gap:
+  // a render that brings the new view comes before `append` above.
+  const openGap = () => {
     if (savedRecording || !recording || !coinScope || !recording.steps.length) return null;
     for (let i = recording.steps.length - 1; i >= 0; i--) {
       const step = recording.steps[i]!;
@@ -170,11 +171,12 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       return { index: i, cursor: step.cursor };
     }
     return null;
-  }, [savedRecording, recording, coinScope, snapshot.trail, restoreTick, sessionOnline]);
+  };
   const bridge = useRef<{ readonly scope: string; cancel(): void } | null>(null);
   useEffect(() => () => { bridge.current?.cancel(); bridge.current = null; }, [coinScope, recording]);
   useEffect(() => {
     if (savedRecording || !recording || !coinScope) return;
+    const pendingGap = openGap();
     if (!pendingGap) {
       if (restore.current?.scope !== coinScope && recording.steps.length > 0) {
         restore.current = { scope: coinScope, done: true, promise: Promise.resolve() };
@@ -265,7 +267,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
       }
     })();
     restore.current = { scope, done: false, promise };
-  }, [savedRecording, recording, coinScope, pendingGap, sessionOnline, session, way?.loadReplay]);
+  }, [savedRecording, recording, coinScope, snapshot.trail, restoreTick, sessionOnline, session, way?.loadReplay]);
   useEffect(() => { if (!savedRecording && log?.scope === coinScope) recording?.remember(log); }, [savedRecording, recording, log, coinScope]);
   function openRecap() {
     setReview(null);
@@ -468,7 +470,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   function archive(final = true): Promise<unknown> | undefined {
     const read = snapshot.read;
     if (savedRecording || !read || !recording || !way?.saveReplay || recording.steps.length < 2) return;
-    if (!final && (pendingGap || (restore.current?.scope === coinScope && !restore.current.done))) return;
+    if (!final && (openGap() || (restore.current?.scope === coinScope && !restore.current.done))) return;
     const version = `${recording.version}:${!!outcome}:${final}`;
     if (archived.current?.version === version) return archived.current.work;
     const work = way.saveReplay((startIndex = 0) => recording.pack(read, cards, startIndex), { final }).then((ok) => {
