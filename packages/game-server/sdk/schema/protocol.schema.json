@@ -7062,14 +7062,17 @@
         },
         {
           "additionalProperties": false,
-          "description": "CR 601.2c: the picks of `slots` all have one key, or each a key of its\nown. One key per candidate in table order.",
+          "description": "CR 601.2c: two or more picks of `slots` all share a key, or no two of\nthem do. The keys of each candidate in table order: a thing of two card\ntypes has two.",
           "properties": {
             "keys": {
               "items": {
-                "format": "uint32",
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
+                "items": {
+                  "format": "uint32",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
               },
               "type": "array"
             },
@@ -12819,6 +12822,27 @@
           "properties": {
             "role": {
               "const": "target",
+              "type": "string"
+            },
+            "spec": {
+              "format": "uint32",
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "role",
+            "spec"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "CR 601.2c: the player who chooses the targets of `spec`.",
+          "properties": {
+            "role": {
+              "const": "picker",
               "type": "string"
             },
             "spec": {

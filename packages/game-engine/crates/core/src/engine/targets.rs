@@ -571,8 +571,9 @@ impl RulesTxn {
                 self.legal_together(&by, spec, entry, legal)
             })
             .collect::<Result<_, _>>()?;
-        // CR 608.2b: an object must still belong to the legal player
-        // named by its restriction. Losing the object does not lose the player.
+        // CR 608.2b: an object must still belong to the player picked with it.
+        // Each target is judged alone: a player who became illegal doesn't take
+        // their objects along (Yosei, the Morning Star, ruling 2017-11-17).
         for spec in &program.targets {
             let Some(slot) = spec.related_player() else {
                 continue;
@@ -584,8 +585,7 @@ impl RulesTxn {
                 .targets
                 .group(slot)
                 .first()
-                .and_then(|p| p.target.player())
-                .filter(|_| legality[slot as usize].first() == Some(&true));
+                .and_then(|p| p.target.player());
             for (pick, legal) in entry
                 .targets
                 .group(spec.slot)

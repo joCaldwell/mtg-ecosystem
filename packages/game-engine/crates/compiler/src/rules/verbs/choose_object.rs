@@ -298,6 +298,8 @@ pub(super) fn keep(
         who: Ref::BoundVar { id: member.id() },
     };
     let (set, rest) = member_pool(cx, filter, members, &players, &subject)?;
+    // Whether each picks among their own objects, not among everyone's.
+    let own = filter.zone.is_some() || filter.controlled_by.is_some();
     let domain = selected(cx, set, count, choice.per_permanent_type.as_deref())?;
     Ok(Some((
         kir::ChoiceBy::Each {
@@ -312,7 +314,7 @@ pub(super) fn keep(
         crate::operands::ChosenObjects {
             rest,
             single: printed.single(),
-            whose: (players != PlayerExpr::EachPlayer).then_some(players),
+            whose: (own && players != PlayerExpr::EachPlayer).then_some(players),
             step,
             ..Default::default()
         },

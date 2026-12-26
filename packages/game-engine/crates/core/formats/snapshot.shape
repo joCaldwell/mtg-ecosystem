@@ -3166,8 +3166,7 @@ $.state.pending.decision.reason.source {card,incarnation}
 $.state.pending.decision.reason.source.card: number
 $.state.pending.decision.reason.source.incarnation: number
 $.state.pending.decision.reason.source: null
-$.state.pending.decision.reason.specs[] {chooser,selection_id,slot,stage,things}
-$.state.pending.decision.reason.specs[].chooser: string
+$.state.pending.decision.reason.specs[] {selection_id,slot,stage,things}
 $.state.pending.decision.reason.specs[].selection_id: string
 $.state.pending.decision.reason.specs[].slot: number
 $.state.pending.decision.reason.specs[].stage: string
@@ -4525,8 +4524,7 @@ $.state.tokens{}.definition.modal_spell.selections{}.instructions[].node.do.verb
 $.state.tokens{}.definition.modal_spell.selections{}.instructions[].op: string
 $.state.tokens{}.definition.modal_spell.selections{}.instructions[].source_block: number
 $.state.tokens{}.definition.modal_spell.selections{}.resolution: string
-$.state.tokens{}.definition.modal_spell.selections{}.targets[] {chooser,mode,selection_id,slot,stage,things}
-$.state.tokens{}.definition.modal_spell.selections{}.targets[].chooser: string
+$.state.tokens{}.definition.modal_spell.selections{}.targets[] {mode,selection_id,slot,stage,things}
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].mode: number
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].selection_id: string
 $.state.tokens{}.definition.modal_spell.selections{}.targets[].slot: number
