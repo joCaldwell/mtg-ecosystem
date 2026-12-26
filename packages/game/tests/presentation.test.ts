@@ -251,7 +251,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: {
     added_types: ['artifact'], removed_supertypes: ['legendary'], added_keywords: ['haste'], no_mana_cost: true, recolored: ['B'] } });
   obj.gained_abilities = [{ oracle_id: obj.oracle_id, location: { kind: 'printed', index: 0 } }];
-  fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
+  fd.state.observation.view.objects.push({ ...twin, handle: 'linked', zone: { zone: 'exile' }, characteristics: null,
+    exiled_by: obj.handle, exiled_until_it_leaves: true, face_down: true });
   obj.keywords = [kw('haste'), kw('first strike')];
   obj.keyword_changes = { gained: [kw('first strike')], lost: [kw('flying')], gained_qualities: ['artifacts'],
     lost_qualities: ['Demons', 'Dragons'] };
@@ -267,10 +268,11 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   delete obj.printed_abilities_lost;
   delete obj.keyword_changes;
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
-  // CR 406.3: even the private observation must keep the linked face out of both ends.
+  // CR 406.3: the public link shows the back. The authorized viewer can still inspect the card itself.
   const back = linked.pileCards.get('exile')!.find(c => c.id === 'linked')!;
-  assert.deepEqual([source.links?.[0]?.face, back.face, back.hiddenFace, back.links?.[0]?.face.name, back.links?.[0]?.consequence],
-    [{ name: 'Face-down card' }, { name: 'Face-down card' }, undefined, copy.name, undefined]);
+  assert.deepEqual([source.links?.[0]?.face, back.face, back.hiddenFace?.name, back.links?.[0]?.face.name],
+    [{ name: 'Face-down card' }, { name: 'Face-down card' }, printed.get(twin.oracle_id)?.name, copy.name]);
+  assert.ok(back.links?.[0]?.consequence?.includes('the face-down card'));
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   assert.equal(copy.manaCost, null, 'CR 202.3a: a copy with no mana cost shows none');

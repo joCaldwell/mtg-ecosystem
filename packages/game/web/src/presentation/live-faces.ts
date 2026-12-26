@@ -192,9 +192,6 @@ export function facesOf(object: VisibleObject | undefined, printed: Printings, i
     c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
-    // A public exile link never carries the private face, even for the
-    // viewer allowed to look (CR 406.3).
-    if (object.zone.zone === 'exile' && object.exiled_by) return { face: EXILED_FACE_DOWN };
     // An opponent's row carries no identity; the controller's does, and in
     // exile the player core lets look (CR 406.3). On the battlefield its
     // characteristics are whatever core states for the face-down permanent

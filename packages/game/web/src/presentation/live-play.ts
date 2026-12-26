@@ -305,8 +305,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const attached = (object.attachments ?? []).map((handle) => byHandle.get(handle)).filter((o): o is VisibleObject => !!o && o.zone.zone === 'battlefield');
     const c = object.characteristics;
     const faces = object.faces;
-    const privateExile = object.face_down && object.zone.zone === 'exile' && object.exiled_by;
-    const commander = privateExile ? undefined : commanderOf(object);
+    const commander = commanderOf(object);
     const tax = commander && object.zone.zone !== 'stack' ? commanderTaxMark(commander.next_tax) : null;
     // A foretold, plotted or warped card may be cast from the turn after (CR 702.143a, 702.170d, 702.185b); every seat sees the mark.
     const set = object.exile_permission, aside = set && set.designation !== 'adventure' && set.after_turn != null ? exiledMark(set.designation, set.after_turn, view.turn.number > set.after_turn) : null;
@@ -314,7 +313,7 @@ function createCardBuilder({ view, byHandle, printed, images, tones, name, block
     const by = (player: number) => byName(seatWords(view, player));
     const marks = markBadges(object.marks, by);
     const shown = facesOf(object, printed, images);
-    const doors = privateExile ? undefined : roomDoors(object, printed);
+    const doors = roomDoors(object, printed);
     // A card that plays as another says which it is, so two alike can be told apart (CR 707.2).
     const own = object.zone.zone === 'battlefield' && object.copied_oracle_id && object.copied_oracle_id !== object.oracle_id && !object.token && !object.face_down
       ? printed.cards.get(object.oracle_id)?.faces[0]?.name : undefined, copy = own ? `${own}, as a copy` : null;

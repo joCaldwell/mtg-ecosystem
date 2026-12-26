@@ -256,7 +256,7 @@ export function PlayPreview({ card, covered, dock, alternate, effects, offers, u
         {real ? <PlayFaceView face={real} textOnly={!!real && textFace(real)} className={styles.face} priority="high" onFail={onFail} onText={setArtText} />
           : sleeved ? <TableSleeve /> : <span className={styles.back} />}
         {real && !under && !text && face === shown && <PlayDoors card={current} />}
-        {down && <span className={styles.downMark}>{current.links && !under ? shown.name : 'Face-down'}{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
+        {down && <span className={styles.downMark}>Face-down{shown.typeLine && <small>{shown.typeLine}</small>}</span>}
         {stats && (down || face === shown) && <span className={styles.stats}>{stats}</span>}
       </div>
       <div ref={lines} className={styles.lines} data-play-preview-lines="" data-held={pointed !== null ? '' : undefined}
