@@ -186,6 +186,20 @@ test("a card the view shows in another player's hand marks that seat's chip", ()
   const seats = livePlayModel(changed, metadata)!.opponents!;
   assert.deepEqual(seats.map(seat => [seat.id, seat.revealed?.map(card => card.id) ?? null]), seats.map(seat => [seat.id, seat.id === 'seat:1' ? [shown.handle] : null]));
 });
+test('each of two identical permanents links only its own exile, with a return only when core says so', () => {
+  const read = structuredClone(resume);
+  if (read.state.status !== 'available') assert.fail();
+  const { objects } = read.state.observation.view;
+  const source = objects.find(o => o.zone.zone === 'hand')!;
+  source.zone = { zone: 'battlefield' };
+  objects.push({ ...source, handle: 'second' });
+  for (const [i, exiled_by] of [source.handle, 'second'].entries())
+    objects.push({ ...source, zone: { zone: 'exile' }, handle: `held-${i}`, exiled_by, exiled_until_it_leaves: i === 0 });
+  const cards = livePlayModel(read, metadata)!.objects;
+  assert.deepEqual([source.handle, 'second', 'held-0', 'held-1'].map(id => cards.get(id)!.links?.map(l => [l.id, !!l.consequence])),
+    [[['held-0', false]], [['held-1', false]], [[source.handle, true]], [['second', false]]]);
+});
+
 test('live model handles face-down cards, stack facts/aliases, monarch/aura, turn order and printed sources', () => {
   // Face-down card shows only core characteristics and never printed art
   const route = ownOriginImages('/api/card-images');
@@ -253,12 +267,10 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   delete obj.printed_abilities_lost;
   delete obj.keyword_changes;
   assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
-  assert.ok(source.facts?.includes('Exiled: Face-down card'));
-  assert.ok(linked.objects.get('linked')?.facts?.includes(`Exiled by ${copy.name}`));
-  // CR 610.3: both ends say when the card comes back.
-  fd.state.observation.view.objects.at(-1)!.exiled_until_it_leaves = true;
-  const held = livePlayModel(fd, metadata, route)!;
-  assert.ok(findCard(held).facts?.includes('Exiled until this leaves the battlefield: Face-down card') && held.objects.get('linked')?.facts?.includes(`Exiled until ${copy.name} leaves the battlefield`));
+  // CR 406.3: even the private observation must keep the linked face out of both ends.
+  const back = linked.pileCards.get('exile')!.find(c => c.id === 'linked')!;
+  assert.deepEqual([source.links?.[0]?.face, back.face, back.hiddenFace, back.links?.[0]?.face.name, back.links?.[0]?.consequence],
+    [{ name: 'Face-down card' }, { name: 'Face-down card' }, undefined, copy.name, undefined]);
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   assert.equal(copy.manaCost, null, 'CR 202.3a: a copy with no mana cost shows none');
