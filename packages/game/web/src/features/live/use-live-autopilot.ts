@@ -217,9 +217,12 @@ export function useLiveAutopilot({
   const stackKeys = pilotStatus && pilotStatus.stack.length === stackIds.length
     && pilotStatus.stack.every((entry, i) => (entry.id ?? null) === stackIds[i]) ? pilotStatus.stack.map((entry) => entry.key ?? null) : null;
   const topKey = stackKeys?.at(-1) ?? null;
-  /** A trigger's name for its rule: the rule's label, or its source card or token. */
-  const ruleName = (key: TriggerKey, card: PlayCard | undefined, token?: string) => key.origin === 'rule' ? key.label
-    : printed.get(key.oracle)?.name ?? sourceName(card?.face.name) ?? token ?? 'Trigger';
+  /** Different effects of the same designation have separate pass rules. */
+  const ruleName = (key: TriggerKey, card: PlayCard | undefined, kept?: string) => {
+    const name = sourceName(card?.face.name) ?? kept;
+    if (key.origin === 'rule') return name ? `${name} — ${key.label}` : key.label;
+    return printed.get(key.oracle)?.name ?? name ?? 'Trigger';
+  };
   const [warning, setWarning] = useState<{ key: string; go: () => void } | null>(null);
   const warn = warning?.key === requestKey && current ? warning : null;
   const dialog = useRef<HTMLDialogElement>(null);

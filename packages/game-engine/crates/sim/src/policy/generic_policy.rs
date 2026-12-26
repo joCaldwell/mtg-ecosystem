@@ -263,6 +263,7 @@ impl Strategy<'_> {
                 }
                 // An emblem's public label does not identify a card program.
                 VisibleTriggerAbility::Gained { .. }
+                | VisibleTriggerAbility::Room { .. }
                 | VisibleTriggerAbility::Emblem { .. }
                 | VisibleTriggerAbility::Followup { .. }
                 | VisibleTriggerAbility::Rule { .. } => return None,

@@ -231,10 +231,13 @@ export const gameBrowserHost: GameBrowserHost = {
     navigate({ page: "play" });
   },
   takeLaunch,
-  useBackToPlay(lobby, finishedGame, beforeRematch) {
-    const rematch = useLobbyRematch(lobby, finishedGame, "table", beforeRematch);
+  useBackToPlay(lobbyId, finishedGame, beforeRematch) {
+    const rematch = useLobbyRematch(lobbyId, finishedGame, "table", beforeRematch);
+    // A finished game retains its lobby ID even after the host closes the lobby.
+    const lobby = finishedGame && !rematch ? undefined : lobbyId;
     const route = { page: "play" as const, lobby };
-    return { rematch, href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
+    return { rematch, label: lobby ? "Back to lobby" : "Back to Play",
+      href: href(route) + (lobby ? "#back" : ""), go: () => navigate(route, lobby ? { hash: "back" } : {}) };
   },
   navigateRecap: (gameId, opts) => navigate({ page: "play", recap: gameId, ...(opts?.noReplay ? { noReplay: true } : {}) }, opts?.replace ? { replace: true } : {}),
   navigatePlaytest: deckId => navigate({ page: "playtest", deckId }),

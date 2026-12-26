@@ -485,6 +485,23 @@ pub(super) fn effect_candidate_source(
     })
 }
 
+/// The title a sourceless trigger shows on the stack, including after a copy.
+pub(super) fn stack_trigger_name(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    entry: &StackInstance,
+) -> Option<String> {
+    let StackKind::Triggered { ability, .. } = entry.kind else {
+        return None;
+    };
+    if entry.source.is_some() {
+        return None;
+    }
+    txn.visible_trigger_ability::<ObjectHandle, crate::engine::EffectHandle>(ability, None, viewer)
+        .ok()?
+        .trigger_name()
+}
+
 /// The context of a decision `entry` asks for, named at first by its token
 /// source (CR 111.4) as its stack row names it; `wording::describe` keeps
 /// that name only when the decision has no subject of its own.
@@ -502,6 +519,7 @@ pub(super) fn entry_context(
             named
                 .ok()
                 .and_then(|source| source.name)
+                .or_else(|| stack_trigger_name(txn, viewer, entry))
                 .unwrap_or_default()
         },
         source: txn.stack_description(viewer, entry),

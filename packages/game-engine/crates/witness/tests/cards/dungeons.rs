@@ -31,7 +31,7 @@ fn bottom_room() {
             ],
             &format!("{board}; 0B Strionic Resonator; 0B Island*2"),
             &format!(
-                "{walk}; act 8; t s1; pay 9,10; pass 4; req; pass; cast 6; t s1; pay 7; pass 4; req; recover; chk stack=2; chk completed 0=1; chk hand 0=0; settle"
+                "{walk}; act 8; t s1; pay 9,10; pass 4; req; pass; cast 6; t s1; pay 7; pass 4; req; recover; chk stack=2; chk completed 0=1; chk trigger_origin 1=room/Lost Mine of Phandelver/Temple of Dumathoin; chk hand 0=0; settle"
             ),
             "hand 0=1; completed 0=1; room 0=-",
         ),
@@ -61,7 +61,7 @@ fn taking_initiative() {
             "CR 707.10, 727.2 the copy ventures for the taker, and only the room has a colorless source",
             &[sneak, archaic, favor],
             &format!("{board}; 0B Abstruse Archaic; 1H Return the Favor; 1B Mountain*3"),
-            "play 0 pay=2..=5 prio; pass 8; req; chk can_act 13=n; pass; cast 14; t s0; pay 15..=17; pass 8; req; recover",
+            "play 0 pay=2..=5 prio; pass 8; req; chk trigger_origin 1=rule/The Initiative; chk can_act 13=n; pass; cast 14; t s0; pay 15..=17; pass 8; req; recover",
             "room 0=Secret Entrance; room 1=-; can_act 13=y",
         ),
         (

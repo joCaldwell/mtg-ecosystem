@@ -166,6 +166,18 @@ fn visible_trigger_ability<
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
 ) -> Result<VisibleTriggerAbility<O, E>, String> {
+    // CR 309.4c, 113.7a: use the visit that triggered, including for a
+    // followup, even if its owner has since started another dungeon.
+    if let Some((grant, index)) = ability.emblem_origin(txn)
+        && let emblems::EmblemSource::Dungeon(name) = grant.source
+    {
+        let room = name.rooms().get(index as usize).ok_or("missing room")?;
+        return Ok(VisibleTriggerAbility::Room {
+            dungeon: name.title().into(),
+            room: room.name.into(),
+            label: room.text.into(),
+        });
+    }
     Ok(match ability {
         EffectiveTriggerAbility::Gained { gained: origin } => VisibleTriggerAbility::Gained {
             ability: origin.visible(txn)?,
@@ -209,6 +221,7 @@ fn visible_trigger_ability<
             VisibleTriggerAbility::Followup { about }
         }
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
+            name: ability.name().into(),
             designation: ability.designation(),
             label: ability.label().into(),
         },

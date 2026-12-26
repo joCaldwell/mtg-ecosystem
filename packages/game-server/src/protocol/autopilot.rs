@@ -372,7 +372,7 @@ pub struct PilotNamed {
     pub names: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
-    /// A rule trigger's label, or an anonymous trigger's line (CR 708.2).
+    /// A room or rule trigger's name, or an anonymous trigger's line (CR 708.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// An emblem trigger's label.

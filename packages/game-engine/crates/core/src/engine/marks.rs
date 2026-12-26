@@ -37,6 +37,17 @@ impl RuleTriggeredAbility {
         }
     }
 
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::MonarchDraws | Self::MonarchIsDealtDamage => "The Monarch",
+            Self::InitiativeUpkeep | Self::InitiativeTaken | Self::InitiativeIsDealtDamage => {
+                "The Initiative"
+            }
+            Self::Radiation => "Rad counters",
+            Self::SpeedRises => "Speed",
+        }
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::MonarchDraws => "The monarch draws a card",

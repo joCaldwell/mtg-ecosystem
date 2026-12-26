@@ -87,7 +87,7 @@ export function useStackDecision({ identity, current, ordering, choosing, replac
   const [split, setSplit] = useState<{ readonly identity: string; readonly piles: ReadonlySet<number> } | null>(null);
   const [away, setAway] = useState<string | null>(null);
   const shown = ordering ? triggerOrder?.identity === identity ? triggerOrder.order : alikeOf(ordering.options).flat() : null;
-  // Only an emblem's trigger has no source object (CR 114.4).
+  // Rooms and rules already have titles. An emblem's bare line needs its maker (CR 114.4).
   const names = triggerNames(ordering?.options ?? [], (option, text) => passedSource?.(option.object ? { oracle_id: option.oracle } : { emblem: text })?.name);
   const linesOf = (option: TableOption, name: string) => [withReminder(option.detail || name, option.oracle ? printed.get(option.oracle)?.text : null), ...(option.about ? [aboutOf(option.about)] : [])];
   const orderCards = ordering && shown ? shown.flatMap((index) => ordering.options.filter((option) => option.index === index).map((option): PlayCard => {
