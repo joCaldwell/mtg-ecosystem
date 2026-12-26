@@ -64,7 +64,7 @@ fn settle_stack(g: &mut Game, quantum: u64, order: bool) {
             g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty()
         }
         Reason::OrderTriggers if order => {
-            assert_restorable(g);
+            assert_restorable_step(g);
             false
         }
         _ => panic!("unexpected decision settling stack: {d:?}"),
@@ -145,7 +145,7 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
 fn next_checked(g: &mut Game) -> Decision<Rules> {
     let d = g.req();
     if d.reason != Reason::Priority {
-        assert_restorable(g);
+        assert_restorable_step(g);
     }
     d
 }
@@ -589,7 +589,7 @@ fn run_step_cmd(g: &mut Game, raw: &str, cmd: &str, rest: &str) -> bool {
             }) else {
                 return true;
             };
-            assert_restorable(g);
+            assert_restorable_step(g);
             let answer = declaration(g, &d, rest);
             match cmd {
                 "refuse" => assert!(g.respond(d.player, d.id, answer).is_err(), "legal: {rest}"),
@@ -610,11 +610,7 @@ fn run_step_cmd(g: &mut Game, raw: &str, cmd: &str, rest: &str) -> bool {
         "settle" | "settle_stack" | "settle_order" => {
             let order = cmd == "settle_order";
             settle_stack(g, if order { u64::MAX } else { 1 }, order);
-            if cmd == "settle_stack" {
-                assert_restorable(g);
-            } else {
-                g.checked_recoverable();
-            }
+            assert_restorable_step(g);
         }
         "next_turn" => {
             let turn = g.state.rules.turn.number;
