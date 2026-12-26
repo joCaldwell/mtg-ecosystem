@@ -122,7 +122,7 @@ const COUNTER_SLOTS: &[OperandSlot] = &[
 ];
 
 /// CR 701.34a, 701.10e, 122.1: the permanents and the players that get another
-/// counter of each kind they already have, and how many more of each.
+/// counter of each kind they already have.
 const EXISTING_COUNTER_SLOTS: &[OperandSlot] = &[
     OperandSlot {
         field: "on",
@@ -130,17 +130,21 @@ const EXISTING_COUNTER_SLOTS: &[OperandSlot] = &[
             OperandClass::Source,
             OperandClass::Bound,
             OperandClass::Target,
+            OperandClass::Measure,
         ],
         quantity: None,
         absent: Absent::SkipMember,
     },
     OperandSlot {
         field: "players",
-        accepts: &[OperandClass::Bound],
+        accepts: &[
+            OperandClass::Bound,
+            OperandClass::Target,
+            OperandClass::Controller,
+        ],
         quantity: None,
         absent: Absent::SkipMember,
     },
-    quantity(QuantityDomain::Positive),
 ];
 
 /// CR 701.21a, 609.3: who sacrifices, how many and which permanents: one

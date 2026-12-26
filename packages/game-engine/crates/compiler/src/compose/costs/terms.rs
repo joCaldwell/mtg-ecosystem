@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::operands::Place;
-use ast::ObjectFilterCounterConstraintsItemCounter as Counter;
+use ast::ObjectRelationCountersPutCounter as Counter;
 use kir::{Act, CounterPick, On, Ref};
 
 /// Reads costs in their place, `at`.

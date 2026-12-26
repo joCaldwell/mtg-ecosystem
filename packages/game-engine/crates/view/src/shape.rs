@@ -206,7 +206,13 @@ pub struct Slot {
 #[serde(tag = "role", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SlotRole {
     Choice,
-    Target { spec: u32 },
+    Target {
+        spec: u32,
+    },
+    /// CR 601.2c: the player who chooses the targets of `spec`.
+    Picker {
+        spec: u32,
+    },
 }
 
 /// Everything that decides whether an attack or block declaration is legal
@@ -331,11 +337,12 @@ pub enum JointRule {
         weights: Vec<Quantity>,
         min: Quantity,
     },
-    /// CR 601.2c: the picks of `slots` all have one key, or each a key of its
-    /// own. One key per candidate in table order.
+    /// CR 601.2c: two or more picks of `slots` all share a key, or no two of
+    /// them do. The keys of each candidate in table order: a thing of two card
+    /// types has two.
     Keys {
         slots: Vec<u32>,
-        keys: Vec<u32>,
+        keys: Vec<Vec<u32>>,
         same: bool,
     },
     /// The number of nonempty slots among `slots` lies in `[min, max]`; a

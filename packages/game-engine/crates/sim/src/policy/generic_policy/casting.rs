@@ -6,8 +6,8 @@ use crate::policy::{
     PlayerId, Quantity, Strategy, Viewer, Zone, mana_policy,
 };
 use mtg_contracts::{
-    CardFace, CastOption, CastRole, CastZone, Definition, FaceLayout, SpellProgram, SpellTiming,
-    SpendOnly, StaticEffect, TargetRoute, kernel, kir,
+    CardFace, CastOption, CastRole, CastZone, Compared, Definition, FaceLayout, SpellProgram,
+    SpellTiming, SpendOnly, StaticEffect, TargetRoute, Together, kernel, kir,
 };
 use mtg_core::{Declaration, OptionRef, PermittedView, Proposal, VisibleObject};
 
@@ -159,7 +159,26 @@ impl Strategy<'_> {
             } else {
                 0
             };
-            opponents + self.desirable_objects(v, d, p, t, None).count()
+            let objects = self.desirable_objects(v, d, p, t, None);
+            // CR 601.2c: X must fit a single group, even when another
+            // target chooses which player it belongs to.
+            if let Some(Together::Same {
+                by: by @ (Compared::Owner | Compared::Controller),
+                ..
+            }) = &t.together
+            {
+                let mut counts = std::collections::BTreeMap::new();
+                for object in objects {
+                    let player = if *by == Compared::Owner {
+                        object.owner
+                    } else {
+                        object.controller
+                    };
+                    *counts.entry(player).or_insert(0) += 1;
+                }
+                return counts.into_values().max().unwrap_or(0);
+            }
+            opponents + objects.count()
         });
         let x_filtered = p
             .targets

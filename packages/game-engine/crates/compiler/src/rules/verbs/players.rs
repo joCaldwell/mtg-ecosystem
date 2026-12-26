@@ -32,6 +32,18 @@ impl<'a> StepCx<'a> {
                 Who::Some(players) => (PlayerExpr::you(self.context), players),
             },
         };
+        self.chosen_player(kir::ChoiceBy::decision(chooser), players, block, body)
+    }
+
+    /// CR 608.2d: one of `players`, whom `chooser` or chance picks, bound for
+    /// `body` and, named by `block`, for the instructions after it.
+    pub(super) fn chosen_player(
+        &mut self,
+        chooser: kir::ChoiceBy,
+        players: PlayerExpr,
+        block: Option<&str>,
+        body: impl FnOnce(&mut Self, PlayerExpr) -> Result<kir::Node, Failure>,
+    ) -> Result<kir::Node, Failure> {
         let chosen = self.vars.bind();
         let var = chosen.id();
         let named = PlayerExpr::Is {
@@ -39,7 +51,7 @@ impl<'a> StepCx<'a> {
         };
         let node = kir::Node::Choose {
             var,
-            chooser: kir::ChoiceBy::decision(chooser),
+            chooser,
             domain: kir::ChoiceDomain::Players {
                 players,
                 minimum: Amount::fixed(1),
@@ -128,20 +140,21 @@ impl<'a> StepCx<'a> {
                 t.count.as_deref(),
                 t.up_to.map(|_| true),
                 t.random,
-                false,
+                None,
             )?,
             ast::PlayerRef::TargetOpponent(t) => Occurrence::new(
                 &t.selection_id,
                 t.count.as_deref(),
                 t.up_to.map(|_| true),
                 t.random,
-                false,
+                None,
             )?,
             _ => return Err(operand("player", "target occurrence")),
         };
         let number = targets::occurrence_number(self, occurrence)?;
         let mut target = TargetSpec::new(0, occurrence.id, vec![kir::TargetKind::player(among)]);
         target.number = number.clone();
+        target.picker = targets::picker(self, occurrence)?;
         let slot = crate::operands::bind_target_group(self.program, self.slots, target)?;
         Ok(match !number.is_several() {
             true => PlayerExpr::target(slot),

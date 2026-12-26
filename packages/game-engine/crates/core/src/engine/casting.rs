@@ -14,7 +14,7 @@ use mtg_contracts::kir::{Permit, PlayAction, PlayPrice, Then};
 pub(super) use announcement::{
     OUT_OF_TIME, allows_cast_origin, begin_cast_values, cast_offer_route, cast_with_flashback,
     exiles_instead, follows, in_time, opened_graveyard, opens_graveyard, proposal_definition,
-    proposal_values, proposed_names, respend_next_spell_rules,
+    proposal_object, proposal_values, proposed_names, respend_next_spell_rules,
 };
 pub(super) use permits::{
     PlayAs, Route, cast_permissions, casts_face_down, designates, enters_tapped, grant_routes,

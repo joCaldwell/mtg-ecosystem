@@ -4,10 +4,10 @@
 use crate::kir::described::{Compared, Knows, Members, candidate_history, everyone};
 use crate::kir::history::Recall;
 use crate::kir::{
-    Amount, Answer, Ask, Atom, Cond, CounterKind, DistinctCharacteristic, EventAct,
-    EventObjectRole, EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer,
-    OfThing, OfThings, Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat,
-    ZoneExpr, asked, described, numbered,
+    Amount, Answer, Ask, Atom, Cond, DistinctCharacteristic, EventAct, EventObjectRole,
+    EventPattern, Fact, FoundOn, Held, HistoryQuery, KirError, Math, OfPlayer, OfThing, OfThings,
+    Past, PhaseKind, PlayerExpr, Ref, SetExpr, SharedCharacteristic, Stat, ZoneExpr, asked,
+    described, numbered,
 };
 use crate::{Color, FunctioningZone};
 
@@ -267,7 +267,7 @@ impl Knows for Asker<'_> {
                         stat != Stat::ManaValue
                     }
                     OfThings::Distinct(what) => what == DistinctCharacteristic::Power,
-                    OfThings::Number | OfThings::Alike(_) => false,
+                    OfThings::Number | OfThings::Alike(_) | OfThings::Counters(_) => false,
                     OfThings::Other => return Err(unread("amount")),
                 };
                 // CR 208.3: only a creature has power or toughness.
@@ -286,9 +286,7 @@ impl Knows for Asker<'_> {
                 open(self.thing(object).is_some(), "object")?;
                 match fact {
                     OfThing::Stat(_) => Ok(()),
-                    OfThing::Counters(kind) => {
-                        open(kind.is_none_or(CounterKind::valid), "counter_kind")
-                    }
+                    OfThing::Counters(kind) => open(kind.counts(), "counter_kind"),
                     OfThing::Upkeeps(player) => open(self.one(player), "player"),
                     OfThing::Blockers | OfThing::Merged => open(*object == Ref::Source, "object"),
                 }

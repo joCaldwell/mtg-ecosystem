@@ -267,3 +267,33 @@ fn life_totals_set_and_lost_in_thirds() {
         ),
     ]);
 }
+
+/// CR 101.4, 608.2c, 608.2h: each player's own number is read once, before
+/// anyone chooses; the cards and permanents then leave together.
+#[test]
+fn a_number_for_each_player() {
+    const POX_PLAGUE: &str = record!("c505d304-9428-4532-87a2-167c69f16969");
+    run_cases(&[
+        (
+            "half of the life, the hand and the permanents, rounded down",
+            &[POX_PLAGUE],
+            "life 1=7; 0H Pox Plague; 0H Grizzly Bears*3; 1H Grizzly Bears*2; 2H Grizzly Bears; 0B Swamp*5; 1B Grizzly Bears*3; 3B Grizzly Bears; libs Forest*6",
+            "play 0 pay=7..=11 prio; to_choice; recover; pickc 1; to_choice; recover; pickc 4; to_choice; pickc 7,8; to_choice; recover; pickc 12; settle",
+            "life 0=20; life 1=4; hand 0=2; hand 1=1; hand 2=1; zone 1=G0; zone 4=G1; zone 9=B; zone 12=G1; zone 13=B; zone 15=B",
+        ),
+        (
+            "each opponent mills as many as they have in hand",
+            &[record!("9030d508-5cfe-46ed-954b-21d970bc3b5a")],
+            "0B Folio of Fancies; 1H Grizzly Bears*2; 3H Grizzly Bears; 0B Island*3; libs Forest*6",
+            "act 0.1; pay 4..=6; settle_stack",
+            "gy 0=0; gy 1=2; gy 2=0; gy 3=1",
+        ),
+        (
+            "inside an instruction that replaces another",
+            &[record!("da522912-1bc2-4d70-b426-94d10edb2afe")],
+            "0H Vona's Hunger; 0B Swamp*10; 1B Grizzly Bears*3; 2B Grizzly Bears; 0B Grizzly Bears; libs Forest*6",
+            "play 0 pay=1,2,3 prio; to_choice; pickc 11,12; settle",
+            "zone 11=G1; zone 12=G1; zone 13=B; zone 14=G2; zone 15=B",
+        ),
+    ]);
+}

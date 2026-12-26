@@ -39,6 +39,9 @@ impl<'a> QuotedSite<'a> {
 /// - Any other activated ability (CR 602.1) lowers as a printed activation
 ///   does, checked against its own quoted text.
 ///
+/// - A loyalty ability (CR 606.1) is an activated ability whose cost its
+///   bracket prints and whose timing is a sorcery's (CR 606.3).
+///
 /// Any other quoted form rejects by name.
 pub(super) fn quoted_ability(
     ability: &ast::Ability,
@@ -292,6 +295,27 @@ fn quoted_frame(
             triggered, ability, site,
         )?)]);
     }
+    if let ast::Ability::Loyalty(loyalty) = ability {
+        let ast::AbilityLoyalty {
+            cost,
+            effects,
+            restriction: None,
+            cost_modifications: None,
+            permission: None,
+        } = loyalty.as_ref()
+        else {
+            return Err(quoted());
+        };
+        let (printed, header) = loyalty_header(cost)?;
+        let (text, _) = quoted_text(quoted_path(ability, site)?, site)?;
+        if modal::declared(effects)
+            || text.split_once(": ").map(|(cost, _)| cost) != Some(&format!("[{printed}]"))
+        {
+            return Err(quoted());
+        }
+        let lowered = quoted_activation(ability, &header, effects, site)?;
+        return Ok(vec![GrantedAbility::Activated(lowered)]);
+    }
     let adds_mana = adds_mana(ability)?;
     let ast::Ability::Activated(activated) = ability else {
         return Err(quoted());
@@ -320,30 +344,9 @@ fn quoted_frame(
             "static:modifier:grant:quoted:gate-player",
         ))
     })?;
-    let path = quoted_path(ability, site)?;
     let lower_all = |effects: &[ast::Sentence]| {
-        let peeled = control::peel_at(effects, path)?;
-        let lower = |sentences: &[ast::Sentence]| {
-            activation(costs, sentences, timing, site.block, site.vars)
-        };
-        let mut lowered = lower(&peeled.sentences)?;
-        control::apply(
-            &peeled,
-            &site.control(Context::Activated, None),
-            (&mut lowered.program.instructions, &lowered.program.targets),
-            0,
-            |prefix| Ok(lower(prefix)?.program.instructions),
-        )?;
-        site.resolution
-            .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
-        let mut env = control_env(
-            Context::Activated,
-            lowered.functioning_zone,
-            &lowered.program.targets,
-            None,
-        );
-        env.granted = true;
-        control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
+        let header = activation_header(costs, timing)?;
+        let mut lowered = quoted_activation(ability, &header, effects, site)?;
         lowered.restriction = gates.clone();
         Ok(lowered)
     };
@@ -370,6 +373,37 @@ fn quoted_frame(
         lower_all(effects)?
     };
     Ok(vec![GrantedAbility::Activated(ability)])
+}
+
+/// A quoted activated ability of this cost and timing, its sentence controls applied.
+fn quoted_activation(
+    ability: &ast::Ability,
+    header: &ActivatedAbility,
+    effects: &[ast::Sentence],
+    site: &QuotedSite<'_>,
+) -> Result<ActivatedAbility, Failure> {
+    let path = quoted_path(ability, site)?;
+    let peeled = control::peel_at(effects, path)?;
+    let lower = |sentences: &[ast::Sentence]| activation(header, sentences, site.block, site.vars);
+    let mut lowered = lower(&peeled.sentences)?;
+    control::apply(
+        &peeled,
+        &site.control(Context::Activated, None),
+        (&mut lowered.program.instructions, &lowered.program.targets),
+        0,
+        |prefix| Ok(lower(prefix)?.program.instructions),
+    )?;
+    site.resolution
+        .quoted_target_slots(site.block, path, ability, &lowered.program.targets)?;
+    let mut env = control_env(
+        Context::Activated,
+        lowered.functioning_zone,
+        &lowered.program.targets,
+        None,
+    );
+    env.granted = true;
+    control::admitted(&peeled, &lowered.program.instructions, 0, &env)?;
+    Ok(lowered)
 }
 
 /// CR 113.10a, 603.1: a quoted triggered ability lowers as a printed

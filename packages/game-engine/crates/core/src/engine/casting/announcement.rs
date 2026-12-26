@@ -132,15 +132,28 @@ pub(in crate::engine) fn proposal_values<'a>(
     player: PlayerId,
     printed: &'a Characteristics,
 ) -> Result<Cow<'a, Characteristics>, String> {
-    let spell = Object {
+    let spell = proposal_object(txn, object, face, face_down, player)?;
+    txn.proposal_characteristics(&spell, printed)
+}
+
+/// CR 109.5, 601.2a: read "you" on the proposed spell as its caster,
+/// even when another player owns the card in its current zone.
+pub(in crate::engine) fn proposal_object(
+    txn: &RulesTxn,
+    object: &Object,
+    face: CardFace,
+    face_down: bool,
+    player: PlayerId,
+) -> Result<Object, String> {
+    Ok(Object {
+        zone: Zone::Stack,
         choices: vec![],
         completion_costs: None,
         id: ObjectId { face, ..object.id },
         controller: player,
         face_down: FaceDown::cast(txn, object.id.card, face_down)?,
         ..object.clone()
-    };
-    txn.proposal_characteristics(&spell, printed)
+    })
 }
 
 /// CR 601.2b: what a cast offer calls the route it takes.

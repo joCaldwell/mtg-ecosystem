@@ -69,7 +69,7 @@ impl Counting<'_, '_, '_> {
 
     /// CR 208.1, 202.3, 105.2, 205.2a: one number over the things of a set.
     /// Which sets show it at all is the operand's own check (`Walk::amount`).
-    fn over(&self, set: &SetExpr, fact: OfThings) -> Result<(), KirError> {
+    fn over(&self, set: &SetExpr, fact: OfThings<'_>) -> Result<(), KirError> {
         if let SetExpr::Union { parts } = set {
             super::sets::count_parts(parts)?;
             return parts.iter().try_for_each(|set| self.over(set, fact));
@@ -108,7 +108,12 @@ impl Counting<'_, '_, '_> {
                 },
                 fact,
             ) => {
-                self.open(!matches!(fact, OfThings::Number | OfThings::Other))?;
+                self.open(match fact {
+                    OfThings::Number | OfThings::Other => false,
+                    // CR 122.2: only what is on the battlefield is counted.
+                    OfThings::Counters(kind) => *zone == ZoneExpr::Battlefield && self.kind(kind),
+                    _ => true,
+                })?;
                 if let ZoneExpr::Graveyard { of } = zone {
                     self.one(of)?;
                 }
@@ -153,6 +158,17 @@ impl Counting<'_, '_, '_> {
         }
     }
 
+    /// CR 122.1: whether this place knows which counters are counted. Only a
+    /// step has a kind an earlier choice named.
+    fn kind(&self, kind: &CounterPick) -> bool {
+        match kind {
+            CounterPick::Chosen { .. } => {
+                matches!(self.read, Read::Step(_) | Read::Question(_))
+            }
+            kind => kind.counts(),
+        }
+    }
+
     /// CR 113.7a, 608.2h: one thing, as it is or as it last was.
     fn of_thing(&self, object: &Ref, fact: OfThing<'_>) -> Result<(), KirError> {
         let walk = self.walk;
@@ -176,7 +192,7 @@ impl Counting<'_, '_, '_> {
                     Ref::Target { slot, .. } => step && walk.permanent_target(*slot)?,
                     _ => false,
                 };
-                self.open(supplied && kind.is_none_or(CounterKind::valid))
+                self.open(supplied && self.kind(kind))
             }
             // The event object's or the paid object's facts are recorded.
             (OfThing::Stat(_), Ref::EventObject { .. }) => Ok(()),

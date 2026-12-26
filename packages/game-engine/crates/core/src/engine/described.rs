@@ -104,7 +104,7 @@ impl<'a> Binder<'a> {
         }
     }
 
-    fn targeting(
+    pub(super) fn targeting(
         txn: &'a RulesTxn,
         by: &'a Targeting<'a>,
         pick: Option<PlayerId>,

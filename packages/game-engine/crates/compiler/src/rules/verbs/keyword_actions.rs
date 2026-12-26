@@ -45,7 +45,6 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
             },
         ])
     };
-    let chosen = cx.vars.bind();
     let member = cx.vars.bind();
     let least = Amount::Least {
         var: member.id(),
@@ -66,29 +65,19 @@ pub(super) fn bolster(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instr
         value: least,
         base: false,
     });
+    let set = SetExpr::Matching {
+        zone: kir::ZoneExpr::Battlefield,
+        filter,
+    };
     Ok(Instruction::Kernel {
         source_block: cx.source_block,
-        node: kir::Node::Choose {
-            var: chosen.id(),
-            chooser: kir::ChoiceBy::decision(you.clone()),
-            domain: kir::ChoiceDomain::Objects {
-                set: SetExpr::Matching {
-                    zone: kir::ZoneExpr::Battlefield,
-                    filter,
-                },
-                minimum: Amount::fixed(1),
-                maximum: Amount::fixed(1),
-                together: None,
-            },
-            body: Box::new(kir::Node::Do(Verb::put_counters(
-                SetExpr::Pool {
-                    pool: Ref::BoundVar { id: chosen.id() },
-                },
+        node: chosen_one(cx, you, set, |on| {
+            kir::Node::Do(Verb::put_counters(
+                on,
                 kir::CounterKind::PlusOnePlusOne,
                 count,
-            ))),
-            keep: None,
-        },
+            ))
+        }),
     })
 }
 
@@ -380,13 +369,14 @@ fn once(cx: &mut StepCx<'_>, action: ast::EffectVariant52Action, player: PlayerE
                         },
                     },
                     body: Box::new(kir::Node::Do(Verb::AddExistingCounters {
-                        on: SetExpr::Pool {
+                        on: Some(SetExpr::Pool {
                             pool: Ref::BoundVar { id: objects.id() },
-                        },
+                        }),
                         players: Some(PlayerExpr::Is {
                             who: Ref::BoundVar { id: players.id() },
                         }),
-                        amount: Amount::fixed(1),
+                        number: kir::OfEachKind::Fixed { count: 1.into() },
+                        proliferate: true,
                     })),
                     keep: None,
                 }),
@@ -403,6 +393,36 @@ pub(super) fn fight(
 ) -> Result<Instruction, Failure> {
     let first = fighter(cx, a)?;
     let second = fighter(cx, b)?;
+    Ok(cx.act(Verb::Fight { first, second }))
+}
+
+/// CR 701.14a, 701.14d: "those creatures fight each other": two targets, or
+/// the two of one group.
+pub(super) fn fight_each_other(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+) -> Result<Instruction, Failure> {
+    let set = match what {
+        ast::ObjectRef::Target(_) => printed_set(cx, what, TargetRequirement::Permanent)?,
+        _ => named::name(cx, what, named::Want::Act)?
+            .ok_or_else(|| step("fight-each-other", "participants"))?
+            .set(),
+    };
+    let one = |slot: u32, member| Ref::Target { slot, member };
+    let number = |slot: u32| &cx.program.targets[slot as usize].number;
+    let fighters = match &set {
+        SetExpr::Targets { slots } => match *slots.as_slice() {
+            [slot] if number(slot).fixed() == Some((2, 2)) => {
+                Some((one(slot, Some(0)), one(slot, Some(1))))
+            }
+            [first, second] if number(first).is_one() && number(second).is_one() => {
+                Some((one(first, None), one(second, None)))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let (first, second) = fighters.ok_or_else(|| step("fight-each-other", "participants"))?;
     Ok(cx.act(Verb::Fight { first, second }))
 }
 
@@ -646,6 +666,75 @@ pub(super) fn turn_door(
     })
 }
 
+/// CR 701.71a: the token is created only where its player has none, and a
+/// token is then chosen among all they have.
+pub(super) fn empower(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectEmpowerJace,
+) -> Result<Instruction, Failure> {
+    let player = cx.doer(&e.who)?;
+    let count = cx.number(&e.amount)?;
+    let token = PredefinedToken::Jace.recipe();
+    let mut filter = vec![Atom::Type { kind: token.kind }];
+    filter.extend(token.subtypes.iter().map(|subtype| Atom::Subtype {
+        subtype: subtype.clone(),
+    }));
+    filter.extend([
+        Atom::Token,
+        Atom::ControlledBy {
+            player: player.clone(),
+        },
+    ]);
+    let theirs = SetExpr::Matching {
+        zone: kir::ZoneExpr::Battlefield,
+        filter: Pred(filter),
+    };
+    Ok(Instruction::Kernel {
+        source_block: cx.source_block,
+        node: kir::Node::Seq(vec![
+            made_unless_any(player.clone(), theirs.clone(), token.clone()),
+            chosen_one(cx, player, theirs, |on| {
+                kir::Node::Do(Verb::put_counters(on, kir::CounterKind::Loyalty, count))
+            }),
+        ]),
+    })
+}
+
+/// "If you don't control one, create one."
+pub(super) fn made_unless_any(player: PlayerExpr, any: SetExpr, token: TokenRecipe) -> kir::Node {
+    kir::Node::If {
+        condition: kir::Cond::Not {
+            condition: Box::new(kir::Cond::Exists { set: any }),
+        },
+        then: Box::new(one_token(player, token)),
+        otherwise: None,
+    }
+}
+
+/// CR 608.2d: `player` chooses one object of `set`, for `then` to act on.
+pub(super) fn chosen_one(
+    cx: &mut StepCx<'_>,
+    player: PlayerExpr,
+    set: SetExpr,
+    then: impl FnOnce(SetExpr) -> kir::Node,
+) -> kir::Node {
+    let chosen = cx.vars.bind();
+    kir::Node::Choose {
+        var: chosen.id(),
+        chooser: kir::ChoiceBy::decision(player),
+        domain: kir::ChoiceDomain::Objects {
+            set,
+            minimum: Amount::fixed(1),
+            maximum: Amount::fixed(1),
+            together: None,
+        },
+        body: Box::new(then(SetExpr::Pool {
+            pool: Ref::BoundVar { id: chosen.id() },
+        })),
+        keep: None,
+    }
+}
+
 fn one_token(controller: PlayerExpr, token: TokenRecipe) -> kir::Node {
     kir::Node::Do(Verb::CreateTokens {
         controller,
@@ -663,10 +752,7 @@ fn one_token(controller: PlayerExpr, token: TokenRecipe) -> kir::Node {
 /// CR 701.46a: the counters are looked for as the ability resolves.
 pub(super) fn adapt(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
     let has_none = kir::Cond::Compare {
-        left: Amount::CountersOn {
-            object: Ref::Source,
-            counter: Some(kir::CounterKind::PlusOnePlusOne),
-        },
+        left: Amount::counters_on(Ref::Source, kir::CounterKind::PlusOnePlusOne),
         cmp: Cmp::AtMost,
         right: Amount::fixed(0),
     };

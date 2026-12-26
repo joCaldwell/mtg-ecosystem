@@ -1,14 +1,36 @@
 use super::*;
 use mtg_contracts::kir::EventAct;
 
+/// CR 606.3-4: a loyalty ability's sole cost, as its card prints it, and the
+/// header it makes.
+pub(super) fn loyalty_header(
+    cost: &ast::AbilityLoyaltyCost,
+) -> Result<(String, ActivatedAbility), Failure> {
+    use ast::{AbilityLoyaltyCostAmount as Amount, AbilityLoyaltyCostSign as Sign};
+    let (printed, n) = match (&*cost.sign, &*cost.amount) {
+        (Sign::N1, Amount::Number(n)) if *n > 0 => (format!("+{n}"), kir::CostN::of(*n)),
+        (Sign::Minus1, Amount::Number(n)) if *n > 0 => (format!("-{n}"), kir::CostN::of(*n)),
+        // CR 107.3a: a [-X] cost announces X on activation.
+        (Sign::Minus1, Amount::X) => ("-X".to_owned(), kir::CostN::X),
+        (Sign::N0, Amount::Number(0)) => ("0".to_owned(), kir::CostN::of(0)),
+        _ => return Err(unsupported("compose.cost", "unsupported loyalty cost")),
+    };
+    let up = matches!(*cost.sign, Sign::N1);
+    let price = CostTerm::Loyalty { up, n }.into();
+    Ok((
+        printed,
+        header(FunctioningZone::Battlefield, price, SpellTiming::MainPhase),
+    ))
+}
+
+/// The ability of `header`'s cost and timing with these effects.
 pub(super) fn activation(
-    costs: &[ast::Cost],
+    header: &ActivatedAbility,
     effects: &[ast::Sentence],
-    timing: SpellTiming,
     block: usize,
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
-    let mut ability = activation_header(costs, timing)?;
+    let mut ability = header.clone();
     let own_zone = own_card_zone(effects);
     if let Some(zone) = own_zone {
         if ability.functioning_zone != FunctioningZone::Battlefield {
@@ -83,16 +105,25 @@ pub(super) fn activation_header(
     timing: SpellTiming,
 ) -> Result<ActivatedAbility, Failure> {
     let (cost, functioning_zone) = costs::from_any_zone(costs)?;
-    Ok(ActivatedAbility {
+    let price = costs::announced_number(cost).into();
+    Ok(header(functioning_zone, price, timing))
+}
+
+fn header(
+    functioning_zone: FunctioningZone,
+    price: kir::Price,
+    timing: SpellTiming,
+) -> ActivatedAbility {
+    ActivatedAbility {
         keyword: None,
         name: None,
         modal: None,
         cost_changes: vec![],
         functioning_zone,
         restriction: None,
-        price: costs::announced_number(cost).into(),
+        price,
         program: SpellProgram::instructions(timing),
-    })
+    }
 }
 
 /// CR 603.2: a triggered ability's event, intervening clause and effects.

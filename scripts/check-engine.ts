@@ -4,7 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { cachePrune, clientTypecheck, digest, engineCheckPlans, isVerboseEnv, measuredCommand, nativeEnvironment, nativeLock, parseCheckArguments, pinnedRust, runCheckPhases, sourceIdentity, withAdvisoryLock } from "./check-engine-driver.ts";
-import { changedPaths, PHASE_AREAS, RUST_AREA, runFastCheck, runFastGate } from "./check-engine-fast-gate.ts";
+import { changedPaths, PHASE_AREAS, RUST_AREA, runFastCheck } from "./check-engine-fast-gate.ts";
+import { runEngineBatch, runEngineEnd } from "./check-engine-end.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const rawArgs = process.argv.slice(2);
@@ -12,12 +13,20 @@ if (rawArgs[0] === "--finish") {
   await runFinish(rawArgs.slice(1));
   process.exit(process.exitCode ?? 0);
 }
+if (rawArgs[0] === "--end") {
+  process.exit(await runEngineEnd(rawArgs.slice(1), root));
+}
+if (rawArgs[0] === "--batch") {
+  process.exit(await runEngineBatch(rawArgs.slice(1), root));
+}
 const { mode, planOnly, help, verbose: verboseFlag } = parseCheckArguments(rawArgs);
 const verbose = verboseFlag || isVerboseEnv(process.env);
 const plan = engineCheckPlans[mode];
 const { phases, needsCargo } = plan;
 if (help) {
-  console.log("Usage: npm run check:engine -- [--check|--gate|--slow|--tooling] [--plan]");
+  console.log("Usage: npm run check:engine -- [--check|--gate|--tooling] [--plan]");
+  console.log("       npm run engine:end -- [--cards-only] [--cards] [--no-regen] [--base REF] [--out DIR] [--plan]");
+  console.log("       npm run engine:batch -- [--base REF] [--no-record] [--cut-archive] [--out DIR] [--plan]");
   console.log("Default: --check. --plan prints commands and omissions without executing them.");
   for (const [name, value] of Object.entries(engineCheckPlans)) console.log(`${name}: ${value.coverage}\n  Omits: ${value.omitted}`);
   process.exit(0);
@@ -25,6 +34,10 @@ if (help) {
 if (planOnly) {
   console.log(JSON.stringify({ mode, ...plan, phases }, null, 2));
   process.exit(0);
+}
+if (mode === "gate") {
+  const forwardArgs = rawArgs.filter(a => a !== "--gate");
+  process.exit(await runEngineEnd(forwardArgs, root, { fromGate: true }));
 }
 const started = performance.now();
 if (verbose) console.error(`Engine check mode: ${mode}\n${plan.coverage}\nOmitted: ${plan.omitted}`);
@@ -45,11 +58,9 @@ try {
     const source = sourceIdentity(root);
     record({ kind: "freeze", mode, coverage: plan.coverage, omitted: plan.omitted, phases, source, driver_sha256: digest(fs.readFileSync(fileURLToPath(import.meta.url))), fast_gate_sha256: digest(fs.readFileSync(fileURLToPath(new URL("check-engine-fast-gate.ts", import.meta.url)))), node: process.version, rust: version, cargo_incremental: env.CARGO_INCREMENTAL ?? "profile default", cargo_build_jobs: env.CARGO_BUILD_JOBS ?? (env.CARGO_MAKEFLAGS ? "shared jobserver" : "cargo default"), cargo_makeflags: env.CARGO_MAKEFLAGS ?? null, cargo_target_dir: env.CARGO_TARGET_DIR ?? path.join(root, "target"), cargo_lock: lock });
     try {
-      const result = mode === "gate"
-        ? await runFastGate({ ...options, lockFd }, changedPaths(root))
-        : mode === "check"
-          ? await runFastCheck({ ...options, lockFd }, changedPaths(root))
-          : await runCheckPhases(phases, { ...options, lockFd });
+      const result = mode === "check"
+        ? await runFastCheck({ ...options, lockFd }, changedPaths(root))
+        : await runCheckPhases(phases, { ...options, lockFd });
       record({ kind: "phases-complete", mode, code: result.code, completed: result.completed, failed: result.failed });
       process.exitCode = result.code;
       if (!verbose) (result.code === 0 ? console.log : console.error)(result.code === 0

@@ -254,10 +254,14 @@ fn validate_choose_binding(
             {
                 return Err("invalid chosen value binding".into());
             }
-            if matches!(kind, kir::ValueDomain::CounterKind)
-                && !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if prefix.movable_kinds(txn)?.contains(counter))
-            {
-                return Err("invalid counter selection".into());
+            if let kir::ValueDomain::CounterKind { on } = kind {
+                // CR 800.4a: what the kind was read from can leave with its
+                // owner while the counters are being put.
+                let offered = prefix.offered_kinds(txn, on)?;
+                if !matches!(task.value(*var), Some(kir::PickedValue::CounterKind { counter }) if offered.is_empty() || offered.contains(counter))
+                {
+                    return Err("invalid counter selection".into());
+                }
             }
             let kind = kind.kind().ok_or("invalid chosen value binding")?;
             scope.insert(*var, kir::RefKind::Value(kind));

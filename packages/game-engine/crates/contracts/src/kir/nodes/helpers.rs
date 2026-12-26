@@ -60,7 +60,7 @@ impl ValueDomain {
     /// The kind a player names; a coin or a die is never named.
     pub fn kind(&self) -> Option<ValueKind> {
         match self {
-            Self::CounterKind => Some(ValueKind::CounterKind),
+            Self::CounterKind { .. } => Some(ValueKind::CounterKind),
             Self::CreatureType { .. } => Some(ValueKind::CreatureType),
             Self::LandType { .. } => Some(ValueKind::LandType),
             Self::Number { .. } => Some(ValueKind::Number),
@@ -112,7 +112,7 @@ impl ValueDomain {
                     && *maximum as usize + except.len() <= 5
                     && colors_within(except, 0, 4)
             }
-            Self::CounterKind | Self::Parity | Self::CardName { .. } => true,
+            Self::CounterKind { .. } | Self::Parity | Self::CardName { .. } => true,
             Self::Coin { .. } | Self::Die { .. } => false,
         }
     }
@@ -236,7 +236,7 @@ impl PickedValue {
     /// Whether the answer is in `domain`.
     pub fn within(&self, domain: &ValueDomain) -> bool {
         match (self, domain) {
-            (Self::CounterKind { counter }, ValueDomain::CounterKind) => counter.valid(),
+            (Self::CounterKind { counter }, ValueDomain::CounterKind { .. }) => counter.valid(),
             (Self::CreatureType { kind }, ValueDomain::CreatureType { among, except }) => {
                 (among.is_empty() || among.contains(kind)) && !except.contains(kind)
             }
@@ -1079,8 +1079,9 @@ impl Node {
         minimum.as_fixed() == zero
             && least.as_fixed() == zero
             && matches!(body.verb(), Some(Verb::AddExistingCounters {
-                on: SetExpr::Pool { pool: Ref::BoundVar { id: on } },
+                on: Some(SetExpr::Pool { pool: Ref::BoundVar { id: on } }),
                 players: Some(PlayerExpr::Is { who: Ref::BoundVar { id: who } }),
+                proliferate: true,
                 ..
             }) if on == objects && who == players)
     }

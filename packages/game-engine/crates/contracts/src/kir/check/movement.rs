@@ -132,11 +132,11 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
     match amount {
         Amount::Var { of }
         | Amount::StatOf { object: of, .. }
-        | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
         Amount::Count { set }
         | Amount::Distinct { set, .. }
         | Amount::MostAlike { set, .. }
+        | Amount::CountersOn { on: set, .. }
         | Amount::Total { set, .. } => set_names(set, named),
         // CR 608.2h: the set read and the value read of each member.
         Amount::Greatest { over, of, .. } | Amount::Least { over, of, .. } => {

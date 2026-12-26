@@ -380,6 +380,22 @@ fn activation_shape(d: &Definition, a: &ActivatedAbility) -> Result<(), String> 
     check_equip_activation(d, a)?;
     check_activation_costs(d, a)?;
     check_crew_activation(d, a)?;
+    // CR 602.2b, 733.1: an activation that can't be paid is taken back, and
+    // its random target with it. So nothing may stand in the way.
+    let sure = |term: &CostTerm| {
+        matches!(
+            term,
+            CostTerm::Tap
+                | CostTerm::The {
+                    what: kir::Ref::Source,
+                    ..
+                }
+        )
+    };
+    let random = (a.programs()).any(|p| p.targets.iter().any(|t| t.picker == Picker::Chance));
+    if random && !(a.cost().mana.is_none() && a.cost().terms.iter().all(sure)) {
+        return cell("target", "chance:payment");
+    }
     // CR 602.2b, 700.2: a modal activation is a battlefield ability whose
     // every selection is checked below as its own program.
     if let Some(modal) = &a.modal {

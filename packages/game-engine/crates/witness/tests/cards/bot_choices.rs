@@ -70,6 +70,13 @@ fn bots_take_what_is_free_and_split_piles_evenly() {
             "cast 1; t 0; pay 2..=4",
             "chk zone 5=B; chk zone 6=B; chk zone 7=B; chk zone 8=B",
         ),
+        // CR 601.2c: the target an opponent's ability has them pick.
+        (
+            &[record!("638eeb16-9e0e-4cc6-b97e-8ff0df81ca58")],
+            "any; 0B Cuombajj Witches; 1B Grizzly Bears; libs Forest*4".into(),
+            "act 0; t p1; t p2; chk reason=2:Targets",
+            "chk life 1=39; chk life 2=40",
+        ),
         // The draw is free, the discard it leads to isn't.
         (
             &[record!("49136bdc-bc50-49a2-999a-1ef9c16ea130")],

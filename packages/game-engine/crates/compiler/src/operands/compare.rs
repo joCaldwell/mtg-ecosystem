@@ -58,6 +58,8 @@ pub(crate) fn lower_counter_comparison(
     use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
     let counter = match &*constraint.counter {
         Kind::Any => None,
+        // CR 608.2d: only the step that asks for the kind knows it.
+        Kind::ThatKind => return Err(operand(family, "counter_constraints:that_kind")),
         Kind::CounterSpec(spec) => Some(
             object_counter_kind(&spec.r#type)
                 .map_err(|_| operand(family, "counter_constraints:kind"))?,

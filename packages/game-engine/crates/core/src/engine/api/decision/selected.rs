@@ -283,7 +283,7 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
             // slots instead follow their surviving subjects below.
             if new
                 .iter()
-                .any(|s| matches!(s.role, SlotRole::Target { .. }) && s.subject.is_none())
+                .any(|s| !matches!(s.role, SlotRole::Choice) && s.subject.is_none())
                 && !old.iter().map(|s| &s.role).eq(new.iter().map(|s| &s.role))
             {
                 return Err("target occurrence order changed".into());

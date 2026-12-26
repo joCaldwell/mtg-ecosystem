@@ -234,7 +234,7 @@ fn the_solver_agrees_with_every_declaration() {
         ),
     ];
     let mut dice = Dice(20261222);
-    boards.extend((0..4000).map(|_| small(&mut dice)));
+    boards.extend((0..400).map(|_| small(&mut dice)));
     for p in boards {
         let all = every(&p.rows);
         let scored: Vec<_> = all

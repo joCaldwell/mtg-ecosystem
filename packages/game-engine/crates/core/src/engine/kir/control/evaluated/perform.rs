@@ -8,13 +8,13 @@
 //! - `fight`: the two fighters and the damage they deal each other.
 //! - `tokens`: token creation, card copies, and token-group validation.
 
-use mtg_contracts::kir::{Distribution, Evaluated, EventAct, VerbSignature};
+use mtg_contracts::kir::{Distribution, Evaluated, EventAct, OfEachKind, VerbSignature};
 
 use super::hidden::any_number;
 use super::{StepResult, Task};
 use crate::engine::{InstructionOutcome, ProposedEvent, Quantity, RulesTxn};
 
-mod collect;
+pub(super) mod collect;
 pub(super) mod counters;
 mod damage;
 mod fight;
@@ -62,9 +62,11 @@ fn perform_step(
         (
             Distribution::EachSimultaneous,
             Evaluated::ExistingCounters {
-                on, amount: each, ..
+                on: Some(on),
+                number: OfEachKind::HeldBy { object: held },
+                ..
             },
-        ) if let Some(held) = each.kinds_given_by() => {
+        ) => {
             let objects = txn.counter_recipients(&task, on)?;
             let members = counters::given_counters(txn, &task, held, &objects)?;
             if members.is_empty() {
@@ -73,13 +75,18 @@ fn perform_step(
             let amounts = members.iter().map(|m| m.amount.clone()).collect();
             txn.begin_kernel_counters(task, amounts, vec![objects], members, block)
         }
-        (Distribution::EachSimultaneous, Evaluated::ExistingCounters { on, players, .. }) => {
+        (
+            Distribution::EachSimultaneous,
+            Evaluated::ExistingCounters {
+                on,
+                players,
+                number,
+                proliferate,
+            },
+        ) => {
             let (objects, players) = txn.existing_counter_holders(&task, on, players)?;
-            // CR 701.10e: doubling has a separate amount for each member.
-            let amount = operands.amount().map(|_| amount);
-            // CR 701.34a: only proliferate adds one number for every kind,
-            // and it is done even when nothing was chosen.
-            if amount.is_some() {
+            // CR 701.34a: it is done even when nothing was chosen.
+            if proliferate {
                 let root = txn.kernel_root()?;
                 let player = txn.entry(root.stack_id)?.controller;
                 if txn.is_live(player) {
@@ -88,12 +95,10 @@ fn perform_step(
                     txn.commit(ProposedEvent::PlayerActed { player, action }, cause)?;
                 }
             }
-            if amount.as_ref().is_some_and(|n| *n == Quantity::zero())
-                || (objects.is_empty() && players.is_empty())
-            {
+            if objects.is_empty() && players.is_empty() {
                 return txn.complete_evaluated(&task, Some(performed), [empty]);
             }
-            txn.begin_existing_counters(task, objects, players, amount, block)
+            txn.begin_existing_counters(task, objects, players, number, block)
         }
         // CR 701.9a-b, 609.3: the named cards still in the player's own
         // hand are discarded in one event, without a choice.
@@ -125,10 +130,18 @@ fn perform_step(
                 return txn.complete_evaluated(&task, None, [empty]);
             };
             let most = match mode {
-                None if up_to => Some(any_number()),
-                mode => mode.map(|_| amount),
+                None if up_to => any_number(),
+                Some(_) => amount,
+                None => {
+                    let hands = players.into_iter();
+                    let cards = hands
+                        .flat_map(|p| txn.action_hand(p).into_iter().map(move |o| (p, o)))
+                        .collect();
+                    return txn.commit_kernel_moves(task, cards, block);
+                }
             };
-            txn.begin_discard(task, players, most, random, block)
+            let counts = players.into_iter().map(|p| (p, most.clone())).collect();
+            txn.begin_discard(task, counts, random, block)
         }
         (Distribution::CollectThenSimultaneous, Evaluated::Sacrifice { player, up_to, .. }) => {
             collect::perform_sacrifice(

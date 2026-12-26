@@ -490,7 +490,10 @@ pub(super) fn effect(effect: &Effect) -> Step<'_> {
         Effect::Cant(step) => Step::on(&step.what),
         Effect::CombatRule(step) => Step::on(&step.what),
         Effect::PutCounters(step) => Step::on(&step.on),
-        Effect::DoubleCounters(step) => Step::on(&step.on),
+        Effect::DoubleCounters(step) => match step.on.as_ref() {
+            ast::ConditionTargetsTarget::ObjectRef(on) => Step::on(on),
+            _ => Step::NONE,
+        },
         Effect::PutCountersOf(step) => Step::on(&step.on),
         Effect::SkipTime(_)
         | Effect::AddTurns(_)

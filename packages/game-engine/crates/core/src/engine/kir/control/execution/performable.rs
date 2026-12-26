@@ -198,8 +198,8 @@ fn choice(
         // CR 122.5: a counter kind can be chosen only when the move it names
         // can happen with one of them.
         ChoiceDomain::Value {
-            kind: ValueDomain::CounterKind,
-        } => Ok(!task.movable_kinds(txn)?.is_empty()),
+            kind: ValueDomain::CounterKind { on },
+        } => Ok(!task.offered_kinds(txn, on)?.is_empty()),
         ChoiceDomain::Value { .. } | ChoiceDomain::Words { .. } => Ok(true),
         ChoiceDomain::Instructions { .. } => {
             Ok(!txn.possible_options(task, domain, by)?.is_empty())
@@ -426,7 +426,7 @@ pub(in crate::engine::kir::control) fn offered_without_private_read(node: &Node)
         | Node::Choose {
             domain:
                 ChoiceDomain::Value {
-                    kind: ValueDomain::CounterKind,
+                    kind: ValueDomain::CounterKind { .. },
                 },
             body,
             ..

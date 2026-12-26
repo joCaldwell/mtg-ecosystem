@@ -144,10 +144,8 @@ pub fn pick_permits(
                     || picks.iter().flatten().filter(|x| **x == id).count() < *count as usize
             }
             JointRule::Keys { slots, keys, same } if slots.contains(&(i as u32)) => {
-                let key = keys.get(id as usize);
-                (slots.iter().filter_map(|j| picks.get(*j as usize)))
-                    .flatten()
-                    .all(|other| (keys.get(*other as usize) == key) == *same)
+                let picked = (slots.iter().filter_map(|j| picks.get(*j as usize))).flatten();
+                crate::check::keys_hold(keys, picked.chain([&id]), *same)
             }
             // A pick that fills slot `i` adds each listing of `i`.
             JointRule::Filled { slots, max, .. } => {
@@ -202,7 +200,7 @@ pub fn pick_feasible(
     }
     let Some(s) = slots.get(i) else { return true };
     let shared = |r: &JointRule| match r {
-        JointRule::Keys { slots, .. } if slots.contains(&(i as u32)) => r.shared_by(&s.allowed),
+        JointRule::Keys { slots, .. } if slots.contains(&(i as u32)) => r.most(&s.allowed, picks),
         _ => s.allowed.len(),
     };
     if !s.repeat && rules.iter().any(|r| shared(r) < s.min as usize) {

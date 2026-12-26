@@ -121,7 +121,7 @@ fn defensive_untap_spell(d: &Definition, p: &SpellProgram) -> bool {
 
 // Match the complete strict public IR contract, without card/profile identity.
 fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
-    use mtg_contracts::{Chooser, EvaluationStage, FunctioningZone};
+    use mtg_contracts::{EvaluationStage, FunctioningZone};
     d.characteristics.kind == CardKind::Creature
         && p.timing == SpellTiming::Instant
         && p.functioning_zone == FunctioningZone::Stack
@@ -131,7 +131,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
             [i] if matches!(i.verb(), kernel!(Untap { what: target_object!(0) }))
         )
         && matches!(p.targets.as_slice(), [t] if t.slot == 0
-            && !t.selection_id.is_empty() && t.chooser == Chooser::Controller
+            && !t.selection_id.is_empty() && t.picker.is_you()
             && t.stage == EvaluationStage::Announcement
             && t.permanent() == Some(&kir::Pred::creatures()))
         && d.activated.iter().any(|a| {

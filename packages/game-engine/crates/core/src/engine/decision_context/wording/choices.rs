@@ -255,6 +255,7 @@ fn fate(node: &Node) -> Option<VisiblePickFate> {
             players: Some(PlayerExpr::Is {
                 who: Ref::BoundVar { id },
             }),
+            proliferate: true,
             ..
         } if id == var => return Some(VisiblePickFate::Proliferated),
         Verb::Untap { what } => (what, VisiblePickFate::Untapped),

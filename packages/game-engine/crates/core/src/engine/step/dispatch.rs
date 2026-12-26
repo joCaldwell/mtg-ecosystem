@@ -187,8 +187,9 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
             }
         }
         Frame::Targets { cast } => {
-            txn.store_targets(cast.stack_id)?;
-            txn.after_targets(cast)?;
+            if txn.store_targets(cast.stack_id)? {
+                txn.after_targets(cast)?;
+            }
         }
         Frame::Mana { mut cast } => {
             let input = txn
