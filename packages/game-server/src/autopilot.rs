@@ -1102,9 +1102,9 @@ fn flag_answer(decision: &Decision<Viewer>, accept: bool) -> Option<Answer> {
 
 /// An empty attack or block declaration, only where declaring none is
 /// legal (core's feasibility check: requirements, CR 508.1d): nothing can be
-/// declared; or, for attackers outside Full control, a turn-long yield or no
-/// combat stop kept on the seat's turn. Blocks are never skipped while a
-/// creature could block.
+/// declared; or, for attackers outside Full control, a turn-long yield. Stops
+/// never skip an attack, and blocks are never skipped while a creature could
+/// block.
 fn declare(stops: &PassStops, decision: &Decision<Viewer>) -> Option<DeclareWhy> {
     let Shape::Declare(problem) = &decision.shape else {
         return None;
@@ -1120,10 +1120,7 @@ fn declare(stops: &PassStops, decision: &Decision<Viewer>) -> Option<DeclareWhy>
     }
     let turn_long = (stops.yields.iter())
         .any(|y| matches!(y.until, YieldUntil::Turn { .. } | YieldUntil::Next { .. }));
-    if turn_long {
-        return Some(DeclareWhy::Yield);
-    }
-    (!stops.own.iter().any(|step| COMBAT.contains(step))).then_some(DeclareWhy::Stops)
+    turn_long.then_some(DeclareWhy::Yield)
 }
 
 /// A stack entry as the stops see it: its id (the entry's handle, else its
