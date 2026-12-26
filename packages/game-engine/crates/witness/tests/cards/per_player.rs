@@ -269,7 +269,7 @@ fn each_opponents_graveyard_has_its_own_pick() {
             "two of three picked, cast in the chosen order",
             &[DILUVIAN, CREMATE],
             SPELLS,
-            "play 0 pay=1..=7 prio; to_choice; t 8|-|10; choice; chk offer_count=3; restore; cast 10; t p1; choice; recover; cast 8; t p2; settle",
+            "play 0 pay=1..=7 prio; to_choice; t 8|-|10; choice; chk offer_count=3; restore; cast 10; cancel; recover; cast 10; t p1; choice; recover; cast 8; t p2; settle",
             "life 1=37; life 2=37; zone 8=E; zone 9=G2; zone 10=E",
         ),
         (

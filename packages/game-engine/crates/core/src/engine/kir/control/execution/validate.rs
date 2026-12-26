@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use mtg_contracts::kir::{Amount, ChoiceBy, ChoiceDomain, Domain, Node, PlayerExpr, SetExpr, Verb};
 
 use super::super::{
-    AskKind, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, finding, in_turn,
+    AskKind, Asked, Frame, FrameLink, REPEAT_LIMIT, Stage, StepProgress, Task, choosing, finding,
+    in_turn,
 };
 use super::choose::{capped, current_pick, inspected_pick};
 use crate::engine::{ActionBinding, ObjectId, PlayerId, Quantity, RulesTxn, Zone};
@@ -274,8 +275,34 @@ fn validate_ask_stage(
         }
         (AskKind::Divide { .. }, node) => txn.validate_division(task, node),
         (AskKind::Mana { .. }, node) => txn.validate_mana(task, node),
+        (
+            AskKind::Choosing {
+                asked,
+                remaining,
+                answers,
+                vote: None,
+                naming: true,
+            },
+            Node::Optional {
+                chooser,
+                up_to: false,
+                ..
+            },
+        ) => {
+            let Some(gone) = choosing::named_chooser(txn, task, chooser)? else {
+                return Err("missing optional chooser".into());
+            };
+            if txn.is_live(gone)
+                || asked[..] != [Asked::own(gone)]
+                || asked != remaining
+                || !answers.is_empty()
+            {
+                return Err("invalid optional choice delegation".into());
+            }
+            Ok(())
+        }
         (AskKind::Choosing { .. }, node) => choosing::validate(txn, task, node),
-        // The saved chooser is the one the admitted node names.
+        // The named chooser or a live substitute (CR 800.4g).
         (
             AskKind::Optional { chooser },
             Node::Optional {
@@ -284,7 +311,10 @@ fn validate_ask_stage(
                 node: child,
             },
         ) => {
-            if txn.control_players(task, named)? != [*chooser]
+            let Some(named) = choosing::named_chooser(txn, task, named)? else {
+                return Err("missing optional chooser".into());
+            };
+            if !choosing::optional_chooser(txn, named, *chooser)?
                 || (child.attachment_operands().is_some()
                     && !txn.performable(&task.child(0), child)?)
             {

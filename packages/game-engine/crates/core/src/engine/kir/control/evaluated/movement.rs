@@ -36,6 +36,21 @@ use origins::{
 };
 use validate::entry_question;
 
+impl Task {
+    /// CR 401.4: without an orderer or their cards no order is owed.
+    /// A matching set stays frozen across departures (CR 608.2h).
+    pub(in crate::engine::kir::control) fn library_order_ended(
+        &self,
+        txn: &RulesTxn,
+    ) -> Result<bool, String> {
+        Ok(
+            matches!(txn.node_at(self)?.0.verb(), Some(Verb::Move { what, to })
+            if to.orders() && !reads_filter(what))
+                && txn.move_request(self)?.is_none(),
+        )
+    }
+}
+
 impl RulesTxn {
     /// CR 400.7, 608.2b-c, 608.2h: the live incarnations `what` names as
     /// the step is performed, in object order. An illegal or unchosen

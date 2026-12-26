@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 };
 
 use super::super::{
-    AskKind, Binding, Frame, REPEAT_LIMIT, Shown, Stage, Task, draw_accepted, evaluated,
+    AskKind, Binding, Frame, REPEAT_LIMIT, Shown, Stage, Task, choosing, draw_accepted, evaluated,
     optional_answered,
 };
 use super::payment::action_spent;
@@ -254,8 +254,9 @@ pub(super) fn step_optional_node(
         txn.install_kernel(task);
         return Ok(());
     }
-    // CR 800.4a: a departed chooser can't take the action.
-    let Some(chooser) = txn.chooser(&task, chooser)? else {
+    // CR 800.4f–g: a "may" is a decision, not a payment. The action
+    // still refers to the original player; only the decision changes hands.
+    let Some(named) = choosing::named_chooser(txn, &task, chooser)? else {
         return txn.decide(task, node, false, false);
     };
     if action_spent(txn)? {
@@ -263,9 +264,13 @@ pub(super) fn step_optional_node(
     }
     // CR 608.2d, 701.26a: no choice is offered to perform an
     // action that cannot be performed.
-    if !txn.performable(&task.child(0), child)? {
+    if choosing::nobody_chooses(txn, named)? || !txn.performable(&task.child(0), child)? {
         return txn.decide(task, node, false, false);
     }
+    let Some(chooser) = choosing::stand_in(txn, named)? else {
+        choosing::name_stand_in(txn, task, named);
+        return Ok(());
+    };
     task.stage = Stage::Ask(AskKind::Optional { chooser });
     txn.install_kernel(task);
     Ok(())

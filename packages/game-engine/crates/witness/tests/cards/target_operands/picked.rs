@@ -72,6 +72,16 @@ fn a_target_required_for_each_opponent() {
             "ctrl 8=0; ctrl 10=3; ctrl 11=0",
         ),
         (
+            "a copy targets the original caster's permanent for its opponent",
+            &[
+                BLATANT_THIEVERY,
+                record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb"),
+            ],
+            "any; players=2; 0H Blatant Thievery; 0B Island*7; 1B Sol Ring; 1H Twincast; 1B Island*2",
+            "cast 0; t 8; pay 1..=7; pass; cast 9; t s0; pay 10,11; choice; chk no_offer=10; restore; t 1; settle",
+            "ctrl 1=1; ctrl 8=0",
+        ),
+        (
             "an opponent with nothing to pick stops the cast",
             &[BLATANT_THIEVERY],
             "any; 0H Blatant Thievery; 0B Island*7; 1B Sol Ring; 2B Sol Ring; libs Forest*4",

@@ -41,7 +41,7 @@ fn player_condition_and_amount_bindings() {
             "Oreskos Explorer reveals up to two Plains for two opponents ahead on lands",
             &[EXPLORER],
             "any; empty; 0H Oreskos Explorer; 0B Plains*2; 1B Island*3; 2B Forest*3; 0L Plains*3; 0L Island",
-            "play 0 pay=1,2 prio; choice; chk offer_slot 0=0..2; chk private 0=4; recover; pickc 9,10; settle",
+            "play 0 pay=1,2 prio; choice; chk offer_slot 0=0..2; chk private 0=4; leaves; recover; pickc 9,10; settle",
             "zone 9=H0; zone 10=H0; known 1=2/; shuffles 0=1",
         ),
         (

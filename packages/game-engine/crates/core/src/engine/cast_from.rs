@@ -36,14 +36,34 @@ impl CastFrom {
     }
 
     /// Everything but the card's place in a graveyard (`Casting::pile_slot`).
-    pub(super) fn restore(self, txn: &mut RulesTxn) {
+    pub(super) fn restore(self, txn: &mut RulesTxn) -> Result<(), String> {
         let id = self.object.id;
         let rules = txn.rules_mut();
         rules.objects.insert(id.card, self.object);
+        last_known::forget_undone(rules, id);
         if self.commander_return {
             rules.commander_returns.insert(id);
         }
         linked_returns::relink(txn, self.links);
+        // CR 734.1: a target cast from a public zone returns as the very
+        // same object. Keep the aliases the targeting spell or ability issued.
+        let rules = &txn.state.rules;
+        let handles = rules
+            .stack
+            .iter()
+            .chain(rules.detached.values())
+            .flat_map(|entry| entry.targets.iter())
+            .find_map(|pick| match &pick.target {
+                AnnouncedTarget::Object { object, handles } if *object == id => Some(handles),
+                _ => None,
+            });
+        if let Some(handles) = handles {
+            let issued = txn
+                .seating()
+                .seats(|seat| handles.get(usize::from(seat.0)).cloned());
+            txn.restore_issued_object_handles(id, &issued)?;
+        }
+        Ok(())
     }
 }
 

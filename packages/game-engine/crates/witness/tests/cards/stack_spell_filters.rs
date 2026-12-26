@@ -137,6 +137,27 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
         [opt]
     );
 
+    // CR 707.10c, 800.4a–d: only the surviving spells deal damage.
+    let mut pending = setup(
+        &[TWINCAST],
+        "any; 0H Lightning Bolt; 1H Twincast; 0B Mountain; 1B Island*2",
+    );
+    exec(
+        &mut pending,
+        "cast 0; t p2; pay 2; pass; cast 1; t s0; pay 3,4; choice",
+    );
+    let save = pending.snapshot().unwrap();
+    for (after, outcome) in [
+        ("concede 1", "life 2=37; zone 0=G0"),
+        ("concede 0", "life 2=40; zone 1=G1"),
+        ("concede 3; choice; pickp 0", "life 2=37; life 0=37"),
+    ] {
+        let mut g = restore_snapshot(&pending, &save);
+        exec(&mut g, after);
+        exec(&mut g, "settle; recover");
+        check(&g, outcome);
+    }
+
     let acards = &[
         STRIONIC_RESONATOR,
         PIRANHA_MARSH,

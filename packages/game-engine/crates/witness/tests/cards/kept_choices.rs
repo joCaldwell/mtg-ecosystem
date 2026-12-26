@@ -235,10 +235,17 @@ fn a_player_picks_what_happens() {
             "hand 1=2; life 2=18; hand 2=2; hand 3=0",
         ),
         (
+            "the controller names another opponent to decide whether a departed creature deals its damage",
+            &[record!("073551ca-2e84-4d49-8484-9890718cc483")],
+            "any; 0B Pandemonium; 1H Grizzly Bears; 1B Forest*2; libs Forest*4",
+            "to_main 1; cast 1; pay 2,3; choice; t p2; choice; chk asks=1; concede 1; choice; chk asks=0; restore; pickp 3; choice; chk asks=3; opt y; settle",
+            "life 2=38",
+        ),
+        (
             "the opponent chosen for tribute pays it",
             &[FANATIC_OF_XENAGOS],
             "any; 0H Fanatic of Xenagos; 0B Mountain; 0B Forest*2; libs Island*8",
-            "cast 0; pay 1..=3; choice; pickp 2; choice; chk asks=2; inst 0; settle",
+            "cast 0; pay 1..=3; choice; pickp 2; choice; chk asks=2; leaves; inst 0; settle",
             "ctr 0:+1=1; no_kw 0=haste",
         ),
         (

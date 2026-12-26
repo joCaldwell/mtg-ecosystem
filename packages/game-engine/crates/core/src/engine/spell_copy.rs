@@ -19,7 +19,7 @@ pub(super) use retarget::{
     valid_target_update, validate_live_target_update, validate_target_occurrence,
 };
 pub(super) use targets::{CopiedSpell, copied_spell, original_targets};
-use targets::{alternatives, changed_target, tuple_offer};
+use targets::{alternatives, chosen_targets, tuple_offer};
 
 /// CR 707.10: whether a trigger copies the spell of its event, so its
 /// witness freezes that spell's announcement.
@@ -131,6 +131,23 @@ fn is_spell_copy(txn: &RulesTxn, entry: &StackInstance) -> bool {
 
 fn stack_entry_complete(txn: &RulesTxn, entry: &StackInstance) -> bool {
     entry.payment.paid.as_ref() == Some(&entry.payment.total) || txn.is_spell_copy(entry)
+}
+
+/// CR 608.2m, 707.10c, 800.4a–d: the copy is not on the stack yet.
+/// If its would-be owner or the spell it needs has gone, finish the
+/// instruction without a copy and continue the resolving effect.
+pub(super) fn revalidate_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    if let Frame::ResolutionChoice {
+        frame,
+        choice: ResolutionChoice::CopyTargets { .. },
+    } = &txn.state.rules.frame
+        && txn.copy_plan(frame)?.is_none()
+    {
+        let frame = frame.clone();
+        txn.rules_mut().pending = None;
+        txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })?;
+    }
+    Ok(())
 }
 
 fn begin_spell_copies(txn: &mut RulesTxn, frame: Resolving) -> Result<(), String> {
@@ -282,8 +299,7 @@ fn place_spell_copies(
             }
         };
         entry.id = id;
-        // CR 707.10: each choice made for the original stays made, a pick's
-        // player and share included.
+        // CR 707.10: use the copy's planned picks and the original shares.
         entry.declaration.clone_from(&announcement.declaration);
         entry.targets = if selected.is_empty() {
             announcement.targets.clone()
