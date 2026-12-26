@@ -18,7 +18,13 @@ pub(in crate::kir) fn alternative_mana(cost: &Cost) -> bool {
 /// CR 702.37a, 702.168a: what turning a card face up can cost: mana, and what
 /// its controller can give up while they have priority.
 pub(super) fn face_up_cost(cost: &Cost) -> bool {
-    let chosen = matches!(cost.x, Some(kir::CostX::Chosen { most: None }));
+    let chosen = matches!(
+        cost.x,
+        Some(kir::CostX::Chosen {
+            least: None,
+            most: None
+        })
+    );
     chosen == (cost.xs() > 0)
         && (cost.mana.is_some() || !cost.terms.is_empty())
         && (cost.mana.as_ref()).is_none_or(|mana| {

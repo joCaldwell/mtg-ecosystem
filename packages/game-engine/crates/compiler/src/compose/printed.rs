@@ -34,6 +34,7 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use crate::compose::costs::paid_amount;
 use ast::{PrintedCarrier, PrintedClause};
 use resolution::AbilityPaths;
 
@@ -325,8 +326,7 @@ fn printed(text: &str, statics: bool) -> Counts {
             + phrases(&["any", "number", "of", "targets"]),
         // CR 509.1b: "can block any number of creatures" is a blocking
         // permission, not a choice.
-        unbounded_choices: phrases(&["any", "number", "of"])
-            + phrases(&["any", "amount", "of", "mana"])
+        unbounded_choices: phrases(&["any", "number", "of"]) + phrases(&["any", "amount", "of"])
             - phrases(&["any", "number", "of", "target"])
             - phrases(&["any", "number", "of", "targets"])
             - phrases(&["block", "any", "number", "of"])
@@ -790,9 +790,10 @@ impl Carriers {
                     }
                     None => {}
                 },
-                // CR 107.3f: "any amount of mana" paid as the step resolves.
-                ast::AbilityNode::Cost(ast::Cost::ManaAmount(mana))
-                    if matches!(&*mana.amount, ast::Amount::Chosen(chosen)
+                // CR 107.3f: "any amount of" mana, energy or life paid as the
+                // step resolves.
+                ast::AbilityNode::Cost(cost)
+                    if matches!(paid_amount(cost), Some(ast::Amount::Chosen(chosen))
                         if chosen.minimum == 0 && chosen.maximum.is_none()) =>
                 {
                     unbounded_choices.insert(format!("{path}/amount"));

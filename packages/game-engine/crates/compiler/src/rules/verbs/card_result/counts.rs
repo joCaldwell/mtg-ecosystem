@@ -575,7 +575,9 @@ fn parted(node: &kir::Node) -> bool {
 /// many" the one its record holds.
 fn tells(node: &kir::Node, measure: Option<kir::StepRole>) -> Result<kir::StepRole, Failure> {
     let unproved = || operand("amount", "quantity_unproved");
-    if node.pays_any() {
+    // CR 107.3: a payment tells its X, or how much was paid.
+    let tells_number = matches!(node.unnamed(), kir::Node::Pay(pay) if pay.has_number());
+    if tells_number || node.pays_amount() {
         return Ok(kir::StepRole::Amount);
     }
     let step = kir::step_of(node).ok_or_else(unproved)?;

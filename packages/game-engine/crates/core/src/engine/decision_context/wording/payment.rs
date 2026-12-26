@@ -183,14 +183,19 @@ pub(super) fn describe(
             ("Costs", "Choose payment order".into())
         }
         // CR 107.3f: "may pay any amount of mana" names no X.
-        AnnounceX if node.is_some_and(Node::pays_any) => {
+        // Nor does "may pay {G} up to three times". 0 is not to pay.
+        AnnounceX
+            if let Some(Node::Pay(pay)) = node
+                && pay.asks_amount() =>
+        {
             commit = Some("Set amount");
-            ("Cost", "How much mana to pay?".into())
-        }
-        // CR 107.3f: "may pay {G} up to three times" names no X either.
-        AnnounceX if matches!(node, Some(Node::Pay(pay)) if pay.times.is_some()) => {
-            commit = Some("Set number");
-            ("Cost", "How many times to pay?".into())
+            let asked = match pay.price.sole_term() {
+                _ if pay.times.is_some() => "How many times to pay?",
+                Some(CostTerm::Life(_)) => "How much life to pay? 0 pays nothing",
+                Some(_) => "How much energy to pay? 0 pays nothing",
+                None => "How much mana to pay? 0 pays nothing",
+            };
+            ("Cost", asked.into())
         }
         // CR 107.3a: an X that only counts the counters its cost removes.
         AnnounceX if let Some(kind) = removes_x(txn, frame) => {

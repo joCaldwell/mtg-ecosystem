@@ -48,6 +48,22 @@ pub(super) fn energy(pay: &ast::CostEnergy) -> Result<CostTerm, Failure> {
     })
 }
 
+/// How much mana, energy or life `cost` asks for, where it is one amount.
+pub(crate) fn paid_amount(cost: &ast::Cost) -> Option<&ast::Amount> {
+    match cost {
+        ast::Cost::ManaAmount(pay) => Some(&pay.amount),
+        ast::Cost::Energy(pay) => Some(&pay.amount),
+        ast::Cost::PayLife(pay) if pay.multiplier.is_none() => Some(&pay.amount),
+        _ => None,
+    }
+}
+
+/// CR 107.3f: "pay any amount of" one thing, or "one or more".
+pub(crate) fn pays_any_amount(pay: &ast::EffectPayCost) -> bool {
+    matches!(pay.costs.as_slice(), [cost]
+        if matches!(paid_amount(cost), Some(ast::Amount::Chosen(_))))
+}
+
 fn duplicate() -> Failure {
     unsupported("compose.cost", "repeated cost term")
 }

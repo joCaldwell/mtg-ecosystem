@@ -65,6 +65,20 @@ impl<O> VisiblePlayer<O> {
     pub fn mana_total(&self) -> BTreeMap<Color, Quantity> {
         crate::shape::by_color(&self.mana)
     }
+    /// CR 107.3f: what a bot pays of its own when asked how much of "any
+    /// amount", which is up to `most`: no life, and all of its energy. `None`
+    /// asks for mana.
+    pub fn wished_amount(&self, most: Option<&Quantity>) -> Option<Quantity> {
+        let most = most?;
+        if *most == self.life {
+            return Some(Quantity::zero());
+        }
+        (self
+            .counters
+            .get(&mtg_contracts::kir::PlayerCounterKind::Energy)
+            == Some(most))
+        .then(|| most.clone())
+    }
     pub fn convert_ref<T: for<'a> From<&'a O>>(&self) -> VisiblePlayer<T> {
         VisiblePlayer {
             marks: self.marks.clone(),

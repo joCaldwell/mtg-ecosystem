@@ -254,7 +254,11 @@ impl crate::operands::Place for Step<'_, '_> {
             ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice)?,
             ast::Amount::Variant(event) => match event.as_ref() {
                 ast::AmountVariant::CoinFlip(wins) => coin::wins(cx, wins)?,
-                ast::AmountVariant::ManaPaid(paid) => pay::paid(cx, paid)?,
+                // What each payer paid alone is not kept.
+                ast::AmountVariant::ManaPaid(paid) if paid.who.is_none() => {
+                    pay::paid(cx, paid.scope, false)?
+                }
+                ast::AmountVariant::EnergyPaid(paid) => pay::paid(cx, paid.scope, true)?,
                 ast::AmountVariant::CounterRemoval(removed) => {
                     card_result::counters_removed(cx, removed)?
                 }

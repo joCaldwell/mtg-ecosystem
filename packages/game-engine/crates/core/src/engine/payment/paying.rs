@@ -181,6 +181,13 @@ impl Paying {
         Ok(self.step(txn)?.is_some_and(Pay::asks_amount))
     }
 
+    /// CR 107.3f: its amount is how often the price is paid, not its X.
+    fn asks_times(&self, txn: &RulesTxn) -> Result<bool, String> {
+        Ok(self
+            .step(txn)?
+            .is_some_and(|step| step.times == Some(CostN::X)))
+    }
+
     /// The one cost this pays.
     pub(super) fn price<'a>(&'a self, txn: &'a RulesTxn) -> Result<&'a Cost, String> {
         if let Some(price) = self.for_.price() {
@@ -225,7 +232,7 @@ impl Paying {
 
     /// What its price comes to with `x`.
     fn locked(&self, txn: &RulesTxn, x: Option<&Quantity>) -> Result<Option<LockedCost>, String> {
-        let times = match self.asks_amount(txn)? {
+        let times = match self.asks_times(txn)? {
             true => Some(x.cloned().unwrap_or_default()),
             false => self.times.clone(),
         };
@@ -281,15 +288,28 @@ impl Paying {
     fn most(&self, txn: &RulesTxn) -> Result<Option<Quantity>, String> {
         let cost = self.price(txn)?;
         let printed = match &cost.x {
-            Some(CostX::Chosen { most: Some(most) }) => Some(number(txn, self.counted(txn), most)?),
+            Some(CostX::Chosen {
+                most: Some(most), ..
+            }) => Some(number(txn, self.counted(txn), most)?),
             _ => None,
         };
         // CR 118.3: no one has the mana for more symbols than a price holds.
-        let held = (self.asks_amount(txn)?)
+        let held = (self.asks_times(txn)?)
             .then(|| cost.mana.as_ref().map_or(0, |mana| mana.base.colored.len()))
             .and_then(|symbols| ManaCost::MAX_REPEATED_COLORED.checked_div(symbols))
             .map(|most| Quantity::from_u64(most as u64));
-        Ok(printed.into_iter().chain(held).min())
+        // CR 118.3, 119.4: nor pays more life or counters than they have.
+        let has = match cost.terms.as_slice() {
+            [CostTerm::Life(CostN::X)] => {
+                let player = txn.state.rules.players.get(usize::from(self.payer.0));
+                Some((player.ok_or("missing life payer")?.life.clone()).max(Quantity::zero()))
+            }
+            [CostTerm::Player { kind, n: CostN::X }] => {
+                Some(txn.player_counter_total(self.payer, Some(*kind)))
+            }
+            _ => None,
+        };
+        Ok(printed.into_iter().chain(held).chain(has).min())
     }
 }
 
@@ -561,9 +581,12 @@ fn bound(txn: &RulesTxn, payment: &Paying) -> Result<BoundPayment, String> {
         }
         None => None,
     };
-    // CR 118.5: paying 0 life is no event.
+    // CR 118.5: paying 0 life or energy is no event.
     let terms: Vec<_> = (payment.cost.terms.iter())
-        .filter(|term| (term.life().and_then(CostN::fixed)).is_none_or(Quantity::is_positive))
+        .filter(|term| {
+            !matches!(term, CostTerm::Life(CostN::Is(n)) | CostTerm::Player { n: CostN::Is(n), .. }
+                if n.is_zero())
+        })
         .cloned()
         .collect();
     Ok(BoundPayment::new(

@@ -55,25 +55,30 @@ fn one(
                 });
                 continue;
             }
-            // CR 107.3c: "pay X life" pays exactly the X the payment defines.
-            ast::Cost::PayLife(life) if life.multiplier.is_some() => return Err(multiplied()),
-            ast::Cost::PayLife(life) if matches!(*life.amount, ast::Amount::X(_)) => {
-                if price.x.is_none() {
-                    return Err(unread_x());
-                }
-                reads_x = true;
-                CostTerm::Life(CostN::X)
-            }
-            ast::Cost::PayLife(life) => {
-                match &*life.amount {
-                    // CR 107.1a: "half your life, rounded up".
-                    half @ ast::Amount::Half(_) => {
-                        CostTerm::Life(CostN::Is(crate::operands::lower_number(at, half)?))
+            // "Any amount of mana", or as much generic mana as the text counts.
+            ast::Cost::ManaAmount(mana) if mana.unit.is_none() && price.mana.is_none() => {
+                price.mana = Some(match number(at, &mana.amount, &mut price.x)? {
+                    CostN::X => {
+                        reads_x = true;
+                        kir::ManaPrice {
+                            xs: 1,
+                            ..kir::ManaPrice::default()
+                        }
                     }
-                    fixed => CostTerm::Life(CostN::of(fixed_positive_amount(fixed)?)),
-                }
+                    CostN::Is(amount) => kir::ManaPrice {
+                        plus: Some(amount),
+                        ..kir::ManaPrice::default()
+                    },
+                    _ => return Err(unread(cost)),
+                });
+                continue;
             }
-            ast::Cost::Energy(pay) => energy(pay)?,
+            ast::Cost::PayLife(life) if life.multiplier.is_some() => return Err(multiplied()),
+            ast::Cost::PayLife(life) => CostTerm::Life(number(at, &life.amount, &mut price.x)?),
+            ast::Cost::Energy(pay) => CostTerm::Player {
+                kind: kir::PlayerCounterKind::Energy,
+                n: number(at, &pay.amount, &mut price.x)?,
+            },
             ast::Cost::Mill(mill) => mill_term(mill)?,
             ast::Cost::Sacrifice(sacrifice) if named(at, &sacrifice.what)? => {
                 source(kir::Act::Sacrifice)
@@ -91,12 +96,46 @@ fn one(
                 CostTerm::Things(things)
             }
         };
+        reads_x |= term.number() == Some(&CostN::X);
         price.terms.push(term);
     }
     if reads_x != price.x.is_some() || price.mana.is_none() && price.terms.is_empty() {
         return Err(unread_x());
     }
     Ok(price)
+}
+
+/// CR 107.1b-c, 107.3, 608.2h: how much of one thing is paid. A number the
+/// payer picks, or one the text measures, is the X of the payment, which later
+/// words read as "that much".
+fn number(
+    at: &mut impl Place,
+    amount: &ast::Amount,
+    x: &mut Option<kir::CostX>,
+) -> Result<CostN, Failure> {
+    let defines = match amount {
+        ast::Amount::X(_) => {
+            return match x {
+                Some(_) => Ok(CostN::X),
+                None => Err(unsupported("compose.cost", "payment:x_unread")),
+            };
+        }
+        ast::Amount::Fixed(_) => return Ok(CostN::of(fixed_positive_amount(amount)?)),
+        // CR 107.1a: "half your life, rounded up".
+        ast::Amount::Half(_) => return Ok(CostN::Is(crate::operands::lower_number(at, amount)?)),
+        ast::Amount::Chosen(any) => {
+            let most = any.maximum.as_deref();
+            kir::CostX::Chosen {
+                least: u32::try_from(any.minimum).ok(),
+                most: (most.map(|most| crate::operands::lower_number(at, most))).transpose()?,
+            }
+        }
+        measured => kir::CostX::Is(crate::operands::lower_number(at, measured)?),
+    };
+    match x.replace(defines) {
+        None => Ok(CostN::X),
+        Some(_) => Err(duplicate()),
+    }
 }
 
 /// Whether `what` is the source and no choice (CR 400.7).

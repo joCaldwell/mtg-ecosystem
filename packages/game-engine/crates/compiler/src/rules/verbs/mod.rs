@@ -95,6 +95,7 @@ pub(crate) use counters::member_placement;
 use dispatch::lower_action;
 pub(super) use filters::attached_host;
 use filters::{cards_elsewhere, measured_object, pilot_board_set, pilot_object};
+pub(crate) use pay::pays_amount;
 pub(crate) use sentences::append_spell_effects;
 use sentences::lower_step;
 use tap::choose_permanents;

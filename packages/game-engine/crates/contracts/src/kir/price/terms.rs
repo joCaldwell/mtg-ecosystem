@@ -285,22 +285,27 @@ impl<A> CostTerm<A> {
 
     /// The same term with its number read by `read`.
     pub fn map<B>(&self, read: impl FnOnce(&A) -> B) -> CostTerm<B> {
+        self.numbered(|n| n.map(read))
+    }
+
+    /// The same term asking for the number `read` makes of its own.
+    pub fn numbered<B>(&self, read: impl FnOnce(&CostN<A>) -> CostN<B>) -> CostTerm<B> {
         match self {
             Self::Tap => CostTerm::Tap,
-            Self::Life(n) => CostTerm::Life(n.map(read)),
+            Self::Life(n) => CostTerm::Life(read(n)),
             Self::Player { kind, n } => CostTerm::Player {
                 kind: *kind,
-                n: n.map(read),
+                n: read(n),
             },
             Self::Loyalty { up, n } => CostTerm::Loyalty {
                 up: *up,
-                n: n.map(read),
+                n: read(n),
             },
             Self::Counters { put, on, kind, n } => CostTerm::Counters {
                 put: *put,
                 on: on.clone(),
                 kind: kind.clone(),
-                n: n.map(read),
+                n: read(n),
             },
             Self::The { act, what } => CostTerm::The {
                 act: *act,
@@ -309,7 +314,7 @@ impl<A> CostTerm<A> {
             Self::Things(things) => CostTerm::Things(things.clone()),
             Self::Top { exile, n } => CostTerm::Top {
                 exile: *exile,
-                n: n.map(read),
+                n: read(n),
             },
             Self::RevealChoice { link } => CostTerm::RevealChoice { link: *link },
         }
@@ -874,7 +879,10 @@ impl Cost {
     pub fn of(mana: Option<ManaPrice>, terms: impl Into<Terms>) -> Self {
         let terms = terms.into();
         let x = (mana.iter().any(|mana| mana.xs > 0) || terms.iter().any(CostTerm::announces_x))
-            .then_some(CostX::Chosen { most: None });
+            .then_some(CostX::Chosen {
+                least: None,
+                most: None,
+            });
         Self { mana, terms, x }
     }
 
@@ -909,6 +917,11 @@ impl Cost {
     /// CR 601.2b: its mana has a symbol the payer chooses a value for.
     pub fn announces_mana(&self) -> bool {
         self.xs() > 0 || !self.hybrid().is_empty()
+    }
+
+    /// CR 106.6, 107.3f: it has an {X}. "Any amount of mana" has none.
+    pub fn prints_x(&self) -> bool {
+        self.xs() > 0 && !matches!(self.x, Some(CostX::Chosen { least: Some(_), .. }))
     }
 
     /// CR 107.3a, 602.2b: paying it announces an X, for {X} mana or a number

@@ -50,8 +50,10 @@ impl Walk<'_, '_> {
     /// life the payer lost this turn.
     fn price_x(&mut self, x: &CostX) -> Result<(), KirError> {
         let amount = match x {
-            CostX::Chosen { most: None } => return Ok(()),
-            CostX::Chosen { most: Some(most) } => {
+            CostX::Chosen { most: None, .. } => return Ok(()),
+            CostX::Chosen {
+                most: Some(most), ..
+            } => {
                 let lost =
                     HistoryQuery::life(HistoryWindow::Turn, HistoryPlayer::Controller, false);
                 if !matches!(
@@ -145,7 +147,8 @@ impl Walk<'_, '_> {
         if let Some(x) = x {
             let plain = mana.as_ref().is_some_and(|mana| mana.hybrid.is_empty());
             let fits = match x {
-                CostX::Chosen { .. } => plain && (who.is_you() || pay.any_amount()),
+                CostX::Chosen { least, .. } if pay.asks_amount() => least.is_some() || plain,
+                CostX::Chosen { .. } => plain && who.is_you(),
                 CostX::Is(_) => plain || mana.is_none() || who.is_you(),
             };
             if !fits {
@@ -218,7 +221,7 @@ impl Walk<'_, '_> {
             CostTerm::Life(CostN::X) => Ok(()),
             CostTerm::Life(CostN::Is(amount)) => self.price_number(who, amount),
             CostTerm::Player { kind, n } => {
-                let some = n.fixed().is_some_and(Quantity::is_positive);
+                let some = *n == CostN::X || n.fixed().is_some_and(Quantity::is_positive);
                 match *kind == crate::kir::PlayerCounterKind::Energy && some {
                     true => Ok(()),
                     false => unaudited("unsupported resolution payment"),

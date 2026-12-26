@@ -133,3 +133,49 @@ fn resolving_prices() {
         ),
     ]);
 }
+
+#[test]
+fn prices_of_any_amount() {
+    const DRAGON: &str = record!("711eea87-0fa3-46e0-a42b-fa5a86455f04");
+    const LIGHTNING: &str = record!("d8dd7e7f-0053-44bb-bac0-1a08843d4c49");
+    run_cases(&[
+        (
+            "any amount of energy is one question, up to what its payer has",
+            &[LIGHTNING, DRAGON],
+            "any; 0H Harnessed Lightning; 0B Mountain*2; 1B Shivan Dragon; libs Forest*9",
+            "cast 0; t 3; pay 1,2; to_choice; chk reason=0:AnnounceX; chk x_max=3; recover; x 2; settle_stack",
+            "energy 0=1; dmg 3=2",
+        ),
+        (
+            "none of it is not paying",
+            &[LIGHTNING, DRAGON],
+            "any; 0H Harnessed Lightning; 0B Mountain*2; 1B Shivan Dragon; libs Forest*9",
+            "cast 0; t 3; pay 1,2; to_choice; x 0; settle_stack",
+            "energy 0=3; dmg 3=0; zone 0=G0",
+        ),
+        (
+            "any amount of life, then as many cards",
+            &[record!("a10b3e35-8cc4-450e-9e30-0fce8df0fea4")],
+            "any; 0B Necrodominance; libs Forest*9",
+            "to_choice; chk reason=0:AnnounceX; chk x_max=40; x 3; settle_stack",
+            "life 0=37; hand 0=3",
+        ),
+        (
+            "life equal to a power below zero is none, and is paid",
+            &[
+                record!("73413bd5-8c40-4d45-8f05-c20c39ee4017"),
+                record!("758aeca5-6ef3-4463-a65a-66b39289cc86"),
+            ],
+            "any; 0B Madame Null, Power Broker; 0H Char-Rumbler; 0B Mountain*4; libs Forest*9",
+            "cast 1; pay 2..=5; to_choice; opt y; settle_stack",
+            "life 0=40; ctr 1:+1/+1=0",
+        ),
+        (
+            "energy equal to a mana value is offered only to one who has it all",
+            &[record!("c246cdb4-2fd8-487e-944e-3e52fbd1bbaa"), DRAGON],
+            "any; 0H Confiscation Coup*2; 0B Island*10; 1B Shivan Dragon; 1B Grizzly Bears; libs Forest*9",
+            "cast 0; t 12; pay 2..=6; settle_stack; chk energy 0=4; cast 1; t 13; pay 7..=11; to_choice; opt y; settle_stack",
+            "energy 0=6; ctrl 12=1; ctrl 13=0",
+        ),
+    ]);
+}

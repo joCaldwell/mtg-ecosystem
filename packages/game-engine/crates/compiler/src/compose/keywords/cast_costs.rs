@@ -649,7 +649,10 @@ pub(in crate::compose) fn face_down(
     };
     let mut cost = costs::keyword_paid(keyword, Some(line))?;
     // CR 107.3a: it is announced as the card is turned face up.
-    cost.x = (cost.xs() > 0).then_some(kir::CostX::Chosen { most: None });
+    cost.x = (cost.xs() > 0).then_some(kir::CostX::Chosen {
+        least: None,
+        most: None,
+    });
     Ok(FaceDownCast { kind, cost })
 }
 

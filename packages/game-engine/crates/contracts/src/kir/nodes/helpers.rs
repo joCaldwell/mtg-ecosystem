@@ -483,7 +483,7 @@ impl Node {
     pub fn projects_number(&self) -> bool {
         self.called_choice()
             || self.repeated_flipper().is_some()
-            || self.pays_any()
+            || self.pays_amount()
             || self.reads_number()
             || matches!(self.unnamed(), Self::Pay(pay) if pay.has_number())
     }
@@ -510,17 +510,18 @@ impl Node {
         }
     }
 
-    /// CR 107.3f, 608.2c: "may pay any amount of mana", or each player's in
-    /// turn, whose number is their total.
-    pub fn pays_any(&self) -> bool {
+    /// CR 107.3f, 608.2c: a payment that asks for its amount alone, or each
+    /// player's in turn, whose number is their total. Whoever doesn't pay
+    /// paid 0.
+    pub fn pays_amount(&self) -> bool {
         match self.unnamed() {
-            Self::Pay(pay) => pay.any_amount(),
+            Self::Pay(pay) => pay.asks_amount(),
             Self::ForEach {
                 var,
                 over: Domain::Players { .. },
                 body,
             } => {
-                matches!(body.unnamed(), Self::Pay(pay) if pay.any_amount()
+                matches!(body.unnamed(), Self::Pay(pay) if pay.asks_amount()
                     && pay.who == PlayerExpr::Is { who: Ref::BoundVar { id: *var } })
             }
             _ => false,

@@ -421,7 +421,7 @@ pub(super) fn clauses(text: &str, separator: char) -> Vec<(usize, usize)> {
 ///
 /// A clause's printed symbols, quoted abilities included, must equal the
 /// symbols its fields read, excluding fields another clause owns. A symbol
-/// with no reading (a `{P}` mode cost, `{TK}`, an X count of `{E}`) or a
+/// with no reading (a `{P}` mode cost, `{TK}`) or a
 /// read symbol the clause does not print declines the block.
 fn printed_symbols(
     fields: &SpanFields<'_>,
@@ -482,6 +482,21 @@ fn printed_symbols(
             else {
                 return Err(no("symbols:outside-clause"));
             };
+            // CR 107.14: "for each {E} paid this way" names the unit of what
+            // the clause's amounts read.
+            if text[index + 1..].starts_with(" paid this way") {
+                let reads = line.node_starts.keys().any(|path| {
+                    tree.nodes(path).any(|node| {
+                        matches!(node, ast::AbilityNode::Amount(ast::Amount::Variant(paid))
+                            if matches!(**paid, ast::AmountVariant::EnergyPaid(_)))
+                    }) && (owned_fields.iter())
+                        .any(|field| fields.owns_symbol(field, path, &nested_fields(field)))
+                });
+                if &text[start..=index] != "{E}" || !reads {
+                    return Err(no("symbols:unread"));
+                }
+                continue;
+            }
             // CR 107.4, 601.2h: "if {U}{B} was spent" and "the amount of
             // {S} spent" print what they ask about, one run of symbols.
             let mut run_start = start;

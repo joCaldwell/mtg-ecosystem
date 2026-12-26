@@ -660,13 +660,22 @@ pub(super) fn instead_of_mana(costs: &[ast::Cost]) -> Result<kir::Cost, Failure>
     Ok(cost)
 }
 
-/// CR 118.9, 202.3: "pay life equal to its mana value", of the spell cast.
+/// CR 118.9, 202.3: "pay life equal to its mana value", or "the spell's", of
+/// the spell cast.
 fn pays_life_of_spell(cost: &ast::Cost) -> bool {
+    let cast = |of: &ast::ObjectRef| match of {
+        ast::ObjectRef::It(_) => true,
+        ast::ObjectRef::That(that) => {
+            present_fields(&that.filter) == ["cls"]
+                && that.filter.cls == Some(ast::ObjectFilterCls::Spell)
+        }
+        _ => false,
+    };
     matches!(cost, ast::Cost::PayLife(pay)
         if pay.multiplier.is_none()
             && matches!(&*pay.amount, ast::Amount::Attribute(read)
                 if read.attribute == ast::PropertyConstraintProperty::ManaValue
-                    && matches!(*read.of, ast::ObjectRef::It(_))))
+                    && cast(&read.of)))
 }
 
 /// CR 611.3: "If you do, it enters with [counters] / gains [ability]": what a

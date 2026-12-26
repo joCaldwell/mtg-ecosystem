@@ -243,7 +243,10 @@ pub(super) fn refs(
         },
         _ => false,
     };
-    let repeats = |at: &str| matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) if pay.times.is_some());
+    let repeats = |at: &str| {
+        matches!(paths.effect(at), Some(ast::Effect::PayCost(pay)) 
+        if pay.times.is_some() || crate::compose::costs::pays_any_amount(pay))
+    };
     let priced_x = match typed {
         ast::Ability::Triggered(block) if !x_announced && result_x.is_none() => {
             super::super::control::priced_x(&block.effects, None).and_then(|((index, step), x)| {

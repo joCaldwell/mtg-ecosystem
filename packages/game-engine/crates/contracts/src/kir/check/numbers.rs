@@ -249,6 +249,8 @@ impl Counting<'_, '_, '_> {
         let walk = self.walk;
         let own_cast = walk.env.event.is_some_and(EventPattern::casts_source);
         self.open(match (self.read, held) {
+            // CR 608.2h: "for each {E} paid this way".
+            (Read::Price, Held::Number(Ref::Past { .. })) => true,
             (Read::Price, _) | (_, Held::Share) => false,
             // CR 702.56a, 107.3i: the spell's own cast.
             (Read::Copies, Held::Payments(_) | Held::Number(Ref::AnnouncedX)) => own_cast,
