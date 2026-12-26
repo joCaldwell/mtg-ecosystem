@@ -806,6 +806,36 @@ impl TriggerEventWitness {
             .unwrap_or(role)
     }
 
+    /// CR 603.2c, 609.7a: each matched member of the trigger names the
+    /// objects of its own event, including a move's public successors.
+    pub(in crate::engine) fn grouped_sources(
+        &self,
+    ) -> impl Iterator<Item = (ObjectId, Option<&ObjectBefore>)> {
+        let members = match self {
+            Self::Grouped { members, .. } => members.as_slice(),
+            _ => &[],
+        };
+        members.iter().flat_map(|member| {
+            let event = &member.witness;
+            let card = match event {
+                Self::ZoneChange { card, .. } | Self::Discarded { card, .. } => card.as_deref(),
+                _ => None,
+            };
+            let matched = EventObjectRole::ALL
+                .into_iter()
+                .filter_map(move |role| event.named_evidence(role))
+                .map(move |row| {
+                    (
+                        row.id,
+                        row.facts
+                            .or_else(|| card.filter(|facts| facts.object == row.id)),
+                    )
+                });
+            let others = event.other_successors(EventObjectRole::ZoneChangeSuccessor);
+            matched.chain(others.into_iter().map(|id| (id, None)))
+        })
+    }
+
     /// CR 400.7, 702.26b: act on the exact matched incarnations that
     /// still exist on the battlefield. The hit receipts stay distinct
     /// when several of them name one object.

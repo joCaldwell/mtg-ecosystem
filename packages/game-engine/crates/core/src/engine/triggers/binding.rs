@@ -152,15 +152,21 @@ impl EventBinding {
         }
     }
 
-    /// CR 609.7a: public objects named by a trigger, as last seen.
-    pub(in crate::engine) fn named_sources(&self) -> impl Iterator<Item = &ObjectBefore> {
+    /// CR 609.7a: each named incarnation, including the exact attackers
+    /// counted by the trigger and any merged permanent's other successors.
+    pub(in crate::engine) fn named_sources<'a>(
+        &'a self,
+        witness: &'a TriggerEventWitness,
+    ) -> impl Iterator<Item = (ObjectId, Option<&'a ObjectBefore>)> {
         self.objects
             .values()
-            .map(|row| row.last_known.as_deref().unwrap_or(&row.facts))
-            .filter(|facts| {
-                !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
-                    && facts.exiled_face_down.is_none()
+            .flat_map(|row| {
+                let facts = row.last_known.as_deref().unwrap_or(&row.facts);
+                row.objects()
+                    .map(move |id| (id, (id == facts.object).then_some(facts)))
             })
+            .chain(self.attackers.iter().map(|&id| (id, None)))
+            .chain(witness.grouped_sources())
     }
 
     pub(in crate::engine) fn all_facts(&self) -> impl Iterator<Item = &ObjectBefore> {

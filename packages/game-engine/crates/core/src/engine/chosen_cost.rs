@@ -59,6 +59,43 @@ pub(in crate::engine) struct PaidObject {
 fn first_group(group: &u8) -> bool {
     *group == 0
 }
+
+/// CR 400.7, 601.2h: a public payment can outlive the object it names.
+/// A choice referring to that incarnation must reuse its recorded handles.
+pub(super) fn payment_handles(
+    txn: &RulesTxn,
+    id: ObjectId,
+) -> Option<&Seats<Option<publish::StoredObjectHandle>>> {
+    let rules = &txn.state.rules;
+    for declaration in last_known::declarations(rules) {
+        if let Some(handles) = declaration
+            .paid
+            .iter()
+            .find(|row| row.before.object == id && !row.hidden_origin())
+            .and_then(|row| row.handles.as_ref())
+        {
+            return Some(handles);
+        }
+        if let Some(row) = declaration.convoked_by.iter().find(|row| row.object == id) {
+            return Some(&row.handles);
+        }
+    }
+    rules
+        .stack
+        .iter()
+        .chain(rules.detached.values())
+        .filter_map(|entry| entry.payment.receipt.as_deref())
+        .flat_map(|costs| {
+            costs
+                .improvised
+                .iter()
+                .chain(&costs.waterbent)
+                .chain(costs.counters.iter().filter_map(|row| row.on.as_ref()))
+        })
+        .find(|row| row.object == id)
+        .map(|row| &row.handles)
+}
+
 impl PaidObject {
     /// CR 608.2h: a permanent the payment left in place still has a live identity.
     pub(in crate::engine) fn stayed(&self) -> Option<ObjectId> {

@@ -12,7 +12,7 @@ use super::super::{
 };
 use super::performable::whole_hand;
 use super::step_kernel_task;
-use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, publish};
+use crate::engine::{ObjectId, PlayerId, Quantity, RulesTxn, Zone, chosen_cost, publish};
 
 impl RulesTxn {
     /// CR 608.2d, 800.4a: a departure can change the entire mandatory domain.
@@ -424,6 +424,8 @@ pub(super) fn step_object_choice(
                 let seats = txn
                     .seating()
                     .seats(|seat| handles.get(usize::from(seat.0)).cloned());
+                txn.restore_issued_object_handles(id, &seats)?;
+            } else if let Some(seats) = chosen_cost::payment_handles(txn, id).cloned() {
                 txn.restore_issued_object_handles(id, &seats)?;
             } else {
                 txn.capture_trigger_source_handles(id)?;
