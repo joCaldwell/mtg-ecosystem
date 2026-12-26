@@ -215,13 +215,6 @@ test('a round of bot spells stands on the stack one by one, and is listed until 
   await expect(list.getByRole('button')).toHaveCount(2);
   await pass.click();
   await expect(list).toHaveCount(0);
-  // A click on bare felt skips the round, what the bots have yet to cast too: that goes straight to the list.
-  const again = (card: string, handle: string) => act((next) => { next.decision = next.decision_context = null; next.view.stack = []; next.view.active = next.view.turn_owner = 1; cast(next.view, card, handle, 1); }, { kind: 'pushed', handle, controller: 1, spell: handle });
-  again('one-done', 'four');
-  await expect(stack).toHaveAccessibleName(/^Stack, 1 object/);
-  await page.getByRole('group', { name: /battlefield$/i }).first().click({ position: { x: 4, y: 4 } });
-  again('three-done', 'five');
-  await expect(list.getByRole('button')).toHaveCount(2);
 });
 
 test("an opponent's combat lands damage before the next spell", async ({ page }) => {

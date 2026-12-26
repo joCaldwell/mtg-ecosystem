@@ -98,8 +98,8 @@ export function usePlayback(trail: readonly TrailStep[], speed: BeatSpeed, halte
 
   const shown = head ? now.path.findIndex(s => s.cursor === head.step.cursor) : -1;
   return { step: head?.step, stack, brief: !head && !!now.brief, onStackIdle: stack ? done as () => void : undefined, until: stack ? until : undefined,
-    // What arrives in a moment has at most half of it to travel.
-    arrival: head ? Math.min(arrivalMs(speed), (until === undefined ? head.ms : until - now.since) / 2) : arrivalMs(speed),
+    // What arrives in a moment has at most half of it to travel; after a skip nothing does.
+    arrival: now.skips ? 0 : head ? Math.min(arrivalMs(speed), (until === undefined ? head.ms : until - now.since) / 2) : arrivalMs(speed),
     // Every step since the table last caught up, and those of them it has shown.
     all, past: head ? all.slice(0, all.findIndex(s => s.cursor === head.step.cursor) + 1) : all,
     trail: head ? [...now.path.slice(0, Math.max(0, shown)), head.step] : now.path };

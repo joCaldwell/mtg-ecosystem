@@ -48,7 +48,7 @@ const BAR = '[data-play-prompt] [data-play-keep]';
 
 function CastList({ ref, groups, log, layout, onDismiss }: { log: PlayCasts['log']; ref: RefObject<HTMLElement | null>; groups: PlayCasts['groups']; layout: RefObject<HTMLDivElement | null>; onDismiss: (() => void) | undefined }) {
   const play = usePlay();
-  // Placed from its first paint: the first row's cards are already on their way to it.
+  // Placed from its first paint.
   const [room, setRoom] = useState(() => layout.current && listRoom(layout.current, null));
   const measure = useRef(() => {});
   measure.current = () => {

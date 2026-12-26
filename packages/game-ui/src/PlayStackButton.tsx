@@ -74,7 +74,7 @@ export function PlayStackButton({ zone, order, arrivals, open, list, button, act
   return <div ref={drop.ref} className={styles.slot} {...drop.state} data-play-stack-button="" data-open={open || undefined} data-wants={wants || undefined}>
     <TableBarButton ref={(element) => { button.current = element; }} className={styles.button} label={`${stackLabel(count)}${top ? `: ${topName(top)} on top` : ''}${choices ? `, ${choices} to choose` : wants ? ', choice waiting' : ''}`}
       title={count ? '' : 'Stack'} badge={count || undefined} aria-expanded={open} aria-controls={open ? list : undefined} aria-describedby={peeked ? id : undefined}
-      icon={<span className={styles.face} data-stack-top={top?.id}><Tile key={tile?.face.art ?? tile?.face.image} card={tile} /></span>}
+      icon={<span className={styles.face} data-stack-top={tile?.id}><Tile key={tile?.face.art ?? tile?.face.image} card={tile} /></span>}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch' && !play.dragging) { if (peeked) stop(); else wait(PEEK_MS, peek); } }}
       onPointerLeave={(e) => { if (e.pointerType !== 'touch') leave(); }}
       // Focus handed back by the drawer or the preview must not open it again.
@@ -171,16 +171,22 @@ function PreviewRow({ card, count }: { card: PlayCard; count: number }) {
   </>;
 }
 
+/** Where the stack shows its top object: the open drawer, the card to answer or the button. */
+export type StackPlace = 'list' | 'answer' | 'button';
+
 /** What just went on the stack: the newest object of each player who added some, on its way, and what was on top before. */
 export interface StackArrivals {
   readonly cards: readonly PlayCard[];
   readonly flying: readonly { readonly key: string; readonly card: PlayCard }[];
   readonly before: PlayCard | undefined;
+  /** Where they fly to. */
+  readonly place: StackPlace;
 }
 
-/** The objects `cards` gained, while they fly for `ms`; `landed` ends one. Newer ones end those still on their way. */
-export function useStackArrivals(cards: readonly PlayCard[], ms: number) {
-  const [state, setState] = useState<StackArrivals>({ cards, flying: [], before: undefined });
+/** The objects `cards` gained, while they fly for `ms`; `landed` ends one. Newer ones end those still on their way, and so does
+ * the end of the `place` they fly to or an opened drawer; a card to answer waits for those bound for the button. */
+export function useStackArrivals(cards: readonly PlayCard[], ms: number, place: StackPlace) {
+  const [state, setState] = useState<StackArrivals>({ cards, flying: [], before: undefined, place });
   let now = state;
   if (cards.length !== state.cards.length || cards.some((card, i) => card.id !== state.cards[i]!.id)) {
     const known = new Set(state.cards.map((card) => card.id));
@@ -189,10 +195,11 @@ export function useStackArrivals(cards: readonly PlayCard[], ms: number) {
     const fresh = cards.filter((card) => !known.has(card.id) && card !== taken);
     const flying = state.flying.map((flight) => taken && flight.card === state.cards[played] ? { ...flight, card: taken } : flight);
     const moves = ms > 0 && typeof matchMedia === 'function' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    now = fresh.length ? { cards, flying: moves ? [...new Map(fresh.map((card) => [card.seat, { key: card.id, card }])).values()] : [], before: state.cards.at(-1) }
+    now = fresh.length ? { cards, flying: moves ? [...new Map(fresh.map((card) => [card.seat, { key: card.id, card }])).values()] : [], before: state.cards.at(-1), place }
       : { ...state, cards, flying: flying.filter((flight) => cards.some(({ id }) => id === flight.card.id)) };
-    setState(now);
   }
+  if (now.flying.length && now.place !== place && (place === 'list' || now.place !== 'button')) now = { ...now, flying: [] };
+  if (now !== state) setState(now);
   const landed = useCallback((key: string) => setState((was) => ({ ...was, flying: was.flying.filter((flight) => flight.key !== key) })), []);
   return { arrivals: now, landed };
 }

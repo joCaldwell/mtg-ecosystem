@@ -169,9 +169,9 @@ export function LivePlayTable({ model, view, forecast, draft, request, enabled, 
   readonly beats?: LiveBeats | undefined;
   /** A departed option's card, by its supplied last-known face or as this seat last saw it. */
   readonly departed?: ((handle: string, oracle?: string | null, name?: string) => PlayCard | undefined) | undefined;
-  /** What the bots cast: the row on the table and the list beside the hand. */
   /** How long a new object travels to the stack, in ms. */
   readonly stackFlight: number;
+  /** What the bots cast, listed beside the hand. */
   readonly casts?: PlayCasts | null | undefined;
   /** The viewer acted on their own turn, or put the list away. */
   readonly onCastsSeen?: (() => void) | undefined;

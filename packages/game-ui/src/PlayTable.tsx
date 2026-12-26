@@ -96,7 +96,7 @@ export interface PlayTableProps {
   rollNotice?: { outcome: PlayRollOutcome; early: boolean; clear?: boolean; onLand?: (id: number) => void; onDone: (id: number) => void } | null | undefined;
   /** Cards a player revealed, shown under their seat chip after any roll. */
   revealNotice?: { reveal: PlayReveal; onDone: (id: number) => void } | null | undefined;
-  /** What other players cast: a row over the felt, then a list beside the hand. */
+  /** What other players cast, listed beside the hand. */
   casts?: PlayCasts | null | undefined;
   /** The viewer puts that list away. */
   onCastsDismiss?: (() => void) | undefined;
@@ -210,8 +210,9 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   // Put away by hand, an object stays away, also when it is on top again.
   const [away, setAway] = useState<readonly string[]>([]);
   const top = stack?.cards.at(-1);
-  const { arrivals, landed } = useStackArrivals(stack?.cards ?? [], stackFlight);
-  const answer = answering && top && !listed && !opening && !staged && !away.includes(top.id) ? top : null;
+  const answerable = answering && top && !listed && !opening && !staged && !away.includes(top.id) ? top : null;
+  const { arrivals, landed } = useStackArrivals(stack?.cards ?? [], stackFlight, listed ? 'list' : answerable ? 'answer' : 'button');
+  const answer = arrivals.flying.length && arrivals.place !== 'answer' ? null : answerable;
   const opened = drawer?.open ? drawer : null, aside = Boolean(opened || listed), leaving = staged && !given_stage;
   useStageBox({ layout, stageBarRef, promptRef, staged, leaving, origin, box, model, setStageBox });
   const covered = Boolean(opened) || Boolean(overlay);
@@ -298,6 +299,6 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
     </div>
     {stack && stackSlot?.(<><PlayStackButton zone={stack} order={stackOrder} arrivals={arrivals} open={Boolean(listed)} list={listId} button={stackButton} action={stackAction}
       onPeek={setPeek} onToggle={(keyboard) => { focusList.current = keyboard && !listed; setListOpen(!listed); }} />
-      {arrivals.flying.map(({ key, card }) => <StackFlight key={key} table={root} button={stackButton} id={key} card={card} own={!card.seat || card.seat === viewer} ms={stackFlight} onLand={landed} />)}</>)}
+      {arrivals.flying.map(({ key, card }) => <StackFlight key={key} table={root} button={stackButton} id={key} card={card} own={mine(card.seat)} ms={stackFlight} onLand={landed} />)}</>)}
   </PlayContext.Provider>;
 }
