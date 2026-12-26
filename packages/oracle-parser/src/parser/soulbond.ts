@@ -17,7 +17,7 @@ export function parsePairedCondition(c: Cursor, g: { parseObjectRef(c: Cursor): 
     if (!what || (what.ref !== "self" && what.ref !== "this") || !c.words("is", "paired", "with", "another")) return null;
     const partner = g.parseFilter(c);
     // 702.95a: only creatures become paired.
-    if (!partner || partner.types?.length !== 1 || partner.types[0] !== "creature" || Object.keys(partner).length !== 1) return null;
+    if (!partner || partner.types?.length !== 1 || partner.types[0] !== "creature") return null;
     const bound = bindOtherExclusion({ ...partner, other: true }, what);
     return bound && { condition: "paired", what, with: bound };
   });
@@ -30,7 +30,10 @@ export function parsePairStatic(c: Cursor, condition: Condition, modifiers: Modi
   if (condition.condition !== "paired") return null;
   return c.attempt((c): StaticEffect | null => {
     if (!c.words("both", "creatures") && !c.words("each", "of", "those", "creatures")) return null;
-    const what: ObjectRef = { ref: "soulbond-pair", of: structuredClone(condition.what) };
+    const what: ObjectRef = {
+      ref: "related", number: "plural", filter: { types: ["creature"] },
+      relation: { relation: "linked-object", source: structuredClone(condition.what), kind: "paired", ends: "both" },
+    };
     const group = modifiers(c, what);
     if (!group || group.condition) return null;
     c.punct(".");
