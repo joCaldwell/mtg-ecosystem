@@ -10,6 +10,7 @@
 //   7. spell text (imperative sentences)
 // Anything else fails loudly with the farthest-failure diagnostic.
 
+import { hasTarget } from "./targets.ts";
 import type { Ability, CostModification, ParseCardResult, ParsedLine, Sentence, TriggeredAbility, PaymentRestriction, TriggerLimit, VariableConstraint, VariableDefinition } from "../ast.ts";
 import { LexError, lexForParsing, type Token } from "../lexer.ts";
 import { normalizeOracleText } from "../normalize.ts";
@@ -325,7 +326,8 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
           !c.punct(",") || !c.words("they", "gain", "cascade") || !c.punct(".") || !c.done()) return null;
       return {
         kind: "triggered",
-        trigger: { trigger: "deals-damage", what: { ref: "self" }, combat: true, to: "any" },
+        trigger: { trigger: "event", of: { act: "deals-damage", what: { match: "object", what: { ref: "self" } }, damage: "combat",
+          other: { role: "recipient", thing: { match: "player", who: { player: "a-player" } } } } },
         effects: [{ steps: [{ effect: "grant-cast-keyword", timing: "as-cast", caster: { player: "you" },
           from: { zone: "hand", owner: "your" }, what: { recipient: "they" },
           duration: { duration: "this-turn" }, keyword: "cascade" }] }],
@@ -333,14 +335,14 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
     });
     if (castGrant) return castGrant;
     const trigger = parseTrigger(c);
-    if (trigger && !hasMatchTimeTarget(trigger) && c.punct(",")) {
-      const declaredAttackers = trigger.trigger === "player-attacks" && trigger.per === "declaration"
-        && !trigger.whom && !trigger.whomPermanents ? true : undefined;
+    if (trigger && !hasTarget(trigger) && c.punct(",")) {
+      const event = trigger.trigger === "event" ? trigger.of : undefined;
+      const declaredAttackers = event?.act === "declares-attack" && !event.other ? true : undefined;
       // Intervening if: "When ~ dies, if <cond>, <effects>"
       const condition = c.attempt((cc) => {
         if (cc.word("if") === null) return null;
         // CR 701.54a: only a temptation event carries a Ring-bearer choice.
-        const cond = (trigger.trigger === "ring-tempts" && trigger.who.player === "you" ? parseRingBearerChoice(cc) : null)
+        const cond = (event?.act === "tempts" ? parseRingBearerChoice(cc) : null)
           ?? parseCondition(cc, { declaredAttackers });
         if (!cond || !cc.punct(",")) return null;
         return cond;
@@ -348,20 +350,22 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
       // CR603.3d chooses targets after the trigger has matched; CR603.4
       // tests this condition already at trigger time. A fresh target cannot
       // establish either predicate. Do not backtrack into a resolving `if`.
-      if (condition && hasMatchTimeTarget(condition)) return null;
+      if (condition && hasTarget(condition)) return null;
+      const what = event?.what?.match === "object" ? event.what.what : undefined;
+      const mana = event?.detail?.detail === "mana" ? event.detail : undefined;
       const triggerScope = uniqueStackTriggerEvent(trigger) === "cast" ? "cast"
         : trigger.trigger === "phase" && trigger.firstEachTurn && !condition ? "first-upkeep"
-        : trigger.trigger === "leaves" && (trigger.what.ref === "self" || trigger.what.ref === "this") ? "leaves-self"
-        : trigger.trigger === "dies" && !trigger.grouping && (trigger.what.ref === "self" || trigger.what.ref === "this") ? "dies-self"
+        : event?.act === "leaves" && (what?.ref === "self" || what?.ref === "this") ? "leaves-self"
+        : event?.act === "dies" && !event.together && (what?.ref === "self" || what?.ref === "this") ? "dies-self"
         : declaredAttackers ? "declared-attackers"
-        : trigger.trigger === "adds-mana-from-ability" ? "adds-mana-chosen"
-        : trigger.trigger === "taps-for-mana" && trigger.producingChosenColor ? "taps-for-mana-chosen"
-        : trigger.trigger === "put-into-zone" && trigger.to.zone === "stack" && !trigger.grouping
+        : mana?.anyAbility ? "adds-mana-chosen"
+        : typeof mana?.produced === "object" ? "taps-for-mana-chosen"
+        : event?.act === "moves" && event.to?.zone === "stack" && !event.together
           && condition?.condition === "is-filter" && condition.what.ref === "it" && condition.filter.singleTarget === true
           && Object.keys(condition.filter).length === 1 ? "stack-single-target"
-        : trigger.trigger === "enters" && !trigger.grouping && trigger.what.ref === "filter" && !trigger.what.upTo
-          && trigger.what.count.amount === "fixed" && trigger.what.count.value === 1
-          && (!trigger.what.filter.cls || trigger.what.filter.cls === "permanent") ? "enters-permanent" : undefined;
+        : event?.act === "enters" && !event.together && what?.ref === "filter" && !what.upTo
+          && what.count.amount === "fixed" && what.count.value === 1
+          && (!what.filter.cls || what.filter.cls === "permanent") ? "enters-permanent" : undefined;
       const block = withConditionDifference(condition ?? undefined, () => parseEffectsBlock(c, options,
         condition ? selfSpellCopyInput(trigger) : prepareStackCopyInput(c, trigger), true, false, triggerScope));
       if (block && !block.restriction && !block.permission && !block.costModifications && !block.paymentRestriction &&
@@ -471,14 +475,6 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
 /** Nested granted abilities own their own target declarations. Delayed
  * triggers use delayed.ts's distinct capture/announcement policy instead.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
-function hasMatchTimeTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if ("kind" in value) return false;
-  if ("ref" in value && (value.ref === "target" || value.ref === "any-target")) return true;
-  if ("player" in value && (value.player === "target-player" || value.player === "target-opponent")) return true;
-  return Object.values(value).some(hasMatchTimeTarget);
-}
-
 function containsModal(ability: Ability): boolean {
   if (ability.kind === "anchor-words") return true; // its bullets are its own options
   if (ability.kind === "max-speed" || ability.kind === "infinity" || ability.kind === "case-solved") return containsModal(ability.ability);

@@ -475,7 +475,7 @@ function parseConditionalFreeGrant(c: Cursor, previous: Sentence): Sentence | nu
     if (!c.words("if", "this", "spell", "was", "cast", "from", "a", "graveyard") || !c.punct(",")
         || !c.words("you", "may", "play", "cards", "this", "way", "without", "paying", "their", "mana", "costs")
         || !c.punct(".")) return null;
-    return { condition: "happened", of: { act: "cast", what: { match: "object", what: { ref: "this", noun: "spell" } }, from: { zone: "graveyard", owner: "any" }, during: "own-cast" } } as const;
+    return { condition: "happened", of: { act: "casts", what: { match: "object", what: { ref: "this", noun: "spell" } }, from: { zone: "graveyard", owner: "any" }, during: "own-cast" } } as const;
   });
   if (!condition) return null;
   const permission = { ...structuredClone(grant.permission), alternativeCost: { cost: "without-mana-cost" } as const };

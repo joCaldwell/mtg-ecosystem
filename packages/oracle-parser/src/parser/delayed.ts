@@ -4,11 +4,12 @@
 // the associated action that happened earlier in the same resolution.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
+import { hasTarget } from "./targets.ts";
 import type { Duration, Effect, ObjectRef, PlayerRef, Sentence, Trigger } from "../ast.ts";
 import { isCardCopyCast } from "./card-copy.ts";
 import { Cursor } from "./cursor.ts";
 import type { EffectContext } from "./effects.ts";
-import { parseTrigger, parseTriggerLimit } from "./triggers.ts";
+import { parseTrigger, parseTriggerLimit, watchedEvent } from "./triggers.ts";
 import { parseActivationRules } from "./restrictions.ts";
 import { isPluralPlayerRef, parseAmount, parseComparison, parseCondition, parseCounterSpec, parseFilter, parseObjectRef, parsePlayerRef, parseZoneRef } from "./refs.ts";
 import { parseReflexiveOutcome } from "./event-outcomes.ts";
@@ -262,14 +263,6 @@ function cardAnaphorKind(node: Record<string, unknown>): "exiled" | "looked" | "
     (relation.scope === "this-way" || relation.scope === "contextual") ? "exiled" : null;
 }
 
-function hasTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(hasTarget);
-  const node = value as Record<string, unknown>;
-  if (node.ref === "target" || node.ref === "any-target" || node.player === "target-player" || node.player === "target-opponent") return true;
-  return Object.values(node).some(hasTarget);
-}
-
 /** CR 603.4, 603.12: the "if" right after "When you do" governs the whole
  * ability, so what goes on about its target stands under the same test:
  * Earthbender Ascension, "... put a +1/+1 counter on target creature you
@@ -380,10 +373,10 @@ function parseDelayedTrigger(c: Cursor): DelayedHeader | null {
  * restricts the cast, even if that spell resolves next turn. */
 function parseFollowingCastEntryReplacement(c: Cursor, header: DelayedHeader): Effect | null {
   return c.attempt(c => {
-    const { trigger } = header;
-    if (trigger.trigger !== "cast" || trigger.who.player !== "you" || "ref" in trigger.what ||
-      trigger.what.cls !== "spell" || !trigger.what.types?.includes("creature") ||
-      trigger.what.anyOf || trigger.what.allOf || header.occurrence !== "next" || !header.nextOnly ||
+    const cast = watchedEvent(header.trigger, "casts");
+    const spell = cast?.what?.match === "object" && cast.what.what.ref === "filter" ? cast.what.what.filter : undefined;
+    if (!cast?.who || cast.who === "candidate" || cast.who.player !== "you" ||
+      spell?.cls !== "spell" || !spell.types?.includes("creature") || spell.anyOf || spell.allOf || header.occurrence !== "next" || !header.nextOnly ||
       header.duration?.duration !== "this-turn" ||
       !(c.words("that", "creature", "enters", "with") || c.words("it", "enters", "with"))) return null;
     const count = c.word("an") !== null ? { amount: "fixed" as const, value: 1 } : parseAmount(c);
@@ -422,7 +415,7 @@ function parseCopyOfNext(c: Cursor): Effect | null {
       const after = c.punct(".") ? parseChooseNewTargets(c) : null;
       return after && foldCopyRetarget(copied, after);
     });
-    return { effect: "create-delayed-trigger", trigger: { trigger: verb, who: you, what }, occurrence: "next", duration: { duration: "this-turn" },
+    return { effect: "create-delayed-trigger", trigger: { trigger: "event", of: { act: cast ? "casts" : "activates", who: you, what: { match: "object", what: { ref: "filter", filter: what, count: { amount: "fixed", value: 1 } } } } }, occurrence: "next", duration: { duration: "this-turn" },
       nextOnly: true, effects: [{ steps: [retargeted ?? copied] }], targets: "delayed-ability" };
   });
 }
@@ -511,7 +504,7 @@ export function parseDelayedSpellPrefix(c: Cursor, ctx: EffectContext, parseBody
     // A bare "next turn" header stays unsupported: turn-scoped occurrences
     // use the explicit TurnRef forms of parseTurnLinkedTrigger.
     const explicitNext = effect.nextOnly && !(effect.trigger.trigger === "phase" && effect.trigger.phase === "turn");
-    if (!effect.duration && !explicitNext && effect.trigger.trigger !== "phase-in-turn" && effect.trigger.trigger !== "phase-instance") return null;
+    if (!effect.duration && !explicitNext && !(effect.trigger.trigger === "phase" && (effect.trigger.turn || effect.trigger.that))) return null;
     return effects;
   });
 }

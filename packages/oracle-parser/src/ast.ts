@@ -395,320 +395,20 @@ export type Cost =
 // Triggers
 // ---------------------------------------------------------------------------
 
-/** Omitted grouping means each matching occurrence; one-or-more means once
- * for the matching group in an event (CR 603.2c, 700.1). */
-export type Trigger = {
-  grouping?: "one-or-more";
-  /** With grouping: the matching group in the event must have this size
-   * ("two or more creatures you control attack"); omitted is at least one. */
-  groupSize?: Comparison;
-  controller?: PlayerRef;
-  /** `per: "player"` ("their second spell each turn") counts separately for
-   * each player performing the event; otherwise the matching events of the
-   * period are counted together. */
-  occurrence?: { ordinal: number; period: "turn"; per?: "player" };
-  /** "a spell other than your first spell each turn": every matching event of
-   * the period except the Nth one (counted as `occurrence`, same `per`). */
-  notOccurrence?: { ordinal: number; period: "turn"; per?: "player" };
-  during?: TurnOwner;
-  /** "during combat", "during your main phase": the event happens within
-   * such a phase or step (CR 500.1); whose limits it to that player's turn.
-   * Independent of, and combinable with, the turn restriction `during`. */
-  inPhase?: { phase: Exclude<PhaseName, "turn">; whose?: "your" };
-  /** "a spell or ability an opponent controls causes you to …": only
-   * occurrences brought about by an effect of a matching spell or ability
-   * (CR 609.1), never by a cost payment or a game rule. */
-  causedBy?: ObjectFilter;
-} & (
+/** What makes an ability trigger (CR 603.1). Alternatives are complete events,
+ * each with its own qualifiers. */
+export type Trigger =
+  | { trigger: "event"; of: Happened }
   | { trigger: "any-of"; events: Trigger[] }
-  /** CR603.1/4/10: a "while" qualification is checked only against the
-   * matching event's state/snapshot, not again as this ability resolves.
-   * The wrapper qualifies only this event branch. A subject-status gate
-   * tests the object that participates in that occurrence; it is not a
-   * freshly selected object or a current board-wide filter at resolution. */
-  | { trigger: "event-gated"; event: Trigger; gate: TriggerEventGate }
   /** CR 603.8: a state trigger. It triggers as soon as the game state matches
    * the condition and not again until this ability has left the stack. This
    * is neither an event nor an intervening-if clause (603.4). */
   | { trigger: "state"; condition: Condition }
-  /** untapped restricts the entry event itself (CR 603.6a, 614.12); it is
-   * not a test of the permanent's status when the ability resolves. */
-  | { trigger: "enters"; what: ObjectRef; from?: ZoneRef; notFrom?: ZoneRef; untapped?: true; tapped?: true; transformed?: true }
-  /** CR 302.2: the player puts a matching object onto the battlefield (the
-   * player is the one performing the put, not merely the new controller). */
-  | { trigger: "puts-onto-battlefield"; who: PlayerRef; what: ObjectRef; grouping?: "one-or-more" }
-  /** CR 603.10d: the player loses control of the object (or, in gains-control,
-   * gains control of it, optionally from a previous controller named `from`);
-   * these abilities look back in time. */
-  | { trigger: "loses-control"; who: PlayerRef; what: ObjectRef }
-  | { trigger: "gains-control"; who: PlayerRef; what: ObjectRef; from?: PlayerRef }
-  /** withoutDying: any destination except a graveyard (CR 700.4). */
-  | { trigger: "leaves"; what: ObjectRef; withoutDying?: true }
-  | { trigger: "leaves-zone"; what: ObjectRef; from: ZoneRef }
-  | { trigger: "dies"; what: ObjectRef }
-  /** notFrom ("from anywhere other than") excludes one origin zone. */
-  | { trigger: "put-into-graveyard"; what: ObjectRef; from: Zone | ZoneRef | "anywhere"; to: ZoneRef; notFrom?: ZoneRef }
-  /** A move into exile, a library, a hand or the command zone. An omitted
-   * origin was not printed; it is never inferred from the subject. From the
-   * battlefield this is a leaves-the-battlefield ability (CR 603.6c). */
-  /** fromAnyOf ("from your library and/or your graveyard"): the move is from
-   * any of these zones, and cards moved from both at once are one occurrence
-   * when grouped (CR 603.2c); `from` is then omitted. */
-  | { trigger: "put-into-zone"; what: ObjectRef; from?: ZoneRef | "anywhere"; fromAnyOf?: ZoneRef[]; to: ZoneRef }
-  /** notFrom ("from anywhere other than their hand") excludes one origin
-   * zone of the cast (CR 601.2a); it does not list the remaining zones. */
-  /** usingManaFrom ("using mana produced by ~"): at least one of the mana
-   * spent to cast it was produced by that source (CR 601.2g, 106.4). */
-  | { trigger: "cast"; who: PlayerRef; what: ObjectFilter | ObjectRef; from?: ZoneRef; notFrom?: ZoneRef; usingManaFrom?: ObjectRef }
-  /** CR 701.18a/b: playing a land is the special action, not a land entering
-   * by an effect; playing a card is that land play or casting it as a spell.
-   * from is the zone the card was played from, not its zone afterwards. */
-  | { trigger: "plays"; who: PlayerRef; what: ObjectFilter | ObjectRef; from?: ZoneRef; notFrom?: ZoneRef }
-  /** alongside: the same declaration also contains this many other attackers
-   * matching the filter, besides the subject (CR 508.1, 508.3a). */
-  | { trigger: "attacks"; what: ObjectRef; alone?: boolean; whom?: (PlayerRef | ObjectRef)[];
-      alongside?: { filter: ObjectFilter; count: Comparison } }
-  /** CR 509.3g: triggers when no creatures are declared as blockers for the
-   * attacking creature, even if it was never declared as an attacker. It is
-   * not an attack event (508.1) and does not trigger when a blocked
-   * creature's blockers all leave combat. */
-  | { trigger: "attacks-and-isnt-blocked"; what: ObjectRef; whom?: (PlayerRef | ObjectRef)[] }
-  | { trigger: "you-attack" }
-  /** CR 508.3b: "Whenever [a player] is attacked" triggers once when one or
-   * more creatures are declared as attackers attacking that player; a
-   * creature put onto the battlefield attacking does not trigger it. */
-  | { trigger: "is-attacked"; who: PlayerRef }
-  /** CR 508.3c–e: "with a creature" triggers for each matching attacker;
-   * "with one or more" triggers once per declaration (or attacked player).
-   * count measures the qualifying attackers in that single declaration. */
-  | { trigger: "player-attacks"; who: PlayerRef; with?: ObjectFilter; count?: Comparison;
-      whom?: PlayerRef; per: "attacker" | "declaration";
-      /** whomGrouping ("attacks one or more of your opponents", "attacks you
-       * and/or one or more planeswalkers you control"): attacking any of the
-       * stated defenders in one declaration is one occurrence (CR 508.3e).
-       * whomPermanents are the planeswalkers or battles among them. Without
-       * whomGrouping ("attacks a planeswalker you control", "attack a player or
-       * planeswalker") each defender attacked is its own occurrence (CR 508.3e). */
-      whomPermanents?: ObjectRef; whomGrouping?: "one-or-more";
-      /** "attacks with creatures with total power 6 or greater": the powers of
-       * all creatures declared as attackers by that player in the one
-       * declaration (508.1), added together, satisfy the comparison. */
-      totalPower?: Comparison }
-  /** blockingGrouping / byGrouping ("blocks one or more black creatures",
-   * "becomes blocked by two or more creatures"): the matching creatures on
-   * the other side of the block are one occurrence, not one per creature
-   * (contrast CR 509.3b/d); the size is the number of them that must block or
-   * be blocked by `what` when blockers are declared (CR 509.3e). */
-  | { trigger: "blocks"; what: ObjectRef; blocking?: ObjectRef;
-      blockingGrouping?: "one-or-more"; blockingSize?: Comparison }
-  | { trigger: "becomes-blocked"; what: ObjectRef; by?: ObjectRef; byGrouping?: "one-or-more"; bySize?: Comparison }
-  | { trigger: "becomes-target"; what: ObjectRef; of: ObjectFilter }
-  /** CR 115.1, 601.2c: the player becomes a target of a matching spell or
-   * ability; the player counterpart of becomes-target. */
-  | { trigger: "player-becomes-target"; who: PlayerRef; of: ObjectFilter }
-  /** CR 701.3a: the Aura, Equipment or Fortification is put onto `to`, on
-   * entering attached or by moving. Unattached: it stops being attached to
-   * `from`, including when either leaves the battlefield (603.10c looks back). */
-  | { trigger: "becomes-attached"; what: ObjectRef; to: ObjectRef }
-  | { trigger: "becomes-unattached"; what: ObjectRef; from: ObjectRef }
-  | { trigger: "becomes-tapped" | "becomes-untapped"; what: ObjectRef }
-  /** crewed: a crew ability of this Vehicle resolves (CR 702.122e); saddled:
-   * it gets the saddled designation (702.171b); plotted: this card in exile
-   * becomes a plotted card (702.170a/c). */
-  | { trigger: "becomes-status"; what: ObjectRef; status: "monstrous" | "renowned" | "crewed" | "saddled" | "plotted" }
-  /** CR 717.2: transition to this exact Class designation, not entering
-   * the battlefield, obtaining level counters, or merely having the level. */
-  | { trigger: "becomes-class-level"; what: ObjectRef; level: number }
-  | { trigger: "activate"; who: PlayerRef; what: ObjectFilter }
-  /** CR122.2/6/7,603.2c: actual counter changes, including entry with
-   * counters. Counters disappearing on a zone change are not removals.
-   * `by` is the player performing the change, only constrained if printed;
-   * it is never inferred from the recipient's owner or controller.
-   * The event quantity is the number of matching counters in this trigger
-   * occurrence, not the recipient's current count. Matching is unaffected
-   * by how many counter kinds an unconstrained (`any`) event contains. */
-  | { trigger: "counter-change"; direction: "put" | "remove"; counter: CounterSpec | "any";
-      on: CounterChangeRecipient; by?: PlayerRef; match: CounterChangeMatch }
-  /** Omitted die/result matches dice including the planar die (706.7).
-   * Numeric result tests never include planar rolls. Grouping is per roll
-   * unless the printed event says one or more dice. Ignored rolls do not
-   * exist for trigger purposes (706.6). */
-  | { trigger: "roll-dice"; who: PlayerRef; die?: NumericDie; result?: DiceResultTest }
-  | { trigger: "cycle"; who: PlayerRef; what: ObjectRef }
-  | { trigger: "copy"; who: PlayerRef; what: ObjectFilter }
-  | { trigger: "turned-face-up" | "mutates"; what: ObjectRef }
-  /** The permanent completes the named action: explores (CR 701.44b),
-   * connives (701.50a/e), fights (701.14a/b), evolves (702.100b: its evolve
-   * ability puts counters on it), trains (702.149c), phases in or out
-   * (702.26b/c; no zone change, 702.26d). */
-  | { trigger: "explores" | "connives" | "fights" | "evolves" | "trains" | "phases-in" | "phases-out"; what: ObjectRef }
-  /** `what` acts on `recipient`: it is tapped to pay that Vehicle's crew cost
-   * (CR 702.122b) or that permanent's saddle cost (702.171c), is the creature
-   * whose enlist cost taps recipient (702.154c), or is the source of a
-   * resolving mentor ability targeting recipient (702.134c). */
-  | { trigger: "crews" | "saddles" | "enlists" | "mentors"; what: ObjectRef; recipient: ObjectRef }
-  /** into.filter ("transforms into a Phyrexian"): the permanent, as it is
-   * after transforming (CR 701.27), matches the description. */
-  | { trigger: "transforms"; what: ObjectRef; into?: { face: "source-face" } | { filter: ObjectFilter } }
-  | { trigger: "phase"; phase: PhaseName; whose: TurnOwner | PlayerRef; firstEachTurn?: never }
-  /** The first upkeep that actually begins in the turn (CR 500.11, 503.1). */
-  | { trigger: "phase"; phase: "upkeep"; whose: { player: "enchanted-player" }; firstEachTurn: true }
-  /** CR 732.1a: "day becomes night" / "night becomes day" — the game loses
-   * the other designation and gains `to`. Becoming day or night from
-   * neither is not this event. */
-  | { trigger: "day-night-changes"; to: "day" | "night" }
-  /** A phase/step in one identified turn, not the next such step regardless
-   * of turn. Used by delayed abilities; extra upkeeps in the current turn
-   * cannot satisfy a next-turn upkeep (CR603.7b,614.10a). */
-  | { trigger: "phase-in-turn"; phase: Exclude<PhaseName, "turn">; turn: TurnRef }
-  /** The beginning of one contextually identified combat. An intervening
-   * inserted combat must not become its antecedent merely by being next. */
-  | { trigger: "phase-instance"; phase: { phase: "that"; kind: "combat"; scope: "contextual" }; boundary: "beginning" }
-  /** `to: "any"` denotes the printed event recipient "a player" (each
-   * matching player occurrence), not an arbitrary damageable object. */
-  /** combat: true is combat damage only, false is noncombat damage only,
-   * omitted is any damage (CR 120.2). */
-  /** recipients ("to one or more players"): every matching recipient damaged
-   * in the event belongs to one occurrence (CR 603.2c), instead of one
-   * occurrence per damaged recipient. */
-  /** amount ("deals 6 or more damage"): the amount of damage dealt in the
-   * one event satisfies the comparison. */
-  | { trigger: "deals-damage"; what: ObjectRef; combat?: boolean; to?: PlayerRef | ObjectRef | "any"; recipients?: "one-or-more";
-      amount?: Comparison }
-  /** amount ("is dealt 3 or more damage"): the damage dealt in the event
-   * satisfies the comparison. excess ("is dealt excess damage"): CR 120.10,
-   * a creature, planeswalker or battle was dealt more than lethal damage
-   * (creature), loyalty (planeswalker) or defense (battle). */
-  | { trigger: "is-dealt-damage"; what: ObjectRef; combat?: boolean; amount?: Comparison; excess?: true }
-  /** The printed event names only the damaged player and no source, so the
-   * occurrence is the player being dealt damage (CR 120.3a/b, 603.2c); it
-   * is not rewritten as a per-source deals-damage event. amount ("is dealt
-   * 3 or more damage"): the total dealt to the player in the event; with
-   * singleSource ("by a single source"): one source dealt that much. */
-  | { trigger: "player-dealt-damage"; who: PlayerRef; combat?: boolean; amount?: Comparison; singleSource?: true }
-  | { trigger: "gains-life"; who: PlayerRef }
-  /** grouping "one-or-more" ("one or more opponents lose life"): one
-   * trigger per life-loss event, however many of those players lose life. */
-  | { trigger: "loses-life"; who: PlayerRef; grouping?: "one-or-more" }
-  /** except: every draw other than the first card that player draws in each
-   * of their own draw steps (same exception as ReplacementEvent "draw"). */
-  | { trigger: "draws"; who: PlayerRef; except?: "first-in-each-draw-step" }
-  | { trigger: "discards"; who: PlayerRef; what?: ObjectRef }
-  | { trigger: "sacrifices"; who: PlayerRef; what: ObjectFilter | ObjectRef }
-  | { trigger: "scries" | "surveils"; who: PlayerRef }
-  /** The player performs the named keyword action or special action:
-   * foretelling a card (CR 702.143c), discovering (701.57b), manifesting
-   * dread (701.62b), waterbending (701.67c), opening an Attraction (701.51c),
-   * an Attraction of theirs being visited (701.52a), giving a gift (702.174c),
-   * solving a Case (720.3a), choosing a Ring-bearer (701.54a). */
-  | { trigger: "foretells" | "discovers" | "manifests-dread" | "waterbends" | "opens-attraction" | "visits-attraction"
-      | "gives-gift" | "solves-case" | "chooses-ring-bearer"; who: PlayerRef }
-  /** The player turns a permanent face up (CR 116.2b, 701.40b), as opposed
-   * to a permanent being turned face up by anything. */
-  | { trigger: "turns-face-up"; who: PlayerRef; what: ObjectRef }
-  /** CR 603.11, 607.2a: "Whenever you reveal a [card] this way": `who`
-   * reveals a card matching `what` by the linked static ability printed
-   * first in the same paragraph; no other reveal matches. */
-  | { trigger: "reveals-linked"; who: PlayerRef; what: ObjectFilter }
-  /** CR 123.3: the player puts a sticker of this kind ("any": of any kind)
-   * on an object matching `on`. */
-  | { trigger: "puts-sticker"; who: PlayerRef; sticker: StickerKind; on: ObjectRef }
-  /** CR 119.4: the player pays life, as a cost or by an effect. */
-  | { trigger: "pays-life"; who: PlayerRef }
-  /** CR 715.2e: the Saga's chapter ability with its final chapter number
-   * triggers (put on the stack) or resolves. */
-  | { trigger: "final-chapter-ability"; of: ObjectRef; event: "triggers" | "resolves" }
-  /** The upkeep cost of `what`'s own cumulative upkeep (CR 702.24a) or echo
-   * (702.30a) ability is paid (`paid: true`) or declined (`paid: false`, the
-   * player "doesn't pay"). `who` is the paying player; absent in the passive
-   * form "<permanent>'s cumulative upkeep is paid". */
-  | { trigger: "pays-upkeep-cost"; keyword: "cumulative-upkeep" | "echo"; what: ObjectRef; who?: PlayerRef; paid: boolean }
-  /** CR 701.38a: every player has finished voting in a vote; `votedFor`
-   * player filters and vote counts then read that vote's results. */
-  | { trigger: "players-finish-voting" }
-  /** The player completes the named action or event: proliferating (CR
-   * 701.34a), completing a dungeon (309.7), searching or shuffling their own
-   * library (701.23a, 701.24a/b), losing the game (104.3), becoming the
-   * monarch (726.3), being tempted by the Ring (701.54d), collecting
-   * evidence (701.59a), foraging (701.61a), or investigating (701.16a). */
-  | { trigger: "proliferates" | "investigates" | "completes-dungeon" | "searches-library" | "shuffles-library" | "loses-game"
-      | "becomes-monarch" | "ring-tempts" | "collects-evidence" | "forages"; who: PlayerRef }
-  /** CR 701.26a: the player taps a matching permanent, as a cost or by an
-   * effect; tapping for mana is the narrower taps-for-mana event. */
-  | { trigger: "taps"; who: PlayerRef; what: ObjectRef }
-  /** CR 701.6a: a matching spell or ability counters a matching spell or
-   * ability, the event's object. */
-  | { trigger: "counters"; by: ObjectFilter; what: ObjectRef }
-  /** CR 701.30: the player clashes; won restricts it to clashes that player
-   * wins (701.30d, "win a clash", "clash and win"). */
-  | { trigger: "clashes"; who: PlayerRef; won?: true }
-  /** CR 705.2: the player who flipped the coin wins or loses that flip.
-   * Flips that only produce heads or tails have no winner or loser. */
-  | { trigger: "coin-flip"; who: PlayerRef; result: "win" | "lose" }
-  /** CR 701.7a, 111.1: the player creates a matching token, the event's
-   * object; one occurrence per token unless grouped. */
-  | { trigger: "creates-token"; who: PlayerRef; what: ObjectRef }
-  /** CR 701.17a: a matching card is milled. who omitted ("cards are
-   * milled"): by any player, and a one-or-more group is every matching card
-   * milled in that event, whoever milled it. */
-  | { trigger: "mills"; who?: PlayerRef; what: ObjectRef }
-  /** CR 701.43a: the player exerts a matching permanent, the event's object. */
-  | { trigger: "exerts"; who: PlayerRef; what: ObjectRef }
-  /** CR 702.110b: the creature's controller sacrifices a creature as its
-   * exploit ability resolves. exploited describes the sacrificed creature. */
-  | { trigger: "exploits"; what: ObjectRef; exploited: ObjectRef }
-  /** CR 700.13: the player casts a spell, activates an ability or puts a
-   * triggered ability on the stack that targets an opponent, something an
-   * opponent controls, or a card in an opponent's graveyard. */
-  | { trigger: "commits-crime"; who: PlayerRef }
-  /** CR 700.14: the total mana this player spent to cast spells this turn
-   * was below amount and reaches at least amount with this payment. */
-  | { trigger: "expends"; who: PlayerRef; amount: number }
-  /** CR 709.5h/j: the permanent gets the unlocked designation of the half
-   * (door) this ability is printed on, on entering or afterwards. */
-  | { trigger: "unlocks-door"; who: PlayerRef; door: "this" }
-  /** CR 709.5i: the permanent has one unlocked designation and gets the
-   * other, or has neither and gains both. what is the Room. */
-  | { trigger: "fully-unlocks"; who: PlayerRef; what: ObjectFilter }
-  /** Contraption rules are outside the Comprehensive Rules (CR 701.45a
-   * defers to the Unstable FAQ); this names the printed crank event only. */
-  | { trigger: "cranks"; who: PlayerRef; what: ObjectRef }
-  /** CR 106.12/106.12a: a mana ability with {T} in its cost resolves and
-   * produces mana. who, if printed, is the player who activated it. producing
-   * ("tapped for {C}"): the mana produced includes that type (106.12a). */
-  | { trigger: "taps-for-mana"; what: ObjectRef; who?: PlayerRef; producing?: "W" | "U" | "B" | "R" | "G" | "C";
-      producingChosenColor?: ChosenValueRef<"color"> }
-  /** CR 605.1b: mana production caused by an ability of the specified source. */
-  | { trigger: "adds-mana-from-ability"; who: PlayerRef; abilitySource: ObjectRef;
-      color: ChosenValueRef<"color">; quantity: Comparison }
-  /** "Whenever damage that would be dealt to you is prevented": each
-   * prevention of damage that would be dealt to `who` (CR 615.1, 615.5);
-   * "that much" / "that many" is the prevented amount. */
-  | { trigger: "damage-to-player-prevented"; who: PlayerRef });
-
-export type TriggerEventGate =
-  | { gate: "condition"; condition: Condition }
-  | { gate: "subject-status"; status: "saddled" };
-
-export type CounterChangeSingleRecipient =
-  | { recipient: "object"; what: ObjectRef }
-  | { recipient: "player"; who: PlayerRef };
-/** Alternatives are eligible recipients, not multiple separate changes.
- * Their cardinality/grouping is specified by CounterChangeMatch. */
-export type CounterChangeRecipient = CounterChangeSingleRecipient
-  | { recipient: "any-of"; recipients: [CounterChangeSingleRecipient, CounterChangeSingleRecipient, ...CounterChangeSingleRecipient[]] };
-export type CounterChangeMatch =
-  /** One occurrence per matching counter on each recipient. */
-  | { counters: "each"; recipients: "each" }
-  /** Per-recipient grouping is distinct from one occurrence across all
-   * eligible recipients in a simultaneous event. In both cases filter the
-   * counter kinds and recipients before grouping (CR603.2c,700.1). */
-  | { counters: "one-or-more"; recipients: "each" | "one-or-more" }
-  /** Before < threshold and after >= threshold; not an exact final count
-   * or an ordinal in the lifetime history of additions (CR122.7). */
-  | { transition: "crosses-upward"; threshold: number }
-  /** An actual removal that changes a positive matching count to zero. */
-  | { transition: "last-removed" };
+  /** The beginning of a phase or step. `turn` names one turn, so extra upkeeps
+   * now can't satisfy "the next turn's upkeep" (CR 603.7b, 614.10a); `that` the
+   * contextually identified combat, which an inserted one is not.
+   * `firstEachTurn` is the first that begins in a turn (CR 500.11, 503.1). */
+  | { trigger: "phase"; phase: PhaseName; whose?: TurnOwner | PlayerRef; turn?: TurnRef; that?: true; firstEachTurn?: true };
 
 export type PhaseName =
   | "upkeep" | "draw-step" | "untap-step" | "combat" | "declare-attackers"
@@ -2919,16 +2619,24 @@ export type PlayerQuantity =
   | { quantity: "cards-in-hand" }
   | { quantity: "life-total" };
 
-/** What someone or something did, or had done to it. "die" is put into a
- * graveyard from the battlefield (CR 700.4), "become-blocked" is 509.1h, "warp"
- * a cast for the warp cost (702.185c). "occur" is the triggering event itself,
- * described by `event`. */
+/** What someone or something did, or had done to it: the names of the engine's
+ * own table of acts. "dies" is put into a graveyard from the battlefield (CR
+ * 700.4); "moves" any change of zone told by `from` and `to`;
+ * "declares-attack" a player's whole declaration (508.3d), "attacks" one
+ * attacker of it; "becomes-blocked" is 509.1h. */
 export type HappenedAct =
-  | "attack" | "block" | "become-blocked" | "deal-damage"
-  | "die" | "enter" | "leave-battlefield" | "leave-zone" | "put-into-zone"
-  | "cast" | "warp" | "gain-life" | "lose-life" | "pay-or-lose-energy"
-  | "sacrifice" | "discard" | "create-token" | "cycle" | "activate" | "draw"
-  | "play-land" | "commit-crime" | "scry" | "surveil" | "search" | "put-counters" | "occur";
+  | "attacks" | "declares-attack" | "attacks-unblocked" | "blocks" | "becomes-blocked"
+  | "deals-damage" | "is-dealt-damage" | "damage-prevented" | "gains-life" | "loses-life" | "pays-life"
+  | "enters" | "dies" | "leaves" | "leaves-without-dying" | "moves" | "is-created" | "draws" | "discards" | "mills" | "sacrifices"
+  | "casts" | "copies" | "plays" | "activates" | "becomes-target" | "is-countered" | "expends" | "commits-crime"
+  | "becomes-tapped" | "becomes-untapped" | "taps-for-mana" | "exerts" | "cranks"
+  | "counters-put" | "counters-removed" | "gains-mark" | "becomes-crewed" | "attached" | "unattached"
+  | "turned-face-up" | "transforms" | "mutates" | "phases-in" | "phases-out" | "gains-control" | "loses-control"
+  | "explores" | "connives" | "fights" | "evolves" | "trains" | "enlists" | "mentors" | "exploits"
+  | "scries" | "surveils" | "searches" | "shuffles" | "proliferates" | "investigates" | "forages" | "collects-evidence"
+  | "foretells" | "discovers" | "manifests-dread" | "waterbends" | "opens-attraction" | "visits-attraction" | "gives-gift"
+  | "solves-case" | "chooses-ring-bearer" | "tempts" | "completes-dungeon" | "puts-sticker" | "pays-upkeep" | "final-chapter"
+  | "clashes" | "wins-clash" | "flips-coin" | "rolls-dice" | "finishes-vote" | "loses-game" | "day-night-changes" | "static-applied";
 
 /** When it happened. "own-last-turn" is `who`'s own most recent previous turn
  * (CR 800.4i), `lastTurnOf` that of the stated player; neither is "last turn",
@@ -2939,6 +2647,39 @@ export type HappenedAct =
 export type HappenedPeriod = "this-turn" | "last-turn" | "this-combat" | "this-step" | "this-game"
   | "own-last-turn" | "object-lifetime" | "own-entry" | "own-cast"
   | { lastTurnOf: PlayerRef } | { entryOf: ObjectRef };
+
+/** What an act says that no other field of `Happened` does. */
+export type HappenedDetail =
+  /** CR 506.5: the only declared attacker. */
+  | { detail: "alone" }
+  /** The same declaration contains this many other matching attackers (CR 508.3a). */
+  | { detail: "alongside"; filter: ObjectFilter; count: Comparison }
+  /** Of the entry itself (CR 603.6a, 712.11a), not a later status. */
+  | { detail: "entering"; as: "tapped" | "untapped" | "transformed" }
+  /** The name gained: a designation, a Class level (CR 717.2), the half of a
+   * Room this ability is printed on, or both halves (709.5h-j). */
+  | { detail: "mark"; mark: "monstrous" | "renowned" | "saddled" | "plotted" | "monarch" | "level" | "unlocked" | "fully-unlocked"; level?: number }
+  /** CR 106.12a: a type of mana produced. `anyAbility`: by any ability of the
+   * source, not only one that tapped it (605.1b). */
+  | { detail: "mana"; produced?: "W" | "U" | "B" | "R" | "G" | "C" | ChosenValueRef<"color">; anyAbility?: true }
+  /** The keyword whose cost or permission did it: tapped to crew (CR 702.122b),
+   * discarded to cycle (702.29a), cast for its warp cost (702.185c). */
+  | { detail: "keyword"; keyword: "crew" | "saddle" | "cycling" | "warp" }
+  /** What it is after transforming (CR 701.27). */
+  | { detail: "into"; into: "source-face" | ObjectFilter }
+  /** CR 705.2, 732.1a. */
+  | { detail: "turned"; to: "won" | "lost" | "day" | "night" }
+  /** Without a die or result also the planar die (CR 706.7). */
+  | { detail: "die"; die?: NumericDie; result?: DiceResultTest }
+  /** CR 702.24a, 702.30a: the object's own upkeep cost is paid or declined. */
+  | { detail: "upkeep"; keyword: "cumulative-upkeep" | "echo"; paid: boolean }
+  /** CR 715.2e. */
+  | { detail: "chapter"; event: "triggers" | "resolves" }
+  | { detail: "sticker"; sticker: StickerKind }
+  /** CR 601.2g: some of the mana spent on it was produced by this source. */
+  | { detail: "mana-from"; source: ObjectRef }
+  /** One source dealt all of the stated damage. */
+  | { detail: "single-source" };
 
 /** A participant. "candidate" is the object or player the enclosing filter
  * describes. "filter" is some matching object, as it was then; it chooses
@@ -2952,9 +2693,10 @@ export type HappenedThing =
   | { match: "definite-description"; filter: ObjectFilter }
   | { match: "any-of"; things: HappenedThing[] };
 
-/** A look back at what happened (CR 608.2i): completed events, each with its
- * participants as they were then, never the present state. Only what is printed
- * is recorded; an absent participant is anyone or anything. */
+/** Something that happened, or whose happening is watched for (CR 603.2): each
+ * participant is as it was then, never the present state (608.2i). Only what is
+ * printed is recorded; an absent participant is anyone or anything. A trigger
+ * names its participants, so they stay references there. */
 export interface Happened {
   act: HappenedAct;
   during?: HappenedPeriod;
@@ -2968,20 +2710,32 @@ export interface Happened {
   who?: PlayerRef | "candidate";
   /** What did it, for the acts of objects; else what it was done to. */
   what?: HappenedThing;
-  /** The other participant: the damage's recipient, the attacked player, the
-   * blocked or blocking creature, or what the counters were put on. */
-  other?: { role: "recipient" | "defender" | "attacker" | "blocker" | "holder"; thing: HappenedThing };
+  /** The other participant: the damage's recipient, what was attacked, the
+   * blocked or blocking creature, what it was attached to, the creature an
+   * exploiting one's controller sacrificed, or who controlled it before.
+   * Those "together" are one occurrence, of the size compared (CR 509.3e). */
+  other?: { role: "recipient" | "defender" | "attacker" | "blocker" | "host" | "sacrificed" | "controller"; thing: HappenedThing;
+    together?: true; comparison?: Comparison };
+  /** The spell or ability that caused or targeted it (CR 609.1, 115.1). */
+  by?: ObjectFilter;
+  /** "one or more": all that match in one event are one occurrence (CR
+   * 603.2c, 700.1), of the size compared. */
+  together?: true;
   /** Who controlled the moving object as it moved, or a damage source as it
    * dealt the damage. */
   under?: PlayerRef | "candidate";
   from?: ZoneRef | "anywhere";
   /** "from anywhere other than your hand". */
   notFrom?: ZoneRef;
+  /** "from your library and/or your graveyard": from any of these at once. */
+  fromAnyOf?: ZoneRef[];
   to?: ZoneRef;
   /** The zone searched, whether or not a card was found (CR 701.23a-b). */
   zone?: ZoneRef;
-  /** The phase and whose turn a spell was cast in, never the present one. */
-  when?: { phase: PhaseName; whose: PlayerRef };
+  /** The phase or turn it happened in, never the present one. */
+  when?: { phase: PhaseName; whose?: TurnOwner | PlayerRef };
+  /** "while ...": true as it happens, and not asked again (CR 603.2). */
+  whileTrue?: Condition;
   damage?: "combat" | "noncombat";
   /** Only damage beyond lethal damage, loyalty or defense (CR 120.10). */
   excess?: true;
@@ -2996,14 +2750,19 @@ export interface Happened {
   comparison?: Comparison;
   /** "with creatures with total power 6 or greater": the attackers together. */
   groupConstraints?: Compared[];
-  /** "the second creature spell you cast this turn": `what` is that one among
-   * the matching spells, counted as cast (CR 601.2i). */
-  ordinal?: { nth: number; among: ObjectFilter };
+  /** The count this event brings something to, from below (CR 122.7, 700.14):
+   * "the third counter", "expend 4"; 0 for "the last counter". */
+  reaches?: number;
+  /** Which of the turn's it is, counted as they happened (CR 601.2i): among all
+   * that `among` describes, else all of its own kind. `per` counts each
+   * player's own. */
+  ordinal?: { nth: number; among?: ObjectFilter; per?: "player" };
+  /** Every one but this: "other than your first spell each turn", "except the
+   * first one you draw in each of your draw steps". */
+  notOrdinal?: { nth: number; per?: "player"; each?: "draw-step" };
+  detail?: HappenedDetail;
   /** "other spells": this one left out of the sum. */
   excluding?: ObjectRef;
-  /** "the first time ...": the event that triggered this ability is the first
-   * of its kind in the period (CR 603.4); no later one changes that. */
-  event?: Trigger;
 }
 
 export type Duration =

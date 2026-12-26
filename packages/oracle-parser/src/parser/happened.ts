@@ -6,16 +6,18 @@
 // (life), 107.14 (energy), 601.2i (casting), 400.7 (new objects), 700.4 (dies),
 // 700.11 (descended), 700.13 (crimes), 702.29a (cycling), 702.185c (warp):
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Amount, Comparison, Condition, Compared, Happened, HappenedAct, HappenedPeriod, HappenedThing, ObjectFilter, ObjectRef, ObjectRelation, PhaseName, PlayerFilter, PlayerRef, Trigger, ZoneRef } from "../ast.ts";
+import type { Amount, Comparison, Condition, Compared, Happened, HappenedAct, HappenedPeriod, HappenedThing, ObjectFilter, ObjectRef, PhaseName, PlayerFilter, PlayerRef, ZoneRef } from "../ast.ts";
 import { type ConditionGrammar, negated, parseComparison } from "./conditions.ts";
 import { hasFilterZone } from "./condition-state.ts";
 import { Cursor } from "./cursor.ts";
 import { parseRelationObject } from "./ref-filter-heads.ts";
 import { parseGroupConstraint } from "./compared.ts";
+import { ORDINALS } from "./events.ts";
+import { hasTarget } from "./targets.ts";
+import { type Form, parseVerb, type StepResult, type Verb, VERBS } from "./verbs.ts";
 import { parseExcludedOrigin } from "./zone-origins.ts";
 
 export type HappenedGrammar = Omit<ConditionGrammar, "parseAtomic" | "parseCount">;
-type Form = "past" | "participle" | "base" | "third";
 type Voice = "active" | "passive";
 type Part = Happened & { during?: HappenedPeriod };
 
@@ -26,49 +28,12 @@ type Subject =
   | { is: "object"; thing: Extract<HappenedThing, { match: "object" | "candidate" }> }
   | { is: "group"; filter: ObjectFilter; comparison?: Comparison; bare?: true; under?: PlayerRef };
 
-interface Clause { g: HappenedGrammar; subject: Subject; voice: Voice; negate: boolean; auxiliary: boolean; head?: ObjectFilter; shared?: boolean }
-type Complement = (c: Cursor, clause: Clause, act: HappenedAct) => Part | null;
-/** What an earlier instruction of the same resolution produced (CR 608.2c). */
-export type StepResult = Extract<ObjectRelation, { relation: "event-result" }>["event"];
-/** One printed verb. `act` and `complement` read it as a look back; `result`
- * names the objects it left behind as "exiled this way" does. */
-interface Verb { past: string; participle: string; base: string; act?: HappenedAct; complement?: Complement; periods: readonly HappenedPeriod[]; result?: StepResult }
-type Told = Verb & Required<Pick<Verb, "act" | "complement">>;
+export interface Clause { g: HappenedGrammar; subject: Subject; voice: Voice; negate: boolean; auxiliary: boolean; head?: ObjectFilter; shared?: boolean }
+export type Complement = (c: Cursor, clause: Clause, act: HappenedAct) => Part | null;
+type Told = Verb & Required<Pick<Verb, "act" | "look" | "periods">>;
 
 const TURNS = ["this-turn", "last-turn"] as const;
 const COMBATS = ["this-turn", "last-turn", "this-combat"] as const;
-const VERBS: Verb[] = [
-  { act: "attack", past: "attacked", participle: "attacked", base: "attack", complement: parseAttack, periods: COMBATS },
-  { act: "block", past: "blocked", participle: "blocked", base: "block", complement: parseBlock, periods: COMBATS },
-  { act: "deal-damage", past: "dealt", participle: "dealt", base: "deal", complement: parseDamage, periods: COMBATS },
-  { act: "die", past: "died", participle: "died", base: "die", complement: parseMove, periods: COMBATS, result: "die" },
-  { act: "enter", past: "entered", participle: "entered", base: "enter", complement: parseMove, periods: COMBATS },
-  { act: "leave-battlefield", past: "left", participle: "left", base: "leave", complement: parseMove, periods: COMBATS },
-  { act: "put-into-zone", past: "put", participle: "put", base: "put", complement: parsePut, periods: COMBATS },
-  { act: "put-into-zone", past: "descended", participle: "descended", base: "descend", complement: parseDescent, periods: TURNS },
-  { act: "cast", past: "cast", participle: "cast", base: "cast", complement: parseCast, periods: [...TURNS, "this-game"] },
-  { act: "warp", past: "warped", participle: "warped", base: "warp", complement: parseCast, periods: TURNS },
-  { act: "gain-life", past: "gained", participle: "gained", base: "gain", complement: parseLife, periods: TURNS },
-  { act: "lose-life", past: "lost", participle: "lost", base: "lose", complement: parseLife, periods: TURNS },
-  { act: "pay-or-lose-energy", past: "paid or lost", participle: "paid or lost", base: "pay or lose", complement: parseEnergy, periods: TURNS },
-  { act: "sacrifice", past: "sacrificed", participle: "sacrificed", base: "sacrifice", complement: parseDone, periods: TURNS, result: "sacrifice" },
-  // CR 702.29a: cycling discards the card as a cost, so every card cycled is a
-  // card discarded and "cycled or discarded" is the discarded set.
-  { act: "discard", past: "cycled or discarded", participle: "cycled or discarded", base: "cycle or discard", complement: parseDone, periods: TURNS },
-  { act: "discard", past: "discarded", participle: "discarded", base: "discard", complement: parseDone, periods: TURNS, result: "discard" },
-  { act: "create-token", past: "created", participle: "created", base: "create", complement: parseDone, periods: TURNS, result: "create" },
-  { act: "cycle", past: "cycled", participle: "cycled", base: "cycle", complement: parseDone, periods: TURNS },
-  { act: "activate", past: "activated", participle: "activated", base: "activate", complement: parseDone, periods: TURNS },
-  { act: "draw", past: "drew", participle: "drawn", base: "draw", complement: parseDone, periods: TURNS, result: "draw" },
-  { act: "play-land", past: "played", participle: "played", base: "play", complement: parseDone, periods: TURNS },
-  { act: "commit-crime", past: "committed", participle: "committed", base: "commit", complement: parseDone, periods: TURNS },
-  { act: "scry", past: "scried", participle: "scried", base: "scry", complement: parseDone, periods: TURNS },
-  { act: "surveil", past: "surveilled", participle: "surveilled", base: "surveil", complement: parseDone, periods: TURNS },
-  { act: "search", past: "searched", participle: "searched", base: "search", complement: parseSearch, periods: [] },
-  ...([["exile", "exiled"], ["reveal", "revealed"], ["destroy", "destroyed"], ["tap", "tapped"], ["return", "returned"], ["counter", "countered"],
-    ["mill", "milled"], ["choose", "chosen", "chose"], ["goad", "goaded"]] as [StepResult, string, string?][])
-    .map(([result, participle, past = participle]): Verb => ({ past, participle, base: result, periods: [], result })),
-];
 
 const fixed = (value: number): Amount => ({ amount: "fixed", value });
 const isOne = (comparison: Comparison): boolean => comparison.value.amount === "fixed" && comparison.value.value === 1;
@@ -76,18 +41,14 @@ const candidate: () => HappenedThing = () => ({ match: "candidate" });
 const personal = (zone: ZoneRef): boolean => ["hand", "library", "graveyard"].includes(zone.zone);
 const isWhole = (zone: ZoneRef): boolean => !zone.position && !(personal(zone) && zone.owner === undefined);
 
-function parseVerb<V extends Verb>(c: Cursor, form: Form, reads: (verb: Verb) => verb is V): V | null {
-  for (const verb of VERBS) if (reads(verb) && c.words(...(form === "third" ? verb.base + (/(ch|sh|s|x)$/.test(verb.base) ? "es" : "s") : verb[form]).split(" "))) return verb;
-  return null;
-}
-const told = (verb: Verb): verb is Told => !!verb.complement;
+const told = (verb: Verb): verb is Told => !!verb.look;
 const leaves = (verb: Verb): verb is Verb & { result: StepResult } => !!verb.result;
 
 /** "Exiled", "milled": the objects of an earlier step, by what it did to them. */
 export function parseResultParticiple(c: Cursor): StepResult | null {
   return parseVerb(c, "participle", leaves)?.result ?? null;
 }
-export const resultParticiple = (result: StepResult): string => VERBS.find(verb => verb.result === result)!.participle;
+export const resultParticiple = (result: StepResult): string => VERBS.find(verb => verb.result === result)!.participle!;
 
 /** "You sacrificed", "they didn't discard", "that player draws": what the
  * acting player did in an earlier step. "Unless you ..." offers it instead. */
@@ -173,18 +134,18 @@ function parseHowMany(c: Cursor, g: HappenedGrammar): { comparison?: Comparison;
 // -- Combat -----------------------------------------------------------------
 
 /** CR 508.1a-b, 508.4: declared attackers, and whom they attacked. */
-function parseAttack(c: Cursor, clause: Clause): Part | null {
+export function parseAttack(c: Cursor, clause: Clause): Part | null {
   const { g, subject } = clause;
   if (clause.voice === "passive") {
     // "You've been attacked this step": declared as an attacker's target.
     return subject.is === "player" && c.words("this", "step")
-      ? { act: "attack", other: { role: "defender", thing: subjectThing(subject)! }, during: "this-step" } : null;
+      ? { act: "attacks", other: { role: "defender", thing: subjectThing(subject)! }, during: "this-step" } : null;
   }
-  if (subject.is === "object") return { act: "attack", what: subject.thing };
+  if (subject.is === "object") return { act: "attacks", what: subject.thing };
   if (subject.is === "group") {
     if (subject.under) return null;
     const creatures = Object.keys(subject.filter).length === 1 && subject.filter.types?.join() === "creature";
-    return { act: "attack", ...(creatures ? {} : { what: { match: "filter", filter: subject.filter } }), measure: "attackers",
+    return { act: "attacks", ...(creatures ? {} : { what: { match: "filter", filter: subject.filter } }), measure: "attackers",
       comparison: subject.comparison ?? { op: "ge", value: fixed(1) } };
   }
   const { who } = subject;
@@ -192,10 +153,10 @@ function parseAttack(c: Cursor, clause: Clause): Part | null {
     const defending = g.parsePlayerRef(c);
     const own = who !== "candidate" && who.player === "you" ? "your" : "their";
     return defending && c.words("during", own, "last", "turn")
-      ? { act: "attack", who, other: { role: "defender", thing: { match: "player", who: defending } }, during: "own-last-turn" } : null;
+      ? { act: "attacks", who, other: { role: "defender", thing: { match: "player", who: defending } }, during: "own-last-turn" } : null;
   });
   if (defender) return defender;
-  if (c.word("with") === null) return { act: "attack", who };
+  if (c.word("with") === null) return { act: "attacks", who };
   const article = c.word("a", "an") !== null;
   // "attacked with three or more creatures": a count of the attackers (CR 508.1a).
   const count = article || clause.negate ? null : c.attempt(c => {
@@ -208,25 +169,25 @@ function parseAttack(c: Cursor, clause: Clause): Part | null {
   // total over the creatures attacked with, not each one.
   const total: Compared | null = !article && !clause.negate && c.isWord("with") ? parseGroupConstraint(c, { ...g, parseComparison: c => parseComparison(c, g as ConditionGrammar) }) : null;
   if (total && total.compared !== "total") return null;
-  return { act: "attack", who, what: { match: "filter", filter }, ...(count ? { measure: "attackers" as const, comparison: count } : {}),
+  return { act: "attacks", who, what: { match: "filter", filter }, ...(count ? { measure: "attackers" as const, comparison: count } : {}),
     ...(total ? { groupConstraints: [total] } : {}) };
 }
 
 /** CR 509.1g-h, 509.4: a creature blocked if it was declared as a blocker or an
  * effect made it block; an attacker was blocked once it became a blocked
  * creature. An operand is the counterpart of that block; it selects nothing. */
-function parseBlock(c: Cursor, clause: Clause): Part | null {
+export function parseBlock(c: Cursor, clause: Clause): Part | null {
   if (clause.subject.is !== "object") return null;
   const what = clause.subject.thing;
   if (clause.voice === "passive") {
     const blocker = c.word("by") !== null ? parseParticipant(c, clause, false) : undefined;
-    return blocker === null ? null : { act: "become-blocked", what, ...(blocker ? { other: { role: "blocker" as const, thing: blocker } } : {}) };
+    return blocker === null ? null : { act: "becomes-blocked", what, ...(blocker ? { other: { role: "blocker" as const, thing: blocker } } : {}) };
   }
   // "blocked or was blocked by X": X is the counterpart in either role.
   const by = clause.shared && c.word("by") !== null;
   const attacker = by ? parseParticipant(c, clause, false) : c.attempt(c => c.isWord("this") && c.peek(1)?.kind === "word"
     && ["turn", "combat"].includes((c.peek(1) as { value: string }).value) ? null : parseParticipant(c, clause, false));
-  return by && !attacker ? null : { act: "block", what, ...(attacker ? { other: { role: "attacker" as const, thing: attacker } } : {}) };
+  return by && !attacker ? null : { act: "blocks", what, ...(attacker ? { other: { role: "attacker" as const, thing: attacker } } : {}) };
 }
 
 // -- Damage -----------------------------------------------------------------
@@ -245,7 +206,7 @@ function parseDamageKind(c: Cursor, g: HappenedGrammar): Pick<Happened, "damage"
 
 /** CR 120.3-4, 120.8: damage actually dealt, never life totals or marked
  * damage. "By ~ or a Dragon" is any one of the printed sources. */
-function parseDamage(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
+export function parseDamage(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   const kind = parseDamageKind(c, clause.g);
   return kind && parseDamageRest(c, clause, act, kind, null);
 }
@@ -321,12 +282,12 @@ function parseMoveTail(c: Cursor, clause: Clause, part: Part, origin: boolean): 
   return part;
 }
 
-function parseMove(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
+export function parseMove(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   const { g, subject } = clause;
   const things = clause.voice === "active" ? subjectThings(subject, "at-least") : null;
   if (!things) return null;
-  if (act === "die") return parseMoveTail(c, clause, { act, ...things }, false);
-  if (act === "enter") {
+  if (act === "dies") return parseMoveTail(c, clause, { act, ...things }, false);
+  if (act === "enters") {
     c.words("the", "battlefield") || c.word("battlefield");
     const { what } = things;
     // "It entered from your graveyard": no period is printed because the
@@ -344,12 +305,12 @@ function parseMove(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   // CR 603.10a: leaving a graveyard is its own looked-back event.
   const from = g.parseZoneRef(c);
   if (!from || !isWhole(from) || from.zone === "battlefield") return null;
-  return parseMoveTail(c, clause, { act: "leave-zone", ...things, from }, false);
+  return parseMoveTail(c, clause, { act: "moves", ...things, from }, false);
 }
 
 /** "was put into a graveyard from the battlefield", and the counters a player
  * put or that were put on something (CR 122.6). */
-function parsePut(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
+export function parsePut(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   const { g, subject, head } = clause;
   if (clause.voice === "active") return subject.is !== "player" ? null
     : c.attempt(c => parsePlacement(c, clause, { who: subject.who })) ?? parsePutCards(c, clause, { act, who: subject.who });
@@ -381,14 +342,7 @@ function parsePlacement(c: Cursor, clause: Clause, by: Pick<Happened, "who">, pu
   const thing = what && what.ref !== "them" && !("plural" in what && what.plural) ? thingOf(what) : null;
   // "A permanent under your control" is one you control (CR 108.4).
   if (thing?.match === "filter" && !thing.filter.control && c.words("under", "your", "control")) thing.filter.control = "you";
-  return thing && { act: "put-counters", ...by, ...put, other: { role: "holder", thing } };
-}
-
-function hasTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if ("selectionId" in value || "ref" in value && value.ref === "target" ||
-      "player" in value && ["target-player", "target-opponent"].includes(String(value.player))) return true;
-  return Object.values(value).some(hasTarget);
+  return thing && { act: "counters-put", ...by, ...put, what: thing };
 }
 
 /** "You put a land onto the battlefield this way", "you don't put the card into
@@ -428,7 +382,7 @@ function parsePutCards(c: Cursor, { g, negate }: Clause, by: Pick<Part, "act" | 
 
 /** "You searched your library this way", whether or not a card was found (CR
  * 701.23a-b). */
-function parseSearch(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
+export function parseSearch(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
   if (subject.is !== "player" || voice === "passive") return null;
   const zone = g.parseZoneRef(c);
   return zone && isWhole(zone) && c.words("this", "way") ? { act, who: subject.who, zone, scope: "this-way" } : null;
@@ -436,7 +390,7 @@ function parseSearch(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct)
 
 /** CR 700.11: a player descended if a permanent card was put into that player's
  * graveyard from anywhere this turn; it need not still be there. */
-function parseDescent(_c: Cursor, { subject, voice }: Clause, act: HappenedAct): Part | null {
+export function parseDescent(_c: Cursor, { subject, voice }: Clause, act: HappenedAct): Part | null {
   if (voice === "passive" || subject.is !== "player" || subject.who === "candidate" || subject.who.player !== "you") return null;
   return { act, what: { match: "filter", filter: { cls: "card", permanent: true } }, from: "anywhere", to: { zone: "graveyard", owner: "your" } };
 }
@@ -448,7 +402,7 @@ function parseHadEnter(c: Cursor, clause: Clause): Part | null {
   const { who } = clause.subject;
   const things = parseGroup(c, clause.g);
   if (!things || !c.words("enter", "the", "battlefield", "under", who !== "candidate" && who.player === "you" ? "your" : "their", "control")) return null;
-  return { act: "enter", ...subjectThings(things, "at-least"), under: who };
+  return { act: "enters", ...subjectThings(things, "at-least"), under: who };
 }
 
 // -- Casting ----------------------------------------------------------------
@@ -457,11 +411,11 @@ function parseHadEnter(c: Cursor, clause: Clause): Part | null {
  * requirement: exactly one complete trailing origin is lifted out of what
  * describes the spell, so two source clauses never become an origin plus a
  * current zone of the spell already on the stack. */
-export function parseCastSpells(c: Cursor, g: HappenedGrammar): { filter: ObjectFilter; from?: ZoneRef } | null {
+export function parseCastSpells(c: Cursor, g: Pick<HappenedGrammar, "parseFilter" | "parseZoneRef">, noun: "spell" | "any" = "spell"): { filter: ObjectFilter; from?: ZoneRef } | null {
   return c.attempt(c => {
     const start = c.pos;
     const filter = g.parseFilter(c);
-    if (!filter || filter.cls !== "spell") return null;
+    if (!filter || noun === "spell" && filter.cls !== "spell") return null;
     if (!hasFilterZone(filter)) return { filter };
     if (!filter.zone || filter.anyOf?.some(hasFilterZone) || filter.allOf?.some(hasFilterZone)) return null;
     const tokens = c.tokens.slice(start, c.pos);
@@ -475,11 +429,11 @@ export function parseCastSpells(c: Cursor, g: HappenedGrammar): { filter: Object
   });
 }
 
-function parseCast(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
+export function parseCast(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   const { g, subject, voice } = clause;
   if (voice === "active" && subject.is === "player") {
     const { who } = subject;
-    const what = act === "cast" ? parseHistoricalObject(c, g) : null;
+    const what = act === "casts" ? parseHistoricalObject(c, g) : null;
     if (what) {
       // CR 118.12a: "unless you cast it" is an offered action, not a history.
       if (g.purpose === "unless" && !clause.auxiliary) return c.fail("represented optional casting action");
@@ -498,13 +452,13 @@ function parseCast(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
   // preceding participle; the cast meant is the same one.
   const { head } = clause;
   const ofStep = clause.negate && head?.relation && "scope" in head.relation && head.relation.scope === "this-way" && !c.isWord("this", "last", "from", "by", "during");
-  if (subject.is === "object" && act === "cast" && (c.words("this", "way") || ofStep)) return { act, what: subject.thing, scope: "this-way" };
+  if (subject.is === "object" && act === "casts" && (c.words("this", "way") || ofStep)) return { act, what: subject.thing, scope: "this-way" };
   if (head) return null;
   if (subject.is === "group") {
     const things = subject.filter.cls === "spell" && !hasFilterZone(subject.filter) ? subjectThings(subject, "refuse") : null;
     return things && { act, ...things };
   }
-  if (subject.is !== "object" || act !== "cast") return null;
+  if (subject.is !== "object" || act !== "casts") return null;
   const by = c.word("by") !== null ? g.parsePlayerRef(c) : undefined;
   return by === null ? null : parseOwnCast(c, clause, { act, ...(by ? { who: by } : {}), what: subject.thing });
 }
@@ -533,7 +487,7 @@ function parseOwnCast(c: Cursor, { g }: Clause, part: Part): Part | null {
 
 // -- Life, energy and the acts of one player --------------------------------
 
-function parseLife(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
+export function parseLife(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
   if (subject.is !== "player" || voice === "passive") return null;
   const comparison = c.isWord("life") ? undefined : parseComparison(c, g as ConditionGrammar);
   if (comparison === null || c.word("life") === null) return null;
@@ -547,10 +501,10 @@ function parseEnergySymbol(c: Cursor): boolean {
   return true;
 }
 
-function parseEnergy(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
+export function parseEnergy(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
   if (subject.is !== "player" || voice === "passive") return null;
   const comparison = parseComparison(c, g as ConditionGrammar);
-  return comparison && parseEnergySymbol(c) ? { act, who: subject.who, measure: "amount", comparison } : null;
+  return comparison && parseEnergySymbol(c) ? { act, counter: { type: "energy" }, what: subjectThing(subject)!, measure: "amount", comparison } : null;
 }
 
 /** The actor supplies the controller, and history asks about the object as the
@@ -563,23 +517,37 @@ function hasScope(filter: ObjectFilter): boolean {
 /** Cards are drawn, discarded or cycled, tokens created and abilities
  * activated; other nouns would describe some different event. */
 function actsOn(act: HappenedAct, { cls }: ObjectFilter): boolean {
-  return act === "discard" || act === "cycle" || act === "draw" ? cls === "card" : act === "create-token" ? cls === "token"
-    : act === "activate" ? cls === "ability" : act === "sacrifice" && !["card", "spell", "ability"].includes(cls!);
+  return act === "discards" || act === "draws" ? cls === "card" : act === "is-created" ? cls === "token"
+    : act === "activates" ? cls === "ability" : act === "sacrifices" && !["card", "spell", "ability"].includes(cls!);
 }
 
-function parseDone(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
+export function parseDone(c: Cursor, { g, subject, voice }: Clause, act: HappenedAct): Part | null {
   if (subject.is !== "player" || voice === "passive") return null;
   const part: Part = { act, who: subject.who };
-  if (act === "scry" || act === "surveil") return part;
-  if (act === "commit-crime") return c.words("a", "crime") ? part : null;
-  if (act === "play-land") return c.words("a", "land") ? part : null;
+  if (act === "scries" || act === "surveils") return part;
+  if (act === "commits-crime") return c.words("a", "crime") ? part : null;
+  if (act === "plays") {
+    const land = c.attempt((c): ObjectFilter | null => c.words("a", "land") ? { types: ["land"] } : null);
+    return land && { ...part, what: { match: "filter", filter: land } };
+  }
   const quantity = parseHowMany(c, g);
   if (!quantity || quantity.bare) return null;
   if (quantity.comparison) part.comparison = quantity.comparison;
   // Only cards are drawn; a narrower description would be a different count.
-  if (act === "draw") return c.word("card", "cards") !== null ? part : null;
+  if (act === "draws") return c.word("card", "cards") !== null ? part : null;
   const filter = g.parseFilter(c);
   return filter && !hasScope(filter) && actsOn(act, filter) ? { ...part, what: { match: "filter", filter } } : null;
+}
+
+/** CR 702.29a, 702.185c: cards cycled and spells warped are discarded and cast
+ * by that keyword. */
+export function parseCycled(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
+  const part = parseDone(c, clause, act);
+  return part && { ...part, detail: { detail: "keyword", keyword: "cycling" } };
+}
+export function parseWarped(c: Cursor, clause: Clause, act: HappenedAct): Part | null {
+  const part = parseCast(c, clause, act);
+  return part?.what?.match === "filter" && !part.scope ? { ...part, detail: { detail: "keyword", keyword: "warp" } } : null;
 }
 
 // -- The clause -------------------------------------------------------------
@@ -661,7 +629,7 @@ function parsePredicate(c: Cursor, g: HappenedGrammar, subject: Subject, options
       if (!parts.every(([part]) => part.during || part.scope)) {
         if (parts.some(([part]) => part.during || part.scope)) return null;
         const periods = parts[0][1].periods.filter(period => parts.every(([, verb]) => verb.periods.includes(period)));
-        const during = parsePeriod(c, periods) ?? (subject.is === "object" && ["attack", "block"].includes(parts[0][0].act) ? c.attempt(c => {
+        const during = parsePeriod(c, periods) ?? (subject.is === "object" && ["attacks", "blocks"].includes(parts[0][0].act) ? c.attempt(c => {
           if (c.word("during") === null) return null;
           const lastTurnOf = parseOwner(c, g);
           return lastTurnOf && c.words("last", "turn") ? { lastTurnOf } : null;
@@ -673,7 +641,7 @@ function parsePredicate(c: Cursor, g: HappenedGrammar, subject: Subject, options
     };
     if (!clause.auxiliary && c.word("had") !== null) {
       const part = parseHadEnter(c, clause);
-      return part && finish([[part, VERBS.filter(told).find(({ act }) => act === "enter")!]]);
+      return part && finish([[part, VERBS.filter(told).find(({ act }) => act === "enters")!]]);
     }
     const past = parseVerb(c, form, told);
     step = !past && form === "past" ? parseVerb(c, "base", told) ?? parseVerb(c, "third", told) : null;
@@ -686,23 +654,23 @@ function parsePredicate(c: Cursor, g: HappenedGrammar, subject: Subject, options
       const next = parseVerb(c, passive ? "participle" : form, told);
       if (!next || next === verb && !passive) return null;
       const complement = c.pos;
-      const first = verb.complement(c, { ...clause, shared: true }, verb.act);
+      const first = verb.look(c, { ...clause, shared: true }, verb.act);
       const end = c.pos;
       c.pos = complement;
-      const second = first && next.complement(c, { ...clause, ...(passive ? { voice: "passive" as const } : {}), shared: true }, next.act);
+      const second = first && next.look(c, { ...clause, ...(passive ? { voice: "passive" as const } : {}), shared: true }, next.act);
       if (!second || c.pos !== end) return null;
       shareComplement(first, second);
       return finish([[first, verb], [second, next]], join);
     });
     if (both) return both;
-    const part = verb.complement(c, clause, verb.act);
+    const part = verb.look(c, clause, verb.act);
     if (!part) return null;
-    const pair = clause.voice === "active" && verb.act === "cast" ? c.attempt(c => parseSecondKind(c, clause, part)) : null;
+    const pair = clause.voice === "active" && verb.act === "casts" ? c.attempt(c => parseSecondKind(c, clause, part)) : null;
     if (pair) return finish([[part, verb], [pair, verb]], "and");
     const phrases = c.attempt((c): Clauses | null => {
       const join = c.word("or") as "or" | null;
       const next = join && parseVerb(c, form, told);
-      const second = next && next !== verb ? next.complement(c, clause, next.act) : null;
+      const second = next && next !== verb ? next.look(c, clause, next.act) : null;
       return second && finish([[part, verb], [second, next!]], join!);
     });
     return phrases ?? finish([[part, verb]]);
@@ -714,7 +682,7 @@ function parsePredicate(c: Cursor, g: HappenedGrammar, subject: Subject, options
  * type and its negation, or two names) make two independent counts exact. */
 function parseSecondKind(c: Cursor, clause: Clause, first: Part): Part | null {
   if (first.what?.match !== "filter" || first.comparison || first.from || first.notFrom || c.word("and") === null || !c.isWord("a", "an")) return null;
-  const second = parseCast(c, clause, "cast");
+  const second = parseCast(c, clause, "casts");
   if (second?.what?.match !== "filter" || second.from || second.notFrom) return null;
   const [a, b] = [first.what.filter, second.what.filter];
   const names = [a, b].map(({ name }) => name?.name === "literal" ? name.value : null);
@@ -773,7 +741,7 @@ function parseFronted(c: Cursor, g: ConditionGrammar): Clauses | null {
     part!.during = during;
   } else {
     const to = c.words("dealt", "to") ? parseParticipant(c, clause, true) : null;
-    part = to && parseDamageRest(c, clause, "deal-damage", kind!, to);
+    part = to && parseDamageRest(c, clause, "deals-damage", kind!, to);
   }
   return part && { happened: [c.mark(part, start)], negate: false };
 }
@@ -787,12 +755,10 @@ function parseEitherEntered(c: Cursor, g: ConditionGrammar, what: ObjectRef): Cl
     const group = parseGroup(c, g);
     if (!group || group.filter.types?.join() !== what.noun || Object.keys(group.filter).length !== 2) return null;
     const entered = parsePredicate(c, g, group);
-    if (entered?.happened.length !== 1 || entered.negate || entered.happened[0].act !== "enter") return null;
+    if (entered?.happened.length !== 1 || entered.negate || entered.happened[0].act !== "enters") return null;
     return { happened: [{ ...entered.happened[0], what: { match: "object", what } }, entered.happened[0]], join: "or", negate: false };
   });
 }
-
-const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 
 /** "It's the second creature spell you cast this turn", "it's the first time
  * counters have been put on that creature this turn": which one of the events
@@ -805,7 +771,7 @@ function parseNth(c: Cursor, g: ConditionGrammar): Condition | null {
     if (its && c.words("the", "first", "time")) {
       const event = parseEvent(c, g);
       const during = event && parsePeriod(c, ["this-turn"]);
-      return event && during ? asCondition(c, c.mark({ act: "occur", event, during }, start)) : null;
+      return event && during ? asCondition(c, c.mark({ ...event, ordinal: { nth: 1 }, during }, start)) : null;
     }
     const what: ObjectRef | null = its ? c.mark({ ref: "it" }, start) : g.parseObjectRef(c);
     if (!what || !["it", "self", "this"].includes(what.ref) || !its && c.word("was", "is") === null || c.word("the") === null) return null;
@@ -813,29 +779,28 @@ function parseNth(c: Cursor, g: ConditionGrammar): Condition | null {
     const unit = nth ? parseHappenedUnit(c, g, false) : null;
     if (unit?.amount !== "happened") return null;
     const { act, who, what: among, during, ...rest } = unit.of;
-    if (act !== "cast" || !who || who === "candidate" || who.player !== "you" || among?.match !== "filter" || during !== "this-turn" || Object.keys(rest).length) return null;
+    if (act !== "casts" || !who || who === "candidate" || who.player !== "you" || among?.match !== "filter" || during !== "this-turn" || Object.keys(rest).length) return null;
     return asCondition(c, c.mark({ act, who, what: { match: "object", what }, ordinal: { nth, among: among.filter }, during }, start));
   });
 }
 
-/** CR 603.4: an event told in the perfect tense, as the trigger it matches;
- * its object is the printed reference. */
-function parseEvent(c: Cursor, g: ConditionGrammar): Trigger | null {
-  const single = (c: Cursor): ObjectRef | null => {
+/** CR 603.4: the event that triggered this ability, told in the perfect
+ * tense; its object is the printed reference. */
+function parseEvent(c: Cursor, g: ConditionGrammar): Happened | null {
+  const single = (c: Cursor): HappenedThing | null => {
     const what = g.parseObjectRef(c);
-    return what && (what.ref === "it" || what.ref === "that" && !what.plural) ? what : null;
+    return what && (what.ref === "it" || what.ref === "that" && !what.plural) ? { match: "object", what } : null;
   };
-  return c.attempt((c): Trigger | null => {
+  return c.attempt((c): Happened | null => {
     // CR 122.6: counters put on the object, including as it enters.
     const counter = c.isWord("counters") ? "any" as const : g.parseCounterSpec(c);
     if (!counter || !c.words("counters", "have", "been", "put", "on")) return null;
     const what = single(c);
-    return what && { trigger: "counter-change", direction: "put", counter, on: { recipient: "object", what },
-      match: { counters: "one-or-more", recipients: "each" } };
-  }) ?? c.attempt((c): Trigger | null => {
-    // CR 701.26a: becoming tapped, for any reason.
+    return what && { act: "counters-put", what, counter, comparison: { op: "ge", value: fixed(1) } };
+  }) ?? c.attempt((c): Happened | null => {
     const what = single(c);
-    return what && c.words("has", "become", "tapped") ? { trigger: "becomes-tapped", what } : null;
+    const verb = what && c.word("has") !== null ? parseVerb(c, "participle", (verb): verb is Verb & { act: HappenedAct } => verb.act === "becomes-tapped" && verb.base === "become tapped") : null;
+    return verb && { act: verb.act, what: what! };
   });
 }
 
@@ -864,21 +829,21 @@ export function parseHappenedObjectQualifier(c: Cursor, head: ObjectFilter, g: H
         const blocker = parseRelationObject(c);
         const thing = blocker && c.word("blocked") !== null ? thingOf(blocker) : null;
         const during = thing && parsePeriod(c, COMBATS);
-        return during ? { happened: [c.mark({ act: "become-blocked", what: { match: "candidate" }, other: { role: "blocker", thing: thing! }, during }, start)] } : null;
+        return during ? { happened: [c.mark({ act: "becomes-blocked", what: { match: "candidate" }, other: { role: "blocker", thing: thing! }, during }, start)] } : null;
       });
       if (blocked) return blocked;
     }
     if (c.words("you", "had", "enter", "the", "battlefield", "under", "your", "control")) {
       const under = c.mark({ player: "you" }, start, start + 1);
       const during = parsePeriod(c, COMBATS);
-      return during && { happened: [c.mark({ act: "enter", what: { match: "candidate" }, under, during }, start)] };
+      return during && { happened: [c.mark({ act: "enters", what: { match: "candidate" }, under, during }, start)] };
     }
     // "Spells you've cast this turn", "permanents you sacrificed this turn".
     const acted = head.happened ? null : c.attempt((c): ObjectFilter | null => {
       const actor = parseActor(c, g);
       const verb = actor?.who ? parseVerb(c, actor.form, told) : null;
       // "The next spell you cast this turn" is still to come.
-      if (!verb || verb.act === "draw" || verb.past === verb.base && actor!.form !== "participle" || !(verb.act === "cast" ? head.cls === "spell" : actsOn(verb.act, head))) return null;
+      if (!verb || verb.act === "draws" || verb.past === verb.base && actor!.form !== "participle" || !(verb.act === "casts" ? head.cls === "spell" : actsOn(verb.act, head))) return null;
       const during = parsePeriod(c, TURNS);
       return during && { happened: [c.mark({ act: verb.act, who: actor!.who, what: { match: "candidate" }, during }, start)] };
     });
@@ -951,24 +916,24 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
     // all of a player's commanders summed.
     if (c.word(plural ? "times" : "time") !== null) {
       if (c.words("it's", "been", "cast") && command(c))
-        return asAmount(c, { act: "cast", what: { match: "object", what: it }, from: { zone: "command" }, during: "this-game" }, start);
+        return asAmount(c, { act: "casts", what: { match: "object", what: it }, from: { zone: "command" }, during: "this-game" }, start);
       const actor = parseActor(c, g);
       if (!actor?.who || actor.who.player !== "you") return null;
       // CR 700.11: once for each permanent card put into that graveyard.
       if (c.word("descended") !== null) {
         const during = parsePeriod(c, TURNS);
-        return during && asAmount(c, { ...parseDescent(c, { g, subject: { is: "player", who: actor.who }, voice: "active", negate: false, auxiliary: false }, "put-into-zone")!, during }, start);
+        return during && asAmount(c, { ...parseDescent(c, { g, subject: { is: "player", who: actor.who }, voice: "active", negate: false, auxiliary: false }, "moves")!, during }, start);
       }
       if (c.word("cast") === null) return null;
       const own = c.words("your", "commander");
-      return (own || c.words("a", "commander")) && command(c) ? asAmount(c, { act: "cast", who: actor.who,
+      return (own || c.words("a", "commander")) && command(c) ? asAmount(c, { act: "casts", who: actor.who,
         what: { match: "filter", filter: { cls: "spell", commander: true, ...(own ? { own: "you" as const } : {}) } }, from: { zone: "command" }, during: "this-game" }, start) : null;
     }
     // CR 107.14: one unit per energy counter paid or lost, not per payment.
     if (parseEnergySymbol(c)) {
       const actor = parseActor(c, g);
       const during = actor?.who && c.words("paid", "or", "lost") ? parsePeriod(c, TURNS) : null;
-      return during && asAmount(c, { act: "pay-or-lose-energy", who: actor!.who, measure: "amount", during }, start);
+      return during && asAmount(c, { act: "counters-removed", counter: { type: "energy" }, what: { match: "player", who: actor!.who! }, measure: "amount", during }, start);
     }
     // "opponents you attacked this turn": players, however often attacked.
     const defenders = c.attempt((c): Amount | null => {
@@ -977,7 +942,7 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
       const who = c.mark({ player: noun.startsWith("opponent") ? "each-opponent" : "each-player" }, start) as PlayerRef;
       const actor = parseActor(c, g);
       const during = actor?.who && c.word("attacked") !== null ? parsePeriod(c, COMBATS) : null;
-      return during && asAmount(c, { act: "attack", who: actor!.who, other: { role: "defender", thing: { match: "player", who } }, measure: "defenders", during }, start);
+      return during && asAmount(c, { act: "attacks", who: actor!.who, other: { role: "defender", thing: { match: "player", who } }, measure: "defenders", during }, start);
     });
     if (defenders) return defenders;
     // "creatures you attacked with", "creatures that attacked": different
@@ -987,7 +952,7 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
       const actor = c.isWord("that") ? null : parseActor(c, g);
       if (!(actor ? c.words("attacked", "with") : c.word("that") !== null && (c.word("has", "have"), c.word("attacked")) !== null)) return null;
       const during = parsePeriod(c, COMBATS);
-      return during && asAmount(c, { act: "attack", ...(actor?.who ? { who: actor.who } : {}), measure: "attackers", during }, start);
+      return during && asAmount(c, { act: "attacks", ...(actor?.who ? { who: actor.who } : {}), measure: "attackers", during }, start);
     });
     if (attackers) return attackers;
     const described = parseActedOn(c, g) ?? g.parseFilter(c);
@@ -998,15 +963,15 @@ export function parseHappenedUnit(c: Cursor, g: HappenedGrammar, plural: boolean
     if (cast) c.foldOrigin(spell, described);
     const what = cast ? spell : described;
     const actor = cast ? { who: cast.by, form: "past" as const } : parseActor(c, g);
-    const verb = cast ? VERBS.filter(told).find(({ act }) => act === "cast") : parseVerb(c, actor?.form ?? "participle", told);
-    if (!verb || !(verb.act === "cast" ? what.cls === "spell" : actsOn(verb.act, what))) return null;
+    const verb = cast ? VERBS.filter(told).find(({ act }) => act === "casts") : parseVerb(c, actor?.form ?? "participle", told);
+    if (!verb || !(verb.act === "casts" ? what.cls === "spell" : actsOn(verb.act, what))) return null;
     // Only cards are drawn; a narrower description would be a different count.
-    if (verb.act === "draw" && Object.keys(what).length !== 1) return null;
-    let notFrom = verb.act === "cast" ? parseExcludedOrigin(c, g.parseZoneRef) : null;
+    if (verb.act === "draws" && Object.keys(what).length !== 1) return null;
+    let notFrom = verb.act === "casts" ? parseExcludedOrigin(c, g.parseZoneRef) : null;
     const during = parsePeriod(c, TURNS);
     if (!during) return null;
-    if (verb.act === "cast") notFrom ??= parseExcludedOrigin(c, g.parseZoneRef);
-    return asAmount(c, { act: verb.act, ...(actor?.who ? { who: actor.who } : {}), ...(verb.act === "draw" ? {} : { what: { match: "filter" as const, filter: what } }),
+    if (verb.act === "casts") notFrom ??= parseExcludedOrigin(c, g.parseZoneRef);
+    return asAmount(c, { act: verb.act, ...(actor?.who ? { who: actor.who } : {}), ...(verb.act === "draws" ? {} : { what: { match: "filter" as const, filter: what } }),
       ...(notFrom ? { notFrom } : {}), during }, start);
   });
 }
@@ -1017,7 +982,7 @@ export function parseLifeChanged(c: Cursor, g: Pick<HappenedGrammar, "parsePlaye
   return c.attempt((c): Amount | null => {
     const start = c.pos;
     const passive = parseVerb(c, "participle", told);
-    const act = (verb: Verb | null) => verb?.act === "gain-life" || verb?.act === "lose-life" ? verb.act : null;
+    const act = (verb: Verb | null) => verb?.act === "gains-life" || verb?.act === "loses-life" ? verb.act : null;
     if (passive) return act(passive) && c.words("by", "all", "players", "this", "turn")
       ? asAmount(c, { act: passive.act, measure: "amount", during: "this-turn" }, start) : null;
     const actor = parseActor(c, g);
@@ -1052,7 +1017,7 @@ export function parseDamageTotal(c: Cursor, g: Pick<HappenedGrammar, "parsePlaye
     if (!during || c.isWord("by") && !what) return null;
     const by = c.pos;
     const under = c.words("by", "sources", "they", "controlled") ? c.mark({ player: "they" } as PlayerRef, by + 2, by + 3) : null;
-    return asAmount(c, { act: "deal-damage", other: { role: "recipient", thing: who ? { match: "player", who } : { match: "object", what: what! } },
+    return asAmount(c, { act: "deals-damage", other: { role: "recipient", thing: who ? { match: "player", who } : { match: "object", what: what! } },
       ...(under ? { under } : {}), ...(damage ? { damage } : {}), measure: "amount", during }, start);
   });
 }
@@ -1061,6 +1026,6 @@ export function parseDamageTotal(c: Cursor, g: Pick<HappenedGrammar, "parsePlaye
  * not a count of the creatures that attacked (CR 400.7, 508.4), so it must not
  * fall through to an ordinary object count. */
 export function looksBackAtCombat(filter: ObjectFilter): boolean {
-  return !!filter.happened?.some(({ act }) => act === "attack" || act === "block" || act === "become-blocked")
+  return !!filter.happened?.some(({ act }) => act === "attacks" || act === "blocks" || act === "becomes-blocked")
     || !!filter.anyOf?.some(looksBackAtCombat) || !!filter.allOf?.some(looksBackAtCombat);
 }

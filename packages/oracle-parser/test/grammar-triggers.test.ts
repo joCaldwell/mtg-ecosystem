@@ -13,6 +13,15 @@ function runCases(cases: Case[]): void {
   }
 }
 
+function acts(...expected: string[]): (a: Ability[]) => void {
+  return abilities => {
+    const ability = abilities.at(-1);
+    assert.ok(ability?.kind === "triggered");
+    const events = ability.trigger.trigger === "any-of" ? ability.trigger.events : [ability.trigger];
+    assert.deepEqual(events.map(event => event.trigger === "event" ? event.of.act : event.trigger), expected);
+  };
+}
+
 function runRejects(cases: [text: string, typeLine?: string][]): void {
   for (const [text, typeLine] of cases) {
     assert.equal(parseOracleText(text, "Fixture", typeLine ? { typeLine } : {}).ok, false, text);
@@ -21,13 +30,13 @@ function runRejects(cases: [text: string, typeLine?: string][]): void {
 
 test("combat, origin, defender, and damage triggers", () => {
   runCases([
-    ["Whenever this creature attacks and isn't blocked, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "attacks-and-isnt-blocked")],
-    ["Whenever enchanted creature attacks and isn't blocked, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "attacks-and-isnt-blocked")],
-    ["Whenever a source an opponent controls deals damage to you or a permanent you control, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "any-of")],
-    ["Whenever a creature deals combat damage to you or a Wall you control, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "any-of")],
+    ["Whenever this creature attacks and isn't blocked, draw a card.", acts("attacks-unblocked")],
+    ["Whenever enchanted creature attacks and isn't blocked, draw a card.", acts("attacks-unblocked")],
+    ["Whenever a source an opponent controls deals damage to you or a permanent you control, draw a card.", acts("deals-damage")],
+    ["Whenever a creature deals combat damage to you or a Wall you control, draw a card.", acts("deals-damage")],
     ["At the beginning of your combat step, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "phase" && a.trigger.phase === "combat")],
-    ["Whenever equipped creature dies, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "dies")],
-    ["Whenever enchanted creature dies, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "dies")],
+    ["Whenever equipped creature dies, draw a card.", acts("dies")],
+    ["Whenever enchanted creature dies, draw a card.", acts("dies")],
   ]);
   runRejects([
     ["Whenever this creature attacks alone and isn't blocked, draw a card."],
@@ -42,15 +51,15 @@ test("combat, origin, defender, and damage triggers", () => {
 test("state, player-action, turn-first, group, and counter-change triggers", () => {
   runCases([
     ["When you control no Islands, sacrifice this creature.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "state")],
-    ["Whenever you commit a crime, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "commits-crime")],
-    ["Whenever you expend 4, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "expends")],
-    ["Whenever you discard one or more cards, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "discards")],
-    ["Whenever enchanted opponent draws a card, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "draws")],
-    ["Whenever you gain life for the first time during each of your turns, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "gains-life" && a.trigger.occurrence?.ordinal === 1)],
-    ["Whenever you investigate for the first time each turn, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "investigates" && a.trigger.occurrence?.ordinal === 1)],
-    ["Whenever a player puts a nontoken creature onto the battlefield, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "puts-onto-battlefield")],
-    ["Whenever one or more +1/+1 counters are put on this creature, you may create a 4/4 green Beast creature token.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "counter-change")],
-    ["Training\nWhenever one or more +1/+1 counters are put on one or more Humans you control, draw a card. This ability triggers only once each turn.", ([, a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "counter-change" && a.limit !== undefined)],
+    ["Whenever you commit a crime, draw a card.", acts("commits-crime")],
+    ["Whenever you expend 4, draw a card.", acts("expends")],
+    ["Whenever you discard one or more cards, draw a card.", acts("discards")],
+    ["Whenever enchanted opponent draws a card, draw a card.", acts("draws")],
+    ["Whenever you gain life for the first time during each of your turns, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "event" && a.trigger.of.act === "gains-life" && a.trigger.of.ordinal?.nth === 1)],
+    ["Whenever you investigate for the first time each turn, draw a card.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "event" && a.trigger.of.act === "investigates" && a.trigger.of.ordinal?.nth === 1)],
+    ["Whenever a player puts a nontoken creature onto the battlefield, draw a card.", acts("enters")],
+    ["Whenever one or more +1/+1 counters are put on this creature, you may create a 4/4 green Beast creature token.", acts("counters-put")],
+    ["Training\nWhenever one or more +1/+1 counters are put on one or more Humans you control, draw a card. This ability triggers only once each turn.", ([, a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "event" && a.trigger.of.together && a.limit !== undefined)],
   ]);
   runRejects([
     ["When you attacked this turn, sacrifice this creature."],
@@ -66,7 +75,7 @@ test("while-gated triggers, lifetimes, target timing, and delayed/turn-linked tr
     ["Whenever this creature attacks while saddled and whenever a creature dies, draw a card.", ([a]) => assert.ok(a.kind === "triggered")],
     ["Whenever you attack while creatures you control have total power 8 or greater, put a +1/+1 counter on this creature. Untap it.", ([a]) => assert.ok(a.kind === "triggered")],
     ["Whenever this creature attacks or blocks while you control a Dinosaur, this creature gets +1/+1 until end of turn.", ([a]) => assert.ok(a.kind === "triggered")],
-    ["When this creature enters or becomes monstrous, destroy target permanent.", ([a]) => assert.ok(a.kind === "triggered" && a.trigger.trigger === "any-of")],
+    ["When this creature enters or becomes monstrous, destroy target permanent.", acts("enters", "gains-mark")],
     ["Whenever a creature attacks, if that creature is tapped, destroy target artifact.", ([a]) => assert.ok(a.kind === "triggered" && a.condition !== undefined)],
     ["When target creature dies this turn, draw a card.", ([a]) => assert.ok(a.kind === "spell" && a.effects[0].steps[0].effect === "create-delayed-trigger")],
     ["{1}: Draw a card. At the beginning of the next end step, sacrifice it. Activate only as a sorcery.", ([a]) => assert.ok(a.kind === "activated" && a.effects[1].steps[0].effect === "create-delayed-trigger")],

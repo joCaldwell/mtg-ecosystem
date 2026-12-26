@@ -195,7 +195,7 @@ function parseStated(c: Cursor): Amount | null {
       const cast = attribute === "mana-value" && c.attempt((c): Amount | null => {
         const start = c.pos;
         if (!c.words("other", "spells") || !c.words("you've", "cast", "this", "turn") && !c.words("you", "have", "cast", "this", "turn")) return null;
-        return { amount: "happened", of: c.mark({ act: "cast", who: c.mark({ player: "you" }, start + 2, start + 3), measure: "mana-value",
+        return { amount: "happened", of: c.mark({ act: "casts", who: c.mark({ player: "you" }, start + 2, start + 3), measure: "mana-value",
           excluding: { ref: "this", noun: "spell" }, during: "this-turn" }, start) };
       });
       if (cast) return cast;

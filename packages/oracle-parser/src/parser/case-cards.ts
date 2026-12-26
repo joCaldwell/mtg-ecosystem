@@ -2,6 +2,7 @@
 // CR720.2/3 and702.169b-d distinguish an intervening-if solve trigger from
 // the three different timings of a Solved gate.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+import { hasTarget } from "./targets.ts";
 import type { Ability, SolvedKeywordLine } from '../ast.ts';
 import type { Token } from '../lexer.ts';
 import { Cursor } from './cursor.ts';
@@ -25,13 +26,6 @@ const SOLVED_KEYWORD_GATES: Readonly<Record<string, SolvedKeywordLine['keywords'
 export function startsCaseKeyword(tokens: readonly Token[]): boolean {
   return tokens[0]?.kind === 'word' && (tokens[0].value === 'solved'
     || tokens[0].value === 'to' && tokens[1]?.kind === 'word' && tokens[1].value === 'solve');
-}
-
-function hasTarget(value: unknown): boolean {
-  if (!value || typeof value !== 'object') return false;
-  if ('ref' in value && (value.ref === 'target' || value.ref === 'any-target')) return true;
-  if ('player' in value && (value.player === 'target-player' || value.player === 'target-opponent')) return true;
-  return Object.values(value).some(hasTarget);
 }
 
 /** Callback consumes the complete child with the same token objects and

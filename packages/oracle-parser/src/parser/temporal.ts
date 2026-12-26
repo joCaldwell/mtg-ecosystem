@@ -14,14 +14,14 @@ export function parseTurnLinkedTrigger(c: Cursor): Trigger | null {
   return c.attempt(c => {
     if (!c.words("at", "the", "beginning", "of")) return null;
     if (c.words("that", "combat"))
-      return { trigger: "phase-instance", phase: { phase: "that", kind: "combat", scope: "contextual" }, boundary: "beginning" };
+      return { trigger: "phase", phase: "combat", that: true };
     // "the end step on your next turn"
     const onNextTurn = c.attempt((c): Trigger | null => {
       if (c.word("the") === null) return null;
       const phase = c.words("declare", "attackers", "step") ? "declare-attackers" : c.word("upkeep") !== null ? "upkeep"
         : c.words("end", "step") ? "end-step" : null;
       return phase && c.words("on", "your", "next", "turn")
-        ? { trigger: "phase-in-turn", phase, turn: { turn: "next", whose: { player: "you" } } } : null;
+        ? { trigger: "phase", phase, turn: { turn: "next", whose: { player: "you" } } } : null;
     });
     if (onNextTurn) return onNextTurn;
     let turn: TurnRef;
@@ -36,10 +36,10 @@ export function parseTurnLinkedTrigger(c: Cursor): Trigger | null {
         const whose = c.words("the", "first") ? undefined : c.words("your", "first") ? { player: "you" as const } : null;
         if (whose === null) return null;
         const firstTurn: TurnRef = whose ? { turn: "first", whose } : { turn: "first" };
-        if (c.word("upkeep") !== null) return { trigger: "phase-in-turn", phase: "upkeep", turn: firstTurn };
+        if (c.word("upkeep") !== null) return { trigger: "phase", phase: "upkeep", turn: firstTurn };
         // CR 505.1a: the first main phase of a turn is the precombat one.
         return whose && c.words("main", "phase", "of", "the", "game")
-          ? { trigger: "phase-in-turn", phase: "precombat-main", turn: firstTurn } : null;
+          ? { trigger: "phase", phase: "precombat-main", turn: firstTurn } : null;
       });
       return first;
     }
@@ -48,7 +48,7 @@ export function parseTurnLinkedTrigger(c: Cursor): Trigger | null {
       : c.words("end", "step") ? "end-step"
       : c.words("draw", "step") ? "draw-step"
       : c.words("untap", "step") ? "untap-step" : null;
-    return phase ? { trigger: "phase-in-turn", phase, turn } : null;
+    return phase ? { trigger: "phase", phase, turn } : null;
   });
 }
 

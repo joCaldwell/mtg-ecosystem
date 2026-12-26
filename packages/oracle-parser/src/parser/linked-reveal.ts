@@ -38,7 +38,7 @@ export function parseLinkedReveal(tokens: Token[], parseBody: (tokens: Token[]) 
     if (end >= tokens.length) return null;
     const effects = parseBody(tokens.slice(start + header.pos, end + 1));
     if (!effects) return null;
-    triggers.push({ kind: "triggered", trigger: { trigger: "reveals-linked", who: { player: "you" }, what }, effects });
+    triggers.push({ kind: "triggered", trigger: { trigger: "event", of: { act: "static-applied", who: { player: "you" }, what: { match: "object", what: { ref: "filter", filter: what, count: { amount: "fixed", value: 1 } } } } }, effects });
     start = end + 1;
   }
   return triggers.length ? { kind: "linked-triggers", static: statik, triggers } : null;

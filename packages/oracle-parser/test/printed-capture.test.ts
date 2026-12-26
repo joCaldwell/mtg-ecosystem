@@ -354,8 +354,8 @@ test("R5:1344 Junk Diver records the dying creature, another target, and singula
   assertLocated(face);
   const trigger = block(face, 1);
   assert.equal(spelling(face, text, span(block(face), "/keywords/0")), "Flying");
-  assert.deepEqual(originalRange(face, span(trigger, "/trigger/what")), [12, 25]);
-  assert.equal(spelling(face, text, span(trigger, "/trigger")), "this creature dies");
+  assert.deepEqual(originalRange(face, span(trigger, "/trigger/of/what/what")), [12, 25]);
+  assert.equal(spelling(face, text, span(trigger, "/trigger/of")), "this creature dies");
   const another = fact(trigger, "exception", f => f.form === "another");
   assert.deepEqual(originalRange(face, another.tok), [39, 46]);
   assert.equal(another.field, step + "/what/filter/other");
@@ -739,13 +739,13 @@ test("coordinated trigger verbs share one printed subject and keep both event sp
   const face = read(text, "Candlekeep Sage", "Legendary Enchantment — Background");
   const found = block(face);
   const trigger = "/effect/modifiers/0/abilities/0/ability/trigger";
-  const first = trigger + "/events/0";
-  const second = trigger + "/events/1";
-  assert.equal(spelling(face, text, span(found, trigger)), "this creature enters or leaves the battlefield");
+  const first = trigger + "/events/0/of";
+  const second = trigger + "/events/1/of";
+  assert.equal(spelling(face, text, span(found, trigger)), "When this creature enters or leaves the battlefield");
   assert.equal(spelling(face, text, span(found, first)), "this creature enters");
   assert.equal(spelling(face, text, span(found, second)), "leaves the battlefield");
-  assert.deepEqual(found.nodes.find(node => node.path === second + "/what"),
-    { path: second + "/what", basis: "alias", of: first + "/what" });
+  assert.deepEqual(found.nodes.find(node => node.path === second + "/what/what"),
+    { path: second + "/what/what", basis: "alias", of: first + "/what/what" });
 });
 
 test("grouped trigger alternatives retain their printed introducer", () => {

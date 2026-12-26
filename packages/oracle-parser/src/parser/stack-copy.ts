@@ -8,6 +8,8 @@ import { Cursor } from "./cursor.ts";
 import type { Token } from "../lexer.ts";
 import { parseAmount, parseFilter, parseObjectRef, parsePlayerRef } from "./refs.ts";
 import { parseCopyExceptions, startsExceptions } from "./entry-copy.ts";
+import { hasTarget } from "./targets.ts";
+import { watchedEvent } from "./triggers.ts";
 import { parseGainedAbilities } from "./effect-modifiers.ts";
 
 type CopyEffect = Extract<Effect, { effect: "copy-stack-object" }>;
@@ -28,13 +30,6 @@ export interface StackCopyInputProof {
   readonly castContinuation?: { singleTargetSubtype?: string };
 }
 
-function containsTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(containsTarget);
-  const node = value as Record<string, unknown>;
-  return node.ref === "target" || node.ref === "any-target" || node.player === "target-player" || node.player === "target-opponent"
-    || Object.values(node).some(containsTarget);
-}
 function explicitlyNonmana(filter: ObjectFilter): boolean {
   return filter.manaAbility === false || !!filter.allOf?.some(explicitlyNonmana)
     || !!filter.anyOf?.length && filter.anyOf.every(explicitlyNonmana);
@@ -45,23 +40,27 @@ function explicitlyNonmana(filter: ObjectFilter): boolean {
  * "[you may] copy it" has that unique input; no preceding instruction,
  * alternative event, target declaration or plural occurrence may compete. */
 export function uniqueStackTriggerEvent(trigger: Trigger): "cast" | "activate" | undefined {
-  if (trigger.grouping || (trigger.trigger !== "cast" && trigger.trigger !== "activate") || containsTarget(trigger)) return undefined;
-  if (trigger.trigger === "activate" && !explicitlyNonmana(trigger.what)) return undefined;
-  if (trigger.trigger === "cast" && "ref" in trigger.what) {
-    const what = trigger.what;
-    const singular = what.ref === "self" || what.ref === "it"
-      || ((what.ref === "this" || what.ref === "enchanted" || what.ref === "equipped") && (what.noun === "spell" || what.noun === "card"))
-      || (what.ref === "that" && !what.plural && (stackFilter(what.filter) || what.filter.cls === "card"))
-      || (what.ref === "filter" && what.count.amount === "fixed" && what.count.value === 1);
-    if (!singular) return undefined;
-  }
-  return trigger.trigger;
+  const event = watchedEvent(trigger, "casts", "activates");
+  if (!event || event.together || event.what?.match !== "object" || hasTarget(trigger)) return undefined;
+  const { what } = event.what;
+  if (event.act === "activates") return what.ref === "filter" && explicitlyNonmana(what.filter) ? "activate" : undefined;
+  const singular = what.ref === "self" || what.ref === "it"
+    || ((what.ref === "this" || what.ref === "enchanted" || what.ref === "equipped") && (what.noun === "spell" || what.noun === "card"))
+    || (what.ref === "that" && !what.plural && (stackFilter(what.filter) || what.filter.cls === "card"))
+    || (what.ref === "filter" && what.count.amount === "fixed" && what.count.value === 1);
+  return singular ? "cast" : undefined;
+}
+
+function castBy(trigger: Trigger): Extract<PlayerRef, { player: string }>["player"] | undefined {
+  const who = watchedEvent(trigger, "casts")?.who;
+  return who && who !== "candidate" ? who.player : undefined;
 }
 
 /** The spell's own cast trigger: "When you cast this spell". */
 export function selfSpellCopyInput(trigger: Trigger): StackCopyInputProof | undefined {
-  if (trigger.trigger !== "cast" || trigger.grouping || trigger.who.player !== "you" || !("ref" in trigger.what)) return undefined;
-  const what = trigger.what;
+  const event = watchedEvent(trigger, "casts");
+  if (!event || event.together || castBy(trigger) !== "you" || event.what?.match !== "object") return undefined;
+  const { what } = event.what;
   return what.ref === "self" || (what.ref === "this" && what.noun === "spell") ? { event: "cast", selfSpell: true } : undefined;
 }
 
@@ -73,12 +72,13 @@ function prepareItCopyInput(c: Cursor, trigger: Trigger): StackCopyInputProof | 
   const event = uniqueStackTriggerEvent(trigger);
   if (!event) return undefined;
   const body = new Cursor(c.tokens.slice(c.pos));
-  if (trigger.trigger === "cast" && trigger.who.player === "a-player") {
+  if (castBy(trigger) === "a-player") {
     const begins = body.words("that", "player", "copies") || body.words("each", "other", "player", "copies");
     if (begins) {
       const token = body.peek();
       if (!token || !body.words("that", "spell")) return undefined;
-      const original = "ref" in trigger.what ? undefined : trigger.what.targetsOnly;
+      const cast = watchedEvent(trigger, "casts")!.what;
+      const original = cast?.match === "object" && cast.what.ref === "filter" ? cast.what.filter.targetsOnly : undefined;
       const singleTargetSubtype = original && "ref" in original && original.ref === "filter"
         && original.count.amount === "fixed" && original.count.value === 1 && !original.upTo &&
         Object.keys(original.filter).length === 1 && original.filter.subtypes?.length === 1 ? original.filter.subtypes[0] : undefined;
@@ -90,7 +90,7 @@ function prepareItCopyInput(c: Cursor, trigger: Trigger): StackCopyInputProof | 
   if (body.word("copy") === null) return undefined;
   const token = body.peek();
   if (!token || body.word("it") === null) return undefined;
-  return { token, event, ...(trigger.trigger === "cast" && trigger.who.player === "you" ? { casterIsYou: true } : {}) };
+  return { token, event, ...(castBy(trigger) === "you" ? { casterIsYou: true } : {}) };
 }
 
 /** A copy of a card in exile/graveyard is a different operation (CR 707.12).

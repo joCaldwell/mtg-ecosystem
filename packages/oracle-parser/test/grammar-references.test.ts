@@ -66,8 +66,8 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Destroy all Auras and Equipment attached to target creature.", a => assert.match(JSON.stringify(a), /"allOf":\[{"anyOf":\[{"subtypes":\["Aura"\]},{"subtypes":\["Equipment"\]}\]}\],"attachedTo"/)],
     ["Whenever a creature you control enters, if it has greater power than each other creature you control, draw a card.", a => assert.match(JSON.stringify(a), /"is":{"compared":"extremum","attribute":"power","extremum":"maximum","among":{"types":\["creature"\],"control":"you"}}/), "Enchantment"],
     ["Whenever you attack, if you control eight or more artifacts with the same name as one another, draw a card.", a => assert.match(JSON.stringify(a), /"groupConstraints":\[{"compared":"shares","characteristic":"name","with":{"operand":"each-other"}}\]/), "Enchantment"],
-    ["If you put fewer than two lands onto the battlefield this way, draw a card.", a => assert.match(JSON.stringify(a), /"of":{"act":"put-into-zone","who":{"player":"you"},"what":{"match":"filter","filter":{"types":\["land"\]}},"comparison":{"op":"lt",[^|]*"scope":"this-way"}/), "Sorcery"],
-    ["Put the exiled card into your hand if it wasn't cast this way.", a => assert.match(JSON.stringify(a), /"condition":"not","of":{"condition":"happened","of":{"act":"cast","what":{"match":"object","what":{"ref":"it"}},"scope":"this-way"}}/), "Sorcery"],
+    ["If you put fewer than two lands onto the battlefield this way, draw a card.", a => assert.match(JSON.stringify(a), /"of":{"act":"moves","who":{"player":"you"},"what":{"match":"filter","filter":{"types":\["land"\]}},"comparison":{"op":"lt",[^|]*"scope":"this-way"}/), "Sorcery"],
+    ["Put the exiled card into your hand if it wasn't cast this way.", a => assert.match(JSON.stringify(a), /"condition":"not","of":{"condition":"happened","of":{"act":"casts","what":{"match":"object","what":{"ref":"it"}},"scope":"this-way"}}/), "Sorcery"],
     ["You and another target player each draw a card.", a => assert.match(JSON.stringify(a), /"player":"group","members":\[{"player":"you"},{"player":"filtered","base":{"player":"target-player"[^}]*},"filter":{"other":true}}\]/), "Sorcery"],
     [`If you control artifacts named "Crown of Empires" and Throne of Empires, draw a card.`, a => assert.match(JSON.stringify(a), /"all-of","conditions":\[.*"value":"Crown of Empires".*"value":"Throne of Empires"/), "Sorcery"],
     ["This creature deals 1 damage to target creature token, player, or planeswalker.", a => assert.match(JSON.stringify(a), /"anyOf":\[{"cls":"token","types":\["creature"\]},{"types":\["planeswalker"\]}\]/), "Sorcery"],
@@ -117,12 +117,12 @@ test("object/player references, filters, branches, negated predicates, stat and 
 test("turn-history player qualifiers, library-origin graveyard pools, per-turn counted permissions, failure constructs", () => {
   const json = (a: Ability[]) => JSON.stringify(a);
   runCases([
-    ["Draw a card for each opponent who discarded a card this turn.", a => assert.match(json(a), /"happened":\[\{"act":"discard","who":"candidate"/)],
-    ["Each player who had two or more creatures enter the battlefield under their control this turn loses 2 life.", a => assert.match(json(a), /"happened":\[\{"act":"enter".*"under":"candidate"/)],
+    ["Draw a card for each opponent who discarded a card this turn.", a => assert.match(json(a), /"happened":\[\{"act":"discards","who":"candidate"/)],
+    ["Each player who had two or more creatures enter the battlefield under their control this turn loses 2 life.", a => assert.match(json(a), /"happened":\[\{"act":"enters".*"under":"candidate"/)],
     ["Exile all cards in graveyards that were put there from libraries this turn.", a => assert.match(json(a), /"from":\{"zone":"library","owner":"any"\}/)],
     ["During each of your turns, you may cast an instant spell from among cards in your graveyard.", a => assert.match(json(a), /"useLimit":\{"maximum":1,"period":"turn","during":"your"\}/)],
-    ["Create X 1/1 white Soldier creature tokens, where X is the number of nontoken creatures you had enter the battlefield under your control this turn.", a => assert.match(json(a), /"act":"enter","what":{"match":"candidate"},"under":{"player":"you"},"during"/)],
-    ["At the beginning of your end step, if three or more creatures attacked this turn, draw a card.", a => assert.match(json(a), /"act":"attack","measure":"attackers","comparison":\{"op":"ge"/)],
+    ["Create X 1/1 white Soldier creature tokens, where X is the number of nontoken creatures you had enter the battlefield under your control this turn.", a => assert.match(json(a), /"act":"enters","what":{"match":"candidate"},"under":{"player":"you"},"during"/)],
+    ["At the beginning of your end step, if three or more creatures attacked this turn, draw a card.", a => assert.match(json(a), /"act":"attacks","measure":"attackers","comparison":\{"op":"ge"/)],
     ["Untap each creature you control that didn't attack or enter this turn.", a => assert.equal(json(a).match(/"comparison":\{"op":"eq"/g)?.length, 2)],
     ["You gain life equal to the noncombat damage dealt to your opponents this turn.", a => assert.match(json(a), /"who":\{"player":"each-opponent"\}.*"damage":"noncombat","measure":"amount"/)],
     ["Whenever a creature you control enters, if that creature is 1/1, put two +1/+1 counters on it.", a => assert.match(json(a), /"property":"power","comparison":{"op":"eq".*"property":"toughness","comparison":{"op":"eq"/)],
@@ -131,10 +131,10 @@ test("turn-history player qualifiers, library-origin graveyard pools, per-turn c
     ["Whenever a creature you control enters, target opponent loses life equal to the difference between that creature's power and its toughness.", a => assert.match(json(a), /"attribute":"power"},"b":.*"attribute":"toughness"},"absolute":true/)],
     ["Target player loses 2 life plus 2 life for each creature you control.", a => assert.match(json(a), /"amount":"plus","a":{"amount":"fixed","value":2},"b":{"amount":"product"/)],
     ["Draw a card for each of your opponents who lost life this turn.", a => assert.match(json(a), /"amount":"player-count","of":{"player":"filtered","base":{"player":"each-opponent"}/)],
-    ["Destroy each creature that didn't enter this turn.", a => assert.match(json(a), /"act":"enter","what":{"match":"candidate"},"during":"this-turn","comparison":{"op":"eq"/)],
+    ["Destroy each creature that didn't enter this turn.", a => assert.match(json(a), /"act":"enters","what":{"match":"candidate"},"during":"this-turn","comparison":{"op":"eq"/)],
     ["Draw a card for each opponent who was dealt combat damage by this creature or a Dragon this turn.", a => assert.match(json(a), /"any-of","things":\[{"match":"object","what":{"ref":"this","noun":"creature"}},{"match":"filter","filter":{"subtypes":\["Dragon"\]}/)],
-    ["At the beginning of your end step, if a counter was put on this creature this turn, draw a card.", a => assert.match(json(a), /"act":"put-counters","counter":"any","other":{"role":"holder","thing":{"match":"object"/)],
-    ["For each spell you've cast this turn, create a Treasure token.", a => assert.match(json(a), /"factors":\[.*"amount":"happened","of":{"act":"cast"/)],
+    ["At the beginning of your end step, if a counter was put on this creature this turn, draw a card.", a => assert.match(json(a), /"act":"counters-put",.*"counter":"any"/)],
+    ["For each spell you've cast this turn, create a Treasure token.", a => assert.match(json(a), /"factors":\[.*"amount":"happened","of":{"act":"casts"/)],
     ["For any number of opponents, destroy target nonland permanent that player controls.", a => assert.match(json(a), /"each":{"player":"each-opponent"}.*"control":"that-player"}.*"upTo":true/)],
   ]);
   runRejects([

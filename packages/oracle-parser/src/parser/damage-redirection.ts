@@ -3,6 +3,7 @@
 // the watched-damage grammar of prevention shields (615.7–615.9) but prevent
 // nothing and never change the amount or the source.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+import { hasTarget } from "./targets.ts";
 import type { DamagePrevention, DamageRedirection, Duration, Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { damageHeader, parseDamageClause, pluralObject, type Match } from "./prevention.ts";
@@ -163,14 +164,6 @@ export function parseRedirectionSentence(c: Cursor, options: Options = {}): Sent
     const effect: Effect = { effect: "redirect-damage", redirection, ...(duration && { duration }) };
     return { steps: [effect] };
   });
-}
-
-function hasTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(hasTarget);
-  const object = value as Record<string, unknown>;
-  if (object.ref === "target" || object.ref === "any-target" || object.player === "target-player" || object.player === "target-opponent") return true;
-  return Object.values(object).some(hasTarget);
 }
 
 /** A static ability redirects every matching event while it functions; it

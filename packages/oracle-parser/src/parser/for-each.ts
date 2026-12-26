@@ -351,7 +351,7 @@ function librarySearched(search: Extract<Effect, { effect: "search" }>): string 
 function searchersOf(who: ObjectRef | PlayerRef): { zone: ZoneRef; base: PlayerRef } | null {
   if (!("player" in who) || who.player !== "filtered" || Object.keys(who.filter).join() !== "happened" || who.filter.happened!.length !== 1) return null;
   const { act, who: actor, zone, scope, ...rest } = who.filter.happened![0];
-  return act === "search" && actor === "candidate" && zone && scope === "this-way" && !Object.keys(rest).length ? { zone, base: who.base } : null;
+  return act === "searches" && actor === "candidate" && zone && scope === "this-way" && !Object.keys(rest).length ? { zone, base: who.base } : null;
 }
 
 function markSearchShuffle(c: Cursor, loop: Loop, next: Sentence): boolean {
@@ -534,8 +534,9 @@ export function parseGoadedCombatTrigger(
       !c.punct(",") || !c.words("draw", "a", "card") || (!c.punct(".") && !c.done())) return null;
     return { steps: [
       { effect: "create-delayed-trigger",
-        trigger: { trigger: "deals-damage", what: { ref: "from-pool", pool: goad.what, count: { amount: "fixed", value: 1 } },
-          combat: true, to: "any" },
+        trigger: { trigger: "event", of: { act: "deals-damage", damage: "combat",
+          what: { match: "object", what: { ref: "from-pool", pool: goad.what, count: { amount: "fixed", value: 1 } } },
+          other: { role: "recipient", thing: { match: "player", who: { player: "a-player" } } } } },
         effects: [{ steps: [{ effect: "draw", who: { player: "you" }, amount: { amount: "fixed", value: 1 } }] }],
         occurrence: "each", targets: "delayed-ability", duration: { duration: "your-next-turn" } },
     ] };

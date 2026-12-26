@@ -2,6 +2,7 @@
 // given (CR 615.1, 615.3, 615.7, 615.11). A static prevention ability does not
 // gain an invented "this turn" lifetime.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+import { hasTarget } from "./targets.ts";
 import type { Amount, Comparison, Condition, DamagePrevention, DamageSourceChoice, Duration, Effect, ObjectFilter, ObjectRef, PlayerRef, PreventionQuantity, Sentence, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import type { EffectContext } from "./effects.ts";
@@ -536,16 +537,6 @@ export function parseDamageClause(c: Cursor): { prevention: DamagePrevention; du
     }
     return { prevention, ...(duration ? { duration } : {}) };
   });
-}
-
-function hasTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(hasTarget);
-  const object = value as Record<string, unknown>;
-  // A reflexive ability announces its own targets (CR 603.12, 603.3d).
-  if (object.effect === "create-reflexive-trigger") return false;
-  if (object.ref === "target" || object.ref === "any-target" || object.player === "target-player" || object.player === "target-opponent") return true;
-  return Object.values(object).some(hasTarget);
 }
 
 export function parseStaticPrevention(c: Cursor, parseBody: BodyParser): StaticEffect | null {

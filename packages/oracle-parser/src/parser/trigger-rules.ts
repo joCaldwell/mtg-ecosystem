@@ -1,7 +1,7 @@
 // Static rules about whether, and how many times, abilities trigger.
 // CR 603.2 (matching a trigger event), 603.2d (additional triggers).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Condition, ObjectFilter, StaticEffect, Trigger } from "../ast.ts";
+import type { Condition, HappenedAct, ObjectFilter, StaticEffect, Trigger } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCondition, parseFilter, parseObjectRef } from "./refs.ts";
@@ -14,13 +14,14 @@ const GERUNDS: Record<string, [string, string]> = {
   attacking: ["attacks", "attack"], dealing: ["deals", "deal"], gaining: ["gains", "gain"],
   drawing: ["draws", "draw"], casting: ["casts", "cast"], copying: ["copies", "copy"],
 };
-const CAUSE_EVENTS = new Set(["enters", "leaves", "dies", "attacks", "is-dealt-damage", "deals-damage", "gains-life", "draws", "cast", "copy"]);
+const CAUSE_EVENTS = new Set<HappenedAct>(["enters", "leaves", "dies", "attacks", "is-dealt-damage", "deals-damage", "gains-life", "draws", "casts", "copies"]);
 
 function isCauseEvent(trigger: Trigger): boolean {
-  // Grouped, ordinal and turn-restricted events have no gerund wording here.
-  if (trigger.grouping || trigger.occurrence || trigger.during || trigger.controller) return false;
   if (trigger.trigger === "any-of") return trigger.events.every(isCauseEvent);
-  return CAUSE_EVENTS.has(trigger.trigger);
+  if (trigger.trigger !== "event") return false;
+  // Grouped, ordinal and turn-restricted events have no gerund wording here.
+  const { act, together, ordinal, notOrdinal, when, under } = trigger.of;
+  return CAUSE_EVENTS.has(act) && !together && !ordinal && !notOrdinal && !when && !under;
 }
 
 /** The event description uses exactly the trigger-event grammar, so the same

@@ -52,14 +52,14 @@ test("activated and loyalty abilities with compound costs and restrictions", () 
 
 test("triggered abilities: ETB, filtered dies, cast, phases, intervening-if and ability words", () => {
   const etb = parseOne("When Mulldrifter enters, draw two cards.", "Mulldrifter");
-  assert.ok(etb.kind === "triggered" && etb.trigger.trigger === "enters");
-  assert.deepEqual(etb.trigger.what, { ref: "self" });
+  assert.ok(etb.kind === "triggered" && etb.trigger.trigger === "event");
+  assert.deepEqual(etb.trigger.of, { act: "enters", what: { match: "object", what: { ref: "self" } } });
 
   const dies = parseOne("Whenever another creature you control dies, draw a card.");
-  assert.ok(dies.kind === "triggered" && dies.trigger.trigger === "dies");
+  assert.ok(dies.kind === "triggered" && dies.trigger.trigger === "event" && dies.trigger.of.act === "dies");
 
   const cast = parseOne("Whenever you cast a noncreature spell, draw a card.");
-  assert.ok(cast.kind === "triggered" && cast.trigger.trigger === "cast");
+  assert.ok(cast.kind === "triggered" && cast.trigger.trigger === "event" && cast.trigger.of.act === "casts");
 
   const phase = parseOne("At the beginning of combat on your turn, draw a card.");
   assert.ok(phase.kind === "triggered" && phase.trigger.trigger === "phase" && phase.trigger.phase === "combat");

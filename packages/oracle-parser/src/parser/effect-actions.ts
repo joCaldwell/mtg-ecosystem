@@ -468,7 +468,7 @@ export const parseLifeGainLoss: StepParser = transactionalStep((c, ctx) => {
   if (!amount) {
     amount = gained && who.player === "you" && ctx.triggerScope === "leaves-self"
       && c.words("equal", "to", "the", "life", "you", "lost", "when", "it", "entered")
-      ? { amount: "happened", of: { act: "lose-life", who, measure: "amount", during: { entryOf: { ref: "it" } } } } : parseEqualTo(c) ?? sharedTrailingAmount(c, ctx);
+      ? { amount: "happened", of: { act: "loses-life", who, measure: "amount", during: { entryOf: { ref: "it" } } } } : parseEqualTo(c) ?? sharedTrailingAmount(c, ctx);
     if (!amount) return null;
   }
   const effect = gained ? "gain-life" : "lose-life";

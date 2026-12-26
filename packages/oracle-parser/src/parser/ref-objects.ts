@@ -1,6 +1,7 @@
 // Object references, selections, targets, and related/chosen object refs.
 
-import { parseResultParticiple, type StepResult } from "./happened.ts";
+import { parseResultParticiple } from "./happened.ts";
+import type { StepResult } from "./verbs.ts";
 import { parseDefiniteDescription, parseDefiniteExtremum } from "./definite-refs.ts";
 import type { Amount, Compared, ObjectFilter, ObjectRef, ObjectRelation, PlayerRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";

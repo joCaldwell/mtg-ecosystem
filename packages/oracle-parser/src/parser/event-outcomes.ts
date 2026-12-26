@@ -109,7 +109,7 @@ function parsePassiveOutcome(c: Cursor, g: ConditionGrammar): Condition | null {
         // CR 120.3: damage actually dealt to the object, not damage marked.
         const damage = c.word("combat", "noncombat") as "combat" | "noncombat" | null;
         if (c.word("damage") === null) return null;
-        link = { happened: [{ act: "deal-damage", other: { role: "recipient", thing: { match: "candidate" } }, ...(damage ? { damage } : {}), scope: "this-way" }] };
+        link = { happened: [{ act: "deals-damage", other: { role: "recipient", thing: { match: "candidate" } }, ...(damage ? { damage } : {}), scope: "this-way" }] };
       } else {
         const event = parseResultParticiple(c);
         if (!event) return null;

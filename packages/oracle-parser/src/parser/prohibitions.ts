@@ -1,6 +1,7 @@
 // Rule prohibitions retain action, actor, eligible object/source, recurring
 // window, and stated lifetime independently. CR 101.2, 601.3, 602.1c, 611.2c,
 // 611.3, 615.12: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+import { hasTarget } from "./targets.ts";
 import type {
   CastLimit, Condition, Duration, Effect, GameProhibition, ObjectFilter, ObjectRef,
   PlayerRef, ProhibitionSource, ProhibitionWindow, StaticEffect, Zone,
@@ -352,14 +353,6 @@ export function parseProhibitionEffect(c: Cursor, _previousSubject?: ObjectRef):
       ? { effect: "cast-limit", limit: rule.limit, ...(result.duration ? { duration: result.duration } : {}) }
       : { effect: "prohibit", prohibition: rule.prohibition, ...(result.duration ? { duration: result.duration } : {}) });
   });
-}
-
-function hasTarget(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  if (Array.isArray(value)) return value.some(hasTarget);
-  if ('ref' in value && (value.ref === "target" || value.ref === "any-target")) return true;
-  if ('player' in value && isTargetedPlayerRef(value as PlayerRef)) return true;
-  return Object.values(value).some(hasTarget);
 }
 
 export function parseStaticProhibition(c: Cursor): StaticEffect | null {

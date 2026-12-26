@@ -53,29 +53,30 @@ describe("semantic distinctions", () => {
     const single = one("Whenever a creature dies, draw a card.");
     const group = one("Whenever one or more creatures die, draw a card.");
     assert.equal(single.kind, "triggered"); assert.equal(group.kind, "triggered");
-    const trigger = { trigger: "dies", what: { ref: "filter", filter: { types: ["creature"] }, count: { amount: "fixed", value: 1 } } };
-    assert.deepEqual(single.trigger, trigger);
-    assert.deepEqual(group.trigger, { ...trigger, grouping: "one-or-more" });
+    const of = { act: "dies", what: { match: "object", what: { ref: "filter", filter: { types: ["creature"] }, count: { amount: "fixed", value: 1 } } } };
+    assert.deepEqual(single.trigger, { trigger: "event", of });
+    assert.deepEqual(group.trigger, { trigger: "event", of: { ...of, together: true } });
   });
   it("retains both endpoints of graveyard events", () => {
     // Skola Grovedancer's text checked in the cached 2026-08-26 Scryfall corpus.
     const a = one("Whenever a land card is put into your graveyard from anywhere, you gain 1 life.");
     assert.equal(a.kind, "triggered");
-    assert.deepEqual(a.trigger, {
-      trigger: "put-into-graveyard",
-      what: { ref: "filter", filter: { types: ["land"], cls: "card" }, count: { amount: "fixed", value: 1 } },
+    const of = {
+      act: "moves",
+      what: { match: "object", what: { ref: "filter", filter: { types: ["land"], cls: "card" }, count: { amount: "fixed", value: 1 } } },
       from: "anywhere", to: { zone: "graveyard", owner: "your" },
-    });
+    };
+    assert.deepEqual(a.trigger, { trigger: "event", of });
     const b = one("Whenever a land card is put into a graveyard from the battlefield, you gain 1 life.");
     assert.equal(b.kind, "triggered");
-    assert.deepEqual(b.trigger, { ...a.trigger, from: "battlefield", to: { zone: "graveyard", owner: "any" } });
+    assert.deepEqual(b.trigger, { trigger: "event", of: { ...of, from: { zone: "battlefield" }, to: { zone: "graveyard", owner: "any" } } });
   });
   it("preserves the object being blocked", () => {
     const a = one("Whenever this creature blocks a red creature, draw a card.");
     assert.equal(a.kind, "triggered");
     assert.deepEqual(a.trigger, {
-      trigger: "blocks", what: { ref: "this", noun: "creature" },
-      blocking: { ref: "filter", filter: { colors: ["red"], types: ["creature"] }, count: { amount: "fixed", value: 1 } },
+      trigger: "event", of: { act: "blocks", what: { match: "object", what: { ref: "this", noun: "creature" } },
+        other: { role: "attacker", thing: { match: "object", what: { ref: "filter", filter: { colors: ["red"], types: ["creature"] }, count: { amount: "fixed", value: 1 } } } } },
     });
   });
   it("preserves battlefield controllers and hand recipients", () => {

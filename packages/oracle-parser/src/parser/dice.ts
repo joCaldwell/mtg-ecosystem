@@ -2,7 +2,7 @@
 // Natural results, modified results, ignored rolls, and a fresh "roll again"
 // are distinct. Tables belong to the original ability, not separate modes.
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-import type { Ability, Amount, Comparison, Condition, DiceRange, DiceResultTable, DiceResultTest, DieSpec, Effect, PlayerRef, Sentence, Trigger } from "../ast.ts";
+import type { Ability, Amount, Comparison, Condition, DiceRange, DiceResultTable, DieSpec, Effect, PlayerRef, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { wordNumber } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";
@@ -78,7 +78,7 @@ function die(c: Cursor): DieSpec | null {
   });
 }
 
-function dieAndCount(c: Cursor, g: DiceGrammar): { die: DieSpec; count: Amount } | null {
+export function dieAndCount(c: Cursor, g: DiceGrammar): { die: DieSpec; count: Amount } | null {
   return c.attempt(c => {
     if (c.isWord("the")) {
       const kind = die(c);
@@ -198,28 +198,6 @@ function rangeCondition(value: Amount, range: DiceRange): Condition {
     case "closed": return { condition: "all-of", conditions: [rangeCondition(value, { range: "at-least", value: range.minimum }), rangeCondition(value, { range: "at-most", value: range.maximum })] };
     case "any-of": return { condition: "any-of", conditions: range.ranges.map(part => rangeCondition(value, part)) };
   }
-}
-
-export function parseDiceTrigger(c: Cursor, g: DiceGrammar): Trigger | null {
-  return c.attempt(c => {
-    if (c.word("when", "whenever") === null) return null;
-    const who = g.parsePlayerRef(c);
-    if (!who || c.word("roll", "rolls") === null) return null;
-    if (c.words("one", "or", "more", "dice")) return { trigger: "roll-dice", who, grouping: "one-or-more" };
-    if (c.words("a", "die")) return { trigger: "roll-dice", who };
-    const highest = c.attempt((c): DiceResultTest | null => c.word("a") !== null && c.possessive("die") !== null
-      && c.words("highest", "natural", "result") ? { basis: "natural", highest: true } : null);
-    if (highest) return { trigger: "roll-dice", who, result: highest };
-    const specification = c.attempt(c => dieAndCount(c, g));
-    if (specification) {
-      if (specification.die.die !== "numeric" || specification.count.amount !== "fixed" || specification.count.value !== 1) return null;
-      return { trigger: "roll-dice", who, die: specification.die };
-    }
-    c.word("a");
-    const natural = c.word("natural") !== null;
-    const range = parseDiceRange(c);
-    return range && { trigger: "roll-dice", who, result: { basis: natural ? "natural" : "final", range } };
-  });
 }
 
 function intervals(range: DiceRange): [number, number][] {
