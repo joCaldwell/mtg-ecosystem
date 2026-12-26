@@ -431,7 +431,7 @@ fn validate_trigger_grantor(
         (EffectiveTriggerAbility::Granted { grant, key }, Some(record)) => {
             ability_layers::valid_grant_record(txn, Some(grant), Some(record))
                 && record.seen().is_none_or(|seen| {
-                    ability_layers::grant_zone(txn, grant, &seen.facts, Some(key))
+                    ability_layers::grant_zone(txn, grant, seen.facts, Some(key))
                 })
                 && txn.face_definition(key).is_ok()
         }
