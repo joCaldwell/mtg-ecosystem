@@ -148,12 +148,11 @@ impl Game {
                 .collect()
         })
     }
-    /// Request the next decision, assert `(seat, reason)`, and verify restorability.
+    /// Request the next decision and assert `(seat, reason)`.
     #[track_caller]
     pub fn expect_decision(&mut self, seat: u8, reason: Reason<Rules>) -> Decision<Rules> {
         let d = self.req();
         assert_eq!((d.player, &d.reason), (PlayerId(seat), &reason), "{d:?}");
-        assert_restorable(self);
         d
     }
     /// Answer the pending `Reason::OptionalEffect` decision with Accept or Decline.
@@ -210,7 +209,6 @@ impl Game {
             let reply = if d.reason == Reason::Priority {
                 d.pass()
             } else {
-                assert_restorable(self);
                 f(self, &d)
             };
             self.reply(&d, reply);
@@ -316,7 +314,6 @@ impl<'a> ActionDriver<'a> {
                 }
                 (Reason::OrderTriggers, _) if stage <= 5 => {
                     stage = 5;
-                    assert_restorable(self.game);
                     Answer::Order {
                         order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
                     }

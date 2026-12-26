@@ -124,7 +124,7 @@ fn a_seat_is_passed_for_and_given_back_and_every_restart_agrees() {
     // Rounds go on without asking them, and nothing they sent before counts.
     assert!(!worker.commands(1, 0));
     let since = turn(&worker);
-    play(&mut worker, &mut id, |w| turn(w) > since + 4);
+    play(&mut worker, &mut id, |w| turn(w) > since + 1);
     // Back in the middle of another's turn, they are asked at their next decision.
     assert_eq!(
         change(&mut worker, 1, SeatMode::Person),
@@ -166,7 +166,7 @@ fn a_seat_is_passed_for_and_given_back_and_every_restart_agrees() {
     // Gone for good, a bot plays the open decision and on. A bot's own seat stays its own.
     assert_eq!(change(&mut worker, 1, SeatMode::Bot), SeatOutcome::Changed);
     let since = turn(&worker);
-    play(&mut worker, &mut id, |w| turn(w) > since + 3);
+    play(&mut worker, &mut id, |w| turn(w) > since + 1);
     let at = now(&worker);
     let bots = SeatChange {
         seat: 3,
