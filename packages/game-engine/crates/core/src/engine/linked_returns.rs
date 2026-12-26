@@ -52,7 +52,7 @@ pub struct LinkRow {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     copied: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    lenders: Vec<ability_layers::GrantKey>,
+    pub(super) lenders: Vec<ability_layers::GrantKey>,
     /// CR 610.3: the card returns when the source leaves.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     until_leaves: bool,

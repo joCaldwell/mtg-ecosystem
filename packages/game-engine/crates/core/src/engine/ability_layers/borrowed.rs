@@ -5,7 +5,7 @@ use super::*;
 use crate::engine::effects::ReadAt;
 use mtg_contracts::kir::{Past, SetExpr};
 use mtg_view::{BorrowedPosition, GivenPlace};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Grants<'a> = Vec<(GrantKey, GrantedRef<'a>)>;
 
@@ -59,6 +59,61 @@ pub(super) fn grants<'a>(
     Ok(held.remove(&object).unwrap_or_default())
 }
 
+// CR 602.5c, 607.5: keep every path distinguished by a recorded use
+// or a link, including its suffixes on intermediate lenders. Other paths
+// between the same lenders supply identical fresh activations. Using one
+// distinguishes it and exposes the next fresh path on the next read.
+type Hop = (ObjectId, u32, u32, ObjectId);
+
+fn hop(key: GrantKey) -> Option<Hop> {
+    match key {
+        GrantKey::Borrowed {
+            grantor,
+            static_ability,
+            change,
+            via,
+            ..
+        } => Some((grantor, static_ability, change, via)),
+        _ => None,
+    }
+}
+
+fn distinguished(txn: &RulesTxn) -> BTreeSet<Vec<Hop>> {
+    let rules = &txn.state.rules;
+    let mut paths = BTreeSet::new();
+    let mut remember = |path: Vec<Hop>| {
+        for start in 0..path.len() {
+            paths.insert(path[start..].to_vec());
+        }
+    };
+    for row in rules.activation_uses.iter() {
+        if let stack_costs::UsedAbility::Given { grant } = row.ability {
+            remember(
+                std::iter::once(grant)
+                    .chain(row.lenders.iter().copied())
+                    .filter_map(hop)
+                    .collect(),
+            );
+        }
+    }
+    for chain in rules
+        .ability_uses
+        .iter()
+        .map(|row| row.lenders.as_slice())
+        .chain(rules.linked_exile.iter().map(|row| row.lenders.as_slice()))
+        .chain(
+            rules
+                .stack
+                .iter()
+                .chain(rules.detached.values())
+                .map(|entry| entry.kind.lenders()),
+        )
+    {
+        remember(chain.iter().copied().filter_map(hop).collect());
+    }
+    paths
+}
+
 fn apply<'a>(
     txn: &'a RulesTxn,
     object: ObjectId,
@@ -80,9 +135,10 @@ fn apply<'a>(
     // CR 613.8: membership is fixed below this layer. A nonempty grant
     // changes exactly the effects reading its recipient, even if the new
     // instance later shares an activation offer with another one.
+    let paths = distinguished(txn);
     let mut live = pending
         .iter()
-        .map(|b| borrowed(txn, b, &held).map(|a| !a.is_empty()))
+        .map(|b| borrowed(txn, b, &held, &paths).map(|a| !a.is_empty()))
         .collect::<Result<Vec<_>, _>>()?;
     while !pending.is_empty() {
         let edges = pending
@@ -98,7 +154,7 @@ fn apply<'a>(
         let pick = layers::next_effect(edges)?;
         let b = pending.remove(pick);
         if live.remove(pick) {
-            let lent = borrowed(txn, &b, &held)?;
+            let lent = borrowed(txn, &b, &held, &paths)?;
             held.entry(b.recipient).or_default().extend(lent);
             for (other, adds) in pending.iter().zip(&mut live) {
                 *adds |= other.members.contains(&b.recipient);
@@ -125,10 +181,18 @@ pub(in crate::engine) fn lending_chain(
     let mut lender = *via;
     let mut chain = vec![];
     loop {
-        let mut prior = grants(txn, lender, None)?
-            .get(index as usize)
-            .ok_or("missing lending ability")?
-            .0;
+        let mut prior = match txn
+            .state
+            .rules
+            .given_cache()
+            .loans
+            .get()
+            .and_then(|cache| cache.get(&lender))
+        {
+            Some(keys) => keys.get(index as usize).copied(),
+            None => grants(txn, lender, None)?.get(index as usize).map(|r| r.0),
+        }
+        .ok_or("missing lending ability")?;
         let GrantKey::Borrowed { via, parent, .. } = &mut prior else {
             return Err("invalid lending ability".into());
         };
@@ -146,9 +210,10 @@ fn borrowed<'a>(
     txn: &'a RulesTxn,
     b: &Borrow,
     held: &BTreeMap<ObjectId, Grants<'a>>,
+    paths: &BTreeSet<Vec<Hop>>,
 ) -> Result<Grants<'a>, String> {
     let mut lent = vec![];
-    let mut shared = std::collections::BTreeSet::new();
+    let mut shared = BTreeSet::new();
     for &member in &b.members {
         let via = member;
         let mut lend = |member, effect, parent, position, ability: GrantedRef<'a>| {
@@ -165,9 +230,6 @@ fn borrowed<'a>(
                 }
                 _ => false,
             };
-            if !separate && !shared.insert((member, effect, position)) {
-                return;
-            }
             let grant = GrantKey::Borrowed {
                 grantor: b.grantor,
                 static_ability: b.static_ability,
@@ -178,7 +240,28 @@ fn borrowed<'a>(
                 effect,
                 position,
             };
-            lent.push((grant, ability));
+            let (known, endpoints) = if separate {
+                let mut path = vec![];
+                let mut key = grant;
+                while let Some(step) = hop(key) {
+                    path.push(step);
+                    let GrantKey::Borrowed {
+                        via,
+                        parent: Some(parent),
+                        ..
+                    } = key
+                    else {
+                        break;
+                    };
+                    key = held[&via][parent as usize].0;
+                }
+                (paths.contains(&path), Some((via, path.last().copied())))
+            } else {
+                (false, None)
+            };
+            if known || shared.insert((member, effect, position, endpoints)) {
+                lent.push((grant, ability));
+            }
         };
         let object = txn.current(member)?;
         if object.exiled_face_down.is_some() {

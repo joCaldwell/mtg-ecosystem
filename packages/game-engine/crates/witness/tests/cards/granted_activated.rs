@@ -208,6 +208,20 @@ fn abilities_of_public_objects() {
     const OOZE: &str = record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04");
     run_cases(&[
         (
+            "CR 602.5c: all eight uses through three borrowing creatures remain available",
+            &[
+                KRAJ,
+                record!(witness_only "7c9c3060-ca9d-4868-84c6-2a95b0fa8885"),
+                record!("0452be2a-e97a-4269-a9e3-b616265ecb2e"),
+            ],
+            "any; 0B Mirror Gallery; 0B Experiment Kraj*4; 0B Vivi Ornitier; libs Forest*8",
+            &format!(
+                "use 4 t=5; use 1 t=1; use 2 t=2; use 3 t=3; {}recover",
+                "mana 4; pick 0; cols U,U,U,U; req; ".repeat(8)
+            ),
+            "mana 0=U:32; can_mana 4=n",
+        ),
+        (
             "CR 607.5: borrowed activations share exiles but grant no static permission to look",
             &[
                 record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
