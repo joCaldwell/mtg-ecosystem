@@ -70,6 +70,9 @@ struct ManaOrder {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManaActivation {
+    /// CR 113.7a: a nested payment can remove the lender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loan: Option<Box<stack_costs::ActivationUse>>,
     pub(super) player: PlayerId,
     pub source: ObjectId,
     /// CR 605.3a: which of the source's mana abilities this is.
@@ -186,7 +189,10 @@ impl ManaActivation {
                     .map(Some)
             }
             ManaSlot::Granted(grant) => {
-                let (key, origin) = match self.paid.as_ref().and_then(|receipt| receipt.quoted) {
+                let (key, origin) = match self
+                    .loan_origin()
+                    .or_else(|| self.paid.as_ref().and_then(|receipt| receipt.quoted))
+                {
                     Some(origin) => origin,
                     None => ability_layers::grant_origin(txn, grant)?,
                 };
@@ -199,6 +205,14 @@ impl ManaActivation {
                 })
             }
         }
+    }
+    /// The printed face and normalized grant, even after a lender departs.
+    fn loan_origin(&self) -> Option<(copiable_identity::ValuesKey, ability_layers::GrantKey)> {
+        let loan = self.loan.as_ref()?;
+        let stack_costs::UsedAbility::Given { grant } = loan.ability else {
+            return None;
+        };
+        Some((loan.key, grant))
     }
     fn slot(&self) -> ManaSlot {
         self.slot

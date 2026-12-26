@@ -303,6 +303,35 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
         .paid
         .as_ref()
         .filter(|paid| paid.source.object == a.source && paid.ability == a.slot.identity());
+    if let Some(loan) = &a.loan {
+        let Some((key, grant)) = a.loan_origin() else {
+            return Ok(false);
+        };
+        let ManaSlot::Granted(mut offered) = a.slot() else {
+            return Ok(false);
+        };
+        let ability_layers::GrantKey::Borrowed {
+            parent, position, ..
+        } = &mut offered
+        else {
+            return Ok(false);
+        };
+        let ability_layers::GrantKey::Borrowed { position: at, .. } = grant else {
+            return Ok(false);
+        };
+        *parent = None;
+        *position = at;
+        let ability_layers::GrantedRef::Mana(ability) =
+            crate::query::granted_ability(txn.face_definition(key)?, &grant)?
+        else {
+            return Ok(false);
+        };
+        return Ok(loan.source == a.source
+            && offered == grant
+            && loan.nth == 0
+            && paid.is_none_or(|p| p.quoted == Some((key, grant)))
+            && granted_mana(ability.clone()) == a.ability);
+    }
     let ability = match (a.slot(), paid) {
         (ManaSlot::Granted(grant), Some(_))
             if txn.current(a.source).is_err()

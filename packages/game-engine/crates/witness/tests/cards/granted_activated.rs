@@ -202,11 +202,53 @@ fn granted_activated_abilities_aura_static_and_resolved_effects() {
 
 #[test]
 fn abilities_of_public_objects() {
+    const INITIATES: &str = record!(witness_only "0bf359ef-669f-41dc-8ab5-ba8e58b2f398");
     const KRAJ: &str = record!(witness_only "93cfa771-067f-44ed-9e29-6caf698ee9aa");
     const MERCENARIES: &str = record!(witness_only "1d8c8c71-d569-450d-adc1-1a1b9aea0123");
     const ELVES: &str = record!("68954295-54e3-4303-a6bc-fc4547a4e3a3");
     const OOZE: &str = record!(witness_only "2fdeb920-2e48-4308-9517-743eec219c04");
     run_cases(&[
+        (
+            "CR 607.5: a different copy cannot read a borrowed pair’s exiles",
+            &[
+                KRAJ,
+                record!("1916f120-4418-404a-aed5-b95ebf60d3a3"),
+                record!(witness_only "4993e373-4b76-4582-a789-6a3123e7ca89"),
+                record!(witness_only "a88f3881-4f43-4473-965f-f5c24ae5752f"),
+            ],
+            "any; 0B Experiment Kraj; 0B Dimir Doppelganger; 0G Bane Alley Broker; 0G Bomat Courier; 0H Island; 0B Island*2; 0B Swamp; 0B Mountain; 0H Forest; libs Island*8",
+            "use 1 t=2 pay=5..=7; use 0 t=1; to_main 0; act_grant 0; choice; pickc 4; settle; chk zone 4=E; act 1.g0; t 3; pay 5..=7; settle; act_grant 0; pay 8; recover; settle",
+            "zone 0=G0; zone 9=G0; zone 4=E",
+        ),
+        (
+            "borrowed modes are independent",
+            &[
+                OOZE,
+                record!(witness_only "045bf1fd-f375-47a0-9983-7e2ebfed7854"),
+            ],
+            "any; 0B Necrotic Ooze; 0G Kargan Intimidator; 1G Kargan Intimidator; 0B Island*2; libs Island*8",
+            "act_grant 0; mode 0; pay 3; settle; recover; act_grant 0.1; mode 0; pay 4; settle",
+            "pt 0=6/5",
+        ),
+        (
+            "count each borrowed mana ability separately",
+            &[KRAJ, OOZE, INITIATES],
+            "any; 0B Experiment Kraj; 0B Necrotic Ooze*2; 1G Initiates of the Ebon Hand; 0B Island*4; libs Island*8",
+            "use 0 t=1; to_main 0; use 0 t=2; mana 0; pick 0; pay 4; req; mana 0; pick 0; pay 5; req; recover; mana 0; pick 1; pay 6; req; mana 0; pick 1; pay 7; req; to End; settle",
+            "zone 0=B",
+        ),
+        (
+            "a lender can leave during nested payment",
+            &[
+                KRAJ,
+                OOZE,
+                INITIATES,
+                record!("4d18bcba-a346-445e-a182-6cc30b7e066d"),
+            ],
+            "any; 0B Experiment Kraj; 0B Necrotic Ooze; 1G Initiates of the Ebon Hand; 0B Ashnod's Altar; libs Island*8",
+            "use 0 t=1; mana 0; mana 3; pickc 1; req; recover; finish; req; recover",
+            "zone 1=G0; mana 0=B:1,C:1",
+        ),
         (
             "CR 707.9a: borrow a copy exception with its own X",
             &[
@@ -260,16 +302,6 @@ fn abilities_of_public_objects() {
             "any; 0B Robaran Mercenaries; 0B Gideon Blackblade; libs Forest*12",
             "act_grant 0; t -; settle; recover",
             "ctr 0:loyalty=1; can_act_grant 0=n",
-        ),
-        (
-            "CR 607.5: pay the cost even without the ability that exiles cards",
-            &[
-                record!(witness_only "a88f3881-4f43-4473-965f-f5c24ae5752f"),
-                OOZE,
-            ],
-            "any; 0B Necrotic Ooze; 1G Bomat Courier; 0H Island; 0B Mountain; libs Forest*12",
-            "act_grant 0; pay 3; settle; recover",
-            "zone 0=G0; zone 2=G0",
         ),
         (
             "CR 607.5a: the borrowed tap ability has no chosen color",

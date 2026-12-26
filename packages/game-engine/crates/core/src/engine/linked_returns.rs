@@ -268,6 +268,10 @@ pub(in crate::engine) enum LinkOrigin {
     Entry,
     TimedEntry,
     Effect(EffectId),
+    Borrowed {
+        face: copiable_identity::ValuesKey,
+        effect: Option<EffectId>,
+    },
 }
 
 impl LinkOrigin {
@@ -437,7 +441,7 @@ fn linked_source_readable(txn: &RulesTxn, link: &LinkRow) -> bool {
         && match link.origin {
             LinkOrigin::Effect(id) => rules.effects.iter().any(|effect| effect.id == id),
             LinkOrigin::TimedEntry => txn.current(source).is_ok_and(|o| o.copy_ends.is_some()),
-            LinkOrigin::Printed | LinkOrigin::Entry => true,
+            LinkOrigin::Printed | LinkOrigin::Entry | LinkOrigin::Borrowed { .. } => true,
         };
     present
         || rules
@@ -657,9 +661,7 @@ impl LinkRow {
         group: LinkOrigin,
         lenders: &[ability_layers::GrantKey],
     ) -> bool {
-        self.belongs_to(source)
-            && lenders == self.lenders
-            && (!lenders.is_empty() || group == self.origin)
+        self.belongs_to(source) && lenders == self.lenders && group == self.origin
     }
 }
 

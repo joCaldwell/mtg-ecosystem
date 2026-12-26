@@ -522,8 +522,10 @@ fn enqueue_trigger(
         }
         receipt.announcement_sha256 = Some(digest);
     }
-    let link_origin = source
-        .map(|id| linked_returns::origin(txn, id))
+    let link_origin = source_facts
+        .as_ref()
+        .map(|facts| facts.link_origin)
+        .or_else(|| source.map(|id| linked_returns::origin(txn, id)))
         .unwrap_or_default();
     txn.rules_mut().pending_triggers.push(PendingTrigger {
         link_origin,

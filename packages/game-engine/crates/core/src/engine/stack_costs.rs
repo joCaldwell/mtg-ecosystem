@@ -45,6 +45,18 @@ pub enum UsedAbility {
 }
 
 impl ActivationUse {
+    /// CR 602.5c: lending path fixed at announcement, including the first grant.
+    pub(super) fn chain(&self) -> Vec<ability_layers::GrantKey> {
+        match self.ability {
+            UsedAbility::Given {
+                grant: grant @ ability_layers::GrantKey::Borrowed { .. },
+            } => std::iter::once(grant)
+                .chain(self.lenders.iter().copied())
+                .collect(),
+            _ => vec![],
+        }
+    }
+
     /// The recorded instance, even if the cost changed what is lent.
     fn announced(
         source: ObjectId,
@@ -753,6 +765,22 @@ fn announce_ability(
         ActivatedAbilityIdentity::Granted { .. } => txn.fact_key(&source_facts)?,
         _ => Some(defining),
     };
+    // CR 607.5: a lender can acquire new linked abilities on the same
+    // incarnation. Capture the copy that supplied this pair now.
+    let link_origin = match borrowed.first() {
+        Some(ability_layers::GrantKey::Borrowed { member, .. }) => {
+            linked_returns::LinkOrigin::Borrowed {
+                face: defining,
+                effect: txn
+                    .state
+                    .rules
+                    .copy_effects()
+                    .get(member)
+                    .map(|(id, _)| *id),
+            }
+        }
+        _ => source_facts.link_origin,
+    };
     let kind = StackKind::Activated {
         ability: stacked,
         borrowed,
@@ -765,7 +793,7 @@ fn announce_ability(
         source_facts: Some(source_facts),
         source_key,
         source_transforms: txn.current(object)?.transforms,
-        link_origin: linked_returns::origin(txn, object),
+        link_origin,
         ..StackInstance::ability(id, player, Some(object), kind)
     };
     txn.rules_mut().stack.push(entry);

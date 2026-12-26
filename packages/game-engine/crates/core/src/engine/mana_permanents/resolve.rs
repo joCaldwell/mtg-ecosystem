@@ -257,7 +257,15 @@ fn produce_mana_units(
     let origin = a
         .printed_origin(txn)?
         .ok_or("a quoted mana ability has no steps")?;
-    let body = replacement::body::of_mana_ability(txn, a.player, source, origin, then, last)?;
+    let body = replacement::body::of_mana_ability(
+        txn,
+        a.player,
+        source,
+        origin,
+        then,
+        last,
+        a.loan.as_ref().map(|loan| loan.chain()).unwrap_or_default(),
+    )?;
     replacement::body::queue(txn, [body])?;
     a.stage = ManaStage::Steps;
     txn.rules_mut().frame = Frame::ManaAbility {
@@ -675,10 +683,7 @@ fn revalidate_mana_departure(txn: &mut RulesTxn) -> Result<(), String> {
     let mut invalid = false;
     while let Frame::ManaAbility { activation: a } = f {
         invalid |= !txn.is_live(a.player)
-            || (a.paid.is_none()
-                && txn
-                    .validate_permanent_mana_costs(a.player, a.source, a.slot())
-                    .is_err())
+            || (a.paid.is_none() && txn.validate_open_mana_costs(a).is_err())
             || a.order.as_ref().is_some_and(|order| {
                 txn.bound_mana_payment(a, order)
                     .map_or(true, |payment| payment.orders(txn).is_empty())

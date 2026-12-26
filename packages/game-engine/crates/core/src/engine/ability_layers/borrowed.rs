@@ -100,6 +100,14 @@ fn distinguished(txn: &RulesTxn) -> BTreeSet<Vec<Hop>> {
         .ability_uses
         .iter()
         .map(|row| row.lenders.as_slice())
+        .chain(
+            rules
+                .battlefield_cards()
+                .iter()
+                .filter_map(|card| rules.objects.get(card))
+                .flat_map(|o| &o.choices)
+                .map(|row| row.lenders.as_slice()),
+        )
         .chain(rules.linked_exile.iter().map(|row| row.lenders.as_slice()))
         .chain(
             rules
@@ -222,6 +230,7 @@ fn borrowed<'a>(
             let separate = match ability {
                 GrantedRef::Activated(a) => {
                     a.limit().is_some()
+                        || a.modal.as_ref().is_some_and(|m| m.unchosen.is_some())
                         || mtg_contracts::kir::activated_apart(a).is_err()
                         || a.programs().any(|p| p.counts_its_uses())
                 }
