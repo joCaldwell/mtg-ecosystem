@@ -25,11 +25,12 @@ pub fn install_catalog_provider(provider: CatalogProvider) {
     let _ = PROVIDER.set(provider);
 }
 
-fn cache_slot(name: &str) -> &'static OnceLock<(Catalog, String)> {
-    static SLOTS: OnceLock<Mutex<BTreeMap<String, &'static OnceLock<(Catalog, String)>>>> =
-        OnceLock::new();
+type Slot = &'static OnceLock<(Catalog, String)>;
+
+fn cache_slot(name: &str) -> Slot {
+    static SLOTS: OnceLock<Mutex<BTreeMap<String, Slot>>> = OnceLock::new();
     let mut map = SLOTS.get_or_init(Default::default).lock().unwrap();
-    *map.entry(name.to_owned())
+    map.entry(name.to_owned())
         .or_insert_with(|| Box::leak(Box::new(OnceLock::new())))
 }
 
