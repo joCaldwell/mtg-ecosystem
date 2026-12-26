@@ -17,9 +17,9 @@ pub(in super::super) fn counted_operand(
     Ok(path)
 }
 
-/// CR 608.2h: place the snapshot immediately before the count. The
-/// original count and every dependent action now read the same pool.
-pub(in super::super) fn bind_counted(
+/// CR 608.2c, 608.2h: the original action and every dependent action
+/// read the same pool, captured before the first instruction.
+pub(crate) fn bind_snapshot(
     instructions: &mut Vec<Instruction>,
     base: usize,
     path: &str,
@@ -36,14 +36,20 @@ pub(in super::super) fn bind_counted(
         Node::Keep { node, .. } => &mut **node,
         node => node,
     };
-    let amount = match action {
-        Node::Do(Verb::Draw { amount, .. }) if path.ends_with("/forEach") => amount,
+    let set = match action {
+        Node::Do(Verb::Draw {
+            amount: kir::Amount::Count { set },
+            ..
+        }) if path.ends_with("/forEach") => set,
+        Node::Do(verb @ Verb::PutCounters { .. }) if path.ends_with("/on") => {
+            match verb.acted_set_mut() {
+                Some(set) => set,
+                None => return reject("placement_group"),
+            }
+        }
         // A roll encloses its whole table, so it binds locally.
         Node::BindObjects { var: id, .. } if *id == var => return Ok(()),
         _ => return reject("counted_producer"),
-    };
-    let kir::Amount::Count { set } = amount else {
-        return reject("counted_number");
     };
     let set = std::mem::replace(
         set,

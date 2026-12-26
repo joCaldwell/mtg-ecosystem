@@ -63,16 +63,45 @@ impl RulesTxn {
         static_damage_keys(self)
     }
 
-    /// CR 609.7a: each public object that `you` may choose as a source of
-    /// damage that is `filter`, with the departed incarnations of its card it
-    /// stands for: those the stack or a waiting effect still refers to.
-    #[inline]
+    /// CR 609.7a, 400.7: choose each source by its own incarnation.
     pub(super) fn damage_sources(
         &self,
         filter: &Pred,
         you: PlayerId,
-    ) -> Result<BTreeMap<ObjectId, Vec<ObjectId>>, String> {
+    ) -> Result<Vec<ObjectId>, String> {
         damage_sources(self, filter, you)
+    }
+
+    /// CR 113.7a, 608.2h: only facts of the old, publicly named object.
+    pub(super) fn departed_source(&self, id: ObjectId) -> Option<&ObjectBefore> {
+        last_known::departed(self, id)
+            .or_else(|| {
+                self.state.rules.stack.iter().find_map(|entry| {
+                    entry
+                        .source_facts
+                        .as_ref()
+                        .filter(|facts| facts.object == id)
+                        .or_else(|| {
+                            let StackKind::Triggered {
+                                binding, witness, ..
+                            } = &entry.kind
+                            else {
+                                return None;
+                            };
+                            binding
+                                .named_sources(witness)
+                                .find_map(|(object, facts)| facts.filter(|_| object == id))
+                        })
+                })
+            })
+            .or_else(|| {
+                resolution_triggers::named_objects(self)
+                    .find_map(|(object, facts)| facts.filter(|_| object == id))
+            })
+            .filter(|facts| {
+                !matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. })
+                    && facts.exiled_face_down.is_none()
+            })
     }
 
     /// CR 615.12: a live static says this damage can't be prevented.
@@ -206,16 +235,12 @@ impl<'a> crate::query::TryObjectFacts for Dealer<'a> {
     }
 }
 
-fn damage_sources(
-    txn: &RulesTxn,
-    filter: &Pred,
-    you: PlayerId,
-) -> Result<BTreeMap<ObjectId, Vec<ObjectId>>, String> {
+fn damage_sources(txn: &RulesTxn, filter: &Pred, you: PlayerId) -> Result<Vec<ObjectId>, String> {
     let rules = &txn.state.rules;
     let matches = |facts: &ObjectBefore| {
         filter.is_empty() || { damage_fact_matches(txn, filter, you, None, facts) }
     };
-    let mut sources: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+    let mut sources = BTreeSet::new();
     for card in rules.objects.outside_libraries() {
         let Some(object) = rules.objects.get(card) else {
             continue;
@@ -227,45 +252,38 @@ fn damage_sources(
             _ => false,
         };
         if offered && matches(&txn.current_source_facts(object.id)?) {
-            sources.insert(object.id, vec![]);
+            sources.insert(object.id);
         }
     }
     // What the stack, a waiting effect or a delayed trigger refers to.
-    let mut named: BTreeMap<ObjectId, Option<&ObjectBefore>> = BTreeMap::new();
+    let mut named = BTreeSet::new();
     for entry in &rules.stack {
-        named.extend(entry.targets.objects().map(|id| (id, None)));
-        if let Some(source) = entry.source {
-            named.insert(source, entry.source_facts.as_ref());
+        named.extend(entry.targets.objects());
+        named.extend(entry.source);
+        if let StackKind::Triggered {
+            binding, witness, ..
+        } = &entry.kind
+        {
+            named.extend(binding.named_sources(witness).map(|(id, _)| id));
         }
     }
     for effect in &rules.effects {
         if let ResolvedEffectKind::Replacement { bound, .. } = &effect.kind {
-            named.extend(bound.objects().into_iter().map(|id| (id, None)));
+            named.extend(bound.objects());
         }
     }
-    named.extend(resolution_triggers::named_objects(txn));
-    for (id, kept) in named {
+    named.extend(resolution_triggers::named_objects(txn).map(|(id, _)| id));
+    for id in named {
         if let Ok(facts) = txn.current_source_facts(id) {
             let hidden = matches!(facts.zone, Zone::Hand { .. } | Zone::Library { .. });
             if !hidden && !txn.is_face_down(id) && matches(&facts) {
-                sources.entry(id).or_default();
+                sources.insert(id);
             }
-            continue;
-        }
-        let Some(facts) = kept.or_else(|| last_known::departed(txn, id)) else {
-            continue;
-        };
-        let card = rules.objects.get(&id.card).filter(|card| match card.zone {
-            Zone::Hand { .. } | Zone::Library { .. } => false,
-            _ => !txn.is_face_down(card.id),
-        });
-        if let Some(card) = card
-            && matches(facts)
-        {
-            sources.entry(card.id).or_default().push(id);
+        } else if txn.departed_source(id).is_some_and(matches) {
+            sources.insert(id);
         }
     }
-    Ok(sources)
+    Ok(sources.into_iter().collect())
 }
 
 /// What a damage effect reads besides what every replacement does.

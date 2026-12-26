@@ -19,6 +19,8 @@ pub(in crate::engine) use reads::{AmountRead, ObjectRead, PaymentReads, StackBou
 pub(in crate::engine) mod table_events;
 pub(in crate::engine) use handles::HandleId;
 pub type StoredObjectHandle = HandleId<b'o'>;
+/// Public aliases for old objects that an open choice still names.
+pub(in crate::engine) type DepartedOffers = BTreeMap<ObjectId, Seats<Option<StoredObjectHandle>>>;
 pub mod permitted_history;
 mod reuse;
 mod static_rows;

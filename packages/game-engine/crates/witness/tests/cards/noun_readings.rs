@@ -11,6 +11,16 @@ const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 fn numbers_and_things_done_this_turn() {
     run_cases(&[
         (
+            "Hoshi sees Human, Scientist and C'tan",
+            &[
+                record!(witness_only "39426cd1-8c0d-4ec6-8747-f0693080f8f2"),
+                record!(witness_only "eedd5a17-d0fe-4a13-8f2c-f343bfa43f92"),
+            ],
+            "any; 0H Hoshi Sato, Exolinguist; 0B Island*5; 0B Shard of the Nightbringer; libs Forest*8",
+            "play 0 pay=1..=5 prio; to_choice",
+            "offer_count=3",
+        ),
+        (
             "CR 608.2i: a creature that neither attacked nor entered this turn grows",
             &[
                 record!("992ddd9f-e0db-4383-909c-6dacca41d188"),

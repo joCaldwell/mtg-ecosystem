@@ -187,6 +187,8 @@ fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
     const SQUIRE: &str = record!("7d079c78-b2a9-444f-ab54-c61c041baa6d");
     const SWANS: &str = record!("b187aeeb-5cf5-4b73-a3ef-f39188d2ba33");
     const INKSHIELD: &str = record!("da93264e-4e04-401a-9809-e4e1056cf604");
+    const UNSUMMON: &str = record!("837182db-1bf3-4a2c-bd01-1af9d9873561");
+    const SORCERER: &str = record!(witness_only "5e961d15-5972-4e4b-9385-1cd7cd7c6bbe");
     const PALM: &str = record!("dc5dffc8-fac5-4956-bac4-1ad2cc16f6be");
     const CHAINWHIRLER: &str = record!("0342b085-be20-475a-bc38-59b9cb6012e8");
     run_cases(&[
@@ -238,6 +240,67 @@ fn created_preventions_and_redirections_do_the_rest_of_their_effect() {
             "0B Grizzly Bears; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
             "atk 0->1; pass; play 1 pay=2,3 prio; to_choice; pickc 0; settle; blk -; to Main2",
             "life 1=40; life 0=38",
+        ),
+        (
+            "the pending ability still names its source after a return to hand",
+            &[SORCERER, PALM, UNSUMMON],
+            "any; 0B Prodigal Sorcerer; 0H Unsummon; 0B Island; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "act 0; t p1; pass; play 3 pay=4,5 prio; pass 3; play 1 t=0 pay=2 prio; to_choice; chk seen 1,0=0; recover; pick 0; settle_stack",
+            "life 1=40; life 0=39",
+        ),
+        (
+            "choosing the returned permanent leaves the old ability's damage alone",
+            &[
+                SORCERER,
+                PALM,
+                record!("6879f5ce-7a1b-4606-bad1-885779b0d456"),
+            ],
+            "any; 0B Prodigal Sorcerer; 0H Cloudshift; 0B Plains; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "act 0; t p1; pass; play 3 pay=4,5 prio; pass 3; play 1 t=0 pay=2 prio; to_choice; chk offer_count=6; pickc 0; settle_stack",
+            "life 1=39; life 0=40",
+        ),
+        (
+            "the entering creature named by a trigger can be chosen after it leaves",
+            &[
+                PALM,
+                record!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583"),
+                UNSUMMON,
+            ],
+            "any; 0B Warstorm Surge; 0H Grizzly Bears; 0H Unsummon; 0B Forest*2; 0B Island; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*6",
+            "play 1 pay=3,4 prio; choice; t p1; pass; play 6 pay=7,8 prio; pass 3; play 2 t=1 pay=5 prio; to_choice; chk seen 1,0=0; recover; chk offer_count=8; pick 7; settle_stack",
+            "life 1=40; life 0=38",
+        ),
+        (
+            "a death trigger and a payment name the same sacrificed creature",
+            &[
+                PALM,
+                record!("24227761-b50e-4b9e-93a2-e82d053b3e3d"),
+                record!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"),
+            ],
+            "any; 0H Fling; 0B Grizzly Bears; 0B Stalking Vengeance; 0B Mountain*2; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Island*8",
+            "cast 0; t p2; pay 3,4; pickc 1; choice; t p1; pass; play 5 pay=6,7 prio; to_choice; recover; pick 0; settle_stack",
+            "life 1=40; life 0=38; life 2=38",
+        ),
+        (
+            "a departed attacker remains named by the attack trigger",
+            &[
+                PALM,
+                record!(witness_only "2f959c67-2b0b-4ba8-a8aa-90c25a3806ec"),
+                UNSUMMON,
+            ],
+            "any; 0B Angelic Guardian; 0B Grizzly Bears; 0H Unsummon; 0B Island; 1H Deflecting Palm; 1B Mountain; 1B Plains; libs Forest*8",
+            "atk 0->1,1->1; pass; play 4 pay=5,6 prio; pass 3; play 2 t=1 pay=3 prio; to_choice; recover",
+            "seen 1,0=0; offer_count=6",
+        ),
+        (
+            "only the creature cards in the matched mill group are named",
+            &[
+                PALM,
+                record!(witness_only "df8e0d1b-b47c-4807-9c9b-84dcec835254"),
+            ],
+            "any; 0B Colossal Grave-Reaver; 1H Deflecting Palm; 1B Mountain; 1B Plains; 0L Grizzly Bears; 0L Forest; 0L Llanowar Elves; libs Forest*8",
+            "atk 0->1; pass 4; pass; play 1 pay=2,3 prio; to_choice; recover",
+            "offer_count=6",
         ),
         (
             "beside Inkshield it is a choice only for the hit both can stop",

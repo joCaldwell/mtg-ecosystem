@@ -166,7 +166,7 @@ impl Walk<'_, '_> {
                 [change]
                     if change.grants_unquoted()
                         && self.counted_permanents(what)
-                        && *until == Until::EndOfTurn =>
+                        && matches!(until, Until::EndOfTurn | Until::ControllerNextTurn) =>
                 {
                     Ok(Tiers::EXECUTES)
                 }

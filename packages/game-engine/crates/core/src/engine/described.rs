@@ -324,6 +324,19 @@ impl<'a> Binder<'a> {
     ) -> Result<Option<Tri>, String> {
         Ok(match atom {
             Atom::Targets { things, only } => Some(self.targets(txn, entry, things, *only)?.into()),
+            // CR 113.7, 726.2, 727.2: inherent rule triggers have no
+            // source. An emblem, by contrast, is a colorless source (114.3).
+            Atom::From { .. }
+                if matches!(
+                    entry.kind,
+                    StackKind::Triggered {
+                        ability: EffectiveTriggerAbility::Rule { .. },
+                        ..
+                    }
+                ) =>
+            {
+                Some(Tri::No)
+            }
             // CR 113.7a: the source now, or as it last existed.
             Atom::From { source } => {
                 let source =

@@ -10,7 +10,7 @@ use crate::engine::{
     EffectiveTriggerAbility, FaceDownKind, FaceUpRoute, Flag, Frame, GainedAbilityLocation,
     HandExiled, KeywordAbility, ManaAbilityIdentity, ManaCost, ObjectHandle, PlayerId, Quantity,
     ReplacementKey, ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
-    VisibleDamageEffectCandidate, ability_layers, face_down, last_known, replacement, rooms,
+    VisibleDamageEffectCandidate, ability_layers, face_down, replacement, rooms,
 };
 use crate::engine::{StaticKey, StaticSource};
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
@@ -577,9 +577,9 @@ pub(super) fn candidate_label(
                 && let Some(facts) = txn
                     .departed_offers()
                     .unwrap_or_default()
-                    .iter()
-                    .find(|row| txn.handle_for(viewer, row.object).as_ref() == Ok(object))
-                    .and_then(|row| last_known::departed(txn, row.object))
+                    .keys()
+                    .find(|id| txn.handle_for(viewer, **id).as_ref() == Ok(object))
+                    .and_then(|id| txn.departed_source(*id))
             {
                 return departed_label(txn, facts);
             }

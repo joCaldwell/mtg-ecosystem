@@ -12,6 +12,7 @@ use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 /// An earlier step whose objects a mention names.
 pub(super) struct Earlier {
     at: At,
+    selection: Option<String>,
     supply: kir::Supply,
     /// Whether the step put or made its objects where they are.
     made: bool,
@@ -72,6 +73,7 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
         let (index, left) = steps.iter().find_map(taken)?;
         return Some(Earlier {
             at: At::Creator(index),
+            selection: None,
             supply: left.supply,
             made: left.made,
             linked: left.linked,
@@ -85,6 +87,10 @@ pub(super) fn step(cx: &StepCx<'_>, result: &Past) -> Option<Earlier> {
         linked: copies_linked(node),
         owner: library_owner(node).cloned(),
         at: At::Own(index),
+        selection: match result {
+            Past::Picked(path) => Some(path.clone()),
+            _ => None,
+        },
         made: makes(node, &supply),
         supply,
     })
@@ -497,6 +503,7 @@ pub(super) fn mover(cx: &StepCx<'_>, named: Ref, end: usize) -> Result<Option<Ea
     let supply = supply(&cx.program.instructions, start + at).ok_or_else(gone)?;
     Ok(Some(Earlier {
         at: At::Own(start + at),
+        selection: None,
         made: supply.enters(),
         supply,
         linked: false,
@@ -527,6 +534,26 @@ pub(super) fn recipients(
 pub(super) fn acted(cx: &mut StepCx<'_>, found: &Earlier) -> Result<SetExpr, Failure> {
     if found.supply.home == kir::Home::Hidden {
         return Err(operand("object", "step_result_hidden"));
+    }
+    // CR 608.2c, 614.6: "those creatures" names the described group
+    // even if no counters were placed. "This way" still reads the result.
+    if let Some(path) = &found.selection
+        && let Some(verb @ Verb::PutCounters { .. }) = found.verb(cx)
+        && matches!(
+            verb.acted_set(),
+            Some(SetExpr::Matching {
+                zone: kir::ZoneExpr::Battlefield,
+                ..
+            })
+        )
+    {
+        let id = cx
+            .vars
+            .named(path)
+            .unwrap_or_else(|| cx.vars.bind_named(path).hold());
+        return Ok(SetExpr::Pool {
+            pool: Ref::BoundVar { id },
+        });
     }
     let id = found.name(cx);
     Ok(found.supply.live(id).expect("found in a public place"))
