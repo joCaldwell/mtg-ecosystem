@@ -1,5 +1,5 @@
 import { canonicalizeNamePunctuation, type CardNameCatalog } from "../card-names.ts";
-import { catalogLiteralSpans, normalizeOracleText, shortNameForm } from "../normalize.ts";
+import { catalogLiteralSpans, normalizeOracleText, shortNameForms } from "../normalize.ts";
 import { namesLegendaryCharacter, pronounReplacement, sourcePronounRole } from "../source-pronouns.ts";
 import type { Edit } from "./schema.ts";
 import { isBalancedParenthetical, replayEdits, Utf8Index, type MappedNormalization } from "./text.ts";
@@ -46,7 +46,7 @@ export function replayNormalizationEdits(
     throw new Error("Generated literal quote metadata disagrees with the original spelling");
   const name = cardName ? canonicalizeNamePunctuation(cardName) : "";
   const article = name.startsWith("The ") ? `the ${name.slice(4)}` : undefined;
-  const short = name ? shortNameForm(name, typeLine) : undefined;
+  const short = name ? shortNameForms(name, typeLine) : [];
   const catalogSpans = new Map<number, ReturnType<typeof catalogLiteralSpans>[number] & { byteEnd: number }>();
   const literals = catalog ? catalogLiteralSpans(canonicalizeNamePunctuation(text), catalog) : [];
   if (literals.length) {
@@ -65,9 +65,9 @@ export function replayNormalizationEdits(
         return gapReplacement(original, edit, printed);
       case "self-name": {
         const before = original.toString("utf8", 0, start), after = original.toString("utf8", end);
-        const spelling = edit.form === "full" ? name : edit.form === "article" ? article
-          : short?.[1] === edit.form ? short[0] : undefined;
-        if (!spelling || canonical !== spelling ||
+        const spelled = edit.form === "full" ? canonical === name : edit.form === "article" ? canonical === article
+          : short.some(([spelling, form]) => form === edit.form && spelling === canonical);
+        if (!canonical || !spelled ||
             /[\p{L}\p{M}\p{N}_]$/u.test(before) || /^[\p{L}\p{M}\p{N}_]/u.test(after) ||
             /\bnamed\s+"?$/i.test(prefix)) throw invalid();
         return "~";

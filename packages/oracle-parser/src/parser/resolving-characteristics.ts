@@ -7,7 +7,7 @@ import { carryPrintedOrigin } from '../printed/capture.ts';
 import type { Amount, Color, Effect, GainedAbility, ObjectRef, ResolvingCharacteristicModifier, SubtypeFamily, TypeChange } from '../ast.ts';
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from '../vocab.ts';
 import { Cursor } from './cursor.ts';
-import { characteristicSubtypeFamily, parseCharacteristicModifiers, parseStaticBasePt } from './characteristics.ts';
+import { characteristicSubtypeFamily, parseAbilitiesAfterStats, parseCharacteristicModifiers, parseStaticBasePt } from './characteristics.ts';
 import { parseValueChoice } from './choices.ts';
 import { parseAmount, parseDuration, parseEqualTo, parseObjectRef, parsePossessiveObject } from './refs.ts';
 
@@ -384,6 +384,8 @@ export function parseResolvingCharacteristics(c: Cursor, previous: ObjectRef | u
             if (stats) return null;
             stats = pt;
             if (!hadBase || pt.power.amount !== 'fixed' || pt.toughness.amount !== 'fixed') advanced = true;
+            const listed = parseAbilitiesAfterStats(c, parseAbilities);
+            if (listed) { (abilities ??= []).push(...listed); advanced = true; }
             return true;
           }
           const typeAt = c.pos;

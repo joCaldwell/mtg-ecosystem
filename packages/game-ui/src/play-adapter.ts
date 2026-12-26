@@ -47,6 +47,9 @@ export interface PlayCandidate {
   readonly label: string;
   /** The word on a seat's chip, such as "Attack"; `label` stays its title. */
   readonly short?: string;
+  /** On a player: a click anywhere on their card chooses it, such as a player
+   * to attack; otherwise only the card's button does, and the card shows their board. */
+  readonly surface?: boolean;
   /** Already chosen in the answer being built. */
   readonly picked?: boolean;
   /** How many of the host's choices this handle holds, such as two triggers
@@ -154,6 +157,9 @@ export interface PlayAdapter {
   /** The candidates are only what the viewer may do now, not a decision the
    * host asks for: a player's chip neither counts them nor lights for them. */
   readonly optional?: boolean;
+  /** A question waits for the viewer's answer: a click on a player whose board
+   * already shows keeps it there. Off at plain priority and while attacking. */
+  readonly deciding?: boolean;
   /** `'menu'`: the card's choices open in its menu, at the card. `group` is
    * the stack clicked. */
   choose?(id: string, group?: readonly string[]): void | 'menu';
