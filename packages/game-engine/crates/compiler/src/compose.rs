@@ -35,7 +35,7 @@ mod fuse;
 mod gated;
 pub(crate) mod inspection;
 pub(crate) mod keywords;
-pub(crate) mod linked_exile;
+pub(crate) mod links;
 mod mana_steps;
 pub(crate) mod meanings;
 mod modal;
@@ -104,10 +104,20 @@ pub(crate) fn attachment_subtype(kind: ast::ObjectRefVariant29Ref) -> &'static s
 
 /// CR 301.5, 303.4: a static's "equipped" names an Equipment's host and
 /// "enchanted" an Aura's. The lowered scope reads only the source's
-/// attachment, so a printed word that names the other kind is rejected.
+/// attachment, so a printed word that names the other kind is rejected. In a
+/// quote it names the host of whatever has the ability (CR 113.10a).
 fn attachment_words(card: &Card<'_>, ability: &ast::Ability) -> Result<(), Failure> {
     let mut mismatched = false;
-    ability.visit_operands(|_, node| {
+    let mut quote: Option<String> = None;
+    ability.visit_operands(|path, node| {
+        if (quote.as_ref()).is_some_and(|quote| path.starts_with(&**quote)) {
+            return;
+        }
+        if let ast::AbilityNode::Ability(_) = node
+            && !path.is_empty()
+        {
+            quote = Some(format!("{path}/"));
+        }
         if let ast::AbilityNode::Object(ast::ObjectRef::Variant29(host)) = node {
             let printed = attachment_subtype(host.r#ref);
             mismatched |= !card.subtypes.iter().any(|s| s == printed)

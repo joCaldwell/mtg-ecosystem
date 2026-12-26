@@ -284,6 +284,8 @@ impl Resolving {
 /// one proposed before it has an entry, or a copy not yet placed.
 pub(super) struct Targeting<'a> {
     pub controller: PlayerId,
+    /// Whether it is a spell, not an ability.
+    pub spell: bool,
     /// The characteristics protection and the description read; `None` when
     /// they cannot be read, and then no object is a legal target.
     pub characteristics: Option<Cow<'a, Characteristics>>,
@@ -301,6 +303,7 @@ impl<'a> Targeting<'a> {
     pub(super) fn entry(txn: &'a RulesTxn, entry: &'a StackInstance) -> Self {
         Self {
             controller: entry.controller,
+            spell: entry.kind.is_spell(),
             characteristics: txn.targeting_characteristics(entry).ok(),
             source: entry.source,
             owner: None,
@@ -318,15 +321,17 @@ impl<'a> Targeting<'a> {
         }
     }
 
-    /// A spell or ability `player` may announce.
+    /// A `spell`, or an ability, `player` may announce.
     pub(super) fn proposed(
         player: PlayerId,
+        spell: bool,
         characteristics: &'a Characteristics,
         source: Option<ObjectId>,
         entry: Option<&'a StackInstance>,
     ) -> Self {
         Self {
             controller: player,
+            spell,
             characteristics: Some(Cow::Borrowed(characteristics)),
             source,
             owner: None,
@@ -372,7 +377,13 @@ impl RulesTxn {
         match *target {
             Candidate::Player { player } => Ok(self.player_target_named(by, spec, player)?
                 && self.is_live(player)
-                && self.player_targetable_by(player, by.controller)?),
+                && self.player_targetable_by(player, by.controller)?
+                && by
+                    .characteristics
+                    .as_deref()
+                    .map(|source| self.player_protected_from(player, source, by.controller, None))
+                    .transpose()?
+                    == Some(false)),
             Candidate::Object { object } => self.object_target_legal(by, spec, object, pick),
             Candidate::Stack { stack } => Ok(by.itself != Some(stack)
                 && (self.state.rules.stack.iter())
@@ -477,7 +488,13 @@ impl RulesTxn {
                 Some(top),
             );
         }
-        let by = Targeting::proposed(top.controller, &source, top.source, Some(top));
+        let by = Targeting::proposed(
+            top.controller,
+            top.kind.is_spell(),
+            &source,
+            top.source,
+            Some(top),
+        );
         self.has_required_targets(self.program_for(top)?, &by)
     }
 

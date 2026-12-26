@@ -11,9 +11,10 @@ use crate::engine::{
     ResolvedEffect, ResolvedEffectKind, RulesTxn, StackInstance, StaticEffect, Zone, attachments,
     cast_uses, described::Binder, effects, proposals, tokens,
 };
+use crate::engine::{HeldStatic, StaticKey, StaticSource};
 use mtg_contracts::kir::{
-    CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred, SetExpr,
-    StaticRule, Then, UsesPer, ZoneExpr,
+    CastBy, Follows, Permit, PermitHolder, PlayAction, PlayPrice, PlayerExpr, Pred, Rule, SetExpr,
+    Then, UsesPer, ZoneExpr,
 };
 use mtg_contracts::{HandExiled, Quantity};
 use mtg_view::Under;
@@ -119,10 +120,14 @@ impl<'a> Leave<'a> {
         let PlayPermissionId::Static { source, .. } = id else {
             return None;
         };
+        let named = match source {
+            StaticSource::Object(source) => std::slice::from_ref(source),
+            StaticSource::Emblem(_) => &[],
+        };
         let own = permit.cards == SetExpr::source();
         Some(Self {
-            named: own.then(|| std::slice::from_ref(source)),
-            source: Some(*source),
+            named: own.then_some(named),
+            source: source.object(),
             ..Self::named(id.clone(), Cow::Borrowed(permit), &[], you)
         })
     }
@@ -185,7 +190,7 @@ impl<'a> Leave<'a> {
     fn holder(&self) -> effects::Holder<'_> {
         let holder = match &self.id {
             PlayPermissionId::Static { source, kept, .. } => {
-                effects::Holder::permission(self.you, *source, Kept::all(kept))
+                effects::Holder::permission(self.you, source.object(), Kept::all(kept))
             }
             _ => effects::Holder::resolved(self.you),
         };
@@ -423,36 +428,30 @@ pub(super) fn routes(
     let local = (0..)
         .zip(local)
         .filter(|(_, ability)| Some(ability.functioning_zone) == zone)
-        .map(|(index, ability)| (object, None, index, &ability.effect));
+        .map(|(index, ability)| HeldStatic {
+            key: StaticKey::printed(object.id, index),
+            maker: object.into(),
+            time: 0,
+            ability,
+        });
     // CR 305.2a: a graveyard land play uses a land play like any other.
-    let battlefield = match statics_open(txn, object.zone) {
-        true => txn.battlefield_statics_keyed(None)?,
+    let held = match statics_open(txn, object.zone) {
+        true => txn.held_statics(None)?,
         false => Vec::new(),
-    }
-    .into_iter()
-    .map(|(source, key, effect)| (source, Some(key.index), key.index, effect));
-    for (source, live, index, effect) in local.chain(battlefield) {
-        let StaticEffect::Rule {
-            rule: StaticRule::Permit(permit),
-            condition,
-        } = effect
-        else {
+    };
+    for held in local.chain(held) {
+        let Some((Rule::Permit(permit), condition)) = held.rule() else {
             continue;
         };
         // CR 611.3a: the permission is read live at each offer; the
-        // id fixes the key only once a cast is proposed with it.
-        let (key, ability) = match live {
-            Some(index) => txn.static_origin(source.id, index)?,
-            None => (txn.values_key(source.id)?, index),
-        };
+        // id fixes the text only once a cast is proposed with it.
         let id = PlayPermissionId::Static {
-            source: source.id,
-            key,
-            ability,
-            kept: txn.kept(source).rows(),
+            source: held.key.source,
+            of: txn.static_origin(held.key)?,
+            kept: txn.kept(held.maker).rows(),
         };
-        if let Some(leave) = Leave::of_static(&id, permit, source.controller)
-            && txn.rule_holds(source, condition.as_ref())?
+        if let Some(leave) = Leave::of_static(&id, permit, held.maker.you())
+            && txn.rule_holds(held.maker, condition)?
         {
             add(leave)?;
         }
@@ -535,16 +534,13 @@ pub(in crate::engine) fn land_permission_source(
 /// CR 113.7a, 611.2-3: what a static ability or a resolved effect permits.
 pub(super) fn permit<'a>(txn: &'a RulesTxn, id: &PlayPermissionId) -> Option<&'a Permit> {
     match id {
-        PlayPermissionId::Static { key, ability, .. } => {
-            let face = txn.face_definition(*key).ok()?;
-            match &face.static_abilities.get(*ability as usize)?.effect {
-                StaticEffect::Rule {
-                    rule: StaticRule::Permit(permit),
-                    ..
-                } => Some(permit),
-                _ => None,
-            }
-        }
+        PlayPermissionId::Static { of, .. } => match &txn.static_text(of).ok()?.effect {
+            StaticEffect::Rule {
+                rule: Rule::Permit(permit),
+                ..
+            } => Some(permit),
+            _ => None,
+        },
         PlayPermissionId::Resolved(id) => {
             let effect = (txn.state.rules.effects.iter()).find(|effect| effect.id == *id)?;
             match &effect.kind {
@@ -621,7 +617,7 @@ pub(in crate::engine) fn permission_costs(
                 }
                 _ => None,
             })
-            .filter_map(|change| LockedChange::installed(txn.seating(), origin, change))
+            .map(|change| LockedChange::installed(txn.seating(), origin, change))
             .collect()
     })
 }
@@ -885,7 +881,11 @@ pub(super) fn valid_stack_play_permission(
         PlayPermissionId::Static { source, kept, .. } => {
             // CR 601.2e-g: check the choice against the same incarnation
             // while it remains. A top-card grant survives its source leaving.
-            let grantor = txn.current(*source).ok();
+            let grantor = (source.object()).and_then(|source| txn.current(source).ok());
+            let there = match source {
+                StaticSource::Object(_) => grantor.is_some(),
+                StaticSource::Emblem(timestamp) => txn.emblem(*timestamp).is_ok(),
+            };
             if grantor.is_some_and(|object| txn.kept(object).rows() != *kept) {
                 return Ok(false);
             }
@@ -904,7 +904,7 @@ pub(super) fn valid_stack_play_permission(
                 })
                 .filter(|leave| {
                     let top = matches!(leave.permit.live_zone(), Some(ZoneExpr::Library { .. }));
-                    grantor.is_some()
+                    there
                         || leave.permit.spell.is_empty()
                         || entry.payment.lock.is_some()
                         || txn.stack_entry_complete(entry)
@@ -1045,7 +1045,7 @@ pub(in crate::engine) fn grant_routes(
     let mut ways = Vec::<(Option<ObjectId>, &Route, _)>::new();
     for (route, terms) in &grants {
         let source = match &route.id {
-            PlayPermissionId::Static { source, .. } if route.limited || mixed => Some(*source),
+            PlayPermissionId::Static { source, .. } if route.limited || mixed => source.object(),
             PlayPermissionId::Resolved(_) | PlayPermissionId::Exile(_)
                 if has_unnamed_printed && txn.permission_cost(&route.id).is_some() =>
             {
@@ -1107,9 +1107,11 @@ pub(in crate::engine) fn permission_oracle_id(
     spell: Option<CardId>,
 ) -> Option<String> {
     let (source, key) = match permission? {
-        PlayPermissionId::Static { source, key, .. } if !txn.is_face_down(*source) => {
-            (*source, *key)
-        }
+        PlayPermissionId::Static { source, of, .. } => match *source {
+            StaticSource::Object(source) if txn.is_face_down(source) => return None,
+            StaticSource::Object(source) => (source, of.key),
+            StaticSource::Emblem(_) => return txn.key_oracle_id(of.key).ok().flatten(),
+        },
         // CR 113.7a: a resolved grant names the face whose program made it.
         PlayPermissionId::Resolved(id) => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;

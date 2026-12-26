@@ -450,9 +450,9 @@ pub struct ObjectBefore {
     /// CR 702.30a: `Object::control_upkeeps` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_upkeeps: Option<u64>,
-    /// CR 702.109a: `Object::entry_haste` as last known.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub entry_haste: bool,
+    /// CR 614.1c: `Object::entered_with` as last known.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub entered_with: BTreeSet<KeywordAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<Keyword>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -587,7 +587,7 @@ impl ObjectBefore {
             battlefield_entry_turn,
             battlefield_entry_timestamp,
             control_upkeeps,
-            entry_haste,
+            entered_with,
             // Derived from the definition and layers, not stored on `Object`.
             keywords: _,
             deathtouch_damage,
@@ -639,7 +639,7 @@ impl ObjectBefore {
             reconfigured,
             marked_damage,
             deathtouch_damage,
-            entry_haste,
+            entered_with,
             attack_ready,
             id: object,
             controller,
@@ -807,7 +807,6 @@ impl CommittedBatch {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FactKey {
-    ManaAbilityUse(CardId),
     ActivationUse(CardId),
     TokenAllocation,
     Stack(StackId),
@@ -1295,34 +1294,21 @@ fn access(
     // are independent for distinct sources; turn entry clears the current set.
     let keys: Vec<_> = match event {
         ProposedEvent::Move { object, .. } | ProposedEvent::LeaveGame { object, .. } => {
-            vec![
-                FactKey::ManaAbilityUse(object.card),
-                FactKey::ActivationUse(object.card),
-            ]
+            vec![FactKey::ActivationUse(object.card)]
         }
         ProposedEvent::ReverseManaActivation { receipt } => {
-            let mut keys = vec![FactKey::ManaAbilityUse(receipt.source.object.card)];
+            let mut keys = vec![FactKey::ActivationUse(receipt.source.object.card)];
             if let Some(paid) = &receipt.chosen_sacrifice {
-                keys.extend([
-                    FactKey::ManaAbilityUse(paid.object.card),
-                    FactKey::ActivationUse(paid.object.card),
-                ]);
+                keys.push(FactKey::ActivationUse(paid.object.card));
             }
             keys
         }
         ProposedEvent::TurnTransition { .. } => game
             .state
             .rules
-            .mana_ability_uses
+            .activation_uses
             .iter()
-            .map(|k| FactKey::ManaAbilityUse(k.source.card))
-            .chain(
-                game.state
-                    .rules
-                    .activation_uses
-                    .iter()
-                    .map(|k| FactKey::ActivationUse(k.source.card)),
-            )
+            .map(|k| FactKey::ActivationUse(k.source.card))
             .collect(),
         _ => vec![],
     };

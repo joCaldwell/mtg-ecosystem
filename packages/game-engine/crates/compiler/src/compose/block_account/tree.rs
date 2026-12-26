@@ -27,6 +27,23 @@ pub(super) fn kept_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     };
     let mut choices = vec![];
     for (block, ability) in abilities.iter().enumerate() {
+        // CR 607.1: a departure trigger can refer to the player
+        // affected by this permanent's arrival.
+        if let ast::Ability::Triggered(triggered) = ability
+            && matches!(&*triggered.trigger, ast::Trigger::Enters(entry) if matches!(&*entry.what, ast::ObjectRef::This(_)))
+        {
+            ability.visit_operands(|path, node| {
+                if let ast::AbilityNode::Player(ast::PlayerRef::TargetPlayer(_)) = node
+                    && let Some(step) = path.strip_suffix("/who")
+                {
+                    choices.push(Choice {
+                        block,
+                        step: step.to_owned(),
+                        category: "affected-player".into(),
+                    });
+                }
+            });
+        }
         if match ability {
             ast::Ability::Static(ability) => entry(&ability.effect),
             ast::Ability::Triggered(ability) => crate::rules::kept_by_trigger(ability).is_some(),
@@ -265,6 +282,7 @@ pub(super) fn enters_replacement(effect: &ast::StaticEffect) -> bool {
         ast::StaticEffect::AsEnters(_)
             | ast::StaticEffect::EntersPrepared(_)
             | ast::StaticEffect::EntersTapped(_)
+            | ast::StaticEffect::EntersWithAbilities(_)
             | ast::StaticEffect::EntersWithCounterChoice(_)
             | ast::StaticEffect::EntersWithCounters(_)
             | ast::StaticEffect::EntryChoice(_)

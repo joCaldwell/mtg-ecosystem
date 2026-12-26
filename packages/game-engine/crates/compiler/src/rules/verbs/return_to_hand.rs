@@ -48,6 +48,12 @@ pub(super) fn lower(
             .ok_or_else(|| step("return-to-hand", "mover_selection"));
     }
     let to = to.as_str();
+    if to == "owner"
+        && from.is_none()
+        && let Some(moved) = selection::earlier_cards(cx, what, |_, _| Ok(Destination::OwnerHand))?
+    {
+        return Ok(moved);
+    }
     if to == "your"
         && from.is_none()
         && let Some(moved) = selection::earlier_cards(cx, what, |_, owner| {
@@ -127,7 +133,7 @@ pub(super) fn lower(
     }
     let what = what.as_ref();
     // CR 607.2a, 400.3: the cards linked to the source.
-    if let Some(cards) = crate::compose::linked_exile::cards(what) {
+    if let Some(cards) = crate::compose::links::cards(what) {
         let what = named::linked(cx, cards)?;
         return Ok(cx.act(Verb::Move {
             what,

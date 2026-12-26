@@ -81,7 +81,14 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         about: Vec<O>,
     },
+    /// CR 309.4c: the room that triggered, even after the dungeon has left.
+    Room {
+        dungeon: String,
+        room: String,
+        label: String,
+    },
     Rule {
+        name: String,
         label: String,
         /// CR 726–727: the designation whose inherent ability triggered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,38 +101,48 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
 }
 
 impl<O, E> VisibleTriggerAbility<O, E> {
+    /// Public title for a room or inherent rule, separate from its effect.
+    pub fn trigger_name(&self) -> Option<String> {
+        match self {
+            Self::Room { dungeon, room, .. } => Some(format!("{room} — {dungeon}")),
+            Self::Rule { name, .. } => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     pub fn map_handles<T, F>(
         self,
-        convert: impl FnMut(O) -> T,
+        mut convert: impl FnMut(O) -> T,
         effect: impl FnOnce(E) -> F,
     ) -> VisibleTriggerAbility<T, F> {
         match self {
             Self::Gained { ability } => VisibleTriggerAbility::Gained { ability },
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
-            Self::Granted {
-                grant:
-                    GrantedAbilityId::Effect {
-                        effect: id,
-                        step,
-                        change,
-                    },
-                installer,
-            } => VisibleTriggerAbility::Granted {
-                grant: GrantedAbilityId::Effect {
-                    effect: effect(id),
-                    step,
-                    change,
-                },
-                installer: installer.map(convert),
-            },
-            Self::Granted { grant, .. } => VisibleTriggerAbility::Granted {
+            Self::Granted { grant, installer } => VisibleTriggerAbility::Granted {
+                installer: installer.map(&mut convert),
                 grant: grant.map_handles(convert, effect),
-                installer: None,
             },
             Self::Followup { about } => VisibleTriggerAbility::Followup {
                 about: about.into_iter().map(convert).collect(),
             },
-            Self::Rule { label, designation } => VisibleTriggerAbility::Rule { label, designation },
+            Self::Room {
+                dungeon,
+                room,
+                label,
+            } => VisibleTriggerAbility::Room {
+                dungeon,
+                room,
+                label,
+            },
+            Self::Rule {
+                name,
+                label,
+                designation,
+            } => VisibleTriggerAbility::Rule {
+                name,
+                label,
+                designation,
+            },
             Self::Emblem { label } => VisibleTriggerAbility::Emblem { label },
         }
     }

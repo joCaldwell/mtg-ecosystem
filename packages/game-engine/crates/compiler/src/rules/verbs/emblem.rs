@@ -1,6 +1,5 @@
 //! "Gets an emblem with ..." (CR 114.1-114.4).
 use super::*;
-use crate::rules::statics::QuotedAbility;
 use mtg_contracts::FunctioningZone;
 
 /// CR 114.1, 114.4: the denoted player gets an emblem whose abilities are
@@ -18,24 +17,19 @@ pub(super) fn lower(
         let ast::GainedAbility::Quoted(quote) = ability else {
             return Err(step("get-emblem", "ability:unquoted"));
         };
-        match crate::compose::resolving_quoted(&quote.ability)? {
-            QuotedAbility::Triggered(mut a) => {
-                a.functioning_zone = FunctioningZone::Command;
-                triggered.push(a);
-            }
-            // CR 604.3a: only the effect creating a token grants it a
-            // characteristic-defining ability.
-            QuotedAbility::Static(lowered) => {
-                for mut a in lowered {
-                    if matches!(a.effect, kir::StaticEffect::DefinePowerToughness { .. }) {
-                        return Err(step("get-emblem", "ability:characteristic-pt"));
-                    }
+        for ability in crate::compose::resolving_quoted(&quote.ability)? {
+            match ability {
+                kir::GrantedAbility::Triggered(mut a) => {
+                    a.functioning_zone = FunctioningZone::Command;
+                    triggered.push(a);
+                }
+                kir::GrantedAbility::Static(mut a) => {
                     a.functioning_zone = FunctioningZone::Command;
                     statics.push(a);
                 }
-            }
-            QuotedAbility::Activated(_) | QuotedAbility::Mana(_) => {
-                return Err(step("get-emblem", "ability:activated"));
+                kir::GrantedAbility::Activated(_) | kir::GrantedAbility::Mana(_) => {
+                    return Err(step("get-emblem", "ability:activated"));
+                }
             }
         }
     }

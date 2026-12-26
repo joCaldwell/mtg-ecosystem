@@ -18,9 +18,7 @@ pub struct ChosenSacrifice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     redirect: Option<ZoneRedirect>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    mana_uses: BTreeSet<ManaAbilityUse>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    activation_uses: BTreeSet<ActivationUse>,
+    uses: BTreeSet<ActivationUse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     released_links: Vec<LinkRow>,
     /// Replay compares the settled rules state after the exact inverse.
@@ -64,21 +62,13 @@ impl ChosenSacrifice {
                 .then(|| prior.object_before(object).map(Box::new))
                 .transpose()?,
             redirect: movement.redirect.clone(),
-            mana_uses: prior
-                .state
-                .rules
-                .mana_ability_uses
-                .iter()
-                .filter(|key| key.source == object)
-                .copied()
-                .collect(),
-            activation_uses: prior
+            uses: prior
                 .state
                 .rules
                 .activation_uses
                 .iter()
                 .filter(|key| key.source == object)
-                .copied()
+                .cloned()
                 .collect(),
             released_links: txn.mana_sacrifice_released_links(prior, object)?,
             other_departure_changes: false,
@@ -141,12 +131,7 @@ impl ChosenSacrifice {
         rules
             .objects
             .insert(self.object.card, before.restored_object());
-        rules
-            .mana_ability_uses
-            .extend(self.mana_uses.iter().copied());
-        rules
-            .activation_uses
-            .extend(self.activation_uses.iter().copied());
+        rules.activation_uses.extend(self.uses.iter().cloned());
         txn.reconcile_controllers()
     }
 
@@ -311,25 +296,11 @@ impl ChosenSacrifice {
     }
 
     fn check_uses(&self, txn: &RulesTxn) -> Result<(), String> {
-        for key in &self.mana_uses {
-            if key.source != self.object
-                || (txn.mana_limit(key)).is_none_or(|limit| key.nth >= limit.uses())
-            {
-                return Err("invalid retired mana ability use".into());
-            }
-        }
-        for key in &self.activation_uses {
-            if key.source != self.object
-                || stack_costs::activation_limit(txn, key.key, key.ability)?
-                    .is_none_or(|limit| key.nth >= limit.uses())
-                || key.nth > 0
-                    && !self.activation_uses.contains(&ActivationUse {
-                        nth: key.nth - 1,
-                        ..*key
-                    })
-            {
-                return Err("invalid retired activation use".into());
-            }
+        let kept = |used: &ActivationUse| {
+            used.source == self.object && stack_costs::within_limit(txn, used)
+        };
+        if !self.uses.iter().all(kept) {
+            return Err("invalid retired activation use".into());
         }
         Ok(())
     }

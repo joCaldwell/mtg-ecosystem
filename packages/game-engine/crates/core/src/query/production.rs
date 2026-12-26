@@ -4,10 +4,10 @@
 use mtg_contracts::CostTerm;
 use mtg_contracts::KeywordList;
 use mtg_contracts::kir::{
-    ActivationProhibition, Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, EventChange,
-    EventPattern, GrantedAbility, HistoryEvent, Lasting, ManaChange, OfThings, Open, PlayerAction,
-    PlayerExpr, PlayerRestriction, Pred, Priced, Ref, ReplacedEvent, Scope, SetExpr,
-    SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily, ZoneExpr,
+    Amount, Ask, Atom, Change, ChangeOp, Cmp, Cond, Deed, EventChange, EventPattern,
+    GrantedAbility, HistoryEvent, Lasting, ManaChange, OfThings, Open, PlayerExpr, Pred, Priced,
+    Ref, ReplacedEvent, Rule, Scope, SetExpr, SpellRule, SpellRuleGift, SubtypeFamily, Whom,
+    ZoneExpr,
 };
 use mtg_contracts::{
     CardKind, Definition, FunctioningZone, KeywordAbility, ManaAbility, ManaColors, ManaProduction,
@@ -55,6 +55,16 @@ pub(crate) fn static_interference(
     may_leave: impl Fn(&Pred) -> bool,
     mut charge: impl FnMut(usize) -> Option<()>,
 ) -> Option<bool> {
+    interferes(effect, holder, board, &may_leave, &mut charge)
+}
+
+fn interferes(
+    effect: &StaticEffect,
+    holder: Holder,
+    board: BoardReads,
+    may_leave: &dyn Fn(&Pred) -> bool,
+    charge: &mut dyn FnMut(usize) -> Option<()>,
+) -> Option<bool> {
     let reads_pt = board.reads_pt;
     let may_change = |condition: &Option<Cond>| {
         !(condition.as_ref()).is_none_or(|c| cond_stable(c, board.counters_move, &may_leave))
@@ -96,11 +106,11 @@ pub(crate) fn static_interference(
                 && (reaches_source
                     || (own || *affects != Scope::Source) && !changes.iter().all(steady));
             for change in changes {
-                let interferes = match change {
+                let moved = match change {
                     Change::GrantAbility { ability } => match ability {
                         // CR 613.1f: a tap can change which recipients qualify.
                         GrantedAbility::Triggered(ability) => {
-                            triggers_on_mana_tap(ability, &mut charge)?
+                            triggers_on_mana_tap(ability, &mut *charge)?
                         }
                         GrantedAbility::Mana(mana) => {
                             reaches_source || mana.production.reads_colors()
@@ -108,17 +118,22 @@ pub(crate) fn static_interference(
                         GrantedAbility::Activated(_) => false,
                         // CR 611.3a: a tap can end the holder's own condition.
                         GrantedAbility::Static(given) => {
-                            board.haste_matters
-                                && given
-                                    .held_keywords()
-                                    .is_some_and(|(held, _)| held.has(KeywordAbility::Haste))
+                            reaches_source
+                                || interferes(
+                                    &given.effect,
+                                    Holder::Bound,
+                                    board,
+                                    may_leave,
+                                    charge,
+                                )?
                         }
                     },
                     // CR 607.2a: no payment changes the linked cards, so only
                     // a changing recipient does; each caller reads the
                     // abilities themselves on their holders.
-                    Change::AbilitiesOf { .. } => {
-                        reaches_source && matches!(affects, Scope::Matching { .. })
+                    Change::AbilitiesOf { of } => {
+                        !of.reads_links()
+                            || reaches_source && matches!(affects, Scope::Matching { .. })
                     }
                     Change::RemoveAllAbilities
                     | Change::Subtypes { .. }
@@ -136,9 +151,7 @@ pub(crate) fn static_interference(
                     | Change::SwitchPowerToughness
                     | Change::SetPowerToughness { .. } => moves_power,
                     // CR 702.16: protection never changes what a tap can do.
-                    Change::ColorProtection { .. }
-                    | Change::QualityProtection { .. }
-                    | Change::PlayerProtection { .. } => false,
+                    Change::Protection { .. } => false,
                     Change::AddKeywords { .. }
                     | Change::RemoveKeywords { .. }
                     | Change::ForbidKeywords { .. } => {
@@ -159,14 +172,14 @@ pub(crate) fn static_interference(
                             && haste
                     }
                 };
-                if interferes {
+                if moved {
                     return Some(true);
                 }
             }
             false
         }
         StaticEffect::Rule { rule, condition } => match rule {
-            StaticRule::Replacement { replacement } => match replacement.event {
+            Rule::Replacement { replacement } => match replacement.event {
                 ReplacedEvent::ProduceMana => true,
                 ReplacedEvent::Move { .. }
                 | ReplacedEvent::Destroy { .. }
@@ -184,34 +197,42 @@ pub(crate) fn static_interference(
             // A ban whose condition may change could switch on mid-sequence,
             // so it interferes.
             // Only statics are enumerated here: a resolved ban
-            // (`ResolvedEffectKind::ActivationProhibition`, CR 701.35a) is
-            // fixed to one incarnation and doesn't change as sources tap, so
+            // (CR 701.35a) is fixed to one incarnation and doesn't change as sources tap, so
             // the published `activation_bans` already cover it.
-            StaticRule::ActivationProhibition(ActivationProhibition { affects, .. }) => {
+            Rule::Cant {
+                who: Whom::Things { things },
+                deed: Deed::Activate { .. },
+            } => {
                 may_change(condition)
-                    || match affects {
-                        Scope::Source => false,
-                        Scope::Matching { filter, .. } => {
+                    || match things.scope() {
+                        None | Some(Scope::Source) => false,
+                        Some(Scope::Matching { filter, .. }) => {
                             charge(filter.0.len())?;
                             !tap_stable(filter, board.counters_move)
                         }
                     }
             }
-            StaticRule::PlayerRestriction(PlayerRestriction { action, .. }) => match action {
+            Rule::Cant { deed, .. } => match deed {
                 // CR 101.2, 601.3, 104.2b, 104.3, 119.7: none of these
                 // changes what a mana ability can do, whatever its condition.
-                PlayerAction::Cast { .. }
-                | PlayerAction::PlayLand { .. }
-                | PlayerAction::GainLife
-                | PlayerAction::LoseGame
-                | PlayerAction::WinGame => false,
+                Deed::Cast { .. }
+                | Deed::PlayLand { .. }
+                | Deed::GainLife
+                | Deed::LoseGame
+                | Deed::WinGame
+                | Deed::Draw { .. }
+                | Deed::BeTargeted { .. }
+                | Deed::Enter { .. }
+                | Deed::BeCountered
+                | Deed::TurnOver
+                | Deed::UntapInStep { .. } => false,
                 // CR 119.8: each life payment it forbids is already unoffered,
                 // so only its condition can switch it on mid-sequence.
-                PlayerAction::LoseLife => may_change(condition),
+                Deed::LoseLife => may_change(condition),
                 // CR 602.5, 109.2, 605.1a: a ban on activating abilities of
                 // described permanents reads them as the activation begins,
                 // so its description must read only what a tap can't change.
-                PlayerAction::Activate { abilities, sources } => {
+                Deed::Activate { abilities, sources } => {
                     let changes_sources = match sources {
                         None => false,
                         Some(filter) => {
@@ -226,7 +247,7 @@ pub(crate) fn static_interference(
             // ability is locked at now, so this rule matters only when it
             // can start, stop or vary during the payment. One that names a
             // keyword never covers a mana ability.
-            StaticRule::CostChange {
+            Rule::CostChange {
                 of:
                     Priced::Abilities {
                         affects,
@@ -257,30 +278,28 @@ pub(crate) fn static_interference(
                             Holder::Bound => matches!(change.by, ManaChange::Increase { .. }),
                         })
             }
-            StaticRule::CostContribution { .. }
-            | StaticRule::Combat { .. }
-            | StaticRule::Mark { .. }
-            | StaticRule::CantTurnOver { .. }
-            | StaticRule::CantBeCountered { .. }
-            | StaticRule::RestrictStackActions
-            | StaticRule::CostChange { .. }
-            | StaticRule::MaximumHandSize { .. }
-            | StaticRule::UnspentMana { .. }
-            | StaticRule::SpendMana { .. }
-            | StaticRule::AdditionalLandPlays { .. }
-            | StaticRule::Skip { .. }
-            | StaticRule::AdditionalTriggers { .. }
-            | StaticRule::NoTriggers { .. }
-            | StaticRule::LookPermission { .. }
-            | StaticRule::LinkedExileLook
-            | StaticRule::RevealAsDrawn
-            | StaticRule::Permit(_)
-            | StaticRule::DamageCantBePrevented { .. }
-            | StaticRule::PlayerKeywords { .. }
-            | StaticRule::SpellAbility(_) => false,
+            Rule::CostContribution { .. }
+            | Rule::Combat { .. }
+            | Rule::Mark { .. }
+            | Rule::RestrictStackActions
+            | Rule::CostChange { .. }
+            | Rule::MaximumHandSize { .. }
+            | Rule::UnspentMana { .. }
+            | Rule::SpendMana { .. }
+            | Rule::AdditionalLandPlays { .. }
+            | Rule::Skip { .. }
+            | Rule::AdditionalTriggers { .. }
+            | Rule::NoTriggers { .. }
+            | Rule::LookPermission { .. }
+            | Rule::LinkedExileLook
+            | Rule::RevealAsDrawn
+            | Rule::Permit(_)
+            | Rule::Off { .. }
+            | Rule::PlayerKeywords { .. }
+            | Rule::SpellAbility(_) => false,
             // CR 502.3: read only as the untap step builds its set, never
             // while a mana sequence is open.
-            StaticRule::UntapStep { .. } => false,
+            Rule::UntapStep { .. } => false,
         },
         StaticEffect::ChooseOnEntry { .. }
         | StaticEffect::EnterAsCopy { .. }
@@ -441,27 +460,28 @@ pub(crate) fn holds_mana_back(effect: &StaticEffect) -> bool {
                 | Change::GrantAbility { .. }
                 | Change::AbilitiesOf { .. }
                 | Change::AddKeywords { .. }
-                | Change::ColorProtection { .. }
-                | Change::QualityProtection { .. }
-                | Change::PlayerProtection { .. } => false,
+                | Change::Protection { .. } => false,
             })
         }
         StaticEffect::Rule { rule, .. } => match rule {
-            StaticRule::ActivationProhibition(ActivationProhibition { affects, abilities }) => {
+            Rule::Cant {
+                who: Whom::Things { things },
+                deed: Deed::Activate { abilities, .. },
+            } => {
                 let own = |atom: &Atom| match atom {
                     Atom::ControlledBy { player } => !player.is_opponents_of_you(),
                     _ => true,
                 };
                 abilities.covers(true)
-                    && match affects {
-                        Scope::Source => false,
-                        Scope::Matching { filter, .. } => filter.0.iter().all(own),
+                    && match things.scope() {
+                        None | Some(Scope::Source) => false,
+                        Some(Scope::Matching { filter, .. }) => filter.0.iter().all(own),
                     }
             }
-            StaticRule::PlayerRestriction(PlayerRestriction {
-                player,
-                action: PlayerAction::Activate { abilities, .. },
-            }) => abilities.covers(true) && !player.is_opponents_of_you(),
+            Rule::Cant {
+                who: Whom::Players { player },
+                deed: Deed::Activate { abilities, .. },
+            } => abilities.covers(true) && !player.is_opponents_of_you(),
             // [`static_interference`] refuses a rule that replaces mana or
             // raises a mana ability's price; no other rule limits mana.
             _ => false,
@@ -513,9 +533,7 @@ pub(crate) fn gives_mana_from_graveyard(definition: &Definition) -> bool {
         | Change::SetPowerToughness { .. }
         | Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
-        | Change::ColorProtection { .. }
-        | Change::QualityProtection { .. }
-        | Change::PlayerProtection { .. } => false,
+        | Change::Protection { .. } => false,
         _ => true,
     };
     definition.static_abilities.iter().any(|ability| {
@@ -701,7 +719,7 @@ pub(crate) fn moves_no_counter(costs: &Terms) -> bool {
 pub(crate) fn damage_moves_counters(effect: &StaticEffect) -> bool {
     match effect {
         StaticEffect::Rule {
-            rule: StaticRule::Replacement { replacement },
+            rule: Rule::Replacement { replacement },
             ..
         } => {
             matches!(replacement.event, ReplacedEvent::Damage(_))
@@ -748,7 +766,7 @@ pub(crate) fn given_to_spells(effect: &StaticEffect) -> Option<&TriggeredAbility
     match effect {
         StaticEffect::Rule {
             rule:
-                StaticRule::SpellAbility(SpellAbilityGrant {
+                Rule::SpellAbility(SpellRule {
                     gives: SpellRuleGift::Trigger { ability },
                     ..
                 }),

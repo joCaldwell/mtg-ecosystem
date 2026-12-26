@@ -86,6 +86,7 @@ pub(super) fn activate_selected_intrinsic_mana(
         counter_removal: None,
         energy_payment: None,
         ability,
+        quoted: None,
         cost_events: vec![own_tap],
         replaced: false,
         kept: false,

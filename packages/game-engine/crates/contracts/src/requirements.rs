@@ -98,7 +98,7 @@ impl Definition {
             // The delayed node announces no targets of its own.
             kir::copy_capabilities(&[], delayed, set);
         }
-        if let Some(node) = &self.rebound {
+        if let Some(node) = self.rebound() {
             set.extend(kir::node_capabilities(node));
             kir::copy_capabilities(&[], node, set);
         }
@@ -274,14 +274,14 @@ impl Definition {
         for keyword in &self.keywords {
             set.extend(keyword.name.facts().capability);
         }
-        for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
+        for ability in self.every_static() {
             set.insert(
                 ability
                     .effect
                     .capability(self.characteristics.kind, ability.functioning_zone),
             );
             if matches!(&ability.effect, StaticEffect::Continuous(kir::Lasting { changes, .. })
-                if changes.iter().any(|c| matches!(c, kir::Change::QualityProtection { .. } | kir::Change::PlayerProtection { .. })))
+                if changes.iter().any(|c| matches!(c, kir::Change::Protection { .. } if !c.grants_keywords())))
             {
                 set.insert(Capability::QualityProtectionV1);
             }

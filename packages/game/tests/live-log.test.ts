@@ -12,7 +12,7 @@ import { outWords } from '../web/src/presentation/out-words.ts';
 import { liveLogPanel, voteProgress } from '../web/src/presentation/live-log-panel.ts';
 import { Recording, unpackReplay } from '../web/src/presentation/replay.ts';
 import { observeLog, restoreSeatEntries, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
-import { keepLog, takeLog } from '../web/src/session/effects/kept-table.ts';
+import { forgetRecording, keepChoices, keepLog, resumeRecording, takeLog } from '../web/src/session/effects/kept-table.ts';
 import opening from './current-opening.ts';
 
 // Synthetic structural samples: handles, Oracle ids and names are placeholders,
@@ -68,13 +68,26 @@ function lines(log: LiveLog, v: View = log.view!): string[] {
     run.lines.flatMap((line) => [`${run.seat ? run.name : 'You'}: ${line.parts.map(text).join('')}${line.digest ? ` · ${line.digest}` : ''}`, ...(line.details ?? []).map((d) => `  ${d.parts.map(text).join('')}`)])));
 }
 
-test('a reload keeps the lines this tab read, and the log goes on', () => {
+test('a reload keeps log lines and confirmed replay captions through backfill and Resume', () => {
   const kept = new Map<string, string>(), was = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
   Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) } });
   try {
     const held = view({ objects: [card('h', 'land', hand())] }), played = view({ lands: 1, objects: [card('l', 'land', field)] });
     const before = read(held, played);
     keepLog(before, []);
+    const [start, next, resume] = steps(held, held, played);
+    const choice = { ...next!.observation, decision: { ...next!.observation.decision!, token: 'next', reason: { reason: 'priority' as const } } };
+    const replay = new Recording(), prints = printedCards(metadata);
+    replay.submitChoice('first', start!.observation, { answer: 'pick', picks: [[0]] }, prints);
+    replay.settleChoice('first');
+    replay.submitChoice('second', choice, { answer: 'pick', picks: [[1]] }, prints);
+    keepChoices('match', replay);
+    const restored = resumeRecording('match');
+    restored.append([{ ...resume!, observation: { ...resume!.observation, decision: null } }]);
+    restored.settleChoice('second');
+    restored.merge([start!, { ...next!, observation: choice }], [], false);
+    const { decisions, summaries } = resumeRecording('match').timeline();
+    assert.deepEqual(decisions.map(i => summaries.get(i)), choice.decision_context!.candidates!.slice(0, 2).map(c => c.text));
     const after = observeLog(takeLog('match'), 'match', steps(played, view({ lands: 1, objects: [card('l', 'land', field)], players: [seat(0, { life: '38' }), seat(1)] })));
     assert.ok(lines(before).length);
     assert.deepEqual(lines(after), [...lines(before), 'You: Lost 2 life (38)']);
@@ -83,7 +96,7 @@ test('a reload keeps the lines this tab read, and the log goes on', () => {
     keepLog(read(aim('b', card('b', 'bear', field))), []);
     const [away, end] = steps(aim(null), view());
     assert.ok(lines(observeLog(takeLog('match'), 'match', [away!, { ...end!, events: [{ kind: 'resolving', handle: 'k', passed: [0, 1] }, ended('k', { outcome: { result: 'fizzled' } })] }])).some((line) => line.endsWith('its target, Bear, is gone')));
-  } finally { if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else Reflect.deleteProperty(globalThis, 'sessionStorage'); }
+  } finally { forgetRecording(); if (was) Object.defineProperty(globalThis, 'sessionStorage', was); else Reflect.deleteProperty(globalThis, 'sessionStorage'); }
 });
 
 test('public ballots are visible on resume and logged once as a vote progresses', () => {
@@ -1047,8 +1060,10 @@ test('replay marks confirmed choices once and skips cancelled answers', () => {
   const replay = new Recording();
   replay.append([a!, b!, { ...c!, observation: cancelled }]);
   const prints = printedCards(metadata);
-  replay.mark(a!.observation, { answer: 'pick', picks: [[0]] }, prints);
-  replay.mark(cancelled, { answer: 'cancel' }, prints);
+  replay.submitChoice('pick', a!.observation, { answer: 'pick', picks: [[0]] }, prints);
+  replay.settleChoice('pick');
+  replay.submitChoice('cancel', cancelled, { answer: 'cancel' }, prints);
+  replay.settleChoice('cancel');
   const { decisions, summaries } = replay.timeline();
   assert.deepEqual(decisions, [1]);
   assert.equal(summaries.get(1), a!.observation.decision_context!.candidates![0]!.text);

@@ -104,7 +104,7 @@ export function objectState(object: VisibleObject, name: (player: number) => str
   ].filter((fact): fact is string => fact !== null);
 }
 
-const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', mana: 'Mana ability', mode: 'Mode' } as const;
+const LIMITED_KINDS = { activated: 'Ability', gained: 'Gained ability', granted: 'Granted ability', mana: 'Mana ability', mode: 'Mode' } as const;
 /** A permanent's abilities with a limit, in the order its face prints them
  * (core lists the mana abilities last). One core has no line for goes by its number. */
 export function limitedAbilities(rows: NonNullable<VisibleObject['limited_abilities']>, printed: string | null | undefined): PlayLimited[] {

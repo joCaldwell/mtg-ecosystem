@@ -124,7 +124,7 @@ fn prevention_shields_and_affected_player_replacement_ordering() {
         let dict = g.obj(1);
         let n = attack_to_main2(&mut g, &[(0, 1)], |_, d| {
             assert!(d.player == PlayerId(1) && d.candidates.len() == 2);
-            d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { source, .. }, .. } } if (*source == dict) == dbl_first)).unwrap()
+            d.candidates.iter().position(|c| matches!(c, Candidate::Replacement { choice: ReplacementOption::Damage { effect: EffectKey::StaticAbility { ability }, .. } } if (ability.source.object() == Some(dict)) == dbl_first)).unwrap()
         });
         assert_eq!(n, 1);
         check(&g, &format!("life 1={}", 40 - lost));

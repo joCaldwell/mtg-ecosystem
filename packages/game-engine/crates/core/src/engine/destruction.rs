@@ -5,7 +5,8 @@ use super::*;
 use batch_settlement::{RegenerationPermission, SettlementAuthority};
 use events::{BatchAuthority, MoveContext};
 use mtg_contracts::kir::{
-    CounterKind, EventObjectRole, EventPlayerRole, ReplacedEvent, ReplacedKind, ReplacementUses,
+    CounterKind, EventObjectRole, EventPlayerRole, GameRule, ReplacedEvent, ReplacedKind,
+    ReplacementUses, Rule,
 };
 use replacement::{OrderRequest, ReplacementAnswer, ReplacementChoice, body};
 
@@ -152,12 +153,9 @@ fn live_destruction_replacements(
         else {
             continue;
         };
-        if replacement::watches_permanent(txn, affects, rule.holder, object)? {
-            let key = EffectKey::StaticAbility {
-                source: rule.source,
-                ability: rule.ability,
-            };
-            add(key, *regeneration);
+        if replacement::watches_permanent(txn, affects, rule.maker, object)? {
+            let ability = rule.ability;
+            add(EffectKey::StaticAbility { ability }, *regeneration);
         }
     }
     Ok(live)
@@ -166,18 +164,23 @@ fn live_destruction_replacements(
 /// CR 701.19c: whether an effect says `object` can't be regenerated.
 fn regeneration_banned(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     for effect in txn.state.rules.effects.iter() {
-        let ResolvedEffectKind::CantBeReplaced {
-            event:
-                ReplacedEvent::Destroy {
-                    object: affects,
-                    regeneration: true,
-                },
+        let Some((
+            Rule::Off {
+                what:
+                    GameRule::Replacement {
+                        event:
+                            ReplacedEvent::Destroy {
+                                object: affects,
+                                regeneration: true,
+                            },
+                    },
+            },
             bound,
-        } = &effect.kind
+        )) = effect.rule()
         else {
             continue;
         };
-        if replacement::binds_permanent(txn, affects, effect, bound, object)? {
+        if replacement::binds_permanent(txn, affects, effect, &bound.names, object)? {
             return Ok(true);
         }
     }

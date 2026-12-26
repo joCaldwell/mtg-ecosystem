@@ -104,24 +104,9 @@ pub(super) fn held(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(day_night::bound(txn, object)?.is_some() || held_by_rule(txn, object)?)
 }
 
-/// Whether a static ability says that `object` can't transform.
+/// Whether a rule says that `object` can't transform.
 pub(super) fn held_by_rule(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
-    use mtg_contracts::kir::StaticRule;
-    let summary = txn.static_summary();
-    if !summary.unresolved && !summary.holds_faces {
-        return Ok(false);
-    }
-    let rules = txn.static_declaration_rules_with_sources(None, |rule| {
-        matches!(rule, StaticRule::CantTurnOver { .. })
-    })?;
-    for (source, rule) in rules {
-        if let StaticRule::CantTurnOver { affects } = rule
-            && txn.declaration_scope(affects, source, object)?
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    txn.thing_cant(object, |deed| *deed == mtg_contracts::kir::Deed::TurnOver)
 }
 
 /// Whether the turns an object carries are ones it can have made.

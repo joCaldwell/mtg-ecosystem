@@ -153,7 +153,6 @@ pub(super) fn lower_chapter_block(
         effects,
         &face.result.lines[idx].text,
         &site,
-        block.producer,
     )?;
     labels
         .triggered
@@ -282,11 +281,7 @@ pub(super) fn lower_triggered_block(
             // Read the original payment and body before peeling
             // control.
             modal::certify_reflexive(effects, &face.result.lines[idx], &site)?;
-            let mut ability = whole(&control::peel_triggered(ability)?)?;
-            if block.producer {
-                linked_exile::mark_producer(&mut ability.program.instructions)?;
-            }
-            ability
+            whole(&control::peel_triggered(ability)?)?
         };
         finish_printed_trigger(
             &mut ability,
@@ -352,8 +347,8 @@ pub(super) fn lower_exert_block(
         functioning_zone: FunctioningZone::Battlefield,
         effect: StaticEffect::Rule {
             condition: None,
-            rule: kir::StaticRule::Combat {
-                affects: kir::Scope::Source,
+            rule: kir::Rule::Combat {
+                affects: kir::Scope::Source.into(),
                 rules: vec![kir::CombatRule::Declare {
                     act: kir::CombatAct::Attack,
                     other: kir::CombatOther::Any,

@@ -5,6 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::Tri;
+use ability_layers::Maker;
 use effects::ReadAt;
 use mtg_contracts::kir::{
     AbsentReason, Amount, Atom, EventObjectRole, PickedValue, Place, PlayerExpr, Pred, Ref,
@@ -49,7 +50,7 @@ pub(super) struct Binder<'a> {
     pub(super) at: ReadAt<'a>,
     /// The object that asks, where it is read as it is: a static ability's
     /// source, one with a price, or one about to enter.
-    pub(super) holder: Option<&'a Object>,
+    pub(super) holder: Option<Maker<'a>>,
     /// CR 614.12: only what is there before `holder` enters counts.
     pub(super) entering: bool,
     /// A triggered ability whose "if" is read.
@@ -135,11 +136,12 @@ impl<'a> Binder<'a> {
     }
 
     /// CR 604.1, 611.3a, 613: a static ability of `source`, at a moment.
-    pub(super) fn holding(source: &'a Object, at: ReadAt<'a>) -> Self {
+    pub(super) fn holding(source: impl Into<Maker<'a>>, at: ReadAt<'a>) -> Self {
+        let source = source.into();
         Self {
             holder: Some(source),
             at,
-            ..Self::sourced(source.controller, Some(source.id))
+            ..Self::sourced(source.you(), source.id())
         }
     }
 
@@ -166,10 +168,7 @@ impl<'a> Binder<'a> {
         Self {
             recipients: match &effect.kind {
                 ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
-                ResolvedEffectKind::Combat {
-                    affects: mtg_contracts::kir::CombatScope::Target { target },
-                    ..
-                } => std::slice::from_ref(target),
+                ResolvedEffectKind::Rule { bound, .. } => bound.object.as_slice(),
                 _ => &[],
             },
             lasting: true,
@@ -234,6 +233,14 @@ impl<'a> Binder<'a> {
 
     /// CR 301.5, 303.4: what the source is attached to.
     pub(super) fn host(&self, txn: &RulesTxn) -> Result<Option<ObjectId>, String> {
+        // CR 613.1: don't compute the holder's final characteristics
+        // to read an attachment while applying a layer.
+        if let Some(holder) = self.holder {
+            return Ok(holder
+                .object()
+                .and_then(|row| row.attached_to)
+                .and_then(AttachmentHost::object));
+        }
         // CR 603.4, 608.2h: a trigger's source may have left before its
         // condition is checked again.
         if let Some(read) = &self.trigger {
@@ -421,14 +428,20 @@ impl RulesTxn {
             return Ok(false);
         };
         let binder = Binder::targeting(by, pick);
+        let targeted = effects::TargetedBy {
+            spell: by.spell,
+            controller: by.controller,
+            source,
+            source_controller: (by.source.and_then(|source| self.current(source).ok()))
+                .filter(|source| source.present_on_battlefield())
+                .map(|source| source.controller),
+        };
         for kind in &spec.things {
             // CR 702.11b,d, 702.16b, 702.18a: read only of what fits.
             if binder.is_kind(self, object, kind)?.is_yes() {
-                return Ok(
-                    self.target_barred(object, by.controller, source) == Ok(false)
-                        && (kind.place != Place::Battlefield
-                            || self.targetable_by(object, by.controller)?),
-                );
+                return Ok(self.target_barred(object, &targeted) == Ok(false)
+                    && (kind.place != Place::Battlefield
+                        || self.targetable_by(object, by.controller)?));
             }
         }
         Ok(false)

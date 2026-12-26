@@ -11,8 +11,10 @@ pub(super) fn game_prohibition(
     Ok(match x {
         ast::GameProhibition::PreventDamage(x) if x.when.is_none() => rule(
             FunctioningZone::Battlefield,
-            StaticRule::DamageCantBePrevented {
-                event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, site)?,
+            Rule::Off {
+                what: GameRule::Prevention {
+                    event: damage_event(x.kind, x.by.as_deref(), x.to.as_deref(), None, site)?,
+                },
             },
             None,
         ),
@@ -21,11 +23,8 @@ pub(super) fn game_prohibition(
             let (who, action) = activate_prohibition(x).map_err(|code| gap(&code))?;
             rule(
                 FunctioningZone::Battlefield,
-                StaticRule::PlayerRestriction(PlayerRestriction {
-                    player: whom(who)?,
-                    action,
-                }),
-                your_turn_window(x.when.as_deref())?,
+                players_cant(whom(who)?, action),
+                window(x.when.as_deref())?,
             )
         }
         // CR 602.5: sources known by name alone are in any zone, so the ban
@@ -34,19 +33,27 @@ pub(super) fn game_prohibition(
             let action = banned_activation(x).map_err(|code| gap(&code))?;
             rule(
                 FunctioningZone::Battlefield,
-                StaticRule::PlayerRestriction(PlayerRestriction {
-                    player: PlayerExpr::EachPlayer,
-                    action,
-                }),
+                players_cant(PlayerExpr::EachPlayer, action),
                 None,
             )
         }
         ast::GameProhibition::Activate(x) => rule(
             FunctioningZone::Battlefield,
-            StaticRule::ActivationProhibition(activation_prohibition(x)?),
+            activation_prohibition(x)?,
             None,
         ),
         ast::GameProhibition::Variant0(x) => cast_prohibition_rule(x)?,
+        ast::GameProhibition::EnterBattlefield(x) if x.when.is_none() => {
+            let ast::ObjectRef::Each(each) = &*x.what else {
+                return Err(gap("prohibit:enter"));
+            };
+            let (cards, from) = entrants(&each.filter)?;
+            rule(
+                FunctioningZone::Battlefield,
+                cant(Scope::matching(cards), Deed::Enter { from }),
+                None,
+            )
+        }
         _ => return Err(gap("prohibit")),
     })
 }
@@ -55,24 +62,25 @@ pub(super) fn game_prohibition(
 /// activated [unless they're mana abilities]." The rule restricts objects;
 /// a ban that names who can't activate is a player rule
 /// ([`activate_prohibition`]). A window without a player rejects by name.
-fn activation_prohibition(
-    x: &ast::GameProhibitionActivate,
-) -> Result<ActivationProhibition<Scope>, Failure> {
+fn activation_prohibition(x: &ast::GameProhibitionActivate) -> Result<Rule, Failure> {
     if x.when.is_some() {
         return Err(gap("prohibit:activate:window"));
     }
     let (abilities, source) = banned_abilities(x).map_err(|code| gap(&code))?;
     let source = source.ok_or_else(|| gap("prohibit:activate:unsourced"))?;
-    Ok(ActivationProhibition {
-        affects: scope(source, false)?,
-        abilities,
-    })
+    Ok(cant(
+        scope(source, false)?,
+        Deed::Activate {
+            abilities,
+            sources: None,
+        },
+    ))
 }
 
 /// CR 602.5, 605.1a: the activated abilities a printed ban names, and the
 /// description of their source if it prints one. The loyalty and {T}-cost
 /// qualifiers and "only mana abilities" reject by name.
-fn banned_abilities(
+pub(in crate::rules) fn banned_abilities(
     x: &ast::GameProhibitionActivate,
 ) -> Result<(ActivationBan, Option<&ast::ObjectRef>), String> {
     let ast::ObjectRef::Each(each) = &*x.abilities else {
@@ -116,7 +124,7 @@ fn banned_abilities(
 /// [`kir::Pred::matches_characteristics`]. "Cards" or a zone rejects by name.
 pub(in crate::rules) fn activate_prohibition(
     x: &ast::GameProhibitionActivate,
-) -> Result<(&ast::PlayerRef, PlayerAction), String> {
+) -> Result<(&ast::PlayerRef, Deed), String> {
     let who = x.who.as_deref().ok_or("prohibit:activate:activator")?;
     Ok((who, banned_activation(x)?))
 }
@@ -130,7 +138,7 @@ fn banned_by_name(x: &ast::GameProhibitionActivate) -> bool {
     matches!(banned_abilities(x), Ok((_, Some(ast::ObjectRef::Each(each)))) if by_name(&each.filter))
 }
 
-fn banned_activation(x: &ast::GameProhibitionActivate) -> Result<PlayerAction, String> {
+fn banned_activation(x: &ast::GameProhibitionActivate) -> Result<Deed, String> {
     let (abilities, source) = banned_abilities(x)?;
     let sources = match source {
         None => None,
@@ -145,7 +153,7 @@ fn banned_activation(x: &ast::GameProhibitionActivate) -> Result<PlayerAction, S
         }
         Some(other) => return Err(format!("prohibit:activate:sources:{}", variant(other))),
     };
-    Ok(PlayerAction::Activate { abilities, sources })
+    Ok(Deed::Activate { abilities, sources })
 }
 
 /// CR 603.2d: "If [event] causes a triggered ability of a permanent you
@@ -208,7 +216,7 @@ pub(super) fn additional_triggers(
         .ok_or_else(|| gap("additional-triggers:count"))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::AdditionalTriggers {
+        Rule::AdditionalTriggers {
             affects,
             cause,
             count,
@@ -243,43 +251,31 @@ pub(super) fn trigger_suppression(
     }
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::NoTriggers { cause, affects },
+        Rule::NoTriggers { cause, affects },
         None,
     ))
 }
 
-/// CR 702.11c, 702.18a: "You have hexproof" / "Players have shroud". Only
-/// hexproof and shroud have a player runtime; any other player keyword,
-/// "hexproof from" included, is refused by name.
+/// CR 702.11c, 702.16, 702.18a: an ability a player has while this is present.
 pub(super) fn player_keywords(
     value: &ast::StaticEffectPlayerAbilities,
 ) -> Result<StaticAbility, Failure> {
-    let keywords = value
-        .abilities
-        .iter()
-        .map(|grant| match keyword(grant)? {
-            k @ (KeywordAbility::Hexproof | KeywordAbility::Shroud) => Ok(k),
-            other => Err(gap(&format!("player-abilities:{other:?}"))),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(rule(
-        FunctioningZone::Battlefield,
-        StaticRule::PlayerKeywords {
-            player: whom(&value.who)?,
-            keywords,
-        },
-        None,
-    ))
+    let grants = grants::player_grants(whom(&value.who)?, &value.abilities, |from| {
+        crate::compose::keywords::protection(from, true)
+            .map(|p| p.changes())
+            .map_err(|why| gap(&why))
+    })?;
+    Ok(rule(FunctioningZone::Battlefield, grants, None))
 }
 
 /// CR 101.2: a rule about what players can or can't do. "Can't" rules
-/// lower to one `PlayerRestriction` per printed clause; the parser gives
+/// lower to one `Rule::Cant` per printed clause; the parser gives
 /// "Your life total can't change" as its two clauses (CR 119.7, 119.8).
 pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Failure> {
     if let ast::PlayerRule::MaximumHandSize(x) = value {
         return Ok(rule(
             FunctioningZone::Battlefield,
-            StaticRule::MaximumHandSize {
+            Rule::MaximumHandSize {
                 player: whom(&x.who)?,
                 change: hand_size(x)?,
             },
@@ -298,7 +294,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
         };
         return Ok(rule(
             FunctioningZone::Battlefield,
-            StaticRule::UnspentMana {
+            Rule::UnspentMana {
                 player: whom(&kept.who)?,
                 mana,
                 becomes: None,
@@ -309,10 +305,7 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
     let (who, action) = restricted_action(value).map_err(|code| gap(&code))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PlayerRestriction(PlayerRestriction {
-            player: whom(who)?,
-            action,
-        }),
+        players_cant(whom(who)?, action),
         None,
     ))
 }
@@ -323,24 +316,39 @@ pub(super) fn player_rule(value: &ast::PlayerRule) -> Result<StaticAbility, Fail
 /// their own prefix.
 pub(in crate::rules) fn restricted_action(
     value: &ast::PlayerRule,
-) -> Result<(&ast::PlayerRef, PlayerAction), String> {
+) -> Result<(&ast::PlayerRef, Deed), String> {
     use ast::PlayerRule as R;
     Ok(match value {
         R::Variant1(x) => (
             &x.who,
             match x.rule {
-                ast::PlayerRuleVariant1Rule::CantGainLife => PlayerAction::GainLife,
-                ast::PlayerRuleVariant1Rule::CantLoseLife => PlayerAction::LoseLife,
+                ast::PlayerRuleVariant1Rule::CantGainLife => Deed::GainLife,
+                ast::PlayerRuleVariant1Rule::CantLoseLife => Deed::LoseLife,
             },
         ),
-        // Draw and search bans wait for two producers that lower whole;
-        // cycling is an activation ban on a keyword class, by player.
+        R::Variant2(x) if x.rule == ast::PlayerRuleVariant2Rule::CantDrawCards => {
+            (&x.who, Deed::Draw { after: 0 })
+        }
+        R::DrawLimit(x) => {
+            let ast::PlayerRuleDrawLimit {
+                who,
+                maximum,
+                period: ast::LitTurn::Turn,
+            } = &**x;
+            (
+                who,
+                Deed::Draw {
+                    after: at_most(maximum).ok_or("player-rule:draw-limit")?,
+                },
+            )
+        }
+        // Cycling is an activation ban on a keyword class, by player.
         R::Variant2(x) => return Err(format!("player-rule:{}", x.rule.as_str())),
         R::Variant4(x) => (
             &x.who,
             match x.rule {
-                ast::PlayerRuleVariant4Rule::CantWinGame => PlayerAction::WinGame,
-                ast::PlayerRuleVariant4Rule::CantLoseGame => PlayerAction::LoseGame,
+                ast::PlayerRuleVariant4Rule::CantWinGame => Deed::WinGame,
+                ast::PlayerRuleVariant4Rule::CantLoseGame => Deed::LoseGame,
             },
         ),
         _ => return Err(format!("player-rule:{}", variant(value))),
@@ -354,7 +362,7 @@ pub(in crate::rules) fn restricted_action(
 /// values, CR 601.2a). "Can't play lands" is the same rule for lands.
 pub(in crate::rules) fn cast_prohibition(
     x: &ast::GameProhibitionVariant0,
-) -> Result<(&ast::PlayerRef, PlayerAction), String> {
+) -> Result<(&ast::PlayerRef, Deed), String> {
     let from = (x.from.as_deref())
         .map(|from| played_from(from, &x.who))
         .transpose()?;
@@ -362,7 +370,7 @@ pub(in crate::rules) fn cast_prohibition(
         return Err(format!("prohibit:cast:spells:{}", variant(&*x.what)));
     };
     let action = match x.prohibition {
-        ast::CardPlayInstructionAction::Cast => PlayerAction::Cast {
+        ast::CardPlayInstructionAction::Cast => Deed::Cast {
             spells: banned_spells(&each.filter)?,
             from,
             after: 0,
@@ -372,7 +380,7 @@ pub(in crate::rules) fn cast_prohibition(
             if crate::operands::present_fields(&each.filter) == ["types"]
                 && each.filter.types.as_deref() == Some(&["land".to_owned()]) =>
         {
-            PlayerAction::PlayLand { from }
+            Deed::PlayLand { from }
         }
         ast::CardPlayInstructionAction::Play => return Err("prohibit:play".into()),
     };
@@ -425,6 +433,14 @@ fn banned_spells(filter: &ast::ObjectFilter) -> Result<Pred, String> {
     Ok(spells)
 }
 
+/// "More than [N] ... each turn".
+fn at_most(maximum: &ast::Amount) -> Option<u8> {
+    match maximum {
+        ast::Amount::Fixed(n) => u8::try_from(n.value).ok().filter(|n| *n > 0),
+        _ => None,
+    }
+}
+
 /// CR 101.2, 601.2i, 611.3: "[players] can't cast more than [N] [spells] each
 /// turn".
 pub(super) fn cast_limit(limit: &ast::CastLimit) -> Result<StaticAbility, Failure> {
@@ -435,22 +451,18 @@ pub(super) fn cast_limit(limit: &ast::CastLimit) -> Result<StaticAbility, Failur
         period: ast::LitTurn::Turn,
         count: ast::LitEachPlayerAllCasts::EachPlayerAllCasts,
     } = limit;
-    let after = match &**maximum {
-        ast::Amount::Fixed(n) => u8::try_from(n.value).ok().filter(|n| *n > 0),
-        _ => None,
-    };
-    let after = after.ok_or_else(|| gap("cast-limit:maximum"))?;
+    let after = at_most(maximum).ok_or_else(|| gap("cast-limit:maximum"))?;
     let spells = banned_spells(what).map_err(|code| gap(&code))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PlayerRestriction(PlayerRestriction {
-            player: whom(who)?,
-            action: PlayerAction::Cast {
+        players_cant(
+            whom(who)?,
+            Deed::Cast {
                 spells,
                 from: None,
                 after,
             },
-        }),
+        ),
         None,
     ))
 }
@@ -463,20 +475,129 @@ fn cast_prohibition_rule(x: &ast::GameProhibitionVariant0) -> Result<StaticAbili
     let (who, action) = cast_prohibition(x).map_err(|code| gap(&code))?;
     Ok(rule(
         FunctioningZone::Battlefield,
-        StaticRule::PlayerRestriction(PlayerRestriction {
-            player: whom(who)?,
-            action,
-        }),
-        your_turn_window(x.when.as_deref())?,
+        players_cant(whom(who)?, action),
+        window(x.when.as_deref())?,
     ))
 }
 
-/// CR 500.1, 604.1: a player rule's "during your turn" window, its static
-/// condition. Any other window ("during combat", "next turn", a card's
+/// CR 614.17d: "[cards] in [zones] can't enter the battlefield": what the
+/// permanents would be, and where they would come from.
+fn entrants(filter: &ast::ObjectFilter) -> Result<(Pred, Vec<HistoryZone>), Failure> {
+    let refused = || gap("prohibit:enter:cards");
+    let mut said = filter.clone();
+    let zones = match (said.zone.take(), said.any_of.take()) {
+        (Some(zone), None) => vec![zone],
+        (None, Some(arms)) => (arms.into_iter())
+            .map(|mut arm| {
+                let zone = arm.zone.take().ok_or_else(refused)?;
+                present_fields(&arm)
+                    .is_empty()
+                    .then_some(zone)
+                    .ok_or_else(refused)
+            })
+            .collect::<Result<_, _>>()?,
+        _ => return Err(refused()),
+    };
+    let from = (zones.iter())
+        .map(|at| {
+            match (
+                at.zone,
+                crate::compose::condition::is_zone(at, at.zone, false),
+            ) {
+                (ast::Zone::Graveyard, true) => Ok(HistoryZone::Graveyard),
+                (ast::Zone::Library, true) => Ok(HistoryZone::Library),
+                _ => Err(refused()),
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    if said.cls.take() != Some(ast::ObjectFilterCls::Card) {
+        return Err(refused());
+    }
+    let said = crate::references::copied(filter, said);
+    Ok((Printed::rule().describe(&said, Thing::Permanent)?, from))
+}
+
+/// CR 115.4, 109.5: "can't be the target of [spells, or abilities from
+/// sources]".
+pub(in crate::rules) fn targeters(by: &ast::ObjectFilter) -> Result<Vec<Targeter>, Failure> {
+    use ast::ObjectFilterCls as Cls;
+    let refused = |what: &str| gap(&format!("cant:be-targeted:{what}"));
+    // "Spells or abilities from sources": each kind says its own.
+    if let (["any_of"], Some(kinds)) = (&present_fields(by)[..], &by.any_of) {
+        let each = kinds.iter().map(targeters).collect::<Result<Vec<_>, _>>()?;
+        return Ok(each.concat());
+    }
+    let mut said = by.clone();
+    let mut kinds = vec![];
+    if let Some(cls) = said.cls.take() {
+        kinds.push(cls);
+    } else {
+        // "Spells or abilities your opponents control".
+        let both = said.all_of.take().ok_or_else(|| refused("kind"))?;
+        let [both] = both.as_slice() else {
+            return Err(refused("kind"));
+        };
+        for kind in both.any_of.iter().flatten() {
+            match (&present_fields(kind)[..], kind.cls) {
+                (["cls"], Some(cls)) => kinds.push(cls),
+                _ => return Err(refused("kind")),
+            }
+        }
+    }
+    let of = control(&mut said).ok_or_else(|| refused("controller"))?;
+    let source = said.ability_source.take();
+    let said = crate::references::copied(by, said);
+    let is = Printed::rule().describe(&said, Thing::Source)?;
+    let mut found = vec![];
+    for kind in kinds {
+        let mut one = Targeter {
+            kind: TargeterKind::Spell,
+            is: is.clone(),
+            of: of.clone(),
+            source_of: None,
+        };
+        match (kind, source.as_deref()) {
+            (Cls::Spell, None) => {}
+            (Cls::Ability, None) if is.is_empty() => one.kind = TargeterKind::Ability,
+            (Cls::Ability, Some(ast::ObjectRef::Each(source))) if is.is_empty() => {
+                let mut said = (*source.filter).clone();
+                one.kind = TargeterKind::Ability;
+                one.source_of = control(&mut said).ok_or_else(|| refused("controller"))?;
+                let said = crate::references::copied(&*source.filter, said);
+                one.is = Printed::rule().describe(&said, Thing::Source)?;
+            }
+            _ => return Err(refused("kind")),
+        }
+        found.push(one);
+    }
+    let deed = Deed::BeTargeted { by: found.clone() };
+    deed.admitted()
+        .then_some(found)
+        .ok_or_else(|| refused("quality"))
+}
+
+/// CR 109.5: whose they are, taken out of the description; `None` for words
+/// no rule reads.
+fn control(said: &mut ast::ObjectFilter) -> Option<Option<PlayerExpr>> {
+    let you = PlayerExpr::static_controller;
+    match said.control.take() {
+        None => Some(None),
+        Some(ast::ObjectFilterControl::You) => Some(Some(you())),
+        Some(ast::ObjectFilterControl::Opponent) => Some(Some(PlayerExpr::opponents_of(you()))),
+        Some(_) => None,
+    }
+}
+
+/// CR 500.1, 604.1: a player rule's "during your turn" or "during combat"
+/// window, its static condition. Any other window ("next turn", a card's
 /// first turns) rejects by name.
-fn your_turn_window(when: Option<&ast::ProhibitionWindow>) -> Result<Option<Cond>, Failure> {
+fn window(when: Option<&ast::ProhibitionWindow>) -> Result<Option<Cond>, Failure> {
     match when {
         None => Ok(None),
+        Some(ast::ProhibitionWindow::Combat(_)) => Ok(Some(Cond::CurrentPhase {
+            phase: kir::PhaseKind::Combat,
+            ordinal: None,
+        })),
         Some(ast::ProhibitionWindow::Turn(turn))
             if matches!(*turn.whose, ast::PlayerRef::You(_)) =>
         {

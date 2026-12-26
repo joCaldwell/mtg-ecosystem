@@ -7,7 +7,7 @@ use crate::engine::{
     ObjectHandle, ObjectId, PlayerId, RulesTxn, StackId, Viewer, Zone, casting,
     copiable_identity::Gained,
 };
-use mtg_contracts::kir::PlayerAction;
+use mtg_contracts::kir::Deed;
 use mtg_contracts::{ActivatedAbility, CardFace, CastZone, Characteristics, FunctioningZone};
 use mtg_view::{StoppedCasts, VisibleActivationBan};
 
@@ -50,7 +50,7 @@ pub(super) fn rows(
             text: "Split second: only mana abilities can be used".into(),
         });
     }
-    let casts = |action: &PlayerAction| matches!(action, PlayerAction::Cast { .. });
+    let casts = |action: &Deed| matches!(action, Deed::Cast { .. });
     for (effect, action) in &bans {
         let made = maker(txn, effect);
         let same = || (bans.iter()).filter(|(other, _)| maker(txn, other) == made);
@@ -201,10 +201,13 @@ pub(super) fn activation_bans(
 /// while it is face down.
 fn maker_name(txn: &RulesTxn, effect: &EffectKey) -> Result<Option<String>, String> {
     Ok(match effect {
-        EffectKey::StaticAbility { source, .. } => {
-            let names = txn.object_names(txn.current(*source)?)?;
-            names.first().map(|name| (*name).to_owned())
-        }
+        EffectKey::StaticAbility { ability } => match ability.source.object() {
+            Some(source) => {
+                let names = txn.object_names(txn.current(source)?)?;
+                names.first().map(|name| (*name).to_owned())
+            }
+            None => None,
+        },
         EffectKey::Resolved { id } => {
             let (effect, _) = txn.effect_row(*id).ok_or("missing ban effect")?;
             let origin = &effect.origin;
@@ -242,7 +245,7 @@ fn stopped(
 /// resolved one which part of the text: one sentence can make several.
 fn maker(txn: &RulesTxn, effect: &EffectKey) -> Option<(ObjectId, Option<(StackId, u32)>)> {
     match effect {
-        EffectKey::StaticAbility { source, .. } => Some((*source, None)),
+        EffectKey::StaticAbility { ability } => Some((ability.source.object()?, None)),
         EffectKey::Resolved { id } => {
             let effect = txn.state.rules.effects.iter().find(|e| e.id == *id)?;
             let origin = &effect.origin;
@@ -256,8 +259,9 @@ fn maker(txn: &RulesTxn, effect: &EffectKey) -> Option<(ObjectId, Option<(StackI
 /// has a line for them.
 fn source(txn: &RulesTxn, viewer: PlayerId, effect: &EffectKey) -> Option<DecisionSource> {
     sources::effect_candidate_source(txn, viewer, effect).or_else(|| match effect {
-        EffectKey::StaticAbility { source, .. } => {
-            txn.described_source(viewer, *source, DecisionSourceKind::Effect, None)
+        EffectKey::StaticAbility { ability } => {
+            let source = ability.source.object()?;
+            txn.described_source(viewer, source, DecisionSourceKind::Effect, None)
         }
         _ => txn.effect_decision_context(viewer, effect)?.source,
     })

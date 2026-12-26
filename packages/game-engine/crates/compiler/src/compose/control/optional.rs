@@ -73,10 +73,8 @@ pub(super) fn may_move(node: &Node) -> bool {
             | V::LetLook { .. }
             | V::Permit { .. }
             | V::AddMana { .. }
-            | V::AdditionalLandPlays { .. }
             | V::Attach { .. }
             | V::Continuous { .. }
-            | V::SetCombatRules { .. }
             | V::InstallReplacement { .. }
             | V::InstallRule { .. }
             | V::ChangeFace { .. }

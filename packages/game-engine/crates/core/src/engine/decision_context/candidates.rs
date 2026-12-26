@@ -12,6 +12,7 @@ use crate::engine::{
     ReplacementKey, ReplacementOption, Rules, RulesTxn, StackInstance, StackKind, Viewer,
     VisibleDamageEffectCandidate, ability_layers, face_down, replacement, rooms,
 };
+use crate::engine::{StaticKey, StaticSource};
 use mtg_contracts::kir::{Node, Ref, ReplacedEvent, SetExpr, Verb};
 
 fn stack_candidate_label(
@@ -36,15 +37,9 @@ fn stack_candidate_label(
         StackKind::Spell => object
             .and_then(|_| txn.stack_definition(entry).ok())
             .map_or_else(|| "Spell".into(), |definition| definition.name.clone()),
-        StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Rule { ability },
-            ..
-        } => {
-            return CandidateLabel {
-                text: ability.label().into(),
-                source: None,
-                ..CandidateLabel::default()
-            };
+        StackKind::Triggered { .. } if entry.source.is_none() => {
+            sources::stack_trigger_name(txn, viewer, entry)
+                .unwrap_or_else(|| "Ability on the stack".into())
         }
         _ => source.as_ref().and_then(|s| s.object.as_ref()).map_or_else(
             || "Ability on the stack".into(),
@@ -77,7 +72,7 @@ fn activated_ability_label(
         .clone()
         .try_map_handles(
             |grantor| txn.resolve_handle(viewer, &grantor),
-            |effect| txn.resolve_effect_handle(viewer, &effect),
+            |effect| txn.resolve_effect_handle(viewer, &effect)?.try_into(),
         )
         .ok();
     let source = id.zip(key).and_then(|(id, key)| match key {
@@ -337,21 +332,11 @@ fn replacement_candidate_label(
                 Some(object) => object_candidate_text(txn, viewer, object, false),
                 None => source_text(&source, "Replacement effect"),
             };
-            if let Some(EffectKey::StaticAbility {
-                source: id,
-                ability,
-            }) = resolved
-                && let Ok(holder) = txn.current(id)
-                && let Ok(definition) = txn.physical_definition(id.card)
-                && let Some(n) = definition
-                    .static_abilities
-                    .get(ability as usize)
-                    .and_then(mtg_contracts::StaticAbility::dredge_amount)
+            if let Some(EffectKey::StaticAbility { ability }) = resolved
+                && let Ok(Some(held)) = txn.held_static(ability)
+                && let Some(n) = held.ability.dredge_amount()
             {
-                format!(
-                    "{name} ({} · dredge {n})",
-                    player_name(holder.static_player())
-                )
+                format!("{name} ({} · dredge {n})", player_name(held.maker.you()))
             } else {
                 name
             }
@@ -387,7 +372,15 @@ fn replacement_candidate_label(
                 source = sources::effect_candidate_source(txn, viewer, &effect);
                 "Remove a shield counter".into()
             }
-            Ok(effect @ EffectKey::StaticAbility { source: holder, .. }) => {
+            Ok(
+                effect @ EffectKey::StaticAbility {
+                    ability:
+                        StaticKey {
+                            source: StaticSource::Object(holder),
+                            ..
+                        },
+                },
+            ) => {
                 source = sources::effect_candidate_source(txn, viewer, &effect);
                 let key = ReplacementKey::Effect { effect };
                 let applied = replacement::applied_replacement(txn, &key).ok().flatten();
@@ -545,7 +538,7 @@ fn mana_ability_candidate_label(
                 .clone()
                 .try_map_handles(
                     |grantor| txn.resolve_handle(viewer, &grantor),
-                    |effect| txn.resolve_effect_handle(viewer, &effect),
+                    |effect| txn.resolve_effect_handle(viewer, &effect)?.try_into(),
                 )
                 .ok();
             let recipient = match txn.state.rules.frame {

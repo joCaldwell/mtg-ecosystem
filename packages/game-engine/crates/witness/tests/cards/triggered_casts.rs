@@ -17,6 +17,13 @@ const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 fn triggered_cast_scenarios() {
     run_cases(&[
         (
+            "CR 702.88a: the spell has rebound on the stack and casts again only once",
+            &[record!(witness_only "0a911cb2-caae-4378-bf09-1c5b0751dd35")],
+            "any; 0H Lightning Bolt; 0B Cast Through Time; 0B Mountain; libs Island*8",
+            "play 0 t=p1 pay=2; chk zone 0=E; restore; to_choice; pick 1; to_choice; t p1; settle",
+            "zone 0=G0; life 1=34",
+        ),
+        (
             "rebound exiles a hand cast and casts it free at the next upkeep",
             &[TERRAMORPH],
             "0H Terramorph; 0B Forest*4; libs Forest*8",

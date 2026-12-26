@@ -7,9 +7,13 @@ export function seatHandle(player: number): string {
   return `seat:${player}`;
 }
 
-/** CR 113.7a, 708.2: an anonymous intrinsic trigger keeps its public line
- * even when its source turns up or leaves. */
-export function anonymousTrigger(trigger: View['stack'][number]['triggered']): string | null {
+/** A trigger named without looking up a card. CR 309.4c: the room that
+ * triggered can belong to a dungeon that has already left. */
+export function triggerTitle(trigger: View['stack'][number]['triggered']): string | null {
+  const ability = trigger?.ability;
+  if (ability?.origin === 'room') return `${ability.room} — ${ability.dungeon}`;
+  if (ability?.origin === 'rule') return ability.name;
+  // CR 708.2: keep the public line even when the source turns up or leaves.
   return trigger?.ability.origin === 'intrinsic' && trigger.oracle_id == null ? trigger.text ?? null : null;
 }
 

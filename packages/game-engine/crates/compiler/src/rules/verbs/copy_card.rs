@@ -20,10 +20,10 @@ pub(super) fn lower(
     ));
     // CR 607.2a: "the exiled card" is the card the linked ability exiled;
     // "that card" is the card an earlier exile of this instruction moved.
-    let (what, spells) = if crate::compose::linked_exile::read(&effect.what) {
+    let (what, spells) = if crate::compose::links::read(&effect.what) {
         (
             SetExpr::linked(kir::Pred::default()),
-            crate::compose::linked_exile::spell_cards(),
+            true, // The complete face checks the linked producers (CR 707.12).
         )
     } else {
         match named::live(cx, &effect.what)? {

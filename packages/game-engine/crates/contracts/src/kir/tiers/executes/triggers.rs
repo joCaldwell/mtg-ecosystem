@@ -32,12 +32,12 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
     let a = d.static_abilities.get(usize::try_from(ability).ok()?)?;
     match &a.effect {
         kir::StaticEffect::Rule {
-            rule: kir::StaticRule::RevealAsDrawn,
+            rule: kir::Rule::RevealAsDrawn,
             condition: None,
         } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Hand),
         kir::StaticEffect::Rule {
             rule:
-                kir::StaticRule::Replacement {
+                kir::Rule::Replacement {
                     replacement:
                         kir::Replacement {
                             event:
@@ -57,7 +57,7 @@ fn linked_static_zone(d: &Definition, ability: u32) -> Option<FunctioningZone> {
             condition: None,
         } if a.functioning_zone == FunctioningZone::Hand => Some(FunctioningZone::Exile),
         kir::StaticEffect::Rule {
-            rule: kir::StaticRule::Combat { rules, .. },
+            rule: kir::Rule::Combat { rules, .. },
             ..
         } if rules.iter().any(kir::CombatRule::optional) => Some(FunctioningZone::Battlefield),
         _ => None,
@@ -275,17 +275,30 @@ fn event_trigger(
     Ok(())
 }
 
-/// The program of a checked trigger, against its event or none (CR 603.8).
-fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+/// CR 113.10a: whether an object like `holder` may be given this ability, as
+/// [`super::activated::given_activation`] tells it of an activated one.
+pub(in crate::kir) fn given_trigger(
+    holder: &Definition,
+    a: &TriggeredAbility,
+) -> Result<(), String> {
+    let pattern = a.condition.event().ok_or("cell:trigger:condition")?;
+    event_trigger(holder, a, pattern)?;
+    trigger_mana(holder, a)
+}
+
+fn trigger_mana(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     triggered_mana_body(a)?;
     // CR 607.2d: the chosen color is an answer this definition asks for.
     let links = kir::Links::of(d);
-    if !a
-        .chosen_mana()
-        .all(|of| links.answers(&of, kir::ValueKind::Colors))
-    {
-        return cell("trigger", "mana-production:source-chosen-color");
+    match (a.chosen_mana()).all(|of| links.answers(&of, kir::ValueKind::Colors)) {
+        true => Ok(()),
+        false => cell("trigger", "mana-production:source-chosen-color"),
     }
+}
+
+/// The program of a checked trigger, against its event or none (CR 603.8).
+fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
+    trigger_mana(d, a)?;
     if let Some(modal) = &a.modal {
         if modal.up_to_x {
             return cell("modal", "announced_count");
@@ -328,9 +341,19 @@ fn triggered_program(d: &Definition, a: &TriggeredAbility) -> Result<(), String>
 /// rejecting self-cast announcements with turn restrictions along the way.
 /// A producer is an ability whose program links any exile; the chapters
 /// one Saga block prints share its program and are one producer (CR 715.2c).
-pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
+pub(in crate::kir) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), String> {
     let mut chapters: Vec<&SpellProgram> = vec![];
-    let mut linked_exiles = 0;
+    if d.payment_link.is_some_and(|id| {
+        id != 0 || !d.delve && !d.required_objects().any(|term| term.act == kir::Act::Exile)
+    }) {
+        return cell("trigger", "unbound payment link");
+    }
+    let replacements = d.static_abilities.iter().filter(|a| {
+        matches!(&a.effect, kir::StaticEffect::Rule {
+            rule: kir::Rule::Replacement { replacement }, ..
+        } if replacement.link.is_some())
+    });
+    let mut linked_exiles = usize::from(d.payment_link.is_some()) + replacements.count();
     let mut linked_reads = 0;
     let abilities = (d.triggered.iter())
         .map(|a| {
@@ -352,9 +375,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
                 .flat_map(|program| &program.instructions)
                 .map(|Instruction::Kernel { node, .. }| node)
         };
-        if nodes().any(|node| node.any_verb(&mut kir::Verb::exiles_linked))
-            && !(chapter && chapters.contains(&program))
-        {
+        if nodes().any(|node| node.link() == Some(0)) && !(chapter && chapters.contains(&program)) {
             linked_exiles += 1;
             if chapter {
                 chapters.push(program);
@@ -386,7 +407,7 @@ pub(super) fn count_linked_exile(d: &Definition) -> Result<(usize, usize), Strin
     linked_reads += (d.static_abilities.iter())
         .filter(|ability| {
             matches!(&ability.effect, kir::StaticEffect::Rule {
-                rule: kir::StaticRule::Permit(permit),
+                rule: kir::Rule::Permit(permit),
                 ..
             } if matches!(permit.cards, kir::SetExpr::Past { of: kir::Past::Linked { .. }, .. }))
         })
@@ -413,8 +434,6 @@ pub(super) fn check_granted_triggered(d: &Definition) -> Result<(), String> {
     for a in d.granted_triggered() {
         if a.functioning_zone == FunctioningZone::Exile {
             triggered(d, a)?;
-        } else {
-            triggered_mana_body(a)?;
         }
     }
     Ok(())

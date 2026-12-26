@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use copiable_identity::ValuesKey;
-use mtg_contracts::kir::{PlayerExpr, StaticEffect, Verb};
+use mtg_contracts::kir::{PlayerExpr, Verb};
 use mtg_contracts::{StaticAbility, TriggeredAbility};
 
 /// CR 114.1-114.5: an emblem in the command zone, owned and controlled by
@@ -64,11 +64,25 @@ impl ProgramKey {
     }
 }
 
+impl Emblem {
+    /// What the abilities it gives name (CR 113.10a).
+    pub(super) fn grant(&self) -> ability_layers::GrantEffect {
+        ability_layers::GrantEffect::Emblem {
+            timestamp: self.timestamp,
+        }
+    }
+}
+
 impl EmblemSource {
     /// The face that granted the emblem; none for The Ring.
     pub(super) fn face(self) -> Option<ValuesKey> {
+        self.granted().map(|(face, _)| face)
+    }
+
+    /// The face that granted the emblem and the step; none for The Ring.
+    pub(super) fn granted(self) -> Option<(ValuesKey, u32)> {
         match self {
-            Self::Granted { face, .. } => Some(face),
+            Self::Granted { face, step } => Some((face, step)),
             Self::Ring | Self::Dungeon(_) => None,
         }
     }
@@ -105,15 +119,6 @@ impl RulesTxn {
         emblem: &Emblem,
     ) -> Result<(&[TriggeredAbility], &[StaticAbility]), String> {
         emblem_abilities(self, emblem)
-    }
-
-    /// CR 114.4: each emblem's static abilities with their keys, in
-    /// creation order.
-    #[inline]
-    pub(super) fn emblem_statics(
-        &self,
-    ) -> Result<Vec<(&Emblem, ability_layers::StaticKey, &StaticEffect)>, String> {
-        emblem_statics(self)
     }
 
     /// CR 114.4: an ability identified by its immutable grant and index.
@@ -161,23 +166,6 @@ impl RulesTxn {
     }
 }
 
-fn emblem_statics(
-    txn: &RulesTxn,
-) -> Result<Vec<(&Emblem, ability_layers::StaticKey, &StaticEffect)>, String> {
-    let mut statics = vec![];
-    for emblem in &txn.state.rules.emblems {
-        for (index, ability) in (0u32..).zip(txn.emblem_abilities(emblem)?.1) {
-            let source = ability_layers::StaticSource::Emblem(emblem.timestamp);
-            statics.push((
-                emblem,
-                ability_layers::StaticKey { source, index },
-                &ability.effect,
-            ));
-        }
-    }
-    Ok(statics)
-}
-
 fn emblem_trigger(txn: &RulesTxn, grant: Emblem, index: u32) -> Result<&TriggeredAbility, String> {
     // CR 800.4a,d: an invocation can finish after the live grant leaves.
     // Its immutable key supplies only this ability, never a live static.
@@ -210,7 +198,7 @@ fn emblem_trigger(txn: &RulesTxn, grant: Emblem, index: u32) -> Result<&Triggere
 
 /// CR 114.4: read the same event gates for public text and execution.
 pub(super) fn visible(txn: &RulesTxn, emblem: &Emblem) -> Result<mtg_view::VisibleEmblem, String> {
-    let Some(face) = emblem.source.face() else {
+    let Some((face, _)) = emblem.source.granted() else {
         return visible_ring(txn, emblem);
     };
     Ok(mtg_view::VisibleEmblem {

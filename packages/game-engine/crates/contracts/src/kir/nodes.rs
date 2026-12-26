@@ -497,7 +497,12 @@ pub enum Node {
     /// [`Past::Step`]. It names a member of a sequence or an instruction of
     /// the program, adds no node address, and is unique in the program.
     Keep {
-        id: u32,
+        /// The name within this resolution, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u32>,
+        /// CR 607.2a: this instruction leaves a result on its source.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<u32>,
         node: Box<Node>,
     },
     /// CR 608.2h, 400.7: snapshot the objects counted by the body's

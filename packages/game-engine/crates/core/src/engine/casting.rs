@@ -43,14 +43,12 @@ pub struct ExilePermission {
 #[serde(rename_all = "snake_case")]
 pub enum PlayPermissionId {
     Resolved(EffectId),
-    /// CAP-73 1b: the source and the values key its permission was read
-    /// under when the cast was proposed (CR 601.2a, 611.3a). The key is a
+    /// CAP-73 1b: the source and the static ability its permission was read
+    /// from when the cast was proposed (CR 601.2a, 611.3a). `of` is a
     /// record of the cast, fixed at proposal and never refreshed.
     Static {
-        source: ObjectId,
-        key: copiable_identity::ValuesKey,
-        /// The ability's place on that face: it may have several.
-        ability: u32,
+        source: StaticSource,
+        of: StaticOrigin,
         /// CR 607.2d: the grantor's answers its rule may read. CR 601.2e-g:
         /// paying for the spell may sacrifice the grantor.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

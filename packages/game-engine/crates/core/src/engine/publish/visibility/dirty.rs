@@ -1,5 +1,11 @@
 //! Dirty-card tracking, board cleanliness and core cache reuse for publication.
 use super::*;
+use mtg_contracts::kir::Rule;
+
+/// CR 611.2c: the class a resolved rule reads as it applies.
+fn live_class(effect: &ResolvedEffect) -> Option<std::borrow::Cow<'_, mtg_contracts::kir::Pred>> {
+    effect.rule()?.0.subject()?.scope()?.filter()
+}
 
 fn mark_effect_dirty(
     effect: &ResolvedEffect,
@@ -23,29 +29,16 @@ fn mark_effect_dirty(
             }
             true
         }
-        ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::Combat {
-            affects: mtg_contracts::kir::CombatScope::Target { target },
-            ..
-        } => {
-            dirty.insert(target.card);
-            effect_dirty.insert(target.card);
-            false
-        }
-        ResolvedEffectKind::Combat {
-            affects: mtg_contracts::kir::CombatScope::Matching { .. },
-            ..
-        }
-        | ResolvedEffectKind::PlayerRestriction { .. }
-        | ResolvedEffectKind::PlayerKeywords { .. }
-        | ResolvedEffectKind::MaximumHandSize { .. }
-        | ResolvedEffectKind::SpellRule { .. } => true,
-        ResolvedEffectKind::Replacement { .. }
-        | ResolvedEffectKind::AdditionalLandPlays { .. }
-        | ResolvedEffectKind::DamageCantBePrevented { .. }
-        | ResolvedEffectKind::UntapSkip { .. }
-        | ResolvedEffectKind::CantBeReplaced { .. }
-        | ResolvedEffectKind::Permit { .. } => false,
+        ResolvedEffectKind::Rule { rule, bound, .. } => match &bound.object {
+            Some(object) => {
+                dirty.insert(object.card);
+                effect_dirty.insert(object.card);
+                false
+            }
+            // No published row shows these.
+            None => !matches!(**rule, Rule::Off { .. } | Rule::AdditionalLandPlays { .. }),
+        },
+        ResolvedEffectKind::Replacement { .. } | ResolvedEffectKind::Permit { .. } => false,
     }
 }
 
@@ -92,14 +85,6 @@ pub(super) fn compute_dirty_cards(
             .into_iter()
             .filter_map(|rules| face_down::turning_face_up(rules).map(|id| id.card)),
     );
-    if rules.mana_ability_uses != old.rules.mana_ability_uses {
-        for entry in rules
-            .mana_ability_uses
-            .symmetric_difference(&old.rules.mana_ability_uses)
-        {
-            dirty.insert(entry.source.card);
-        }
-    }
     if rules.activation_uses != old.rules.activation_uses {
         let changed = (rules.activation_uses).symmetric_difference(&old.rules.activation_uses);
         dirty.extend(changed.map(|used| used.source.card));
@@ -111,7 +96,10 @@ pub(super) fn compute_dirty_cards(
     }
     if rules.cast_uses != old.rules.cast_uses {
         let uses = [&rules.cast_uses, &old.rules.cast_uses];
-        dirty.extend((uses.into_iter().flatten().flatten()).map(|used| used.limited.source.card));
+        dirty.extend(
+            (uses.into_iter().flatten().flatten())
+                .filter_map(|used| Some(used.limited.source.object()?.card)),
+        );
     }
     // CR 702.103b: the options chosen for a spell can make it another card type.
     if !Shared::same(&rules.stack, &old.rules.stack) {
@@ -125,10 +113,10 @@ pub(super) fn compute_dirty_cards(
     }
     // CR 708.2: a ban on a permanent names its source only while that is face up.
     for effect in rules.effects.iter() {
-        if let ResolvedEffectKind::ActivationProhibition { target, .. } = &effect.kind
+        if let Some((_, bound)) = effect.rule()
             && effect.origin.source.is_some_and(|s| raw.contains(&s.card))
         {
-            dirty.insert(target.card);
+            dirty.extend(bound.object.map(|object| object.card));
         }
     }
     // CR 613.2a / 611.2c: a resolved effect that begins or ends marks its
@@ -178,11 +166,7 @@ pub(super) fn compute_board_clean(
     let mut matching_combat_reads_pt = false;
     let mut matching_combat_reads_board = false;
     for effect in rules.effects.iter().chain(old.rules.effects.iter()) {
-        if let ResolvedEffectKind::Combat {
-            affects: mtg_contracts::kir::CombatScope::Matching { filter, .. },
-            ..
-        } = &effect.kind
-        {
+        if let Some(filter) = live_class(effect) {
             let needs = filter.needs();
             matching_combat_reads_pt |= needs.stats;
             matching_combat_reads_board |= needs.board;
@@ -203,15 +187,7 @@ pub(super) fn compute_board_clean(
         || (*pt_dependent_others && has_cda_or_self_dyn);
     let combat_dep_statics = summary.combat_dependent_core_statics
         || old.cache.static_summary.combat_dependent_core_statics
-        || rules.effects.iter().any(|effect| {
-            matches!(
-                effect.kind,
-                ResolvedEffectKind::Combat {
-                    affects: mtg_contracts::kir::CombatScope::Matching { .. },
-                    ..
-                }
-            )
-        });
+        || (rules.effects.iter()).any(|effect| live_class(effect).is_some());
     let board_clean = if has_board_dep_statics {
         Shared::same(&rules.stack, &old.rules.stack)
             && rules.turn.number == old.rules.turn.number
@@ -361,10 +337,10 @@ pub(super) fn compute_player_clean(
         && rules.turn.step == old.rules.turn.step
         && Shared::same(&rules.effects, &old.rules.effects)
         && !summary.unresolved
-        && !summary.player_restrictions
+        && !summary.players_cant
         && !summary.player_keywords
         && !old.cache.static_summary.unresolved
-        && !old.cache.static_summary.player_restrictions
+        && !old.cache.static_summary.players_cant
         && !old.cache.static_summary.player_keywords;
     if !players_base_clean {
         return none;

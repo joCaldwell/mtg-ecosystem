@@ -1,4 +1,5 @@
 export { FinalGameTable, GameSession } from './GameSession.tsx';
+export { forgetRecording } from '../session/effects/kept-table.ts';
 export { forgetFinalGame, keepFinal, loadFinalGame } from '../session/effects/final-game.ts';
 export type { GameSessionProps } from './GameSession.tsx';
 export type { PackedReplay, ReplayLink } from '../presentation/replay.ts';

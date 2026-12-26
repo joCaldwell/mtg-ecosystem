@@ -199,7 +199,7 @@ pub(super) fn lower(
             }
             return Ok(cx.act(Verb::Move { what: set, to }));
         }
-        if crate::compose::linked_exile::read(what) {
+        if crate::compose::links::read(what) {
             // CR 603.6c: once the source has left, its leaves trigger returns
             // the cards as their links are released.
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner))

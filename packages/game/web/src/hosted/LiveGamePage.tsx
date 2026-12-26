@@ -9,7 +9,7 @@ import { admissionMessage, refusalMessage, resumeMessage } from "./admission.ts"
 import { replayEnd, savedStatus, seatNames, stoppedLabel } from "./status.ts";
 import styles from "./LiveGamePage.module.css";
 
-export { REPLAY_LIMITS } from "../app/session.ts";
+export { forgetRecording, REPLAY_LIMITS } from "../app/session.ts";
 
 type Grant = { gameId: string; attempt: number; deckId?: number; file?: File; opening?: GameOpeningReads; hand?: StashedLaunch['hand']; error?: string };
 type Saved = { gameId: string; attempt: number; game?: GameView; at?: number; error?: string; denied?: boolean };
@@ -453,7 +453,7 @@ export function LiveGamePage({ gameId, host, TableAppearance, initialReplay }: {
   const finalBack = practice && leavePractice
     ? { label: "Back to replay", go: leavePractice, practice: true, replayBack: !endable ? returnToReplay : undefined,
         holdDecisionToken: practice.decision_token }
-    : { label: game?.lobby_id ? "Back to lobby" : "Back to Play", ...backToPlay,
+    : { ...backToPlay,
         ...(onRecap && !denied && !practice ? { recap } : {}), playtest, report, match,
         ...(canBranch ? { playFromHere, playFromHereBusy: branching } : {}) };
   const loadReplay = useMemo(() => {

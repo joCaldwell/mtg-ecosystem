@@ -17,7 +17,7 @@ pub(super) fn look_permission(permission: &ast::LookPermission) -> Result<Static
     {
         return Ok(rule(
             FunctioningZone::Battlefield,
-            StaticRule::LinkedExileLook,
+            Rule::LinkedExileLook,
             None,
         ));
     }
@@ -39,7 +39,7 @@ pub(super) fn look_permission(permission: &ast::LookPermission) -> Result<Static
 pub(super) fn library_top_look(player: PlayerExpr, audience: kir::LookAudience) -> StaticAbility {
     rule(
         FunctioningZone::Battlefield,
-        StaticRule::LookPermission { player, audience },
+        Rule::LookPermission { player, audience },
         None,
     )
 }
@@ -73,7 +73,7 @@ pub(super) fn play_rules(
                 kir::ZoneExpr::Exile => FunctioningZone::Exile,
                 _ => return Err(gap("play-permission:zone")),
             };
-            Ok(rule(functioning, StaticRule::Permit(permit), guard.clone()))
+            Ok(rule(functioning, Rule::Permit(permit), guard.clone()))
         })
         .collect()
 }
@@ -83,7 +83,7 @@ fn on_battlefield(permits: Vec<kir::Permit>, guard: Option<Cond>) -> Vec<StaticA
         .map(|permit| {
             rule(
                 FunctioningZone::Battlefield,
-                StaticRule::Permit(permit),
+                Rule::Permit(permit),
                 guard.clone(),
             )
         })
@@ -104,7 +104,7 @@ pub(super) fn exile_cast_spells(
     cast_this_way.then_some(())?;
     let permit = match before.last_mut().map(|ability| &mut ability.effect) {
         Some(StaticEffect::Rule {
-            rule: StaticRule::Permit(permit),
+            rule: Rule::Permit(permit),
             ..
         }) if permit.action == kir::PlayAction::Cast => Some(permit),
         _ => None,
@@ -115,12 +115,9 @@ pub(super) fn exile_cast_spells(
     })
 }
 
-/// CR 702.34a, 118.9, 611.3a: "[cards] in your graveyard have flashback. The
-/// flashback cost is equal to [its] mana cost." Each matching card may be
-/// cast from its owner's graveyard for its own mana cost as an alternative
-/// cost, and is exiled whenever it would leave the stack. `None` for any
-/// other grant.
-pub(super) fn granted_graveyard_flashback(
+/// CR 118.9, 611.3a, 702.34a, 702.138a: each recipient pays its own
+/// mana cost plus the stated terms, using its granted casting ability.
+pub(super) fn granted_graveyard_cost(
     x: &ast::StaticEffectModify,
 ) -> Result<Option<StaticAbility>, Failure> {
     let ast::ObjectRef::Each(each) = x.what.as_ref() else {
@@ -138,7 +135,7 @@ pub(super) fn granted_graveyard_flashback(
     if each.filter.cast.is_some() {
         return Ok(None);
     }
-    if granted.keyword.keyword != "flashback"
+    if !crate::compose::keywords::parameters(&granted.keyword).is_empty()
         || m.for_each.is_some()
         || m.multiplier.is_some()
         || m.value_scope.is_some()
@@ -147,7 +144,6 @@ pub(super) fn granted_graveyard_flashback(
         || granted.keyword.cost.is_some()
         || granted.protection_attachment_exception.is_some()
         || defined.reduced_by.is_some()
-        || defined.additional.is_some()
         || each.filter.cls != Some(ast::ObjectFilterCls::Card)
         || !each
             .filter
@@ -157,19 +153,35 @@ pub(super) fn granted_graveyard_flashback(
     {
         return Err(gap("modifier:grant:cost-definition"));
     }
+    let price = match (
+        granted.keyword.keyword.as_str(),
+        defined.additional.as_deref(),
+    ) {
+        ("flashback", None) => kir::PlayPrice::granted_flashback(),
+        ("escape", Some([ast::Cost::Exile(exile)])) if exile.from.is_none() => {
+            let (_, things) = crate::compose::keywords::escape_exile(&exile.what)?;
+            let cost = kir::Cost::of(
+                Some(kir::ManaPrice::own()),
+                vec![kir::CostTerm::Things(things)],
+            );
+            kir::PlayPrice {
+                keyword: Some(mtg_contracts::CastKeyword::Escape),
+                ..kir::PlayPrice::instead(cost)
+            }
+        }
+        _ => return Err(gap("modifier:grant:cost-definition")),
+    };
     let cards = Thing::Card(each.filter.zone.as_deref());
+    let you = PlayerExpr::static_controller();
     Ok(Some(rule(
         FunctioningZone::Battlefield,
-        StaticRule::Permit(kir::Permit {
+        Rule::Permit(kir::Permit {
             spell: Printed::rule().describe(&each.filter, cards)?,
-            ..kir::Permit::flashback(
-                SetExpr::Matching {
-                    zone: kir::ZoneExpr::Graveyard {
-                        of: PlayerExpr::static_controller(),
-                    },
-                    filter: Pred::default(),
-                },
-                PlayerExpr::static_controller(),
+            price: Some(price),
+            ..kir::Permit::new(
+                SetExpr::graveyard_of(you.clone()),
+                you,
+                kir::PlayAction::Cast,
             )
         }),
         x.condition.as_deref().map(condition).transpose()?,

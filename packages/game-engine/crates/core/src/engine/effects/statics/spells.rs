@@ -1,16 +1,18 @@
 //! Spell and activation static rules: cost changes, uncounterable, split-second, and flash permissions.
+use crate::engine::ability_layers::Maker;
 use crate::engine::described::Binder;
 use mtg_contracts::KeywordAbility;
 use mtg_contracts::kir::Resolved;
 use mtg_contracts::kir::{
-    CastOrigin, Pred, Priced, PricedAction, SpellRuleGift, StaticEffect, StaticRule, ZoneExpr,
+    CastOrigin, Deed, Pred, Priced, PricedAction, Rule, SpellRuleGift, StaticEffect, Subject,
+    ZoneExpr,
 };
 use mtg_contracts::{CardFace, Characteristics, Definition, FunctioningZone, Quantity};
 use std::borrow::Cow;
 
 use crate::engine::{
-    FaceDown, Object, ObjectId, PlayerId, RulesTxn, SpellGift, StackInstance, Zone, costs,
-    spell_gifts, triggers,
+    FaceDown, Object, ObjectId, PlayerId, RulesTxn, StackInstance, Zone, costs, spell_gifts,
+    triggers,
 };
 
 use super::{Facts, Holder, ReadAt};
@@ -42,8 +44,8 @@ impl RulesTxn {
         &'a self,
         target: &'a Object,
         definition: &'a Definition,
-        wanted: fn(&StaticRule) -> bool,
-    ) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
+        wanted: fn(&Rule) -> bool,
+    ) -> Result<impl Iterator<Item = (Maker<'a>, &'a Rule)> + 'a, String> {
         spell_static_rules(self, target, definition, wanted)
     }
 
@@ -116,7 +118,7 @@ impl RulesTxn {
     pub(in crate::engine) fn spell_told(
         &self,
         spells: &Pred,
-        source: &Object,
+        source: Maker<'_>,
         cast: &spell_gifts::SpellCast<'_>,
     ) -> Result<bool, String> {
         spell_told(self, spells, source, cast)
@@ -157,21 +159,24 @@ fn spell_static_rules<'a>(
     txn: &'a RulesTxn,
     target: &'a Object,
     definition: &'a Definition,
-    wanted: fn(&StaticRule) -> bool,
-) -> Result<impl Iterator<Item = (&'a Object, &'a StaticRule)> + 'a, String> {
+    wanted: fn(&Rule) -> bool,
+) -> Result<impl Iterator<Item = (Maker<'a>, &'a Rule)> + 'a, String> {
     // CR 601.2f, 708.4: a spell's own statics are those of the values it
     // has, so a face-down proposal has none of its printed face's.
-    let own = definition
-        .static_abilities
-        .iter()
-        .filter(|ability| ability.functioning_zone == FunctioningZone::Stack)
-        .map(move |ability| (target, &ability.effect));
-    Ok(txn
-        .live_static_rules(
-            txn.battlefield_statics(None)?.into_iter().chain(own),
-            wanted,
-        )?
-        .into_iter())
+    let mut rules: Vec<_> = (txn.static_rules(None, wanted)?.into_iter())
+        .map(|held| (held.maker, held.rule))
+        .collect();
+    let maker = Maker::from(target);
+    for ability in &definition.static_abilities {
+        if let StaticEffect::Rule { rule, condition } = &ability.effect
+            && ability.functioning_zone == FunctioningZone::Stack
+            && wanted(rule)
+            && txn.rule_holds(maker, condition.as_ref())?
+        {
+            rules.push((maker, rule));
+        }
+    }
+    Ok(rules.into_iter())
 }
 
 fn stack_restrictor(txn: &RulesTxn) -> Result<Option<&StackInstance>, String> {
@@ -182,12 +187,12 @@ fn stack_restrictor(txn: &RulesTxn) -> Result<Option<&StackInstance>, String> {
         if entry.kind.is_spell()
             && txn.stack_entry_complete(entry)
             && txn
-                .static_abilities_in(source, FunctioningZone::Stack)?
+                .statics_in(source, FunctioningZone::Stack)?
                 .any(|effect| {
                     matches!(
                         effect,
                         StaticEffect::Rule {
-                            rule: StaticRule::RestrictStackActions,
+                            rule: Rule::RestrictStackActions,
                             condition: None,
                         }
                     )
@@ -215,9 +220,15 @@ fn has_uncounterable_static(
     let x = txn.spell_x_on_stack(target);
     let spell = Facts::spell(&object, &characteristics, definition);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
-        matches!(r, StaticRule::CantBeCountered { .. })
+        matches!(
+            r,
+            Rule::Cant {
+                deed: Deed::BeCountered,
+                ..
+            }
+        )
     })? {
-        if let StaticRule::CantBeCountered { affects } = rule
+        if let Some(affects) = rule.subject().and_then(Subject::scope)
             && txn.action_scope_matches(affects, source, &spell, x)?
         {
             return Ok(true);
@@ -263,13 +274,13 @@ fn static_cost_changes(
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(
             r,
-            StaticRule::CostChange {
+            Rule::CostChange {
                 of: Priced::Spells { .. },
                 ..
             }
         )
     })? {
-        let StaticRule::CostChange {
+        let Rule::CostChange {
             of:
                 Priced::Spells {
                     affects,
@@ -291,7 +302,7 @@ fn static_cost_changes(
                     CastOrigin::From { zone } => (Some(zone), None),
                     CastOrigin::NotFrom { zone } => (None, Some(zone)),
                 };
-                triggers::cast_zone_holds(zone, not, from, source.controller)
+                triggers::cast_zone_holds(zone, not, from, source.you())
             })
             // CR 601.2f: the Nth such spell this turn; this cast is not
             // yet in the turn's history.
@@ -312,17 +323,18 @@ fn static_cost_changes(
             .find(|entry| entry.kind.is_spell() && entry.source == Some(proposed))
             .map(|entry| entry.id),
     };
-    for (effect, gives) in cast.rules(txn) {
-        if let SpellGift::Cost { change, times } = gives {
-            let mut change = change.clone();
-            if let Some(times) = times {
+    for (effect, rule, bound) in cast.rules(txn) {
+        if let SpellRuleGift::Cost(change) = &rule.gives {
+            let mut change = change.by.clone();
+            if let Some(times) = &bound.times {
                 let mana = change.mana_mut();
                 *mana = mana.times(times)?;
             }
-            changes.push(
-                costs::LockedChange::installed(txn.seating(), &effect.origin, change)
-                    .ok_or("missing cost source")?,
-            );
+            changes.push(costs::LockedChange::installed(
+                txn.seating(),
+                &effect.origin,
+                change,
+            ));
         }
     }
     Ok((changes, open))
@@ -342,18 +354,18 @@ fn static_activation_changes(
         return Ok((vec![], costs::OpenCut::None));
     }
     let mut rules = txn
-        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+        .static_rules(None, |r| {
             matches!(
                 r,
-                StaticRule::CostChange {
+                Rule::CostChange {
                     of: Priced::Abilities { .. },
                     ..
                 }
             )
         })?
         .into_iter()
-        .filter_map(|(static_source, rule)| match rule {
-            StaticRule::CostChange {
+        .filter_map(|held| match held.rule {
+            Rule::CostChange {
                 of:
                     Priced::Abilities {
                         affects,
@@ -364,14 +376,14 @@ fn static_activation_changes(
                 change,
             } if abilities.covers(mana_ability)
                 && named.is_none_or(|named| keyword.is_some_and(|k| k.counts_as(named)))
-                && txn.static_player(who, txn.seats(static_source), activator)
+                && txn.static_player(who, txn.seats(held.maker), activator)
                 // `Anywhere` (KIR admits it only with no filter): the ability wherever it functions.
                 && affects.zone().is_none_or(|zone| {
                     *zone == ZoneExpr::Anywhere
                         || crate::engine::layers::types::zone_reaches(zone, target)
                 }) =>
             {
-                Some((static_source, affects, change))
+                Some((held.maker, affects, change))
             }
             _ => None,
         })
@@ -407,25 +419,26 @@ fn static_action_changes(
     player: PlayerId,
     action: PricedAction,
 ) -> Result<Vec<costs::LockedChange>, String> {
-    let wanted = |r: &StaticRule| {
+    let wanted = |r: &Rule| {
         matches!(
             r,
-            StaticRule::CostChange {
+            Rule::CostChange {
                 of: Priced::Action { .. },
                 ..
             }
         )
     };
     let mut changes = vec![];
-    for (maker, rule) in txn.live_static_rules(txn.battlefield_statics(None)?, wanted)? {
-        if let StaticRule::CostChange {
+    for held in txn.static_rules(None, wanted)? {
+        let maker = held.maker;
+        if let Rule::CostChange {
             of:
                 Priced::Action {
                     action: of,
                     player: who,
                 },
             change,
-        } = rule
+        } = held.rule
             && *of == action
             && txn.static_player(who, txn.seats(maker), player)
         {
@@ -474,16 +487,18 @@ fn has_flash_permission(
         characteristics: std::borrow::Cow::Borrowed(&characteristics),
         entry: None,
     };
-    let flash = |(_, gives): (_, &SpellGift)| matches!(gives, SpellGift::AsThoughFlash);
     let given = |gift: &SpellRuleGift| matches!(gift, SpellRuleGift::AsThoughFlash);
-    if cast.rules(txn).any(flash) || !cast.grants(txn, given)?.is_empty() {
+    if (cast.rules(txn)).any(|(_, rule, _)| given(&rule.gives))
+        || !cast.grants(txn, given)?.is_empty()
+    {
         return Ok(true);
     }
     // CR 113.6e: "you may cast this spell as though it had flash if ...".
-    let own = |rule: &StaticRule| matches!(rule, StaticRule::SpellAbility(_));
     for ability in &definition.static_abilities {
-        if ability.functioning_zone == FunctioningZone::Stack
-            && (txn.unpack_static_rule(&object, &ability.effect, own)?).is_some()
+        if let StaticEffect::Rule { rule, condition } = &ability.effect
+            && ability.functioning_zone == FunctioningZone::Stack
+            && matches!(rule, Rule::SpellAbility(_))
+            && txn.rule_holds((&object).into(), condition.as_ref())?
         {
             return Ok(true);
         }
@@ -494,7 +509,7 @@ fn has_flash_permission(
 fn spell_told(
     txn: &RulesTxn,
     spells: &Pred,
-    source: &Object,
+    source: Maker<'_>,
     cast: &spell_gifts::SpellCast<'_>,
 ) -> Result<bool, String> {
     let object = &*cast.object;

@@ -206,7 +206,6 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         Destination::Library { .. } => true,
         Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
-        | Destination::ExileLinkedToSource { .. }
         | Destination::OwnerHand
         | Destination::OwnerGraveyard
         | Destination::Command
@@ -261,10 +260,8 @@ fn moves_library_card(verb: &Verb) -> Option<bool> {
         | Verb::Sacrifice { .. }
         | Verb::AddMana { .. }
         | Verb::Counter { .. }
-        | Verb::AdditionalLandPlays { .. }
         | Verb::Attach { .. }
         | Verb::Continuous(_)
-        | Verb::SetCombatRules { .. }
         | Verb::InstallReplacement { .. }
         | Verb::InstallRule { .. }
         | Verb::ChangeFace { .. }

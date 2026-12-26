@@ -40,7 +40,6 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
     match *node {
         N::Ability(ability) if !admitted_ability(ability) => return Err(tag("kind")),
         N::Effect(_) => instruction_position(tree, path)?,
-        N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
         N::Trigger(ast::Trigger::Variant37(phase))
             if !matches!(
                 phase.phase,
@@ -180,64 +179,6 @@ pub(super) fn pile_operand(paths: &AbilityPaths<'_>, path: &str) -> Option<Resol
             return Some(ResolvedRef::Past(part(step)));
         }
     }
-}
-
-/// A reveal or look whose cards are one whole hand.
-fn admitted_static(effect: &ast::StaticEffect) -> bool {
-    use ast::StaticEffect as S;
-    matches!(
-        effect,
-        S::CrewContribution(_)
-            | S::AdditionalLandPlays(_)
-            | S::AdditionalTriggers(_)
-            | S::TriggerSuppression(_)
-            | S::AlternativeCost(_)
-            | S::AsEnters(_)
-            | S::AsTurnedFaceUp(_)
-            | S::BeginOnBattlefield(_)
-            | S::DeckCopyLimit(_)
-            | S::Cant(_)
-            | S::CastLimit(_)
-            | S::CastRestriction(_)
-            | S::CastSpellAbilities(_)
-            | S::CdaColors(_)
-            | S::CdaPt(_)
-            | S::CdaTypes(_)
-            | S::CombatRule(_)
-            | S::Conditional(_)
-            | S::CommanderEligibility(_)
-            | S::CastTiming(_)
-            | S::Control(_)
-            | S::CostModification(_)
-            | S::EntersPrepared(_)
-            | S::EntersTapped(_)
-            | S::EntersWithCounterChoice(_)
-            | S::EntersWithCounters(_)
-            | S::EntryChoice(_)
-            | S::EntryCopy(_)
-            | S::Group(_)
-            | S::Modify(_)
-            | S::LevelBand(_)
-            | S::StationBand(_)
-            | S::LookPermission(_)
-            | S::ManaSpending(_)
-            | S::OptionalUntap(_)
-            | S::PaymentRestriction(_)
-            | S::PlayRevealed(_)
-            | S::PlayPermission(_)
-            | S::PlayerAbilities(_)
-            | S::SkipTime(_)
-            | S::PlayerCombatRule(_)
-            | S::PlayerRule(_)
-            | S::PreventDamage(_)
-            | S::Reveal(_)
-            | S::RedirectDamage(_)
-            | S::Prohibit(_)
-            | S::Replacement(_)
-            | S::UntapStepSuppression(_)
-            | S::UntapDuringStep(_)
-            | S::UntapStepLimit(_)
-    )
 }
 
 fn admitted_trigger(trigger: &ast::Trigger) -> bool {

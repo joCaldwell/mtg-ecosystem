@@ -16,8 +16,8 @@ use crate::query::production::{
 };
 use crate::query::{self, GrantedRef, ObjectFacts, PlayerView, Tri};
 use mtg_contracts::kir::{
-    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement, Scope,
-    StaticEffect, StaticRule, ZoneExpr,
+    Atom, EventChange, EventPattern, Pred, ProducedType, Ref, ReplacedEvent, Replacement, Rule,
+    Scope, StaticEffect, ZoneExpr,
 };
 use mtg_contracts::{
     CardKind, Catalog, Color, ManaAbility, ManaColors, ManaSplit, Quantity, QuantityModification,
@@ -606,13 +606,15 @@ impl<'a> ManaTaps<'a> {
         }
         let you = self.view.viewer;
         let counts = |filter: Option<&Pred>| self.may_match(gone, filter, you, Some(object));
-        // CR 611.3a: a static's grant ends with its holder.
-        let ends = (object.granted_abilities.iter()).any(|grant| match &grant.id {
-            GrantedAbilityId::Static { grantor, .. }
-            | GrantedAbilityId::Borrowed { grantor, .. } => {
-                gone.iter().any(|gone| gone.handle == *grantor)
-            }
-            GrantedAbilityId::Effect { .. } => false,
+        // CR 611.3a: a static's grant ends with its holder, and with what
+        // gave that holder the static.
+        let ends = (object.granted_abilities.iter()).any(|grant| {
+            let giver = match &grant.id {
+                GrantedAbilityId::Static { grantor, .. } => Some(grantor),
+                _ => None,
+            };
+            let mut holders = giver.into_iter().chain(grant.id.grantor());
+            holders.any(|holder| gone.iter().any(|gone| gone.handle == *holder))
         });
         let lands_stay = self.lands_stay(gone, work)?;
         let moves = |ability: &ManaAbility, granted| {
@@ -923,7 +925,7 @@ fn replaces_mana(effect: &StaticEffect) -> bool {
     matches!(
         effect,
         StaticEffect::Rule {
-            rule: StaticRule::Replacement {
+            rule: Rule::Replacement {
                 replacement: Replacement {
                     event: ReplacedEvent::ProduceMana,
                     ..
@@ -939,7 +941,7 @@ pub(super) fn mana_factor(effect: &StaticEffect) -> Option<&Quantity> {
     match effect {
         StaticEffect::Rule {
             rule:
-                StaticRule::Replacement {
+                Rule::Replacement {
                     replacement:
                         Replacement {
                             event: ReplacedEvent::ProduceMana,

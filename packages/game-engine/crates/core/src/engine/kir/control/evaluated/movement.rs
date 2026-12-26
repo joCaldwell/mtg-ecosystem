@@ -545,9 +545,6 @@ fn commit_zone_moves(
             Destination::Exile { counters, .. } => {
                 crate::engine::kir::commit_exile_moves(txn, cause, group, live, counters, face_down)
             }
-            Destination::ExileLinkedToSource { face_down: true } => {
-                crate::engine::kir::commit_exile_moves(txn, cause, group, live, &[], face_down)
-            }
             _ => txn.commit_batch(cause, group),
         })
         .transpose()
@@ -559,7 +556,7 @@ fn record_move_outcomes(
     task: &Task,
     what: &SetExpr,
     to: &Destination,
-    linked_source: Option<ObjectId>,
+    linked_source: Option<(ObjectId, u32)>,
     intended: &BTreeMap<ObjectId, Zone>,
     controllers: &BTreeMap<ObjectId, PlayerId>,
     placements: &[ProposedEvent],
@@ -599,10 +596,11 @@ fn record_move_outcomes(
         if intended[&movement.previous] != movement.destination {
             continue;
         }
-        if let Some(source) = linked_source {
+        if let Some((source, link)) = linked_source {
             for successor in movement.landed() {
                 rules_txn.link_exile_return(
                     source,
+                    link,
                     successor,
                     Some(actual.id.occurrence.clone()),
                     *to == Destination::ExileUntilSourceLeaves,
@@ -679,10 +677,10 @@ fn commit_moves(
     };
     let owners = owner_return(rules_txn, task, &what)?;
     let what = owners.clone().unwrap_or(what);
-    let linked_source = if matches!(
-        to,
-        Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. }
-    ) {
+    let link = rules_txn.instruction_link()?;
+    let linked_source = if to == Destination::ExileUntilSourceLeaves
+        || link.is_some() && matches!(to, Destination::Exile { .. })
+    {
         let frame = rules_txn.kernel_root()?;
         let source = rules_txn.entry(frame.stack_id)?.source_id()?;
         // CR 610.3b: an already departed source cannot start this exile.
@@ -695,7 +693,7 @@ fn commit_moves(
                 [InstructionOutcome::Effect { actual: None }],
             );
         }
-        Some(source)
+        Some((source, link.unwrap_or_default()))
     } else {
         None
     };
@@ -759,8 +757,7 @@ fn commit_moves(
     // an enclosing inspection showed it to; a linked look grant adds its
     // source's controller once it is linked (`grant_linked_looks`).
     let face_down: BTreeMap<ObjectId, FaceDownExile> = match to {
-        Destination::ExileLinkedToSource { face_down: true }
-        | Destination::Exile {
+        Destination::Exile {
             face_down: true, ..
         } => live
             .iter()

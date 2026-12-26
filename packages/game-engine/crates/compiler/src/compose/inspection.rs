@@ -244,7 +244,12 @@ fn whole_step<'n>(
 
 /// Takes the name of the one named step inside `node`.
 fn unname(node: &mut Node) -> Option<u32> {
-    if let Node::Keep { id, node: step } = node {
+    if let Node::Keep {
+        id: Some(id),
+        node: step,
+        ..
+    } = node
+    {
         let id = *id;
         let step = std::mem::replace(&mut **step, Node::Seq(vec![]));
         *node = step;
@@ -263,7 +268,9 @@ fn unname(node: &mut Node) -> Option<u32> {
 /// steps is folded first, so what it shows may be read after it.
 fn held(node: &Node, inside: bool, vars: &mut BTreeSet<u32>, names: &mut BTreeSet<kir::Past>) {
     match node {
-        Node::Keep { id, node } => {
+        Node::Keep {
+            id: Some(id), node, ..
+        } => {
             if inside {
                 names.insert(kir::Past::Step { id: *id });
             }

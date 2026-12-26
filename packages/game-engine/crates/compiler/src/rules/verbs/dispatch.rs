@@ -26,6 +26,7 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::PlayerRule(_)
         | E::PlayerGainAbilities(_)
         | E::Prohibit(_)
+        | E::LegendRuleExemption(_)
         | E::GrantCastKeyword(_)
         | E::ModifySpellsCast(_)
         | E::CostModification(_)
@@ -191,7 +192,6 @@ fn effect_family(s: &ast::Effect) -> Option<EffectFamily> {
         | E::LoyaltyActivationLimit(_)
         | E::EndEffectAction(_)
         | E::ControlPlayer(_)
-        | E::LegendRuleExemption(_)
         | E::BecomeBlocked(_)
         | E::ChooseOption(_)
         | E::ChooseDirection(_) => None,
@@ -403,6 +403,9 @@ fn dispatch_continuous_and_rules(
             if *e.action == ast::CantAction::BeRegenerated {
                 return regenerate::cant(cx, &e.what, required(name, &e.duration)?);
             }
+            if let Some(deed) = crate::rules::statics::done_to(&e.action)? {
+                return install::done_to(cx, &e.what, deed, required(name, &e.duration)?);
+            }
             combat::lower(cx, &e.what, &e.action, required(name, &e.duration)?)
         }
         E::CombatRule(e) => {
@@ -429,6 +432,14 @@ fn dispatch_continuous_and_rules(
         E::Prohibit(e) => {
             reads_only(s, &["prohibition", "duration"])?;
             install::prohibit(cx, e)
+        }
+        E::LegendRuleExemption(e) => {
+            reads_only(s, &["what", "duration"])?;
+            install::legend_rule_off(
+                cx,
+                e.what.as_deref().ok_or_else(|| step(name, "what"))?,
+                required(name, &e.duration)?,
+            )
         }
         E::GrantCastKeyword(e) => {
             reads_only(

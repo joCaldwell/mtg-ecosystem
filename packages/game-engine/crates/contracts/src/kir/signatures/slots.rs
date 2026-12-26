@@ -383,20 +383,6 @@ pub(in crate::kir) const PARTITION_LIBRARY: VerbSignature = VerbSignature {
     slots: &[LIBRARY_ACTOR, quantity(QuantityDomain::Positive)],
     distribution: Distribution::CollectThenSimultaneous,
 };
-pub(in crate::kir) const LAND_PLAYS: VerbSignature = VerbSignature {
-    verb: EvaluatedVerb::AdditionalLandPlays,
-    slots: &[
-        OperandSlot {
-            accepts: &[OperandClass::Controller],
-            ..PLAYER_AMOUNT[0]
-        },
-        OperandSlot {
-            accepts: &[OperandClass::Fixed],
-            ..quantity(QuantityDomain::Positive)
-        },
-    ],
-    distribution: Distribution::Single,
-};
 pub(in crate::kir) const SACRIFICE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Sacrifice,
     slots: SACRIFICE_SLOTS,

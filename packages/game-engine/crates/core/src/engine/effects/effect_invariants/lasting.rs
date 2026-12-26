@@ -1,230 +1,165 @@
 //! Invariants for lasting installed rules, play permissions, combat rules, and effect durations.
 use super::continuous::acted_on_by_step;
-use super::names_several;
+use super::replacement::valid_bindings;
+use crate::engine::effects::{RuleBound, rule::given_by_step};
 use crate::engine::{
-    Binder, BoundPlayer, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect,
-    ResolvedEffectKind, RulesTxn, SpellGift, SpellProgram, StackId, history_query,
+    Binder, BoundPlayer, LiveRule, ObjectId, Phase, PlayerId, Quantity, ResolvedEffect, RulesTxn,
+    SpellProgram, StackId, history_query,
 };
 use mtg_contracts::kir::{
-    CombatRule, CombatSays, CombatScope, InstallableRule, Lasts, Past, PlayerExpr, Ref, SetExpr,
-    SpellRule, SpellRuleGift, Until, Verb,
+    CombatRule, CombatSays, GameRule, Past, PlayerExpr, Ref, Rule, Scope, SetExpr, SpellCasts,
+    SpellRule, SpellRuleGift, Subject, Until, Verb,
 };
 use std::collections::BTreeSet;
 
-pub(super) fn validate_player_rule(
-    txn: &RulesTxn,
-    e: &ResolvedEffect,
-    once: bool,
-    rule: &InstallableRule,
-    until: &Until,
-    saved: &ResolvedEffectKind,
-    players: &[PlayerId],
-) -> bool {
-    // CR 608.2h: the players read at resolution, in seat
-    // order; one who has since left stays named.
-    let same = match (rule, saved) {
-        (InstallableRule::Player(r), ResolvedEffectKind::PlayerRestriction { action, .. }) => {
-            &r.action == action
-        }
-        (
-            InstallableRule::PlayerKeywords { keywords, .. },
-            ResolvedEffectKind::PlayerKeywords {
-                keywords: saved, ..
-            },
-        ) => keywords == saved,
-        (
-            InstallableRule::MaximumHandSize { change, .. },
-            ResolvedEffectKind::MaximumHandSize { change: saved, .. },
-        ) => change == saved,
-        _ => false,
-    };
-    let mut seats = txn.seating().all();
-    once && *until == e.duration.until
-        && until.admits(&Lasts::Rule(rule))
-        && same
-        && !players.is_empty()
-        && players
-            .iter()
-            .all(|player| seats.any(|seat| seat == *player))
-        && e.target_handles.is_empty()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn validate_spell_rule(
-    txn: &RulesTxn,
-    e: &ResolvedEffect,
-    once: bool,
-    rule: &InstallableRule,
-    node_rule: &SpellRule,
-    until: &Until,
-    caster: PlayerId,
-    spells: &mtg_contracts::kir::Pred,
-    from: Option<mtg_contracts::kir::HistoryZone>,
-    next: bool,
-    gives: &SpellGift,
-    spent_by: Option<StackId>,
-) -> bool {
-    // CR 113.10, 611.2a, 611.2f: one caster named as the
-    // rule was installed (who may since have left), the
-    // node's own scope and gift, and a spending spell only
-    // for a `next` rule: an id already issued whose cast,
-    // or announcement still on the stack, is the caster's.
-    once && *until == e.duration.until
-        && until.admits(&Lasts::Rule(rule))
-        && node_rule.admitted()
-        && node_rule.spells == *spells
-        && node_rule.from == from
-        && node_rule.next == next
-        && match (&node_rule.gives, gives) {
-            // CR 113.10a: the saved step is this
-            // instruction on the effect's face.
-            (SpellRuleGift::Trigger { .. }, SpellGift::Trigger { step })
-            | (SpellRuleGift::Option(_), SpellGift::Option { step }) => e
-                .origin
-                .face_key()
-                .and_then(|key| txn.face_definition(key).ok())
-                .is_some_and(|face| {
-                    matches!(
-                        face.grant_steps().get(*step as usize),
-                        Some((_, Verb::InstallRule {
-                            rule: InstallableRule::SpellRule(own),
-                            ..
-                        })) if own == node_rule
-                    )
-                }),
-            (SpellRuleGift::CantBeCountered, SpellGift::CantBeCountered) => true,
-            (SpellRuleGift::TapPayment { keyword }, SpellGift::TapPayment { keyword: saved }) => {
-                keyword == saved
-            }
-            (SpellRuleGift::AsThoughFlash, SpellGift::AsThoughFlash) => true,
-            (SpellRuleGift::Follows { does }, SpellGift::Follows { does: saved }) => does == saved,
-            (
-                SpellRuleGift::Cost(change),
-                SpellGift::Cost {
-                    change: saved,
-                    times,
-                },
-            ) => {
-                change.by == *saved
-                    && change.for_each.is_some() == times.is_some()
-                    && times.as_ref().is_none_or(|n| !n.is_negative())
-            }
-            _ => false,
-        }
-        && txn.seating().has(caster)
-        && e.target_handles.is_empty()
-        && spent_by
-            // CR 800.4a: an unfinished cast leaves no record
-            // once its caster has left.
-            .is_none_or(|id| {
-                next && spent_by_caster(txn, id)
-                    .map_or_else(|| !txn.is_live(caster), |by| by == caster)
-            })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn validate_combat_effect(
+/// Whether `e` is what `printed` can have made: the same rule, with what each
+/// of its names was (CR 608.2h, 611.2c). Replay authenticates which players
+/// and permanents those were; one who has since left stays named.
+pub(super) fn valid_rule(
     txn: &RulesTxn,
     e: &ResolvedEffect,
     program: &SpellProgram,
-    once: bool,
-    affects: &CombatScope<SetExpr, PlayerExpr, Ref>,
-    rules: &[CombatRule],
-    until: &Until,
-    saved_scope: &CombatScope<ObjectId, PlayerId, ObjectId>,
-    saved_rules: &[LiveRule],
+    printed: &Rule,
 ) -> bool {
-    use CombatScope as S;
-    once && *until == e.duration.until
-        && until.admits(&Lasts::Combat(affects.hold()))
-        && combat_rules_bound(txn, e, rules, saved_rules)
-        && match (affects, saved_scope) {
-            (
-                S::Target {
-                    target:
-                        SetExpr::Past {
-                            of: Past::Step { id },
-                            ..
-                        },
-                },
-                S::Target { target },
-            ) => {
-                txn.handles_fit(&e.target_handles, 1)
-                    && txn.state.rules.cards.contains_key(&target.card)
-                    && acted_on_by_step(txn, e, program, *id, &[*target])
-                    && !restricted_twice(txn, e)
+    let Some((rule, bound)) = e.rule() else {
+        return false;
+    };
+    let known = |object: &ObjectId| txn.state.rules.cards.contains_key(&object.card);
+    printed.admits(&e.duration.until)
+        && as_told(printed, rule)
+        && printed.player().is_some() != bound.players.is_empty()
+        && (txn.seating().all())
+            .filter(|seat| bound.players.contains(seat))
+            .eq(bound.players.iter().copied())
+        && txn.handles_fit(&e.target_handles, bound.objects().len())
+        && bound.except.iter().all(known)
+        && match printed.subject() {
+            Some(Subject::Held { what }) => bound.object.is_some_and(|object| {
+                known(&object)
+                    && bound.except.is_none()
+                    && valid_held(txn, e, program, what, object)
+            }),
+            Some(Subject::Live { except, .. }) => {
+                bound.object.is_none() && (except.is_some() || bound.except.is_none())
             }
-            // CR 608.2c-d, 611.2c: one member of a choice's
-            // pool; the instruction restricts each once.
-            (
-                S::Target {
-                    target:
-                        SetExpr::Pool {
-                            pool: Ref::BoundVar { .. },
-                        },
-                },
-                S::Target { target },
-            ) => {
-                txn.handles_fit(&e.target_handles, 1)
-                    && txn.state.rules.cards.contains_key(&target.card)
-                    && !restricted_twice(txn, e)
+            None => bound.object.is_none() && bound.except.is_none(),
+        }
+        && match printed {
+            Rule::Combat { rules, .. } => {
+                !bound.combat.is_empty() && combat_rules_bound(txn, e, rules, &bound.combat)
             }
-            // CR 608.2b: one announced member, or one
-            // legal member of an announced group or of a
-            // variable occurrence's sole slot (CR 601.2c).
-            (
-                S::Target {
-                    target:
-                        SetExpr::One {
-                            object: Ref::Target { .. } | Ref::AttachedTo | Ref::EventObject { .. },
-                        },
-                },
-                S::Target { target },
-            ) => {
-                txn.handles_fit(&e.target_handles, 1)
-                    && txn.state.rules.cards.contains_key(&target.card)
-            }
-            (
-                S::Target {
-                    target: SetExpr::Targets { slots },
-                },
-                S::Target { target },
-            ) => {
-                (slots.len() >= 2 || names_several(txn, e, slots))
-                    && txn.handles_fit(&e.target_handles, 1)
-                    && txn.state.rules.cards.contains_key(&target.card)
-            }
-            // CR 611.2c: the ability's own source.
-            (
-                S::Target {
-                    target:
-                        SetExpr::One {
-                            object: Ref::Source,
-                        },
-                },
-                S::Target { target },
-            ) => {
-                Some(*target) == e.origin.source
-                    && txn.handles_fit(&e.target_handles, 1)
-                    && txn.state.rules.cards.contains_key(&target.card)
-            }
-            (
-                S::Matching { filter, of, except },
-                S::Matching {
-                    filter: saved,
-                    of: player,
-                    except: other,
-                },
-            ) => {
-                filter.answered_as(saved)
-                    && e.target_handles.is_empty()
-                    && of.is_some() == player.is_some()
-                    && player.is_none_or(|player| txn.seating().has(player))
-                    && other.is_none_or(|other| {
-                        except.is_some() && txn.state.rules.cards.contains_key(&other.card)
+            _ => bound.combat.is_empty(),
+        }
+        && match printed {
+            Rule::Off {
+                what: GameRule::Replacement { event },
+            } => valid_bindings(txn, e, event, &event.named(), &bound.names),
+            _ => bound.names.is_empty(),
+        }
+        && match printed {
+            Rule::SpellAbility(own) => valid_spell_rule(txn, e, own, bound),
+            _ => bound.step.is_none() && bound.times.is_none() && e.spent_by().is_none(),
+        }
+}
+
+/// Whether `saved` is `printed` with a value in the place of each answer its
+/// class reads.
+fn as_told(printed: &Rule, saved: &Rule) -> bool {
+    let mut told = printed.clone();
+    if let (
+        Some(Subject::Live {
+            scope: Scope::Matching { filter, .. },
+            ..
+        }),
+        Some(Subject::Live {
+            scope: Scope::Matching { filter: saved, .. },
+            ..
+        }),
+    ) = (told.subject_mut(), saved.subject())
+        && filter.answered_as(saved)
+    {
+        *filter = saved.clone();
+    }
+    use mtg_contracts::kir::ProtectionFrom;
+    if let (
+        Rule::PlayerKeywords {
+            protection: Some(from),
+            ..
+        },
+        Rule::PlayerKeywords {
+            protection: Some(ProtectionFrom::Qualities(q)),
+            ..
+        },
+    ) = (&mut told, saved)
+        && matches!(from, ProtectionFrom::ChosenColors(_))
+        && q.len() == 1
+        && ProtectionFrom::keyword(&q[0]).is_some()
+    {
+        *from = ProtectionFrom::Qualities(q.clone());
+    }
+    told == *saved
+}
+
+/// CR 608.2b-d, 611.2c: whether `object` can be a member of the set `what`,
+/// each of which the instruction binds once.
+fn valid_held(
+    txn: &RulesTxn,
+    e: &ResolvedEffect,
+    program: &SpellProgram,
+    what: &SetExpr,
+    object: ObjectId,
+) -> bool {
+    match what {
+        SetExpr::One {
+            object: Ref::Source,
+        } => Some(object) == e.origin.source,
+        SetExpr::Past {
+            of: Past::Step { id },
+            ..
+        } => acted_on_by_step(txn, e, program, *id, &[object]) && !made_twice(txn, e),
+        SetExpr::Pool { .. } => !made_twice(txn, e),
+        _ => true,
+    }
+}
+
+/// CR 113.10, 611.2a, 611.2f: an ability's place on the effect's face, and a
+/// spending spell only for a `next` rule: an id already issued whose cast, or
+/// announcement still on the stack, is the caster's.
+fn valid_spell_rule(
+    txn: &RulesTxn,
+    e: &ResolvedEffect,
+    printed: &SpellRule,
+    bound: &RuleBound,
+) -> bool {
+    let step = |step: u32| {
+        e.origin
+            .face_key()
+            .and_then(|key| txn.face_definition(key).ok())
+            .is_some_and(|face| {
+                matches!(
+                    face.grant_steps().get(step as usize),
+                    Some((_, Verb::InstallRule { rule: Rule::SpellAbility(own), .. }))
+                        if own == printed
+                )
+            })
+    };
+    let counts = matches!(&printed.gives, SpellRuleGift::Cost(change) if change.for_each.is_some());
+    given_by_step(printed) == bound.step.is_some()
+        && bound.step.is_none_or(step)
+        && counts == bound.times.is_some()
+        && (bound.times.as_ref()).is_none_or(|n| !n.is_negative())
+        && match bound.players.as_slice() {
+            [caster] => {
+                e.spent_by()
+                    // CR 800.4a: an unfinished cast leaves no record
+                    // once its caster has left.
+                    .is_none_or(|id| {
+                        printed.casts == SpellCasts::Next
+                            && spent_by_caster(txn, id)
+                                .map_or_else(|| !txn.is_live(*caster), |by| by == *caster)
                     })
             }
-            _ => false,
+            _ => printed.casts != SpellCasts::Next && e.spent_by().is_none(),
         }
 }
 
@@ -382,7 +317,7 @@ fn combat_rules_bound(
 
 /// CR 608.2c, 611.2c: whether the instruction that made `effect` also made
 /// another one on the same objects, though it acts on each member once.
-fn restricted_twice(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
+fn made_twice(txn: &RulesTxn, effect: &ResolvedEffect) -> bool {
     let rules = &txn.state.rules;
     rules
         .effects

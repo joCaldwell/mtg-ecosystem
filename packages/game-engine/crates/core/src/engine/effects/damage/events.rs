@@ -8,8 +8,8 @@ use crate::engine::effects::{
 };
 use crate::engine::kir::{Task, exchanged, exchanged_control};
 use crate::engine::{
-    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, ProposedEvent, Quantity,
-    Resolving, RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, marks, replacement,
+    BodyCause, CopiedValues, CopyEnd, EventFacts, Frame, ObjectId, ProposedEvent, Resolving,
+    RuleFault, RulesTables, RulesTxn, StackKind, Zone, kernel, marks, replacement,
 };
 use mtg_contracts::marks::MarkEnd;
 
@@ -363,36 +363,9 @@ fn valid_effect_creation(
                     true,
                 )
         }
-        (
-            kernel!(AdditionalLandPlays { amount, .. }),
-            ResolvedEffectKind::AdditionalLandPlays { count },
-        ) => {
-            txn.is_live(effect.origin.controller)
-                && amount.as_fixed() == Some(count)
-                && *count > Quantity::zero()
-        }
-        (
-            kernel!(SetCombatRules { affects, rules, .. }),
-            kind @ ResolvedEffectKind::Combat { .. },
-        ) => txn
-            .combat_rule_kinds(frame, member, affects, rules)?
+        (kernel!(InstallRule { rule, until }), kind @ ResolvedEffectKind::Rule { .. }) => txn
+            .installed_rule_kinds(frame, member, rule, until)?
             .contains(kind),
-        (
-            kernel!(InstallRule { rule, until }),
-            kind @ (ResolvedEffectKind::PlayerRestriction { .. }
-            | ResolvedEffectKind::PlayerKeywords { .. }
-            | ResolvedEffectKind::MaximumHandSize { .. }
-            | ResolvedEffectKind::DamageCantBePrevented { .. }
-            | ResolvedEffectKind::ActivationProhibition { .. }
-            | ResolvedEffectKind::UntapSkip { .. }
-            | ResolvedEffectKind::CantBeReplaced { .. }
-            | ResolvedEffectKind::SpellRule { .. }),
-        ) => {
-            until.admits(&Lasts::Rule(rule))
-                && txn
-                    .installed_rule_kinds(frame, member, rule, until)?
-                    .contains(kind)
-        }
         _ => false,
     })
 }

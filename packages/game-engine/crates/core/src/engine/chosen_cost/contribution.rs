@@ -8,7 +8,7 @@ use copiable_identity::ValuesKey;
 use history_query::{HistoryFact, HistoryId};
 use mtg_contracts::{
     KeywordAbility, StaticEffect,
-    kir::{ContributionValue, Stat, StaticRule},
+    kir::{ContributionValue, Rule, Stat},
 };
 
 #[mtg_de::via_value]
@@ -72,7 +72,7 @@ fn evaluate(
         .enumerate()
     {
         let StaticEffect::Rule {
-            rule: StaticRule::CostContribution { contribution },
+            rule: Rule::CostContribution { contribution },
             ..
         } = &ability.effect
         else {

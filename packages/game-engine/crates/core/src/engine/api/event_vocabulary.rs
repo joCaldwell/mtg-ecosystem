@@ -339,16 +339,7 @@ pub struct ZoneRedirect {
     /// The printed ability of the static rule among `applied`. One at most
     /// applies: each replaces a move to a graveyard with one elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub printed: Option<PrintedStatic>,
-}
-
-/// The values whose static ability `ability` indexes (CR 113.7a, 707.2), a
-/// copied static's included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrintedStatic {
-    pub key: crate::engine::copiable_identity::ValuesKey,
-    pub ability: u32,
+    pub printed: Option<crate::engine::ability_layers::StaticOrigin>,
 }
 
 /// The game rules that replace a zone change.

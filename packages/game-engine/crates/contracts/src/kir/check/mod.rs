@@ -45,9 +45,7 @@ pub use filter::excludes_source;
 pub(in crate::kir) use filter::names_object;
 use kept::StepProducer;
 pub use kept::{Names, check_next};
-pub(crate) use mana::{
-    check_printed_mana, immediate_trigger_mana_output, mana_production_supported, mana_steps,
-};
+pub(crate) use mana::{check_printed_mana, immediate_trigger_mana_output, mana_steps};
 pub use mana::{immediate_mana_payment_supported, immediate_mana_program, mana_ability_tiers};
 use numbers::Read;
 use queries::scan_env;
@@ -591,6 +589,34 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     /// One instruction of a program; `last` when none follows it.
     fn instruction(&mut self, node: &Node, last: bool) -> Result<(), KirError> {
+        if let Some(link) = node.link() {
+            let valid = match link {
+                0 => {
+                    matches!(self.env.context, Context::Activated | Context::Triggered)
+                        && node.any_along(
+                            crate::kir::Edges::RESOLUTION,
+                            &mut |n| matches!(n, Node::Do(v) if v.exiles_cards()),
+                        )
+                }
+                1 => {
+                    self.env.context == Context::Triggered
+                        && node.affects_target_player()
+                        && self.env.event == Some(&crate::kir::EventPattern::self_enters())
+                }
+                _ => false,
+            };
+            if !self.scan && (!valid || self.env.granted) {
+                return unaudited("unbound ability link");
+            }
+            self.out
+                .capabilities
+                .insert(crate::Capability::LinkedZoneReturnV1);
+        }
+        let node = if node.link().is_some() && node.kept().is_none() {
+            node.unnamed()
+        } else {
+            node
+        };
         self.departs = last && node.spell_departure().is_some();
         if self.gathers(node) {
             self.gathering(node)?;
@@ -624,10 +650,17 @@ impl<'a, 'e> Walk<'a, 'e> {
             Node::Seq(nodes) => self.sequence(nodes, in_control, None),
             // CR 608.2c: only a sequence or a program names its members
             // ([`Walk::member`]).
-            Node::Keep { id, node } if self.scan => {
+            Node::Keep {
+                id: Some(id), node, ..
+            } if self.scan => {
                 self.names.given.insert(*id);
                 self.node(node, in_control)
             }
+            Node::Keep {
+                id: None,
+                link: Some(_),
+                node,
+            } if self.scan => self.node(node, in_control),
             Node::Keep { .. } => scope("a name outside a sequence"),
             Node::Repeat { body, again, more } => {
                 self.repeat(node, body, again, more.as_ref(), in_control)

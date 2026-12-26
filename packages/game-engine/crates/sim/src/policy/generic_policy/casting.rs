@@ -368,7 +368,7 @@ impl Strategy<'_> {
                 matches!(
                     &a.effect,
                     StaticEffect::Rule {
-                        rule: kir::StaticRule::CostChange {
+                        rule: kir::Rule::CostChange {
                             of: kir::Priced::Spells { .. },
                             change: kir::CostChange {
                                 for_each: Some(kir::Amount::CountPlayers { .. }),

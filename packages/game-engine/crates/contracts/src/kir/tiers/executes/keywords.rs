@@ -309,12 +309,10 @@ pub(super) fn check_cast_keywords(d: &Definition) -> Result<bool, String> {
     }
     // CR 702.88a: rebound is a one-face instant or sorcery's stack static
     // whose delayed free cast is the keyword's fixed node.
-    if let Some(node) = &d.rebound
-        && (!instant_or_sorcery
-            || d.spell.is_none()
-            || d.back_face.is_some()
-            || !matches!(node, kir::Node::Delayed { ability, .. }
-                if ability.program.instructions.first().is_some_and(|i| *node == kir::Node::rebound(i.source_block()))))
+    if d.keywords
+        .iter()
+        .any(|k| k.name == crate::KeywordAbility::Rebound)
+        && (!instant_or_sorcery || d.spell.is_none() || d.back_face.is_some())
     {
         return cell("keyword", "rebound");
     }

@@ -163,7 +163,7 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
   const known = metadata.find(c => c.faces.length === 1)!;
   v.known_library_positions = [{ library_owner: 1, position: 1, oracle_id: known.oracle_id }, { library_owner: 0, position: 2, oracle_id: known.oracle_id }];
   v.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ entity: 'object', object: { announced: dead.handle, current: dead.handle } }], handle: 'k1',
-    triggered: { handle: 't1', ability: { origin: 'rule', label: 'A trigger' } } }];
+    triggered: { handle: 't1', ability: { origin: 'room', dungeon: 'Dungeon', room: 'Hall', label: 'Return target card.' } } }];
   const table = livePlayModel(changed, metadata)!;
   const piles = table.opponents!.find(seat => seat.id === 'seat:1')!.piles!;
   assert.deepEqual(piles.map(p => [p.id, p.seat, p.ids ?? null, p.top ? p.top.id === dead.handle : null, Boolean(p.revealed)]), [
@@ -174,6 +174,7 @@ test("an opponent's piles ride its seat: candidate handles, a top core says the 
   assert.deepEqual([library.length, ...library.slice(0, 3).map(c => c.faceDown ? null : c.face.name)], [v.players[0]!.library_count, null, known.faces[0]!.name, null]);
   assert.equal(library[0]!.sleeved, true);
   assert.equal(table.pileCards.get('seat:1:library')![1]!.sleeved, false);
+  assert.equal(table.stack!.cards[0]!.face.name, 'Hall — Dungeon');
   assert.equal(table.stack!.cards[0]!.onStack!.targets![0]!.pile, 'seat:1:graveyard');
 });
 
@@ -325,7 +326,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
         { action: 'sacrifice', handle: 'retired', name: 'Relentless Rats' }, { action: 'return_to_hand', handle: 'old', name: 'Treasure Token' }, { action: 'discard' }],
       counters: [{ on: 'source', removed: true, counter: 'quest', count: '3' }], life: '4' },
       mana_value: '9007199254740995', declared: [{ label: 'Multikicker', times: 2, mana: { generic: '1', colored: ['G'] } }], hybrid_colors: ['U', 'pay_two_life'], flashback: true, cant_be_countered: true, divided: ['1', '1', '2'], handle: 's1', tax: '2' },
-    { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
+    { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', name: 'The Monarch', label: 'The monarch draws a card' } } },
     { spell: spell.handle, controller: 0, cast_complete: true, copy: true, targets: [{ entity: 'player', player: 2 }, { entity: 'object', object: { announced: cmd.handle, current: cmd.handle, legal: true } }], x: '2', handle: 'c1', mode_chooser: 1, chosen_mode_labels: ['Target player gains 3 life.', 'Draw a card.', 'Tap target creature.'],
       mode_targets: [[0], [], [1]], bound: { objects: [{ announced: cmd.handle, current: cmd.handle }], amount: null, action: { exile: { from: 'graveyard' } } } },
     // A sacrificed Blood token's ability keeps the token's name (CR 111.4) and creator.
@@ -368,7 +369,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(copied.modes!.map((m) => m.targets.map((i) => copied.targets![i]!.card ?? copied.targets![i]!.seat)), [['seat:2'], [cmd.handle]]);
   assert.ok(stackSpell.facts!.includes('All creature types'));
   assert.deepEqual(stTable.player.designations.map(d => d.key), ['monarch']);
-  assert.equal(stTable.stack!.cards[1]?.face.name, 'The monarch draws a card');
+  const monarch = stTable.stack!.cards[1]!;
+  assert.deepEqual([monarch.face.name, monarch.onStack?.does], ['The Monarch', 'The monarch draws a card']);
   const { name, image } = stTable.stack!.cards[3]!.face;
   assert.deepEqual([name, image], ['Blood Token: ability', art]);
   // An attacker of a planeswalker stands apart and names it by its type.
@@ -394,7 +396,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
     [['t1 t2 t3 t4'], ['t1 t2 t3 t4'], ['t2 t3 t4', 't1'], ['t2 t4', 't3', 't1'], ['t1 t2 t3 t4']]);
   // Two equal ones attack the viewer and a spell targets the first: it stands alone, so the arrow ends on it.
   attacked.fill(0); fight.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [{ entity: 'object', object: { announced: 't1', current: 't1' } }], handle: 'k1',
-    triggered: { handle: 'k2', ability: { origin: 'rule', label: 'A trigger' } } }];
+    triggered: { handle: 'k2', ability: { origin: 'rule', name: 'Rule', label: 'A trigger' } } }];
   assert.ok(stacks('declare_blockers', 0).includes('t1'));
   // CR 602.5b: a permanent says which of its abilities are used up, and stands apart from a copy that differs in it.
   const row = (kind: 'activated' | 'mana', used: boolean, text?: string, once = true) => ({ ability: { kind, index: 0 }, once, used, ...(text ? { text } : {}) });

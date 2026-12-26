@@ -191,6 +191,10 @@ impl RulesState {
         &self.layers.get().static_summary
     }
     #[inline]
+    pub(in crate::engine) fn given_cache(&self) -> &crate::engine::ability_layers::GivenStatics {
+        &self.layers.get().given
+    }
+    #[inline]
     pub(in crate::engine) fn state_trigger_source_cache(
         &self,
     ) -> &std::sync::OnceLock<Arc<[ObjectId]>> {
@@ -277,9 +281,13 @@ pub(in crate::engine) struct StaticSummary {
     pub reconfigured: bool,
     pub layer_color: bool,
     pub layer_ability: bool,
-    pub grant_ability: bool,
-    /// CR 614.12: a static gives others an ability read as they enter.
-    pub grants_entry: bool,
+    pub gives_activated: bool,
+    pub gives_triggers: bool,
+    /// CR 113.10a: something gives a static ability, so what one says counts
+    /// here too.
+    pub gives_statics: bool,
+    /// CR 613.8b: whom a layer-6 static affects depends on abilities.
+    pub waiting: bool,
     pub layer_pt_set: bool,
     pub layer_pt_mod: bool,
     pub layer_control: bool,
@@ -287,8 +295,11 @@ pub(in crate::engine) struct StaticSummary {
     pub combat_rules: bool,
     /// CR 701.15b: a static marks permanents.
     pub marks: bool,
-    pub activation_prohibitions: bool,
-    pub player_restrictions: bool,
+    /// CR 101.2: a static says things, or players, can't do something.
+    pub things_cant: bool,
+    pub players_cant: bool,
+    pub legend_rule_off: bool,
+    pub hand_sizes: bool,
     pub player_keywords: bool,
     pub spell_ability: bool,
     pub additional_land_plays: bool,
@@ -296,7 +307,6 @@ pub(in crate::engine) struct StaticSummary {
     pub unspent_mana: bool,
     /// Something lets a player spend mana as though it were another kind.
     pub spend_as: bool,
-    pub holds_faces: bool,
     pub activation_costs: bool,
     pub opened: OpenedZones,
     /// The kinds of event a static replacement watches, one bit each.
@@ -323,6 +333,7 @@ pub struct LayerCache(std::sync::OnceLock<Arc<LayerCacheData>>);
 struct LayerCacheData {
     static_sources: std::sync::OnceLock<Arc<[CardId]>>,
     static_summary: std::sync::OnceLock<StaticSummary>,
+    given: crate::engine::ability_layers::GivenStatics,
     /// CR 603.8: the battlefield objects whose values print a state trigger.
     state_trigger_sources: std::sync::OnceLock<Arc<[ObjectId]>>,
     /// Battlefield/graveyard/exile cards with intrinsic/gained triggered abilities.
@@ -486,8 +497,6 @@ state_layout! {
     }
     cold_rules {
         turn_order: TurnOrder,
-        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-        mana_ability_uses: Shared<BTreeSet<mana_permanents::ManaAbilityUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
         activation_uses: Shared<BTreeSet<stack_costs::ActivationUse>>,
         #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

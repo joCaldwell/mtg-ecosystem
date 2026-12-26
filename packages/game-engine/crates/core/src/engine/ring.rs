@@ -6,8 +6,7 @@ use super::*;
 use mtg_contracts::kir::{
     Amount, Atom, BlockingSubject, Change, Cmp, CombatAct, CombatOther, CombatRule, CombatSays,
     Context, EventObjectRole, EventPattern, HistoryQuery, Lasting, Node, Open, Past, PlayerExpr,
-    Pred, Ref, Scope, SetExpr, Stat, StaticEffect, StaticRule, Supertype, Take, Verb, Waits,
-    ZoneExpr,
+    Pred, Ref, Rule, Scope, SetExpr, Stat, StaticEffect, Supertype, Take, Verb, Waits, ZoneExpr,
 };
 use mtg_contracts::{BeginningStep, StaticAbility, TriggerCondition, TriggeredAbility};
 use std::sync::LazyLock;
@@ -59,8 +58,8 @@ fn build() -> (Vec<TriggeredAbility>, Vec<StaticAbility>) {
         })),
         command(StaticEffect::Rule {
             condition: None,
-            rule: StaticRule::Combat {
-                affects,
+            rule: Rule::Combat {
+                affects: affects.into(),
                 rules: vec![CombatRule::Declare {
                     act: CombatAct::BeBlocked,
                     other: CombatOther::Creatures {

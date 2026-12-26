@@ -37,6 +37,10 @@ pub enum Bound {
 pub struct Bindings(Vec<Binding>);
 
 impl Bindings {
+    pub(in crate::engine) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// CR 609.7a: a chosen permanent spell goes on as `permanent`. Whether
     /// one of these was `spell`.
     pub(in crate::engine) fn carry(&mut self, spell: ObjectId, permanent: ObjectId) -> bool {

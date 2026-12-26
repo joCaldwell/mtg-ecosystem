@@ -169,7 +169,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         library_count: checked_count(library_count)?,
         cant_lose_life: txn
             .player_restrictions_with_sources(player, sources)?
-            .contains(&mtg_contracts::kir::PlayerAction::LoseLife),
+            .contains(&mtg_contracts::kir::Deed::LoseLife),
         keywords: txn
             .player_keywords(player, sources)?
             .into_iter()

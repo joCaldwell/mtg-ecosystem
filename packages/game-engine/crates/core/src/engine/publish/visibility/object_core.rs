@@ -5,6 +5,7 @@ use crate::query::production::{mana_text, may_change_itself};
 pub(super) type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct GrantedRow {
+    pub(super) limited: Option<(bool, bool)>,
     pub(super) kind: mtg_view::GrantedAbilityKind,
     pub(super) text: Option<String>,
     pub(super) grantor_oracle_id: Option<String>,
@@ -582,9 +583,26 @@ fn object_core(
             .granted_abilities(object.id, static_sources)?
             .into_iter()
             .filter_map(|(grant, ability)| {
-                Some((grant, effects::display::granted_ability_meta(ability)?))
+                let limit = match ability {
+                    ability_layers::GrantedRef::Activated(a) => a.limit(),
+                    ability_layers::GrantedRef::Mana(a) => a.limit,
+                    _ => None,
+                };
+                Some((
+                    grant,
+                    limit,
+                    effects::display::granted_ability_meta(ability)?,
+                ))
             })
-            .map(|(grant, (kind, mana_reads_pt, mana_tap_trigger))| {
+            .map(|(grant, limit, (kind, mana_reads_pt, mana_tap_trigger))| {
+                let limited = if let Some(limit) = limit
+                    && object.present_on_battlefield()
+                {
+                    let first = txn.first_granted_use(object.id, grant)?;
+                    visible_limit(txn, first, limit)
+                } else {
+                    None
+                };
                 let own = ability_layers::grant_source(txn, grant) == Some(object.id);
                 let (grantor_oracle_id, grantor_face) = match grant {
                     GrantedAbilityId::Static { grantor, .. } => {
@@ -600,16 +618,16 @@ fn object_core(
                             .unwrap_or_default();
                         (oracle, face)
                     }
-                    // CR 607.2a: printed on the front face of the card it is
-                    // borrowed from.
-                    GrantedAbilityId::Borrowed { member, .. } => (
-                        txn.key_oracle_id(copiable_identity::ValuesKey::of_card(member))
-                            .ok()
-                            .flatten(),
-                        mtg_view::ViewCardFace::Front,
-                    ),
+                    GrantedAbilityId::Borrowed { .. } => ability_layers::grant_origin(txn, grant)
+                        .map(|(key, _)| {
+                            (
+                                txn.key_oracle_id(key).ok().flatten(),
+                                mtg_view::ViewCardFace::from(key.face()),
+                            )
+                        })
+                        .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                     GrantedAbilityId::Effect { effect, .. } => match effect {
-                        EffectKey::Resolved { id } => txn
+                        GrantEffect::Resolved { id } => txn
                             .effect_row(id)
                             .and_then(|(e, _)| {
                                 let oracle = txn
@@ -627,12 +645,20 @@ fn object_core(
                                 Some((oracle, face))
                             })
                             .unwrap_or((None, mtg_view::ViewCardFace::Front)),
-                        _ => (None, mtg_view::ViewCardFace::Front),
+                        GrantEffect::Emblem { .. } => ability_layers::grant_origin(txn, grant)
+                            .map(|(key, _)| {
+                                (
+                                    txn.key_oracle_id(key).ok().flatten(),
+                                    mtg_view::ViewCardFace::from(key.face()),
+                                )
+                            })
+                            .unwrap_or((None, mtg_view::ViewCardFace::Front)),
                     },
                 };
-                (
+                Ok::<_, String>((
                     grant,
                     GrantedRow {
+                        limited,
                         kind,
                         text: txn.granted_line(grant, None, own),
                         grantor_oracle_id,
@@ -640,9 +666,9 @@ fn object_core(
                         mana_reads_pt,
                         mana_tap_trigger,
                     },
-                )
+                ))
             })
-            .collect(),
+            .collect::<Result<_, _>>()?,
         statics: if printed_active {
             static_rows::project(txn, object, definition)?
         } else {
@@ -662,6 +688,17 @@ fn object_core(
             .into(),
         marks: marks::effective(txn, object, static_sources)?,
     })
+}
+
+/// CR 602.5b, 702.177a: show permanent limits and spent turn limits.
+fn visible_limit(
+    txn: &RulesTxn,
+    first: stack_costs::ActivationUse,
+    limit: Limit,
+) -> Option<(bool, bool)> {
+    let used = txn.activation_use_count(first) >= limit.uses();
+    let once = limit == Limit::Once {};
+    (once || used).then_some((once, used))
 }
 
 /// CR 602.5b: the object's abilities that can be used only once while it is
@@ -686,13 +723,11 @@ fn limited_abilities(
         .map(|(index, _)| Id::Mana { index });
     let mut rows = vec![];
     for ability in activated.chain(copied).chain(mana) {
-        let (key, at, limit, used) = match ability {
-            Id::Mode { .. } => continue,
+        let first = match ability {
+            Id::Mode { .. } | Id::Granted { .. } => continue,
             Id::Mana { index } => {
                 let slot = mana_permanents::ManaSlot::Printed(index);
-                let row = txn.mana_use_key(object.id, slot)?;
-                let used = txn.mana_slot_used(object.id, slot);
-                (row.key, row.index, txn.mana_limit(&row), used)
+                txn.first_mana_use(object.id, slot)?
             }
             Id::Activated { index } | Id::Gained { index } => {
                 let named = match ability {
@@ -707,27 +742,28 @@ fn limited_abilities(
                 {
                     continue;
                 }
-                let (key, origin) = txn.activated_origin(object.id, named)?;
-                let Some(at) = origin.printed_index() else {
-                    continue;
-                };
-                let limit = txn.activation_limit(key, at)?;
-                let used = limit.is_some_and(|limit| {
-                    txn.activation_use_count(object.id, key, at) >= limit.uses()
-                });
-                (key, at, limit, used)
+                let origin = txn.activated_origin(object.id, named)?;
+                match stack_costs::ActivationUse::first(object.id, origin) {
+                    Some(first) => first,
+                    None => continue,
+                }
             }
         };
-        let once = limit == Some(Limit::Once {});
-        if !once && !used {
+        let Some((once, used)) = txn
+            .activation_limit(&first)
+            .and_then(|limit| visible_limit(txn, first.clone(), limit))
+        else {
             continue;
-        }
-        let text = (txn.face_definition(key)?.source_labels.as_ref()).and_then(|labels| {
-            let blocks = match ability {
-                Id::Mana { .. } => &labels.mana,
-                _ => &labels.activated,
+        };
+        let text = (txn.face_definition(first.key)?.source_labels.as_ref()).and_then(|labels| {
+            let block = match first.ability {
+                stack_costs::UsedAbility::Mana { index } => labels.mana.get(index as usize),
+                stack_costs::UsedAbility::Activated { index } => {
+                    labels.activated.get(index as usize)
+                }
+                stack_costs::UsedAbility::Given { .. } => None,
             };
-            let line = decision_context::block_line(labels, None, *blocks.get(at as usize)?)?;
+            let line = decision_context::block_line(labels, None, *block?)?;
             // CR 207.2: reminder text has no effect on play.
             let bare = line
                 .strip_suffix(')')

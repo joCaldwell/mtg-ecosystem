@@ -218,7 +218,7 @@ pub(in crate::compose) fn land_mayhem(
     Ok(StaticAbility {
         functioning_zone: FunctioningZone::Graveyard,
         effect: StaticEffect::Rule {
-            rule: kir::StaticRule::Permit(kir::Permit::new(
+            rule: kir::Rule::Permit(kir::Permit::new(
                 kir::SetExpr::source(),
                 you,
                 kir::PlayAction::Play,
@@ -297,6 +297,26 @@ pub(in crate::compose) fn permanent_cost(
     })
 }
 
+/// CR 702.138a: a printed or granted escape cost exiles other cards.
+pub(crate) fn escape_exile(what: &ast::ObjectRef) -> Result<(u32, kir::Things), Failure> {
+    let reject = || unsupported("keyword", "keyword:escape:cost");
+    let (filter, count) = costs::chosen_objects(what)
+        .filter(|(_, n)| (2..=10).contains(n))
+        .ok_or_else(reject)?;
+    // "N other cards from your graveyard" (CR 109.1, 404.1).
+    if present_fields(filter) != ["cls", "other", "zone"]
+        || filter.cls != Some(ast::ObjectFilterCls::Card)
+        || filter.other != Some(true)
+        || !filter.zone.as_deref().is_some_and(costs::your_graveyard)
+    {
+        return Err(reject());
+    }
+    let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), count)
+        .from(kir::CostCardZone::Graveyard)
+        .another(true);
+    Ok((count, exiled))
+}
+
 /// CR 702.138a: "Escape—[mana], Exile [N] other cards from your
 /// graveyard.", printed exactly; other escape costs reject.
 pub(in crate::compose) fn escape(
@@ -319,15 +339,8 @@ pub(in crate::compose) fn escape(
     else {
         return Err(reject());
     };
-    let (filter, count) = costs::chosen_objects(what)
-        .filter(|(_, n)| (2..=10).contains(n))
-        .ok_or_else(reject)?;
-    // "N other cards from your graveyard" (CR 109.1, 404.1).
-    if present_fields(filter) != ["cls", "other", "zone"]
-        || filter.cls != Some(ast::ObjectFilterCls::Card)
-        || filter.other != Some(true)
-        || !filter.zone.as_deref().is_some_and(costs::your_graveyard)
-        || keyword.filter.is_some()
+    let (count, exiled) = escape_exile(what)?;
+    if keyword.filter.is_some()
         || text
             != format!(
                 "Escape\u{2014}{}, Exile {} other cards from your graveyard.",
@@ -338,9 +351,6 @@ pub(in crate::compose) fn escape(
         return Err(reject());
     }
     let mana = crate::ingest::activation_mana(symbols, "keyword").map_err(|_| reject())?;
-    let exiled = kir::Things::new(kir::Act::Exile, Pred::default(), count)
-        .from(kir::CostCardZone::Graveyard)
-        .another(true);
     Ok(opening(
         alternative_paying(CastKeyword::Escape, mana, vec![CostTerm::Things(exiled)]),
         CastZone::Graveyard,

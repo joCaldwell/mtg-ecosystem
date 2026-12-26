@@ -330,6 +330,9 @@ pub enum SpendAs {
 pub struct PlayPrice {
     /// In place of the mana cost, or in addition to it.
     pub role: crate::CastRole,
+    /// CR 702.34a, 702.138a: the ability this alternative cost belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<crate::CastKeyword>,
     pub price: Price,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub then: Option<crate::CastDeparture>,
@@ -339,6 +342,7 @@ impl PlayPrice {
     pub fn instead(price: impl Into<Price>) -> Self {
         Self {
             role: crate::CastRole::Instead,
+            keyword: None,
             price: price.into(),
             then: None,
         }
@@ -387,7 +391,21 @@ impl PlayPrice {
             (Some(_), true) => tiers::alternative_mana(cost),
             _ => false,
         };
-        mana && self.then.is_none_or(|_| self.exiles()) && tiers::given_terms(&cost.terms)
+        let keyword = match self.keyword {
+            Some(crate::CastKeyword::Escape) => {
+                // CR 702.138a: just as for the printed cost, the cards
+                // must be others in the spell's owner's graveyard.
+                return mana
+                    && self.own_mana()
+                    && self.then.is_none()
+                    && matches!(cost.terms.as_slice(),[CostTerm::Things(t)] if t.act == Act::Exile &&
+                        t.only_from(CostCardZone::Graveyard) && t.valid() && t.excludes_source() && !t.random);
+            }
+            Some(crate::CastKeyword::Flashback) => self.exiles(),
+            None => self.then.is_none(),
+            _ => false,
+        };
+        mana && keyword && tiers::given_terms(&cost.terms)
     }
 
     /// CR 118.9, 202.3: "pay life equal to its mana value". The source of a
@@ -407,6 +425,7 @@ impl PlayPrice {
     /// CR 702.34a, 118.9: flashback for the recipient's own mana cost.
     pub fn granted_flashback() -> Self {
         Self {
+            keyword: Some(crate::CastKeyword::Flashback),
             then: Some(crate::CastDeparture::Exile),
             ..Self::instead(ManaPrice::own())
         }

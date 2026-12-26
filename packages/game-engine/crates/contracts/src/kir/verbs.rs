@@ -10,10 +10,10 @@ mod rules;
 mod tokens;
 
 pub use changes::{
-    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Layer, SubtypeFamily,
-    SubtypesValue, Supertype,
+    Change, ChangeOp, ColorsValue, CopyException, GrantedAbility, Keeps, Layer, ProtectionFrom,
+    SubtypeFamily, SubtypesValue, Supertype,
 };
-pub use continuous::{CombatScope, Until};
+pub use continuous::Until;
 pub use counters::{
     CounterKind, CounterPart, CounterPick, EntryCounter, PlayerCounterKind, PlayerCounters,
     SplitHalf, plain_counter_name,
@@ -23,8 +23,8 @@ pub use movement::{
     LibraryOrder, LibraryPartitionDestination, LibraryPlace,
 };
 pub use rules::{
-    EventChange, InstallableRule, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement,
-    ReplacementUses, WaitTimes, Waits,
+    EventChange, MoveCause, NamedTurn, ReplacedEvent, ReplacedKind, Replacement, ReplacementUses,
+    WaitTimes, Waits,
 };
 pub use tokens::{TokenPart, TokenSpec};
 
@@ -303,15 +303,12 @@ pub enum Verb {
     /// The moved cards are the step's public result (CR 400.7). With
     /// `until`, cards are exiled one at a time until `amount` exiled cards
     /// match it or the library is empty; each card is tested as it is in
-    /// exile (CR 701.57a, 702.85a). `linked` cards are "exiled with" the
-    /// ability's source (CR 607.2a).
+    /// exile (CR 701.57a, 702.85a).
     ExileLibraryTop {
         player: PlayerExpr,
         amount: Amount,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<Pred>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        linked: bool,
     },
     /// CR 406.3: `who` may look at the exiled cards of `what` that are face
     /// down for as long as each stays exiled, whatever becomes of the words
@@ -390,11 +387,6 @@ pub enum Verb {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only: Option<Pred>,
     },
-    /// CR 305.2, 514.2, 613.11: increase the controller's land-play allowance this turn.
-    AdditionalLandPlays {
-        player: PlayerExpr,
-        amount: Amount,
-    },
     /// CR 701.3: each member that can be attached to `to` moves there, all
     /// together; the others don't move (CR 701.3b).
     Attach {
@@ -405,14 +397,6 @@ pub enum Verb {
     /// changes apply, each in its own layer, to the set captured as the verb
     /// is performed, for the stated duration.
     Continuous(Lasting<Fixed>),
-    /// CR 508.1c-d, 509.1b, 611.2c: combat rules that last `until`. A named
-    /// scope is one object (`One`) or every legal member of a variable
-    /// occurrence (`Targets{[0]}`), one stored effect per member (CR 608.2b).
-    SetCombatRules {
-        affects: CombatScope<SetExpr>,
-        rules: Vec<CombatRule>,
-        until: Until,
-    },
     /// CR 614.1, 615.1, 611.2a: a resolving replacement effect.
     InstallReplacement {
         replacement: Replacement,
@@ -420,7 +404,7 @@ pub enum Verb {
     },
     /// CR 611.2a-c: a resolving rule that lasts `until`.
     InstallRule {
-        rule: InstallableRule,
+        rule: Rule,
         until: Until,
     },
     /// CR 701.27a, 708.2: every member turns over together; one that can't is
@@ -507,38 +491,26 @@ impl Verb {
         }
     }
 
-    /// CR 607.2a: whether the exiled cards are linked to the source.
-    pub fn exiles_linked(&self) -> bool {
-        self.linked_exile_face_down().is_some()
-    }
-
-    /// CR 406.3, 607.2a: [`Self::exiles_linked`], face down.
-    pub fn exiles_linked_face_down(&self) -> bool {
-        self.linked_exile_face_down() == Some(true)
-    }
-
-    /// CR 607.2a, 610.3: whether the cards this exiles are kept for its
-    /// source, which must then be an object.
-    pub(crate) fn exiles_for_source(&self) -> bool {
-        self.linked_exile_face_down().is_some()
-            || matches!(
-                self,
-                Self::Move {
-                    to: Destination::ExileUntilSourceLeaves,
-                    ..
-                }
-            )
-    }
-
-    fn linked_exile_face_down(&self) -> Option<bool> {
-        match self {
+    /// CR 406.1: cards put in exile by this step, whatever reads them.
+    pub fn exiles_cards(&self) -> bool {
+        matches!(
+            self,
             Self::Move {
-                to: Destination::ExileLinkedToSource { face_down },
+                to: Destination::Exile { .. },
                 ..
-            } => Some(*face_down),
-            Self::ExileLibraryTop { linked: true, .. } => Some(false),
-            _ => None,
-        }
+            } | Self::ExileLibraryTop { .. }
+        )
+    }
+
+    /// CR 610.3: the source's departure returns the cards this moved.
+    pub(crate) fn exiles_for_source(&self) -> bool {
+        matches!(
+            self,
+            Self::Move {
+                to: Destination::ExileUntilSourceLeaves,
+                ..
+            }
+        )
     }
 
     /// CR 108.3, 111.2: the owners of the objects bound to `var` create
@@ -753,7 +725,6 @@ impl Verb {
                 what,
                 to:
                     Destination::Exile { .. }
-                    | Destination::ExileLinkedToSource { .. }
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
                     | Destination::Library { .. }
@@ -768,17 +739,9 @@ impl Verb {
                 amount,
             } => amount.kinds_held_by().is_some() && whole(on),
             // CR 502.3, 608.2b, 611.2c: one rule per legal member.
-            Self::InstallRule {
-                rule:
-                    InstallableRule::UntapSkip {
-                        affects: target, ..
-                    },
-                ..
+            Self::InstallRule { rule, .. } => {
+                matches!(rule.subject(), Some(Subject::Held { what }) if whole(what))
             }
-            | Self::SetCombatRules {
-                affects: CombatScope::Target { target },
-                ..
-            } => whole(target),
             // CR 120.3, 608.2b: one damage event dealing the amount to each
             // legal member of the whole group.
             Self::Damage { source, hits, .. } if matches!(hits.as_slice(), [DamageHit { to, .. }]
@@ -852,10 +815,7 @@ impl Verb {
             | Self::Venture { .. }
             | Self::SetDayNight { .. }
             | Self::Discard { .. } => F::Player,
-            Self::LetLook { .. }
-            | Self::Permit { .. }
-            | Self::Play { .. }
-            | Self::AdditionalLandPlays { .. } => F::Play,
+            Self::LetLook { .. } | Self::Permit { .. } | Self::Play { .. } => F::Play,
             Self::CopyStackObject { .. }
             | Self::RetargetStackObject { .. }
             | Self::Counter { .. } => F::Stack,
@@ -885,7 +845,6 @@ impl Verb {
             | Self::PartitionLibraryTop { .. } => F::Library,
             Self::AddMana { .. } => F::Mana,
             Self::Continuous(_)
-            | Self::SetCombatRules { .. }
             | Self::InstallReplacement { .. }
             | Self::InstallRule { .. }
             | Self::ExchangeControl { .. }

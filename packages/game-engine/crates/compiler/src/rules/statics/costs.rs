@@ -72,7 +72,7 @@ fn changes(
     }
     Ok(rule(
         zone,
-        StaticRule::CostChange { of, change },
+        Rule::CostChange { of, change },
         x.condition.as_deref().map(condition).transpose()?,
     ))
 }

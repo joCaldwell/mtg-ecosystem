@@ -77,8 +77,9 @@ impl crate::StaticAbility {
                     cmp: Cmp::AtLeast,
                     right: amount.clone(),
                 }),
-                rule: StaticRule::Replacement {
+                rule: Rule::Replacement {
                     replacement: Replacement {
+                        link: None,
                         event: ReplacedEvent::DrawCard {
                             player: you,
                             except_first_in_draw_step: false,
@@ -127,7 +128,14 @@ pub(super) fn validate_replacement(
     on_battlefield: bool,
 ) -> Result<bool, String> {
     let functioning_zone = ability.functioning_zone;
+    if replacement
+        .link
+        .is_some_and(|id| id != 0 || !replacement.exiles_card())
+    {
+        return Ok(false);
+    }
     let Replacement {
+        link: _,
         event,
         change,
         then,

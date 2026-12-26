@@ -257,7 +257,6 @@ impl Export<'_> {
         } = &*txn.state.rules;
         let ColdRules {
             turn_order,
-            mana_ability_uses,
             activation_uses,
             trigger_uses,
             action_uses,
@@ -361,12 +360,11 @@ impl Export<'_> {
             .filter(|object| object.loyalty_used_turn == Some(*number))
             .map(|object| object.id)
             .collect();
-        used.extend(mana_ability_uses.iter().map(|used| used.source));
         used.extend(activation_uses.iter().map(|used| used.source));
         used.extend(trigger_uses.iter().map(|used| used.source));
         used.extend(action_uses.iter().map(|used| used.source));
         used.extend(ability_uses.iter().map(|used| used.source));
-        used.extend((cast_uses.iter().flatten()).map(|used| used.limited.source));
+        used.extend((cast_uses.iter().flatten()).filter_map(|used| used.limited.source.object()));
         for id in used {
             if let Some(at) = self.row(id) {
                 let source = self.oracle_id(id.card)?;
@@ -514,7 +512,7 @@ impl Export<'_> {
             battlefield_entry_turn,
             transforms,
             marked_damage,
-            entry_haste,
+            entered_with,
             attack_ready,
             id,
             controller,
@@ -533,7 +531,7 @@ impl Export<'_> {
             attachment_timestamp: _,
             // By `ability_order`.
             suspected_at: _,
-            // The haste it dates is `entry_haste`, dropped by kind.
+            // What it dates is `entered_with`, dropped by kind.
             battlefield_entry_timestamp: _,
             // `attack_ready` tells it (CR 702.30a).
             control_upkeeps: _,
@@ -684,7 +682,7 @@ impl Export<'_> {
         if choices.len() > remembered.len() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::RememberedChoice);
         }
-        if *entry_haste {
+        if !entered_with.is_empty() {
             self.drop_fact(at.clone(), own_id.clone(), DropKind::LastingEffect);
         }
         if marks
@@ -1026,7 +1024,7 @@ impl Export<'_> {
             (ResolvedEffectKind::Copy { .. }, _) => return Ok(()),
             // CR 611.2f: it has given what it gives.
             (
-                ResolvedEffectKind::SpellRule {
+                ResolvedEffectKind::Rule {
                     spent_by: Some(_), ..
                 },
                 _,
@@ -1062,11 +1060,7 @@ impl Export<'_> {
             }
             (objects @ [_, ..], _) => objects.iter().filter_map(|id| self.row(*id)).collect(),
             ([], kind) => match kind {
-                Kind::PlayerRestriction { players: named, .. }
-                | Kind::PlayerKeywords { players: named, .. }
-                | Kind::MaximumHandSize { players: named, .. } => players(named),
-                Kind::SpellRule { caster, .. } => players(&[*caster]),
-                Kind::AdditionalLandPlays { .. } => players(&[effect.origin.controller]),
+                Kind::Rule { bound, .. } if !bound.players.is_empty() => players(&bound.players),
                 Kind::Replacement {
                     replacement, bound, ..
                 } => match replacement.event.players().next() {

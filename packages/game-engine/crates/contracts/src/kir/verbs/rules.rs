@@ -56,13 +56,16 @@ pub enum NamedTurn {
 }
 
 /// CR 614.1, 615.1, 616: one replacement or prevention effect, whether a
-/// static ability states it (`StaticRule::Replacement`) or a resolving
+/// static ability states it (`Rule::Replacement`) or a resolving
 /// instruction makes it (`Verb::InstallReplacement`). A static's condition
 /// (CR 614.4) and an installed effect's duration (CR 611.2a) stay with them.
 #[mtg_de::via_value(crate)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Replacement {
+    /// CR 607.2b: the link that keeps cards exiled directly by this replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<u32>,
     /// What would happen.
     pub event: ReplacedEvent,
     /// What happens instead.
@@ -284,8 +287,23 @@ impl ReplacementUses {
 }
 
 impl Replacement {
+    /// CR 607.2b: the replacement itself puts a card in exile.
+    pub fn exiles_card(&self) -> bool {
+        matches!(
+            (&self.event, &self.change),
+            (
+                ReplacedEvent::Move { .. },
+                EventChange::Destination {
+                    to: Destination::Exile { .. },
+                    ..
+                }
+            )
+        )
+    }
+
     pub fn each(event: ReplacedEvent, change: EventChange) -> Self {
         Self {
+            link: None,
             event,
             change,
             then: None,
@@ -468,6 +486,7 @@ impl Replacement {
                             },
                         reveal: false,
                     },
+                link: None,
                 then: None,
                 optional: false,
                 uses: ReplacementUses::Each,
@@ -501,57 +520,4 @@ pub enum MoveCause {
     /// resolution of a spell that was cast.
     #[serde(deserialize_with = "no_operands")]
     NotCast,
-}
-
-/// CR 611.2a-c: a rule a resolving instruction installs for a duration.
-/// Each arm carries the payload of the static rule it shares readers with
-/// (`StaticRule::PlayerRestriction`, `DamageCantBePrevented`,
-/// `ActivationProhibition`). The affected
-/// players are read once, as the rule is installed (CR 608.2h); the compiler
-/// admits only player sets no game event can grow, since a rules-changing
-/// effect is not locked to its first players (CR 611.2c).
-#[mtg_de::via_value(crate)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "rule", rename_all = "snake_case", deny_unknown_fields)]
-pub enum InstallableRule {
-    /// CR 101.2: the players `player` names as the rule is installed can't
-    /// take `action`.
-    Player(PlayerRestriction),
-    /// CR 611.2c, 702.11c, 702.16j, 702.18a.
-    PlayerKeywords {
-        player: PlayerExpr,
-        keywords: Vec<KeywordAbility>,
-    },
-    /// CR 402.2, 514.1.
-    MaximumHandSize {
-        player: PlayerExpr,
-        change: HandSizeChange,
-    },
-    /// CR 615.12: matching damage can't be prevented.
-    DamageCantBePrevented { event: DamageEvent },
-    /// CR 602.5, 701.35a: the named permanent's activated abilities can't be
-    /// activated. The ban binds the incarnation the reference names as the
-    /// rule is installed (CR 400.7), whoever controls it later.
-    Activation(ActivationProhibition<Ref>),
-    /// CR 113.10, 611.2a, 611.2f: a rule over the spells a player casts
-    /// after it is installed ("as you cast spells from your hand this turn,
-    /// they gain cascade"; "the next noncreature spell you cast this turn
-    /// has cascade").
-    SpellRule(SpellRule),
-    /// CR 502.3, 400.7: each permanent `affects` names as the rule is
-    /// installed doesn't untap during its controller's untap step. A `next`
-    /// rule is spent by the first such step to begin (Vorinclex, Voice of
-    /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
-    /// `yours`: the step is that of the player who installs it, whoever
-    /// controls the permanent then ("during your next untap step").
-    UntapSkip {
-        affects: SetExpr,
-        next: bool,
-        #[serde(default, skip_serializing_if = "crate::kir::is_false")]
-        yours: bool,
-    },
-    /// CR 614.17, 701.19c: no effect that watches exactly this event applies:
-    /// a regenerated destruction for "can't be regenerated". What the event
-    /// names is bound as the rule is installed.
-    CantBeReplaced { event: ReplacedEvent },
 }

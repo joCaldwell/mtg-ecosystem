@@ -79,7 +79,7 @@ export interface GameBrowserHost {
   takeLaunch?(id: string): StashedLaunch | undefined;
   /** A shared game's lobby waits for an explicit return to the table. */
   useBackToPlay(lobbyId?: string, finishedGame?: string, beforeRematch?: () => Promise<void>): {
-    href: string; go(): void; rematch?: { note: string; busy: boolean; join(): void } | undefined;
+    label: string; href: string; go(): void; rematch?: { note: string; busy: boolean; join(): void } | undefined;
   };
   /** Open a game's recap on Play. */
   navigateRecap(gameId: string, opts?: { replace?: boolean; noReplay?: boolean }): void;

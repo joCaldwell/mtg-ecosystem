@@ -1,6 +1,6 @@
 //! "Create tokens" (CR 111).
 use super::*;
-use crate::compose::linked_exile;
+use crate::compose::links;
 
 /// CR 111.1-111.4, 111.10, 608.2f, 608.2h: the resolving controller, or the
 /// players the step names, create tokens of one exact recipe: a
@@ -32,9 +32,9 @@ pub(super) fn lower(
     };
     let controller = match who {
         None | Some(ast::PlayerRef::You(_)) => PlayerExpr::you(cx.context),
-        Some(who) if linked_exile::owner_is_read(who) => {
+        Some(who) if links::owner_is_read(who) => {
             return Ok(Instruction::Kernel {
-                node: linked_exile::owner_acts(cx.vars, create),
+                node: links::owner_acts(cx.vars, create),
                 source_block: cx.source_block,
             });
         }
@@ -129,7 +129,7 @@ fn copy_of(
     };
     // CR 607.2a, 607.3: "the exiled card" is each card exiled with this, "a
     // card exiled with this" one that you choose.
-    if let Some(cards) = linked_exile::cards(copy_of) {
+    if let Some(cards) = links::cards(copy_of) {
         let set = named::linked(cx, cards)?;
         let member = cx.vars.bind();
         return Ok(cx.act_node(kir::Node::ForEach {
@@ -140,7 +140,7 @@ fn copy_of(
     }
     if let ast::ObjectRef::Filter(chosen) = &**copy_of
         && crate::operands::fixed_count(&chosen.count) == Some(1)
-        && let Some(cards) = linked_exile::matching(&chosen.filter)
+        && let Some(cards) = links::matching(&chosen.filter)
     {
         let set = named::linked(cx, cards)?;
         let picked = cx.vars.bind();

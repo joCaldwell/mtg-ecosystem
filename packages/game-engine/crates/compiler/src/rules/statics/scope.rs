@@ -96,11 +96,11 @@ pub(super) fn on_host(
                         condition: None,
                     },
                 ..
-            })
-            | StaticEffect::Rule {
-                rule: StaticRule::Combat { affects, .. },
+            }) => affects,
+            StaticEffect::Rule {
+                rule,
                 condition: None,
-            } => affects,
+            } => (rule.scope_mut()).ok_or_else(|| gap("conditional:is_filter:effect"))?,
             _ => return Err(gap("conditional:is_filter:effect")),
         };
         let Some(rest) = affects.attachment() else {
@@ -124,13 +124,11 @@ pub(super) fn same_host(
             StaticEffect::Continuous(kir::Lasting {
                 hold: kir::Open { scope: affects, .. },
                 ..
-            })
-            | StaticEffect::Rule {
-                rule: StaticRule::Combat { affects, .. },
-                ..
-            } => affects.attachment().is_some().then_some(affects),
+            }) => Some(affects),
+            StaticEffect::Rule { rule, .. } => rule.scope_mut(),
             _ => None,
         }
+        .filter(|affects| affects.attachment().is_some())
     }
     let noun = first.first().and_then(|ability| {
         let mut effect = ability.effect.clone();

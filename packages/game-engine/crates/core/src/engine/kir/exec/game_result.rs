@@ -2,7 +2,7 @@
 //! 104.3e, 104.5 and 800.4a.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
-use mtg_contracts::kir::{PlayerAction, PlayerResult};
+use mtg_contracts::kir::{Deed, PlayerResult};
 
 impl RulesTxn {
     #[inline]
@@ -38,8 +38,8 @@ fn game_result(
     let mut players = Vec::new();
     for p in denoted {
         let action = match result {
-            PlayerResult::Wins => PlayerAction::WinGame,
-            PlayerResult::Loses => PlayerAction::LoseGame,
+            PlayerResult::Wins => Deed::WinGame,
+            PlayerResult::Loses => Deed::LoseGame,
         };
         // CR 104.3a: a player who conceded has lost, though their departure waits.
         let conceded = txn.state.rules.pending_concessions.contains(&p);

@@ -6,7 +6,7 @@ use crate::{
     Definition, FunctioningZone, TriggeredAbility,
     kir::{
         Amount, Destination, EventPattern, HistoryAggregate, HistoryField, HistoryQuery,
-        HistoryWindow, Ref, SetExpr, StaticRule, TapCost, Until, Verb,
+        HistoryWindow, Ref, Rule, SetExpr, TapCost, Until, Verb,
     },
 };
 use crate::{
@@ -210,7 +210,10 @@ fn json(value: &impl Serialize) -> Value {
 
 /// Whether `wanted` holds of any object inside `value`. The operand types
 /// nest too many ways for one typed walk, and every form is tagged.
-fn any_object(value: &Value, wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool) -> bool {
+pub(crate) fn any_object(
+    value: &Value,
+    wanted: &impl Fn(&serde_json::Map<String, Value>) -> bool,
+) -> bool {
     match value {
         Value::Object(object) => {
             wanted(object) || object.values().any(|value| any_object(value, wanted))
@@ -232,16 +235,12 @@ fn collect_linked(value: &Value, facts: &mut BTreeSet<RememberedFact>) {
     if until {
         facts.insert(RememberedFact::ExiledUntilItLeaves);
     }
-    if has_form(
-        value,
-        "to",
-        &Destination::ExileLinkedToSource { face_down: false },
-    ) || !until && has_form(value, "past", &Past::Linked { link: 0 })
+    if !until && has_form(value, "past", &Past::Linked { link: 0 })
         || any_object(value, &|object| {
-            object.get("linked") == Some(&Value::Bool(true))
+            object.get("keep").is_some_and(|k| k.get("link").is_some())
         })
         || has_form(value, "verb", &Verb::ReturnFromLinkedExile)
-        || has_form(value, "rule", &StaticRule::LinkedExileLook)
+        || has_form(value, "rule", &Rule::LinkedExileLook)
     {
         facts.insert(RememberedFact::LinkedExile);
     }

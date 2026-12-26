@@ -172,6 +172,6 @@ fn new_zone_object(
         marked_damage: Quantity::zero(),
         attack_ready: false,
         deathtouch_damage: false,
-        entry_haste: false,
+        entered_with: BTreeSet::new(),
     }
 }

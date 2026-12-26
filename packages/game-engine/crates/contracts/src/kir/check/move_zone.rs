@@ -209,7 +209,6 @@ impl Walk<'_, '_> {
                 }
             }
             Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource { .. }
             | Destination::OwnerHand
             | Destination::OwnerGraveyard
             | Destination::Command => Ok(()),
@@ -281,9 +280,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         }
         SetExpr::One { .. } => {
             out.insert(match to {
-                Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource { .. } => {
-                    Capability::LinkedZoneReturnV1
-                }
+                Destination::ExileUntilSourceLeaves => Capability::LinkedZoneReturnV1,
                 Destination::OwnerHand => Capability::OwnerHandMoveV1,
                 Destination::Library { at, .. } => match at {
                     LibraryPlace::Top => Capability::OwnerLibraryTopMoveV1,
@@ -304,12 +301,7 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
         SetExpr::Targets { .. } if to.shuffles().is_some() => {
             out.insert(Capability::OwnerLibraryShuffleMoveV1);
         }
-        SetExpr::Targets { .. }
-            if matches!(
-                to,
-                Destination::ExileLinkedToSource { .. } | Destination::ExileUntilSourceLeaves
-            ) =>
-        {
+        SetExpr::Targets { .. } if matches!(to, Destination::ExileUntilSourceLeaves) => {
             out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::Pool { .. }
