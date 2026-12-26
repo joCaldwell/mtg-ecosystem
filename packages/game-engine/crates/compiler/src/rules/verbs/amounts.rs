@@ -159,11 +159,8 @@ impl crate::operands::Place for Step<'_, '_> {
         }
         Ok(Some(Ref::Source))
     }
-    fn than(&mut self) -> Option<Ref> {
-        self.cx
-            .event
-            .subject()
-            .map(|role| Ref::EventObject { role })
+    fn implicit(&mut self, named: &crate::resolution::ResolvedRef) -> Result<Ref, Failure> {
+        referent::read(self.cx, named, false)
     }
     fn that_player(&mut self, of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
         referent::filter_controller(self.cx, of)

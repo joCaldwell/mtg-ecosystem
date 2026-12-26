@@ -316,8 +316,8 @@ pub(super) fn terms(
             }
         }
     }
-    for how in listed(compared, "compared")? {
-        is.push(comparison(how, at)?);
+    for (index, how) in listed(compared, "compared")?.iter().enumerate() {
+        is.push(comparison(how, filter, index, at)?);
     }
     for constraint in listed(counter_constraints, "counter_constraints")? {
         let (counter, cmp, value) = lower_counter_comparison(constraint, "describe")?;

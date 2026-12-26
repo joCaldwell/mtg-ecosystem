@@ -150,14 +150,26 @@ pub(crate) fn characteristic(
 }
 
 /// CR 201.2a, 608.2h: what a described thing has in common with the others the
-/// words name, or how it ranks against `at.than()`, the one object the
+/// words name, or how it ranks against an implicit object, the one object the
 /// sentence is about, where they name none ("with lesser power").
 pub(crate) fn comparison<P: Place + ?Sized>(
     how: &ast::Compared,
+    filter: &ast::ObjectFilter,
+    index: usize,
     at: &mut P,
 ) -> Result<Atom, Failure> {
     use ast::{Compared, ComparedRanksAttribute as Attribute, ComparedRanksOp as Op};
     let refused = || operand("describe", "compared");
+    let implied_object = |at: &mut P| {
+        let named = crate::references::compared(filter, index).ok_or_else(refused)?;
+        at.implicit(&named)
+    };
+    let set = |at: &mut P, with: &ast::CharacteristicOperand| match with {
+        ast::CharacteristicOperand::Unstated(_) => Ok(SetExpr::One {
+            object: implied_object(at)?,
+        }),
+        with => at.shared(with),
+    };
     let implied = match how {
         Compared::Not(not) => {
             let Compared::Shares(shared) = &*not.of else {
@@ -169,13 +181,13 @@ pub(crate) fn comparison<P: Place + ?Sized>(
             {
                 return Err(refused());
             }
-            return Ok(Atom::isnt(comparison(&not.of, at)?));
+            return Ok(Atom::isnt(comparison(&not.of, filter, index, at)?));
         }
         Compared::Shares(shared)
             if shared.among.is_none()
                 && shared.characteristic == ast::ComparedSharesCharacteristic::Controller =>
         {
-            let SetExpr::One { object } = at.shared(&shared.with)? else {
+            let SetExpr::One { object } = set(at, &shared.with)? else {
                 return Err(refused());
             };
             return Ok(Atom::ControlledBy {
@@ -185,13 +197,13 @@ pub(crate) fn comparison<P: Place + ?Sized>(
         Compared::Shares(shared) if shared.among.is_none() => {
             return Ok(Atom::SharesValue {
                 characteristic: characteristic(shared.characteristic).ok_or_else(refused)?,
-                set: at.shared(&shared.with)?,
+                set: set(at, &shared.with)?,
             });
         }
         Compared::Ranks(implied) => implied,
         _ => return Err(refused()),
     };
-    let object = at.than().ok_or_else(refused)?;
+    let object = implied_object(at)?;
     let (cmp, by) = match implied.op {
         Op::Gt => (Cmp::AtLeast, 1),
         Op::Ge => (Cmp::AtLeast, 0),

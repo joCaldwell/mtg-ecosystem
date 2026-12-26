@@ -36,7 +36,7 @@ use crate::resolution::vocabulary::{Past, RefEntry, ResolvedRef};
 
 pub(crate) use copy::{Copied, copied, copied_sentences};
 pub(crate) use queries::{
-    acted_group, amount, announced_x, chosen_this_way, describes, distinct_target,
+    acted_group, amount, announced_x, chosen_this_way, compared, describes, distinct_target,
     effects_read_cast_source, event_was_cast, filter_control, library_owner, measures_own_cast,
     names_attached_host, names_objects_of, names_result, names_source, names_target_of, object,
     other, other_damage_recipient, paid, paid_as, path, payment_at, player, player_path,
@@ -148,6 +148,8 @@ struct Table {
     /// place the step at the path the account's step results
     /// ([`Past`]) name.
     nodes: HashMap<Address, Held>,
+    /// CR 608.2h: comparisons with no printed object, by comparison path.
+    comparisons: HashMap<String, ResolvedRef>,
     /// The selection id of each of the account's block-local target slots
     /// (CR 115.1, 601.2c), read from the target mention it resolved. A
     /// quoted ability numbers its own (CR 113.10).
@@ -390,6 +392,16 @@ pub(crate) fn install<'a>(
         ..Table::default()
     };
     for entry in refs {
+        if let RefEntry::Ref(row) = entry
+            && row
+                .path
+                .rsplit_once('/')
+                .is_some_and(|(at, _)| at.ends_with("/compared"))
+        {
+            table
+                .comparisons
+                .insert(row.path.clone(), (*row.r#ref).clone());
+        }
         if let RefEntry::Ref(row) = entry
             && let Some(filter) = row.path.strip_suffix("/relation")
             && let ResolvedRef::Past(Past::Step(at)) = &*row.r#ref

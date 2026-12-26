@@ -185,8 +185,8 @@ impl crate::operands::Place for Aiming<'_, '_> {
             false => crate::operands::excluded_object(of),
         }
     }
-    fn than(&mut self) -> Option<Ref> {
-        self.step.than()
+    fn implicit(&mut self, named: &crate::resolution::ResolvedRef) -> Result<Ref, Failure> {
+        self.step.implicit(named)
     }
     fn that_player(&mut self, of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
         let player = self.step.that_player(of)?;

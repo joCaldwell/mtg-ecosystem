@@ -888,6 +888,30 @@ impl<'a> Walker<'a> {
             .find(|(at, _)| at == path)
             .map(|(_, role)| *role);
         let printed_ref = tree.word(index, "ref");
+        // CR 608.2h: "with lesser power" and "with the same name"
+        // have an unprinted object. Resolve it where the comparison occurs.
+        if let Some(terms) = self.paths.filter(path).and_then(|f| f.compared.as_ref()) {
+            for (i, term) in terms.iter().enumerate() {
+                let term = match term {
+                    ast::Compared::Not(n) => &*n.of,
+                    term => term,
+                };
+                if matches!(term, ast::Compared::Ranks(_))
+                    || matches!(term, ast::Compared::Shares(s) if matches!(*s.with, ast::CharacteristicOperand::Unstated(_)))
+                {
+                    let at = format!("{path}/compared/{i}");
+                    let named = self.antecedent(&Anaphor {
+                        path: &at,
+                        it: true,
+                        one: true,
+                        cls: None,
+                        types: &[],
+                        described: false,
+                    })?;
+                    self.refer(at, named);
+                }
+            }
+        }
         let reference = steps::reference(self.paths, path);
         // CR 109.2, 603.2: a pronoun for the source names no other object.
         let mut names_source = false;

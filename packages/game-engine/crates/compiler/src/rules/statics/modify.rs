@@ -147,6 +147,11 @@ fn pt_modifier(
                         players: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
                     }
                 }
+                ast::Amount::DistinctCount(count) if refers_to_member(&count.among, what)? => {
+                    *reads_member = true;
+                    let mut at = Printed::rule().changing(Ref::BoundVar { id: member_id });
+                    crate::operands::lower_number(&mut at, multiplier)?
+                }
                 other => number(other)?,
             };
             Ok(Change::PowerToughness {

@@ -320,6 +320,19 @@ pub(crate) fn zone_owner(node: &ast::ObjectFilter) -> Option<Resolved> {
     })
 }
 
+/// The account's answer for an implicit comparison, including in copied filters.
+pub(crate) fn compared(node: &ast::ObjectFilter, index: usize) -> Option<ResolvedRef> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        let table = block.as_ref()?;
+        let path = &table.held(Node::Filter(node))?.path;
+        table
+            .comparisons
+            .get(&format!("{path}/compared/{index}"))
+            .cloned()
+    })
+}
+
 /// CR 608.2c: the account's answer for what a filter node's printed
 /// "other" excludes, in the block lowering now.
 pub(crate) fn other(node: &ast::ObjectFilter) -> Option<Resolved> {

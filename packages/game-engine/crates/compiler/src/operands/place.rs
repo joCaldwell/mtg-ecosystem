@@ -77,8 +77,13 @@ pub(crate) trait Place {
         Ok(other)
     }
     /// What "with lesser power" is less than, where it isn't said.
-    fn than(&mut self) -> Option<Ref> {
-        None
+    fn implicit(&mut self, named: &crate::resolution::ResolvedRef) -> Result<Ref, Failure> {
+        use crate::resolution::ResolvedRef;
+        match named {
+            ResolvedRef::Source(_) => Ok(Ref::Source),
+            ResolvedRef::AttachedTo(_) => Ok(Ref::AttachedTo),
+            _ => Err(operand("describe", "implicit_object")),
+        }
     }
     /// CR 608.2c: whom "that player controls" in `of` names.
     fn that_player(&mut self, _of: &ast::ObjectFilter) -> Result<PlayerExpr, Failure> {
@@ -239,6 +244,13 @@ impl Place for Printed<'_> {
                 if !crate::references::grantor(what) =>
             {
                 Ok(Ref::Source)
+            }
+            _ if let Some(changed) = self.changed()
+                && matches!(crate::references::object(what).map(|r| r.entry),
+                    Some(crate::resolution::RefEntry::Ref(entry))
+                    if matches!(*entry.r#ref, crate::resolution::ResolvedRef::BoundVar(_))) =>
+            {
+                Ok(changed)
             }
             _ => standing_object(what),
         }

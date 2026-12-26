@@ -780,7 +780,7 @@ fn standing(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Option<Ref>, Failure> {
 
 /// CR 608.2h: the facts of the one object `of` names; `card` when the text
 /// calls it a card.
-fn read(cx: &mut StepCx<'_>, of: &ResolvedRef, card: bool) -> Result<Ref, Failure> {
+pub(super) fn read(cx: &mut StepCx<'_>, of: &ResolvedRef, card: bool) -> Result<Ref, Failure> {
     if let Some(taken) = creators_facts(cx, of) {
         return Ok(taken);
     }
