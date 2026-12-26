@@ -222,7 +222,7 @@ export function StackFlight({ table, button, id, card, own, ms, onLand }: {
     const element = root.current!, seat = CSS.escape(card.seat ?? '');
     const seen = (selector: string) => [...table.current?.querySelectorAll<HTMLElement>(selector) ?? []].find((el) => el.getBoundingClientRect().width > 0);
     const middle = (el: HTMLElement) => { const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; };
-    const from = seen(own ? '[data-lower]' : `[data-opponent-mat="${seat}"]`) ?? seen(`[data-play-seat="${seat}"]`) ?? seen('[data-play-field]');
+    const from = seen(own ? '[data-lower-mat]:not(:has(> [data-opponent-mat]))' : `[data-opponent-mat="${seat}"]`) ?? seen(`[data-play-seat="${seat}"]`) ?? seen('[data-play-field]');
     const row = seen(`[data-play-stack] [data-play-first="${CSS.escape(card.id)}"]`);
     const place = row?.closest<HTMLElement>('[data-stack-first]') ?? row ?? seen('[data-play-stack] [data-play-slot]') ?? seen('[data-play-answer]');
     const to = place ?? button.current;

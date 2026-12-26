@@ -47,7 +47,7 @@ const tone = (seat?: PlaySeat) => ({ '--game-seat': `var(--game-seat-${seat ? se
 function OpponentPicker({ seat, opponents, panorama, out }: { seat: PlaySeat; opponents: readonly PlaySeat[]; panorama: Panorama; out: boolean }) {
   const picker = useTableMenu();
   const where = (id: string) => position(panorama.seats.indexOf(id), panorama.seats.length, out);
-  const label = `Choose opponent for ${where(seat.id).toLowerCase()} mat`;
+  const place = where(seat.id), label = `Choose opponent for ${place === 'Only' ? 'the' : place.toLowerCase()} mat`;
   return <>
     <button type="button" className={styles.matLabel} {...picker.trigger} aria-label={`${label}, currently ${seat.name}`} title={seat.name}>
       <span>{seat.name}</span><TableBarIcon name="down" />
@@ -85,7 +85,7 @@ function Mat({ seat, rows, lower = false, out, fronted, opponents, panorama, onH
   const split = candidateSplit(adapter);
   const fit = fitMat(rows.map(row => row.map(lane => fitLane(lane.cards, split, !!seat))), box.width, box.height, settings.rows, !lower, settings.textCards, fronted);
   const accepts = seat && dragged && dragged !== seat.id;
-  return <div ref={drop.ref} className={styles.mat} data-lower={lower || undefined} style={tone(seat)} data-over={!!accepts && over || undefined} {...drop.state}
+  return <div ref={drop.ref} className={styles.mat} data-lower-mat={lower || undefined} style={tone(seat)} data-over={!!accepts && over || undefined} {...drop.state}
     onDragOver={e => { if (accepts) { e.preventDefault(); setOver(true); } }}
     onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
     onDrop={e => { if (accepts) { e.preventDefault(); setOver(false); panorama.swap(seat.id, dragged); } }}>

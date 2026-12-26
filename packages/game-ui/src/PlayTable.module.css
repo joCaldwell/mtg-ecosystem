@@ -794,8 +794,8 @@
   border-radius: 1rem;
   box-shadow: 0 2px 0 #080908, 0 4px 2px #0009, 0 6px 12px #0007;
 }
-.mat[data-lower] { grid-column: 1 / -1; }
-.mat[data-lower]:only-child { grid-row: 1 / -1; }
+.mat[data-lower-mat] { grid-column: 1 / -1; }
+.mat[data-lower-mat]:only-child { grid-row: 1 / -1; }
 .mat[data-over] { outline: 2px solid var(--game-accent); }
 .mat > .felt {
   position: absolute;
@@ -822,7 +822,7 @@
   --game-peek: max(1.5rem, calc(var(--game-card-w) * 1.396 * .13));
 }
 .layout .matArea .field { block-size: calc(100% + var(--game-price-room, 0px)); padding: var(--game-price-room, 0px) 0 0; overflow: auto; scrollbar-width: thin; }
-.mat:not([data-lower]) .field { flex-direction: column-reverse; }
+.mat:not([data-lower-mat]) .field { flex-direction: column-reverse; }
 /* Nobody plays this board now; a choice among its cards still shows them whole. */
 .field[data-away]:not(:has([data-candidate])) { opacity: .45; }
 /* Keep a very crowded row together and scroll it after its last overlap. */
