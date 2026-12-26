@@ -25,8 +25,8 @@ const plan = engineCheckPlans[mode];
 const { phases, needsCargo } = plan;
 if (help) {
   console.log("Usage: npm run check:engine -- [--check|--gate|--tooling] [--plan]");
-  console.log("       npm run engine:end -- [--cards-only] [--cards] [--no-regen] [--identical] [--base REF] [--out DIR] [--plan]");
-  console.log("       npm run engine:batch -- [--base REF] [--no-record] [--cut-archive] [--out DIR] [--plan]");
+  console.log("       npm run engine:end -- [--cards-only] [--cards] [--no-regen] [--allow-lost FILE] [--base REF] [--out DIR] [--plan]");
+  console.log("       npm run engine:batch -- [--base REF] [--allow-lost FILE] [--no-record] [--cut-archive] [--out DIR] [--plan]");
   console.log("Default: --check. --plan prints commands and omissions without executing them.");
   for (const [name, value] of Object.entries(engineCheckPlans)) console.log(`${name}: ${value.coverage}\n  Omits: ${value.omitted}`);
   process.exit(0);

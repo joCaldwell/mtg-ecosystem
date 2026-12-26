@@ -32,7 +32,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inputs import current_archive  # noqa: E402
+from inputs import current_archive, store as input_store  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER_KEY_PATHS = (
@@ -44,6 +44,7 @@ COMPILER_KEY_PATHS = (
     'packages/game-engine/crates/compiler',
     'packages/game-engine/crates/catalog',
     'packages/game-engine/crates/build-id',
+    'packages/game-engine/tests/fixtures/accepted-archives.json',
 )
 BASIC_BY_COLOR = {'W': 'Plains', 'U': 'Island', 'B': 'Swamp', 'R': 'Mountain', 'G': 'Forest'}
 
@@ -58,6 +59,33 @@ def git(*args, cwd=ROOT, check=True):
     if check and result.returncode:
         raise CompareError(f'git {" ".join(args)}: {result.stderr.strip()}')
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def archive_for_commit(commit, cwd=ROOT):
+    """Resolve the pinned archive for `commit` from its accepted-archives + compile-inputs."""
+    fixtures = 'packages/game-engine/tests/fixtures'
+    reg_raw = git('show', f'{commit}:{fixtures}/accepted-archives.json', cwd=cwd, check=False)
+    if not reg_raw:
+        return current_archive()
+    reg = json.loads(reg_raw)
+    if len(reg) != 1 or reg[0].get('cut') != 'r7':
+        return current_archive()
+    newest = reg[0]['manifest_sha256']
+    listing = git('ls-tree', '--name-only', commit, f'{fixtures}/', cwd=cwd, check=False) or ''
+    for rel in sorted(listing.splitlines()):
+        if not Path(rel).name.startswith('compile-inputs-') or not rel.endswith('.json'):
+            continue
+        raw = git('show', f'{commit}:{rel}', cwd=cwd, check=False)
+        if not raw:
+            continue
+        data = json.loads(raw)
+        arch = data.get('archive', {})
+        if arch.get('headerSha256') == newest and arch.get('sha256'):
+            candidate = input_store() / arch['sha256']
+            if candidate.is_file():
+                return candidate
+            raise CompareError(f'archive {arch.get("file", arch["sha256"])} for {commit[:12]} missing from {input_store()}')
+    return current_archive()
 
 
 def main_checkout(cwd=ROOT):
@@ -198,10 +226,10 @@ def prune_cache(croot, keep):
             shutil.rmtree(old, ignore_errors=True)
 
 
-def ensure_base_cache(ref, archive=None, keep=16, cwd=ROOT, allow_build=True):
+def ensure_base_cache(ref, archive=None, keep=16, cwd=ROOT, allow_build=True, reuse_sweep=True):
     """Return `(index_dict, cache_hit_kind)` for `ref`."""
     commit = git('rev-parse', '--verify', f'{ref}^{{commit}}', cwd=cwd)
-    archive = Path(archive).resolve() if archive else current_archive()
+    archive = Path(archive).resolve() if archive else archive_for_commit(commit, cwd=cwd)
     archive_sha = file_sha256(archive)
     ckey = compiler_tree_key(commit, archive_sha, cwd=cwd)
     croot = cache_root(cwd)
@@ -220,7 +248,7 @@ def ensure_base_cache(ref, archive=None, keep=16, cwd=ROOT, allow_build=True):
             except (OSError, ValueError):
                 pass
 
-        reused_bulk = find_reusable_sweep_baseline(ckey, archive_sha, cwd=cwd)
+        reused_bulk = find_reusable_sweep_baseline(ckey, archive_sha, cwd=cwd) if reuse_sweep else None
         if reused_bulk is not None:
             cards = index_bulk_catalog(reused_bulk)
             source_kind = 'sweep-baseline'
@@ -266,17 +294,33 @@ def write_diff_outputs(out_dir, result):
     (out_dir / 'compare.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
 
 
-def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bulk=False, cwd=ROOT):
+def load_allow_lost(path):
+    if not path:
+        return set()
+    p = Path(path)
+    if not p.is_file():
+        raise CompareError(f'--allow-lost file not found: {p}')
+    return {
+        line.strip()
+        for line in p.read_text(encoding='utf-8').splitlines()
+        if line.strip() and not line.lstrip().startswith('#')
+    }
+
+
+def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bulk=False, allow_lost_file=None, cwd=ROOT):
     started = time.monotonic()
     out_dir = Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    allowed_set = load_allow_lost(allow_lost_file)
     base_commit = git('rev-parse', '--verify', f'{base_ref}^{{commit}}', cwd=cwd)
     head_commit = git('rev-parse', 'HEAD', cwd=cwd)
-    archive = Path(archive).resolve() if archive else current_archive()
-    archive_sha = file_sha256(archive)
+    head_archive = Path(archive).resolve() if archive else current_archive()
+    head_archive_sha = file_sha256(head_archive)
+    base_archive = Path(archive).resolve() if archive else archive_for_commit(base_commit, cwd=cwd)
+    base_archive_sha = file_sha256(base_archive)
 
-    if not force and worktree_compiler_unchanged(base_commit, archive_sha, cwd=cwd):
-        cached, hit = ensure_base_cache(base_commit, archive=archive, cwd=cwd, allow_build=False)
+    if not force and head_archive_sha == base_archive_sha and worktree_compiler_unchanged(base_commit, head_archive_sha, cwd=cwd):
+        cached, hit = ensure_base_cache(base_commit, archive=base_archive, cwd=cwd, allow_build=False)
         count = cached['count'] if cached else None
         result = {
             'skipped': True,
@@ -288,6 +332,8 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
             'head_count': count,
             'gained': [],
             'lost': [],
+            'allowed_lost': [],
+            'unexpected_lost': [],
             'changed': [],
             'bulk_dir': None,
             'manifest_sha256': None,
@@ -305,7 +351,7 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
         shutil.rmtree(bulk_dir)
 
     def run_head_build_ir():
-        cmd = [str(sim_path), 'build-ir', str(archive), '--out', str(bulk_dir)] if sim_path.name == 'mtg-catalog' else [str(sim_path), 'catalog', 'build-ir', str(archive), '--out', str(bulk_dir)]
+        cmd = [str(sim_path), 'build-ir', str(head_archive), '--out', str(bulk_dir)] if sim_path.name == 'mtg-catalog' else [str(sim_path), 'catalog', 'build-ir', str(head_archive), '--out', str(bulk_dir)]
         res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
         if res.returncode != 0:
             raise CompareError(f'head build-ir failed:\n{(res.stderr or res.stdout)[-800:]}')
@@ -314,7 +360,7 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
         return index_bulk_catalog(bulk_dir), meta.get('manifest_sha256')
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        base_fut = pool.submit(ensure_base_cache, base_commit, archive, 16, cwd, True)
+        base_fut = pool.submit(ensure_base_cache, base_commit, base_archive, 16, cwd, True)
         head_fut = pool.submit(run_head_build_ir)
         base_rec, base_hit = base_fut.result()
         head_cards, manifest_sha = head_fut.result()
@@ -322,6 +368,8 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
     base_cards = base_rec['cards']
     gained = sorted((head_cards[oid][0], oid) for oid in head_cards if oid not in base_cards)
     lost = sorted((base_cards[oid][0], oid) for oid in base_cards if oid not in head_cards)
+    allowed_lost = [(name, oid) for name, oid in lost if name in allowed_set or oid in allowed_set]
+    unexpected_lost = [(name, oid) for name, oid in lost if name not in allowed_set and oid not in allowed_set]
     changed = sorted((head_cards[oid][0], oid) for oid in head_cards
                      if oid in base_cards and head_cards[oid][1] != base_cards[oid][1])
 
@@ -340,6 +388,8 @@ def compare_head(base_ref, sim_bin, out_dir, archive=None, force=False, keep_bul
         'head_count': len(head_cards),
         'gained': gained,
         'lost': lost,
+        'allowed_lost': allowed_lost,
+        'unexpected_lost': unexpected_lost,
         'changed': changed,
         'bulk_dir': kept_bulk,
         'manifest_sha256': manifest_sha,
@@ -397,27 +447,38 @@ def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
 
     if len(basics) < 5:
         raise CompareError(f'missing basic lands in catalog (found {sorted(basics)})')
-    commanders = [c for c in cards if c['leg'] and c['cr'] and len(c['ci']) >= 2 and c['mv'] <= 6]
+    commanders = [c for c in cards if c['leg'] and c['cr'] and len(c['ci']) >= 1 and c['mv'] <= 6]
     if not commanders:
-        raise CompareError('no eligible multi-color legendary creature commanders in catalog')
+        raise CompareError('no eligible legendary creature commanders in catalog')
 
+    eligible_gained = [c for c in cards if c['is_new']]
     used = Counter()
 
     def build_deck(rng):
-        new_coms = [c for c in commanders if c['is_new']]
-        pool_com = list(new_coms if new_coms and rng.random() < 0.7 else commanders)
-        rng.shuffle(pool_com)
-        com = pool_com[0]
+        # Pick the commander whose color identity covers the most unused eligible gained cards.
+        unused_new = [c for c in eligible_gained if used[c['o']] == 0]
+        scored = []
+        for com in commanders:
+            ci = com['ci']
+            cov = sum(1 for g in unused_new if g['ci'] <= ci and g is not com) + (2 if com['is_new'] and used[com['o']] == 0 else 0)
+            scored.append((cov, len(ci), rng.random(), com))
+        scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        com = scored[0][3]
         ci = com['ci']
         eligible = [c for c in cards if c['ci'] <= ci and c is not com]
 
         def weight(c):
-            base_w = 500.0 if c['is_new'] else 1.0
-            return base_w / (1.0 + 3.0 * used[c['o']]) / (1.0 if c['mv'] <= 4 else 2.0)
+            return (500.0 if c['is_new'] else 1.0) / (1.0 + 3.0 * used[c['o']]) / (1.0 if c['mv'] <= 4 else 2.0)
 
         def pick(subpool, count):
+            # Include unused gained cards in this slot deterministically first.
             sub = list(subpool)
             picked = []
+            new_first = [c for c in sub if c['is_new'] and used[c['o']] == 0]
+            rng.shuffle(new_first)
+            for c in new_first[:count]:
+                picked.append(c)
+                sub.remove(c)
             while len(picked) < count and sub:
                 chosen = rng.choices(sub, [weight(x) for x in sub])[0]
                 sub.remove(chosen)
@@ -435,7 +496,7 @@ def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
         rows = [{'oracle_id': com['o'], 'quantity': 1, 'role': 'commander'}]
         rows += [{'oracle_id': c['o'], 'quantity': 1, 'role': 'main'} for c in main]
         need = 99 - len(main)
-        colors = sorted(ci)
+        colors = sorted(ci) or ['G']
         for i, col in enumerate(colors):
             qty = need // len(colors) + (1 if i < need % len(colors) else 0)
             if qty > 0:
@@ -450,10 +511,13 @@ def make_new_card_pods(bulk_dir, compare_path, out_dir, num_pods=2, seed=10000):
         pod_path.write_text(json.dumps({'decks': decks}), encoding='utf-8')
         pod_files.append(str(pod_path))
 
-    gained_included = sum(1 for oid in gained_ids if used[oid] > 0)
+    gained_included = sum(1 for c in eligible_gained if used[c['o']] > 0)
+    if eligible_gained and gained_included == 0:
+        raise CompareError(f'0 of {len(eligible_gained)} eligible gained cards could be placed into any new-card pod')
     return {
         'pods': pod_files,
         'gained_included': gained_included,
+        'eligible_gained': len(eligible_gained),
         'total_gained': len(gained_ids),
     }
 
@@ -466,6 +530,7 @@ def main():
     p_base.add_argument('--ref', default='origin/main')
     p_base.add_argument('--archive', type=Path)
     p_base.add_argument('--keep', type=int, default=16)
+    p_base.add_argument('--no-sweep-reuse', action='store_true')
 
     p_cmp = sub.add_parser('compare')
     p_cmp.add_argument('--base', default='origin/main')
@@ -474,6 +539,7 @@ def main():
     p_cmp.add_argument('--archive', type=Path)
     p_cmp.add_argument('--force', action='store_true')
     p_cmp.add_argument('--keep-bulk', action='store_true')
+    p_cmp.add_argument('--allow-lost', type=Path)
 
     p_pods = sub.add_parser('make-new-card-pods')
     p_pods.add_argument('--bulk', required=True, type=Path)
@@ -483,9 +549,10 @@ def main():
     p_pods.add_argument('--seed', type=int, default=10000)
 
     args = parser.parse_args()
+    repo_cwd = Path.cwd() if (Path.cwd() / '.git').exists() else ROOT
     try:
         if args.cmd == 'ensure-base':
-            rec, hit = ensure_base_cache(args.ref, archive=args.archive, keep=args.keep)
+            rec, hit = ensure_base_cache(args.ref, archive=args.archive, keep=args.keep, cwd=repo_cwd, reuse_sweep=not args.no_sweep_reuse)
             print(json.dumps({
                 'head': rec['head'],
                 'compiler_key': rec['compiler_key'],
@@ -495,7 +562,9 @@ def main():
             }))
         elif args.cmd == 'compare':
             res = compare_head(args.base, args.sim, args.out, archive=args.archive,
-                               force=args.force, keep_bulk=args.keep_bulk)
+                               force=args.force, keep_bulk=args.keep_bulk, allow_lost_file=args.allow_lost, cwd=repo_cwd)
+            unexpected = res.get('unexpected_lost', res['lost'])
+            allowed = res.get('allowed_lost', [])
             print(json.dumps({
                 'skipped': res['skipped'],
                 'reason': res.get('reason'),
@@ -506,13 +575,21 @@ def main():
                 'head_count': res['head_count'],
                 'gained_count': len(res['gained']),
                 'lost_count': len(res['lost']),
+                'allowed_lost_count': len(allowed),
+                'unexpected_lost_count': len(unexpected),
                 'changed_count': len(res['changed']),
-                'lost_sample': [name for name, _ in res['lost'][:10]],
+                'lost_sample': [name for name, _ in unexpected[:10]],
+                'allowed_lost_sample': [name for name, _ in allowed[:10]],
                 'gained_sample': [name for name, _ in res['gained'][:10]],
                 'bulk_dir': res['bulk_dir'],
                 'manifest_sha256': res['manifest_sha256'],
                 'secs': res['secs'],
             }))
+            if unexpected:
+                sample = ', '.join(name for name, _ in unexpected[:10])
+                more = f' (+{len(unexpected) - 10} more)' if len(unexpected) > 10 else ''
+                print(f'card-compare: FAILED: {len(unexpected)} lost cards not in --allow-lost: {sample}{more}', file=sys.stderr)
+                return 1
         elif args.cmd == 'make-new-card-pods':
             res = make_new_card_pods(args.bulk, args.compare, args.out_dir, num_pods=args.pods, seed=args.seed)
             print(json.dumps(res))

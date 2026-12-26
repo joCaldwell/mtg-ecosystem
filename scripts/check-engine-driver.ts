@@ -324,17 +324,8 @@ const CHECK_SHAPE = ["--locked", "--workspace", "--features", "mtg-core/testkit,
 // `cargo fmt --all -- --check`, rerun only when a Rust source, manifest or rustfmt changes.
 const format: CheckPhase = { label: "format", command: "python3", args: ["-B", "scripts/check-cached.py", "format"] };
 const productionCheck: CheckPhase = { label: "production-check", command: "cargo", args: ["check", "--locked", "-p", "mtg-server", "-p", "mtg-sim"] };
-const archiveAgreement: CheckPhase = { label: "archive-parser", command: "node", args: ["--test", "packages/oracle-parser/test/engine-archive-agreement.test.ts"] };
-// The parser's tests run under Node type stripping, which never type-checks, so
-// `tsc -p packages/oracle-parser` runs here, through check-cached.py so that
-// MTG_ENGINE_GATE_NO_CACHE=1 bypasses tsc's incremental build info.
 const parserTypecheck: CheckPhase = { label: "parser-typecheck", command: "python3", args: ["-B", "scripts/check-cached.py", "parser-typecheck"] };
-// Mechanic-named variant check against the merge base with origin/main (a rise fails),
-// plus the KIR variants and SDK names added and removed. It reads the test build's mtg-server.
-// The client type-checks against the SDK built from the tracked schema; the
-// fast gate runs it only when the SDK's inputs change, after the SDK guard.
 export const clientTypecheck: CheckPhase = { label: "client-typecheck", command: "node", args: ["scripts/check-client-typecheck.ts"] };
-export const reviewDiff: CheckPhase = { label: "review-diff", command: "python3", args: ["-B", "scripts/review_diff.py", "--built"] };
 
 export const testThreads = `--test-threads=${Math.min(os.availableParallelism(), 16)}`;
 

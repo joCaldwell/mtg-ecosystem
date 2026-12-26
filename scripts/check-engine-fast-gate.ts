@@ -63,13 +63,13 @@ export const PHASE_AREAS: Readonly<Record<string, readonly string[]>> = {
 
 const within = (file: string, area: readonly string[]) => area.some(entry => file === entry || file.startsWith(`${entry}/`));
 
-/** Paths changed since the merge base with origin/main, or null when there is none. */
-export function changedPaths(root: string): string[] | null {
+/** Paths changed since `baseCommit` (default: merge base with origin/main), or null when absent. */
+export function changedPaths(root: string, baseCommit?: string | null): string[] | null {
   const git = (...args: string[]) => {
     const result = spawnSync("git", ["--no-optional-locks", ...args], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     return result.status === 0 ? result.stdout : null;
   };
-  const base = git("merge-base", "HEAD", "refs/remotes/origin/main")?.trim();
+  const base = baseCommit ?? git("merge-base", "HEAD", "refs/remotes/origin/main")?.trim();
   if (!base) return null;
   const committed = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD");
   const status = git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all");
@@ -194,7 +194,7 @@ export function parsePassedCount(stdout: string): number {
   return passed;
 }
 
-async function runPool<T, R>(
+export async function runPool<T, R>(
   items: readonly T[],
   limit: number,
   fn: (item: T) => Promise<R>,

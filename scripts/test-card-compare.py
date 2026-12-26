@@ -111,10 +111,25 @@ class CardCompareTests(unittest.TestCase):
                 self.assertFalse(res['skipped'])
                 self.assertEqual(res['gained'], [('Gained Dragon', 'id-gain')])
                 self.assertEqual(res['lost'], [('Lost Elf', 'id-lose')])
+                self.assertEqual(res['unexpected_lost'], [('Lost Elf', 'id-lose')])
                 self.assertEqual(res['changed'], [('Changed Bolt', 'id-change')])
                 self.assertEqual((out / 'diff/gained.txt').read_text(), 'Gained Dragon\n')
                 self.assertEqual((out / 'diff/lost.txt').read_text(), 'Lost Elf\n')
                 self.assertEqual((out / 'diff/changed.txt').read_text(), 'Changed Bolt\tid-change\n')
+
+                # 3. Fault 3: CLI exits non-zero on lost cards unless named in --allow-lost.
+                cli_fail = subprocess.run([sys.executable, '-B', str(SCRIPT), 'compare', '--base', base_sha,
+                                           '--sim', str(fake_sim), '--out', str(out / 'cli-fail'), '--archive', str(archive)],
+                                          cwd=root, env={**cc.os.environ, 'MTG_CARD_COMPARE_CACHE': str(cache)}, capture_output=True, text=True)
+                self.assertNotEqual(cli_fail.returncode, 0)
+                self.assertIn('Lost Elf', cli_fail.stderr)
+                allow = Path(tmp) / 'allow.txt'
+                allow.write_text('# intentional drop\nLost Elf\n')
+                cli_ok = subprocess.run([sys.executable, '-B', str(SCRIPT), 'compare', '--base', base_sha,
+                                         '--sim', str(fake_sim), '--out', str(out / 'cli-ok'), '--archive', str(archive), '--allow-lost', str(allow)],
+                                        cwd=root, env={**cc.os.environ, 'MTG_CARD_COMPARE_CACHE': str(cache)}, capture_output=True, text=True)
+                self.assertEqual(cli_ok.returncode, 0, cli_ok.stderr)
+                self.assertEqual(json.loads(cli_ok.stdout)['allowed_lost_count'], 1)
             finally:
                 if old_env is None:
                     cc.os.environ.pop('MTG_CARD_COMPARE_CACHE', None)
@@ -131,6 +146,7 @@ class CardCompareTests(unittest.TestCase):
                 make_card('b-b', 'Swamp', kind='land', basic=True, ci=('B',), mv=0),
                 make_card('b-r', 'Mountain', kind='land', basic=True, ci=('R',), mv=0),
                 make_card('b-g', 'Forest', kind='land', basic=True, ci=('G',), mv=0),
+                make_card('cmd-wrong', 'Red Boss', kind='creature', legendary=True, ci=('R',), mv=4),
                 make_card('cmd-1', 'Gained Hero', kind='creature', legendary=True, ci=('G', 'U'), mv=4),
             ]
             for i in range(40):
@@ -151,6 +167,16 @@ class CardCompareTests(unittest.TestCase):
             self.assertEqual(len(pod['decks']), 4)
             for deck in pod['decks']:
                 self.assertEqual(sum(row['quantity'] for row in deck), 100)
+
+            # Fault 7: fail when an eligible gained card cannot fit any commander's color identity.
+            unfit_defs = [d for d in defs if d['oracle_id'] != 'cmd-1'] + [make_card('new-b', 'Black Spell', kind='sorcery', ci=('B',), mv=2)]
+            (bulk / 'catalog.json').write_text(json.dumps(make_catalog(unfit_defs)))
+            (bulk / 'index.json').write_text(json.dumps({
+                'rows': [{'oracle_id': d['oracle_id'], 'facts': {'legalities': {'commander': 'legal'}}} for d in unfit_defs]
+            }))
+            cmp_file.write_text(json.dumps({'gained': [['Black Spell', 'new-b']]}))
+            with self.assertRaises(cc.CompareError):
+                cc.make_new_card_pods(bulk, cmp_file, Path(tmp) / 'pods-fail', num_pods=1, seed=42)
 
 
 if __name__ == '__main__':

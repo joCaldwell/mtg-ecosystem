@@ -50,14 +50,14 @@ Iterate with `npm run check:engine` or `npm run engine:dev -- ACTION SELECTOR`. 
 
 ```sh
 npm run engine:end -- --cards-only     # cached-base card diff + gained.txt before reviews
-npm run engine:end                     # per-task end check (<3 min); add --identical for pure rewrites
+npm run engine:end                     # per-task end check (<3 min); add --allow-lost FILE for intentional drops
 npm run finish -- -m MSG -b BODY_FILE --gate [-- FILES...]
-npm run engine:batch                   # main batch after several merges / daily (never holds merges or releases)
+npm run engine:batch                   # main batch after several merges / daily (pass --base REF on first run)
 ```
 
-- `engine:end` runs one unified build, `test:cards`, `test:rules`, `test:recovery`, workspace compile, `format`, fast guards, and cached-base card comparison (regen and client typecheck only if wire or TS changed). It keeps going after failures and prints one short summary page.
+- `engine:end` runs one unified build, `test:cards`, `test:rules`, `test:recovery`, workspace compile, `format`, fast guards, and cached-base card comparison (regen on core/view/server edits; client typecheck when schema or TS changed; lost cards fail unless listed in `--allow-lost`). It keeps going after failures and prints one short summary page.
 - `check:engine:gate` (and `finish -- --gate`) shares `engine:end` without mutating tracked files and reuses a verified `engine:end` pass on the same tree (`MTG_ENGINE_GATE_NO_CACHE=1` bypasses caches). Finish commits named/staged files with `-m`, requires `-b` for new drafts and never force-pushes, pushes main, merges or polls CI.
-- `engine:batch` remembers the last good batch commit and runs everything deferred on main: full workspace tests, Clippy, doc-tests, production check, slow-sim and full-recovery tests, `review-diff`, all client typechecks, harness self-tests, archive-cut check (`--cut-archive`), all-card comparison, seeded games (base + new-card pods) and speed.
+- `engine:batch` remembers the last good batch commit and runs everything deferred on main: full workspace tests (`MTG_RESTORE_EACH_STEP=1` on `cards`), Clippy, doc-tests, production check, `review-diff`, all client typechecks, harness self-tests, archive-cut check (`--cut-archive`), all-card comparison, seeded games (base + new-card pods) and speed.
 
 ## Client scenario frames
 

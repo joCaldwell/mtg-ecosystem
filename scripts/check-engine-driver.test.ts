@@ -16,8 +16,7 @@ test("plans: one feature shape, cache admission under the lock, and package.json
   assert.deepEqual(parseCheckArguments(["--gate", "--plan"]), { mode: "gate", planOnly: true, help: false, verbose: false });
   assert.throws(() => parseCheckArguments(["--gat"]), /Unknown/);
   assert.throws(() => parseCheckArguments(["--gate", "--check"]), /exactly one/);
-  assert.equal(parseEndArgs(["--cards-only", "--identical"]).cardsOnly, true);
-  assert.equal(parseEndArgs(["--cards-only", "--identical"]).identical, true);
+  assert.equal(parseEndArgs(["--cards-only", "--allow-lost", "drop.txt"]).allowLost, "drop.txt");
   assert.equal(parseBatchArgs(["--no-record", "--cut-archive"]).cutArchive, true);
   const shape = ["--locked", "--workspace", "--features", "mtg-core/testkit"];
   const checkShape = ["--locked", "--workspace", "--features", "mtg-core/testkit,mtg-witness/scenario-capture"];
@@ -416,6 +415,7 @@ test("engine:end keeps going after failures, prints one summary page, and gate r
     for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-end.ts"]) {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(repo, "scripts", name));
     }
+    fs.writeFileSync(path.join(repo, ".gitignore"), "generated/\n");
     fs.writeFileSync(path.join(repo, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
     fs.writeFileSync(path.join(repo, "packages/game-engine/crates/core/src/lib.rs"), "pub fn ok() {}\n");
     for (const rel of [
@@ -470,6 +470,9 @@ if (cmd === "cargo" && args[0] === "test" && args.includes("--no-run")) {
   }
   process.exit(0);
 }
+if (process.env.TEST_MUTATE_DURING_RUN === "1" && cmd === "cargo" && args[0] === "check") {
+  fs.appendFileSync(path.join(process.env.TEST_REPO, "packages/game-engine/crates/core/src/lib.rs"), "// mutated during check\n");
+}
 if (process.env.TEST_FAIL_ARG && args.some(a => a.includes(process.env.TEST_FAIL_ARG))) {
   console.error("error: guard broken");
   process.exit(4);
@@ -518,6 +521,18 @@ process.exit(0);
     assert.equal(gateReuse.status, 0, gateReuse.stderr);
     assert.match(gateReuse.stdout, /check:engine:gate: ok \(reused verified engine:end pass/);
     assert.equal(gateReuse.calls.some(c => c.cmd === "cargo"), false, "gate must not repeat Cargo after engine:end");
+
+    // 3. Fault 1: mid-run edit is NOT certified, and missing merge base fails explicitly.
+    const edited = run(["--end"], { TEST_MUTATE_DURING_RUN: "1" });
+    assert.equal(edited.status, 0, edited.stderr);
+    const afterMutate = run(["--gate"]);
+    assert.equal(afterMutate.status, 0, afterMutate.stderr);
+    assert.ok(afterMutate.calls.some(c => c.cmd === "cargo"), "mid-run mutation must not be certified in gate cache");
+
+    git(["update-ref", "-d", "refs/remotes/origin/main"]);
+    const noBase = run(["--end"]);
+    assert.equal(noBase.status, 2);
+    assert.match(noBase.stderr, /missing merge base/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -531,6 +546,7 @@ test("engine:batch remembers last_good_commit, lists commits since base, and onl
     for (const name of ["check-engine.ts", "check-engine-driver.ts", "check-engine-fast-gate.ts", "check-engine-end.ts"]) {
       fs.copyFileSync(fileURLToPath(new URL(name, import.meta.url)), path.join(repo, "scripts", name));
     }
+    fs.writeFileSync(path.join(repo, ".gitignore"), "generated/\n");
     fs.writeFileSync(path.join(repo, "rust-toolchain.toml"), 'channel = "1.99.0"\n');
     git(["init", "--quiet", "-b", "main"]);
     git(["add", "."]);
